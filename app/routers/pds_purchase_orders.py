@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix='/pds-purchase-orders', tags=['pds-purchase-orders'])
 _lock = RLock()
@@ -516,12 +516,169 @@ class ImportBatch(BaseModel):
     kind: str
     rows: list[dict]
     confirm_import: bool = False
+    source_token: str = Field(default='', max_length=100)
 
 
 def _import_guard(request: Request):
     _office_guard(request)
     if getattr(request.state, 'auth_role', None) != 'office_admin':
         raise HTTPException(403, 'Office admin approval required for data imports')
+
+
+def _import_identity(request):
+    from app.routers import pds_catalog_import as history
+    user=getattr(request.state,'auth_user',None)
+    if isinstance(user,dict) and user.get('id'):
+        return history._uploader(request)
+    # Older authenticated sessions represented the account as a plain ID.
+    # Preserve that ID without inventing a display name or email address.
+    if isinstance(user,str) and user.strip():
+        return {'id':user.strip()[:200],'display_name':'','email':''}
+    raise HTTPException(401,'Authenticated import account is unavailable')
+
+
+def _import_rows_digest(rows):
+    from app.routers import pds_catalog_import as history
+    try:return history._fingerprint(rows)
+    except (ValueError,TypeError) as exc:
+        raise HTTPException(422,'Import rows contain unsupported values') from exc
+
+
+def _import_source_path(request,token):
+    from app.routers import pds_catalog_import as history
+    if not re.fullmatch(r'[a-f0-9]{32}',str(token)):
+        raise HTTPException(422,'Invalid import source token')
+    # Same staging area as the 6.00 importer; import sources are excluded from
+    # catalog usage scans and can never be mistaken for actual stock or orders.
+    return history._folder(request)/('legacy-'+token+'.json')
+
+
+def _save_import_source(request,filename,raw,rows):
+    import time
+    from app.routers import pds_catalog_import as history
+    from app.services.pds_catalog_guard import atomic_bytes
+    token=uuid.uuid4().hex;path=_import_source_path(request,token)
+    source={'filename':filename,'sha256':history._hash(raw),'bytes':len(raw),'rows':len(rows)}
+    identity=_import_identity(request)
+    doc={'owner':identity['id'],'platform':'pds','uploader':identity,'uploaded_at':history._now(),
+         'created_epoch':time.time(),'source':source,'rows_digest':_import_rows_digest(rows),'state':'preview'}
+    atomic_bytes(path.with_suffix('.upload'),raw)
+    history._write(path,doc)
+    return token,source
+
+
+def _import_source(request,payload,*,require_review=False):
+    import time
+    from app.routers import pds_catalog_import as history
+    identity=_import_identity(request);digest=_import_rows_digest(payload.rows)
+    if not payload.source_token:
+        return None,{'owner':identity['id'],'platform':'pds','uploader':identity,'uploaded_at':'',
+                     'source':{'filename':'','label':'Manual or pasted data','sha256':'','bytes':0,
+                               'rows':len(payload.rows),'input_sha256':digest},'rows_digest':digest,'state':'preview'}
+    path=_import_source_path(request,payload.source_token)
+    try:
+        doc=json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(doc,dict) or not isinstance(doc.get('source'),dict):raise ValueError()
+    except (OSError,ValueError,TypeError) as exc:
+        raise HTTPException(410,'Import source is unavailable; preview the original file again') from exc
+    if (doc.get('owner')!=identity['id'] or doc.get('platform')!='pds'
+            or (request.session.get('active_platform') or 'pds')!='pds'):
+        raise HTTPException(403,'This import source belongs to another account or workspace')
+    if doc.get('rows_digest')!=digest:
+        raise HTTPException(409,'Rows changed after file preview; preview the original source again')
+    try:
+        raw=path.with_suffix('.upload').read_bytes()
+        if history._hash(raw)!=doc['source'].get('sha256') or len(raw)!=doc['source'].get('bytes'):raise ValueError()
+    except (OSError,ValueError,TypeError) as exc:
+        raise HTTPException(503,'Saved import source requires review; no new records imported') from exc
+    if doc.get('state')=='preview' and not 0 <= time.time()-doc.get('created_epoch',0) <= 7*86400:
+        raise HTTPException(410,'File preview expired; preview the original file again')
+    review=doc.get('review') or {}
+    if require_review and (review.get('kind')!=payload.kind or review.get('rows_digest')!=digest):
+        raise HTTPException(409,'Preview matches for this exact file and destination before importing')
+    return path,doc
+
+
+def _import_prior_result(request,payload,source_path,source):
+    """A source-token retry never replays an uncertain record write."""
+    from app.routers import pds_catalog_import as history
+    state=source.get('state')
+    if state=='preview':return None
+    if state=='completed':return {'duplicate':True,**source['legacy_result']}
+    if source.get('batch_id'):
+        _,receipt=history._manifest(request,source['batch_id'])
+        if receipt.get('history_only') is True and receipt.get('state')=='completed':
+            result=receipt['legacy_result']
+            source.update(state='completed',legacy_result=result)
+            history._write(source_path,source)
+            return {'duplicate':True,'recovered':True,**result}
+    raise HTTPException(409,'This upload has an interrupted import. Review Import history and current records; it will not be replayed automatically')
+
+
+def _commit_import_receipt(request,payload,source_path,source,preview,records,before,write_records):
+    """Journal existing insert-only operations; these receipts never permit undo."""
+    from app.routers import pds_catalog_import as history
+    from app.services.pds_catalog_guard import atomic_bytes, durable_directory, json_bytes
+    batch_id=uuid.uuid4().hex;folder=history._batch_dir(request,batch_id)
+    if folder.exists():raise HTTPException(409,'Import identifier collision; preview again')
+    durable_directory(folder)
+    before_blob=json_bytes(before);atomic_bytes(folder/'before-import.json',before_blob)
+    source_document={'kind':payload.kind,'rows':payload.rows,'source':source['source']}
+    source_blob=json_bytes(source_document);atomic_bytes(folder/'source.json',source_blob)
+    if source_path is not None:
+        atomic_bytes(folder/'source.upload',source_path.with_suffix('.upload').read_bytes())
+    skipped=sum(row['status']=='duplicate' for row in preview)
+    response={'created':len(records),'skipped':skipped,'kind':payload.kind,
+              'no_existing_records_changed':True,'batch_id':batch_id,'history_only':True}
+    result={'added':0,'skipped_existing':skipped,'selected':len(payload.rows),'batch_id':batch_id,'kind':payload.kind}
+    indices=[row['row']-2 for row in preview if row['status']=='new']
+    proofs=[]
+    for index,record in zip(indices,records):
+        label_field={'parts':'description','customers':'company_name','contacts':'name',
+                     'vendors':'name','service_vendors':'name','addresses':'address'}[payload.kind]
+        label=str(record.get(label_field) or record.get('part_number') or '')
+        proof={'id':record['id'],'fingerprint':history._fingerprint(record),'row_index':index,'description':label}
+        proof.update({key:record[key] for key in ('manufacturer','part_number','company_name','name','address') if key in record})
+        proofs.append(proof)
+    actor=_import_identity(request)
+    receipt={'version':1,'batch_id':batch_id,'kind':payload.kind,'history_only':True,
+             'owner':source['owner'],'uploader':source['uploader'],'uploaded_at':source['uploaded_at'],
+             'created_at':history._now(),'source':source['source'],'source_document_sha256':history._hash(source_blob),
+             'catalog_before_sha256':history._hash(before_blob),'state':'prepared','created':[],
+             'planned_created':proofs,'result':result,'operations':[]}
+    path=folder/'manifest.json';write_returned=False
+    try:
+        history._save_manifest(path,receipt)
+        if source_path is not None:
+            source.update(state='processing',batch_id=batch_id)
+            history._write(source_path,source)
+        if records:write_records()
+        write_returned=True
+        receipt['created']=proofs;result['added']=len(records)
+        receipt.update(state='completed',last_action='import',legacy_result=response)
+        receipt.pop('planned_created',None)
+        receipt['operations'].append({'operation_id':uuid.uuid4().hex,'action':'import','status':'applied',
+                                      'actor':actor,'completed_at':history._now(),'result':dict(result)})
+        history._save_manifest(path,receipt)
+        if source_path is not None:
+            source.update(state='completed',legacy_result=response)
+            history._write(source_path,source)
+        return response
+    except Exception as exc:
+        # A destination save may have completed before raising. Planned IDs are
+        # not confirmed additions; never present them as a complete result.
+        receipt.update(state='needs_review',recovery_issue=(
+            'Import history finalization was interrupted. Counts show confirmed additions; review current records before another import.'
+            if write_returned else
+            'Import was interrupted. Planned record IDs are not confirmed additions; review current records before another import.'))
+        if not write_returned:receipt['created']=[];result['added']=0
+        try:
+            history._save_manifest(path,receipt)
+            if source_path is not None:
+                source.update(state='needs_review',batch_id=batch_id)
+                history._write(source_path,source)
+        except Exception:pass  # The durable prepared intent still requires review.
+        raise HTTPException(503,'Import or history recording was interrupted. Open Import history and review current records before retrying') from exc
 
 
 def _import_norm(value):
@@ -552,9 +709,9 @@ def _import_prepare(request: Request, payload: ImportBatch):
         existing = _read(_supplier_path(request), [])
         known = {_import_norm(item.get('name')) for item in existing if isinstance(item, dict)}
     elif payload.kind == 'parts':
-        from app.routers.data import _parts_path
-        obj = _read(_parts_path(request), {'items': []})
-        existing = obj.get('items', []) if isinstance(obj, dict) else []
+        from app.routers import pds_catalog_import as history
+        obj, _ = history._catalog(history._catalog_path(request))
+        existing = obj['items']
         known = {_import_norm(item.get('part_number')) for item in existing if isinstance(item, dict)}
     elif payload.kind == 'service_vendors':
         known = {_import_norm(item.get('name')) for item in _read(_service_vendor_path(request), []) if isinstance(item, dict)}
@@ -746,7 +903,12 @@ async def preview_import_file(request: Request, file: UploadFile = File(...)):
     else:
         # No OCR claims: images are not silently converted into records.
         extracted='Image uploaded for review only; no structured fields were extracted.'
+    from app.routers import pds_catalog_import as history
+    from app.services.pds_catalog_guard import catalog_lock
+    with _lock,catalog_lock(history._catalog_path(request)):
+        source_token,source=_save_import_source(request,filename,raw,rows)
     return {'filename':filename,'file_type':ext.lstrip('.'),'count':len(rows),
+            'source_token':source_token,'source':source,
             'columns':list(rows[0]) if rows else [],'sample':rows[:30],
             'rows':rows if ext in ('.csv','.xlsx') else [],'text_preview':extracted,
             'can_import_supplier_parts':ext in ('.csv','.xlsx'),
@@ -757,8 +919,16 @@ async def preview_import_file(request: Request, file: UploadFile = File(...)):
 @router.post('/import/preview')
 def preview_import(payload: ImportBatch, request: Request):
     _import_guard(request)
-    with _lock:
+    from app.routers import pds_catalog_import as history
+    from app.services.pds_catalog_guard import catalog_lock
+    with _lock,catalog_lock(history._catalog_path(request)):
+        source_path,source=_import_source(request,payload)
+        if source.get('state')!='preview':
+            raise HTTPException(409,'This upload was already processed. Review Import history before uploading it again')
         preview, new_records = _import_prepare(request, payload)
+        if source_path is not None:
+            source['review']={'kind':payload.kind,'rows_digest':source['rows_digest'],'reviewed_at':history._now()}
+            history._write(source_path,source)
     return {'preview':preview,'new_count':len(new_records),
             'duplicate_count':sum(x['status']=='duplicate' for x in preview),
             'invalid_count':sum(x['status']=='invalid' for x in preview)}
@@ -769,7 +939,15 @@ def commit_import(payload: ImportBatch, request: Request):
     _import_guard(request)
     if payload.confirm_import is not True:
         raise HTTPException(400, 'Import requires explicit confirmation')
-    with _lock:
+    from app.routers import pds_catalog_import as history
+    from app.services.pds_catalog_guard import catalog_lock, atomic_json
+    # History readers use this same lock before recovering an incomplete receipt.
+    # Keep it through intent, the existing insert-only write and finalization.
+    with _lock,catalog_lock(history._catalog_path(request)):
+        source_path,source=_import_source(request,payload,require_review=True)
+        if source_path is not None:
+            previous=_import_prior_result(request,payload,source_path,source)
+            if previous is not None:return previous
         preview, to_create = _import_prepare(request, payload)
         if any(x['status']=='invalid' for x in preview):
             raise HTTPException(422, 'Invalid records found. Correct CSV and preview again')
@@ -779,23 +957,23 @@ def commit_import(payload: ImportBatch, request: Request):
             existing = _read(path, [])
             records = [{'id': uuid.uuid4().hex, 'created_at': now, 'updated_at': now, **_supplier_clean(row)}
                        for row in to_create]
-            if records: _write(path, existing + records)
+            before={'items':existing}
+            write_records=lambda:_write(path,existing+records)
         elif payload.kind == 'parts':
-            from app.routers.data import _parts_path
-            path = _parts_path(request)
-            obj = _read(path, {'items': []})
-            existing = obj.get('items', []) if isinstance(obj, dict) else []
+            path=history._catalog_path(request)
+            obj, _ = history._catalog(path)
+            existing = obj['items']
             records = [{'id': uuid.uuid4().hex, **row} for row in to_create]
-            if records:
-                data = dict(obj) if isinstance(obj, dict) else {}
-                data['items'] = existing + records
-                _write(path, data)
+            before=dict(obj)
+            after=dict(before);after['items']=existing+records
+            write_records=lambda:atomic_json(path,after)
         elif payload.kind == 'service_vendors':
             path = _service_vendor_path(request)
             existing = _read(path, [])
             records = [{'id': uuid.uuid4().hex, 'active': True, 'created_at': now, 'updated_at': now,
                         **_service_vendor_clean(row)} for row in to_create]
-            if records: _write(path, existing + records)
+            before={'items':existing}
+            write_records=lambda:_write(path,existing+records)
         elif payload.kind in ('customers', 'contacts'):
             store = request.app.state.crm_store
             path = store.customers_path if payload.kind == 'customers' else store.contacts_path
@@ -807,7 +985,8 @@ def commit_import(payload: ImportBatch, request: Request):
                               for c in store._load_items(store.customers_path) }
                 for record in records:
                     record['customer_id'] = customers.get(_import_norm(record.get('company_name')), '')
-            if records: store._save_items(path, existing + records)
+            before={'items':existing}
+            write_records=lambda:store._save_items(path,existing+records)
         else:  # addresses
             store = request.app.state.address_store
             existing = store._load_items()
@@ -817,9 +996,9 @@ def commit_import(payload: ImportBatch, request: Request):
                         'created_at': now, 'updated_at': now, **row,
                         'customer_id': customers.get(_import_norm(row.get('company_name')), '')}
                        for row in to_create]
-            if records: store._save_items(existing + records)
-        return {'created':len(records), 'skipped':sum(x['status']=='duplicate' for x in preview),
-                'kind':payload.kind,'no_existing_records_changed':True}
+            before={'items':existing}
+            write_records=lambda:store._save_items(existing+records)
+        return _commit_import_receipt(request,payload,source_path,source,preview,records,before,write_records)
 
 # PDS service vendors are independent of PO material suppliers.
 SERVICE_VENDOR_FIELDS = ('name','vendor_type','trade','contact','phone','email','address',

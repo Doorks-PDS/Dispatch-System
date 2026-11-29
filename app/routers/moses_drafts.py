@@ -825,8 +825,9 @@ def moses_create_catalog_part(payload: MosesNewPart, request: Request):
     if not number or not description or any(c in number for c in '\r\n'):
         raise HTTPException(422, 'A valid part number and description are required')
     product_url = _part_https_url(payload.product_url) if payload.product_url.strip() else ''
+    from app.services.pds_catalog_guard import catalog_lock, atomic_json
     path = _parts_path(request)
-    with _lock(path):
+    with _lock(path), catalog_lock(path):
         try:
             catalog = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'items': []}
         except (OSError, UnicodeError, ValueError) as exc:
@@ -839,6 +840,6 @@ def moses_create_catalog_part(payload: MosesNewPart, request: Request):
                'part_number': number, 'description': description, 'supplier': payload.supplier.strip(),
                'price': str(price), 'image_url': '', 'product_url': product_url}
         catalog['items'].append(row)
-        _write(path, catalog)
+        atomic_json(path, catalog)
         return {'ok': True, 'item': row, 'created_by_moses_intake': True, 'estimate_created': False,
                 'ordered': False, 'email_sent': False}

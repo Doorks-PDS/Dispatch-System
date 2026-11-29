@@ -12,6 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.services.storage import bootstrap_data_file
+from app.services.pds_catalog_guard import atomic_json, catalog_lock
 
 router = APIRouter(prefix="/data", tags=["data"])
 
@@ -61,6 +62,21 @@ def _read_json_file(path: Path, default: Any):
 def _write_json_file(path: Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _read_parts_catalog(path: Path) -> dict:
+    """Never replace an unreadable existing catalog with an empty fallback."""
+    if not path.exists():
+        return {"items": []}
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+            raise ValueError("Invalid catalog structure")
+        if any(not isinstance(row, dict) for row in result["items"]):
+            raise ValueError("Invalid catalog row")
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise HTTPException(503, "Parts catalog needs repair; existing data was preserved") from exc
+    return result
 
 
 def _parse_sort_date(value: Any):
@@ -314,45 +330,48 @@ class PdsStockAdjustment(BaseModel):
 @router.post('/parts/{part_id}/adjust-stock')
 def adjust_pds_part_stock(part_id: str, payload: PdsStockAdjustment, request: Request):
     """Explicit office-only, audited stock adjustment with cross-worker lock."""
-    import os
-    import fcntl
-    from datetime import datetime, timezone
-    actor = _pds_stock_office(request)
-    catalog = _read_json_file(_parts_path(request), {'items': []})
-    found = next((p for p in catalog.get('items', []) if isinstance(p, dict) and _norm(p.get('id')) == part_id), None)
-    if not found:
-        raise HTTPException(404, 'PDS part not found')
-    if found.get('item_type') == 'service':
-        raise HTTPException(400, 'Services are not warehouse inventory')
-    path = _pds_stock_path(request)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.with_name(path.name + '.lock')
-    with lock_path.open('a+') as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            events = _stock_records(path)
-            balance = _pds_stock_balances(request).get(part_id, 0)
-            if balance + payload.delta < 0:
-                raise HTTPException(409, 'Cannot reduce stock below zero')
-            if payload.delta == 0:
-                raise HTTPException(422, 'Stock adjustment must change the quantity')
-            event = {'id': uuid.uuid4().hex, 'part_id': part_id, 'delta': payload.delta,
-                     'reason': payload.reason.strip(), 'actor': actor,
-                     'created_at': datetime.now(timezone.utc).isoformat()}
-            events.append(event)
-            tmp = path.with_name('.' + path.name + '.' + uuid.uuid4().hex + '.tmp')
+    with catalog_lock(_parts_path(request)):
+        import os
+        import fcntl
+        from datetime import datetime, timezone
+        actor = _pds_stock_office(request)
+        catalog = _read_parts_catalog(_parts_path(request))
+        found = next((p for p in catalog.get('items', []) if isinstance(p, dict) and _norm(p.get('id')) == part_id), None)
+        if not found:
+            raise HTTPException(404, 'PDS part not found')
+        if found.get('catalog_archived') is True:
+            raise HTTPException(409, 'Restore the import batch before changing stock for this archived part')
+        if found.get('item_type') == 'service':
+            raise HTTPException(400, 'Services are not warehouse inventory')
+        path = _pds_stock_path(request)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = path.with_name(path.name + '.lock')
+        with lock_path.open('a+') as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             try:
-                with tmp.open('x', encoding='utf-8') as stream:
-                    json.dump(events, stream, ensure_ascii=False, indent=2)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(tmp, path)
+                events = _stock_records(path)
+                balance = _pds_stock_balances(request).get(part_id, 0)
+                if balance + payload.delta < 0:
+                    raise HTTPException(409, 'Cannot reduce stock below zero')
+                if payload.delta == 0:
+                    raise HTTPException(422, 'Stock adjustment must change the quantity')
+                event = {'id': uuid.uuid4().hex, 'part_id': part_id, 'delta': payload.delta,
+                         'reason': payload.reason.strip(), 'actor': actor,
+                         'created_at': datetime.now(timezone.utc).isoformat()}
+                events.append(event)
+                tmp = path.with_name('.' + path.name + '.' + uuid.uuid4().hex + '.tmp')
+                try:
+                    with tmp.open('x', encoding='utf-8') as stream:
+                        json.dump(events, stream, ensure_ascii=False, indent=2)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(tmp, path)
+                finally:
+                    tmp.unlink(missing_ok=True)
+                return {'ok': True, 'part_id': part_id, 'stock_on_hand': balance + payload.delta,
+                        'event_id': event['id'], 'verified': True}
             finally:
-                tmp.unlink(missing_ok=True)
-            return {'ok': True, 'part_id': part_id, 'stock_on_hand': balance + payload.delta,
-                    'event_id': event['id'], 'verified': True}
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 class PartPayload(BaseModel):
@@ -363,6 +382,13 @@ class PartPayload(BaseModel):
     ship_length_in: float | str = ""
     ship_width_in: float | str = ""
     ship_height_in: float | str = ""
+    ship_profile: str = Field(default="", max_length=80)
+    ship_profile_basis: str = Field(default="", max_length=1500)
+    price_source_url: str = Field(default="", max_length=1500)
+    price_source_date: str = Field(default="", max_length=1500)
+    price_kind: str = Field(default="", max_length=1500)
+    price_unit: str = Field(default="", max_length=32)
+    verification_status: str = Field(default="", max_length=1500)
     core_return_required: bool = False
     core_charge: float | str = ""  # Internal only; not automatically charged
     store_inquiry_only: bool = False
@@ -422,6 +448,29 @@ def _part_https_url(value: str) -> str:
     return url
 
 
+_PART_REFERENCE_FIELDS = ("ship_profile", "ship_profile_basis", "price_source_url",
+                          "price_source_date", "price_kind", "price_unit", "verification_status")
+_PART_PRICE_UNITS = {"each", "pair", "set", "kit", "foot", "inch", "roll", "box",
+                     "case", "pack", "sheet", "unknown", ""}
+_PART_SHIP_PROFILES = {"", "hardware_small", "lockset", "closer", "closer_arm",
+                       "exit_device", "power_hardware", "quote_only"}
+
+
+def _part_reference_value(key: str, value: str) -> str:
+    value = _norm(value)
+    if key == "price_source_url":
+        return _part_https_url(value)
+    if key == "price_unit":
+        value = value.lower().rstrip(".")
+        value = {"ea": "each", "ft": "foot", "in": "inch", "st": "set",
+                 "bx": "box", "pr": "pair", "pk": "pack"}.get(value, value)
+        if value not in _PART_PRICE_UNITS:
+            raise HTTPException(422, "Invalid part price unit")
+    if key == "ship_profile" and value not in _PART_SHIP_PROFILES:
+        raise HTTPException(422, "Invalid shipping package profile")
+    return value
+
+
 @router.get("/parts")
 def list_parts(
     request: Request,
@@ -430,13 +479,15 @@ def list_parts(
     limit: int = 500,
 ):
     _require_key(request, x_api_key)
-    data = _read_json_file(_parts_path(request), {"items": []})
+    data = _read_parts_catalog(_parts_path(request))
     items = data.get("items", []) if isinstance(data, dict) else []
     qn = _norm(q).lower()
     balances = _pds_stock_balances(request)
     out = []
     for item in items:
         if not isinstance(item, dict):
+            continue
+        if item.get("catalog_archived") is True:
             continue
         row = {
             "id": _norm(item.get("id")),
@@ -468,6 +519,8 @@ def list_parts(
         row["store_inquiry_only"] = item.get("store_inquiry_only") is True
         for key in ("ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in"):
             row[key] = item.get(key, "")
+        for key in _PART_REFERENCE_FIELDS + ("list_price_reference", "price_basis", "review_status", "notes"):
+            row[key] = item.get(key, "")
         hay = " ".join([row["manufacturer"], row["part_number"], row["description"], row["supplier"], row["supplier_quote_number"], row["item_type"]]).lower()
         if qn and qn not in hay:
             continue
@@ -479,110 +532,120 @@ def list_parts(
 
 @router.post("/parts")
 def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
-    _require_key(request, x_api_key)
-    if payload.item_type not in ("part", "service"):
-        raise HTTPException(400, "Catalog item must be a part or service")
-    if payload.item_type == "service" and payload.min_stock is not None:
-        raise HTTPException(400, "Services cannot have stock thresholds")
-    path = _parts_path(request)
-    data = _read_json_file(path, {"items": []})
-    items = data.get("items", []) if isinstance(data, dict) else []
-    item = {
-        "id": uuid.uuid4().hex,
-        "item_type": payload.item_type,
-        "manufacturer": _norm(payload.manufacturer),
-        "part_number": _norm(payload.part_number),
-        "supplier": _norm(payload.supplier),
-        "description": _norm(payload.description),
-        "price": payload.price,
-        "supplier_rate": payload.supplier_rate,
-        "supplier_quote_number": _norm(payload.supplier_quote_number),
-        "supplier_quote_id": _norm(payload.supplier_quote_id),
-        "min_stock": payload.min_stock,
-        "image_url": _part_https_url(payload.image_url) if not payload.image_url.startswith("/moses/part-image/pds/") else payload.image_url,
-        "product_url": _part_https_url(payload.product_url),
-    }
-    if payload.store_segment not in ("commercial", "residential", "both"):
-        raise HTTPException(422, "Invalid storefront section")
-    item["store_segment"] = payload.store_segment
-    item["category"] = payload.category
-    item["core_return_required"] = payload.core_return_required
-    item["core_charge"] = _core_amount(payload.core_charge)
-    item["store_inquiry_only"] = payload.store_inquiry_only
-    for key in ("ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in"):
-        item[key] = _shipping_measurement(getattr(payload, key))
-    items.append(item)
-    data = {"items": items}
-    _write_json_file(path, data)
-    return {"ok": True, "item": item}
+    with catalog_lock(_parts_path(request)):
+        _require_key(request, x_api_key)
+        if payload.item_type not in ("part", "service"):
+            raise HTTPException(400, "Catalog item must be a part or service")
+        if payload.item_type == "service" and payload.min_stock is not None:
+            raise HTTPException(400, "Services cannot have stock thresholds")
+        path = _parts_path(request)
+        data = _read_parts_catalog(path)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        item = {
+            "id": uuid.uuid4().hex,
+            "item_type": payload.item_type,
+            "manufacturer": _norm(payload.manufacturer),
+            "part_number": _norm(payload.part_number),
+            "supplier": _norm(payload.supplier),
+            "description": _norm(payload.description),
+            "price": payload.price,
+            "supplier_rate": payload.supplier_rate,
+            "supplier_quote_number": _norm(payload.supplier_quote_number),
+            "supplier_quote_id": _norm(payload.supplier_quote_id),
+            "min_stock": payload.min_stock,
+            "image_url": _part_https_url(payload.image_url) if not payload.image_url.startswith("/moses/part-image/pds/") else payload.image_url,
+            "product_url": _part_https_url(payload.product_url),
+        }
+        if payload.store_segment not in ("commercial", "residential", "both"):
+            raise HTTPException(422, "Invalid storefront section")
+        item["store_segment"] = payload.store_segment
+        item["category"] = payload.category
+        item["core_return_required"] = payload.core_return_required
+        item["core_charge"] = _core_amount(payload.core_charge)
+        item["store_inquiry_only"] = payload.store_inquiry_only
+        for key in ("ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in"):
+            item[key] = _shipping_measurement(getattr(payload, key))
+        for key in _PART_REFERENCE_FIELDS:
+            item[key] = _part_reference_value(key, getattr(payload, key))
+        items.append(item)
+        data = {**data, "items": items}
+        atomic_json(path, data)
+        return {"ok": True, "item": item}
 
 
 @router.put("/parts/{part_id}")
 def update_part(request: Request, part_id: str, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
-    _require_key(request, x_api_key)
-    if payload.item_type not in ("part", "service"):
-        raise HTTPException(400, "Catalog item must be a part or service")
-    if payload.item_type == "service" and payload.min_stock is not None:
-        raise HTTPException(400, "Services cannot have stock thresholds")
-    path = _parts_path(request)
-    data = _read_json_file(path, {"items": []})
-    items = data.get("items", []) if isinstance(data, dict) else []
-    for i, item in enumerate(items):
-        if _norm(item.get("id")) == _norm(part_id):
-            if payload.item_type != item.get("item_type", "part"):
-                raise HTTPException(409, "Catalog item type is fixed after creation; create a new part or service instead")
-            item["item_type"] = payload.item_type
-            item["manufacturer"] = _norm(payload.manufacturer)
-            item["part_number"] = _norm(payload.part_number)
-            item["supplier"] = _norm(payload.supplier)
-            item["description"] = _norm(payload.description)
-            item["price"] = payload.price
-            item["supplier_rate"] = payload.supplier_rate
-            item["supplier_quote_number"] = _norm(payload.supplier_quote_number)
-            item["supplier_quote_id"] = _norm(payload.supplier_quote_id)
-            item["min_stock"] = payload.min_stock
-            item["image_url"] = _part_https_url(payload.image_url) if not payload.image_url.startswith("/moses/part-image/pds/") else payload.image_url
-            item["product_url"] = _part_https_url(payload.product_url)
-            # Preserve core settings when an older integration omits these optional fields.
-            fields_set = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
-            if "store_segment" in fields_set:
-                if payload.store_segment not in ("commercial", "residential", "both"):
-                    raise HTTPException(422, "Invalid storefront section")
-                item["store_segment"] = payload.store_segment
-            if "category" in fields_set:
-                item["category"] = payload.category
-            if "core_return_required" in fields_set:
-                item["core_return_required"] = payload.core_return_required
-            if "core_charge" in fields_set:
-                item["core_charge"] = _core_amount(payload.core_charge)
-            if "store_inquiry_only" in fields_set:
-                item["store_inquiry_only"] = payload.store_inquiry_only
-            # Older code that omits shipping fields must not erase saved measurements.
-            given = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
-            for key in ("ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in"):
-                if key in given:
-                    item[key] = _shipping_measurement(getattr(payload, key))
-            items[i] = item
-            _write_json_file(path, {"items": items})
-            return {"ok": True, "item": item}
-    raise HTTPException(status_code=404, detail="Part not found")
+    with catalog_lock(_parts_path(request)):
+        _require_key(request, x_api_key)
+        if payload.item_type not in ("part", "service"):
+            raise HTTPException(400, "Catalog item must be a part or service")
+        if payload.item_type == "service" and payload.min_stock is not None:
+            raise HTTPException(400, "Services cannot have stock thresholds")
+        path = _parts_path(request)
+        data = _read_parts_catalog(path)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        for i, item in enumerate(items):
+            if _norm(item.get("id")) == _norm(part_id):
+                if item.get("catalog_archived") is True:
+                    raise HTTPException(409, "Restore the import batch before editing this archived part")
+                if payload.item_type != item.get("item_type", "part"):
+                    raise HTTPException(409, "Catalog item type is fixed after creation; create a new part or service instead")
+                item["item_type"] = payload.item_type
+                item["manufacturer"] = _norm(payload.manufacturer)
+                item["part_number"] = _norm(payload.part_number)
+                item["supplier"] = _norm(payload.supplier)
+                item["description"] = _norm(payload.description)
+                item["price"] = payload.price
+                item["supplier_rate"] = payload.supplier_rate
+                item["supplier_quote_number"] = _norm(payload.supplier_quote_number)
+                item["supplier_quote_id"] = _norm(payload.supplier_quote_id)
+                item["min_stock"] = payload.min_stock
+                item["image_url"] = _part_https_url(payload.image_url) if not payload.image_url.startswith("/moses/part-image/pds/") else payload.image_url
+                item["product_url"] = _part_https_url(payload.product_url)
+                # Preserve core settings when an older integration omits these optional fields.
+                fields_set = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
+                if "store_segment" in fields_set:
+                    if payload.store_segment not in ("commercial", "residential", "both"):
+                        raise HTTPException(422, "Invalid storefront section")
+                    item["store_segment"] = payload.store_segment
+                if "category" in fields_set:
+                    item["category"] = payload.category
+                if "core_return_required" in fields_set:
+                    item["core_return_required"] = payload.core_return_required
+                if "core_charge" in fields_set:
+                    item["core_charge"] = _core_amount(payload.core_charge)
+                if "store_inquiry_only" in fields_set:
+                    item["store_inquiry_only"] = payload.store_inquiry_only
+                # Older code that omits shipping fields must not erase saved measurements.
+                given = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
+                for key in ("ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in"):
+                    if key in given:
+                        item[key] = _shipping_measurement(getattr(payload, key))
+                for key in _PART_REFERENCE_FIELDS:
+                    if key in given:
+                        item[key] = _part_reference_value(key, getattr(payload, key))
+                items[i] = item
+                atomic_json(path, {**data, "items": items})
+                return {"ok": True, "item": item}
+        raise HTTPException(status_code=404, detail="Part not found")
 
 
 @router.delete("/parts/{part_id}")
 def delete_part(request: Request, part_id: str, x_api_key: Optional[str] = Header(default=None)):
-    _require_key(request, x_api_key)
-    path = _parts_path(request)
-    data = _read_json_file(path, {"items": []})
-    items = data.get("items", []) if isinstance(data, dict) else []
-    from app.routers.pds_van_stock import _read as _read_van_stock, _path as _van_stock_path
-    van_data = _read_van_stock(_van_stock_path(request))
-    if any(part_id in v.get('items', {}) for v in van_data['vans'].values()) or any(ev.get('part_id') == part_id for ev in van_data['events']):
-        raise HTTPException(409, 'Cannot delete a part linked to van stock')
-    if _norm(part_id) in _pds_stock_balances(request):
-        raise HTTPException(409, "Cannot delete a part with inventory history; retain the master record")
-    items = [x for x in items if _norm(x.get("id")) != _norm(part_id)]
-    _write_json_file(path, {"items": items})
-    return {"ok": True}
+    with catalog_lock(_parts_path(request)):
+        _require_key(request, x_api_key)
+        path = _parts_path(request)
+        data = _read_parts_catalog(path)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        from app.routers.pds_van_stock import _read as _read_van_stock, _path as _van_stock_path
+        van_data = _read_van_stock(_van_stock_path(request))
+        if any(part_id in v.get('items', {}) for v in van_data['vans'].values()) or any(ev.get('part_id') == part_id for ev in van_data['events']):
+            raise HTTPException(409, 'Cannot delete a part linked to van stock')
+        if _norm(part_id) in _pds_stock_balances(request):
+            raise HTTPException(409, "Cannot delete a part with inventory history; retain the master record")
+        items = [x for x in items if _norm(x.get("id")) != _norm(part_id)]
+        atomic_json(path, {**data, "items": items})
+        return {"ok": True}
 
 
 class TimeCardRow(BaseModel):

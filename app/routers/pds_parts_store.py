@@ -38,13 +38,25 @@ STATES = {"requested", "needs_quote", "contacted", "cancelled", "paid", "supplie
 SHIP_ORIGIN_ZIP = '92025'
 SHIP_FIELDS = ('ship_weight_lb', 'ship_length_in', 'ship_width_in', 'ship_height_in')
 SHIP_REGIONS = ('local', 'california', 'west', 'central', 'east')
+PRICE_UNITS = ('each', 'pair', 'set', 'kit', 'foot', 'inch', 'roll', 'box', 'case', 'pack', 'sheet', 'unknown')
+# Editable PDS starting assumptions for ONE sellable unit, not measured product
+# specifications. Nothing is written back to the part's measurement fields.
+DEFAULT_PACKAGE_PROFILES = {
+    'hardware_small': {'label': 'Small repair hardware', 'weight_lb': 2, 'length_in': 10, 'width_in': 8, 'height_in': 4},
+    'lockset': {'label': 'Locks, levers and locksets', 'weight_lb': 5, 'length_in': 12, 'width_in': 10, 'height_in': 6},
+    'closer': {'label': 'Door closers', 'weight_lb': 12, 'length_in': 18, 'width_in': 10, 'height_in': 6},
+    'closer_arm': {'label': 'Closer arms', 'weight_lb': 4, 'length_in': 18, 'width_in': 8, 'height_in': 4},
+    'exit_device': {'label': 'Exit devices / long hardware up to 36 in', 'weight_lb': 16, 'length_in': 44, 'width_in': 8, 'height_in': 6},
+    'power_hardware': {'label': 'Electric lock hardware and kits', 'weight_lb': 6, 'length_in': 14, 'width_in': 10, 'height_in': 6},
+}
 # Estimation factors for PDS, NOT carrier tariffs. PDS may edit from Orders.
 DEFAULT_SHIPPING = {'origin_zip': SHIP_ORIGIN_ZIP, 'handling_cents': 250, 'dim_divisor': 139,
  'regions': {'local': {'base_cents': 995, 'per_lb_cents': 125},
              'california': {'base_cents': 1395, 'per_lb_cents': 165},
              'west': {'base_cents': 1795, 'per_lb_cents': 225},
              'central': {'base_cents': 2195, 'per_lb_cents': 285},
-             'east': {'base_cents': 2695, 'per_lb_cents': 350}}}
+             'east': {'base_cents': 2695, 'per_lb_cents': 350}},
+ 'package_profiles': DEFAULT_PACKAGE_PROFILES}
 
 
 def _now():
@@ -55,27 +67,49 @@ def _enabled(name):
     return os.getenv(name, "").strip().lower() == "true"
 
 
+def _flag(value):
+    return value is True or str(value or '').strip().casefold() in ('true', 'yes', '1', 'on')
+
+
+def _part_words(row):
+    return ' '.join(str(row.get(k) or '') for k in
+                    ('name', 'description', 'part_number', 'manufacturer')).casefold()
+
+
+def _ordinary_power_hardware(words):
+    """Lock electrification is not an automatic pedestrian-door operator."""
+    return bool(re.search(
+        r'\b(?:mlrk\w*|qel|rex|request[ -]to[ -]exit|latch retraction|'
+        r'electric(?:al)? strike|electrified (?:lock|trim)|magnetic lock|maglock|'
+        r'motorized (?:exit device|(?:mortise )?lock)|exit device motor|'
+        r'power supply|power supplies|door contact|security (?:motion )?sensor|'
+        r'door position (?:sensor|switch)|keypad|card reader|proximity reader|'
+        r'access[ -]control (?:sensor|relay|power|controller)|lock controller)\b', words))
+
+
 def _category(row):
     selected = str(row.get('category') or '').strip()
     if selected in CATEGORIES:
         return selected
-    words = " ".join(str(row.get(k) or "") for k in ("part_number", "manufacturer", "description")).lower()
+    words = _part_words(row)
+    if _auto_door_part(row):
+        return "Automatic Doors"
     if any(x in words for x in ("spring hinge", "self closing hinge", "self-closing hinge")):
         return "Spring Hinges"
     if any(x in words for x in ("lever", "knob", "passage set", "privacy set", "handleset")) and 'exit device' not in words:
         return "Levers & Knobs"
     if 'deadbolt' in words or 'dead lock' in words:
         return "Deadbolts"
-    if any(x in words for x in ("threshold", "weatherstrip", "weather seal", "door sweep")):
+    if any(x in words for x in ("threshold", "weatherstrip", "weather seal", "door sweep", "door bottom", "drop seal")):
         return "Thresholds & Seals"
     if any(x in words for x in ("pocket door", "barn door", "sliding door track")):
         return "Pocket & Sliding Door"
-    if any(x in words for x in ("exit device", "panic", "crash bar", "push bar", "pushbar", "von duprin", "rim device")):
+    if any(x in words for x in ("exit device", "panic", "crash bar", "push bar", "pushbar", "von duprin", "rim device", "latch retraction", "mlrk")):
         return "Exit Devices"
     if any(x in words for x in ("closer", "lcn ", "surface closer")):
         return "Door Closers"
-    if any(x in words for x in ("automatic", "operator", "presence sensor", "activation sensor", "motion sensor", "handicap opener", "actuator", "controller", "control board", "motor", "gearbox", "drive assembly")):
-        return "Automatic Doors"
+    if _ordinary_power_hardware(words):
+        return "Smart Locks & Electronics"
     if any(x in words for x in ("hinge", "pivot", "continuous hinge", "offset pivot")):
         return "Hinges & Pivots"
     if any(x in words for x in ("lock", "latch", "strike", "cylinder", "deadbolt", "electrified trim")):
@@ -92,16 +126,22 @@ def _auto_door_part(row):
     Even where a legacy item was categorized as a closer/exit device, an
     automatic-door part still cannot reach a Stripe Checkout Session.
     """
-    words = " ".join(str(row.get(k) or "") for k in
-                     ("description", "part_number", "manufacturer")).casefold()
-    if _category(row) == "Automatic Doors":
+    if str(row.get('category') or '').strip() == 'Automatic Doors':
         return True
-    return any(key in words for key in (
-        "automatic door", "automatic sliding", "automatic swing",
-        "operator", "controller", "control board", "motor", "gearbox",
-        "drive assembly", "drive unit", "activation sensor", "presence sensor",
-        "motion sensor", "handicap opener", "actuator", "pedestrian sensor",
-    ))
+    words = _part_words(row)
+    # A mechanical automatic door bottom/drop seal does not open the door.
+    words = re.sub(r'\bautomatic door (?:bottoms?|sweeps?|seals?)\b', 'door seal', words)
+    if re.search(r'\b(?:automatic (?:door|sliding|swing)|pedestrian door|'
+                 r'door operator|swing operator|sliding operator|handicap opener|'
+                 r'automatic opener|low[ -]energy operator)\b', words):
+        return True
+    # Keep explicit automation evidence above this exception: an operator with
+    # an access-control interface is still an automatic-door part.
+    if _ordinary_power_hardware(words):
+        return False
+    return bool(re.search(r'\b(?:operator|controller|control board|motor|motorized|'
+                          r'gearbox|drive assembly|drive unit|activation sensor|'
+                          r'presence sensor|motion sensor|actuator|pedestrian sensor)\b', words))
 
 
 def _has_core_charge(row):
@@ -117,8 +157,8 @@ def _has_core_charge(row):
 
 def _inquiry_only(row):
     # Specialty/core flags fail closed: no automatic core billing or refunds.
-    return (row.get("store_inquiry_only") is True or
-            row.get("core_return_required") is True or
+    return (_flag(row.get("store_inquiry_only")) or
+            _flag(row.get("core_return_required")) or
             _has_core_charge(row) or _auto_door_part(row))
 
 
@@ -132,7 +172,7 @@ def _cents(value):
         d = Decimal(s)
     except (InvalidOperation, ValueError):
         return None
-    if not d.is_finite() or d < Decimal("0.50") or d > Decimal("100000.00"):
+    if not d.is_finite() or d < Decimal("0.01") or d > Decimal("100000.00"):
         return None
     n = d * 100
     if n != n.to_integral_value():
@@ -149,7 +189,9 @@ def _raw_items(request):
         raise HTTPException(503, "Parts catalog temporarily unavailable") from exc
     if not isinstance(stored, dict) or not isinstance(stored.get("items"), list):
         raise HTTPException(503, "Parts catalog needs review")
-    return [r for r in stored["items"] if isinstance(r, dict) and r.get("item_type", "part") != "service"]
+    return [r for r in stored["items"] if isinstance(r, dict)
+            and r.get("item_type", "part") != "service"
+            and r.get('catalog_archived') is not True]
 
 
 def _store_segment(row):
@@ -180,9 +222,11 @@ def _public_item(row):
     return {"id": part_id, "part_number": number, "description": title,
             "manufacturer": manufacturer, "category": _category(row),
             "store_segment": _store_segment(row),
-            "price_cents": _cents(row.get("price")), "image_url": image_url,
+            "price_cents": _cents(row.get("price")),
+            "price_unit": row.get('price_unit') if row.get('price_unit') in PRICE_UNITS else '',
+            "image_url": image_url,
             "inquiry_only": _inquiry_only(row),
-            "core_review": (bool(row.get("core_return_required")) or
+            "core_review": (_flag(row.get("core_return_required")) or
                             _has_core_charge(row) or _auto_door_part(row))}
 
 
@@ -245,7 +289,7 @@ def _validate_shipping_settings(value):
         raise ValueError('Shipping origin must remain Escondido 92025')
     if type(value.get('handling_cents')) is not int or not 0 <= value['handling_cents'] <= 20000:
         raise ValueError('Handling fee out of range')
-    if type(value.get('dim_divisor')) is not int or value['dim_divisor'] not in (139, 166):
+    if type(value.get('dim_divisor')) is not int or not 100 <= value['dim_divisor'] <= 300:
         raise ValueError('Invalid dimensional divisor')
     groups = value.get('regions')
     if not isinstance(groups, dict) or set(groups) != set(SHIP_REGIONS):
@@ -255,7 +299,28 @@ def _validate_shipping_settings(value):
             raise ValueError('Invalid shipping region')
         if any(type(row[k]) is not int or not 0 <= row[k] <= 20000 for k in row):
             raise ValueError('Shipping rate out of range')
-    return value
+    # Existing 596/598 rate files remain valid. Supply profile defaults in memory
+    # without rewriting their rates or claiming that part measurements exist.
+    profiles = value.get('package_profiles', DEFAULT_PACKAGE_PROFILES)
+    if not isinstance(profiles, dict) or set(profiles) != set(DEFAULT_PACKAGE_PROFILES):
+        raise ValueError('Missing or invalid package profiles')
+    clean_profiles = {}
+    for key, profile in profiles.items():
+        if not isinstance(profile, dict) or set(profile) != {'label', 'weight_lb', 'length_in', 'width_in', 'height_in'}:
+            raise ValueError('Invalid package profile')
+        label = profile['label']
+        if (not isinstance(label, str) or not 1 <= len(label.strip()) <= 70
+                or any(ord(c) < 32 for c in label)):
+            raise ValueError('Package profile needs a short label')
+        numbers = {field: profile[field] for field in ('weight_lb', 'length_in', 'width_in', 'height_in')}
+        if any(type(n) not in (int, float) or not math.isfinite(n) or not 0 < n <= 500
+               for n in numbers.values()):
+            raise ValueError('Package profile measurements must be positive numbers up to 500')
+        clean_profiles[key] = {'label': label.strip(), **numbers}
+    return {'origin_zip': SHIP_ORIGIN_ZIP, 'handling_cents': value['handling_cents'],
+            'dim_divisor': value['dim_divisor'],
+            'regions': {key: dict(groups[key]) for key in SHIP_REGIONS},
+            'package_profiles': clean_profiles}
 
 
 def _shipping_settings(request):
@@ -292,8 +357,9 @@ def _shipping_zone(zipcode):
     if not re.fullmatch(r'\d{5}', zipcode) or zipcode == '00000':
         return None
     number = int(zipcode)
-    if 99500 <= number <= 99999 or 96700 <= number <= 96999:
-        return None  # Alaska, Hawaii: carrier quote required
+    if (99500 <= number <= 99999 or 96200 <= number <= 96999
+            or 600 <= number <= 999 or 9000 <= number <= 9999 or 34000 <= number <= 34099):
+        return None  # Outside the PDS contiguous-US estimate table.
     if 92000 <= number <= 92999: return 'local'
     if 90000 <= number <= 96199: return 'california'
     if 80000 <= number <= 99999: return 'west'
@@ -313,11 +379,78 @@ def _measurement(item, key):
         return None
 
 
-def _shipping_estimate(request, lines, postal_code):
-    """Conservative rate: per-unit package billing at the larger of DIM or weight.
+def _long_shipping_part(item):
+    words = _part_words(item)
+    # A staff-profiled electric strike can fit a vertical-rod exit device without
+    # containing the rods. Require the item's own subject to be a strike; a rod
+    # or complete exit device merely mentioning a strike stays protected.
+    if (str(item.get('ship_profile') or '').strip() == 'power_hardware'
+            and any(re.match(r'^electric(?:al)? strike\s+(?:for|compatible with)\s+(?:surface\s+)?vertical[ -]rod\b',
+                             str(item.get(key) or '').strip().casefold())
+                    for key in ('name', 'description'))):
+        words = re.sub(r'\b(for|compatible with)\s+(?:surface\s+)?vertical[ -]rod\b',
+                       r'\1 compatible latch', words)
+    return (item.get('price_unit') in ('foot', 'inch') or any(term in words for term in (
+        'continuous hinge', 'threshold', 'weatherstrip', 'weather seal',
+        'door sweep', 'door bottom', 'drop seal', 'astragal', 'full-length',
+        'full length', 'pocket door track', 'sliding door track', 'barn door track',
+        'vertical rod', 'top rod', 'bottom rod',
+    )))
 
-    This is a configurable internal ESTIMATE, never a live carrier quote.
-    Shipping from a supplier rather than PDS may need separate review.
+
+def _profiled_standard_length(item):
+    """A staff-assigned long parcel may cover a stated, fixed product length.
+
+    Product length is only an eligibility check. The package still uses the
+    explicitly estimated profile, never a fabricated measured package.
+    """
+    if (str(item.get('ship_profile') or '').strip() != 'exit_device'
+            or item.get('price_unit') in ('foot', 'inch')):
+        return False
+    words = _part_words(item)
+    if re.search(r'\b(?:custom|variable|cut[ -]to[ -](?:length|size|order)|per (?:foot|inch))\b', words):
+        return False
+    lengths = [Decimal(n) for n in re.findall(
+        r'(?<![\d./])(\d+(?:\.\d+)?)\s*(?:[ -]*(?:inches|inch|in)\b|["″])', words)]
+    return bool(lengths) and all(0 < length <= 36 for length in lengths)
+
+
+def _package_profile(item):
+    """Choose only a recognizable standard-hardware profile; unknowns are quoted."""
+    chosen = str(item.get('ship_profile') or '').strip()
+    if chosen:
+        return chosen if chosen in DEFAULT_PACKAGE_PROFILES else None
+    words = _part_words(item)
+    category = _category(item)
+    if _ordinary_power_hardware(words):
+        return 'power_hardware'
+    # Whole-word arm avoids matching alarm; automatic-door arms are locked out
+    # separately. This covers ordinary 3010-S top arms without a special SKU rule.
+    if re.search(r'\barm\b', words):
+        return 'closer_arm'
+    if re.search(r'\b(?:screws?|fasteners?|end[ -]?caps?|clips?|rollers?|sliders?|'
+                 r'spacers?|bushings?|brackets?|adapters?|mounting plates?|'
+                 r'soffit plates?|arm shoes?|covers?|flush bolts?|rod guides?)\b', words):
+        return 'hardware_small'
+    if category == 'Door Closers':
+        return 'closer'
+    if category == 'Exit Devices':
+        return 'hardware_small' if re.search(r'\b(?:trim|latch|dogging|repair kit)\b', words) else 'exit_device'
+    if category in ('Locks & Latches', 'Levers & Knobs', 'Deadbolts'):
+        return 'lockset'
+    if category in ('Hinges & Pivots', 'Spring Hinges'):
+        return 'hardware_small'
+    if category == 'Smart Locks & Electronics':
+        return 'power_hardware'
+    return None
+
+
+def _shipping_estimate(request, lines, postal_code):
+    """PDS estimate using one package per sellable unit, quantity and region.
+
+    Each unit uses the larger of rounded weight and dimensional weight. Measured
+    fields override editable profile assumptions; no assumptions become master
+    measurements. This is not a live carrier quote or a carrier selection.
     """
     settings = _shipping_settings(request)
     zone = _shipping_zone(postal_code)
@@ -325,35 +458,64 @@ def _shipping_estimate(request, lines, postal_code):
               'zone': zone, 'package_count': sum(x['qty'] for x in lines),
               'billable_weight_lb': None, 'shipping_cents': None,
               'quote_required': True, 'method': 'staff_quote',
+              'package_basis': None, 'uses_estimated_packaging': False,
+              'basis_note': '', 'package_sources': [],
               'reason': 'Enter a 5-digit shipping ZIP' if not postal_code else 'Carrier shipping quote required'}
     if zone is None:
         return result
     master = {str(x.get('id')): x for x in _raw_items(request)}
     billed_weight = 0
-    missing = []
+    sources = []
     for line in lines:
-        item = master.get(line['id'], {})
+        item = master.get(line['id'])
+        if item is None or _inquiry_only(item):
+            result['reason'] = 'This item requires a PDS quote before shipping'
+            return result
+        if str(item.get('ship_profile') or '').strip() == 'quote_only':
+            result['reason'] = 'This item requires a shipping quote'
+            return result
         dimensions = [_measurement(item, key) for key in SHIP_FIELDS]
+        if any(value is None and item.get(key) is not None and str(item.get(key)).strip()
+               for key, value in zip(SHIP_FIELDS, dimensions)):
+            result['reason'] = 'Shipping details need PDS confirmation'
+            return result
+        profile_key = None
         if any(value is None for value in dimensions):
-            missing.append(line.get('part_number') or line['id'])
-            continue
+            if _long_shipping_part(item) and not _profiled_standard_length(item):
+                result['reason'] = 'Long or custom-length hardware requires a shipping quote'
+                return result
+            profile_key = _package_profile(item)
+            if profile_key is None:
+                result['reason'] = 'Shipping for this item needs PDS confirmation'
+                return result
+            profile = settings['package_profiles'][profile_key]
+            dimensions = [value if value is not None else Decimal(str(profile[key.removeprefix('ship_')]))
+                          for key, value in zip(SHIP_FIELDS, dimensions)]
         weight, length, width, height = dimensions
-        if length > 48 or weight > 70 or length + 2 * (width + height) > 130:
+        longest, middle, shortest = sorted((length, width, height), reverse=True)
+        if longest > 48 or weight > 70 or longest + 2 * (middle + shortest) > 130:
             result['reason'] = 'Oversize part: carrier quote required'
             return result
         dim_weight = math.ceil(math.ceil(length) * math.ceil(width) * math.ceil(height) / settings['dim_divisor'])
         billed_weight += max(1, math.ceil(weight), dim_weight) * line['qty']
-    if missing:
-        result['reason'] = 'Package measurements needed: ' + ', '.join(missing[:8])
-        result['missing_parts'] = missing
-        return result
+        sources.append({'id': line['id'], 'part_number': line.get('part_number', ''),
+                        'qty': line['qty'], 'basis': 'profile' if profile_key else 'measured',
+                        'profile': profile_key or '',
+                        'label': settings['package_profiles'][profile_key]['label'] if profile_key else 'Measured package'})
     region = settings['regions'][zone]
     amount = region['base_cents'] + settings['handling_cents'] + billed_weight * region['per_lb_cents']
     if amount > 50000 or billed_weight > 250:
         result['reason'] = 'Large shipment: carrier quote required'
         return result
+    estimated = any(source['basis'] == 'profile' for source in sources)
+    measured = any(source['basis'] == 'measured' for source in sources)
     result.update(shipping_cents=amount, billable_weight_lb=billed_weight,
-                  quote_required=False, method='estimated_ground', reason='')
+                  quote_required=False, method='estimated_ground', reason='',
+                  uses_estimated_packaging=estimated, package_sources=sources,
+                  package_basis='mixed' if estimated and measured else 'profile' if estimated else 'measured',
+                  basis_note=('Uses standard packaging estimates where measurements are unavailable. '
+                              if estimated else 'Uses recorded package measurements. ')
+                  + 'Quantity and destination ZIP are included. PDS confirms the carrier and actual cost.')
     return result
 
 
@@ -506,7 +668,7 @@ def _price_lines(request, entries):
             raise HTTPException(409, 'A selected item needs a current price review')
         if p['inquiry_only']:
             raise HTTPException(409, 'This part requires a direct quote and core review. Remove it from the cart.')
-        lines.append({**{k: p[k] for k in ('id', 'description', 'part_number', 'manufacturer', 'price_cents')}, 'qty': entry.qty})
+        lines.append({**{k: p[k] for k in ('id', 'description', 'part_number', 'manufacturer', 'price_cents', 'price_unit')}, 'qty': entry.qty})
     if sum(x['price_cents'] * x['qty'] for x in lines) > 2000000:
         raise HTTPException(422, 'Large orders require a manual quote')
     return lines
@@ -526,12 +688,13 @@ def cart_quote(request: Request, payload: Cart):
             _, shipping, _ = _payment_settings()
         except HTTPException:
             pass
+    payment_available = mode != 'off' and shipping is not None and subtotal + shipping >= 50
     return {'lines': lines, 'subtotal_cents': subtotal, 'shipping_cents': shipping,
             'shipping_estimate': estimate,
             'before_tax_cents': subtotal + shipping if shipping is not None else None,
-            'tax_note': 'Calculated at Stripe checkout' if mode != 'off' and shipping is not None else 'Confirmed before payment',
-            'checkout_mode': mode if shipping is not None else 'off',
-            'payment_available': mode != 'off' and shipping is not None}
+            'tax_note': 'Calculated at Stripe checkout' if payment_available else 'Confirmed before payment',
+            'checkout_mode': mode if payment_available else 'off',
+            'payment_available': payment_available}
 
 
 
@@ -752,6 +915,10 @@ def checkout(request: Request, cart: Cart):
     else:
         shipping = estimate['shipping_cents']
     subtotal = sum(line['price_cents'] * line['qty'] for line in lines)
+    # USD minimum applies to the payment, not an individual unit price.
+    # https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts
+    if subtotal + shipping < 50:
+        raise HTTPException(409, 'Card payment requires at least $0.50 including shipping. Submit an order request instead.')
     name, email, phone = cart.name.strip(), cart.email.strip().lower(), cart.phone.strip()
     if email and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
         raise HTTPException(422, 'Enter a valid email address')

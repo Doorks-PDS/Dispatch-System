@@ -18409,147 +18409,230 @@ function renderDataUploadView() {
     setWorkspace("Data Import");
     clearWorkspaceActions();
 
-    const root = document.createElement("div");
-    const card = document.createElement("div");
-    card.className = "card";
+    const icons = {
+      upload: '<path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+      parts: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 5v9l9 5 9-5V8M12 13v9M7 6l10 6"/>',
+      customers: '<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M17 4a3 3 0 0 1 0 6m1 4a5 5 0 0 1 3 5v2"/>',
+      vendors: '<path d="M3 21V7l9-4 9 4v14M3 21h18M7 10h2m6 0h2M7 14h2m6 0h2M10 21v-4h4v4"/>',
+      contacts: '<rect x="5" y="3" width="15" height="18" rx="2"/><circle cx="12.5" cy="9" r="2"/><path d="M9 17v-1a3.5 3.5 0 0 1 7 0v1M3 7h3M3 12h3M3 17h3"/>',
+      addresses: '<path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/>',
+      service_vendors: '<path d="M14 6a5 5 0 0 0-6 6L3 17a2.8 2.8 0 0 0 4 4l5-5a5 5 0 0 0 6-6l-4 3-3-3 3-4Z"/>',
+      document: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 13h8M8 17h5"/>',
+      history: '<path d="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l3 2"/>',
+      check: '<path d="m5 12 4 4L19 6"/>'
+    };
+    const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[name]+'</svg>';
+    const importTypes = [
+      ['parts', 'Parts catalog', 'Commercial & residential parts'],
+      ['customers', 'Customers', 'Companies & customer records'],
+      ['vendors', 'Parts suppliers', 'Vendors who supply your parts'],
+      ['contacts', 'Contacts', 'Names & contact information'],
+      ['addresses', 'Addresses', 'Service & billing locations'],
+      ['service_vendors', 'Service vendors', 'Trade partners & service providers']
+    ];
+    const root = document.createElement('div');
+    root.className = 'pds-data-import';
+    const card = document.createElement('div');
+    card.className = 'card pds-import-shell';
     card.innerHTML = `
-      <h3>Data Import</h3>
-      <div class="card" style="margin:12px 0;border:1px solid #d5e5da;padding:16px">
-        <h3 style="margin-top:0">PDS Import Review</h3>
-        <p class="hint">CSV/Excel: review duplicates, then import only new Suppliers, Parts, Customers, Contacts, Addresses or Service Vendors. Jobs, Invoices, POs and other documents stay preview-only; use their normal job/document upload workflow. PDF, DOCX, TXT and images are also preview-only.</p>
-        <label>Import type <select class="input" id="qb_import_kind"><option value="vendors">Parts Suppliers — Import</option><option value="parts">Parts / Items — Import</option><option value="customers">Customers — Import</option><option value="contacts">Contacts — Import</option><option value="addresses">Addresses — Import</option><option value="service_vendors">Service Vendors — Import</option><option value="jobs">Jobs / Sales Leads — Preview</option><option value="invoices">Invoices — Preview</option><option value="purchase_orders">Purchase Orders — Preview</option><option value="other">Other Documents — Preview</option></select></label>
-        <input class="input" id="qb_import_file" type="file" accept=".csv,.xlsx,.pdf,.docx,.txt,.png,.jpg,.jpeg,.webp" style="margin-top:10px;width:100%" />
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn btn-orange" type="button" id="qb_preview">Preview &amp; Check Duplicates</button><button class="btn" type="button" id="qb_import_commit" disabled>Import New Records</button></div>
-        <p class="hint" id="qb_import_status" role="status">Nothing is changed during preview. Existing records will never be overwritten.</p>
-        <div id="qb_import_preview" style="max-height:320px;overflow:auto"></div>
+      <style>
+        .pds-data-import{--import-accent:#f97316;--import-ink:#242a34;--import-muted:#697381;--import-line:#dfe4ea;color:var(--import-ink)}
+        .pds-data-import .pds-import-shell{padding:24px;box-shadow:none;overflow:hidden}
+        .pds-data-import .pds-import-heading{display:flex;gap:14px;align-items:center;margin-bottom:22px}
+        .pds-data-import .pds-import-heading h3{font-size:23px;line-height:1.25;margin:0 0 6px}
+        .pds-data-import .pds-import-heading p{margin:0;font-size:13px;line-height:1.5;color:var(--import-muted)}
+        .pds-data-import svg{width:23px;height:23px;flex:none}
+        .pds-data-import .pds-import-mark{display:grid;place-items:center;width:54px;height:54px;flex:none;border:1px solid #fed7aa;border-radius:16px;background:#fff3e8;color:#c4520a}
+        .pds-data-import .pds-import-mark svg{width:28px;height:28px}
+        .pds-data-import .pds-import-tabs{display:flex;gap:22px;border-bottom:1px solid var(--import-line);margin-bottom:24px}
+        .pds-data-import .pds-import-tab{display:flex;align-items:center;gap:8px;min-height:47px;padding:8px 2px 14px;border:0;border-bottom:3px solid transparent;background:transparent;color:var(--import-muted);font:inherit;font-size:14px;font-weight:750;cursor:pointer}
+        .pds-data-import .pds-import-tab svg{width:19px;height:19px}
+        .pds-data-import .pds-import-tab[aria-selected=true]{color:#c4520a;border-bottom-color:var(--import-accent)}
+        .pds-data-import .pds-import-section-label{font-size:14px;font-weight:800;margin:0 0 12px}
+        .pds-data-import .pds-import-types{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+        .pds-data-import .pds-import-type{display:flex;align-items:center;gap:12px;min-width:0;min-height:85px;text-align:left;padding:14px;border:1px solid var(--import-line);border-radius:13px;background:#fff;font:inherit;color:var(--import-ink);cursor:pointer;transition:border-color .15s,background .15s}
+        .pds-data-import .pds-import-type:hover{border-color:#fbad74;background:#fffbf7}
+        .pds-data-import .pds-import-type[aria-pressed=true]{border-color:#f97316;background:#fff5eb;box-shadow:0 0 0 1px #f97316 inset}
+        .pds-data-import .pds-import-type .type-icon{display:grid;place-items:center;width:41px;height:41px;flex:none;border-radius:11px;background:#f3f5f7;color:#586573}
+        .pds-data-import .pds-import-type[aria-pressed=true] .type-icon{background:#ffead5;color:#c4520a}
+        .pds-data-import .pds-import-type strong{display:block;font-size:13px;line-height:1.4}
+        .pds-data-import .pds-import-type small{display:block;margin-top:4px;font-size:11px;font-weight:500;line-height:1.4;color:var(--import-muted)}
+        .pds-data-import .pds-import-document{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0 24px;padding:12px 14px;border-radius:12px;background:#f7f8fa;color:var(--import-muted);font-size:12px}
+        .pds-data-import .pds-import-document button{display:flex;align-items:center;gap:7px;border:0;background:none;color:#495564;font:inherit;font-size:12px;font-weight:750;cursor:pointer;padding:2px 0}
+        .pds-data-import .pds-import-document button[aria-pressed=true]{color:#c4520a}
+        .pds-data-import .pds-import-document svg{width:18px;height:18px}
+        .pds-data-import .pds-import-form{border:1px solid var(--import-line);border-radius:15px;padding:20px;background:#fff}
+        .pds-data-import .pds-import-form h4{font-size:17px;margin:0 0 7px}
+        .pds-data-import .pds-import-form p{font-size:12px;line-height:1.6;color:var(--import-muted);margin:6px 0 15px}
+        .pds-data-import .pds-import-field{display:grid;gap:7px;font-size:12px;font-weight:750;margin:12px 0;max-width:440px}
+        .pds-data-import .pds-import-field select{min-height:44px;border:1px solid #cfd7e0;border-radius:10px;padding:10px 12px;background:white;font:inherit;font-size:13px;color:var(--import-ink);width:100%}
+        .pds-data-import .pds-import-drop{position:relative;display:flex;align-items:center;gap:16px;padding:23px;border:1.5px dashed #d7b89a;border-radius:13px;background:#fffaf5;cursor:pointer;min-height:118px}
+        .pds-data-import .pds-import-drop.dragging,.pds-data-import .pds-import-drop:focus-within{border-color:var(--import-accent);background:#fff0e1;outline:3px solid #ffead5;outline-offset:2px}
+        .pds-data-import .pds-import-drop input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+        .pds-data-import .pds-import-drop .drop-icon{display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:13px;background:white;border:1px solid #f3dfcb;color:#d56a1c}
+        .pds-data-import .pds-import-drop strong{display:block;font-size:14px;overflow-wrap:anywhere}
+        .pds-data-import .pds-import-drop small{display:block;font-size:12px;line-height:1.6;margin-top:5px;color:var(--import-muted)}
+        .pds-data-import .pds-import-image{display:flex;align-items:center;gap:14px;margin-top:13px;padding:12px;border:1px solid var(--import-line);border-radius:11px;background:#f8f9fb}
+        .pds-data-import .pds-import-image img{display:block;width:138px;max-height:104px;object-fit:contain;border:1px solid #e1e6ed;border-radius:7px;background:#fff}
+        .pds-data-import .pds-import-image strong{display:block;font-size:12px;margin-bottom:5px}.pds-data-import .pds-import-image span{font-size:11px;line-height:1.5;color:var(--import-muted)}
+        .pds-data-import .pds-import-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:17px}
+        .pds-data-import .pds-import-actions .btn{min-height:43px;font-size:12px;padding:11px 17px}
+        .pds-data-import .pds-import-actions .btn:disabled{opacity:.45;cursor:default}
+        .pds-data-import .pds-import-status{font-size:12px;line-height:1.6;color:var(--import-muted);margin:13px 0 0;overflow-wrap:anywhere}
+        .pds-data-import .pds-import-preview:not(:empty){border:1px solid var(--import-line);border-radius:10px;margin-top:16px;max-height:390px;overflow:auto}
+        .pds-data-import .pds-import-preview .hint{font-size:12px;line-height:1.5;padding:10px 12px;margin:0;border-bottom:1px solid #edf0f4}
+        .pds-data-import .pds-import-frame{display:block;width:100%;min-height:360px;border:0;background:transparent}
+        .pds-data-import .pds-import-frame-note{font-size:12px;color:var(--import-muted);line-height:1.5;padding:0 0 12px}
+        .pds-data-import .pds-import-frame-note a{color:#b24d10}
+        .pds-data-import .pds-import-advanced{border-top:1px solid var(--import-line);padding-top:18px;margin-top:22px}
+        .pds-data-import .pds-import-advanced summary{font-size:12px;font-weight:750;color:#6a7280;cursor:pointer}
+        .pds-data-import .pds-import-advanced p{font-size:12px;line-height:1.65;color:#6a7280}
+        .pds-data-import .pds-import-advanced .grid2{gap:18px;margin-top:16px}
+        .pds-data-import .pds-import-advanced .input{margin:8px 0;font-size:12px}
+        .pds-data-import .pds-import-advanced .btn{font-size:11px}
+        .pds-data-import .pds-import-warning{padding:13px 15px;background:#fff6eb;border:1px solid #f0d8ba;border-radius:10px}
+        .pds-data-import [hidden]{display:none!important}
+        .pds-data-import button:focus-visible,.pds-data-import select:focus-visible,.pds-data-import a:focus-visible{outline:3px solid #fbc99f;outline-offset:3px}
+        @media(max-width:1050px){.pds-data-import .pds-import-types{grid-template-columns:repeat(2,minmax(0,1fr))}}
+        @media(max-width:600px){.pds-data-import .pds-import-shell{padding:15px}.pds-data-import .pds-import-heading h3{font-size:20px}.pds-data-import .pds-import-type{gap:8px;padding:11px;min-height:95px;align-items:flex-start}.pds-data-import .pds-import-type .type-icon{width:30px;height:30px;border-radius:8px}.pds-data-import .pds-import-type svg{width:19px;height:19px}.pds-data-import .pds-import-type small{font-size:10px}.pds-data-import .pds-import-form{padding:15px}.pds-data-import .pds-import-drop{padding:17px;gap:11px}.pds-data-import .pds-import-actions .btn{flex:1;white-space:normal}.pds-data-import .pds-import-tabs{gap:18px}.pds-data-import .pds-import-tab{font-size:13px}}
+      </style>
+      <div class="pds-import-heading"><span class="pds-import-mark">${icon('upload')}</span><div><h3>Bring your records into PDS</h3><p>Choose a list, review your file, then approve the records you want to add.</p></div></div>
+      <nav class="pds-import-tabs" role="tablist" aria-label="Data import sections"><button id="pds_import_data_tab" class="pds-import-tab" type="button" role="tab" aria-selected="true" aria-controls="pds_import_content">${icon('upload')}Import data</button><button id="pds_import_history_tab" class="pds-import-tab" type="button" role="tab" aria-selected="false" aria-controls="pds_import_content" tabindex="-1">${icon('history')}Import history</button></nav>
+      <div id="pds_import_content" role="tabpanel" aria-labelledby="pds_import_data_tab">
+        <div id="pds_import_chooser"><h4 class="pds-import-section-label">What would you like to import?</h4><div class="pds-import-types" role="group" aria-label="Import type">${importTypes.map(([kind,title,description])=>'<button type="button" class="pds-import-type" data-import-kind="'+kind+'" aria-pressed="'+(kind==='parts')+'"><span class="type-icon">'+icon(kind)+'</span><span><strong>'+title+'</strong><small>'+description+'</small></span></button>').join('')}</div><div class="pds-import-document"><button id="pds_import_documents" type="button" aria-pressed="false">${icon('document')}Preview a document</button><span>Jobs, invoices, purchase orders, PDFs &amp; images</span></div></div>
+        <section id="pds_import_legacy" class="pds-import-form" hidden><h4 id="pds_import_form_title">Upload your supplier list</h4><p id="pds_import_form_help">Review duplicates before importing. Existing records stay as they are.</p>
+          <label class="pds-import-field" id="pds_import_document_kind" hidden>Document type<select id="qb_import_kind"><option value="parts">Parts catalog</option><option value="customers">Customers</option><option value="vendors">Parts suppliers</option><option value="contacts">Contacts</option><option value="addresses">Addresses</option><option value="service_vendors">Service vendors</option><option value="jobs">Jobs / Sales leads</option><option value="invoices">Invoices</option><option value="purchase_orders">Purchase orders</option><option value="other">Other documents</option></select></label>
+          <label id="pds_import_drop" class="pds-import-drop"><span class="drop-icon">${icon('upload')}</span><span><strong id="pds_import_filename">Choose a file or drop it here</strong><small id="pds_import_file_help">CSV or Excel for importing records. Documents and images are preview only.</small></span><input id="qb_import_file" type="file" accept=".csv,.xlsx,.pdf,.docx,.txt,.png,.jpg,.jpeg,.webp" aria-label="Choose an import file"></label>
+          <div id="pds_import_image_preview" class="pds-import-image" hidden><img id="pds_import_thumbnail" alt="Selected document image preview"><div><strong>Image preview</strong><span>Read-only source image. This does not add any records.</span></div></div>
+          <div class="pds-import-actions"><button class="btn btn-orange" type="button" id="qb_preview">Preview &amp; check duplicates</button><button class="btn" type="button" id="qb_import_commit" disabled>Import new records</button></div>
+          <p class="pds-import-status" id="qb_import_status" role="status" aria-live="polite">Preview first. Existing records are never overwritten.</p><div id="qb_import_preview" class="pds-import-preview"></div>
+        </section>
+        <div id="pds_import_embedded"><div id="pds_import_frame_note" class="pds-import-frame-note" role="status">Opening the import workspace… <a href="/pds/import" target="_blank" rel="noopener">Open in a full page</a></div><iframe id="pds_import_frame" class="pds-import-frame" title="PDS import review and upload history" src="/pds/import?embedded=1&amp;kind=parts"></iframe></div>
       </div>
-      <details style="margin-top:12px"><summary style="font-weight:800;cursor:pointer">Legacy CSV Replacement (use with care)</summary>
-      <div class="hint">Upload only billable_time.csv or tech_notes.csv to the live Render disk.</div>
-      <div class="grid2" style="margin-top:12px;">
-        <div>
-          <div class="label">billable_time.csv</div>
-          <input class="input" id="upload_billable" type="file" accept=".csv" />
-          <button class="btn btn-orange" id="upload_billable_btn" style="margin-top:10px;">Upload billable_time.csv</button>
-          <div class="hint" id="upload_billable_status" style="margin-top:8px;"></div>
-        </div>
-        <div>
-          <div class="label">tech_notes.csv</div>
-          <input class="input" id="upload_notes" type="file" accept=".csv" />
-          <button class="btn btn-orange" id="upload_notes_btn" style="margin-top:10px;">Upload tech_notes.csv</button>
-          <div class="hint" id="upload_notes_status" style="margin-top:8px;"></div>
-        </div>
-        <div>
-          <div class="label">customers.csv</div>
-          <input class="input" id="upload_customers" type="file" accept=".csv" />
-          <button class="btn btn-orange" id="upload_customers_btn" style="margin-top:10px;">Upload customers.csv</button>
-          <div class="hint" id="upload_customers_status" style="margin-top:8px;"></div>
-        </div>
-        <div>
-          <div class="label">contacts.csv</div>
-          <input class="input" id="upload_contacts" type="file" accept=".csv" />
-          <button class="btn btn-orange" id="upload_contacts_btn" style="margin-top:10px;">Upload contacts.csv</button>
-          <div class="hint" id="upload_contacts_status" style="margin-top:8px;"></div>
-        </div>
-      </div>
-      <div class="card" style="margin-top:14px; padding:14px;">
-        <div style="font-weight:900; margin-bottom:6px;">Legacy overwrite warning</div>
-        <div class="hint">billable_time.csv and tech_notes.csv overwrite those live files directly. customers.csv and contacts.csv are converted into customers_db.json and contacts_db.json on the live Render disk. Restart the Render service once after upload to refresh references.</div>
-      </div></details>
+      <details id="pds_import_advanced" class="pds-import-advanced"><summary>Advanced · Legacy CSV replacement</summary><p>These older tools replace live data files directly. They do not create a saved import batch or support removal and restoration in Import history. Use the import choices above for routine lists.</p><div class="grid2">
+        <div><div class="label">billable_time.csv</div><input class="input" id="upload_billable" type="file" accept=".csv"><button type="button" class="btn" id="upload_billable_btn">Replace billable_time.csv</button><div class="hint" id="upload_billable_status"></div></div>
+        <div><div class="label">tech_notes.csv</div><input class="input" id="upload_notes" type="file" accept=".csv"><button type="button" class="btn" id="upload_notes_btn">Replace tech_notes.csv</button><div class="hint" id="upload_notes_status"></div></div>
+        <div><div class="label">customers.csv</div><input class="input" id="upload_customers" type="file" accept=".csv"><button type="button" class="btn" id="upload_customers_btn">Replace customers.csv</button><div class="hint" id="upload_customers_status"></div></div>
+        <div><div class="label">contacts.csv</div><input class="input" id="upload_contacts" type="file" accept=".csv"><button type="button" class="btn" id="upload_contacts_btn">Replace contacts.csv</button><div class="hint" id="upload_contacts_status"></div></div>
+      </div><p class="pds-import-warning"><strong>Direct replacement:</strong> billable_time.csv and tech_notes.csv overwrite those live files. customers.csv and contacts.csv are converted into the live customer and contact databases. Restart the service once after replacement to refresh references.</p></details>
     `;
-
+    const el = id => card.querySelector('#'+id);
     const wireUploader = (inputId, buttonId, statusId, expectedName) => {
-      const input = card.querySelector(inputId);
-      const button = card.querySelector(buttonId);
-      const status = card.querySelector(statusId);
-      button.addEventListener("click", async () => {
+      const input = el(inputId), button = el(buttonId), status = el(statusId);
+      button.addEventListener('click', async () => {
         try {
           const file = input.files && input.files[0];
-          if (!file) {
-            status.textContent = "Choose a CSV first.";
-            return;
-          }
-          if (file.name !== expectedName) {
-            status.textContent = `Please choose ${expectedName}.`;
-            return;
-          }
-          status.textContent = "Uploading...";
+          if (!file) { status.textContent = 'Choose a CSV first.'; return; }
+          if (file.name !== expectedName) { status.textContent = 'Please choose '+expectedName+'.'; return; }
+          status.textContent = 'Uploading…';
           const result = await uploadAdminDataFile(file);
-          status.textContent = `Uploaded ${result.filename} successfully. Restart Render once to refresh references.`;
-          input.value = "";
-        } catch (e) {
-          status.textContent = e.message || String(e);
-        }
+          status.textContent = 'Uploaded '+result.filename+' successfully. Restart Render once to refresh references.';
+          input.value = '';
+        } catch (e) { status.textContent = e.message || String(e); }
       });
     };
+    wireUploader('upload_billable','upload_billable_btn','upload_billable_status','billable_time.csv');
+    wireUploader('upload_notes','upload_notes_btn','upload_notes_status','tech_notes.csv');
+    wireUploader('upload_customers','upload_customers_btn','upload_customers_status','customers.csv');
+    wireUploader('upload_contacts','upload_contacts_btn','upload_contacts_status','contacts.csv');
 
-    wireUploader("#upload_billable", "#upload_billable_btn", "#upload_billable_status", "billable_time.csv");
-    wireUploader("#upload_notes", "#upload_notes_btn", "#upload_notes_status", "tech_notes.csv");
-    wireUploader("#upload_customers", "#upload_customers_btn", "#upload_customers_status", "customers.csv");
-    wireUploader("#upload_contacts", "#upload_contacts_btn", "#upload_contacts_status", "contacts.csv");
-
-    // QuickBooks-style exports can have quoted commas/newlines. Preview is server-checked,
-    // and the import endpoint rechecks duplicates within the transaction on commit.
-    const parseImportCSV=(text)=>{
-      const rows=[];let row=[],cell='',quoted=false;
-      for(let i=0;i<text.length;i++){
-        const ch=text[i];
-        if(ch==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}
-        else if(ch===','&&!quoted){row.push(cell);cell='';}
-        else if((ch==='\n'||ch==='\r')&&!quoted){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(cell);cell='';if(row.some(v=>v.trim()))rows.push(row);row=[];}
-        else cell+=ch;
+    const qbKind=el('qb_import_kind'),qbFile=el('qb_import_file'),qbPreview=el('qb_preview'),qbCommit=el('qb_import_commit');
+    const qbStatus=el('qb_import_status'),qbPreviewHost=el('qb_import_preview'),frame=el('pds_import_frame');
+    const batchKinds=new Set(['parts','customers']),recordKinds=new Set(['vendors','contacts','addresses','service_vendors']);
+    let activeKind='parts',activeTab='import',checked=null,sourceFile=null,requestVersion=0,legacyBusy=false,frameReady=false,childBusy=false,childDialog=false,imageReader=null;
+    const importLabel=kind=>importTypes.find(item=>item[0]===kind)?.[1]||'Document';
+    function resetPreview(){requestVersion++;checked=null;qbCommit.disabled=true;qbPreviewHost.replaceChildren();}
+    function tellImporter(refreshHistory=false){if(frameReady)frame.contentWindow.postMessage({type:'pds-import:set-view',tab:activeTab,kind:batchKinds.has(activeKind)?activeKind:undefined,refreshHistory,viewportHeight:window.innerHeight},location.origin);}
+    function paintView(){
+      const history=activeTab==='history',embedded=history||batchKinds.has(activeKind);
+      for(const [id,selected] of [['pds_import_data_tab',!history],['pds_import_history_tab',history]]){el(id).setAttribute('aria-selected',String(selected));el(id).tabIndex=selected?0:-1;el(id).disabled=childDialog;}
+      el('pds_import_content').setAttribute('aria-labelledby',history?'pds_import_history_tab':'pds_import_data_tab');
+      el('pds_import_chooser').hidden=history;el('pds_import_legacy').hidden=embedded;el('pds_import_embedded').hidden=!embedded;el('pds_import_advanced').hidden=history;
+      for(const button of card.querySelectorAll('[data-import-kind]')){button.setAttribute('aria-pressed',String(button.dataset.importKind===activeKind));button.disabled=legacyBusy||childBusy||childDialog;}
+      el('pds_import_documents').disabled=legacyBusy||childBusy||childDialog;el('pds_import_documents').setAttribute('aria-pressed',String(!batchKinds.has(activeKind)&&!recordKinds.has(activeKind)));
+      const documentOnly=!recordKinds.has(activeKind)&&!batchKinds.has(activeKind);
+      el('pds_import_document_kind').hidden=!documentOnly;
+      for(const option of qbKind.options)option.hidden=documentOnly&&(batchKinds.has(option.value)||recordKinds.has(option.value));
+      qbKind.value=activeKind;qbKind.disabled=legacyBusy;
+      el('pds_import_form_title').textContent=documentOnly?'Preview a document':'Upload '+importLabel(activeKind).toLowerCase();
+      el('pds_import_form_help').textContent=documentOnly?'Read the file before adding it through the usual job or document workflow. This preview does not create records.':'Review new and matching records before import. Completed uploads are recorded in Import history.';
+      qbPreview.textContent=documentOnly?'Preview document':'Preview & check duplicates';qbCommit.hidden=documentOnly;
+    }
+    function selectTab(name,focus=false){activeTab=name==='history'?'history':'import';paintView();tellImporter(activeTab==='history');if(focus)el(activeTab==='history'?'pds_import_history_tab':'pds_import_data_tab').focus();}
+    function selectKind(kind){
+      if(![...batchKinds,...recordKinds,'jobs','invoices','purchase_orders','other'].includes(kind)||legacyBusy||childBusy||childDialog)return;
+      if(kind!==activeKind){resetPreview();sourceFile=null;qbFile.value='';clearImagePreview();el('pds_import_filename').textContent='Choose a file or drop it here';el('pds_import_file_help').textContent='CSV or Excel for importing records. Documents and images are preview only.';qbStatus.textContent='Preview first. Existing records are never overwritten.';}
+      activeKind=kind;activeTab='import';paintView();tellImporter();
+    }
+    el('pds_import_data_tab').onclick=()=>selectTab('import');el('pds_import_history_tab').onclick=()=>selectTab('history');
+    for(const id of ['pds_import_data_tab','pds_import_history_tab'])el(id).addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();selectTab(event.key==='Home'?'import':event.key==='End'?'history':activeTab==='history'?'import':'history',true);});
+    for(const button of card.querySelectorAll('[data-import-kind]'))button.onclick=()=>selectKind(button.dataset.importKind);
+    el('pds_import_documents').onclick=()=>selectKind('jobs');qbKind.onchange=()=>selectKind(qbKind.value);
+    function clearImagePreview(){if(imageReader&&imageReader.readyState===1)imageReader.abort();imageReader=null;el('pds_import_thumbnail').removeAttribute('src');el('pds_import_image_preview').hidden=true;}
+    function showImagePreview(file){
+      clearImagePreview();if(!/^image\/(png|jpeg|webp)$/i.test(file.type))return;
+      const reader=new FileReader();imageReader=reader;
+      reader.onload=()=>{if(imageReader!==reader||sourceFile!==file||!root.isConnected)return;el('pds_import_thumbnail').src=String(reader.result);el('pds_import_thumbnail').alt='Preview of '+file.name;el('pds_import_image_preview').hidden=false;};
+      reader.onerror=()=>{if(imageReader===reader)clearImagePreview();};reader.readAsDataURL(file);
+    }
+    function acceptFile(file){if(!file||legacyBusy)return;sourceFile=file;resetPreview();showImagePreview(file);el('pds_import_filename').textContent=file.name;el('pds_import_file_help').textContent=(file.size<1048576?Math.max(1,Math.ceil(file.size/1024))+' KB':(file.size/1048576).toFixed(1)+' MB')+' · Ready to preview';qbStatus.textContent='File selected. Preview it to check the contents before import.';}
+    qbFile.onchange=()=>acceptFile(qbFile.files?.[0]);
+    const drop=el('pds_import_drop');for(const name of ['dragenter','dragover'])drop.addEventListener(name,event=>{event.preventDefault();if(!legacyBusy)drop.classList.add('dragging');});for(const name of ['dragleave','drop'])drop.addEventListener(name,event=>{event.preventDefault();drop.classList.remove('dragging');if(name==='drop')acceptFile(event.dataTransfer?.files?.[0]);});
+    function onImporterMessage(event){
+      if(!root.isConnected){window.removeEventListener('message',onImporterMessage);return;}
+      if(event.origin!==location.origin||event.source!==frame.contentWindow||!event.data||typeof event.data!=='object')return;
+      const data=event.data;
+      if(data.type==='pds-import:ready'){frameReady=true;el('pds_import_frame_note').hidden=true;tellImporter(activeTab==='history');}
+      else if(data.type==='pds-import:height'&&Number.isFinite(data.height)){frame.style.height=Math.min(2800,Math.max(360,Math.ceil(data.height)))+'px';}
+      else if(data.type==='pds-import:state'){
+        const wasDialog=childDialog;childBusy=!!data.busy;childDialog=!!data.dialogOpen;
+        if(data.userNavigation===true){if(data.tab==='history'||data.tab==='import')activeTab=data.tab;if(activeTab==='import'&&batchKinds.has(data.kind))activeKind=data.kind;}
+        paintView();if(childDialog&&!wasDialog)frame.scrollIntoView({behavior:'smooth',block:'start'});
       }
-      if(quoted)throw Error('CSV has an unmatched quote.');
-      row.push(cell);if(row.some(v=>v.trim()))rows.push(row);
-      if(rows.length<2)throw Error('CSV needs a header and at least one record.');
-      const headers=rows.shift().map(h=>h.replace(/^\ufeff/,'').trim());
-      if(rows.length>1000)throw Error('Import at most 1,000 rows per batch.');
-      return rows.map(row=>Object.fromEntries(headers.map((h,i)=>[h,(row[i]||'').trim()])));
-    };
-    const qbKind=card.querySelector('#qb_import_kind'),qbFile=card.querySelector('#qb_import_file');
-    const qbPreview=card.querySelector('#qb_preview'),qbCommit=card.querySelector('#qb_import_commit');
-    const qbStatus=card.querySelector('#qb_import_status'),qbPreviewHost=card.querySelector('#qb_import_preview');
-    let checked=null;
-    const resetPreview=()=>{checked=null;qbCommit.disabled=true;qbPreviewHost.replaceChildren();};
-    qbFile.onchange=resetPreview;qbKind.onchange=resetPreview;
+    }
+    window.addEventListener('message',onImporterMessage);
+    frame.addEventListener('load',()=>{el('pds_import_frame_note').hidden=frameReady;});
     qbPreview.onclick=async()=>{
-      resetPreview();const file=qbFile.files?.[0];if(!file){qbStatus.textContent='Choose a source file.';return;}
-      qbPreview.disabled=true;qbStatus.textContent='Reading file (no records changed)…';
+      // Parts and Customers always use the durable batch importer above.
+      if(batchKinds.has(activeKind)){selectTab('import');return;}
+      if(legacyBusy)return;resetPreview();const file=sourceFile||qbFile.files?.[0];if(!file){qbStatus.textContent='Choose a source file.';return;}
+      const version=requestVersion,kind=activeKind;legacyBusy=true;qbPreview.disabled=true;qbFile.disabled=true;paintView();qbStatus.textContent='Reading the file. No records have changed…';
       try{
         const form=new FormData();form.append('file',file);
         const previewResponse=await fetch('/pds-purchase-orders/import/file-preview',{method:'POST',credentials:'same-origin',body:form});
         const extracted=await previewResponse.json();if(!previewResponse.ok)throw Error(extracted.detail||'File preview failed');
-        if(!extracted.can_import_records||!(extracted.importable_kinds||[]).includes(qbKind.value)){
-          qbStatus.textContent='Review only for '+qbKind.selectedOptions[0].textContent+' — no records have been imported. For historical numbered documents, use Business Hub → Document Library → Alternate.';
-          const content=document.createElement('div');content.style.cssText='padding:12px;border:1px solid #dce3e9;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:290px;overflow:auto';
-          content.textContent=extracted.text_preview||(extracted.rows||[]).slice(0,30).map(row=>Object.entries(row).map(([k,v])=>k+': '+v).join(' · ')).join('\n')||'No readable text. Review the original file.';
-          qbPreviewHost.append(content);return;
+        if(version!==requestVersion||kind!==activeKind)return;
+        if(!extracted.can_import_records||!(extracted.importable_kinds||[]).includes(kind)||!recordKinds.has(kind)){
+          qbStatus.textContent='Preview only — no records were imported. Use Business Hub → Document Library → Alternate for historical numbered documents.';
+          const content=document.createElement('div');content.style.cssText='padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6';
+          content.textContent=extracted.text_preview||(extracted.rows||[]).slice(0,30).map(row=>Object.entries(row).map(([k,v])=>k+': '+v).join(' · ')).join('\n')||'No readable text. Review the original file.';qbPreviewHost.append(content);return;
         }
         const rows=extracted.rows||[];if(!rows.length)throw Error('No spreadsheet records found');
-        const response=await fetchJSON('/pds-purchase-orders/import/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:qbKind.value,rows})});
-        checked={kind:qbKind.value,rows};qbStatus.textContent=`${response.new_count} new · ${response.duplicate_count} duplicates · ${response.invalid_count} invalid. No changes made.`;
-        for(const item of (response.preview||[]).slice(0,150)){
-          const line=document.createElement('div');line.className='hint';line.style.cssText='padding:6px;border-bottom:1px solid #eee';
-          line.textContent=`Row ${item.row}: ${item.name||item.sku||'(blank)'} — ${item.status}${item.reason?' · '+item.reason:''}`;qbPreviewHost.append(line);
-        }
+        if(typeof extracted.source_token!=='string'||!/^[a-f0-9]{32}$/.test(extracted.source_token))throw Error('The upload could not be saved for Import history. Refresh this page and preview the file again.');
+        const payload={kind,rows,source_token:extracted.source_token};
+        const response=await fetchJSON('/pds-purchase-orders/import/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        if(version!==requestVersion||kind!==activeKind)return;
+        checked=payload;qbStatus.textContent=`${response.new_count} new · ${response.duplicate_count} matching · ${response.invalid_count} need correction. No changes made.`;
+        for(const item of (response.preview||[]).slice(0,150)){const line=document.createElement('div');line.className='hint';line.textContent=`Row ${item.row}: ${item.name||item.sku||'(blank)'} — ${item.status}${item.reason?' · '+item.reason:''}`;qbPreviewHost.append(line);}
         qbCommit.disabled=!response.new_count||!!response.invalid_count;
         if(response.invalid_count)qbStatus.textContent+=' Correct the spreadsheet and preview again.';
-      }catch(e){qbStatus.textContent='Preview failed: '+(e.message||e)}
-      finally{qbPreview.disabled=false}
+      }catch(e){qbStatus.textContent='Preview failed: '+(e.message||e);}
+      finally{legacyBusy=false;qbPreview.disabled=false;qbFile.disabled=false;paintView();}
     };
     qbCommit.onclick=async()=>{
-      if(!checked)return;
-      if(!confirm('Import only NEW '+checked.kind+'? Existing records are not overwritten.'))return;
-      qbCommit.disabled=true;qbStatus.textContent='Importing verified new records…';
-      try{const response=await fetchJSON('/pds-purchase-orders/import/commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...checked,confirm_import:true})});
-        qbStatus.textContent=`Saved ${response.created} new ${checked.kind}. Skipped ${response.skipped} existing records. No existing records were changed.`;
-        checked=null;
-      }catch(e){qbStatus.textContent='Import not confirmed: '+(e.message||e)+'. Re-preview current records before trying again.';}
+      if(!checked||legacyBusy||batchKinds.has(activeKind)||!recordKinds.has(checked.kind)||checked.kind!==activeKind)return;
+      if(!confirm('Import only new '+importLabel(checked.kind).toLowerCase()+'? Existing records are not overwritten.'))return;
+      const approved=checked;legacyBusy=true;qbCommit.disabled=true;qbPreview.disabled=true;qbFile.disabled=true;paintView();qbStatus.textContent='Importing verified new records…';
+      try{
+        const response=await fetchJSON('/pds-purchase-orders/import/commit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...approved,confirm_import:true})});
+        qbStatus.textContent=`Saved ${response.created} new ${importLabel(approved.kind).toLowerCase()}. Skipped ${response.skipped} existing records. ${response.batch_id?'View this upload in Import history.':'Existing records were not changed.'}`;checked=null;
+        if(response.batch_id)tellImporter(true);
+      }catch(e){checked=null;qbStatus.textContent='Import not confirmed: '+(e.message||e)+'. Review Import history and current records before retrying.';}
+      finally{legacyBusy=false;qbPreview.disabled=false;qbFile.disabled=false;paintView();}
     };
-    root.appendChild(card);
-    workspaceBody.innerHTML = "";
-    workspaceBody.appendChild(root);
+    root.appendChild(card);workspaceBody.innerHTML='';workspaceBody.appendChild(root);paintView();
+    const lifecycle=new MutationObserver(()=>{if(!root.isConnected){clearImagePreview();window.removeEventListener('message',onImporterMessage);lifecycle.disconnect();}});lifecycle.observe(workspaceBody,{childList:true});
   }
-
 
 function renderSaddlebackView() {
     setNavActive(navSaddleback);

@@ -21,6 +21,7 @@ def parts(tmp, monkeypatch):
       'price':'24.00','supplier_rate':'3.00','ship_weight_lb':'1.20','ship_length_in':'8',
       'ship_width_in':'6','ship_height_in':'4','item_type':'part'}
     rows=[row,{'id':'unmeasured','part_number':'NO-WEIGHT','description':'Manual door hinge','price':'17.00'},
+       {'id':'unknown','part_number':'CUSTOM','description':'Custom fabricated item','price':'17.00'},
        {'id':'motor','part_number':'AUTO MOTOR','description':'Automatic door motor','price':'125.00',
         'ship_weight_lb':'3','ship_length_in':'12','ship_width_in':'8','ship_height_in':'8'}]
     path.write_text(json.dumps({'items':rows}))
@@ -48,10 +49,13 @@ def test_region_quantity_and_weight(tmp_path,monkeypatch):
     assert 'supplier_rate' not in str(near)
 
 
-def test_missing_sizes_and_remote_zip_require_quote(tmp_path,monkeypatch):
+def test_standard_profile_and_unknown_or_remote_quote(tmp_path,monkeypatch):
     parts(tmp_path,monkeypatch)
     r=request(tmp_path,role=None)
-    assert store.cart_quote(r,cart('unmeasured'))['shipping_estimate']['quote_required']
+    estimate=store.cart_quote(r,cart('unmeasured'))['shipping_estimate']
+    assert estimate['quote_required'] is False
+    assert estimate['uses_estimated_packaging'] is True
+    assert store.cart_quote(r,cart('unknown'))['shipping_estimate']['quote_required']
     assert store.cart_quote(r,cart(zip='99501'))['shipping_cents'] is None
     assert store.cart_quote(r,cart(zip='ABCDE'))['shipping_cents'] is None
     assert store.cart_quote(r,cart(zip=''))['shipping_cents'] is None
@@ -127,7 +131,7 @@ def test_checkout_uses_server_estimate_for_stripe(tmp_path,monkeypatch):
     paid=store.checkout(r,cart('regular',2,'92025'))
     assert paid['checkout_url'].startswith('https://checkout.stripe.com/')
     assert observed['shipping']==estimate['shipping_cents']
-    with pytest.raises(HTTPException) as exc:store.checkout(r,cart('unmeasured',1,'92025'))
+    with pytest.raises(HTTPException) as exc:store.checkout(r,cart('unknown',1,'92025'))
     assert exc.value.status_code==409
     row=store._load(store._orders_path(r))[0]
     assert row['shipping_cents']==estimate['shipping_cents']
