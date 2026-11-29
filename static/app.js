@@ -3974,6 +3974,10 @@
       image_url: payload.image_url || "",
       product_url: payload.product_url || "",
       supplier_rate: payload.supplier_rate ?? "",
+      ship_weight_lb: payload.ship_weight_lb ?? "",
+      ship_length_in: payload.ship_length_in ?? "",
+      ship_width_in: payload.ship_width_in ?? "",
+      ship_height_in: payload.ship_height_in ?? "",
       core_return_required: payload.core_return_required === true,
       core_charge: payload.core_charge ?? "",
       store_inquiry_only: payload.store_inquiry_only === true,
@@ -3981,6 +3985,8 @@
       supplier_quote_id: payload.supplier_quote_id || "",
       min_stock: payload.item_type === "service" ? null : (payload.min_stock ?? null),
       item_type: payload.item_type === "service" ? "service" : "part",
+      store_segment: payload.store_segment || "commercial",
+      category: payload.category || "",
     };
     const url = body.id ? `/data/parts/${encodeURIComponent(body.id)}` : "/data/parts";
     const method = body.id ? "PUT" : "POST";
@@ -8470,8 +8476,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const row4 = document.createElement("div");
         row4.className = "grid2";
         row4.innerHTML = `
-          <div><div class="label">Job #</div><input class="input" id="nj_job_number" placeholder="Required for dispatch" /></div>
-          <div><div class="label">PO #</div><input class="input" id="nj_po" placeholder="PO #" /></div>
+          <div><div class="label">Job #</div><input class="input" id="nj_job_number" required placeholder="PDS job number — enter manually" /></div>
+          <div><div class="label">Customer PO / Work Order #</div><input class="input" id="nj_po" placeholder="PO #" /></div>
           <div><div class="label">Estimate #</div><input class="input" id="nj_est" placeholder="Estimate #" /></div>
           <div><div class="label">Invoice #</div><input class="input" id="nj_inv" placeholder="Invoice #" /></div>
           <div><div class="label">Upload</div><input class="input" id="nj_files" type="file" multiple /></div>
@@ -8607,37 +8613,28 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             const response=await fetch("/dispatch-ai/extract",{method:"POST",credentials:"same-origin",body:fd});
             const result=await response.json();if(!response.ok)throw Error(result.detail||"AI extraction failed");
             const fields=result.fields||{};
-            // Review/edit extracted values before applying them to the saved job form.
-            aiPanel.querySelector('[data-moses-field-review]')?.remove();
-            const review=document.createElement('section');review.dataset.mosesFieldReview='true';
-            review.style.cssText='display:grid;gap:9px;padding:12px;margin-top:10px;border:1px solid #cdd8e3;border-radius:12px;background:#f8fafc';
-            const heading=document.createElement('strong');heading.textContent='Review extracted work-order details';review.append(heading);
-            const hint=document.createElement('p');hint.className='hint';hint.textContent='Edit any suggestion. Check only the fields to apply; existing data will not be replaced without confirmation. Customer and service address are verified separately below.';review.append(hint);
-            const mapping={contact:['Contact','#nj_contact'],phone:['Phone','#nj_phone'],email:['Email','#nj_email'],po_number:['PO #','#nj_po'],estimate_number:['Estimate #','#nj_est'],invoice_number:['Invoice #','#nj_inv'],job_number:['Job #','#nj_job_number'],office_notes:['Office notes','#nj_office_notes'],job_notes:['Job description',null],date:['Job date','#nj_date']};
-            const selections=[];
-            for(const [key,[title,selector]] of Object.entries(mapping)){
-              const value=fields[key];if(typeof value!=='string'||!value.trim())continue;
-              const line=document.createElement('label');line.style.cssText='display:grid;grid-template-columns:24px 125px minmax(0,1fr);gap:7px;align-items:center';
-              const checked=document.createElement('input');checked.type='checkbox';checked.checked=true;
-              const caption=document.createElement('span');caption.textContent=title;caption.style.fontWeight='600';
-              const input=document.createElement(key==='office_notes'||key==='job_notes'?'textarea':'input');input.className='input';input.value=value.trim();
-              if(key==='date')input.type='date';line.append(checked,caption,input);review.append(line);selections.push({checked,input,selector,key});
+            // pdsDispatchOneReview: copy only into empty fields. User always supplies the internal PDS Job #.
+            // A customer's job/work order/PO number is its external reference and goes into PO #.
+            const customerReference=String(fields.po_number||fields.purchase_order_number||fields.work_order_number||fields.customer_job_number||fields.job_number||'').trim();
+            const po=card.querySelector('#nj_po');
+            if(po&&customerReference&&!po.value.trim()){po.value=customerReference;po.dispatchEvent(new Event('input',{bubbles:true}));}
+            const internalNumber=card.querySelector('#nj_job_number');
+            if(internalNumber){internalNumber.required=true;internalNumber.placeholder='Enter PDS job number';}
+            const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
+            let filled=0;
+            for(const [key,selector] of Object.entries(mapping)){
+              const value=String(fields[key]||'').trim(),target=card.querySelector(selector);
+              if(!target||!value||String(target.value||'').trim())continue;
+              target.value=value;target.dispatchEvent(new Event('input',{bubbles:true}));filled++;
             }
-            const apply=document.createElement('button');apply.className='btn btn-orange';apply.type='button';apply.textContent='Apply selected details to dispatch form';
-            apply.onclick=()=>{
-              const replacements=selections.filter(({checked,input,selector,key})=>checked.checked&&input.value.trim()&&((key==='job_notes'&&ta.value.trim())||(key!=='job_notes'&&(selector?card.querySelector(selector):null)?.value?.trim())));
-              if(replacements.length&&!confirm(`Replace ${replacements.length} already populated field(s) with the reviewed suggestions?`))return;
-              let count=0;
-              for(const {checked,input,selector,key} of selections){if(!checked.checked||!input.value.trim())continue;
-                const target=key==='job_notes'?ta:card.querySelector(selector);if(!target)continue;
-                target.value=input.value.trim();target.dispatchEvent(new Event('input',{bubbles:true}));count++;
-              }
-              statusBox.textContent=`Applied ${count} reviewed detail(s). Verify saved customer and address separately before Save.`;
-            };review.append(apply);aiPanel.querySelector('div')?.append(review);
-            statusBox.textContent=`Moses extracted ${selections.length} suggested detail(s). Nothing has been saved. ${result.message||''}`;
-            if(!window.MosesIdentityReview?.mount)throw Error('Moses identity review component is unavailable; refresh and retry.');
-            window.MosesIdentityReview.mount({host:aiPanel,fields,customers,addresses:knownAddresses,
-              customerInput:newJobCustomerInput,addressInput,statusBox});
+            if(String(fields.job_notes||'').trim()&&!ta.value.trim()){ta.value=String(fields.job_notes).trim();filled++;}
+            aiPanel.querySelector('[data-moses-field-review]')?.remove();
+            const msg=document.createElement('div');msg.dataset.mosesFieldReview='true';msg.className='hint';msg.style.marginTop='8px';
+            msg.textContent=filled+' details prefilled. Type your own PDS Job #; verify customer and address below before saving.';
+            aiPanel.querySelector('div')?.append(msg);
+            statusBox.textContent='Moses prefilled '+filled+' empty fields. No job has been saved.';
+            if(!window.MosesIdentityReview?.mount)throw Error('Moses customer search unavailable; refresh and retry.');
+            window.MosesIdentityReview.mount({host:aiPanel,fields,customers,addresses:knownAddresses,customerInput:newJobCustomerInput,addressInput,statusBox});
             window.MosesDocumentMatch.mount({host:aiPanel,fields,onOpen:(job)=>{
               overlay.remove();renderAllJobsView();
               const search=document.getElementById('all_jobs_search');
@@ -10241,8 +10238,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const root = document.createElement("div");
     const card = document.createElement("div");
     card.className = "card";
-    card.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 style="margin:0">Parts List</h3><div class="hint">Manage parts, supplier rates, customer pricing, stock quantities, product links and photos.</div></div><button class="btn" type="button" id="parts_back_hub">← Business Hub</button></div>`;
+    card.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 style="margin:0">Parts List</h3><div class="hint">Manage parts, supplier rates, customer pricing, stock quantities, product links and photos.</div></div><button class="btn" type="button" id="pds_parts_import">Import Parts / Customers</button><button class="btn" type="button" id="parts_back_hub">← Business Hub</button></div>`;
     card.querySelector("#parts_back_hub").onclick = () => renderEstimatePage();
+    card.querySelector('#pds_parts_import').onclick=()=>window.open('/pds/import','_blank','noopener');
 
     const controls = document.createElement("div");
     controls.style.display = "flex";
@@ -10303,6 +10301,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const wrap = document.createElement("div");
         wrap.className = "card";
         wrap.innerHTML = `
+          <div style="margin-bottom:10px"><div class="label">Storefront</div><select class="input" id="part_store_segment"><option value="commercial">Commercial</option><option value="residential">Residential</option><option value="both">Both</option></select></div>
+          <div style="margin-bottom:10px"><div class="label">Hardware Category</div><select class="input" id="part_store_category"><option value="">Auto detect</option><option>Automatic Doors</option><option>Exit Devices</option><option>Door Closers</option><option>Hinges & Pivots</option><option>Locks & Latches</option><option>Storefront & Glass</option><option>Accessories & Hardware</option><option>Levers & Knobs</option><option>Deadbolts</option><option>Spring Hinges</option><option>Thresholds & Seals</option><option>Thresholds & Weatherseals</option><option>Pocket & Sliding Door</option><option>Smart Locks & Electronics</option></select></div>
           <div><div class="label">Catalog Type</div><select class="input" id="part_item_type"><option value="part">📦 Part / Product</option><option value="service">🛠️ Service / Subcontractor</option></select></div>
           <div class="grid2">
             <div><div class="label">Manufacturer</div><input class="input" id="part_mfg" value="${escapeHtml(part.Manufacturer || part.manufacturer || "")}" /></div>
@@ -10317,11 +10317,19 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           <div style="margin-top:10px;"><div class="label">Core charge if not returned ($, internal only)</div><input class="input" id="part_core_charge" type="number" min="0" max="100000" step="0.01" placeholder="Optional" value="${escapeHtml(String(part.core_charge??''))}" /></div>
           <div style="margin-top:10px;"><label><input id="part_store_inquiry_only" type="checkbox" ${part.store_inquiry_only?'checked':''}/> Inquiry only (disable shopping cart)</label></div>
           <div style="margin-top:10px;"><div class="hint">Automatic door components are inquiry-only regardless of these settings.</div></div>
+          <div class="grid2" style="margin-top:10px;gap:10px">
+            <div><div class="label">Packed weight (lb)</div><input class="input" id="part_ship_weight" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_weight_lb??''))}" /></div>
+            <div><div class="label">Package length (in)</div><input class="input" id="part_ship_length" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_length_in??''))}" /></div>
+            <div><div class="label">Package width (in)</div><input class="input" id="part_ship_width" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_width_in??''))}" /></div>
+            <div><div class="label">Package height (in)</div><input class="input" id="part_ship_height" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_height_in??''))}" /></div>
+          </div>
           <div style="margin-top:10px;"><div class="label">Supplier Quote # (optional)</div><input class="input" id="part_quote_number" placeholder="DCI Quote 12345" value="${escapeHtml(part.supplier_quote_number||'')}" /></div>
           <div style="margin-top:10px;"><div class="label">Product Website URL</div><input class="input" id="part_product_url" type="url" placeholder="https://supplier.com/product" value="${escapeHtml(part.product_url || "")}" /></div>
           <div style="margin-top:10px;"><div class="label">Photo URL</div><input class="input" id="part_image_url" placeholder="https://... or uploaded photo" value="${escapeHtml(part.image_url || "")}" /></div>
           <img id="part_photo_preview" alt="Part image preview" style="max-width:200px;max-height:140px;object-fit:contain;display:none" />
         `;
+        wrap.querySelector('#part_store_segment').value=['commercial','residential','both'].includes(part.store_segment)?part.store_segment:'commercial';
+        wrap.querySelector('#part_store_category').value=part.category||'';
         wrap.querySelector('#part_item_type').value=part.item_type==='service'?'service':'part';
         wrap.querySelector('#part_item_type').addEventListener('change',()=>{
           const minimum=wrap.querySelector('#part_min_stock');
@@ -10370,12 +10378,18 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           await apiSavePart({
             id: part.id || "",
             item_type: wrap.querySelector('#part_item_type').value,
+            store_segment: wrap.querySelector('#part_store_segment').value,
+            category: wrap.querySelector('#part_store_category').value,
             manufacturer: wrap.querySelector("#part_mfg").value.trim(),
             item: wrap.querySelector("#part_item").value.trim(),
             description: wrap.querySelector("#part_desc").value.trim(),
             price: Number(wrap.querySelector("#part_price").value || 0),
             supplier: wrap.querySelector("#part_supplier").value.trim(),
             supplier_rate: wrap.querySelector("#part_supplier_rate").value.trim(),
+            ship_weight_lb: wrap.querySelector("#part_ship_weight").value.trim(),
+            ship_length_in: wrap.querySelector("#part_ship_length").value.trim(),
+            ship_width_in: wrap.querySelector("#part_ship_width").value.trim(),
+            ship_height_in: wrap.querySelector("#part_ship_height").value.trim(),
             core_return_required: wrap.querySelector("#part_core_required").checked,
             core_charge: wrap.querySelector("#part_core_charge").value.trim(),
             store_inquiry_only: wrap.querySelector("#part_store_inquiry_only").checked,

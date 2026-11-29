@@ -51,3 +51,4 @@ pydantic>=2.10,<3
 twilio>=9.0,<10
 
 cryptography>=43,<48
+openpyxl==3.1.5

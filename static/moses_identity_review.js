@@ -53,81 +53,52 @@
     return Array.from(matches.values());
   }
   function el(tag, text) { const node=document.createElement(tag); if(text!==undefined)node.textContent=String(text); return node; }
-  function mount({host, fields, customers, addresses, customerInput, addressInput, statusBox}) {
-    if(!host || !customerInput || !addressInput) return;
+  // pds-searchable-identity-review: one searchable match selection instead of multiple drop-down approvals.
+  function mount({host,fields,customers,addresses,customerInput,addressInput,statusBox}) {
+    if(!host||!customerInput||!addressInput)return;
     host.querySelector('[data-moses-identity-review]')?.remove();
-    const holder=el('div');holder.dataset.mosesIdentityReview='true';
-    holder.style.cssText='display:grid;gap:10px;background:#f8fafc;border:1px solid #cdd8e3;padding:12px;border-radius:12px;margin:12px 0';
-    holder.append(el('strong','Verify customer and service location'));
-    holder.append(el('small','Choose saved records below. Extracted text is a suggestion, not a verified identity. Nothing is saved until you press the dispatch Save button.'));
-    const rawCustomer=str(fields?.customer), rawAddress=str(fields?.address);
-    const c=companyCandidates(rawCustomer,customers);
-    const customerBlock=el('div');customerBlock.append(el('div','PDF customer: '+(rawCustomer||'Not identified')));
-    const customerSelect=el('select');customerSelect.className='input';
-    const customerOptions = [{value:'',label:'Select a saved customer…'},...c];
-    for(const option of customerOptions){const node=el('option',option.label);node.value=option.value;customerSelect.append(node);}
-    // No automatic customer choice: similar names may be different legal entities.
-    customerSelect.value='';
-    customerBlock.append(customerSelect);
-    const customerSearch=el('input');customerSearch.className='input';customerSearch.type='search';
-    customerSearch.placeholder='Browse / search all saved PDS customers';
-    customerSearch.style.marginTop='7px';customerBlock.append(customerSearch);
-    const allCustomers=Array.from(new Set((Array.isArray(customers)?customers:[])
-      .map(row=>str(row?.company_name||row?.name||row?.customer_name)).filter(Boolean)))
-      .sort((a,b)=>a.localeCompare(b));
-    customerSearch.addEventListener('input',()=>{
-      const term=words(customerSearch.value);const current=customerSelect.value;
-      customerSelect.replaceChildren();const empty=el('option','Select a saved customer…');empty.value='';customerSelect.append(empty);
-      for(const label of allCustomers.filter(label=>!term||words(label).includes(term)).slice(0,80)){
-        const option=el('option',label);option.value=label;customerSelect.append(option);
-      }
-      customerSelect.value=[...customerSelect.options].some(o=>o.value===current)?current:'';
-      updateAddresses();
-    });
-    if(!c.length)customerBlock.append(el('small','No verified saved customer match. Use + New Customer or select an existing customer manually.'));
-    else customerBlock.append(el('small','Suggested matches require confirmation. You can also browse every saved customer below.'));
-    holder.append(customerBlock);
-    const addrBlock=el('div');addrBlock.append(el('div','PDF service address: '+(rawAddress||'Not identified')));
-    const addressSelect=el('select');addressSelect.className='input';
-    function updateAddresses(){
-      addressSelect.replaceChildren();const base=el('option','Select a saved service address…');base.value='';addressSelect.append(base);
-      // Customer-profile addresses are also saved identity records.
-      const profileAddresses=(customers||[]).filter(x => (!customerSelect.value || words(x.company_name||x.name)===words(customerSelect.value)))
-        .map(x=>({address:x.address||x.site_address||x.job_address,customer:x.company_name||x.name}));
-      const found=addressCandidates(rawAddress,[...(addresses||[]),...profileAddresses],customerSelect.value);
-      for(const a of found){const node=el('option',a.label);node.value=a.value;addressSelect.append(node);}
-      // Never select an address solely on similarity: require an explicit choice.
-      info.textContent=found.length?'Choose the saved job-site address and confirm.':'No matching saved address. Use + New Address or enter a manually verified site address.';
+    const holder=el('section');holder.dataset.mosesIdentityReview='true';
+    holder.style.cssText='display:grid;gap:9px;padding:11px;margin-top:9px;border:1px solid #dce4ed;border-radius:10px';
+    holder.append(el('strong','Match customer & service location'));
+    const rawCustomer=str(fields?.customer),rawAddress=str(fields?.address);
+    const customerLine=el('label','Customer' +(rawCustomer?' · document: '+rawCustomer:''));
+    customerLine.style.cssText='display:grid;gap:5px;font-size:12px;font-weight:700';
+    const customerSearch=el('input');customerSearch.type='search';customerSearch.className='input';
+    customerSearch.placeholder='Search saved customer or type a new name';
+    const customerList=el('datalist');customerList.id='moses-customers-review';customerSearch.setAttribute('list',customerList.id);
+    const suggested=companyCandidates(rawCustomer,customers);
+    const all=Array.from(new Set((customers||[]).map(x=>str(x?.company_name||x?.name||x?.customer_name)).filter(Boolean)));
+    for(const value of new Set([...suggested.map(x=>x.value),...all])){
+      const opt=el('option');opt.value=value;customerList.append(opt);
     }
-    const info=el('small');addrBlock.append(addressSelect,info);holder.append(addrBlock);
-    customerSelect.addEventListener('change',updateAddresses);updateAddresses();
-    const buttons=el('div');buttons.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
-    const apply=el('button','Apply verified selections');apply.type='button';apply.className='btn btn-orange';
+    customerSearch.value=suggested.length===1&&suggested[0].score===2?suggested[0].value:rawCustomer;
+    customerLine.append(customerSearch,customerList);holder.append(customerLine);
+    const addressLine=el('label','Service address');addressLine.style.cssText='display:grid;gap:5px;font-size:12px;font-weight:700';
+    const addressSearch=el('input');addressSearch.type='search';addressSearch.className='input';
+    addressSearch.placeholder='Search existing address or type a new address';
+    const addressList=el('datalist');addressList.id='moses-addresses-review';addressSearch.setAttribute('list',addressList.id);
+    function refreshAddresses(){
+      addressList.replaceChildren();
+      const possible=(addresses||[]).concat((customers||[]).map(c=>({address:c.address,customer:c.company_name||c.name})));
+      const values=[...addressCandidates(rawAddress,possible,customerSearch.value).map(x=>x.value),...possible.filter(x=>!x.customer||words(x.customer)===words(customerSearch.value)).map(x=>str(x.address))];
+      const seen=new Set();for(const value of values){if(!value||seen.has(value.toLowerCase()))continue;seen.add(value.toLowerCase());const o=el('option');o.value=value;addressList.append(o);if(seen.size>1000)break;}
+    }
+    addressSearch.value=rawAddress;
+    customerSearch.addEventListener('input',refreshAddresses);refreshAddresses();
+    addressLine.append(addressSearch,addressList);holder.append(addressLine);
+    const apply=el('button','Use These Details');apply.type='button';apply.className='btn btn-orange';
     apply.addEventListener('click',()=>{
-      let applied=0;
-      const selectedCustomer=customerSelect.value, selectedAddress=addressSelect.value;
-      if(selectedCustomer){
-        if(customerInput.value.trim() && words(customerInput.value)!==words(selectedCustomer) && !root.confirm('Replace the customer currently entered in the dispatch form?'))return;
-        customerInput.value=selectedCustomer;customerInput.dispatchEvent(new Event('input',{bubbles:true}));customerInput.dispatchEvent(new Event('change',{bubbles:true}));applied++;
-      }
-      if(selectedAddress){
-        if(addressInput.value.trim() && normStreet(addressInput.value)!==normStreet(selectedAddress) && !root.confirm('Replace the service address currently entered in the dispatch form?'))return;
-        addressInput.value=selectedAddress;addressInput.dispatchEvent(new Event('input',{bubbles:true}));addressInput.dispatchEvent(new Event('change',{bubbles:true}));applied++;
-      }
-      statusBox.textContent += ' '+(applied?applied+' verified saved identity field(s) applied.':'Choose a saved customer/address above, or use the existing New buttons.');
+      const company=str(customerSearch.value),addr=str(addressSearch.value);
+      if(!company){statusBox.textContent='Enter or select a customer first.';return;}
+      // Show existing prefilled differences to prevent accidental record reassignment.
+      if(customerInput.value.trim()&&words(customerInput.value)!==words(company)&&!root.confirm('Replace the customer already entered?'))return;
+      if(addr&&addressInput.value.trim()&&normStreet(addressInput.value)!==normStreet(addr)&&!root.confirm('Replace the service address already entered?'))return;
+      customerInput.value=company;customerInput.dispatchEvent(new Event('input',{bubbles:true}));customerInput.dispatchEvent(new Event('change',{bubbles:true}));
+      if(addr){addressInput.value=addr;addressInput.dispatchEvent(new Event('input',{bubbles:true}));addressInput.dispatchEvent(new Event('change',{bubbles:true}));}
+      statusBox.textContent='Customer and service address applied. Review the dispatch and Save once. No customer record created.';
     });
-    buttons.append(apply);
-    if(rawAddress){
-      const manual=el('button','Use PDF address after manual verification');manual.type='button';manual.className='btn';
-      manual.addEventListener('click',()=>{
-        if(!root.confirm('Confirm the PDF Ship To address is the actual service location. This will not create a saved address.'))return;
-        if(addressInput.value.trim() && !root.confirm('Replace the existing service address?'))return;
-        addressInput.value=rawAddress;addressInput.dispatchEvent(new Event('input',{bubbles:true}));
-        statusBox.textContent += ' Manually verified address entered; save it using + New Address if needed.';
-      });buttons.append(manual);
-    }
-    holder.append(buttons);host.append(holder);
-    return {customerCount:c.length};
+    holder.append(apply);host.append(holder);
+    return {customerCount:suggested.length};
   }
   root.MosesIdentityReview={mount,companyCandidates,addressCandidates,words,addressParts};
   if(typeof module==='object' && module.exports)module.exports=root.MosesIdentityReview;

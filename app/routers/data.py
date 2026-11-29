@@ -357,6 +357,12 @@ def adjust_pds_part_stock(part_id: str, payload: PdsStockAdjustment, request: Re
 
 class PartPayload(BaseModel):
     id: str = ""
+    store_segment: str = "commercial"
+    category: str = ""
+    ship_weight_lb: float | str = ""
+    ship_length_in: float | str = ""
+    ship_width_in: float | str = ""
+    ship_height_in: float | str = ""
     core_return_required: bool = False
     core_charge: float | str = ""  # Internal only; not automatically charged
     store_inquiry_only: bool = False
@@ -387,6 +393,19 @@ def _core_amount(value: float | str) -> str:
             cents != cents.to_integral_value()):
         raise HTTPException(422, "Core charge must be $0–$100,000 with at most two decimals")
     return format(amount, ".2f")
+
+
+def _shipping_measurement(value) -> str:
+    """Store optional per-unit packed shipping spec, never derive from description."""
+    if value is None or str(value).strip() == "":
+        return ""
+    try:
+        d = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid shipping dimension/weight") from exc
+    if not d.is_finite() or d <= 0 or d > 500 or (d*100) != (d*100).to_integral_value():
+        raise HTTPException(422, "Shipping dimensions and weight must be positive, up to 500, max two decimals")
+    return format(d, '.2f')
 
 
 def _part_https_url(value: str) -> str:
@@ -432,7 +451,7 @@ def list_parts(
             "supplier_rate": item.get("supplier_rate", ""),
             "supplier_quote_number": _norm(item.get("supplier_quote_number")),
             "supplier_quote_id": _norm(item.get("supplier_quote_id")),
-            "stock_on_hand": balances.get(_norm(item.get("id"))),
+            "stock_on_hand": balances.get(_norm(item.get("id")), 0 if item.get("opening_quantity") == 0 else None),
             "stock_recorded": _norm(item.get("id")) in balances,
             "min_stock": item.get("min_stock") if item.get("item_type") != "service" else None,
             "stock_low": item.get("item_type") != "service" and item.get("min_stock") is not None and _norm(item.get("id")) in balances and balances[_norm(item.get("id"))] < item["min_stock"],
@@ -442,9 +461,13 @@ def list_parts(
             "Price": item.get("price", ""),
             "Preferred Vendor": _norm(item.get("supplier") or item.get("manufacturer")),
         }
+        row["store_segment"] = item.get("store_segment", "commercial")
+        row["category"] = item.get("category", "")
         row["core_return_required"] = item.get("core_return_required") is True
         row["core_charge"] = item.get("core_charge", "")
         row["store_inquiry_only"] = item.get("store_inquiry_only") is True
+        for key in ("ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in"):
+            row[key] = item.get(key, "")
         hay = " ".join([row["manufacturer"], row["part_number"], row["description"], row["supplier"], row["supplier_quote_number"], row["item_type"]]).lower()
         if qn and qn not in hay:
             continue
@@ -479,9 +502,15 @@ def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str]
         "image_url": _part_https_url(payload.image_url) if not payload.image_url.startswith("/moses/part-image/pds/") else payload.image_url,
         "product_url": _part_https_url(payload.product_url),
     }
+    if payload.store_segment not in ("commercial", "residential", "both"):
+        raise HTTPException(422, "Invalid storefront section")
+    item["store_segment"] = payload.store_segment
+    item["category"] = payload.category
     item["core_return_required"] = payload.core_return_required
     item["core_charge"] = _core_amount(payload.core_charge)
     item["store_inquiry_only"] = payload.store_inquiry_only
+    for key in ("ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in"):
+        item[key] = _shipping_measurement(getattr(payload, key))
     items.append(item)
     data = {"items": items}
     _write_json_file(path, data)
@@ -516,12 +545,23 @@ def update_part(request: Request, part_id: str, payload: PartPayload, x_api_key:
             item["product_url"] = _part_https_url(payload.product_url)
             # Preserve core settings when an older integration omits these optional fields.
             fields_set = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
+            if "store_segment" in fields_set:
+                if payload.store_segment not in ("commercial", "residential", "both"):
+                    raise HTTPException(422, "Invalid storefront section")
+                item["store_segment"] = payload.store_segment
+            if "category" in fields_set:
+                item["category"] = payload.category
             if "core_return_required" in fields_set:
                 item["core_return_required"] = payload.core_return_required
             if "core_charge" in fields_set:
                 item["core_charge"] = _core_amount(payload.core_charge)
             if "store_inquiry_only" in fields_set:
                 item["store_inquiry_only"] = payload.store_inquiry_only
+            # Older code that omits shipping fields must not erase saved measurements.
+            given = getattr(payload, "model_fields_set", getattr(payload, "__fields_set__", set()))
+            for key in ("ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in"):
+                if key in given:
+                    item[key] = _shipping_measurement(getattr(payload, key))
             items[i] = item
             _write_json_file(path, {"items": items})
             return {"ok": True, "item": item}

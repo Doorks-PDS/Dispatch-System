@@ -229,6 +229,8 @@ app.include_router(accounting_ledger_router)
 app.include_router(calendar_router)
 app.include_router(pds_scheduling_router)
 app.include_router(data_router)
+from app.routers.pds_catalog_import import router as pds_catalog_import_router
+app.include_router(pds_catalog_import_router)
 app.include_router(notifications_router)
 app.include_router(timecards_router)
 app.include_router(employees_router)

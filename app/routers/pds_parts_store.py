@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import math
 import hmac
 import json
 import os
@@ -30,9 +31,20 @@ router = APIRouter(prefix="/pds-parts", tags=["PDS Parts Store"])
 CATEGORIES = (
     "Automatic Doors", "Exit Devices", "Door Closers", "Hinges & Pivots",
     "Locks & Latches", "Storefront & Glass", "Accessories & Hardware",
+    "Levers & Knobs", "Deadbolts", "Spring Hinges", "Thresholds & Seals", "Thresholds & Weatherseals", "Pocket & Sliding Door", "Smart Locks & Electronics",
 )
 IMAGE_NAME = re.compile(r"^[0-9a-f]{32}\.(?:jpg|jpeg|png|webp)$")
 STATES = {"requested", "needs_quote", "contacted", "cancelled", "paid", "supplier_ordered", "shipped", "completed", "needs_review"}
+SHIP_ORIGIN_ZIP = '92025'
+SHIP_FIELDS = ('ship_weight_lb', 'ship_length_in', 'ship_width_in', 'ship_height_in')
+SHIP_REGIONS = ('local', 'california', 'west', 'central', 'east')
+# Estimation factors for PDS, NOT carrier tariffs. PDS may edit from Orders.
+DEFAULT_SHIPPING = {'origin_zip': SHIP_ORIGIN_ZIP, 'handling_cents': 250, 'dim_divisor': 139,
+ 'regions': {'local': {'base_cents': 995, 'per_lb_cents': 125},
+             'california': {'base_cents': 1395, 'per_lb_cents': 165},
+             'west': {'base_cents': 1795, 'per_lb_cents': 225},
+             'central': {'base_cents': 2195, 'per_lb_cents': 285},
+             'east': {'base_cents': 2695, 'per_lb_cents': 350}}}
 
 
 def _now():
@@ -44,7 +56,20 @@ def _enabled(name):
 
 
 def _category(row):
+    selected = str(row.get('category') or '').strip()
+    if selected in CATEGORIES:
+        return selected
     words = " ".join(str(row.get(k) or "") for k in ("part_number", "manufacturer", "description")).lower()
+    if any(x in words for x in ("spring hinge", "self closing hinge", "self-closing hinge")):
+        return "Spring Hinges"
+    if any(x in words for x in ("lever", "knob", "passage set", "privacy set", "handleset")) and 'exit device' not in words:
+        return "Levers & Knobs"
+    if 'deadbolt' in words or 'dead lock' in words:
+        return "Deadbolts"
+    if any(x in words for x in ("threshold", "weatherstrip", "weather seal", "door sweep")):
+        return "Thresholds & Seals"
+    if any(x in words for x in ("pocket door", "barn door", "sliding door track")):
+        return "Pocket & Sliding Door"
     if any(x in words for x in ("exit device", "panic", "crash bar", "push bar", "pushbar", "von duprin", "rim device")):
         return "Exit Devices"
     if any(x in words for x in ("closer", "lcn ", "surface closer")):
@@ -127,6 +152,16 @@ def _raw_items(request):
     return [r for r in stored["items"] if isinstance(r, dict) and r.get("item_type", "part") != "service"]
 
 
+def _store_segment(row):
+    """Explicit PDS catalog assignment; historic untagged parts remain commercial."""
+    value = str(row.get('store_segment') or 'commercial').strip().lower()
+    return value if value in ('commercial', 'residential', 'both') else 'commercial'
+
+
+def _in_segment(item, segment):
+    return segment == 'all' or item['store_segment'] in (segment, 'both')
+
+
 def _public_item(row):
     part_id = str(row.get("id") or "")
     title = str(row.get("description") or row.get("part_number") or "").strip()[:400]
@@ -144,6 +179,7 @@ def _public_item(row):
             image_url = src
     return {"id": part_id, "part_number": number, "description": title,
             "manufacturer": manufacturer, "category": _category(row),
+            "store_segment": _store_segment(row),
             "price_cents": _cents(row.get("price")), "image_url": image_url,
             "inquiry_only": _inquiry_only(row),
             "core_review": (bool(row.get("core_return_required")) or
@@ -198,6 +234,129 @@ def _payment_settings():
     return key, shipping, origin
 
 
+def _shipping_settings_path(request):
+    folder = Path(request.app.state.data_dir) / 'pds_parts_store'
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / 'shipping_settings.json'
+
+
+def _validate_shipping_settings(value):
+    if not isinstance(value, dict) or value.get('origin_zip') != SHIP_ORIGIN_ZIP:
+        raise ValueError('Shipping origin must remain Escondido 92025')
+    if type(value.get('handling_cents')) is not int or not 0 <= value['handling_cents'] <= 20000:
+        raise ValueError('Handling fee out of range')
+    if type(value.get('dim_divisor')) is not int or value['dim_divisor'] not in (139, 166):
+        raise ValueError('Invalid dimensional divisor')
+    groups = value.get('regions')
+    if not isinstance(groups, dict) or set(groups) != set(SHIP_REGIONS):
+        raise ValueError('Missing shipping regions')
+    for row in groups.values():
+        if not isinstance(row, dict) or set(row) != {'base_cents', 'per_lb_cents'}:
+            raise ValueError('Invalid shipping region')
+        if any(type(row[k]) is not int or not 0 <= row[k] <= 20000 for k in row):
+            raise ValueError('Shipping rate out of range')
+    return value
+
+
+def _shipping_settings(request):
+    path = _shipping_settings_path(request)
+    if not path.exists():
+        return json.loads(json.dumps(DEFAULT_SHIPPING))
+    try:
+        return _validate_shipping_settings(json.loads(path.read_text(encoding='utf-8')))
+    except (ValueError, OSError, TypeError) as exc:
+        raise HTTPException(503, 'Shipping estimate settings need staff review') from exc
+
+
+@router.get('/api/shipping-settings')
+def get_shipping_settings(request: Request):
+    _admin(request)
+    return _shipping_settings(request)
+
+
+@router.put('/api/shipping-settings')
+def save_shipping_settings(request: Request, settings: dict):
+    _admin(request)
+    try:
+        settings = _validate_shipping_settings(settings)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    path = _shipping_settings_path(request)
+    with _locked(path):
+        _save(path, settings)
+    return {'ok': True, 'settings': settings}
+
+
+def _shipping_zone(zipcode):
+    zipcode = str(zipcode or '').strip()
+    if not re.fullmatch(r'\d{5}', zipcode) or zipcode == '00000':
+        return None
+    number = int(zipcode)
+    if 99500 <= number <= 99999 or 96700 <= number <= 96999:
+        return None  # Alaska, Hawaii: carrier quote required
+    if 92000 <= number <= 92999: return 'local'
+    if 90000 <= number <= 96199: return 'california'
+    if 80000 <= number <= 99999: return 'west'
+    if 60000 <= number <= 79999: return 'central'
+    if 100 <= number <= 59999: return 'east'
+    return None
+
+
+def _measurement(item, key):
+    value = item.get(key)
+    if value is None or str(value).strip() == '':
+        return None
+    try:
+        result = Decimal(str(value).strip())
+        return result if result.is_finite() and 0 < result <= 500 else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _shipping_estimate(request, lines, postal_code):
+    """Conservative rate: per-unit package billing at the larger of DIM or weight.
+
+    This is a configurable internal ESTIMATE, never a live carrier quote.
+    Shipping from a supplier rather than PDS may need separate review.
+    """
+    settings = _shipping_settings(request)
+    zone = _shipping_zone(postal_code)
+    result = {'origin_zip': SHIP_ORIGIN_ZIP, 'destination_zip': str(postal_code or '').strip(),
+              'zone': zone, 'package_count': sum(x['qty'] for x in lines),
+              'billable_weight_lb': None, 'shipping_cents': None,
+              'quote_required': True, 'method': 'staff_quote',
+              'reason': 'Enter a 5-digit shipping ZIP' if not postal_code else 'Carrier shipping quote required'}
+    if zone is None:
+        return result
+    master = {str(x.get('id')): x for x in _raw_items(request)}
+    billed_weight = 0
+    missing = []
+    for line in lines:
+        item = master.get(line['id'], {})
+        dimensions = [_measurement(item, key) for key in SHIP_FIELDS]
+        if any(value is None for value in dimensions):
+            missing.append(line.get('part_number') or line['id'])
+            continue
+        weight, length, width, height = dimensions
+        if length > 48 or weight > 70 or length + 2 * (width + height) > 130:
+            result['reason'] = 'Oversize part: carrier quote required'
+            return result
+        dim_weight = math.ceil(math.ceil(length) * math.ceil(width) * math.ceil(height) / settings['dim_divisor'])
+        billed_weight += max(1, math.ceil(weight), dim_weight) * line['qty']
+    if missing:
+        result['reason'] = 'Package measurements needed: ' + ', '.join(missing[:8])
+        result['missing_parts'] = missing
+        return result
+    region = settings['regions'][zone]
+    amount = region['base_cents'] + settings['handling_cents'] + billed_weight * region['per_lb_cents']
+    if amount > 50000 or billed_weight > 250:
+        result['reason'] = 'Large shipment: carrier quote required'
+        return result
+    result.update(shipping_cents=amount, billable_weight_lb=billed_weight,
+                  quote_required=False, method='estimated_ground', reason='')
+    return result
+
+
 def _orders_path(request):
     # Existing Render persistent volume; never write customer data in static/ or Git.
     root = Path(request.app.state.data_dir) / "pds_parts_store"
@@ -247,6 +406,17 @@ def storefront(request: Request):
                         media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
+@router.get('/commercial')
+def commercial_storefront(request: Request):
+    return storefront(request)
+
+
+@router.get('/residential')
+def residential_storefront(request: Request):
+    return FileResponse(Path(request.app.state.project_root) / "static" / "pds_parts_residential.html",
+                        media_type="text/html", headers={"Cache-Control": "no-store"})
+
+
 def _checkout_mode():
     try:
         key, _, _ = _payment_settings()
@@ -260,16 +430,16 @@ def _checkout_ready():
 
 
 @router.get("/api/catalog")
-def catalog(request: Request, q: str = "", category: str = "All", limit: int = 10000):
-    if len(q) > 120 or category not in ("All", *CATEGORIES):
+def catalog(request: Request, q: str = "", category: str = "All", limit: int = 10000, segment: str = "all"):
+    if len(q) > 120 or category not in ("All", *CATEGORIES) or segment not in ("all", "commercial", "residential"):
         raise HTTPException(422, "Invalid search")
-    items = _catalog(request)
+    items = [p for p in _catalog(request) if _in_segment(p, segment)]
     if category != "All":
         items = [p for p in items if p["category"] == category]
     words = q.casefold().strip()
     if words:
         items = [p for p in items if words in " ".join((p["description"], p["part_number"], p["manufacturer"], p["category"])).casefold()]
-    return {"items": items[:max(1, min(limit, 20000))], "categories": list(CATEGORIES),
+    return {"items": items[:max(1, min(limit, 20000))], "categories": [x for x in CATEGORIES if any(p["category"] == x for p in items)],
             "matching": len(items), "checkout_enabled": _checkout_ready(),
             "shipping_note": "Usually ships in 1–3 business days after order confirmation. Manufacturer and specialty items may take longer. Shipping dates are confirmed by email.",
             "checkout_mode": _checkout_mode(),
@@ -348,20 +518,20 @@ def cart_quote(request: Request, payload: Cart):
     lines = _price_lines(request, payload.lines)
     subtotal = sum(p['price_cents'] * p['qty'] for p in lines)
     mode = _checkout_mode()
-    shipping = None
-    if mode != 'off':
+    estimate = _shipping_estimate(request, lines, payload.postal_code)
+    shipping = estimate['shipping_cents']
+    if (shipping is None and mode == 'test' and
+            _enabled('PDS_PARTS_STORE_LEGACY_SANDBOX_SHIPPING')):
         try:
             _, shipping, _ = _payment_settings()
         except HTTPException:
-            mode = 'off'
-    return {
-        'lines': lines,
-        'subtotal_cents': subtotal,
-        'shipping_cents': shipping,
-        'before_tax_cents': subtotal + shipping if shipping is not None else None,
-        'tax_note': 'Calculated at secure Stripe checkout' if mode != 'off' else 'Confirmed before payment',
-        'checkout_mode': mode,
-    }
+            pass
+    return {'lines': lines, 'subtotal_cents': subtotal, 'shipping_cents': shipping,
+            'shipping_estimate': estimate,
+            'before_tax_cents': subtotal + shipping if shipping is not None else None,
+            'tax_note': 'Calculated at Stripe checkout' if mode != 'off' and shipping is not None else 'Confirmed before payment',
+            'checkout_mode': mode if shipping is not None else 'off',
+            'payment_available': mode != 'off' and shipping is not None}
 
 
 
@@ -495,7 +665,8 @@ def request_order(request: Request, payload: OrderRequest):
         rows = _load(path)
         old = next((row for row in rows if row.get('token') == token), None)
         if old:
-            if old.get('lines') != lines or old.get('customer_email') != email:
+            if (old.get('lines') != lines or old.get('customer_email') != email or
+                    str(old.get('postal_code') or '') != payload.postal_code.strip()):
                 raise HTTPException(409, 'This order reference was already used')
             return {'ok': True, 'reference': old['id'][:8], 'duplicate': True}
         cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
@@ -512,11 +683,13 @@ def request_order(request: Request, payload: OrderRequest):
         if recent >= 5:
             raise HTTPException(429, 'Too many requests; please contact our parts team')
         now = _now()
+        estimate = _shipping_estimate(request, lines, payload.postal_code)
         record = {'id': uuid.uuid4().hex, 'token': token, 'created_at': now,
                   'updated_at': now, 'requested_at': now, 'state': 'requested',
                   'lines': lines, 'subtotal_cents': sum(p['price_cents'] * p['qty'] for p in lines),
-                  'shipping_cents': None, 'currency': 'usd',
-                  'customer_name': name, 'customer_email': email,
+                  'shipping_cents': None, 'shipping_estimate_cents': estimate['shipping_cents'],
+                  'shipping_estimate': estimate, 'actual_shipping_cents': None,
+                  'currency': 'usd', 'customer_name': name, 'customer_email': email,
                   'customer_phone': payload.phone.strip(),
                   'postal_code': payload.postal_code.strip(), 'customer_note': payload.note.strip(),
                   'shipping_address': {'line1': payload.shipping_line1.strip(),
@@ -572,6 +745,12 @@ def _stripe_session(key, order, origin, shipping):
 def checkout(request: Request, cart: Cart):
     key, shipping, origin = _payment_settings()
     lines = _price_lines(request, cart.lines)
+    estimate = _shipping_estimate(request, lines, cart.postal_code)
+    if estimate['quote_required']:
+        if not (key.startswith('sk_test_') and _enabled('PDS_PARTS_STORE_LEGACY_SANDBOX_SHIPPING')):
+            raise HTTPException(409, estimate['reason'] + '. Submit an order request for confirmation.')
+    else:
+        shipping = estimate['shipping_cents']
     subtotal = sum(line['price_cents'] * line['qty'] for line in lines)
     name, email, phone = cart.name.strip(), cart.email.strip().lower(), cart.phone.strip()
     if email and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
@@ -585,7 +764,8 @@ def checkout(request: Request, cart: Cart):
         orders = _load(path)
         previous = next((x for x in orders if x.get("token") == token), None)
         if previous:
-            if (previous.get("lines") != lines or previous.get("shipping_cents") != shipping):
+            if (previous.get("lines") != lines or previous.get("shipping_cents") != shipping
+                    or str(previous.get('postal_code') or '') != cart.postal_code.strip()):
                 raise HTTPException(409, "Cart changed; refresh checkout")
             if previous.get("state") == "checkout_pending" and previous.get("checkout_url"):
                 return {"checkout_url": previous["checkout_url"], "reference": previous["id"][:8]}
@@ -593,6 +773,8 @@ def checkout(request: Request, cart: Cart):
         record = {"id": uuid.uuid4().hex, "token": token, "created_at": _now(),
                   "updated_at": _now(), "state": "creating", "lines": lines,
                   "subtotal_cents": subtotal, "shipping_cents": shipping, "currency": "usd",
+                  "shipping_estimate": estimate, "shipping_estimate_cents": shipping,
+                  "actual_shipping_cents": None,
                   "customer_name": name, "customer_email": email,
                   "customer_phone": phone, "postal_code": cart.postal_code.strip(),
                   "test_mode": key.startswith("sk_test_")}
@@ -689,13 +871,20 @@ async def stripe_webhook(request: Request):
         details = session.get("customer_details") or {}
         collected = session.get("collected_information") or {}
         ship = collected.get("shipping_details") or session.get("shipping_details") or {}
-        order.update(state="paid", paid_at=_now(), updated_at=_now(),
+        verified_address = ship.get("address") or details.get("address") or {}
+        submitted_zip = str(order.get('postal_code') or '').strip()
+        confirmed_zip = str(verified_address.get('postal_code') or '').strip()
+        changed_zip = bool(submitted_zip and submitted_zip != confirmed_zip)
+        # The buyer may change the destination at hosted Stripe checkout.
+        # Capture successful payment, but pause shipment on a different ZIP.
+        order.update(state="needs_review" if changed_zip else "paid",
+                     shipping_address_changed=changed_zip, paid_at=_now(), updated_at=_now(),
                      tax_cents=amount_tax, total_cents=total,
                      stripe_payment_intent=str(session.get("payment_intent") or ""),
                      customer_email=str(details.get("email") or order.get("customer_email") or "")[:254],
                      customer_phone=str(details.get("phone") or order.get("customer_phone") or "")[:45],
                      shipping_name=str(ship.get("name") or details.get("name") or "")[:150],
-                     shipping_address=ship.get("address") or details.get("address") or {})
+                     shipping_address=verified_address)
         _save(path, orders)
     return {"received": True, "processed": True}
 
@@ -738,6 +927,7 @@ class OrderUpdate(BaseModel):
     carrier: str = Field(default='', max_length=80)
     eta_date: str = Field(default='', max_length=10)
     staff_notes: str = Field(default='', max_length=1600)
+    actual_shipping_usd: str | None = Field(default=None, max_length=20)
 
 
 def _update_fulfillment(order_id, payload, request):
@@ -761,8 +951,19 @@ def _update_fulfillment(order_id, payload, request):
         statuses = ('paid', 'supplier_ordered', 'shipped', 'completed', 'needs_review') if paid else ('requested', 'needs_quote', 'contacted', 'needs_review', 'cancelled')
         if payload.status not in statuses:
             raise HTTPException(409, 'Confirm payment before fulfillment')
+        actual_shipping_cents = order.get('actual_shipping_cents')
+        if payload.actual_shipping_usd is not None:
+            raw_amount = payload.actual_shipping_usd.strip()
+            if raw_amount:
+                cents = 0 if raw_amount in ('0', '0.0', '0.00') else _cents(raw_amount)
+                if cents is None or cents > 500000:
+                    raise HTTPException(422, 'Actual shipping must be a valid amount in USD')
+                actual_shipping_cents = cents
+            else:
+                actual_shipping_cents = None
         before = order['state']
-        order.update(state=payload.status, tracking=payload.tracking.strip(),
+        order.update(actual_shipping_cents=actual_shipping_cents,
+                     state=payload.status, tracking=payload.tracking.strip(),
                      carrier=payload.carrier.strip(), eta_date=payload.eta_date.strip(),
                      staff_notes=payload.staff_notes.strip(), updated_at=_now(),
                      updated_by=str(request.state.auth_user.get('id') or '')[:90])
