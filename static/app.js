@@ -13506,7 +13506,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     setNavActive(navDataCenter);
     setActiveChip("Office Flow");
     const leadEstimatorOnly = !!(currentUser && currentUser.role === "lead");
-    setWorkspace(leadEstimatorOnly ? "Data Center - Estimator Activity" : "Data Center");
+    setWorkspace(leadEstimatorOnly ? "Data Center - Estimate & Invoice Activity" : "Data Center");
     clearWorkspaceActions();
 
     const root = document.createElement("div");
@@ -13517,7 +13517,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
     const btnDashboard = document.createElement("button"); btnDashboard.className = "btn btn-orange"; btnDashboard.textContent = "Productivity";
     const btnRollUp = document.createElement("button"); btnRollUp.className = "btn"; btnRollUp.textContent = "Roll Up";
-    const btnEstimator = document.createElement("button"); btnEstimator.className = leadEstimatorOnly ? "btn btn-orange" : "btn"; btnEstimator.textContent = "Estimator Activity";
+    const btnEstimator = document.createElement("button"); btnEstimator.className = leadEstimatorOnly ? "btn btn-orange" : "btn"; btnEstimator.textContent = "Estimate & Invoice Activity";
     if (leadEstimatorOnly) {
       tabs.appendChild(btnEstimator);
     } else {
@@ -13539,6 +13539,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
     let currentMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
     let activeTab = leadEstimatorOnly ? "estimator" : "dashboard";
+    let activityRequestSerial = 0;
 
     const monthKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
     const monthPretty = d => d.toLocaleDateString(undefined,{month:"long", year:"numeric"});
@@ -13617,8 +13618,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     }
 
     async function renderDashboardTab() {
+      const expectedMonth = monthKey(currentMonth);
       body.innerHTML = "";
       const { month, monthJobs, monthTimecards, monthDocs } = await loadData();
+      if (activeTab !== "dashboard" || month !== expectedMonth || monthKey(currentMonth) !== expectedMonth || !root.isConnected) return;
       monthText.textContent = monthPretty(currentMonth);
       nextBtn.disabled = month >= monthKey(new Date());
       const forms = monthJobs.flatMap(j => formsOf(j).map(f => ({ ...f, __job: j })));
@@ -13695,8 +13698,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
 
     async function renderRollUpTab() {
+      const expectedMonth = monthKey(currentMonth);
       body.innerHTML = "";
       const { month, monthJobs, monthTimecards } = await loadData();
+      if (activeTab !== "rollup" || month !== expectedMonth || monthKey(currentMonth) !== expectedMonth || !root.isConnected) return;
       monthText.textContent = monthPretty(currentMonth);
       nextBtn.disabled = month >= monthKey(new Date());
 
@@ -13706,6 +13711,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         return isRollup && formDate.startsWith(month);
       });
       const allJobsForRollups = await apiListJobs({ limit: 5000, _ts: Date.now() }).catch(() => []);
+      if (activeTab !== "rollup" || monthKey(currentMonth) !== expectedMonth || !root.isConnected) return;
       const rollUps = allJobsForRollups.filter(j => formsForJob(j).length > 0);
 
       const timecardRollups = monthTimecards.filter(t => {
@@ -13964,190 +13970,192 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     }
 
     async function renderEstimatorTab() {
-      body.innerHTML = "";
-      const { month, monthJobs, monthDocs, documentApprovals } = await loadData();
+      const month = monthKey(currentMonth);
+      const requestSerial = ++activityRequestSerial;
+      const ownsView = () => requestSerial === activityRequestSerial && activeTab === "estimator" &&
+        month === monthKey(currentMonth) && root.isConnected && activePlatform === "pds" &&
+        ["office_admin", "office", "lead"].includes(String(currentUser?.role || ""));
+      const make = (tag, text, className = "") => {
+        const element = document.createElement(tag);
+        if (text !== undefined) element.textContent = String(text);
+        if (className) element.className = className;
+        return element;
+      };
       monthText.textContent = monthPretty(currentMonth);
       nextBtn.disabled = month >= monthKey(new Date());
-
-      const approvedJobs = monthJobs.filter(j => isApprovedEstimateJob(j, month));
-      const approvedEstimateNumbers = new Set(
-        approvedJobs.map(j => cleanDocRef(j.estimate_number || j.estimate_no || "")).filter(Boolean)
-      );
-      const approvedJobIds = new Set(approvedJobs.map(j => String(j.id || "").trim()).filter(Boolean));
-      const approvedJobNumbers = new Set(approvedJobs.map(j => String(j.job_number || "").trim()).filter(Boolean));
-
-      const estimateDetailsByEmployee = {};
-      monthDocs.filter(d => d.type === "estimate").forEach(d => {
-        const who = String(d.completed_by || d.created_by || "Unassigned").trim() || "Unassigned";
-        if (!estimateDetailsByEmployee[who]) estimateDetailsByEmployee[who] = [];
-        const estimateNo = cleanDocRef(d.number || d.estimate_number || d.estimate_no || "");
-        const docJobId = String(d.job_id || "").trim();
-        const docJobNumber = String(d.job_number || "").trim();
-        const linkedJob = monthJobs.find(j => {
-          const jobEstimate = cleanDocRef(j.estimate_number || j.estimate_no || "");
-          return (estimateNo && jobEstimate === estimateNo)
-            || (docJobId && String(j.id || "").trim() === docJobId)
-            || (docJobNumber && String(j.job_number || "").trim() === docJobNumber);
-        }) || null;
-
-        const approvalKey = documentApprovalKey(d);
-        const approvalOverride = (documentApprovals && documentApprovals[approvalKey]) || null;
-        const isApprovedFromJob = !!(
-          (estimateNo && approvedEstimateNumbers.has(estimateNo)) ||
-          (docJobId && approvedJobIds.has(docJobId)) ||
-          (docJobNumber && approvedJobNumbers.has(docJobNumber)) ||
-          (linkedJob && isApprovedEstimateJob(linkedJob, month))
-        );
-        const hasStandaloneOverride = approvalOverride && Object.prototype.hasOwnProperty.call(approvalOverride, "approved");
-        const isApproved = hasStandaloneOverride ? !!approvalOverride.approved : isApprovedFromJob;
-
-        estimateDetailsByEmployee[who].push({
-          ...d,
-          __estimateNo: estimateNo,
-          __approved: isApproved,
-          __approvalKey: approvalKey,
-          __approvalOverride: approvalOverride,
-          __linkedJob: linkedJob
-        });
-      });
-
-      const leaderboard = Object.entries(estimateDetailsByEmployee).map(([name, docs]) => {
-        const sent = docs.length;
-        const approved = docs.filter(d => d.__approved).length;
-        return {
-          name,
-          sent,
-          approved,
-          docs: docs.slice().sort((a,b) => String(b.date || b.created_at || "").localeCompare(String(a.date || a.created_at || "")))
-        };
-      }).sort((a,b) => (b.sent - a.sent) || (b.approved - a.approved) || a.name.localeCompare(b.name));
-
-      const card = document.createElement("div");
-      card.className = "card";
-      card.innerHTML = `<h3>Employee Estimate Activity</h3><div class="hint">${monthPretty(currentMonth)} - ranked by estimates sent</div>`;
-
-      const list = document.createElement("div");
-      list.style.marginTop = "12px";
-
-      if (!leaderboard.length) {
-        list.innerHTML = `<div class="hint">No employee estimates found for this month.</div>`;
-      } else {
-        leaderboard.forEach((entry) => {
-          const rowWrap = document.createElement("div");
-          rowWrap.style.marginBottom = "10px";
-
-          const row = document.createElement("div");
-          row.className = "jobrow estimator-parent-row";
-          row.style.cursor = "pointer";
-          row.innerHTML = `
-            <div class="jobrow-top">
-              <div class="jobrow-name">${escapeHtml(entry.name)}</div>
-              <div class="hint">${entry.sent} sent • ${entry.approved} approved</div>
-            </div>
-            <div class="hint" style="margin-top:6px;">Click to view estimate numbers</div>
-          `;
-
-          const inline = document.createElement("div");
-          inline.className = "estimator-inline-list";
-          inline.style.display = "none";
-          inline.style.margin = "8px 0 0 14px";
-
-          const renderInline = () => {
-            inline.innerHTML = "";
-            if (!entry.docs.length) {
-              inline.innerHTML = `<div class="hint" style="padding:6px 0 2px 0;">No estimates found for ${escapeHtml(entry.name)}.</div>`;
-              return;
-            }
-            entry.docs.forEach((d) => {
-              const estimateNo = d.__estimateNo || cleanDocRef(d.number || d.estimate_number || d.estimate_no || "") || "Estimate";
-              const linkedJob = d.__linkedJob;
-              const customer = (linkedJob && linkedJob.customer) || d.customer || d.customer_name || "";
-              const jobNo = (linkedJob && linkedJob.job_number) || d.job_number || "";
-              const docDate = formatDisplayDate(d.date || d.created_at || "");
-              const item = document.createElement("div");
-              item.className = "jobrow";
-              item.style.cursor = linkedJob ? "pointer" : "default";
-              item.style.marginBottom = "8px";
-              item.innerHTML = `
-                <div class="jobrow-top">
-                  <div class="jobrow-name">${escapeHtml(estimateNo)}</div>
-                  <div class="hint">${d.__approved ? "Approved" : "Sent"}</div>
-                </div>
-                <div class="jobrow-addr">${escapeHtml(customer || "")}${jobNo ? ` - Job #${escapeHtml(jobNo)}` : ""}</div>
-                <div class="hint" style="margin-top:6px;">${escapeHtml(docDate || "")}</div>
-              `;
-              const actions = document.createElement("div");
-              actions.style.display = "flex";
-              actions.style.gap = "8px";
-              actions.style.flexWrap = "wrap";
-              actions.style.marginTop = "8px";
-
-              if (linkedJob) {
-                const openBtn = document.createElement("button");
-                openBtn.className = "btn";
-                openBtn.textContent = "Open Job";
-                openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); openDataCenterJob(linkedJob); });
-                actions.appendChild(openBtn);
-                item.addEventListener("click", (ev) => { ev.stopPropagation(); openDataCenterJob(linkedJob); });
-              }
-
-              const approvalBtn = document.createElement("button");
-              approvalBtn.className = d.__approved ? "btn" : "btn btn-orange";
-              approvalBtn.textContent = d.__approved ? "Mark Not Approved" : "Mark Approved";
-              approvalBtn.addEventListener("click", async (ev) => {
-                ev.stopPropagation();
-                try {
-                  const nextApproved = !d.__approved;
-                  const approvedAt = nextApproved ? new Date().toISOString() : "";
-                  if (linkedJob && linkedJob.id) {
-                    const savedJob = await apiUpdateJob(linkedJob.id, {
-                      approved: nextApproved,
-                      approved_at: approvedAt
-                    });
-                    d.__linkedJob = savedJob || linkedJob;
-                  }
-                  await apiSetDocumentApproval(d.__approvalKey || documentApprovalKey(d), {
-                    approved: nextApproved,
-                    approved_at: approvedAt,
-                    estimate_number: d.__estimateNo || cleanDocRef(d.number || d.estimate_number || d.estimate_no || ""),
-                    filename: d.filename || "",
-                    customer: customer || "",
-                  });
-                  d.__approved = nextApproved;
-                  await renderEstimatorTab();
-                } catch (e) {
-                  alert(e.message || String(e));
-                }
-              });
-
-              actions.appendChild(approvalBtn);
-              item.appendChild(actions);
-              inline.appendChild(item);
-            });
-          };
-
-          row.addEventListener("click", () => {
-            const willOpen = inline.style.display === "none";
-            list.querySelectorAll(".estimator-inline-list").forEach(el => { el.style.display = "none"; });
-            list.querySelectorAll(".estimator-parent-row").forEach(el => { el.classList.remove("navbtn-active"); });
-            if (willOpen) {
-              renderInline();
-              inline.style.display = "block";
-              row.classList.add("navbtn-active");
-            } else {
-              inline.style.display = "none";
-              row.classList.remove("navbtn-active");
-            }
-          });
-
-          rowWrap.appendChild(row);
-          rowWrap.appendChild(inline);
-          list.appendChild(rowWrap);
-        });
+      const loading = make("p", "Loading estimate and invoice activity…", "hint");
+      loading.setAttribute("role", "status");
+      body.replaceChildren(loading);
+      if (activePlatform !== "pds" || !["office_admin", "office", "lead"].includes(String(currentUser?.role || ""))) {
+        loading.textContent = "PDS office or lead access is required to view document activity.";
+        return;
       }
-
-      card.appendChild(list);
-      body.appendChild(card);
+      try {
+        const report = await fetchJSON("/moses-pds-email/activity?month=" + encodeURIComponent(month));
+        if (!ownsView()) return;
+        const totalKeys = ["estimates_sent", "invoices_sent", "estimates_approved", "saved_unconfirmed"];
+        if (!report || report.month !== month || !Array.isArray(report.items) ||
+            !report.totals || totalKeys.some(key => !Number.isSafeInteger(report.totals[key]) || report.totals[key] < 0) ||
+            report.items.some(item => !item || !["estimate", "invoice"].includes(item.kind) || typeof item.sent !== "boolean")) {
+          throw Error("The activity report could not be verified. Refresh to try again.");
+        }
+        const card = make("section", undefined, "card");
+        card.style.cssText = "padding:20px;display:grid;gap:16px";
+        const heading = make("div");
+        const title = make("h3", "Estimate & Invoice Activity");title.style.margin = "0";
+        const description = make("p", monthPretty(currentMonth) + " · Dates in Pacific time", "hint");
+        description.style.cssText = "margin:5px 0 0";heading.append(title, description);
+        const summary = make("div");summary.className = "document-activity-summary";
+        summary.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px";
+        for (const [label, key] of [["Estimates sent", "estimates_sent"], ["Invoices sent", "invoices_sent"],
+            ["Estimates approved", "estimates_approved"], ["Saved / send not confirmed", "saved_unconfirmed"]]) {
+          const stat = make("div");stat.dataset.metric = key;
+          stat.style.cssText = "padding:14px;border:1px solid #dce3e9;border-radius:12px;background:#f8fafc";
+          const name = make("div", label, "hint");
+          const value = make("strong", report.totals[key]);value.style.cssText = "display:block;font-size:28px;line-height:1.3;margin-top:5px";
+          stat.append(name, value);summary.append(stat);
+        }
+        const note = make("p", "Sent totals include emails accepted by Resend. Each document shows its delivery status. Saved PDFs without a confirmed send are counted separately.", "hint");
+        note.style.margin = "0";
+        card.append(heading, summary, note);
+        if (Array.isArray(report.warnings) && report.warnings.length) {
+          const warning = make("div");warning.setAttribute("role", "status");
+          warning.style.cssText = "padding:12px;border:1px solid #f0d8b6;border-radius:10px;background:#fffbf3;color:#745526";
+          const messages = report.warnings.map(item => typeof item === "string" ? item : String(item?.message || item?.detail || "Some activity records need review."));
+          warning.textContent = messages.join(" ");card.append(warning);
+        }
+        const groups = new Map();
+        for (const item of report.items) {
+          const employee = typeof item.employee === "string" && item.employee ? item.employee : "Unassigned";
+          if (!groups.has(employee)) groups.set(employee, []);
+          groups.get(employee).push(item);
+        }
+        const ranked = Array.from(groups, ([name, documents]) => ({
+          name, documents,
+          estimates: documents.filter(d => d.kind === "estimate" && d.sent).length,
+          invoices: documents.filter(d => d.kind === "invoice" && d.sent).length,
+          approved: documents.filter(d => d.kind === "estimate" && d.approved === true).length,
+          saved: documents.filter(d => !d.sent).length,
+        })).sort((a, b) => (b.estimates + b.invoices) - (a.estimates + a.invoices) || a.name.localeCompare(b.name));
+        const list = make("div");list.className = "document-activity-employees";
+        list.style.cssText = "display:grid;gap:10px";
+        const formatActivityDate = item => {
+          const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(item.activity_date || ""));
+          return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).toLocaleDateString(undefined,
+            {month: "short", day: "numeric", year: "numeric"}) : "Date unavailable";
+        };
+        if (!ranked.length) list.append(make("p", "No estimate or invoice activity found for this month.", "hint"));
+        ranked.forEach((entry, index) => {
+          const employee = make("section");employee.style.cssText = "border:1px solid #dce3e9;border-radius:12px;overflow:hidden";
+          const toggle = make("button");toggle.type = "button";
+          toggle.className = "estimator-parent-row";toggle.dataset.employee = entry.name;
+          toggle.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%;border:0;background:#fff;color:inherit;padding:15px;text-align:left;cursor:pointer";
+          toggle.setAttribute("aria-expanded", "false");
+          const contentId = "pds-document-activity-" + requestSerial + "-" + index;
+          toggle.setAttribute("aria-controls", contentId);
+          const name = make("strong", entry.name);name.style.fontSize = "16px";
+          const counts = make("span", entry.estimates + " estimates sent · " + entry.invoices + " invoices sent · " +
+            entry.approved + " estimates approved · " + entry.saved + " saved / unconfirmed", "hint");
+          counts.style.cssText = "line-height:1.6;white-space:normal";
+          const arrow = make("span", "▾");arrow.setAttribute("aria-hidden", "true");
+          toggle.append(name, counts, arrow);
+          const inline = make("div");inline.id = contentId;inline.className = "estimator-inline-list";
+          inline.hidden = true;inline.style.cssText = "padding:0 14px 14px;display:grid;gap:10px";
+          inline.style.display = "none";
+          let built = false;
+          const renderInline = () => {
+            if (built) return;
+            built = true;
+            const documents = entry.documents.slice().sort((a,b) => String(b.activity_at || b.created_at || "").localeCompare(String(a.activity_at || a.created_at || "")));
+            for (const document of documents) {
+              const item = make("article");item.className = "document-activity-item";item.dataset.kind = document.kind;
+              item.style.cssText = "border-top:1px solid #e2e8f0;padding-top:14px;display:grid;gap:6px";
+              const number = String(document.number || "");
+              const title = make("strong", (document.kind === "estimate" ? "Estimate " : "Invoice ") + (number || "Number unavailable"));
+              const customer = make("div", String(document.customer || "Customer unavailable") +
+                (document.job_number ? " · Job #" + document.job_number : ""));
+              const emailState = pdsEmailDeliveryLabel({state: document.state, delivery_status: document.delivery_status});
+              const delivery = make("div", document.sent ? emailState : "Saved / send not confirmed" +
+                (emailState !== "Not confirmed" ? " · " + emailState : ""), "hint");
+              delivery.dataset.delivery = document.sent ? "sent" : "unconfirmed";
+              const date = make("div", (document.activity_basis === "sent" ? "Sent " : "Saved ") + formatActivityDate(document), "hint");
+              item.append(title, customer, delivery, date);
+              if (document.address) item.append(make("div", document.address, "hint"));
+              if (document.kind === "estimate" && document.approved === true) item.append(make("div", "Estimate approved", "hint"));
+              const actions = make("div");actions.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin-top:4px";
+              const linkedJob = document.linked_job && typeof document.linked_job === "object" && document.linked_job.id
+                ? document.linked_job : null;
+              if (linkedJob) {
+                const open = make("button", "Open Job", "btn");open.type = "button";
+                open.addEventListener("click", () => openDataCenterJob(linkedJob));actions.append(open);
+              }
+              const filename = String(document.filename || "");
+              if (/^[^/\\\x00-\x1f\x7f]+\.pdf$/i.test(filename) && filename !== ".pdf" && filename !== "..pdf") {
+                const pdf = make("a", "View PDF", "btn");pdf.href = "/documents/download/" + encodeURIComponent(filename) + "?inline=1";
+                pdf.target = "_blank";pdf.rel = "noopener noreferrer";actions.append(pdf);
+              }
+              const actionStatus = make("div", undefined, "hint");actionStatus.setAttribute("role", "status");
+              if (document.kind === "estimate" && typeof document.approval_key === "string" && document.approval_key) {
+                const approval = make("button", document.approved ? "Mark Not Approved" : "Mark Approved", document.approved ? "btn" : "btn btn-orange");
+                approval.type = "button";
+                approval.addEventListener("click", async () => {
+                  if (approval.disabled) return;
+                  approval.disabled = true;actionStatus.textContent = "Saving estimate approval…";
+                  let approvalSaved = false;
+                  try {
+                    const nextApproved = document.approved !== true;
+                    const approvedAt = nextApproved ? new Date().toISOString() : "";
+                    await apiSetDocumentApproval(document.approval_key, {
+                      approved: nextApproved, approved_at: approvedAt, estimate_number: number,
+                      filename, customer: String(document.customer || ""),
+                    });
+                    approvalSaved = true;
+                    document.approved = nextApproved;
+                    approval.textContent = nextApproved ? "Mark Not Approved" : "Mark Approved";
+                    const matchesEstimate = job => [job?.estimate_number, job?.sent_quote_number]
+                      .some(value => String(value || "").trim().toUpperCase() === number.trim().toUpperCase());
+                    if (linkedJob && number && matchesEstimate(linkedJob)) {
+                      const fresh = await apiGetJob(linkedJob.id);
+                      if (String(fresh?.id || "") !== String(linkedJob.id)) throw Error("Linked job could not be verified.");
+                      const customerKey = value => String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+                      if (String(fresh.job_number || "").trim() !== String(linkedJob.job_number || "").trim() ||
+                          customerKey(fresh.customer || fresh.customer_name) !== customerKey(linkedJob.customer || linkedJob.customer_name)) {
+                        throw Error("The linked job or customer changed. Review the job before updating its approval.");
+                      }
+                      if (!matchesEstimate(fresh)) throw Error("The linked job now refers to another estimate. Review its approval separately.");
+                      await apiUpdateJob(linkedJob.id, {approved: nextApproved, approved_at: approvedAt});
+                    }
+                    if (ownsView()) await renderEstimatorTab();
+                  } catch (error) {
+                    actionStatus.textContent = approvalSaved
+                      ? "Estimate approval saved, but the linked job update could not be confirmed. " + String(error.message || error)
+                      : "Estimate approval was not saved: " + String(error.message || error);
+                  } finally { approval.disabled = false; }
+                });
+                actions.append(approval);
+              }
+              item.append(actions, actionStatus);inline.append(item);
+            }
+          };
+          toggle.addEventListener("click", () => {
+            const willOpen = toggle.getAttribute("aria-expanded") !== "true";
+            if (willOpen) renderInline();
+            toggle.setAttribute("aria-expanded", String(willOpen));
+            inline.hidden = !willOpen;inline.style.display = willOpen ? "grid" : "none";
+            arrow.textContent = willOpen ? "▴" : "▾";
+          });
+          employee.append(toggle, inline);list.append(employee);
+        });
+        card.append(list);
+        body.replaceChildren(card);
+      } catch (error) {
+        if (!ownsView()) return;
+        const failure = make("div", undefined, "card");failure.setAttribute("role", "alert");
+        const message = make("p", "Unable to load estimate and invoice activity: " + String(error.message || error));
+        const retry = make("button", "Retry activity report", "btn");retry.type = "button";
+        retry.addEventListener("click", renderEstimatorTab);
+        failure.append(message, retry);body.replaceChildren(failure);
+      }
     }
 
     async function renderActiveTab() { setTab(); if (activeTab==="rollup") return renderRollUpTab(); if (activeTab==="estimator") return renderEstimatorTab(); return renderDashboardTab(); }

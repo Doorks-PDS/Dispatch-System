@@ -21,6 +21,11 @@ class UnsentReview(BaseModel):
 def review_queue(request: Request):
     return delivery.review_queue(request)
 
+@router.get('/activity')
+def document_activity(request: Request, month: str):
+    from app.services.pds_document_activity import report
+    return report(request, month)
+
 @router.get('/{kind}/{number}/preview')
 def preview(kind: str, number: str, request: Request):
     return delivery.preview(request, kind, number)
