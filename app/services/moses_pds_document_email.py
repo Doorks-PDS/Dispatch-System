@@ -276,7 +276,9 @@ def _public(row):
             'sent': row['state'] == 'sent', 'delivery_status': row.get('delivery_status'),
             'provider_message_id': row.get('provider_message_id'),
             'requested_at': row.get('requested_at'), 'completed_at': row.get('completed_at'),
-            'cc': snap.get('cc'), 'attachment_filename': snap.get('filename')}
+            'cc': snap.get('cc'), 'attachment_filename': snap.get('filename'),
+            'failure_message': row.get('failure_message'),
+            'resolution': row.get('resolution')}
 
 
 def review_queue(request):
@@ -323,6 +325,53 @@ def propose(request, kind, number, recipients=None):
         rows.append(row)
         _save(path, rows)
         return {'proposal': _public(row), 'approval_required': True, 'sent': False}
+
+
+def resolve_unsent(request, proposal_id, fingerprint, document_number, confirm_provider_not_sent):
+    """Close one ambiguous hold after a PDS admin's explicit provider review.
+
+    This records the administrator's finding, not an independent delivery check.
+    It never sends, retries, deletes history, or updates the linked job.
+    """
+    _guard(request)
+    if getattr(request.state, 'auth_role', None) != 'office_admin':
+        raise HTTPException(403, 'PDS Office Admin must review an uncertain send')
+    if confirm_provider_not_sent is not True:
+        raise HTTPException(422, 'Confirm that you checked Resend and this email was not sent')
+    if not isinstance(proposal_id, str) or not re.fullmatch(r'[a-f0-9]{32}', proposal_id):
+        raise HTTPException(422, 'Invalid proposal ID')
+    if not isinstance(fingerprint, str) or not re.fullmatch(r'[a-f0-9]{64}', fingerprint):
+        raise HTTPException(422, 'Invalid reviewed email fingerprint')
+    if not isinstance(document_number, str) or not document_number.strip():
+        raise HTTPException(422, 'Enter the document number to confirm this review')
+    path = _file(request)
+    with _locked(path):
+        rows = _load(path)
+        row = next((r for r in rows if r.get('id') == proposal_id), None)
+        if not row:
+            raise HTTPException(404, 'Email proposal not found')
+        snapshot = row.get('snapshot')
+        if not isinstance(snapshot, dict) or _fingerprint(snapshot) != row.get('fingerprint'):
+            raise HTTPException(409, 'Saved email review metadata changed; administrator review required')
+        if (row.get('fingerprint') != fingerprint
+                or document_number.strip() != snapshot.get('number')):
+            raise HTTPException(409, 'Email review changed; refresh its delivery history')
+        if (row.get('state') != 'uncertain'
+                or row.get('provider_message_id') not in (None, '')
+                or row.get('delivery_status') not in (None, '', 'not_confirmed')):
+            raise HTTPException(409, 'Only an uncertain attempt without provider acceptance can be reviewed as unsent')
+        row['resolution'] = {
+            'previous_state': 'uncertain',
+            'outcome': 'not_sent_confirmed_by_office',
+            'reviewed_by': _actor(request),
+            'reviewed_at': _now(),
+            'confirmation': 'Office administrator checked Resend and confirmed this attempt was not sent',
+        }
+        row['state'] = 'not_sent_confirmed'
+        row['delivery_status'] = 'not_sent_confirmed_by_office'
+        _save(path, rows)
+        return {'state': row['state'], 'sent': False, 'hold_cleared': True,
+                'message': 'Hold cleared after your provider review. Prepare and approve a new email separately.'}
 
 
 def _sync_sent_document_status(request, snapshot):
@@ -402,8 +451,24 @@ def decide(request, proposal_id, approve):
             raise HTTPException(409, 'PDF, recipient, or job changed; create a new proposal')
         if os.getenv('MOSES_PDS_DOCUMENT_SEND_ENABLED', '').strip().lower() != 'true':
             raise HTTPException(503, 'PDS Resend document emailing is not enabled')
-        from app.services.moses_email_transport import ready, send_resend_attachment
+        from app.services.moses_email_transport import EmailNotSentError, ready, send_resend_attachment
         ready(snap['from'])
+        # Verify the final attachment before recording any provider send intent.
+        # A local file error is known not to have reached Resend.
+        try:
+            content = (request.app.state.documents_store.dir / snap['filename']).read_bytes()
+        except OSError:
+            row.update(state='not_sent', completed_at=_now(),
+                       delivery_status='not_sent', failure_stage='before_provider_request',
+                       failure_message='Saved PDF could not be read. Review and save the document before sending.')
+            _save(path, rows)
+            return {'state': 'not_sent', 'sent': False, 'message': row['failure_message']}
+        if hashlib.sha256(content).hexdigest() != snap['pdf_sha256']:
+            row.update(state='stale', completed_at=_now(),
+                       failure_stage='before_provider_request',
+                       failure_message='PDF changed before sending. Review the document and prepare a new email.')
+            _save(path, rows)
+            return {'state': 'stale', 'sent': False, 'message': row['failure_message']}
         # Persist the send intent BEFORE contacting Resend. Unknown response
         # always remains an uncertain hold instead of an automatic retry.
         row.update(state='sending', decided_by=_actor(request), decided_at=_now())
@@ -418,11 +483,16 @@ def decide(request, proposal_id, approve):
                             ' for ' + snap['customer'] + '.\n\nReply to this message with questions.')}
         key = hashlib.sha256((row['id'] + row['fingerprint']).encode()).hexdigest()
         try:
-            content = (request.app.state.documents_store.dir / snap['filename']).read_bytes()
-            if hashlib.sha256(content).hexdigest() != snap['pdf_sha256']:
-                raise RuntimeError('Document changed during send preparation')
             provider_id = send_resend_attachment(message, content, snap['filename'],
                                                   'application/pdf', idempotency_key=key)
+        except EmailNotSentError:
+            # This exception is emitted only before the provider request. Keep
+            # ambiguous network/provider outcomes in the separate hold below.
+            row.update(state='not_sent', completed_at=_now(), delivery_status='not_sent',
+                       failure_stage='before_provider_request',
+                       failure_message='Email validation failed before contacting Resend. Review the saved document, recipients and sender settings.')
+            _save(path, rows)
+            return {'state': 'not_sent', 'sent': False, 'message': row['failure_message']}
         except Exception:
             row.update(state='uncertain', completed_at=_now())
             _save(path, rows)
@@ -508,6 +578,17 @@ def history(request, kind, number):
     output = []
     for row in rows:
         item = _public(row)
+        eligible = (getattr(request.state, 'auth_role', None) == 'office_admin'
+                    and row.get('state') == 'uncertain'
+                    and row.get('provider_message_id') in (None, '')
+                    and row.get('delivery_status') in (None, '', 'not_confirmed')
+                    and isinstance(row.get('fingerprint'), str)
+                    and bool(re.fullmatch(r'[a-f0-9]{64}', row['fingerprint']))
+                    and isinstance(row.get('snapshot'), dict)
+                    and _fingerprint(row['snapshot']) == row['fingerprint'])
+        item['can_resolve_unsent'] = eligible
+        if eligible:
+            item['resolution_fingerprint'] = row['fingerprint']
         # 'sent' means Resend accepted the request, not recipient delivery.
         observed = events.get(row.get('provider_message_id'))
         if observed:

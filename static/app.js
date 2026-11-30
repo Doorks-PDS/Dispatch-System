@@ -5971,6 +5971,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
   function pdsEmailDeliveryLabel(item) {
     const observed=String(item?.delivery_status||'').toLowerCase();
     const state=String(item?.state||'').toLowerCase();
+    if(state==='not_sent_confirmed')return 'Hold cleared after provider review';
+    if(state==='not_sent')return 'Not sent · blocked before Resend';
     const labels={delivered_to_recipient_server:'Delivered to recipient mail server (inbox not verified)',
       sent_by_provider:'Sent by provider · delivery pending',
       accepted_by_provider:'Accepted by Resend · delivery not confirmed',
@@ -5984,6 +5986,48 @@ function renderAttachmentSection(titleText, items, options = {}) {
     if(state==='rejected')return 'Rejected · not sent';
     if(state==='stale')return 'Changed · not sent';
     return 'Not confirmed';
+  }
+  function pdsUnsentReviewControl(item, onResolved) {
+    if(item?.can_resolve_unsent!==true || !item.resolution_fingerprint)return null;
+    const review=document.createElement('details');
+    review.style.cssText='margin-top:8px;padding-top:7px;border-top:1px solid #e2e8f0';
+    const summary=document.createElement('summary');summary.textContent='Review send hold';
+    summary.style.cssText='font-weight:700;cursor:pointer';
+    const form=document.createElement('div');form.style.cssText='display:grid;gap:8px;margin-top:9px';
+    const hint=document.createElement('p');hint.style.margin='0';
+    hint.textContent='Check the document, recipients and attempt time in Resend. Clear this hold only after confirming that this email was not sent.';
+    const provider=document.createElement('a');provider.href='https://resend.com/emails';
+    provider.target='_blank';provider.rel='noopener noreferrer';provider.textContent='Open Resend email history';
+    const checkedLabel=document.createElement('label');checkedLabel.style.cssText='display:flex;align-items:flex-start;gap:8px';
+    const checked=document.createElement('input');checked.type='checkbox';checked.style.marginTop='3px';
+    checkedLabel.append(checked,document.createTextNode('I checked Resend for this attempt and confirmed it was not sent.'));
+    const numberLabel=document.createElement('label');numberLabel.style.cssText='display:grid;gap:5px';
+    numberLabel.textContent='Type '+item.number+' to clear this hold';
+    const numberInput=document.createElement('input');numberInput.className='input';
+    numberInput.autocomplete='off';numberInput.placeholder=String(item.number);numberLabel.append(numberInput);
+    const resolve=document.createElement('button');resolve.type='button';resolve.className='btn';
+    resolve.textContent='Clear unsent hold';resolve.disabled=true;
+    const message=document.createElement('div');message.setAttribute('role','status');
+    const enable=()=>{resolve.disabled=!checked.checked || numberInput.value.trim()!==String(item.number);};
+    checked.onchange=enable;numberInput.oninput=enable;
+    resolve.onclick=async()=>{
+      if(resolve.disabled)return;
+      resolve.disabled=true;checked.disabled=true;numberInput.disabled=true;
+      message.textContent='Saving your review…';
+      try{
+        await fetchJSON('/moses-pds-email/proposals/'+encodeURIComponent(item.id)+'/resolve-unsent',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({fingerprint:item.resolution_fingerprint,
+            document_number:numberInput.value.trim(),confirm_provider_not_sent:checked.checked})});
+        message.textContent='Hold cleared after your review. A new email still needs separate approval.';
+        await onResolved();
+      }catch(error){
+        message.textContent='Review could not be saved: '+String(error.message||error);
+        checked.disabled=false;numberInput.disabled=false;enable();
+      }
+    };
+    form.append(hint,provider,checkedLabel,numberLabel,resolve,message);review.append(summary,form);
+    return review;
   }
   function pdsEmailHistoryDisclosure(endpoint) {
     const toggle=document.createElement('details');
@@ -6009,6 +6053,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
           const fields=[['To',item.to],['Subject',item.subject],['Time',time],['File',item.attachment_filename||item.filename],['Provider ID',item.provider_message_id]];
           for(const [name,value] of fields){if(!value)continue;
             const field=document.createElement('span');field.textContent=name+': '+String(value);line.append(field);}
+          if(item.failure_message){const failure=document.createElement('span');failure.textContent=item.failure_message;line.append(failure);}
+          const review=pdsUnsentReviewControl(item,load);if(review)line.append(review);
           entries.append(line);
         }
       }catch(error){entries.textContent='Email history unavailable: '+(error.message||error);}
@@ -15128,6 +15174,8 @@ function renderEmployeesView() {
     const send = document.createElement("button");
     send.type = "button"; send.className = "btn btn-orange";
     send.textContent = "Approve & Send via Resend"; send.disabled = true;
+    let maySend = false;
+    let submitting = false;
     actions.append(refreshHistory, close, send);
     panel.append(heading, details, status, deliveryHistory, actions);
     overlay.append(panel);
@@ -15146,6 +15194,7 @@ function renderEmployeesView() {
       try {
         const result = await request(base + "/history");
         const records = Array.isArray(result.items) ? result.items : [];
+        send.disabled = !maySend || submitting || records.some(item => ['sending','uncertain','sent'].includes(item.state));
         const title = document.createElement("strong");
         title.textContent = "Delivery History";
         deliveryHistory.append(title);
@@ -15159,9 +15208,16 @@ function renderEmployeesView() {
           line.style.cssText = "border:1px solid #e2e8f0;border-radius:8px;padding:9px;overflow-wrap:anywhere";
           const time = item.delivery_event_at || item.completed_at || item.requested_at || '';
           line.textContent = pdsEmailDeliveryLabel(item)+' · To: '+((item.to_recipients||[item.to||'—']).join('; '))+(item.cc_recipients?.length?' · CC: '+item.cc_recipients.join('; '):'')+(time?' · '+time:'');
+          if(item.failure_message){const failure=document.createElement('div');failure.textContent=item.failure_message;line.append(failure);}
+          const review=pdsUnsentReviewControl(item,async()=>{
+            status.textContent='Hold cleared after your review. Check To/CC, then approve a new email when ready.';
+            await showHistory();
+          });
+          if(review)line.append(review);
           deliveryHistory.append(line);
         }
       } catch (error) {
+        send.disabled = true;
         const warning = document.createElement("span");
         warning.textContent = "Delivery history unavailable: " + String(error.message || error);
         deliveryHistory.append(warning);
@@ -15223,13 +15279,14 @@ function renderEmployeesView() {
         ? "Saved PDF verified. Submit for Office review; technicians cannot send customer documents."
         : "Recipient and saved PDF verified. Sending requires your approval. To change the recipient, update the saved job contact first.";
       send.textContent = technicianReview ? "Submit for Office Review" : "Approve & Send via Resend";
-      send.disabled = false;
+      maySend = true;
       await showHistory();
       send.onclick = async () => {
         if (!confirm(technicianReview
           ? "Submit " + kind + " " + preview.number + " with the entered To/CC recipients to Office? No customer email will be sent."
           : "Send " + kind + " " + preview.number + " and its PDF to " + toInput.value +
             (ccInput.value.trim()?"\nCC: "+ccInput.value:"") + " through Resend?")) return;
+        submitting = true;
         send.disabled = true;
         close.disabled = true;
         status.textContent = "Preparing approved email…";
@@ -15246,11 +15303,13 @@ function renderEmployeesView() {
               actualTo.join(';') !== normalize(submittedRecipients.to).join(';') ||
               actualCc.join(';') !== normalize(submittedRecipients.cc).filter(x=>!actualTo.includes(x)).join(';')) {
             status.textContent = "Email recipients changed. Close and review the proposal before sending.";
+            maySend = false;
             return;
           }
           if (technicianReview) {
             status.textContent = kind === "estimate" ? "Quote Ready · Awaiting Office review." : "Invoice Ready · Awaiting Office review.";
             send.textContent = "Review Requested";
+            maySend = false;
             return;
           }
           status.textContent = "Submitting to Resend…";
@@ -15267,12 +15326,14 @@ function renderEmployeesView() {
             }
           } else if (result.state === "uncertain") {
             status.textContent = "Send outcome uncertain. Check Resend and delivery history before any retry.";
+          } else if (result.state === "not_sent" || result.state === "stale") {
+            status.textContent = result.message || "Email was blocked before contacting Resend. Review it before trying again.";
           } else {
             status.textContent = "Email was not confirmed. State: " + String(result.state || "unknown");
           }
         } catch (error) {
           status.textContent = "Email not confirmed: " + String(error.message || error) + ". Review delivery history before retrying.";
-        } finally { close.disabled = false; await showHistory(); }
+        } finally { submitting = false; close.disabled = false; await showHistory(); }
       };
     } catch (error) {
       const mismatch=String(error.message||error).includes('Linked job number mismatch');

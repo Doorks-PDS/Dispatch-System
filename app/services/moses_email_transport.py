@@ -12,6 +12,10 @@ from urllib.error import HTTPError, URLError
 from fastapi import HTTPException
 
 
+class EmailNotSentError(HTTPException):
+    """Attachment preflight failed before any request was made to Resend."""
+
+
 def provider():
     name = os.getenv('MOSES_EMAIL_PROVIDER', '').strip().lower()
     if name != 'resend':
@@ -121,30 +125,35 @@ def send_resend_attachment(message, attachment, filename, mime, *, idempotency_k
     import re
     from pathlib import Path
     from app.services.moses_delivery import _email
-    ready(message['from'])
+    if not isinstance(message, dict):
+        raise EmailNotSentError(422, 'Invalid email message')
+    try:
+        ready(message.get('from'))
+    except HTTPException as exc:
+        raise EmailNotSentError(exc.status_code, exc.detail, headers=exc.headers) from exc
     if not isinstance(attachment, bytes) or not 1 <= len(attachment) <= 10*1024*1024:
-        raise HTTPException(422,'Invalid document attachment size')
+        raise EmailNotSentError(422,'Invalid document attachment size')
     mimetypes={'.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg',
                '.jpeg':'image/jpeg','.webp':'image/webp'}
     if (not isinstance(filename,str) or len(filename)>180 or
         filename!=Path(filename).name or any(c in filename for c in '\r\n\\/')):
-        raise HTTPException(422,'Invalid document filename')
+        raise EmailNotSentError(422,'Invalid document filename')
     extension=Path(filename).suffix.lower()
     if mimetypes.get(extension)!=mime:
-        raise HTTPException(422,'Filename/attachment type mismatch')
+        raise EmailNotSentError(422,'Filename/attachment type mismatch')
     signatures={'.pdf':attachment.startswith(b'%PDF'),
                 '.png':attachment.startswith(b'\x89PNG\r\n\x1a\n'),
                 '.jpg':attachment.startswith(b'\xff\xd8'),
                 '.jpeg':attachment.startswith(b'\xff\xd8'),
                 '.webp':attachment.startswith(b'RIFF') and attachment[8:12]==b'WEBP'}
     if not signatures.get(extension):
-        raise HTTPException(422,'Attachment content mismatch')
+        raise EmailNotSentError(422,'Attachment content mismatch')
     if not isinstance(idempotency_key,str) or not re.fullmatch('[a-f0-9]{64}',idempotency_key):
-        raise HTTPException(422,'Invalid idempotency key')
+        raise EmailNotSentError(422,'Invalid idempotency key')
     def header(name):
         value=message.get(name)
         if not isinstance(value,str) or not value.strip() or '\r' in value or '\n' in value:
-            raise HTTPException(422,'Invalid email header field')
+            raise EmailNotSentError(422,'Invalid email header field')
         return value.strip()
     def addresses(value, field, *, required=False):
         # The PDS composer splits semicolons/commas before this transport. This
@@ -155,33 +164,38 @@ def send_resend_attachment(message, attachment, filename, mime, *, idempotency_k
         elif isinstance(value, list):
             values = value
         else:
-            raise HTTPException(422, 'Invalid '+field+' recipients')
+            raise EmailNotSentError(422, 'Invalid '+field+' recipients')
         if len(values) > 10:
-            raise HTTPException(422, 'Too many '+field+' recipients')
+            raise EmailNotSentError(422, 'Too many '+field+' recipients')
         clean = []
         for value in values:
             if not isinstance(value, str):
-                raise HTTPException(422, 'Invalid '+field+' email')
+                raise EmailNotSentError(422, 'Invalid '+field+' email')
             address = value.strip()
             if (not address or len(address) > 254 or _email(address) != address
                     or any(ord(ch) < 33 or ord(ch) > 126 for ch in address)
                     or any(ch in address for ch in ',;<>')):
-                raise HTTPException(422, 'Invalid '+field+' email')
+                raise EmailNotSentError(422, 'Invalid '+field+' email')
             if address.casefold() not in {x.casefold() for x in clean}:
                 clean.append(address)
         if required and not clean:
-            raise HTTPException(422, 'Missing '+field+' recipient')
+            raise EmailNotSentError(422, 'Missing '+field+' recipient')
         return clean
     recipients = addresses(message.get('to'), 'To', required=True)
     cc_recipients = addresses(message.get('cc', []), 'CC')
     if len(recipients) + len(cc_recipients) > 12:
-        raise HTTPException(422, 'Too many email recipients')
+        raise EmailNotSentError(422, 'Too many email recipients')
     cc_recipients = [x for x in cc_recipients if x.casefold() not in {r.casefold() for r in recipients}]
     reply_to = header('reply_to')
     if not _email(reply_to) or _email(reply_to) != reply_to:
-        raise HTTPException(422, 'Invalid Reply-To')
+        raise EmailNotSentError(422, 'Invalid Reply-To')
+    # Message text is content, not an email header. PDS document emails include
+    # paragraph breaks; rejecting CR/LF here prevented any request reaching Resend.
+    body_text = message.get('text')
+    if not isinstance(body_text, str) or not body_text.strip() or '\x00' in body_text:
+        raise EmailNotSentError(422, 'Invalid email body')
     body={'from':header('from'),'to':recipients,
-          'subject':header('subject'),'text':header('text'),'reply_to':reply_to,
+          'subject':header('subject'),'text':body_text.strip(),'reply_to':reply_to,
           'attachments':[{'filename':filename,'content':base64.b64encode(attachment).decode('ascii')}]}
     if cc_recipients:
         body['cc'] = cc_recipients
