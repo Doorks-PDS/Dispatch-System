@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/static/doorks_visual_polish.css?v=122" />
   <link rel="stylesheet" href="/static/pds_quickbooks_hub.css?v=5_70" />
   <link rel="stylesheet" href="/static/sdc_accounting_606.css?v=606" />
+  <link rel="stylesheet" href="/static/pds_document_activity_610.css?v=610" />
+  <link rel="stylesheet" href="/static/pds_document_editor_610.css?v=610" />
 
   <style>
     /* Doorks 2.0 — header workspace control; native select retains keyboard accessibility. */
@@ -55,16 +57,22 @@
       .sidebar .navbtn small {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;}
       #workspaceBody {max-width:100%;min-width:0;}
     }
-    /* Moses 6.06: let sidebar counts occupy their actual width, including 1000+.
-       Keep titles and subtitles readable when a narrow row needs to wrap text. */
-    body[data-platform="pds"] .sidebar .navbtn:has(> .badge) {padding-right:13px;gap:10px;}
+    /* Moses 6.10: counts occupy the gap between the title and right-aligned subtitle. */
+    body[data-platform="pds"] .sidebar .navbtn:has(> .badge) {
+      display:grid;grid-template-columns:minmax(0,max-content) minmax(max-content,1fr) minmax(0,max-content);
+      padding-right:13px;gap:10px;
+    }
     body[data-platform="pds"] .sidebar .navbtn:has(> .badge) > span:first-child,
     body[data-platform="pds"] .sidebar .navbtn:has(> .badge) > small {
-      white-space:normal;overflow:visible;text-overflow:clip;
+      min-width:0;white-space:normal;overflow:visible;text-overflow:clip;grid-row:1;
+    }
+    body[data-platform="pds"] .sidebar .navbtn:has(> .badge) > span:first-child {grid-column:1;}
+    body[data-platform="pds"] .sidebar .navbtn:has(> .badge) > small {
+      grid-column:3;text-align:right;justify-self:end;
     }
     body[data-platform="pds"] .sidebar .navbtn > .badge {
       position:static;transform:none;margin:0;flex:0 0 auto;white-space:nowrap;
-      font-variant-numeric:tabular-nums;
+      grid-column:2;grid-row:1;justify-self:center;font-variant-numeric:tabular-nums;
     }
   </style>
 </head>

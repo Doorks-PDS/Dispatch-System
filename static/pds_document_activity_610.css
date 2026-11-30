@@ -1,0 +1,316 @@
+/* Moses 6.10 — compact activity layout, scoped to this Data Center view. */
+.pds-data-center {
+  min-width: 0;
+  container: pds-data-center / inline-size;
+}
+.pds-data-center.is-document-activity > .pds-data-center-tabs .btn,
+.pds-data-center.is-document-activity > .pds-data-center-month .btn,
+.pds-document-activity .document-activity-actions .btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  margin: 0;
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text, #1d1d1f);
+  text-decoration: none;
+}
+.pds-data-center.is-document-activity > .pds-data-center-tabs .btn-orange,
+.pds-document-activity .document-activity-actions .btn-orange {
+  color: #fff;
+}
+.pds-data-center.is-document-activity > .pds-data-center-month {
+  gap: 10px;
+}
+.pds-document-activity.card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+}
+.pds-document-activity .hint {
+  margin: 0;
+  font-size: .8125rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.pds-document-activity .document-activity-heading h3 {
+  margin: 0 0 4px;
+  font-size: 1.125rem;
+  line-height: 1.3;
+}
+.pds-document-activity .document-activity-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.pds-document-activity .document-activity-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #e2e7ec;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.pds-document-activity .document-activity-stat .hint {
+  font-weight: 600;
+}
+.pds-document-activity .document-activity-stat > strong {
+  flex: 0 0 auto;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.pds-document-activity .document-activity-information {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+}
+.pds-document-activity .document-activity-note {
+  min-width: 0;
+  color: #536071;
+  font-size: .8125rem;
+  line-height: 1.45;
+}
+.pds-document-activity .document-activity-note summary {
+  padding: 3px 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+.pds-document-activity .document-activity-note[open] {
+  flex-basis: 100%;
+}
+.pds-document-activity .document-activity-note p {
+  margin: 5px 0 0;
+  max-width: 78ch;
+}
+.pds-document-activity .document-activity-warning {
+  color: #80561a;
+}
+.pds-document-activity .document-activity-employees {
+  display: grid;
+  gap: 8px;
+}
+.pds-document-activity .document-activity-employee {
+  min-width: 0;
+  border: 1px solid #dce3e9;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.pds-document-activity .estimator-parent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 12px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pds-document-activity .estimator-parent-row[aria-expanded="true"] {
+  background: #f8fafc;
+  border-radius: 10px 10px 0 0;
+}
+.pds-document-activity .document-activity-employee-name {
+  min-width: 0;
+  font-size: 1rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.pds-document-activity .document-activity-counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  color: #596475;
+  font-size: .8125rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.pds-document-activity .document-activity-count {
+  white-space: nowrap;
+}
+.pds-document-activity .document-activity-count b {
+  font-weight: 750;
+  color: #283648;
+  font-variant-numeric: tabular-nums;
+}
+.pds-document-activity .document-activity-chevron {
+  color: #687386;
+  text-align: center;
+  font-size: .875rem;
+}
+.pds-document-activity .estimator-inline-list {
+  display: grid;
+  min-width: 0;
+  padding: 0 12px;
+}
+.pds-document-activity .estimator-inline-list[hidden] {
+  display: none;
+}
+.pds-document-activity .document-activity-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 18px;
+  min-width: 0;
+  padding: 12px 0;
+  border-top: 1px solid #e2e8f0;
+}
+.pds-document-activity .document-activity-details {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pds-document-activity .document-activity-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+.pds-document-activity .document-activity-identity > strong {
+  font-size: .9375rem;
+  line-height: 1.35;
+}
+.pds-document-activity .document-activity-approved {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #eaf5ec;
+  color: #2e6642;
+  font-size: .75rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.pds-document-activity .document-activity-customer {
+  font-size: .9375rem;
+  line-height: 1.4;
+}
+.pds-document-activity .document-activity-job-number {
+  display: inline-block;
+}
+.pds-document-activity .document-activity-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+.pds-document-activity .document-activity-metadata {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.pds-document-activity .document-activity-date {
+  color: #3e4d60;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.pds-document-activity .document-activity-delivery {
+  font-size: .875rem;
+}
+.pds-document-activity .document-activity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pds-document-activity .document-activity-actions .btn {
+  padding: 6px 10px;
+  font-size: .875rem;
+}
+.pds-document-activity .document-activity-actions:empty,
+.pds-document-activity .document-activity-action-status:empty {
+  display: none;
+}
+.pds-document-activity .document-activity-action-status {
+  grid-column: 1 / -1;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #fff7eb;
+  color: #80561a;
+  overflow-wrap: anywhere;
+}
+@container pds-data-center (min-width: 760px) {
+  .pds-document-activity .document-activity-item {
+    grid-template-columns: minmax(0, 1fr) minmax(330px, 38%);
+  }
+  .pds-document-activity .document-activity-secondary {
+    display: grid;
+    justify-content: end;
+    gap: 8px;
+  }
+  .pds-document-activity .document-activity-metadata {
+    text-align: right;
+  }
+  .pds-document-activity .document-activity-actions {
+    justify-content: flex-end;
+  }
+}
+@container pds-data-center (max-width: 680px) {
+  .pds-document-activity .estimator-parent-row {
+    grid-template-columns: minmax(0, 1fr) 12px;
+    gap: 4px 8px;
+  }
+  .pds-document-activity .document-activity-employee-name {
+    grid-column: 1;
+  }
+  .pds-document-activity .document-activity-counts {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+  .pds-document-activity .document-activity-chevron {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+  .pds-document-activity .document-activity-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container pds-data-center (max-width: 420px) {
+  .pds-document-activity.card {
+    padding: 12px;
+  }
+  .pds-document-activity .document-activity-stat {
+    padding: 8px;
+  }
+  .pds-document-activity .document-activity-stat > strong {
+    font-size: 1.25rem;
+  }
+  .pds-data-center.is-document-activity > .pds-data-center-month {
+    flex-wrap: wrap;
+    justify-content: center !important;
+  }
+  .pds-data-center.is-document-activity > .pds-data-center-month > div {
+    order: -1;
+    flex-basis: 100%;
+    text-align: center;
+  }
+}
+@media (pointer: coarse) {
+  .pds-document-activity .document-activity-actions .btn,
+  .pds-data-center.is-document-activity > .pds-data-center-tabs .btn,
+  .pds-data-center.is-document-activity > .pds-data-center-month .btn,
+  .pds-document-activity .document-activity-note summary {
+    min-height: 44px;
+    align-content: center;
+  }
+}

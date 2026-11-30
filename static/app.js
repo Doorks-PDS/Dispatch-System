@@ -732,7 +732,7 @@
       const btn = document.createElement("button");
       btn.className = "navbtn";
       btn.id = "navFormsTimeOff";
-      btn.innerHTML = `<span>Time Off Request</span><small>Submit / Approve</small>`;
+      btn.innerHTML = `<span>Time Off Request</span><small>Submit / Approval</small>`;
       if (navTakeoffs) formsNavCol.insertBefore(btn, navTakeoffs);
       else formsNavCol.appendChild(btn);
       navFormsTimeOff = btn;
@@ -2001,7 +2001,7 @@
     `;
     workspaceBody.prepend(kStyle);
     workspaceBody.querySelector('div').classList.add('wed-shell');
-    if(platform==='doorks'||platform==='sdc'){const editor=el('wedEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Estimate and invoice editor');}
+    if(platform==='doorks'||platform==='sdc'){const editor=el('wedEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Estimate and invoice editor');installDocumentEditorViewToggle(editor,editor.firstElementChild,{expanded:false},{resetWhenHidden:true});}
     let doorksBusinessDefaults={};if(platform==='doorks'){try{doorksBusinessDefaults=(await fetchJSON('/doorks-operations/settings/business')).settings||{};}catch(e){console.warn('Business defaults unavailable',e);}const name=doorksBusinessDefaults.business_name||'Doorks';const address=doorksBusinessDefaults.business_address||'';const header=workspaceBody.querySelector('#wedHeading')?.closest('section')?.querySelector('h2');const brand=workspaceBody.querySelector('.wed-shell section.card h2');if(brand)brand.textContent=name;const headerAddress=workspaceBody.querySelector('.wed-shell section.card p.hint');if(headerAddress&&address)headerAddress.textContent=address;const editorBrand=workspaceBody.querySelector('#wedEditor h1');if(editorBrand)editorBrand.textContent=name;const editorAddress=workspaceBody.querySelector('#wedEditor h1 + p.hint');if(editorAddress)editorAddress.textContent=address||'Business address not configured';}
     const q=id=>el(id),form=q('wedForm'),fmt=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
     const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -3818,6 +3818,49 @@
     return label;
   }
 
+  // Document workflows resize their existing DOM; inputs and the current step stay intact.
+  let documentEditorPanelSerial = 0;
+  function installDocumentEditorViewToggle(panel, header, viewState = {}, options = {}) {
+    if (!panel || !header) return null;
+    if (panel.__documentEditorView) return panel.__documentEditorView;
+    if (!panel.id) panel.id = 'document-editor-panel-' + (++documentEditorPanelSerial);
+    panel.classList.add('pds-document-editor-panel');
+    header.classList.add('pds-document-editor-header');
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'btn document-editor-view-toggle';
+    toggle.setAttribute('aria-controls', panel.id);
+    const icon = document.createElement('span');icon.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');toggle.append(icon, label);
+    const setExpanded = expanded => {
+      viewState.expanded = expanded === true;
+      panel.classList.toggle('document-editor-expanded', viewState.expanded);
+      panel.dataset.editorView = viewState.expanded ? 'fullscreen' : 'side-panel';
+      toggle.setAttribute('aria-pressed', String(viewState.expanded));
+      const action = viewState.expanded ? 'Collapse editor to side panel' : 'Expand editor to full screen';
+      toggle.setAttribute('aria-label', action);toggle.title = action;
+      icon.textContent = viewState.expanded ? '▣' : '⛶';
+      label.textContent = viewState.expanded ? 'Collapse' : 'Expand';
+    };
+    toggle.addEventListener('click', event => {
+      event.preventDefault();event.stopPropagation();
+      const scroller = panel.querySelector(':scope > .drawer-bd') || panel;
+      const scrollTop = scroller.scrollTop, scrollLeft = scroller.scrollLeft;
+      setExpanded(!viewState.expanded);
+      scroller.scrollTop = scrollTop;scroller.scrollLeft = scrollLeft;
+    });
+    header.insertBefore(toggle, header.querySelector(':scope > button'));
+    setExpanded(viewState.expanded === true);
+    const controller = { state: viewState, setExpanded, toggle };
+    panel.__documentEditorView = controller;
+    // The shared SDC/PO editors close by hiding, rather than removing, their panel.
+    if (options.resetWhenHidden) {
+      const observer = new MutationObserver(() => { if (panel.hidden) setExpanded(false); });
+      observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+    }
+    return controller;
+  }
+
   function openDrawer(titleText, renderFn, options = {}) {
     // Nested job inspection preserves the open Estimate/Invoice Helper and unsaved inputs.
     if (!options.stack) document.querySelectorAll(".overlay").forEach(o => o.remove());
@@ -3841,6 +3884,8 @@
 
     hd.appendChild(title);
     hd.appendChild(close);
+    const documentView = options.documentEditorState
+      ? installDocumentEditorViewToggle(drawer, hd, options.documentEditorState) : null;
 
     const bd = document.createElement("div");
     bd.className = "drawer-bd";
@@ -3849,6 +3894,8 @@
     drawer.appendChild(bd);
     overlay.appendChild(drawer);
     document.body.appendChild(overlay);
+    const closePanel = () => { documentView?.setExpanded(false); overlay.remove(); };
+    if (documentView) overlay.closeDocumentEditor = closePanel;
 
     // A single stray click never dismisses a dispatch drawer.
     overlay.addEventListener("dblclick", (e) => {
@@ -3857,14 +3904,14 @@
           [...drawer.querySelectorAll('input, textarea, select')].some(el => el.dataset.doorksInitialValue !== undefined && el.value !== el.dataset.doorksInitialValue)) {
         if (!window.confirm('Discard unsaved changes and close this panel?')) return;
       }
-      overlay.remove();
+      closePanel();
     });
     overlay.addEventListener('focusin', e => {
       const input=e.target;
       if(input.matches?.('input, textarea, select') && input.dataset.doorksInitialValue===undefined)
         input.dataset.doorksInitialValue=input.value;
     });
-    close.addEventListener("click", () => overlay.remove());
+    close.addEventListener("click", closePanel);
 
     // A rejected async renderer must be visible instead of silently leaving a blank drawer.
     try {
@@ -10579,47 +10626,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     controls.style.marginTop = "12px";
     controls.innerHTML = `<input class="input" id="parts_search" placeholder="Search manufacturer, part #, description, or supplier" /><button class="btn btn-orange" id="parts_add">Add Part</button>`;
 
-    // 5.92 PDS Parts Store: live catalog shares the saved PDS Parts List.
-    // Store order review is embedded under PDS; public shop opens separately.
-    const storeLink = document.createElement('button');
-    storeLink.className = 'btn';
-    storeLink.type = 'button';
-    storeLink.textContent = 'Open Parts Store';
-    storeLink.onclick = () => window.open('/pds-parts', '_blank', 'noopener');
-    controls.appendChild(storeLink);
-    const storeOrdersLink = document.createElement('button');
-    storeOrdersLink.className = 'btn';
-    storeOrdersLink.type = 'button';
-    storeOrdersLink.textContent = 'Store Sales & Orders';
-    storeOrdersLink.onclick = () => {
-      setNavActive(navPartsList);
-      clearWorkspaceActions();
-      setWorkspace('PDS — Parts Store Sales & Orders');
-      workspaceBody.replaceChildren();
-      const wrapper = document.createElement('div');
-      wrapper.style.cssText = 'max-width:1450px;margin:auto;width:100%;';
-      const back = document.createElement('button');
-      back.className = 'btn';
-      back.type = 'button';
-      back.textContent = '← PDS Parts List';
-      back.onclick = renderPartsListView;
-      const frame = document.createElement('iframe');
-      frame.title = 'PDS Parts Store orders and fulfillment';
-      frame.src = '/pds-parts/orders';
-      frame.style.cssText = 'width:100%;height:1050px;border:1px solid #dce5dd;border-radius:16px;background:#fff;display:block;margin-top:12px;';
-      wrapper.append(back, frame);
-      workspaceBody.append(wrapper);
-      frame.addEventListener('load', () => {
-        try {
-          const doc = frame.contentDocument;
-          if (!doc) return;
-          const resize = () => { frame.style.height = Math.min(Math.max(850, doc.documentElement.scrollHeight + 40), 12000) + 'px'; };
-          resize();
-          if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(doc.body);
-        } catch (_) {}
-      });
-    };
-    controls.appendChild(storeOrdersLink);
+    // 6.10: storefront and sales navigation stays in the SDC workspace.
 
     // 6.02: technical documents have their own exact manufacturer/part links.
     const technicalLibraryLink = document.createElement('button');
@@ -13510,7 +13517,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     clearWorkspaceActions();
 
     const root = document.createElement("div");
+    root.className = "pds-data-center";
     const tabs = document.createElement("div");
+    tabs.className = "pds-data-center-tabs";
     tabs.style.display = "flex";
     tabs.style.gap = "8px";
     tabs.style.flexWrap = "wrap";
@@ -13525,6 +13534,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     }
 
     const monthBar = document.createElement("div");
+    monthBar.className = "pds-data-center-month";
     monthBar.style.display = "flex";
     monthBar.style.justifyContent = "space-between";
     monthBar.style.alignItems = "center";
@@ -13543,7 +13553,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
     const monthKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
     const monthPretty = d => d.toLocaleDateString(undefined,{month:"long", year:"numeric"});
-    const setTab = () => { [[btnDashboard,"dashboard"],[btnRollUp,"rollup"],[btnEstimator,"estimator"]].forEach(([b,k]) => { b.className = activeTab===k ? "btn btn-orange" : "btn"; }); };
+    const setTab = () => {
+      root.classList.toggle("is-document-activity", activeTab === "estimator");
+      [[btnDashboard,"dashboard"],[btnRollUp,"rollup"],[btnEstimator,"estimator"]].forEach(([b,k]) => {
+        b.className = activeTab===k ? "btn btn-orange" : "btn";
+      });
+    };
 
     async function loadData() {
       await ensureSharedSettingsLoaded();
@@ -13999,31 +14014,32 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             report.items.some(item => !item || !["estimate", "invoice"].includes(item.kind) || typeof item.sent !== "boolean")) {
           throw Error("The activity report could not be verified. Refresh to try again.");
         }
-        const card = make("section", undefined, "card");
-        card.style.cssText = "padding:20px;display:grid;gap:16px";
-        const heading = make("div");
-        const title = make("h3", "Estimate & Invoice Activity");title.style.margin = "0";
+        const card = make("section", undefined, "card pds-document-activity");
+        const heading = make("div", undefined, "document-activity-heading");
+        const title = make("h3", "Estimate & Invoice Activity");
         const description = make("p", monthPretty(currentMonth) + " · Dates in Pacific time", "hint");
-        description.style.cssText = "margin:5px 0 0";heading.append(title, description);
-        const summary = make("div");summary.className = "document-activity-summary";
-        summary.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px";
+        heading.append(title, description);
+        const summary = make("div", undefined, "document-activity-summary");
         for (const [label, key] of [["Estimates sent", "estimates_sent"], ["Invoices sent", "invoices_sent"],
-            ["Estimates approved", "estimates_approved"], ["Saved / send not confirmed", "saved_unconfirmed"]]) {
-          const stat = make("div");stat.dataset.metric = key;
-          stat.style.cssText = "padding:14px;border:1px solid #dce3e9;border-radius:12px;background:#f8fafc";
-          const name = make("div", label, "hint");
-          const value = make("strong", report.totals[key]);value.style.cssText = "display:block;font-size:28px;line-height:1.3;margin-top:5px";
+            ["Estimates approved", "estimates_approved"], ["Saved / unconfirmed", "saved_unconfirmed"]]) {
+          const stat = make("div", undefined, "document-activity-stat");stat.dataset.metric = key;
+          const name = make("span", label, "hint");
+          const value = make("strong", report.totals[key]);
           stat.append(name, value);summary.append(stat);
         }
-        const note = make("p", "Sent totals include emails accepted by Resend. Each document shows its delivery status. Saved PDFs without a confirmed send are counted separately.", "hint");
-        note.style.margin = "0";
-        card.append(heading, summary, note);
+        const information = make("div", undefined, "document-activity-information");
+        const note = make("details", undefined, "document-activity-note");
+        note.append(make("summary", "About these totals"), make("p",
+          "Each document counts once, in the month it was first sent. Sent means the email service accepted it; the document's status shows any delivery confirmation. Approvals show the current status of these estimates. Saved documents without a confirmed send are counted separately."));
+        information.append(note);
         if (Array.isArray(report.warnings) && report.warnings.length) {
-          const warning = make("div");warning.setAttribute("role", "status");
-          warning.style.cssText = "padding:12px;border:1px solid #f0d8b6;border-radius:10px;background:#fffbf3;color:#745526";
+          const warning = make("details", undefined, "document-activity-note document-activity-warning");
           const messages = report.warnings.map(item => typeof item === "string" ? item : String(item?.message || item?.detail || "Some activity records need review."));
-          warning.textContent = messages.join(" ");card.append(warning);
+          warning.append(make("summary", "Activity notes (" + messages.length + ")"));
+          for (const message of messages) warning.append(make("p", message));
+          information.append(warning);
         }
+        card.append(heading, summary, information);
         const groups = new Map();
         for (const item of report.items) {
           const employee = typeof item.employee === "string" && item.employee ? item.employee : "Unassigned";
@@ -14037,8 +14053,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           approved: documents.filter(d => d.kind === "estimate" && d.approved === true).length,
           saved: documents.filter(d => !d.sent).length,
         })).sort((a, b) => (b.estimates + b.invoices) - (a.estimates + a.invoices) || a.name.localeCompare(b.name));
-        const list = make("div");list.className = "document-activity-employees";
-        list.style.cssText = "display:grid;gap:10px";
+        const list = make("div", undefined, "document-activity-employees");
         const formatActivityDate = item => {
           const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(item.activity_date || ""));
           return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).toLocaleDateString(undefined,
@@ -14046,22 +14061,26 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         };
         if (!ranked.length) list.append(make("p", "No estimate or invoice activity found for this month.", "hint"));
         ranked.forEach((entry, index) => {
-          const employee = make("section");employee.style.cssText = "border:1px solid #dce3e9;border-radius:12px;overflow:hidden";
+          const employee = make("section", undefined, "document-activity-employee");
           const toggle = make("button");toggle.type = "button";
           toggle.className = "estimator-parent-row";toggle.dataset.employee = entry.name;
-          toggle.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%;border:0;background:#fff;color:inherit;padding:15px;text-align:left;cursor:pointer";
           toggle.setAttribute("aria-expanded", "false");
           const contentId = "pds-document-activity-" + requestSerial + "-" + index;
           toggle.setAttribute("aria-controls", contentId);
-          const name = make("strong", entry.name);name.style.fontSize = "16px";
-          const counts = make("span", entry.estimates + " estimates sent · " + entry.invoices + " invoices sent · " +
-            entry.approved + " estimates approved · " + entry.saved + " saved / unconfirmed", "hint");
-          counts.style.cssText = "line-height:1.6;white-space:normal";
-          const arrow = make("span", "▾");arrow.setAttribute("aria-hidden", "true");
+          const name = make("strong", entry.name, "document-activity-employee-name");
+          const counts = make("span", undefined, "document-activity-counts");
+          for (const [count, label, description] of [[entry.estimates, "estimates", "estimates sent"],
+              [entry.invoices, "invoices", "invoices sent"], [entry.approved, "approved", "estimates approved"],
+              [entry.saved, "saved", "saved / unconfirmed"]]) {
+            const badge = make("span", undefined, "document-activity-count");
+            badge.setAttribute("aria-label", count + " " + description);
+            badge.title = count + " " + description;
+            badge.append(make("b", count), make("span", " " + label));counts.append(badge);
+          }
+          const arrow = make("span", "▾", "document-activity-chevron");arrow.setAttribute("aria-hidden", "true");
           toggle.append(name, counts, arrow);
           const inline = make("div");inline.id = contentId;inline.className = "estimator-inline-list";
-          inline.hidden = true;inline.style.cssText = "padding:0 14px 14px;display:grid;gap:10px";
-          inline.style.display = "none";
+          inline.hidden = true;
           let built = false;
           const renderInline = () => {
             if (built) return;
@@ -14069,20 +14088,27 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             const documents = entry.documents.slice().sort((a,b) => String(b.activity_at || b.created_at || "").localeCompare(String(a.activity_at || a.created_at || "")));
             for (const document of documents) {
               const item = make("article");item.className = "document-activity-item";item.dataset.kind = document.kind;
-              item.style.cssText = "border-top:1px solid #e2e8f0;padding-top:14px;display:grid;gap:6px";
+              const details = make("div", undefined, "document-activity-details");
+              const identity = make("div", undefined, "document-activity-identity");
               const number = String(document.number || "");
               const title = make("strong", (document.kind === "estimate" ? "Estimate " : "Invoice ") + (number || "Number unavailable"));
-              const customer = make("div", String(document.customer || "Customer unavailable") +
-                (document.job_number ? " · Job #" + document.job_number : ""));
+              const customer = make("div", String(document.customer || "Customer unavailable"), "document-activity-customer");
+              if (document.job_number) customer.append(make("span", " · Job #" + document.job_number, "document-activity-job-number"));
+              identity.append(title);
+              if (document.kind === "estimate" && document.approved === true) {
+                identity.append(make("span", "Estimate approved", "document-activity-approved"));
+              }
+              details.append(identity, customer);
+              if (document.address) details.append(make("div", document.address, "hint document-activity-address"));
+              const secondary = make("div", undefined, "document-activity-secondary");
+              const metadata = make("div", undefined, "document-activity-metadata");
               const emailState = pdsEmailDeliveryLabel({state: document.state, delivery_status: document.delivery_status});
               const delivery = make("div", document.sent ? emailState : "Saved / send not confirmed" +
-                (emailState !== "Not confirmed" ? " · " + emailState : ""), "hint");
+                (emailState !== "Not confirmed" ? " · " + emailState : ""), "hint document-activity-delivery");
               delivery.dataset.delivery = document.sent ? "sent" : "unconfirmed";
-              const date = make("div", (document.activity_basis === "sent" ? "Sent " : "Saved ") + formatActivityDate(document), "hint");
-              item.append(title, customer, delivery, date);
-              if (document.address) item.append(make("div", document.address, "hint"));
-              if (document.kind === "estimate" && document.approved === true) item.append(make("div", "Estimate approved", "hint"));
-              const actions = make("div");actions.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin-top:4px";
+              const date = make("div", (document.activity_basis === "sent" ? "Sent " : "Saved ") + formatActivityDate(document), "hint document-activity-date");
+              metadata.append(date, delivery);
+              const actions = make("div", undefined, "document-activity-actions");
               const linkedJob = document.linked_job && typeof document.linked_job === "object" && document.linked_job.id
                 ? document.linked_job : null;
               if (linkedJob) {
@@ -14094,9 +14120,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
                 const pdf = make("a", "View PDF", "btn");pdf.href = "/documents/download/" + encodeURIComponent(filename) + "?inline=1";
                 pdf.target = "_blank";pdf.rel = "noopener noreferrer";actions.append(pdf);
               }
-              const actionStatus = make("div", undefined, "hint");actionStatus.setAttribute("role", "status");
+              const actionStatus = make("div", undefined, "hint document-activity-action-status");actionStatus.setAttribute("role", "status");
               if (document.kind === "estimate" && typeof document.approval_key === "string" && document.approval_key) {
-                const approval = make("button", document.approved ? "Mark Not Approved" : "Mark Approved", document.approved ? "btn" : "btn btn-orange");
+                const approval = make("button", document.approved ? "Undo Approval" : "Approve", document.approved ? "btn" : "btn btn-orange");
                 approval.type = "button";
                 approval.addEventListener("click", async () => {
                   if (approval.disabled) return;
@@ -14111,7 +14137,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
                     });
                     approvalSaved = true;
                     document.approved = nextApproved;
-                    approval.textContent = nextApproved ? "Mark Not Approved" : "Mark Approved";
+                    approval.textContent = nextApproved ? "Undo Approval" : "Approve";
                     const matchesEstimate = job => [job?.estimate_number, job?.sent_quote_number]
                       .some(value => String(value || "").trim().toUpperCase() === number.trim().toUpperCase());
                     if (linkedJob && number && matchesEstimate(linkedJob)) {
@@ -14134,14 +14160,15 @@ Notes: ${job.parts_order.notes || ""}</div>`;
                 });
                 actions.append(approval);
               }
-              item.append(actions, actionStatus);inline.append(item);
+              secondary.append(metadata, actions);
+              item.append(details, secondary, actionStatus);inline.append(item);
             }
           };
           toggle.addEventListener("click", () => {
             const willOpen = toggle.getAttribute("aria-expanded") !== "true";
             if (willOpen) renderInline();
             toggle.setAttribute("aria-expanded", String(willOpen));
-            inline.hidden = !willOpen;inline.style.display = willOpen ? "grid" : "none";
+            inline.hidden = !willOpen;
             arrow.textContent = willOpen ? "▴" : "▾";
           });
           employee.append(toggle, inline);list.append(employee);
@@ -15548,6 +15575,7 @@ function serializeDocItems(items, laborOnly) {
   }
 
   async function openEstimateInvoiceDrawer(job = null, initialType = "estimate", container = null, ctx = null) {
+    ctx = { ...(ctx || {}), documentEditorState: ctx?.documentEditorState || { expanded: false } };
     await doorksLoadSharedTicket();
     openDrawer("Estimate / Invoice", async (drawerBody, overlay) => {
       if(ctx?.mosesJobFlow)overlay.style.zIndex='11250';
@@ -15826,7 +15854,7 @@ function serializeDocItems(items, laborOnly) {
       dom.partLookup.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchParts(dom.partLookup.value.trim()),180);});
       dom.partLookup.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const q=dom.partLookup.value.trim();const preset=filterCharges(q)[0];if(preset)insertItem(preset);else addPartToItems(findPartMatch(q)||currentPartResults[0]);}});
       card.querySelector('#add_blank').addEventListener('click',()=>{items.push(createDocLineItem({kind:'other',qty:1,rate:0,taxable:false}));renderItems();const rows=dom.tbody.querySelectorAll('tr');rows[rows.length-1]?.querySelector('[data-k="description"]')?.focus();});
-      card.querySelector("#doc_cancel").addEventListener("click", ()=> overlay.remove());
+      card.querySelector("#doc_cancel").addEventListener("click", ()=> overlay.closeDocumentEditor());
       dom.type.addEventListener("change", ()=>{
         if (dom.type.value === 'purchase_order') {
           if (!canCreatePdsPO) { dom.type.value = docType; return; }
@@ -15837,7 +15865,7 @@ function serializeDocItems(items, laborOnly) {
             description: String(dom.work.value || job.job_notes || job.description || '')
           };
           overlay?.remove();
-          renderUnifiedPurchaseOrders('pds', true, ()=>renderEstimatePage());
+          renderUnifiedPurchaseOrders('pds', true, ()=>renderEstimatePage(), null, null, ctx.documentEditorState);
           return;
         }
         renderItems(); syncDescriptionControls();
@@ -16101,7 +16129,7 @@ const updated = await apiUpdateJob(job.id, {
   quote_assigned_to: dom.completedBy.value || (job.quote_assigned_to || ""),
   sent_quote_number: job.sent_quote_number || ""
 }); if (overlay) overlay.remove(); if (ctx && ctx.afterSave) await ctx.afterSave(); if (container) renderJobDetails(container, updated, ctx); refreshBadges(); return; } if (overlay) overlay.remove(); if (ctx && ctx.refreshDocs) await ctx.refreshDocs(); if (currentView && currentView.refresh) currentView.refresh(); } catch(e){ alert(e.message || String(e)); } });
-    });
+    }, { documentEditorState: ctx.documentEditorState });
   }
 
 
@@ -16194,6 +16222,7 @@ const updated = await apiUpdateJob(job.id, {
   }
 
   function openEstimateInvoiceHelper(job = null, initialType = "estimate", container = null, ctx = null) {
+    ctx = { ...(ctx || {}), documentEditorState: ctx?.documentEditorState || { expanded: false } };
     // Keep edits to existing saved docs direct; helper is only for new job estimate/invoice.
     if ((job && job.__docEdit) || (ctx && ctx.skipHelper)) {
       return openEstimateInvoiceDrawer(job, initialType, container, ctx);
@@ -16568,7 +16597,7 @@ const updated = await apiUpdateJob(job.id, {
       });
 
       card.querySelector("#helper_cancel").addEventListener("click", () => {
-        if (overlay) overlay.remove();
+        if (overlay) overlay.closeDocumentEditor();
       });
 
       card.querySelector("#helper_continue").addEventListener("click", () => {
@@ -16606,7 +16635,7 @@ const updated = await apiUpdateJob(job.id, {
         openEstimateInvoiceDrawer(job, initialType, container, { ...(ctx || {}), skipHelper: true, helperPrefill,
           invoiceSourceEstimate:linkedEstimate||null });
       });
-    });
+    }, { documentEditorState: ctx.documentEditorState });
   }
 
 
@@ -17143,7 +17172,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     return renderUnifiedPurchaseOrders('pds',false,()=>renderEstimatePage(),host);
   }
 
-  async function renderUnifiedPurchaseOrders(platform,openNew=false,backAction=null,container=null,sdcTicket=null){
+  async function renderUnifiedPurchaseOrders(platform,openNew=false,backAction=null,container=null,sdcTicket=null,documentEditorState=null){
     if(platform!=='pds'&&activePlatform!==platform)return;
     const canManagePO=['office','office_admin'].includes(String(currentUser?.role||''));
     const isPds=platform==='pds',company=platform==='pds'?'Priority Door Systems':platform==='sdc'?'Saddleback Design Co.':'Doorks';
@@ -17158,7 +17187,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
 
       <form id="upoForm"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px"><div><h2 style="margin:0">${platform==='doorks'?(poDefaults.business_name||company):company}</h2><p class="hint" style="margin:4px 0">${address.replaceAll('\n',', ')} · Purchase Order</p></div><span class="hint">PO # assigned on save</span></div><div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 12px">Supplier, Shipping & Order Details</h3><div id="upoFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"></div></div><h3 style="margin-top:20px">Purchase Order Line Items</h3><div style="overflow-x:auto"><table style="width:100%;min-width:720px;border-collapse:collapse"><thead><tr><th>Part # / Search</th><th>Description</th><th>Qty</th><th>U/M</th><th>Supplier Cost</th><th>Amount</th><th></th></tr></thead><tbody id="upoLines"></tbody></table></div><button type="button" class="btn" id="upoAddLine" style="margin-top:10px">+ Add Line Item</button><div style="display:flex;justify-content:flex-end;gap:20px;margin:18px 0;font-weight:700"><span>Tax <input id="upoTax" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Shipping <input id="upoShipping" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Total: <span id="upoTotal">$0.00</span></span></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="submit" class="btn btn-orange" id="upoSave">Save Purchase Order</button><button type="button" class="btn" id="upoCancel">Cancel</button></div><p id="upoMessage" role="status" class="hint"></p></form></section>
       <section class="card" id="upoDetails" hidden><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3 id="upoDetailsTitle">Purchase Order</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoPrint">Print / Save PDF</button><button class="btn" id="upoEdit">Edit</button><button class="btn" id="upoDelete" style="color:#b42318">Delete PO</button><button class="btn" id="upoDetailsClose">Close</button></div></div><div id="upoPreview"></div></section></div>`;
-    if(platform==='doorks'||platform==='sdc'||platform==='pds'){const editor=container.querySelector('#upoEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Purchase order editor');}
+    if(platform==='doorks'||platform==='sdc'||platform==='pds'){const editor=container.querySelector('#upoEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Purchase order editor');installDocumentEditorViewToggle(editor,editor.firstElementChild,documentEditorState||{expanded:false},{resetWhenHidden:true});}
     const q=id=>container.querySelector('#'+id),money=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
     const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const fields=[['vendor','Supplier'],['vendor_address','Supplier Address'],['ship_to','Ship To Address'],['customer','Customer / Project'],['work_order_number',platform==='sdc'?'Order #':'Job Number'],['sro_number','SRO #'],['salesperson','Salesperson'],['date','PO Date'],['expected_date','Needed By'],['status','Order Status'],['tracking_number','Tracking Number'],['arrival_date','Expected Arrival'],['payment_status','Payment Status'],['notes','Notes']];
