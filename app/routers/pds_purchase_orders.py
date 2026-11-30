@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import RLock
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+from app.services.pds_supplier_archive import write_guard as supplier_write_guard, validate_references as validate_supplier_references, is_archived as supplier_is_archived
 
 router = APIRouter(prefix='/pds-purchase-orders', tags=['pds-purchase-orders'])
 _lock = RLock()
@@ -147,9 +148,10 @@ def create_order(payload: POInput, request: Request):
         records, sequence = _paths(request)
         items = _read(records, [])
         sid=str(payload.data.get("supplier_id") or "").strip()
-        if sid and not any(x.get("id")==sid for x in _read(_supplier_path(request),[])):
+        if sid and not any(x.get("id")==sid and not supplier_is_archived(x) for x in _read(_supplier_path(request),[])):
             raise HTTPException(400,"Select a valid supplier profile")
         cleaned, verified_job = _order_data(request, payload.data)
+        validate_supplier_references(request,cleaned)
         if cleaned['status'] == 'Received':
             raise HTTPException(409, 'Use the receiving workflow to confirm receipt')
         last = int(_read(sequence, {'last':0}).get('last', 0))
@@ -178,11 +180,12 @@ def update_order(record_id: str, payload: POInput, request: Request):
         records, _ = _paths(request)
         items = _read(records, [])
         sid=str(payload.data.get("supplier_id") or "").strip()
-        if sid and not any(x.get("id")==sid for x in _read(_supplier_path(request),[])):
+        if sid and not any(x.get("id")==sid and not supplier_is_archived(x) for x in _read(_supplier_path(request),[])):
             raise HTTPException(400,"Select a valid supplier profile")
         for item in items:
             if item.get('id') == record_id:
                 cleaned, verified_job = _order_data(request, payload.data, existing=item)
+                validate_supplier_references(request,cleaned)
                 if cleaned['status'] == 'Received':
                     try:
                         events = _receive_events(request, 'pds')
@@ -223,7 +226,7 @@ def _supplier_clean(data):
 @router.get("/suppliers")
 def list_suppliers(request:Request):
     _guard(request)
-    with _lock:return {"items":_read(_supplier_path(request),[])}
+    with _lock:return {"items":[row for row in _read(_supplier_path(request),[]) if not supplier_is_archived(row)]}
 
 @router.post("/suppliers")
 def create_supplier(payload:POInput,request:Request):
@@ -232,7 +235,7 @@ def create_supplier(payload:POInput,request:Request):
     _guard(request)
     if getattr(request.state, 'auth_role', None) not in ('lead', 'office', 'office_admin'):
         raise HTTPException(403, 'Supplier creation requires Lead or Office')
-    with _lock:
+    with supplier_write_guard(request), _lock:
         path=_supplier_path(request);items=_read(path,[])
         data=_supplier_clean(payload.data)
         if any(x.get("name","").casefold()==data["name"].casefold() for x in items):
@@ -245,13 +248,14 @@ def create_supplier(payload:POInput,request:Request):
 @router.patch("/suppliers/{supplier_id}")
 def update_supplier(supplier_id:str,payload:POInput,request:Request):
     _office_guard(request)
-    with _lock:
+    with supplier_write_guard(request), _lock:
         path=_supplier_path(request);items=_read(path,[])
         data=_supplier_clean(payload.data)
         if any(x.get("id")!=supplier_id and x.get("name","").casefold()==data["name"].casefold() for x in items):
             raise HTTPException(409,"Supplier name already exists")
         for item in items:
             if item.get("id")==supplier_id:
+                if supplier_is_archived(item):raise HTTPException(409,'Restore this supplier through Import history before editing it')
                 item.update(data)
                 item["updated_at"]=datetime.now(timezone.utc).isoformat()
                 _write(path,items)
@@ -262,10 +266,11 @@ def update_supplier(supplier_id:str,payload:POInput,request:Request):
 def set_supplier_status(supplier_id:str,payload:dict,request:Request):
     _office_guard(request)
     if not isinstance(payload.get('active'),bool):raise HTTPException(400,'active must be boolean')
-    with _lock:
+    with supplier_write_guard(request), _lock:
         path=_supplier_path(request);items=_read(path,[])
         for item in items:
             if item.get('id')==supplier_id:
+                if supplier_is_archived(item):raise HTTPException(409,'Restore this supplier through Import history before changing its status')
                 if payload['active']:item.pop('deactivated_at',None)
                 else:item['deactivated_at']=datetime.now(timezone.utc).isoformat()
                 item['updated_at']=datetime.now(timezone.utc).isoformat()
@@ -276,10 +281,11 @@ def set_supplier_status(supplier_id:str,payload:dict,request:Request):
 @router.delete('/suppliers/{supplier_id}')
 def delete_supplier(supplier_id:str,request:Request):
     _office_guard(request)
-    with _lock:
+    with supplier_write_guard(request), _lock:
         path=_supplier_path(request);items=_read(path,[])
         item=next((x for x in items if x.get('id')==supplier_id),None)
         if not item:raise HTTPException(404,'Supplier not found')
+        if supplier_is_archived(item):raise HTTPException(409,'This supplier is archived with its upload; its original record must be retained')
         records,_=_paths(request)
         name=str(item.get('name') or '').strip().casefold()
         for po in _read(records,[]):
@@ -310,6 +316,8 @@ def _receive_context(request, platform):
         raise HTTPException(404, "Unknown workspace")
     if not getattr(request.state, "auth_user", None):
         raise HTTPException(401, "Login required")
+    if platform == "sdc" and getattr(request.state, "auth_role", None) != "office_admin":
+        raise HTTPException(403, "SDC workspace requires Office Admin")
     if getattr(request.state, "auth_role", None) not in ("office", "office_admin"):
         raise HTTPException(403, "Office staff required")
     if request.session.get("active_platform") != platform:
@@ -437,6 +445,7 @@ async def ai_po_draft(platform:str,request:Request,file:Optional[UploadFile]=Fil
         _office_guard(request)
     elif platform in ('doorks','sdc'):
         if not getattr(request.state,'auth_user',None):raise HTTPException(401,'Login required')
+        if platform=='sdc' and getattr(request.state,'auth_role',None)!='office_admin':raise HTTPException(403,'SDC workspace requires Office Admin')
         if getattr(request.state,'auth_role',None) not in ('office', 'office_admin'):raise HTTPException(403,'Office only')
         if request.session.get('active_platform')!=platform:raise HTTPException(403,'Switch workspace first')
     else:raise HTTPException(404,'Unknown platform')
@@ -629,7 +638,7 @@ def _commit_import_receipt(request,payload,source_path,source,preview,records,be
         atomic_bytes(folder/'source.upload',source_path.with_suffix('.upload').read_bytes())
     skipped=sum(row['status']=='duplicate' for row in preview)
     response={'created':len(records),'skipped':skipped,'kind':payload.kind,
-              'no_existing_records_changed':True,'batch_id':batch_id,'history_only':True}
+              'no_existing_records_changed':True,'batch_id':batch_id,'history_only':payload.kind!='vendors'}
     result={'added':0,'skipped_existing':skipped,'selected':len(payload.rows),'batch_id':batch_id,'kind':payload.kind}
     indices=[row['row']-2 for row in preview if row['status']=='new']
     proofs=[]
@@ -694,6 +703,20 @@ def _import_value(row: dict, *aliases: str) -> str:
     return ''
 
 
+def _import_supplier_notes(row: dict) -> str:
+    """Preserve reviewed source detail instead of silently dropping the Notes column."""
+    normalized = {re.sub(r'[^a-z0-9]', '', str(k).casefold()): v for k, v in row.items()}
+    for key in ('notes', 'importnotes'):
+        value = normalized.get(key)
+        if value is None or not str(value).strip():
+            continue
+        notes = str(value).strip()
+        if len(notes) > 2000:
+            raise HTTPException(422, 'Supplier notes exceed 2,000 characters; shorten Notes before importing')
+        return notes
+    return 'Imported from reviewed file'
+
+
 def _import_prepare(request: Request, payload: ImportBatch):
     # Historical jobs, numbered financial documents, and arbitrary files intentionally
     # remain preview-only: they need a separate reconciliation/association workflow.
@@ -732,7 +755,7 @@ def _import_prepare(request: Request, payload: ImportBatch):
                 'phone': _import_value(row, 'Phone', 'Main Phone', 'Phone Number'),
                 'address': _import_value(row, 'Address', 'Billing Address', 'Street', 'Street Address'),
                 'payment_terms': _import_value(row, 'Terms', 'Payment Terms'),
-                'notes': 'Imported from reviewed file'}
+                'notes': _import_supplier_notes(row)}
             display = name
         elif payload.kind == 'parts':
             sku = _import_value(row, 'SKU', 'Item', 'Item Name', 'Product/Service', 'Product Service', 'Part Number', 'Name')
@@ -905,7 +928,7 @@ async def preview_import_file(request: Request, file: UploadFile = File(...)):
         extracted='Image uploaded for review only; no structured fields were extracted.'
     from app.routers import pds_catalog_import as history
     from app.services.pds_catalog_guard import catalog_lock
-    with _lock,catalog_lock(history._catalog_path(request)):
+    with catalog_lock(history._catalog_path(request)),_lock:
         source_token,source=_save_import_source(request,filename,raw,rows)
     return {'filename':filename,'file_type':ext.lstrip('.'),'count':len(rows),
             'source_token':source_token,'source':source,
@@ -921,7 +944,7 @@ def preview_import(payload: ImportBatch, request: Request):
     _import_guard(request)
     from app.routers import pds_catalog_import as history
     from app.services.pds_catalog_guard import catalog_lock
-    with _lock,catalog_lock(history._catalog_path(request)):
+    with catalog_lock(history._catalog_path(request)),_lock:
         source_path,source=_import_source(request,payload)
         if source.get('state')!='preview':
             raise HTTPException(409,'This upload was already processed. Review Import history before uploading it again')
@@ -943,7 +966,7 @@ def commit_import(payload: ImportBatch, request: Request):
     from app.services.pds_catalog_guard import catalog_lock, atomic_json
     # History readers use this same lock before recovering an incomplete receipt.
     # Keep it through intent, the existing insert-only write and finalization.
-    with _lock,catalog_lock(history._catalog_path(request)):
+    with catalog_lock(history._catalog_path(request)),_lock:
         source_path,source=_import_source(request,payload,require_review=True)
         if source_path is not None:
             previous=_import_prior_result(request,payload,source_path,source)
@@ -964,6 +987,7 @@ def commit_import(payload: ImportBatch, request: Request):
             obj, _ = history._catalog(path)
             existing = obj['items']
             records = [{'id': uuid.uuid4().hex, **row} for row in to_create]
+            validate_supplier_references(request,records)
             before=dict(obj)
             after=dict(before);after['items']=existing+records
             write_records=lambda:atomic_json(path,after)

@@ -89,7 +89,7 @@ def _intake(tmp_path, monkeypatch):
                                _part_https_url=lambda value:value)
     monkeypatch.setitem(sys.modules,'app.routers.data',module_data)
     req=SimpleNamespace(state=SimpleNamespace(auth_user={'id':'office'},auth_role='office_admin'),
-                        session={'active_platform':'pds'},app=SimpleNamespace(state=SimpleNamespace(calendar_store=object())))
+                        session={'active_platform':'pds'},app=SimpleNamespace(state=SimpleNamespace(calendar_store=object(),data_dir=tmp_path)))
     return module,req,part_path
 
 

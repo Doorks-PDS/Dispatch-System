@@ -18,6 +18,8 @@ def allowed(request):
     if not getattr(request.state,'auth_user',None):raise HTTPException(401,'Sign in to use Moses')
     platform=request.session.get('active_platform')
     if platform not in ('doorks','pds','sdc'):raise HTTPException(403,'Select a workspace')
+    if platform=='sdc' and getattr(request.state,'auth_role',None)!='office_admin':
+        raise HTTPException(403,'SDC workspace requires Office Admin')
     return platform
 
 # Public Atlas product-only chat. No database tools, no workspace session and no actions.
@@ -1146,6 +1148,13 @@ def _execute_sdc_tool(request, name, arguments=None):
         if not isinstance(arguments, dict) or set(arguments) != {'collection', 'query'}:
             return {'error': 'Invalid search arguments'}
         return _sdc_search_records(request, arguments['collection'], arguments['query'])
+    if name == 'get_order_ticket_context':
+        if (not isinstance(arguments, dict) or set(arguments) != {'order_id'}
+                or not isinstance(arguments['order_id'], str)
+                or not 1 <= len(arguments['order_id']) <= 100):
+            return {'error': 'Choose one exact saved SDC order ID', 'read_only': True}
+        from app.services.sdc_order_documents import ticket_brief
+        return ticket_brief(request, arguments['order_id'])
     if name == 'get_order_status_breakdown':
         result = _sdc_order_status_breakdown(request)
     elif name == 'get_expense_category_breakdown':
@@ -1172,6 +1181,22 @@ def _model_answer(output):
 def chat(payload:Message,request:Request):
     platform=allowed(request)
     text=payload.message.strip()
+    # 6.02 staff reference lookup is read-only and does not grant business actions.
+    # A ready office-admin agent retains natural-language tool interpretation.
+    if platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office_admin', 'office', 'lead', 'tech'):
+        from app.services.moses_agent import readiness as _technical_readiness
+        technical_agent_ready = (getattr(request.state, 'auth_role', None) == 'office_admin'
+                                 and _technical_readiness('pds')['ready_for_live_check'])
+        if not technical_agent_ready:
+            from app.services.pds_technical_library import reference_reply
+            try:
+                technical_answer = reference_reply(request, text)
+            except HTTPException as exc:
+                technical_answer = ('PDS technical references could not be verified: ' + str(exc.detail)) if __import__('re').search(r'\b(manual|instructions|technical document|wiring diagram|parts breakdown)\b', text, __import__('re').I) else None
+            if technical_answer is not None:
+                return {'answer': technical_answer, 'workspace': 'pds', 'matches': [], 'navigation': [],
+                        'read_only': True, 'agent_mode': 'technical_references',
+                        'action_proposals': [], 'document_proposals': []}
     # Verified PDS business-record lookups and an explicit UNSENT email proposal.
     # Bypass the generic model fallback for these narrow intents so Moses never
     # claims it cannot access the inventory or estimate scopes it already has.

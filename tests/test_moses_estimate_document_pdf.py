@@ -10,7 +10,7 @@ from app.routers.doorks_assistant import customer_estimate_pdf, MosesEstimatePdf
 from test_moses_estimate_acceptance import setup
 
 
-def prepare(tmp_path, platform='doorks'):
+def prepare(tmp_path, platform='sdc'):
     admin, public, folder = setup(tmp_path, platform)
     rows = json.loads((folder/'estimates_invoices.json').read_text())
     rows[0].update(line_items=json.dumps([
@@ -21,7 +21,7 @@ def prepare(tmp_path, platform='doorks'):
     return admin, public, folder
 
 
-@pytest.mark.parametrize('platform', ['doorks','sdc'])
+@pytest.mark.parametrize('platform', ['sdc'])
 def test_pdf_contains_actual_reviewed_line_items_and_is_private(tmp_path, platform):
     admin, public, folder = prepare(tmp_path, platform)
     token = acceptance.issue(admin, platform, 'estimate-1')['token']
@@ -38,28 +38,36 @@ def test_pdf_contains_actual_reviewed_line_items_and_is_private(tmp_path, platfo
 
 def test_pdf_revoked_or_modified_estimate_fails_closed(tmp_path):
     admin,public,folder=prepare(tmp_path)
-    link=acceptance.issue(admin,'doorks','estimate-1')
+    link=acceptance.issue(admin,'sdc','estimate-1')
     rows=json.loads((folder/'estimates_invoices.json').read_text())
     rows[0]['line_items']=json.dumps([{'description':'Changed work', 'quantity':1,'rate':250}])
     (folder/'estimates_invoices.json').write_text(json.dumps(rows))
     with pytest.raises(HTTPException) as err: acceptance.document_pdf(public,link['token'])
     assert err.value.status_code == 409
-    acceptance.revoke(admin,'doorks',link['link_id'])
+    acceptance.revoke(admin,'sdc',link['link_id'])
     with pytest.raises(HTTPException) as err: acceptance.document_pdf(public,link['token'])
     assert err.value.status_code == 410
 
 
+def test_retired_doorks_cannot_issue_a_new_estimate_pdf_link(tmp_path):
+    admin,public,folder=prepare(tmp_path,'doorks')
+    before={path.name:path.read_bytes() for path in folder.iterdir() if path.is_file()}
+    with pytest.raises(HTTPException) as err: acceptance.issue(admin,'doorks','estimate-1')
+    assert err.value.status_code==410
+    assert {path.name:path.read_bytes() for path in folder.iterdir() if path.is_file()}==before
+
+
 def test_pdf_unreviewed_or_inconsistent_pricing_is_blocked(tmp_path):
     admin,public,folder=prepare(tmp_path)
-    token=acceptance.issue(admin,'doorks','estimate-1')['token']
+    token=acceptance.issue(admin,'sdc','estimate-1')['token']
     rows=json.loads((folder/'estimates_invoices.json').read_text())
     rows[0]['line_items']=json.dumps([{'description':'Repair','quantity':1,'rate':500}])
     (folder/'estimates_invoices.json').write_text(json.dumps(rows))
     # Fingerprint catches tampering first.
     with pytest.raises(HTTPException): acceptance.document_pdf(public,token)
     # New link issued for an internally inconsistent estimate still cannot render.
-    acceptance.revoke(admin,'doorks',json.loads((folder/'estimate_acceptance_links.json').read_text())[0]['id'])
-    with pytest.raises(HTTPException) as err: acceptance.issue(admin,'doorks','estimate-1')
+    acceptance.revoke(admin,'sdc',json.loads((folder/'estimate_acceptance_links.json').read_text())[0]['id'])
+    with pytest.raises(HTTPException) as err: acceptance.issue(admin,'sdc','estimate-1')
     assert err.value.status_code == 409
 
 

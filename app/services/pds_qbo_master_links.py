@@ -71,7 +71,7 @@ def _sources(request, kind):
         name = str(record.get(name_key) or '').strip()
         if id_ and len(id_) <= 120 and name and len(name) <= 200:
             rows.append({'pds_id': id_, 'name': name,
-                         'active': record.get('active') is not False,
+                         'active': record.get('active') is not False and not (kind=='suppliers' and (record.get('supplier_archived') is True or record.get('deactivated_at'))),
                          'description': str(record.get('description') or '')[:160] if kind == 'items' else ''})
     if len(rows) != len({x['pds_id'] for x in rows}):
         raise HTTPException(409, 'Duplicate PDS master IDs require review')
@@ -167,7 +167,13 @@ def approve(request, kind, pds_id, provider_id, *, confirm=False):
            'company_id': company, 'environment': env,
            'approved_at': datetime.now(timezone.utc).isoformat(),
            'approved_by': str((request.state.auth_user or {}).get('id') or '')[:120]}
-    with qb._lock(path):
+    from contextlib import nullcontext
+    from app.services.pds_supplier_archive import write_guard
+    with (write_guard(request) if kind=='suppliers' else nullcontext()), qb._lock(path):
+        if kind=='suppliers':
+            current=[r for r in _sources(request,kind) if r['pds_id']==pds_id]
+            if len(current)!=1 or not current[0]['active'] or current[0]['name']!=source[0]['name']:
+                raise HTTPException(409,'Supplier changed while the QuickBooks link was being reviewed; nothing saved')
         ledger = qb._load(path)
         old = ledger['items'].get(key)
         if old:

@@ -20,7 +20,8 @@ def po_write_lock(request, platform):
     root = Path(request.app.state.data_dir) / 'po_receiving' / platform
     root.mkdir(parents=True, exist_ok=True)
     lock_file = root / '.po_writes.lock'
-    with _gate:
+    from app.services.pds_supplier_archive import write_guard
+    with write_guard(request,platform), _gate:
         depth = getattr(_state, 'depth', 0)
         if depth:
             # Nested legacy operations keep the single outer filesystem lock.

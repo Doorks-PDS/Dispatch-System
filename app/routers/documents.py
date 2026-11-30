@@ -5,6 +5,7 @@ import json
 import re
 
 from app.services.openai_assist import call_openai_text
+from app.services.pds_invoice_description import invoice_description, invoice_fallback
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -311,39 +312,6 @@ def _proposal_title(data: dict[str, Any], form: dict[str, Any]) -> str:
     return title or "Opening"
 
 
-def _invoice_summary(tech_notes: str, parts_used: str = "") -> List[str]:
-    clean = _strip_checkin_checkout(tech_notes)
-    if not clean:
-        return []
-
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean) if s.strip()]
-    selected: List[str] = []
-
-    for s in sentences:
-        low = s.lower()
-        if any(word in low for word in ["replaced", "removed", "installed", "reset", "adjusted", "repaired", "serviced"]):
-            selected.append(_as_sentence(s))
-        elif any(word in low for word in ["tested", "confirmed", "verified"]):
-            selected.append(_as_sentence(s))
-        if len(selected) >= 3:
-            break
-
-    if not selected and sentences:
-        selected.append(_as_sentence(sentences[0]))
-
-    if parts_used and _clean_text(parts_used).lower() not in {"none", "n/a", "na", "no"}:
-        part_text = _clean_text(parts_used)
-        if not any(part_text.lower() in line.lower() for line in selected):
-            selected.insert(0, f"{'Technicians' if False else 'Technician'} installed {part_text}.")
-
-    # Always keep invoice concise.
-    if not any("clean" in line.lower() for line in selected):
-        selected.append("Tested operation and cleaned up work area.")
-
-    return selected[:4]
-
-
-
 def _join_human(items: List[str]) -> str:
     cleaned = [_clean_text(x) for x in items if _clean_text(x)]
     if not cleaned:
@@ -472,11 +440,7 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
     door_type = _clean_text(_get_any(form, ["door_type", "doorType"]) or data.get("door_type") or data.get("doorType"))
 
     if doc_type == "invoice":
-        lines: List[str] = [f"{tech} arrived onsite and checked in with customer."]
-        summary_lines = _invoice_summary(form_tech_notes or payload_notes or office_notes or job_notes, parts_used)
-        lines.extend(summary_lines)
-        lines.append("********JOB COMPLETE*********")
-        return " ".join(line for line in lines if line).strip()
+        return invoice_fallback(data)
 
     # Estimates quote outstanding recommendations, never previously completed maintenance.
     title = _proposal_title(data, form)
@@ -729,6 +693,8 @@ def create_signoff(request: Request, payload: SignoffCreate, x_api_key: Optional
 
 def _ai_document_description(data: dict[str, Any]) -> str:
     doc_type = _clean_text(data.get("doc_type") or data.get("type") or "estimate").lower()
+    if doc_type == "invoice":
+        return invoice_description(data, call_openai_text)[0]
     scope_intent = _clean_text(data.get("scope_intent") or "")
     forms = list(data.get("completion_forms") or [])
     recommendation_forms = list(data.get("recommendation_forms") or [])
@@ -744,26 +710,20 @@ def _ai_document_description(data: dict[str, Any]) -> str:
         "selected_parts": selected_parts, "custom_parts_text": custom_parts_text,
     }
 
-    if doc_type == "invoice":
-        task = "Write a concise invoice description of completed work only. Do not quote future recommendations. End with ********JOB COMPLETE*********."
-        rules = ["You write invoice descriptions for Priority Door Systems.", task,
-                 "Only include documented completed work; do not invent details.",
-                 "Use plain customer-facing language without greetings or commentary."]
-    else:
-        task = "Prepare a short, actionable estimate ONLY for outstanding recommended repairs."
-        rules = [
-            "You write professional commercial door repair proposals for Priority Door Systems.", task,
-            "Output exactly this structure with no extra headings or commentary:",
-            "Proposal Includes - <door location and type>",
-            "", "Description", "<one or more short proposed-work sentences or paragraphs>", "",
-            "Please allow 1-3 weeks for material delivery and scheduling.", "",
-            "*EXCLUDES: HIDDEN CONDITIONS OR SPECIAL SCHEDULING ARRANGEMENTS*",
-            "Use Additional Recommendations as the primary scope source. Use technician notes only to clarify a recommended repair.",
-            "Do not include work already performed, past maintenance, site-visit narratives, parts already used or unrelated findings.",
-            "If there are no explicit recommendations or selected proposed parts, do not infer a repair; say that the proposed work requires review.",
-            "Use exact stated quantities and parts only; do not invent parts, quantities, specifications, or outcomes.",
-            "Never add prices or unrelated terms. Keep the description brief and directly actionable.",
-        ]
+    task = "Prepare a short, actionable estimate ONLY for outstanding recommended repairs."
+    rules = [
+        "You write professional commercial door repair proposals for Priority Door Systems.", task,
+        "Output exactly this structure with no extra headings or commentary:",
+        "Proposal Includes - <door location and type>",
+        "", "Description", "<one or more short proposed-work sentences or paragraphs>", "",
+        "Please allow 1-3 weeks for material delivery and scheduling.", "",
+        "*EXCLUDES: HIDDEN CONDITIONS OR SPECIAL SCHEDULING ARRANGEMENTS*",
+        "Use Additional Recommendations as the primary scope source. Use technician notes only to clarify a recommended repair.",
+        "Do not include work already performed, past maintenance, site-visit narratives, parts already used or unrelated findings.",
+        "If there are no explicit recommendations or selected proposed parts, do not infer a repair; say that the proposed work requires review.",
+        "Use exact stated quantities and parts only; do not invent parts, quantities, specifications, or outcomes.",
+        "Never add prices or unrelated terms. Keep the description brief and directly actionable.",
+    ]
 
     system = "\n".join(rules)
     user = "Source data:\n" + json.dumps(source, ensure_ascii=False, default=str, indent=2)
@@ -773,10 +733,46 @@ def _ai_document_description(data: dict[str, Any]) -> str:
 @router.post("/auto-description")
 def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
+    if request.session.get('active_platform') != 'pds':
+        raise HTTPException(403, 'PDS workspace required for this document description')
 
     job_id = _clean_text(payload.get("job_id") or payload.get("id") or "")
     job = _job_from_store(request, job_id)
     data = _merge_payload_with_job(payload, job)
+
+    if _clean_text(data.get("doc_type") or data.get("type") or "estimate").lower() == "invoice":
+        # An explicit selection (including no selected forms) must not expand
+        # back to every job form when the payload is merged with saved data.
+        selected_keys = [key for key in ('completion_forms', 'completionForms') if key in payload]
+        for key in selected_keys:
+            if not isinstance(payload[key], list) or any(not isinstance(row, dict) for row in payload[key]):
+                raise HTTPException(422, 'Completion forms must be a list of selected form records')
+        if len(selected_keys) == 2 and payload[selected_keys[0]] != payload[selected_keys[1]]:
+            raise HTTPException(422, 'The two completion-form selections disagree')
+        if selected_keys:
+            data['completion_forms'] = payload[selected_keys[0]]
+        string_fields = ('tech_notes', 'techNotes', 'work_performed', 'work_completed',
+                         'completion_tech_notes', 'completion_work_performed', 'notes',
+                         'door_location', 'doorLocation', 'door_type', 'doorType', 'door_id', 'doorId')
+        for form in data.get('completion_forms') or []:
+            if not isinstance(form, dict) or any(form.get(key) is not None and not isinstance(form[key], str)
+                                                for key in string_fields if key in form):
+                raise HTTPException(422, 'A selected completion form has invalid description fields')
+            for key in ('technician_name', 'tech_name', 'technicianName', 'techName', 'technician',
+                        'tech', 'completed_by', 'employee_name', 'employee', 'techs', 'additional_techs_onsite'):
+                value = form.get(key)
+                if value is not None and not isinstance(value, str) and not (
+                        isinstance(value, list) and all(isinstance(name, str) for name in value)):
+                    raise HTTPException(422, 'A selected completion form has invalid staff fields')
+        # A job's generic notes/work are not evidence of completed work. Only
+        # explicitly supplied manual text may supplement an empty selection.
+        for key in ('notes', 'work'):
+            value = payload.get(key)
+            if value is not None and not isinstance(value, str):
+                raise HTTPException(422, 'Manual completed-work text must be text')
+            data[key] = value or ''
+        description, ai_used = invoice_description(data, call_openai_text)
+        return {"ok": True, "description": description, "ai_used": ai_used}
 
     try:
         description = _ai_document_description(data)

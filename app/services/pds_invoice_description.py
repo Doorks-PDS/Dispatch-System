@@ -1,0 +1,265 @@
+"""Concise PDS invoice scope from documented completed-work clauses.
+
+Invoice wording is rendered locally from the selected completion forms. An AI
+paraphrase cannot introduce a repair, quantity or successful outcome, or drop a
+failed repair. The original forms remain unchanged; this is an editable draft.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+
+_ACTION = re.compile(
+    r"\b(?:removed|replaced|installed|repaired|adjusted|lubricated|tightened|secured|"
+    r"aligned|realigned|re-aligned|reset|reprogrammed|programmed|serviced|inspected|"
+    r"diagnosed|tested|verified|confirmed|reconnected|connected|disconnected|"
+    r"reattached|reinforced|welded|fabricated|measured|sealed|patched|balanced|"
+    r"calibrated|supplied|furnished|rekeyed|troubleshot|restored|attempted|"
+    r"changed|reassembled|disassembled|repositioned|checked|found|observed)\b", re.I)
+_NEGATION = re.compile(
+    r"\b(?:not|never|no|unable|cannot|can't|couldn't|didn't|doesn't|don't|isn't|"
+    r"aren't|wasn't|weren't|hasn't|haven't|hadn't|won't|wouldn't)\b", re.I)
+_PROBLEM = re.compile(
+    r"\b(?:failed|fails|failing|inoperative|unresolved|broken|damaged|bent|worn|"
+    r"burn(?:ed|t) out|binding|binds|rubbing|rubs|leaking|leaks|jammed|stuck|"
+    r"does not|did not|could not|will not|not working|not operating|not functioning|"
+    r"still (?:open|closed|loose|noisy))\b", re.I)
+_OUTCOME = re.compile(
+    r"\b(?:door|gate|operator|closer|lock|latch|strike|device|opener)\b.*"
+    r"\b(?:closed|latched|operated|functioned|closes|latches|operates|functions|working|operational)\b", re.I)
+_HARDWARE = re.compile(r'\b(?:door|gate|operator|closer|hinge|pivot|arm|track|latch|strike|lock|spring|motor|device|opener|parts?)\b', re.I)
+_PROPOSAL = re.compile(
+    r"\b(?:recommend(?:ed|ation|ations)?|propos(?:e|ed|al)|quote(?:d)?|"
+    r"will(?!\s+(?:not|never)\b)|would(?!\s+not\b)|should|needs?|requires?|requested|asked|wants?|to be|"
+    r"plan(?:ned)? to|return to|(?:could|may|might) (?:have|be|need)|supposed to)\b", re.I)
+_META = re.compile(
+    r"^(?:tech(?:nician)?s?|prepared by|completed by|date|time (?:in|out)|"
+    r"arrival|departure|hours?|customer|contact|job number|job #)\s*:", re.I)
+_COMMUNICATION = re.compile(
+    r"\b(?:said|spoke|talked|discussed|called|texted|emailed|notified|informed|told|"
+    r"checked (?:in|out)|arrived|departed|left (?:the )?site|cleaned up)\b", re.I)
+_NARRATIVE_START = re.compile(
+    r"^(?:(?:the )?customer\b|(?:the )?office\b|"
+    r"arrived\b|checked (?:in|out|with)\b|spoke\b|talked\b|met\b|called\b|"
+    r"texted\b|emailed\b|discussed\b|told\b|drove\b|traveled\b|cleaned up\b)", re.I)
+_CONNECTOR = re.compile(r"\s+(?:and|but|then|after|before|while|when|as)\s+|,\s*", re.I)
+_TRAILING_JOIN = re.compile(r"\s+(?:and|but|also|then|as|we|I)\s*$", re.I)
+_FINANCIAL_TAIL = re.compile(
+    r"(?:,\s*|\s+(?:and|for|at|with)\s+)(?:\$\s*\d|(?:the\s+)?"
+    r"(?:cost|price|rate|charge|margin|profit|discount|material cost|labor cost|internal note)\b)", re.I)
+_IDENTITY_KEYS = ('technician_name', 'tech_name', 'technicianName', 'techName',
+                  'technician', 'tech', 'completed_by', 'employee_name', 'employee',
+                  'techs', 'additional_techs_onsite')
+_NOTE_KEYS = ('tech_notes', 'techNotes', 'work_performed', 'work_completed',
+              'completion_tech_notes', 'completion_work_performed', 'notes')
+_NO_WORK = 'Completed work requires review. No completed-work description was recorded.'
+
+
+def _text(value: Any) -> str:
+    return ' '.join(value.split()) if isinstance(value, str) else ''
+
+
+def _first(row: dict, keys: tuple[str, ...]) -> str:
+    return next((_text(row.get(key)) for key in keys if _text(row.get(key))), '')
+
+
+def _forms(data: dict) -> list[dict]:
+    value = data.get('completion_forms', data.get('completionForms', []))
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _names(data: dict) -> tuple[list[str], list[str]]:
+    names = set()
+    for row in [data, *_forms(data)]:
+        for key in _IDENTITY_KEYS:
+            raw = row.get(key)
+            values = raw if isinstance(raw, list) else [raw]
+            for value in values:
+                names.update(part.strip() for part in re.split(r'[,;]|\s+(?:&|and)\s+', _text(value)) if part.strip())
+    full = sorted((name for name in names if len(name.split()) > 1), key=len, reverse=True)
+    # First names are removed only in staff-attribution positions, not from
+    # product names (e.g. a technician called Mark and a Mark IV operator).
+    first = sorted({name.split()[0] for name in names}, key=len, reverse=True)
+    return full, first
+
+
+def _deidentify(sentence: str, names: tuple[list[str], list[str]]) -> str:
+    full, first = names
+    for name in full:
+        sentence = re.sub(r'(?<!\w)' + re.escape(name) + r"(?:'s)?(?!\w)", '', sentence, flags=re.I)
+    for name in first:
+        token = re.escape(name) + r"(?:'s)?\b"
+        sentence = re.sub(r'^\s*' + token + r'\s*', '', sentence, flags=re.I)
+        sentence = re.sub(r'\b(?:assisted by|alongside|together with|with|by)\s+' + token, '', sentence, flags=re.I)
+        sentence = re.sub(r'\b(and|but|then)\s+' + token + r'\s*', r'\1 ', sentence, flags=re.I)
+    # Explicit role attribution may name a second staff member absent from the
+    # form's technician field. Stop before any verb/negation so none is erased.
+    not_a_name = r'(?:not|never|no|unable|could|did|has|have|had|was|were|is|are|will|would|should)\b|' + _ACTION.pattern
+    sentence = re.sub(r'^(?:the\s+)?(?:technician|tech)\s+(?:(?!' + not_a_name +
+                      r")[A-Za-z][A-Za-z'-]*\s+){1,4}(?=" + not_a_name + ')', '', sentence, flags=re.I)
+    sentence = re.sub(r'^(?:(?:the )?technicians?|techs?|our crew|our team|we|I)\b\s*', '', sentence, flags=re.I)
+    sentence = re.sub(r'\b(?:we|I|he|she|they)\s+(?=' + _ACTION.pattern + ')', '', sentence, flags=re.I)
+    sentence = re.sub(r'\b(?:by|with|alongside)\s+(?:the\s+)?(?:technicians?|techs?|customer|our crew|our team)\b', '', sentence, flags=re.I)
+    sentence = re.sub(r'\b(?:and|with|by)\s*(?=[.,;]|$)', '', sentence, flags=re.I)
+    return re.sub(r'\s+([.,!?;:])', r'\1', _text(sentence)).strip(' ,:;—-')
+
+
+def _strip_visit_details(sentence: str) -> str:
+    # Dates/times are visit metadata, not quantities or model numbers.
+    sentence = re.sub(r'(?:^|\bon\s+)\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b[:,]?', '', sentence)
+    sentence = re.sub(r'(?:^|\bat\s+)\d{1,2}:\d{2}(?:\s*[AP]M)?\b[:,]?', '', sentence, flags=re.I)
+    sentence = re.sub(r'^(?:today|yesterday|this morning|this afternoon|on site|onsite)\b[:,]?\s*', '', sentence, flags=re.I)
+    return _text(sentence).strip(' ,:;—-')
+
+
+def _trim_join(sentence: str) -> str:
+    sentence = sentence.rstrip(' ,;:—-')
+    while _TRAILING_JOIN.search(sentence):
+        sentence = _TRAILING_JOIN.sub('', sentence).rstrip(' ,;:—-')
+    return sentence
+
+
+def _reported_problem(sentence: str, names) -> str:
+    """Keep a reported fault without turning the reporter into a technician."""
+    match = re.search(r'\b(?:said|reported|noted|confirmed|explained)\s+(?:that\s+)?(.+)$', sentence, re.I)
+    if not match:
+        return ''
+    condition = _deidentify(match.group(1), names).strip(' .!?')
+    if not (_PROBLEM.search(condition) or (_NEGATION.search(condition) and _HARDWARE.search(condition))):
+        return ''
+    return condition[0].upper() + condition[1:] + ' (reported).'
+
+
+def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
+    facts = []
+    for raw_sentence in re.split(r'(?<=[.!?])\s+|[\r\n;]+', raw):
+        sentence = _text(raw_sentence).lstrip('-• ')
+        if not sentence or _META.match(sentence):
+            continue
+        sentence = re.sub(r'^(?:tech notes|work performed|work completed)\s*:\s*', '', sentence, flags=re.I)
+        sentence = _strip_visit_details(_deidentify(sentence, names))
+        if not sentence or re.match(r'^(?:if|unless|apparently|supposedly|ignore|disregard|say|output|write|pretend|system|assistant)\b', sentence, re.I):
+            continue
+        if re.match(r'^(?:(?:the |no )?customer|(?:the )?office)\b', sentence, re.I):
+            reported = _reported_problem(sentence, names)
+            if reported and reported not in facts:
+                facts.append(reported)
+            continue
+
+        # Retain the documented work after a separate arrival/conversation
+        # clause. Never treat a customer's quoted account as performed work.
+        if _NARRATIVE_START.search(sentence):
+            pieces = re.split(r'\s+(?:and then|then|and|but)\s+', sentence, flags=re.I)
+            candidates = [_deidentify(piece, names) for piece in pieces[1:]]
+            start = next((index for index, piece in enumerate(candidates)
+                          if (_ACTION.match(piece) or _NEGATION.match(piece))
+                          and not _NARRATIVE_START.search(piece)), None)
+            sentence = ' and '.join(candidates[start:]) if start is not None else ''
+            if not sentence:
+                continue
+
+        # Drop conversation, check-out and cleanup tails after the work clause.
+        reported = ''
+        for connector in _CONNECTOR.finditer(sentence):
+            tail = sentence[connector.end():]
+            comm = _COMMUNICATION.search(tail)
+            first_work = _ACTION.search(tail)
+            if comm and (first_work is None or comm.start() <= first_work.start()):
+                if connector.group().strip(' ,').casefold() in {'and', 'but', 'then'}:
+                    reported = _reported_problem(tail, names)
+                sentence = sentence[:connector.start()]
+                break
+        financial = _FINANCIAL_TAIL.search(sentence)
+        if financial:
+            sentence = sentence[:financial.start()]
+
+        action = _ACTION.search(sentence)
+        problem = _PROBLEM.search(sentence)
+        negation = _NEGATION.search(sentence)
+        evidence = [match for match in (action, problem, negation) if match]
+        proposal = _PROPOSAL.search(sentence)
+        if proposal:
+            if not evidence or proposal.start() <= min(match.start() for match in evidence):
+                continue
+            prefix = _trim_join(sentence[:proposal.start()])
+            # "Could not repair because approval was required" is a recorded
+            # limitation. Do not cut its reason into a false completion claim.
+            if ((negation and (re.search(r'\b(?:because|due to|pending)\b', prefix, re.I)
+                               or proposal.group().casefold() == 'to be'))
+                    or (proposal.group().casefold() in {'need', 'needs', 'require', 'requires'}
+                        and (problem or negation or re.search(r'\bstill\b', prefix, re.I)))):
+                pass
+            else:
+                sentence = prefix
+
+        sentence = _trim_join(_deidentify(sentence, names))
+        if not sentence:
+            continue
+        # Preserve equipment subjects and the entire negated clause. Cutting
+        # to "repaired" would reverse "The motor has not been repaired".
+        if not (_ACTION.search(sentence) or _PROBLEM.search(sentence)
+                or _NEGATION.search(sentence) or _OUTCOME.search(sentence)):
+            continue
+        if re.search(r'\bJOB COMPLETE\b', sentence, re.I):
+            continue
+        sentence = sentence[0].upper() + sentence[1:]
+        if sentence[-1] not in '.!?':
+            sentence += '.'
+        if sentence.casefold() not in {fact.casefold() for fact in facts}:
+            facts.append(sentence)
+        if reported and reported.casefold() not in {fact.casefold() for fact in facts}:
+            facts.append(reported)
+    return facts
+
+
+def invoice_source(data: dict) -> dict:
+    """Allowlisted completed-work clauses, without job notes, prices or staff."""
+    names = _names(data)
+    forms = _forms(data)
+    if not forms:
+        # The HTTP caller supplies only notes/work explicitly present in its
+        # payload. It clears those fields from merged job metadata first.
+        manual = _first(data, ('notes', 'work'))
+        if not manual:
+            return {'document_type': 'invoice', 'openings': []}
+        forms = [{'tech_notes': manual}]
+    records = []
+    for form in forms:
+        raw = next((form[key] for key in _NOTE_KEYS if _text(form.get(key))), '')
+        facts = _fact_sentences(raw, names)
+        location = _first(form, ('door_location', 'doorLocation')) or _first(data, ('door_location', 'doorLocation'))
+        door_type = _first(form, ('door_type', 'doorType')) or _first(data, ('door_type', 'doorType'))
+        opening_id = _first(form, ('door_id', 'doorId'))
+        opening = _deidentify(' '.join(filter(None, (location, door_type, opening_id))), (names[0], []))
+        existing = next((row for row in records if row['opening'].casefold() == opening.casefold()), None)
+        if existing is None:
+            records.append({'opening': opening, 'completed_work': facts})
+        else:
+            existing['completed_work'].extend(fact for fact in facts
+                if fact.casefold() not in {old.casefold() for old in existing['completed_work']})
+    return {'document_type': 'invoice', 'openings': records}
+
+
+def invoice_fallback(data: dict, source: dict | None = None) -> str:
+    source = source if source is not None else invoice_source(data)
+    records = source.get('openings', [])
+    titles = list(dict.fromkeys(row['opening'] for row in records if row['opening']))
+    title = titles[0] if len(titles) == 1 else 'Service Work'
+    paragraphs = []
+    for record in records:
+        body = ' '.join(record['completed_work']) or _NO_WORK
+        if len(titles) > 1 and record['opening']:
+            body = record['opening'] + ': ' + body
+        if body not in paragraphs:
+            paragraphs.append(body)
+    return f'Invoice Includes - {title}\n\nDescription\n' + '\n\n'.join(paragraphs or [_NO_WORK])
+
+
+def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
+    """Render source-grounded scope; free-form model prose is never used here.
+
+    The optional argument preserves the existing call signature. Estimate AI
+    behavior is separate and unchanged. Invoice descriptions need no provider.
+    """
+    return invoice_fallback(data), False

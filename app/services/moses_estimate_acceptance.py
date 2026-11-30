@@ -155,8 +155,9 @@ def _resolve(request,token):
     if not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{30,100}',token):
         raise HTTPException(404,'Link unavailable')
     token_hash=hashlib.sha256(token.encode()).hexdigest()
-    # Search only the two explicit customer workspaces; never PDS.
-    for platform in ('doorks','sdc'):
+    # Retired Doorks links must not accept new work or reveal archived records.
+    # Keep their original files untouched; only active SDC links are resolved.
+    for platform in ('sdc',):
         path=_path(request,platform)
         links=load(path)
         match=next((r for r in links if secrets.compare_digest(r.get('token_hash',''),token_hash)),None)

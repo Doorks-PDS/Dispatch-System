@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Technical Library · Priority Door Systems</title>
+  <link rel="stylesheet" href="/static/pds_technical_library.css?v=602">
+  <script src="/static/pds_technical_library.js?v=602" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="/ui"><span class="brand-mark" aria-hidden="true">PDS</span><span>Priority Door Systems<small>PARTS & TECHNICAL RESOURCES</small></span></a>
+    <a class="header-link" href="/ui">Back to workspace <span aria-hidden="true">↗</span></a>
+  </header>
+  <main>
+    <section class="intro">
+      <div><p class="eyebrow">THE CREW'S REFERENCE SHELF</p><h1>Technical library</h1><p class="lede">Find the right manual, check the model, and open the exact page.</p></div>
+      <div class="intro-actions"><button class="button secondary" id="choose-part" type="button">Choose a part</button><button class="button primary" id="upload-document" type="button" hidden><span aria-hidden="true">＋</span> Upload document</button></div>
+    </section>
+    <section id="part-context" class="part-context" hidden aria-label="Selected part"></section>
+    <section class="search-panel" aria-label="Find technical documents">
+      <label class="search-box"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search a model, part number, or document title…" aria-label="Search documents" maxlength="240"></label>
+      <div class="filters"><label>Manufacturer<select id="manufacturer"><option value="">All manufacturers</option></select></label><label>Document type<select id="document-type"><option value="">All document types</option></select></label><button class="button quiet" id="clear-filters" type="button">Clear filters</button></div>
+      <p class="search-note" id="scope-note">Shared documents appear once. Each part link keeps its own model, revision, and page references.</p>
+    </section>
+    <div class="result-bar"><h2 id="result-count">Loading documents…</h2><span id="result-context"></span></div>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <section id="documents" class="document-grid" aria-label="Documents"></section>
+    <nav class="pagination" aria-label="Document pages"><button class="button secondary" id="previous" type="button" hidden>← Previous</button><span id="page-label"></span><button class="button secondary" id="next" type="button" hidden>Next →</button></nav>
+    <section class="reference-note"><span class="note-icon" aria-hidden="true">i</span><div><h2>Check the equipment label before you work.</h2><p>Match the model, controller generation, handing and revision. A catalog helps identify a part; installation instructions describe how to install it. Moses uses reviewed links and cites the source pages.</p></div></section>
+  </main>
+  <dialog id="document-dialog" class="dialog detail-dialog"><form method="dialog" class="dialog-top"><span>DOCUMENT DETAILS</span><button class="icon-button" aria-label="Close document details">×</button></form><div id="document-detail"></div></dialog>
+  <dialog id="upload-dialog" class="dialog"><div class="dialog-top"><span>ADD TO THE TECHNICAL LIBRARY</span><button class="icon-button" type="button" data-close="upload-dialog" aria-label="Close upload">×</button></div><h2>Upload a document</h2><p class="muted" id="upload-part-label"></p><form id="upload-form" class="form-grid">
+    <label class="file-field">PDF document<input name="file" type="file" accept="application/pdf,.pdf" required><small>Up to 50 MB. A matching PDF already in the library is reused.</small></label>
+    <label>Document title<input name="title" required maxlength="240" placeholder="Use the title printed on the document"></label>
+    <label>Document publisher / manufacturer<input name="manufacturer" required maxlength="200" placeholder="The manufacturer named on the document"></label>
+    <div class="two-col"><label>Document type<select name="document_type" required></select></label><label>Document / drawing number<input name="document_number" maxlength="100" placeholder="If printed"></label></div>
+    <div class="two-col"><label>Revision<input name="revision" maxlength="100" placeholder="If printed, e.g. Rev B"></label><label>Covered model(s)<input name="models" maxlength="1000" required placeholder="Exact model; separate multiple with commas"></label></div>
+    <label>Original source URL <span class="optional">optional</span><input name="source_url" type="url" maxlength="1800" placeholder="https://manufacturer.com/manual.pdf"></label>
+    <label>Relationship to the saved part<select name="relation" required><option value="">Choose how it applies</option><option value="exact_part">Names this exact part / model</option><option value="system_manual">Manual for the equipment this part fits</option><option value="family_reference">Catalog / reference for the verified product family</option></select></label>
+    <label>How this document applies to this part<textarea name="applicability" rows="3" maxlength="2000" required placeholder="Include the controller generation, handing or other limits that matter."></textarea></label>
+    <p class="review-notice">The upload starts as <strong>Needs review</strong>. Open it, select the supporting pages, and confirm the model match before Moses uses the link.</p><p class="status" id="upload-status" role="status"></p><div class="form-actions"><button class="button secondary" type="button" data-close="upload-dialog">Cancel</button><button class="button primary" type="submit">Upload for review</button></div>
+  </form></dialog>
+  <dialog id="part-dialog" class="dialog"><div class="dialog-top"><span>EXISTING PARTS</span><button class="icon-button" type="button" data-close="part-dialog" aria-label="Close part picker">×</button></div><h2>Choose a saved part</h2><p class="muted">Documents stay linked to its manufacturer and part number.</p><label class="search-box compact"><span aria-hidden="true">⌕</span><input id="part-search" type="search" placeholder="Search manufacturer or part number" aria-label="Find a saved part"></label><p id="part-search-status" class="status" role="status">Enter at least two characters.</p><div id="part-results" class="part-results"></div></dialog>
+  <dialog id="review-dialog" class="dialog"><div class="dialog-top"><span>CONFIRM THE DOCUMENT LINK</span><button class="icon-button" type="button" data-close="review-dialog" aria-label="Close link review">×</button></div><h2>Review model & pages</h2><p id="review-document-label" class="muted"></p><form id="review-form" class="form-grid"><a id="review-file" class="button secondary" target="_blank" rel="noopener">Open original PDF ↗</a><label>Supporting PDF pages<input name="pages" required placeholder="For example: 1, 4, 7" inputmode="numeric"><small>Use the viewer's page number, counting from the first PDF page.</small></label><label>Applies to this part / model<textarea name="applicability" rows="3" maxlength="2000" required></textarea></label><label>What confirms the match?<textarea name="evidence" rows="3" maxlength="2000" required placeholder="For example: the model is listed on PDF page 1; page 7 shows the replacement assembly."></textarea></label><label class="check-label"><input name="confirmation" type="checkbox" required><span>I opened the document and checked the model, revision and cited pages for this part.</span></label><p id="review-status" class="status" role="status"></p><div class="form-actions"><button class="button secondary" type="button" data-close="review-dialog">Cancel</button><button class="button primary" type="submit">Confirm reviewed link</button></div></form></dialog>
+  <dialog id="link-dialog" class="dialog"><div class="dialog-top"><span>LINK AN EXISTING DOCUMENT</span><button class="icon-button" type="button" data-close="link-dialog" aria-label="Close document linking">×</button></div><h2>Attach to this part</h2><p id="link-document-label" class="muted"></p><form id="link-form" class="form-grid"><label>Relationship to the saved part<select name="relation" required><option value="">Choose how it applies</option><option value="exact_part">Names this exact part / model</option><option value="system_manual">Manual for the equipment this part fits</option><option value="family_reference">Catalog / reference for the verified product family</option></select></label><label>How this document applies<textarea name="applicability" rows="4" maxlength="2000" required placeholder="State the exact equipment or family and any model, generation or revision limits."></textarea></label><p class="review-notice">This creates a pending link. Review the PDF and confirm its supporting pages in the next step.</p><p id="link-status" class="status" role="status"></p><div class="form-actions"><button class="button secondary" type="button" data-close="link-dialog">Cancel</button><button class="button primary" type="submit">Attach for review</button></div></form></dialog>
+</body>
+</html>

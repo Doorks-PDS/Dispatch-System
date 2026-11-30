@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import RLock
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+from app.services.pds_supplier_archive import write_guard, validate_references
 
 router = APIRouter(prefix='/accounting-ledger', tags=['accounting-ledger'])
 LOCK = RLock()
@@ -146,7 +147,8 @@ def create(platform:str,kind:str,request:Request,payload:Payload):
     guard(request,platform)
     if kind not in KINDS:raise HTTPException(404,'Unknown collection')
     record=normalize(kind,payload.data)
-    with LOCK:
+    with write_guard(request,platform), LOCK:
+        if platform=='pds':validate_references(request,record,platform=platform)
         p=path(request,platform,kind);items=load(p)
         if kind == 'payments':
             validate_supplier_allocation(record, load(path(request, platform, 'bills')), items)
@@ -158,11 +160,12 @@ def create(platform:str,kind:str,request:Request,payload:Payload):
 @router.patch('/{platform}/bills/{record_id}')
 def update_bill(platform:str,record_id:str,request:Request,payload:Payload):
     guard(request,platform)
-    with LOCK:
+    with write_guard(request,platform), LOCK:
         p=path(request,platform,'bills');items=load(p)
         for index,item in enumerate(items):
             if item['id']==record_id:
                 merged={**item,**payload.data};normalized=normalize('bills',merged)
+                if platform=='pds':validate_references(request,normalized,platform=platform)
                 # Existing payments are immutable manual records. Do not let edits silently
                 # invalidate their supplier/bill allocation or duplicate another bill.
                 if any(other.get('id') != record_id and

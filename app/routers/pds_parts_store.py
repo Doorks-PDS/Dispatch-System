@@ -23,7 +23,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request as UrlRequest, urlopen
 
 from fastapi import APIRouter, HTTPException, Request, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/pds-parts", tags=["PDS Parts Store"])
@@ -606,6 +606,27 @@ def catalog(request: Request, q: str = "", category: str = "All", limit: int = 1
             "shipping_note": "Usually ships in 1–3 business days after order confirmation. Manufacturer and specialty items may take longer. Shipping dates are confirmed by email.",
             "checkout_mode": _checkout_mode(),
             "tax_mode": "sandbox_no_tax" if (_checkout_mode() == "test" and _enabled("PDS_PARTS_STORE_TEST_NO_TAX")) else "automatic"}
+
+
+@router.get('/api/catalog/{part_id}/documents')
+def part_documents(part_id: str, request: Request, segment: str = 'commercial'):
+    """Public references only for an actual current storefront part."""
+    if segment not in ('commercial', 'residential'):
+        raise HTTPException(422, 'Invalid storefront')
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{1,90}', part_id):
+        raise HTTPException(404, 'Part not found')
+    rows = [row for row in _raw_items(request) if str(row.get('id')) == part_id]
+    # Ambiguous IDs and hidden/archived/service records never reveal a mapping.
+    if len(rows) != 1:
+        raise HTTPException(404, 'Part not found')
+    part = _public_item(rows[0])
+    if not part or not _in_segment(part, segment):
+        raise HTTPException(404, 'Part not found')
+    from app.services.pds_public_documents import documents_for_part
+    result = documents_for_part(request.app.state.project_root,
+                                rows[0].get('manufacturer'), rows[0].get('part_number'))
+    return JSONResponse({'part_id': part_id, **result}, headers={
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
 
 @router.get("/image/{part_id}")

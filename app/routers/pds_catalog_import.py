@@ -25,7 +25,7 @@ from app.services.pds_catalog_guard import atomic_bytes, atomic_json, catalog_lo
 router=APIRouter(prefix='/pds/import',tags=['PDS imports'])
 LOCK=RLock()
 FIELDS={
- 'parts':('manufacturer','part_number','name','description','category','store_segment','price','supplier_rate','supplier','image_url','product_url','core_return_required','core_charge','store_inquiry_only','starting_quantity','list_price_reference','price_basis','image_reference_url','source_url','source_date','review_status','function','finish','notes','ship_weight_lb','ship_length_in','ship_width_in','ship_height_in','price_source_url','price_source_date','price_kind','price_unit','ship_profile','ship_profile_basis','verification_status'),
+ 'parts':('manufacturer','part_number','name','description','item_type','category','store_segment','price','supplier_rate','supplier','image_url','product_url','core_return_required','core_charge','store_inquiry_only','starting_quantity','list_price_reference','price_basis','image_reference_url','source_url','source_date','review_status','function','finish','notes','ship_weight_lb','ship_length_in','ship_width_in','ship_height_in','price_source_url','price_source_date','price_kind','price_unit','ship_profile','ship_profile_basis','verification_status'),
  'customers':('company_name','address','city','state','zip_code','phone_number','email','invoice_email','notes'),
 }
 ALIASES={'brand':'manufacturer','mfg':'manufacturer','maker':'manufacturer','model':'part_number','model_number':'part_number','mpn':'part_number','manufacturer_part_number':'part_number','part':'part_number','sku':'part_number','item':'part_number','product_name':'name','item_name':'name','title':'name','details':'description','segment':'store_segment','storefront':'store_segment','section':'store_segment','retail_price':'price','customer_price':'price','cost':'supplier_rate','unit_cost':'supplier_rate','vendor':'supplier','weight_lb':'ship_weight_lb','length_in':'ship_length_in','width_in':'ship_width_in','height_in':'ship_height_in','company':'company_name','customer':'company_name','customer_name':'company_name','business_name':'company_name','name_customer':'company_name','phone':'phone_number','telephone':'phone_number','zip':'zip_code','postal_code':'zip_code','billing_email':'invoice_email','street':'address'}
@@ -157,6 +157,9 @@ def _clean_row(row,mapping,kind):
     if kind=='parts':
         if not record.get('manufacturer') or not (record.get('description') or record.get('name')):raise ValueError('Manufacturer and name/description required')
         record['description']=record.get('description') or record.get('name','')
+        item_type=record.get('item_type','part').strip().lower() or 'part'
+        if item_type not in ('part','service'):raise ValueError('Item type must be part or service')
+        record['item_type']=item_type
         seg=record.get('store_segment','commercial').lower() or 'commercial'
         if seg not in ('commercial','residential','both'):raise ValueError('Invalid storefront section')
         record['store_segment']=seg
@@ -299,17 +302,46 @@ def _removable_parts(doc):
     return doc.get('kind')=='parts' and doc.get('history_only') is not True
 
 
+def _removable_batch(doc):
+    return _removable_parts(doc) or doc.get('kind')=='vendors'
+
+
+def _batch_snapshot(request,doc):
+    if doc.get('kind')=='vendors':
+        from app.services.pds_supplier_archive import snapshot
+        return snapshot(request)
+    return _catalog(_catalog_path(request))
+
+
+def _batch_json(doc,value):
+    return value['items'] if doc.get('kind')=='vendors' else value
+
+
+def _batch_target(request,doc):
+    if doc.get('kind')=='vendors':
+        from app.services.pds_supplier_archive import path
+        return path(request)
+    return _catalog_path(request)
+
+
+def _archive_keys(doc):
+    if doc.get('kind')=='vendors':
+        from app.services.pds_supplier_archive import ARCHIVE_FIELDS as fields
+        return fields
+    return ARCHIVE_FIELDS
+
+
 def _summary(doc):
-    parts=_removable_parts(doc)
+    parts=_removable_parts(doc);removable=_removable_batch(doc)
     result=doc.get('result') or {}
     return {**{k:doc.get(k) for k in ('batch_id','kind','source','created_at','updated_at','state','result','last_action')},
             'uploader':_recorded_uploader(doc),'uploaded_at':doc.get('uploaded_at') or '',
-            'removal_supported':parts,'history_only':not parts,
-            'can_undo':parts and doc.get('state')=='completed' and result.get('added',0)>len(doc.get('archived_fingerprints',{})),
-            'can_restore':parts and doc.get('state')=='completed' and bool(doc.get('archived_fingerprints')),
+            'removal_supported':removable,'history_only':not removable,
+            'can_undo':removable and doc.get('state')=='completed' and result.get('added',0)>len(doc.get('archived_fingerprints',{})),
+            'can_restore':removable and doc.get('state')=='completed' and bool(doc.get('archived_fingerprints')),
             'can_restage':parts and doc.get('state')=='completed',
-            'removal_note':('Removal archives only unchanged, unused parts created by this upload; existing, edited and used records are protected.'
-                            if parts else 'History only. Batch removal is unavailable for this upload; existing records and links are retained.'),
+            'removal_note':('Removal archives only unchanged, unused '+('suppliers' if doc.get('kind')=='vendors' else 'parts')+' created by this upload; existing, edited and used records are protected.'
+                            if removable else 'History only. Batch removal is unavailable for this upload; existing records and links are retained.'),
             'recovery_issue':doc.get('recovery_issue','')}
 
 
@@ -382,7 +414,7 @@ def _review_flags(row):
 def _part_record(row,batch_id):
     from app.routers.data import PartPayload,_part_https_url,_core_amount,_shipping_measurement
     obj=PartPayload(**row)
-    new={'id':uuid.uuid4().hex,'item_type':'part','manufacturer':obj.manufacturer,'part_number':obj.part_number,
+    new={'id':uuid.uuid4().hex,'item_type':obj.item_type,'manufacturer':obj.manufacturer,'part_number':obj.part_number,
          'description':obj.description,'price':obj.price,'supplier_rate':obj.supplier_rate,'supplier':obj.supplier,
          'image_url':_part_https_url(obj.image_url) if obj.image_url else '',
          'product_url':_part_https_url(obj.product_url) if obj.product_url else '',
@@ -515,6 +547,7 @@ def analyze(request:Request,payload:Analyze):
 
 def _commit_parts(request,stage_path,stage,payload,accepted,selected):
     catalog_path=_catalog_path(request);current,before=_catalog(catalog_path)
+    from app.services.pds_supplier_archive import validate_references
     source=stage.get('source') or {};upload=_folder(request)/(payload.token+'.upload')
     try:
         original_upload=upload.read_bytes()
@@ -531,6 +564,7 @@ def _commit_parts(request,stage_path,stage,payload,accepted,selected):
         new=_part_record(row,batch_id);known.add(key);new_rows.append(new)
         created.append({'id':new['id'],'fingerprint':_fingerprint(new),'row_index':index,
                         **{k:new[k] for k in ('manufacturer','part_number','description')}})
+    validate_references(request,new_rows)
     result={'added':len(new_rows),'skipped_existing':skipped,'kind':'parts','selected':len(selected),'batch_id':batch_id}
     after={**current,'items':current['items']+new_rows}
     if folder.exists():raise HTTPException(409,'Batch identifier collision; retry review')
@@ -730,26 +764,42 @@ def _references(request,created):
 
 def _action_rows(request,doc,current,action):
     rows={str(r.get('id')):r for r in current['items']};out=[]
+    supplier=doc.get('kind')=='vendors';label='Supplier' if supplier else 'Part'
+    archived_key,_,batch_key,_=_archive_keys(doc)
     references={};reference_issue=''
-    if action=='undo':
-        try:references=_references(request,doc['created'])
+    if action=='undo' or supplier:
+        try:
+            if supplier:
+                from app.services.pds_supplier_archive import references as supplier_references
+                references=supplier_references(request,doc['created'])
+            else:references=_references(request,doc['created'])
         except HTTPException as exc:reference_issue=str(exc.detail)
     archived=doc.get('archived_fingerprints',{})
     for proof in doc['created']:
         row=rows.get(proof['id']);reasons=[];status='eligible'
-        if row is None:status='missing';reasons=['Part is missing; nothing will be recreated or removed']
+        if row is None:status='missing';reasons=[label+' is missing; nothing will be recreated or removed']
         elif action=='undo':
-            if row.get('catalog_archived') is True:status='already_archived';reasons=['Part is already archived']
-            elif row.get('import_batch_id')!=doc['batch_id'] or _fingerprint(row)!=proof['fingerprint']:
-                status='protected';reasons=['Part changed after import']
+            if row.get(archived_key) is True:status='already_archived';reasons=[label+' is already archived']
+            elif (not supplier and row.get('import_batch_id')!=doc['batch_id']) or _fingerprint(row)!=proof['fingerprint']:
+                status='protected';reasons=[label+' changed after import']
             else:
                 reasons.extend(references.get(proof['id'],[]))
                 if reference_issue:reasons.append(reference_issue)
                 if reasons:status='protected'
-        elif row.get('catalog_archived') is not True:status='already_active';reasons=['Part is already active']
-        elif row.get('catalog_archive_batch_id')!=doc['batch_id'] or archived.get(proof['id'])!=_fingerprint(row):
-            status='protected';reasons=['Archived part was changed or belongs to another archive action']
-        out.append({**{k:proof[k] for k in ('id','manufacturer','part_number','description')},'state':status,'reasons':reasons,
+        elif row.get(archived_key) is not True:status='already_active';reasons=[label+' is already active']
+        elif row.get(batch_key)!=doc['batch_id'] or archived.get(proof['id'])!=_fingerprint(row):
+            status='protected';reasons=['Archived '+label.lower()+' was changed or belongs to another archive action']
+        elif supplier:
+            reasons.extend(references.get(proof['id'],[]))
+            if reference_issue:reasons.append(reference_issue)
+            if reasons:status='protected'
+        if supplier and row is not None and status=='eligible':
+            name=' '.join(str(row.get('name') or '').split()).casefold()
+            if name and any(str(other.get('id'))!=proof['id'] and
+                            ' '.join(str(other.get('name') or '').split()).casefold()==name
+                            for other in current['items']):
+                status='protected';reasons=['Supplier name matches another saved supplier; review the identities before changing this upload']
+        out.append({**{k:proof.get(k,'') for k in ('id','manufacturer','part_number','description','name')},'state':status,'reasons':reasons,
                     'fingerprint':_fingerprint(row) if row else None})
     return out
 
@@ -770,6 +820,11 @@ def _parts_batch_only(doc):
         raise HTTPException(409,'These upload records are history only. Batch removal and restore require a reversible Parts upload; no records changed.')
 
 
+def _reversible_batch_only(doc):
+    if not _removable_batch(doc):
+        raise HTTPException(409,'These upload records are history only. Removal and restoration are available for Parts and Parts Suppliers uploads; no records changed.')
+
+
 def _removal_confirmation(batch_id):
     return 'REMOVE '+batch_id[:8]
 
@@ -783,15 +838,20 @@ def list_batches(request:Request):
             if not directory.is_dir() or not re.fullmatch(r'[a-f0-9]{32}',directory.name):continue
             try:
                 path,doc=_manifest(request,directory.name)
-                if _removable_parts(doc):
-                    if current is None:current,blob=_catalog(_catalog_path(request))
-                    _recover(request,path,doc,current,blob)
+                if _removable_batch(doc):
+                    if doc.get('kind')=='vendors':
+                        destination,destination_blob=_batch_snapshot(request,doc)
+                        _recover(request,path,doc,destination,destination_blob)
+                        if doc.get('state') in ('prepared','processing'):_read_only_history_status(path,doc)
+                    else:
+                        if current is None:current,blob=_catalog(_catalog_path(request))
+                        _recover(request,path,doc,current,blob)
                 else:_read_only_history_status(path,doc)
                 items.append(_summary(doc))
             except HTTPException as exc:
                 items.append({'batch_id':directory.name,'state':'unavailable','issue':str(exc.detail)})
     items.sort(key=lambda x:str(x.get('created_at') or ''),reverse=True)
-    return {'items':items,'note':'Import History records all Data Import uploads. Removal is available only for reversible Parts uploads and preserves IDs; other entries are history only.'}
+    return {'items':items,'note':'Import History records all Data Import uploads. Parts and Parts Suppliers uploads can be archived and restored while preserving IDs; other entries have read-only history.'}
 
 
 @router.get('/batches/{batch_id}')
@@ -799,16 +859,18 @@ def batch_detail(request:Request,batch_id:str):
     _guard(request)
     with LOCK,catalog_lock(_catalog_path(request)):
         path,doc=_manifest(request,batch_id)
-        if not _removable_parts(doc):
+        if not _removable_batch(doc):
             _read_only_history_status(path,doc)
             return {**_summary(doc),'created':[{**row,'state':'recorded','changed':None} for row in doc['created']],
                     'operations':doc.get('operations',[]),'review_token':''}
-        current,blob=_catalog(_catalog_path(request));_recover(request,path,doc,current,blob)
+        current,blob=_batch_snapshot(request,doc);_recover(request,path,doc,current,blob)
+        if doc.get('state') in ('prepared','processing'):_read_only_history_status(path,doc)
         by_id={str(r.get('id')):r for r in current['items']}
+        archived_key=_archive_keys(doc)[0]
         rows=[]
         for proof in doc['created']:
-            item=by_id.get(proof['id']);state='missing' if item is None else 'archived' if item.get('catalog_archived') is True else 'active'
-            rows.append({**proof,'state':state,'changed':bool(item and not item.get('catalog_archived') and _fingerprint(item)!=proof['fingerprint'])})
+            item=by_id.get(proof['id']);state='missing' if item is None else 'archived' if item.get(archived_key) is True else 'active'
+            rows.append({**proof,'state':state,'changed':bool(item and not item.get(archived_key) and _fingerprint(item)!=proof['fingerprint'])})
         token=uuid.uuid4().hex
         doc['detail_review']={'token':token,'owner':str(request.state.auth_user.get('id')),
                               'created_at':_now(),'created_epoch':time.time()}
@@ -819,8 +881,8 @@ def batch_detail(request:Request,batch_id:str):
 def _preview_action(request,batch_id,action,review_token=''):
     _guard(request)
     with LOCK,catalog_lock(_catalog_path(request)):
-        path,doc=_manifest(request,batch_id);_parts_batch_only(doc)
-        current,blob=_catalog(_catalog_path(request));_recover(request,path,doc,current,blob)
+        path,doc=_manifest(request,batch_id);_reversible_batch_only(doc)
+        current,blob=_batch_snapshot(request,doc);_recover(request,path,doc,current,blob)
         if doc.get('pending') or doc['state']!='completed':raise HTTPException(409,'This batch needs recovery review before undo or restore')
         if action=='undo':
             reviewed=doc.get('detail_review') or {}
@@ -830,13 +892,13 @@ def _preview_action(request,batch_id,action,review_token=''):
                 raise HTTPException(409,'Step 1: open and review this upload in Import History before previewing removal')
         rows=_action_rows(request,doc,current,action);token=uuid.uuid4().hex
         doc['action_preview']={'token':token,'action':action,'owner':str(request.state.auth_user.get('id')),
-                               'digest':_action_digest(action,rows),'created_at':_now()}
+                               'digest':_action_digest(action,rows),'created_at':_now(),'created_epoch':time.time()}
         if action=='undo':doc.pop('detail_review',None)
         _save_manifest(path,doc)
         counts={state:sum(row['state']==state for row in rows) for state in ('eligible','protected','missing','already_archived','already_active')}
-        return {'batch_id':batch_id,'action':action,'preview_token':token,'rows':rows,'counts':counts,
+        return {'batch_id':batch_id,'kind':doc['kind'],'action':action,'preview_token':token,'rows':rows,'counts':counts,
                 'confirmation_text':_removal_confirmation(batch_id) if action=='undo' else '',
-                'note':'Undo archives eligible parts; it never deletes records. Restore retains the original IDs.'}
+                'note':'Removal archives eligible records; it never deletes them. Restoration retains the original IDs.'}
 
 
 @router.post('/batches/{batch_id}/undo-preview')
@@ -854,33 +916,36 @@ def _apply_action(request,batch_id,payload,action):
     if action=='undo' and payload.confirmation_text!=_removal_confirmation(batch_id):
         raise HTTPException(422,'Step 3: type the exact upload-specific confirmation shown in the removal preview')
     with LOCK,catalog_lock(_catalog_path(request)):
-        path,doc=_manifest(request,batch_id);_parts_batch_only(doc)
-        current,before=_catalog(_catalog_path(request));_recover(request,path,doc,current,before)
+        path,doc=_manifest(request,batch_id);_reversible_batch_only(doc)
+        current,before=_batch_snapshot(request,doc);_recover(request,path,doc,current,before)
         for op in reversed(doc.get('operations',[])):
             if op.get('preview_token')==payload.preview_token and op['action']==action:
                 if (op.get('actor') or {}).get('id')!=str(request.state.auth_user.get('id')):
                     raise HTTPException(403,'This batch confirmation belongs to another administrator')
                 if op['status']=='applied':return {'duplicate':True,**op['result']}
                 raise HTTPException(409,'Interrupted action made no change. Preview the batch again.')
-        if doc.get('pending') or doc['state']!='completed':raise HTTPException(409,'Batch recovery requires review; no parts changed')
+        if doc.get('pending') or doc['state']!='completed':raise HTTPException(409,'Batch recovery requires review; no records changed')
         preview=doc.get('action_preview') or {}
         if preview.get('token')!=payload.preview_token or preview.get('action')!=action or preview.get('owner')!=str(request.state.auth_user.get('id')):
             raise HTTPException(409,'Preview this batch action before confirming')
+        if not 0 <= time.time()-preview.get('created_epoch',0) <= DETAIL_REVIEW_SECONDS:
+            raise HTTPException(409,'This preview expired. Review the upload again before confirming; no records changed')
         rows=_action_rows(request,doc,current,action)
         if preview.get('digest')!=_action_digest(action,rows):
-            raise HTTPException(409,'Parts or references changed after preview. Preview again; no parts changed.')
+            raise HTTPException(409,'Records or references changed after preview. Preview again; no records changed.')
         eligible={row['id'] for row in rows if row['state']=='eligible'}
-        if not eligible:raise HTTPException(409,'No eligible parts for this action; nothing changed')
+        if not eligible:raise HTTPException(409,'No eligible records for this action; nothing changed')
         after=deepcopy(current);proofs=[];archived=dict(doc.get('archived_fingerprints',{}));stamp=_now()
+        archive_fields=_archive_keys(doc)
         for row in after['items']:
             part_id=str(row.get('id'))
             if part_id not in eligible:continue
             old_fp=_fingerprint(row)
             if action=='undo':
-                row.update(catalog_archived=True,catalog_archived_at=stamp,catalog_archive_batch_id=batch_id,catalog_archive_reason='import_undo')
+                row.update(zip(archive_fields,(True,stamp,batch_id,'import_undo')))
                 archived[part_id]=_fingerprint(row)
             else:
-                for field in ARCHIVE_FIELDS:row.pop(field,None)
+                for field in archive_fields:row.pop(field,None)
                 archived.pop(part_id,None)
             proofs.append({'id':part_id,'before_fingerprint':old_fp,'after_fingerprint':_fingerprint(row)})
         operation_id=uuid.uuid4().hex;backup_name='before-'+action+'-'+operation_id+'.json'
@@ -890,11 +955,11 @@ def _apply_action(request,batch_id,payload,action):
                 'missing':sum(r['state']=='missing' for r in rows),'affected_ids':sorted(eligible)}
         doc['pending']={'operation_id':operation_id,'action':action,'preview_token':payload.preview_token,'created_at':stamp,
                         'actor':_uploader(request),'confirmation_text':payload.confirmation_text if action=='undo' else '',
-                        'before_backup':backup_name,'before_sha256':_hash(before),'after_sha256':_hash(json_bytes(after)),
+                        'before_backup':backup_name,'before_sha256':_hash(before),'after_sha256':_hash(json_bytes(_batch_json(doc,after))),
                         'rows':proofs,'result':result,'archive_fingerprints_after':archived}
         _save_manifest(path,doc)
         try:
-            _write(_catalog_path(request),after)
+            _write(_batch_target(request,doc),_batch_json(doc,after))
             _complete_pending(path,doc,applied=True)
             return result
         except Exception as exc:

@@ -13,7 +13,12 @@ def _store(request: Request):
 
 
 def _require(request: Request, x_api_key: Optional[str]):
-    return request.app.state.require_key(x_api_key, request)
+    role = request.app.state.require_key(x_api_key, request)
+    # These are internal historical financial records. The public SDC door
+    # storefront and quote intake use their separate public router.
+    from app.routers.workspaces import guard
+    guard(request, 'sdc', 'orders')
+    return role
 
 
 def _auth_role(request: Request) -> str:

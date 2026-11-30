@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import RLock
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+from app.services.workspace_retirement import require_active_workspace
 
 router=APIRouter(prefix="/workspaces",tags=["workspaces"])
 _lock=RLock()
@@ -15,10 +16,15 @@ class Record(BaseModel):
     data:dict
 
 def guard(request:Request,platform:str,kind:str, *, read_only:bool=False):
+    require_active_workspace(platform)
     if platform not in KINDS or kind not in KINDS[platform]:raise HTTPException(404,"Unknown workspace collection")
     user=getattr(request.state,"auth_user",None)
     if not user:raise HTTPException(401,"Login required")
     role=getattr(request.state,"auth_role",None)
+    # The SDC workspace is Office Admin-only, including purchase orders. A
+    # previously selected SDC session must not survive a role downgrade.
+    if platform=='sdc' and role!='office_admin':
+        raise HTTPException(403,"SDC workspace requires Office Admin")
     if kind == 'purchase_orders':
         roles = ('office_admin', 'office', 'lead', 'tech') if read_only else ('office_admin', 'office')
         if role not in roles:raise HTTPException(403,"Purchase order permission denied")
@@ -70,6 +76,16 @@ def create(platform:str,kind:str,payload:Record,request:Request):
         path=location(request,platform,kind);items=load(path)
         data=clean(payload.data)
         for k in ("authorization_status","authorized_by","authorized_at","unauthorized_by","unauthorized_at"):data.pop(k,None)
+        if platform=='sdc':
+            # Stable IDs anchor ticket links. Never accept client identity or
+            # creation metadata over the server-generated values.
+            for key in ('id','created_at','updated_at'):data.pop(key,None)
+            if kind=='expenses':
+                from app.services.sdc_spending import validate_fields
+                data=validate_fields(request,data,records=items)
+            from app.services.sdc_order_documents import validate_link, assign_document_number
+            validate_link(request,kind,data)
+            if kind=='estimates_invoices':assign_document_number(request,data,items)
         if platform=='doorks' and kind=='employees':
             from decimal import Decimal,InvalidOperation
             history=data.pop('wage_history',None)
@@ -146,6 +162,10 @@ def create_estimate_fulfillment(platform:str,record_id:str,request:Request):
         if str(estimate.get("status","")).casefold()!="approved":raise HTTPException(409,"Approve estimate first")
         target_path=location(request,platform,target_kind)
         records=load(target_path)
+        if platform=='sdc' and estimate.get('source_order_id'):
+            from app.services.sdc_order_documents import require_order
+            linked=require_order(request,str(estimate['source_order_id']),orders=records)
+            return {"item":linked,"already_exists":True,"collection":target_kind}
         existing=next((x for x in records if x.get("source_estimate_id")==record_id),None)
         if existing:return {"item":existing,"already_exists":True,"collection":target_kind}
         fields={k:estimate[k] for k in ("customer","customer_name","contact","address","description","total","amount","notes") if k in estimate and isinstance(estimate[k],(str,int,float,bool,type(None)))}
@@ -382,6 +402,17 @@ def update(platform:str,kind:str,record_id:str,payload:Record,request:Request):
             if item.get("id")==record_id:
                 data=clean(payload.data)
                 for k in ("authorization_status","authorized_by","authorized_at","unauthorized_by","unauthorized_at"):data.pop(k,None)
+                if platform=='sdc':
+                    for key in ('id','created_at'):data.pop(key,None)
+                    if kind=='expenses':
+                        from app.services.sdc_spending import validate_fields
+                        data=validate_fields(request,data,item,items)
+                    if kind=='estimates_invoices':
+                        data.pop('document_number',None)
+                        if 'document_type' in data and str(data['document_type']).casefold()!=str(item.get('document_type') or '').casefold():
+                            raise HTTPException(409,'Create a separate document to change its type')
+                    from app.services.sdc_order_documents import validate_link
+                    validate_link(request,kind,data,item)
                 if platform=='doorks' and kind=='employees':
                     if 'hourly_rate' in data and str(data['hourly_rate']) != str(item.get('hourly_rate','')):
                         from decimal import Decimal, InvalidOperation
@@ -487,6 +518,9 @@ def delete(platform:str,kind:str,record_id:str,request:Request):
     po_guard = po_write_lock(request, platform) if kind == 'purchase_orders' else nullcontext()
     with po_guard, _lock:
         path=location(request,platform,kind);items=load(path)
+        if platform=='sdc' and kind=='orders':
+            from app.services.sdc_order_documents import guard_order_delete
+            guard_order_delete(request,record_id)
         if kind in ("customers","vendors"):
             target=next((x for x in items if x.get("id")==record_id),None)
             if target:

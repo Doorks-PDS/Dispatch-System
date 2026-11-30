@@ -534,6 +534,8 @@ def list_parts(
 def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
     with catalog_lock(_parts_path(request)):
         _require_key(request, x_api_key)
+        from app.services.pds_supplier_archive import validate_references
+        validate_references(request,{'supplier':payload.supplier})
         if payload.item_type not in ("part", "service"):
             raise HTTPException(400, "Catalog item must be a part or service")
         if payload.item_type == "service" and payload.min_stock is not None:
@@ -577,6 +579,8 @@ def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str]
 def update_part(request: Request, part_id: str, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
     with catalog_lock(_parts_path(request)):
         _require_key(request, x_api_key)
+        from app.services.pds_supplier_archive import validate_references
+        validate_references(request,{'supplier':payload.supplier})
         if payload.item_type not in ("part", "service"):
             raise HTTPException(400, "Catalog item must be a part or service")
         if payload.item_type == "service" and payload.min_stock is not None:

@@ -244,7 +244,25 @@
     });
     voiceControls.append(speakToggle,micButton,stopVoice,voiceStatus);
 
-    const add=(who,content)=>{const line=document.createElement('div');line.className='moses-chat-line';line.dataset.author=who==='You'?'you':'moses';line.textContent=String(content||'');line.setAttribute('aria-label',who+': '+String(content||''));history.append(line);history.scrollTop=history.scrollHeight};
+    // BEGIN 602 technical citation renderer: all other message content stays text.
+    function appendTechnicalCitationText(container, content) {
+      const text=String(content||'');
+      const pattern=/\[([^\]\n]{1,180})\]\(([^)\s]{1,2200})\)|(\/pds\/technical-documents\/api\/documents\/[a-f0-9]{64}\/file(?:#page=[1-9][0-9]{0,3})?)(?=$|[\s).,;])/g;
+      let position=0, match;
+      while((match=pattern.exec(text))){
+        container.append(document.createTextNode(text.slice(position,match.index)));
+        let url;try{url=new URL(match[2]||match[3],location.origin);}catch(_){}
+        const allowed=url && url.origin===location.origin && !url.search &&
+          /^\/pds\/technical-documents(?:\/api\/documents\/[a-f0-9]{64}\/file)?$/.test(url.pathname) &&
+          (!url.hash || /^#page=[1-9][0-9]{0,3}$/.test(url.hash));
+        if(allowed){const link=document.createElement('a');link.href=url.pathname+url.hash;link.target='_blank';link.rel='noopener noreferrer';link.textContent=match[1]||('Open source'+(url.hash?' · PDF page '+url.hash.slice(6):''));link.style.cssText='text-decoration:underline;text-underline-offset:3px;font-weight:700;overflow-wrap:anywhere';container.append(link);}
+        else container.append(document.createTextNode(match[0]));
+        position=pattern.lastIndex;
+      }
+      container.append(document.createTextNode(text.slice(position)));
+    }
+    // END 602 technical citation renderer.
+    const add=(who,content)=>{const line=document.createElement('div');line.className='moses-chat-line';line.dataset.author=who==='You'?'you':'moses';if(who==='You')line.textContent=String(content||'');else appendTechnicalCitationText(line,content);line.setAttribute('aria-label',who+': '+String(content||''));history.append(line);history.scrollTop=history.scrollHeight};
 
     // Workspace-scoped action approvals; backend verifies role, workspace, record version and flag.
     const actionPanel=document.createElement('section');actionPanel.style.cssText='display:grid;gap:8px;margin:10px 0';
@@ -1020,7 +1038,7 @@
   }
 
 
-  // Doorks 2.0 Phase 1: PIN-locked, admin-only platform shells.
+  // Signed-in Office Admin workspace selection; SDC needs no extra PIN.
   // Non-PDS screens intentionally do not invoke PDS data APIs.
   const platformSwitchWrap = el("platformSwitchWrap");
   const platformSelect = el("platformSelect");
@@ -1383,15 +1401,7 @@
     await Promise.all([refresh(),loadLinkOptions()]);
   }
 
-  async function renderSdcLegacyNotice(){
-    clearWorkspaceActions();setWorkspace('SDC — Historical Records');
-    workspaceBody.innerHTML='<div class="card" style="max-width:900px;margin:auto"><h2>Historical Saddleback Records</h2><p class="hint">Copy your original Saddleback orders, expenses and purchases into the current SDC workspace. Existing records are preserved; this does not delete or overwrite your historical data.</p><div id="sdcMigrationCounts">Checking historical records…</div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:18px"><button class="btn btn-orange" id="sdcMigrationApply" disabled>Import historical records</button><button class="btn" id="sdcMigrationRefresh">Refresh preview</button><button class="btn" id="legacySdcBack">← Dashboard</button></div><p class="hint" id="sdcMigrationStatus" role="status"></p></div>';
-    el('legacySdcBack').onclick=()=>showPlatformShell('sdc');
-    const preview=async()=>{const host=el('sdcMigrationCounts'),button=el('sdcMigrationApply');button.disabled=true;try{const result=await fetchJSON('/saddleback/migration-preview');const data=result.preview||{};host.replaceChildren();const table=document.createElement('table');table.style.cssText='width:100%;border-collapse:collapse;margin:12px 0';for(const [name,entry] of Object.entries(data)){const tr=document.createElement('tr');for(const value of [name.charAt(0).toUpperCase()+name.slice(1),entry.source+' historical',entry.already_imported+' imported',entry.to_import+' ready to import']){const td=document.createElement('td');td.textContent=value;td.style.cssText='padding:12px;border-bottom:1px solid #dce5dd';tr.append(td)}table.append(tr)}host.append(table);button.disabled=!Object.values(data).some(x=>x.to_import>0);el('sdcMigrationStatus').textContent='Preview only — nothing has been modified.';}catch(e){host.textContent='Unable to read historical records: '+e.message;el('sdcMigrationStatus').textContent='No changes made.';}};
-    el('sdcMigrationRefresh').onclick=preview;
-    el('sdcMigrationApply').onclick=async()=>{if(!confirm('Copy the historical Saddleback records into the current SDC workspace? Original records will remain untouched.'))return;const button=el('sdcMigrationApply');button.disabled=true;el('sdcMigrationStatus').textContent='Importing…';try{const result=await fetchJSON('/saddleback/migrate-to-sdc',{method:'POST'});el('sdcMigrationStatus').textContent=result.message+' Orders: '+result.imported.orders+'; expenses: '+result.imported.expenses+'; purchases: '+result.imported.purchases+'.';await preview();}catch(e){el('sdcMigrationStatus').textContent='Import failed: '+e.message;}};
-    await preview();
-  }
+  function renderSdcLegacyNotice(){return renderSdcSpending604({filters:{period:'all',person:'all',scope:'all'},showSources:true});}
   // Phase 2R-D: cross-workspace Accounts Payable visibility, derived from existing POs.
   // This is a purchasing exposure report, NOT a ledger of approved vendor bills.
 
@@ -1471,32 +1481,165 @@
     };
     el('apSearch').oninput=render;render();
   }
-  function renderSdcAccounting(){
+  // Moses 6.04: one SDC spending view, with source documents kept as evidence.
+  let sdcSpendingState604 = null;
+  const sdcMoney604 = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('en-US',{style:'currency',currency:'USD'});
+  const sdcToday604 = () => {const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+  const sdcIssue604 = issue => {
+    const text=typeof issue==='string'?issue:String(issue?.message||issue?.code||'Needs review');
+    const names={missing_date:'Missing date',invalid_date:'Check date',undated:'Missing date',missing_amount:'Missing amount',invalid_amount:'Check amount',unassigned:'Person not assigned',missing_person:'Person not assigned',unassigned_person:'Person not assigned',source_conflict:'Conflicting source copies',conflict:'Conflicting source copies',legacy_missing_id:'Historical source needs review',unclassified:'Expense type not set'};
+    return names[text]||text.replaceAll('_',' ');
+  };
+  async function renderSdcSpending604(options={}) {
     if(activePlatform!=='sdc')return;
-    clearWorkspaceActions();setWorkspace('SDC — Accounting Hub');
-    workspaceBody.innerHTML=`<div class="card" style="max-width:1160px;margin:auto">
-      <h2 style="margin-bottom:8px">SDC Accounting Hub</h2>
-      <p class="hint" style="margin-bottom:22px;max-width:800px">Manage Saddleback Design Co. financial records in one place. These are separate from PDS and Doorks.</p>
-      <div id="sdcAccountingLinks" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;width:100%;align-items:stretch"></div><div style="display:flex;justify-content:flex-end;margin-top:16px"><button class="btn btn-orange" id="sdcQuickNew">+ New Input</button></div><div id="sdcQuickOptions"></div>
-      <p class="hint" style="margin-top:22px">Existing expenses remain in Expenses. The Document Library now saves separate attachments; bill matching and bank reconciliation remain future work.</p>
+    const today=sdcToday604();
+    const initial={period:'month',month:today.slice(0,7),year:today.slice(0,4),from_date:'',to_date:'',person:'all',scope:'all'};
+    const state={...initial,...(sdcSpendingState604||{}),...(options.filters||{})};
+    sdcSpendingState604={...state};
+    clearWorkspaceActions();setWorkspace('SDC — Spending & Receipts');
+    workspaceBody.innerHTML=`<style>
+      .sdc-spend{max-width:1380px;margin:auto;display:grid;gap:18px;color:#263446}.sdc-spend .card{padding:22px;min-width:0}.sdc-spend h2,.sdc-spend h3,.sdc-spend p{margin-top:0}.sdc-spend .hint{line-height:1.5}.sdc-spend-head,.sdc-spend-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.sdc-spend-actions{justify-content:flex-start}.sdc-spend-kicker{font-size:12px;font-weight:800;letter-spacing:.12em;color:#bf570e;text-transform:uppercase;margin-bottom:8px}.sdc-spend-title{margin-bottom:5px}.sdc-spend-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-top:20px}.sdc-spend-field{display:grid;gap:6px;font-size:13px;font-weight:700;min-width:145px}.sdc-spend .input,.sdc-expense-form .input{min-width:0;min-height:44px;padding:10px 12px;border:1px solid #dce3ec;border-radius:12px;background:#fff;box-sizing:border-box;width:100%;font:inherit;color:inherit}.sdc-periods{display:flex;gap:4px;background:#f3f5f8;border-radius:12px;padding:4px;flex-wrap:wrap}.sdc-periods button{border:0;border-radius:9px;padding:10px 15px;background:transparent;color:#526071;font:inherit;font-weight:700;cursor:pointer}.sdc-periods button[aria-pressed=true]{background:#fff0e2;color:#a84907;box-shadow:0 1px 4px #26344612}.sdc-spend-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:20px}.sdc-spend-metric{background:#f8fafc;border:1px solid #e2e7ed;border-radius:15px;padding:18px;min-width:0}.sdc-spend-metric:first-child{background:#fff5eb;border-color:#f2d4b6}.sdc-spend-metric strong{display:block;font-size:29px;line-height:1.2;margin:8px 0}.sdc-spend-metric small{color:#64748b;line-height:1.4}.sdc-spend-notice{padding:12px 15px;border:1px solid #e8d4ae;background:#fffaf0;border-radius:12px;line-height:1.5;color:#72511f}.sdc-spend-notice[hidden],.sdc-spend [hidden],.sdc-expense-dialog [hidden]{display:none!important}.sdc-spend-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}.sdc-spend-list{display:grid;gap:10px}.sdc-spend-group{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:10px 0;border-bottom:1px solid #edf0f4}.sdc-spend-group button{border:0;background:transparent;text-align:left;padding:0;color:inherit;font:inherit;cursor:pointer}.sdc-spend-bar{grid-column:1/-1;height:5px;border-radius:5px;background:#f1f4f7;overflow:hidden}.sdc-spend-bar span{display:block;height:100%;border-radius:5px;background:#ed9a56}.sdc-spend-scroll{overflow:auto;width:100%;margin-top:14px}.sdc-spend-table{width:100%;border-collapse:collapse;font-size:13px;min-width:780px}.sdc-spend-table th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.055em;color:#64748b;padding:11px 9px;background:#f8fafc;border-bottom:1px solid #dce3ec}.sdc-spend-table td{padding:13px 9px;vertical-align:top;border-bottom:1px solid #e8edf2}.sdc-spend-table .sdc-money{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;font-weight:750}.sdc-spend-sub{display:block;font-size:12px;line-height:1.5;color:#6b7788;margin-top:4px}.sdc-spend-tag{display:inline-block;padding:4px 8px;border-radius:8px;background:#eef3f8;font-size:11px;font-weight:700;color:#526071;margin:2px 4px 2px 0}.sdc-spend-tag.warn{background:#fff1d9;color:#805719}.sdc-spend-empty{padding:22px;color:#667487;text-align:center;line-height:1.55;background:#f8fafc;border-radius:12px}.sdc-spend-doc{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid #e1e7ee;padding:15px;border-radius:13px}.sdc-spend-doc>div:first-child{flex:1;min-width:180px}.sdc-spend .btn,.sdc-expense-dialog .btn{white-space:normal}.sdc-expense-shade{position:fixed;inset:0;z-index:13000;background:#15223588;display:flex;justify-content:flex-end}.sdc-expense-dialog{background:#fff;width:min(720px,100%);height:100%;overflow:auto;padding:24px;box-sizing:border-box;box-shadow:-12px 0 45px #12213733;color:#263446}.sdc-expense-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.sdc-expense-head h2{margin:0}.sdc-expense-form{display:grid;gap:16px}.sdc-expense-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}.sdc-expense-fields label{display:grid;gap:6px;font-size:13px;font-weight:700}.sdc-expense-fields>label{min-width:0}.sdc-expense-wide{grid-column:1/-1}.sdc-expense-review{display:flex;gap:10px;align-items:flex-start;padding:14px;background:#fff6ed;border:1px solid #f0d9c4;border-radius:12px;line-height:1.45}.sdc-expense-review input{margin-top:4px}.sdc-expense-status{line-height:1.5;margin:0}.sdc-spend details>summary{cursor:pointer;font-weight:750}.sdc-spend details p{margin-top:12px}.sdc-spend-other{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+      @media(max-width:760px){.sdc-spend .card{padding:17px}.sdc-spend-columns{grid-template-columns:1fr}.sdc-spend-filters{gap:10px}.sdc-spend-field{flex:1;min-width:135px}.sdc-periods{width:100%}.sdc-periods button{flex:1;padding:10px}.sdc-expense-dialog{padding:18px}.sdc-expense-fields{grid-template-columns:1fr}.sdc-expense-wide{grid-column:auto}.sdc-spend-metric strong{font-size:25px}}
+    </style><div class="sdc-spend" id="sdcSpending604">
+      <section class="card"><div class="sdc-spend-head"><div><div class="sdc-spend-kicker">Saddleback Design Co.</div><h2 class="sdc-spend-title">Spending & Receipts</h2><p class="hint" style="margin-bottom:0">See what was spent, who paid, and the documents behind it.</p></div><div class="sdc-spend-actions"><button class="btn" id="sdcSpendBack" type="button">← Dashboard</button><button class="btn" id="sdcSpendUploadReceipt" type="button">📎 Upload receipt</button><button class="btn btn-orange" id="sdcSpendNew" type="button">+ Add expense</button></div></div>
+      <div class="sdc-spend-filters"><div class="sdc-periods" role="group" aria-label="Time period"><button type="button" data-sdc-period="month" aria-pressed="true">Month</button><button type="button" data-sdc-period="year" aria-pressed="false">Year</button><button type="button" data-sdc-period="all" aria-pressed="false">All time</button><button type="button" data-sdc-period="custom" aria-pressed="false">Date range</button></div><label class="sdc-spend-field" id="sdcSpendMonthField">Month<input class="input" id="sdcSpendMonth" type="month"></label><label class="sdc-spend-field" id="sdcSpendYearField" hidden>Year<input class="input" id="sdcSpendYear" type="number" min="1900" max="9999" step="1"></label><label class="sdc-spend-field" id="sdcSpendFromField" hidden>From<input class="input" id="sdcSpendFrom" type="date"></label><label class="sdc-spend-field" id="sdcSpendToField" hidden>Through<input class="input" id="sdcSpendTo" type="date"></label><label class="sdc-spend-field">Paid by<select class="input" id="sdcSpendPerson"><option value="all">Everyone</option><option value="self">My spending</option><option value="unassigned">Unassigned</option></select></label><label class="sdc-spend-field">Expense type<select class="input" id="sdcSpendScope"><option value="all">All expenses</option><option value="business">Business</option><option value="personal">Personal</option><option value="unclassified">Not classified</option></select></label></div>
+      <p class="hint" id="sdcSpendStatus" role="status" aria-live="polite" style="margin:14px 0 0">Loading saved expenses…</p><div id="sdcSpendMetrics" class="sdc-spend-metrics" aria-live="polite"></div><p id="sdcSpendIncomplete" class="sdc-spend-notice" hidden style="margin:16px 0 0"></p></section>
+      <div class="sdc-spend-columns"><section class="card"><h3>Spending by person</h3><div id="sdcSpendPeople" class="sdc-spend-list"></div></section><section class="card"><h3>Spending by category</h3><div id="sdcSpendCategories" class="sdc-spend-list"></div></section></div>
+      <section class="card"><div class="sdc-spend-head"><div><h3 style="margin-bottom:4px">Expenses</h3><p class="hint" id="sdcSpendTableHint" style="margin-bottom:0">All saved sources appear in one list.</p></div><button class="btn" type="button" id="sdcSpendExport">Export expenses CSV</button></div><input class="input" id="sdcSpendSearch" type="search" aria-label="Search expenses" placeholder="Search vendor, person, category or reference…" style="margin-top:14px"><div class="sdc-spend-scroll" id="sdcSpendRows"></div></section>
+      <section class="card"><div class="sdc-spend-head"><div><h3 style="margin-bottom:4px">Receipts & statements</h3><p class="hint" style="max-width:760px;margin-bottom:0">Upload a file, then create or link the expense after checking it. A statement stays a supporting document; its balance is never added to spending.</p></div><div class="sdc-spend-actions"><button class="btn" type="button" id="sdcSpendUploadStatement">📄 Upload statement</button><button class="btn" type="button" id="sdcSpendDocuments">All documents</button></div></div><div class="sdc-spend-actions" style="margin:15px 0"><label class="sdc-spend-field">Show<select class="input" id="sdcSpendDocType"><option value="">Receipts & statements</option><option value="receipt">Receipts</option><option value="statement">Statements</option></select></label><label class="sdc-spend-field" style="flex:1">Find a document<input class="input" id="sdcSpendDocSearch" type="search" placeholder="Vendor, file name or document number"></label></div><div id="sdcSpendDocRows" class="sdc-spend-list"></div><p class="hint" style="margin:12px 0 0">Documents are shown across all dates and people so you can link an earlier receipt.</p></section>
+      <section class="card"><details id="sdcSpendSources"><summary>Historical records & details to review</summary><p class="hint">Earlier expenses and purchases are included here. An exact source match is counted once; records are never merged just because their vendor or amount matches.</p><div id="sdcSpendSourceStatus"></div><div class="sdc-spend-actions"><button class="btn" type="button" id="sdcSpendReviewAll">Review unassigned expenses</button><button class="btn" type="button" id="sdcSpendHistorical">View historical source records</button></div></details><details style="margin-top:18px"><summary>Other accounting tools</summary><div class="sdc-spend-other" id="sdcSpendOtherTools"></div></details></section>
     </div>`;
-    const links=[
-      {label:'Overview & Reports',kind:'__overview',icon:'📊',description:'Summary of expenses, receivables, inventory and purchasing.'},
-      {label:'Document Library',kind:'__vault',icon:'📎',description:'Search and upload documents.'},
-      {label:'Accounts Receivable',kind:'receivables',icon:'💳',description:'Review customer balances and payments due.'},
-      {label:'Accounts Payable',kind:'__payable',icon:'💸',description:'Supplier bills, payment records and purchase order commitments.'},
-      {label:'Receipts & Expenses',kind:'expenses',icon:'🧾',description:'Record business purchases, expenses and receipt details.'},
-      {label:'Inventory & Receiving',kind:'__receiving',icon:'📦',description:'Receive purchase orders and review stock and receiving history.'},
-      {label:'Vendors',kind:'vendors',icon:'🏢',description:'Access supplier information and contact records.'}
-    ];
-    const taxReview=document.createElement('div');taxReview.className='card';taxReview.style.cssText='margin-top:18px;padding:16px;border:1px solid #d9dee7';
-    taxReview.innerHTML='<strong>Order revenue & tax review</strong><p class="hint" id="sdcTaxReviewStatus">Checking imported orders…</p><button type="button" class="btn" id="sdcReviewOrders">Review order breakdowns</button>';
-    el('sdcAccountingLinks').after(taxReview);
-    taxReview.querySelector('#sdcReviewOrders').onclick=()=>renderBusinessCollection('sdc','orders',false,renderSdcAccounting);
-    fetchJSON('/workspaces/sdc/orders').then(result=>{const orders=result.items||[];const incomplete=orders.filter(r=>r.payment_received==null||r.payment_received===''||r.sales_tax_collected==null||r.sales_tax_collected===''||r.shipping_cost==null||r.shipping_cost==='').length;const label=taxReview.querySelector('#sdcTaxReviewStatus');if(label)label.textContent=orders.length+' saved orders · '+incomplete+' require review of payment, sales tax collected or shipping cost. Missing means unverified, not zero.';}).catch(error=>{const label=taxReview.querySelector('#sdcTaxReviewStatus');if(label)label.textContent='Order review unavailable: '+error.message;});
-    el('sdcQuickNew').onclick=()=>renderAccountingQuickMenu('sdc','sdcQuickOptions');
-    makeHubCards(el('sdcAccountingLinks'),links.map(e=>({icon:e.icon,label:e.label,description:e.description,open:()=>e.kind==='__overview'?renderSdcAccountingOverview():e.kind==='__manual_ledger'?renderManualAccountingLedger('sdc'):e.kind==='__payable'?renderAccountsPayable('sdc'):e.kind==='__receiving'?renderPoReceiving('sdc',renderSdcAccounting):e.kind==='__vault'?renderDocumentVault('sdc','',renderSdcAccounting):renderBusinessCollection('sdc',e.kind,false,()=>renderSdcAccounting())})));
+    const host=workspaceBody.querySelector('#sdcSpending604'),q=id=>host.querySelector('#'+id);
+    let data=null,loading=false,requestSerial=0;
+    const alive=()=>host.isConnected&&activePlatform==='sdc';
+    const saveState=()=>{sdcSpendingState604={...state};};
+    const label=(tag,text,cls='')=>{const x=document.createElement(tag);x.textContent=text;if(cls)x.className=cls;return x;};
+    const dates=()=>{state.month=q('sdcSpendMonth').value;state.year=q('sdcSpendYear').value;state.from_date=q('sdcSpendFrom').value;state.to_date=q('sdcSpendTo').value;state.person=q('sdcSpendPerson').value;state.scope=q('sdcSpendScope').value;saveState();};
+    function controls(){
+      for(const btn of host.querySelectorAll('[data-sdc-period]'))btn.setAttribute('aria-pressed',String(btn.dataset.sdcPeriod===state.period));
+      q('sdcSpendMonthField').hidden=state.period!=='month';q('sdcSpendYearField').hidden=state.period!=='year';q('sdcSpendFromField').hidden=q('sdcSpendToField').hidden=state.period!=='custom';
+    }
+    q('sdcSpendMonth').value=state.month;q('sdcSpendYear').value=state.year;q('sdcSpendFrom').value=state.from_date;q('sdcSpendTo').value=state.to_date;q('sdcSpendScope').value=state.scope;
+    if(!['all','self','unassigned'].includes(state.person))q('sdcSpendPerson').add(new Option('Selected person',state.person));q('sdcSpendPerson').value=state.person;controls();
+    q('sdcSpendBack').textContent=options.sdcTicket?'← Back to order':options.backAction?'← Back':'← Dashboard';
+    q('sdcSpendBack').onclick=()=>options.sdcTicket?.reopen?options.sdcTicket.reopen():options.backAction?options.backAction():showPlatformShell('sdc');
+    async function upload(type){saveState();await renderDocumentVault('sdc',type,()=>renderSdcSpending604(),'accounting');if(activePlatform==='sdc')document.getElementById('dvNew')?.click();}
+    q('sdcSpendUploadReceipt').onclick=()=>upload('receipt');q('sdcSpendUploadStatement').onclick=()=>upload('statement');
+    q('sdcSpendDocuments').onclick=()=>renderDocumentVault('sdc','',()=>renderSdcSpending604(),'accounting');
+    const tools=[['Order sales & tax details',renderSdcSalesTaxReview604],['Accounts receivable',()=>renderBusinessCollection('sdc','receivables',false,renderSdcAccounting)],['Accounts payable',()=>renderAccountsPayable('sdc')],['Bills & payments',()=>renderManualAccountingLedger('sdc')],['Inventory & receiving',()=>renderPoReceiving('sdc',renderSdcAccounting)],['Suppliers',()=>renderWorkspaceDirectory('sdc','vendors')]];
+    for(const [name,action]of tools){const b=label('button',name,'btn');b.type='button';b.onclick=action;q('sdcSpendOtherTools').append(b);}
+    function drawMetrics(){
+      const summary=data.summary||{},n=k=>Number(summary[k]||0),cards=q('sdcSpendMetrics');cards.replaceChildren();
+      const noKnown=n('included_count')===0;
+      const entries=[['Recorded spending',noKnown?'—':sdcMoney604(summary.net),'Expenses less refunds for this selection'],['Expenses',noKnown?'—':sdcMoney604(summary.outflows),'Money spent'],['Refunds',noKnown?'—':sdcMoney604(summary.refunds),'Credits reduce recorded spending'],['Records',String(n('transaction_count')),n('included_count')+' included in the total']];
+      for(const [name,value,note]of entries){const card=label('div','','sdc-spend-metric');card.append(label('span',name,'hint'),label('strong',value),label('small',note));cards.append(card);}
+      const parts=[];if(n('undated_count'))parts.push(n('undated_count')+' without a usable date');if(n('invalid_amount_count'))parts.push(n('invalid_amount_count')+' without a usable amount');if(n('conflict_count'))parts.push(n('conflict_count')+' with conflicting source details');if(n('unassigned_count'))parts.push(n('unassigned_count')+' with no person assigned');if(n('legacy_missing_id_count'))parts.push(n('legacy_missing_id_count')+' historical records needing source review');
+      const notice=q('sdcSpendIncomplete');notice.hidden=!parts.length&&!summary.partial;notice.textContent=(parts.length?'Some tracking is incomplete: '+parts.join(' · ')+'. ':summary.partial?'Some source records need review. ':'')+(!notice.hidden?(state.period==='all'?'Amounts without dates are included in All time only. ':'Amounts without dates are shown for review and excluded from this period. ')+'Missing amounts and conflicting copies are excluded from totals.':'');
+      q('sdcSpendStatus').textContent=n('transaction_count')?n('transaction_count')+' saved expense records in this selection.':'No expenses recorded in this selection. Upload a receipt or add an expense to start tracking.';
+      q('sdcSpendSourceStatus').replaceChildren();const sourceSummary=label('p',n('deduplicated_count')+' matching source copies counted once. '+n('review_count')+' records need review.','hint');q('sdcSpendSourceStatus').append(sourceSummary);
+      for(const issue of data.issues||[])q('sdcSpendSourceStatus').append(label('p',sdcIssue604(issue),'hint'));
+    }
+    function drawGroups(where,rows,byPerson){
+      const box=q(where);box.replaceChildren();if(!rows?.length){box.append(label('div','No spending recorded for this selection.','sdc-spend-empty'));return;}
+      const max=Math.max(1,...rows.map(r=>Math.abs(Number(r.net)||0)));
+      for(const row of rows){const line=label('div','','sdc-spend-group');const name=label(byPerson?'button':'strong',row.name||'Unassigned');if(byPerson){name.type='button';name.onclick=()=>{state.person=row.id||'unassigned';if(![...q('sdcSpendPerson').options].some(o=>o.value===state.person))q('sdcSpendPerson').add(new Option(row.name||'Unassigned',state.person));q('sdcSpendPerson').value=state.person;saveState();load();};}const included=(data.items||[]).filter(item=>item.included_in_total!==false&&item.amount!==null&&!item.conflict&&(byPerson?item.person_id===row.id:(item.category||'Uncategorized')===row.id)).length;const value=label('strong',included?sdcMoney604(row.net):'—');const sub=label('small',String(row.count||0)+' records · '+included+' in total'+(row.review_count?' · '+row.review_count+' need review':''),'sdc-spend-sub');name.append(sub);line.append(name,value);const bar=label('div','','sdc-spend-bar'),fill=document.createElement('span');fill.style.width=(Math.abs(Number(row.net)||0)/max*100)+'%';bar.append(fill);line.append(bar);box.append(line);}
+    }
+    function sourceName(item){return item.source==='legacy'?'Historical record':item.legacy_key?'Reviewed historical record':'Saved expense';}
+    function attachmentLink(doc,text='View file'){
+      if(!doc?.id&&!doc?.document_id)return null;const id=String(doc.id||doc.document_id);if(!doc.file_url)return null;
+      const link=label('a',text,'btn');link.href='/document-vault/sdc/'+encodeURIComponent(id)+'/file';link.target='_blank';link.rel='noopener noreferrer';return link;
+    }
+    function drawRows(){
+      const search=q('sdcSpendSearch').value.trim().toLowerCase(),items=(data?.items||[]).filter(x=>!search||[x.vendor,x.description,x.person_name,x.category,x.reference,x.notes].some(v=>String(v||'').toLowerCase().includes(search)));
+      const box=q('sdcSpendRows');box.replaceChildren();q('sdcSpendTableHint').textContent=items.length+' shown · search narrows the list, while the totals follow the filters above.';
+      if(!items.length){box.append(label('div',search?'No expenses match this search.':'No expense records to show for these filters. Choose All time and Everyone to review earlier spending.','sdc-spend-empty'));return;}
+      const table=label('table','','sdc-spend-table'),head=document.createElement('thead'),tr=document.createElement('tr');for(const text of ['Date','Expense','Paid by','Amount','Documents / review','']){const th=label('th',text);th.scope='col';if(text==='Amount')th.style.textAlign='right';tr.append(th);}head.append(tr);table.append(head);const body=document.createElement('tbody');
+      for(const item of items){const row=document.createElement('tr');row.dataset.expenseId=String(item.id||item.record_id||'');const date=label('td',item.date||'Missing date');date.append(label('small',sourceName(item),'sdc-spend-sub'));
+        const name=label('td','');name.append(label('strong',item.vendor||item.description||'Expense'));if(item.description&&item.description!==item.vendor)name.append(label('span',item.description,'sdc-spend-sub'));name.append(label('span',[item.category||'Uncategorized',({business:'Business',personal:'Personal',unclassified:'Not classified'})[item.expense_scope]||'Not classified',item.reference].filter(Boolean).join(' · '),'sdc-spend-sub'));
+        const person=label('td',item.person_name||'Unassigned'),amount=label('td',sdcMoney604(item.amount),'sdc-money');if(item.included_in_total===false)amount.append(label('span','Excluded from this total','sdc-spend-sub'));
+        const evidence=label('td','');for(const doc of item.document_links||[]){const link=attachmentLink(doc,doc.document_type==='statement'?'Statement':'Receipt');if(link)evidence.append(link);}if(!(item.document_links||[]).length)evidence.append(label('span','No document linked','sdc-spend-sub'));for(const issue of item.issues||[])evidence.append(label('span',sdcIssue604(issue),'sdc-spend-tag warn'));
+        const action=label('td','');if(item.editable!==false&&!item.conflict&&(item.record_id||item.legacy_key)){const edit=label('button','Review / edit','btn');edit.type='button';edit.onclick=()=>openExpense(item);action.append(edit);}else action.append(label('span','Source review needed','sdc-spend-sub'));
+        row.append(date,name,person,amount,evidence,action);body.append(row);
+      }table.append(body);box.append(table);
+    }
+    async function allExpenses(){const result=await fetchJSON('/sdc/accounting/spending?period=all&person=all&scope=all');return result.items||[];}
+    function dialog(title){
+      document.getElementById('sdcExpenseDialog604')?.remove();const prior=document.activeElement;const shade=label('div','','sdc-expense-shade');shade.id='sdcExpenseDialog604';const panel=label('section','','sdc-expense-dialog');panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label',title);const heading=label('div','','sdc-expense-head');heading.append(label('h2',title));const close=label('button','Close','btn');close.type='button';heading.append(close);panel.append(heading);shade.append(panel);document.body.append(shade);let dirty=false;
+      const dismiss=()=>{if(dirty&&!confirm('Discard unsaved expense changes?'))return;shade.remove();prior?.focus?.();};close.onclick=dismiss;
+      shade.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();dismiss();}if(e.key==='Tab'){const nodes=[...panel.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')].filter(n=>!n.hidden);if(!nodes.length)return;const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
+      panel.addEventListener('input',()=>{dirty=true;});close.focus();return {shade,panel,clean:()=>{dirty=false;},dismiss};
+    }
+    async function chooseExpense(doc){
+      const ui=dialog('Link an existing expense');ui.panel.append(label('p','Choose the expense paid for by this document, then review its date, amount and person.','hint'));const search=label('input','');search.type='search';search.className='input';search.placeholder='Find the expense by vendor, person or reference';search.setAttribute('aria-label','Find expense to link');search.style.width='100%';const list=label('div','','sdc-spend-list');list.style.marginTop='15px';const status=label('p','Loading saved expenses…','hint');ui.panel.append(search,status,list);
+      try{const items=(await allExpenses()).filter(x=>x.editable!==false&&!x.conflict&&(x.record_id||x.legacy_key));if(!ui.shade.isConnected)return;const draw=()=>{const term=search.value.toLowerCase();const rows=items.filter(x=>!term||[x.vendor,x.description,x.person_name,x.reference,x.date].some(v=>String(v||'').toLowerCase().includes(term)));list.replaceChildren();status.textContent=rows.length+' expenses found'+(rows.length>100?' · Showing the first 100. Narrow your search.':'.');for(const row of rows.slice(0,100)){const button=label('button',[row.date||'Missing date',row.vendor||row.description||'Expense',sdcMoney604(row.amount),row.person_name||'Unassigned'].join(' · '),'btn');button.type='button';button.style.textAlign='left';button.onclick=()=>{ui.clean();ui.dismiss();openExpense(row,doc);};list.append(button);}if(!rows.length)list.append(label('p','No matching expense. Close this window and choose Record expense to add it.','hint'));};search.oninput=draw;draw();search.focus();}catch(err){status.textContent='Unable to load expenses: '+err.message;}
+    }
+    async function historicalRecords(){
+      const ui=dialog('Historical source records');ui.panel.append(label('p','These are the earlier expenses and purchases represented in Spending & Receipts. Reviewing a record keeps the original source and saves one current version.','hint'));const status=label('p','Loading historical records…','hint'),list=label('div','','sdc-spend-list');ui.panel.append(status,list);
+      try{const items=(await allExpenses()).filter(x=>x.legacy_key||x.source==='legacy');if(!ui.shade.isConnected)return;status.textContent=items.length+' historical source records across all dates and people.';for(const item of items){const card=label('div','','sdc-spend-doc'),info=label('div','');info.append(label('strong',item.vendor||item.description||'Historical expense'),label('span',[item.date||'Missing date',sdcMoney604(item.amount),item.person_name||'Unassigned',item.category].filter(Boolean).join(' · '),'sdc-spend-sub'));for(const issue of item.issues||[])info.append(label('p',sdcIssue604(issue),'hint'));const detail=document.createElement('details');detail.append(label('summary','Source details'));for(const [name,value]of [['Source',item.source_collection||'expense'],['Reference',item.reference],['Original date',item.original_date],['Source ID',item.source_record_id],['Historical key',item.legacy_key]])if(value)detail.append(label('p',name+': '+value,'hint'));for(const copy of item.source_copies||[])detail.append(label('p',[copy.source,copy.source_record_id||copy.record_id,copy.date||'Missing date',sdcMoney604(copy.amount),copy.person_name,copy.category].filter(Boolean).join(' · '),'hint'));info.append(detail);card.append(info);if(item.editable!==false&&!item.conflict){const edit=label('button','Review / edit','btn');edit.type='button';edit.onclick=()=>{ui.clean();ui.dismiss();openExpense(item);};card.append(edit);}list.append(card);}if(!items.length)list.append(label('p','No historical expense sources are saved.','hint'));}catch(err){status.textContent='Unable to load historical records: '+err.message;}
+    }
+    async function openLinked(doc){
+      try{const ids=new Set((doc.linked_expense_ids||[]).map(String));const item=(await allExpenses()).find(x=>ids.has(String(x.record_id))||ids.has(String(x.id)));if(item&&item.editable!==false&&!item.conflict)openExpense(item);else{q('sdcSpendStatus').textContent='The linked expense needs source review. Open All time to review the saved records.';}}catch(err){q('sdcSpendStatus').textContent='Unable to open linked expense: '+err.message;}
+    }
+    function drawDocuments(){
+      const type=q('sdcSpendDocType').value,term=q('sdcSpendDocSearch').value.toLowerCase(),box=q('sdcSpendDocRows');box.replaceChildren();const docs=(data?.documents||[]).filter(x=>['receipt','statement'].includes(x.document_type)&&(!type||x.document_type===type)&&(!term||[x.vendor,x.document_number,x.original_filename,x.notes].some(v=>String(v||'').toLowerCase().includes(term))));
+      if(!docs.length){box.append(label('div','No matching receipts or statements. Upload a file to keep its details with your expenses.','sdc-spend-empty'));return;}
+      for(const doc of docs){const row=label('article','','sdc-spend-doc');const info=label('div','');info.append(label('strong',(doc.document_type==='statement'?'📄 Statement':'🧾 Receipt')+' · '+(doc.vendor||doc.original_filename||'Saved document')));info.append(label('span',[doc.document_date||'Date not entered',doc.document_number,doc.original_filename].filter(Boolean).join(' · '),'sdc-spend-sub'));const count=(doc.linked_expense_ids||[]).length;info.append(label('span',count?count+' expense'+(count===1?'':'s')+' linked':'Document saved · no expense recorded from it','sdc-spend-tag'+(count?'':' warn')));const actions=label('div','','sdc-spend-actions');const file=attachmentLink(doc);if(file)actions.append(file);
+        if(doc.document_type==='receipt'&&count){const view=label('button','View expense','btn');view.type='button';view.onclick=()=>openLinked(doc);actions.append(view);}else{const record=label('button',doc.document_type==='statement'?'Record a transaction':'Record expense','btn');record.type='button';record.onclick=()=>openExpense(null,doc);const link=label('button','Link existing expense','btn');link.type='button';link.onclick=()=>chooseExpense(doc);actions.append(record,link);}row.append(info,actions);box.append(row);
+      }
+    }
+    function openExpense(item=null,doc=null){
+      if(!data){q('sdcSpendStatus').textContent='Wait for the expense list to finish loading.';return;}
+      const isUpdate=!!item?.record_id&&item.source!=='legacy';const ui=dialog(item?'Review expense':'Add expense');
+      if(item?.source==='legacy')ui.panel.append(label('p','Save corrected details here. The earlier source is retained and this expense continues to count once.','sdc-spend-notice'));
+      if(doc){ui.panel.append(label('p',(doc.document_type==='statement'?'Statement: ':'Receipt: ')+[doc.vendor,doc.document_number,doc.original_filename].filter(Boolean).join(' · '),'hint'));const original=attachmentLink(doc,'Open original document');if(original)ui.panel.append(original);if(doc.document_type==='statement')ui.panel.append(label('p','Enter one transaction from the statement. Do not enter the statement balance or a payment covering other recorded expenses.','sdc-spend-notice'));}
+      const suggested=doc?.document_type==='receipt'?doc.suggested_amount:null,currency=String(doc?.suggested_currency||'').toUpperCase();
+      const useSuggestion=suggested!==null&&suggested!==undefined&&suggested!==''&&Number.isFinite(Number(suggested))&&(!currency||currency==='USD');
+      if(suggested!==null&&suggested!==undefined&&suggested!==''){const note=currency&&currency!=='USD'?'Receipt suggestion: '+String(suggested)+' '+currency+'. This form records USD. Enter the verified USD amount and keep the conversion details in Notes.':'Receipt suggestion: '+sdcMoney604(suggested)+(currency?' USD':'; currency was not identified')+'. Compare it with the original receipt before saving.';ui.panel.append(label('p',note,'sdc-spend-notice'));}
+      const form=label('form','','sdc-expense-form');form.innerHTML=`<div class="sdc-expense-fields"><label>Date<input class="input" name="date" type="date" required></label><label>Amount ($)<input class="input" name="amount" type="number" step="0.01" required inputmode="decimal"><span class="hint" style="font-weight:400">Use a negative amount for a refund.</span></label><label>Vendor<input class="input" name="vendor" maxlength="200"></label><label>Paid by<select class="input" name="person_id" required><option value="">Choose a person</option><option value="unassigned">Unassigned — review later</option></select></label><label>Category<input class="input" name="category" maxlength="200" list="sdcExpenseCategories604"></label><label>Expense type<select class="input" name="expense_scope"><option value="unclassified">Not classified</option><option value="business">Business</option><option value="personal">Personal</option></select></label><label class="sdc-expense-wide">Description<input class="input" name="description" maxlength="500"></label><label>Payment method<input class="input" name="payment_method" placeholder="Card, cash, bank transfer…" maxlength="200"></label><label>Reference<input class="input" name="reference" placeholder="Receipt or transaction reference" maxlength="200"></label><label class="sdc-expense-wide" id="sdcStatementLineField604" hidden>Statement transaction reference<input class="input" name="document_line_id" maxlength="200" placeholder="Line number or transaction ID from this statement"><span class="hint" style="font-weight:400">Use a different reference for each statement transaction.</span></label><label class="sdc-expense-wide">Notes<textarea class="input" name="notes" rows="3" maxlength="4000"></textarea></label></div><datalist id="sdcExpenseCategories604"></datalist><label class="sdc-expense-review"><input type="checkbox" name="reviewed" required><span>I checked the date, amount and person. This is the expense I want to record.</span></label><div class="sdc-spend-actions"><button class="btn btn-orange" type="submit">Save expense</button><button class="btn" type="button" data-sdc-cancel>Cancel</button></div><p class="sdc-expense-status" role="status" aria-live="polite"></p>`;
+      ui.panel.append(form);const f=name=>form.elements.namedItem(name),status=form.querySelector('[role=status]'),save=form.querySelector('[type=submit]');
+      for(const person of data.people||[]){if(person.id==='unassigned')continue;const option=new Option(person.name+(person.is_self?' (you)':'')+(person.active===false?' — inactive':''),person.id);f('person_id').add(option);}
+      if(item?.person_id&&![...f('person_id').options].some(o=>o.value===item.person_id))f('person_id').add(new Option(item.person_name||'Previously assigned person',item.person_id));
+      const values={date:item?(item.date||''):doc?(doc.document_type==='receipt'?(doc.document_date||''):''):today,amount:item?.amount??(useSuggestion?String(suggested):''),vendor:item?.vendor||doc?.vendor||'',person_id:item?.person_id||'',category:item?.category||'',expense_scope:item?.expense_scope||'unclassified',description:item?.description||'',payment_method:item?.payment_method||'',reference:item?.reference||doc?.document_number||'',notes:item?.notes||''};for(const [name,value]of Object.entries(values))f(name).value=String(value);
+      const categories=new Set(['Wood / Lumber','Hardware / Parts','Tools / Equipment','Finishes / Paint / Stain','Shipping / Postage','Marketplace / Processing Fees','Software / Subscriptions','Advertising / Marketing','Office Supplies','Utilities / Rent','Professional Services','Other',...(data.breakdowns?.by_category||[]).map(x=>x.name)]);for(const category of categories)form.querySelector('datalist').append(new Option(category,category));
+      if(doc?.document_type==='statement'){form.querySelector('#sdcStatementLineField604').hidden=false;f('document_line_id').required=true;f('document_line_id').value=(item?.document_links||[]).find(x=>x.document_id===doc.id)?.document_line_id||'';}
+      const requestId=globalThis.crypto?.randomUUID?.()||String(Date.now())+'-'+Math.random().toString(36).slice(2);let saving=false;form.querySelector('[data-sdc-cancel]').onclick=ui.dismiss;
+      form.onsubmit=async event=>{event.preventDefault();if(saving||!form.reportValidity())return;const raw=f('amount').value.trim();if(!/^-?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(raw)||!Number.isFinite(Number(raw))){status.textContent='Enter an amount with no more than two decimal places.';return;}
+        const payload={};for(const name of Object.keys(values))payload[name]=f(name).value.trim();payload.amount=Number(raw).toFixed(2);if(doc?.id){payload.document_id=doc.id;if(doc.document_type==='statement')payload.document_line_id=f('document_line_id').value.trim();}if(item?.legacy_key)payload.legacy_key=item.legacy_key;const orderId=item?.source_order_id||options.sdcTicket?.order?.id;if(orderId)payload.source_order_id=orderId;if(!isUpdate)payload.request_id=requestId;
+        saving=true;save.disabled=true;status.textContent='Saving expense…';try{await fetchJSON('/sdc/accounting/expenses'+(isUpdate?'/'+encodeURIComponent(item.record_id):''),{method:isUpdate?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:payload})});ui.clean();ui.dismiss();if(options.sdcTicket?.reopen){await options.sdcTicket.reopen();return;}await load();}catch(err){status.textContent='Could not save: '+err.message;}finally{saving=false;save.disabled=false;}
+      };f('date').focus();
+    }
+    function populatePeople(){const select=q('sdcSpendPerson'),selected=state.person;select.replaceChildren(new Option('Everyone','all'),new Option('My spending','self'),new Option('Unassigned','unassigned'));for(const person of data.people||[]){if(person.id==='unassigned')continue;select.add(new Option(person.name+(person.is_self?' (you)':'')+(person.active===false?' — inactive':''),person.id));}if(![...select.options].some(o=>o.value===selected))select.add(new Option('Previously selected person',selected));select.value=selected;}
+    function clearResults(){data=null;for(const id of ['sdcSpendMetrics','sdcSpendPeople','sdcSpendCategories','sdcSpendRows','sdcSpendDocRows','sdcSpendSourceStatus'])q(id).replaceChildren();q('sdcSpendIncomplete').hidden=true;q('sdcSpendTableHint').textContent='Waiting for a valid selection.';q('sdcSpendExport').disabled=true;q('sdcSpendNew').disabled=true;}
+    async function load(){
+      dates();controls();const status=q('sdcSpendStatus'),serial=++requestSerial;clearResults();loading=false;
+      if(state.period==='month'&&!/^\d{4}-\d{2}$/.test(state.month)){status.textContent='Choose a month.';return;}if(state.period==='year'&&!/^\d{4}$/.test(state.year)){status.textContent='Enter a four-digit year.';return;}if(state.period==='custom'&&(!state.from_date||!state.to_date||state.from_date>state.to_date)){status.textContent='Choose a start and end date, with the start on or before the end.';return;}
+      loading=true;status.textContent='Updating spending…';
+      const params=new URLSearchParams({period:state.period,person:state.person,scope:state.scope});if(state.period==='month')params.set('month',state.month);if(state.period==='year')params.set('year',state.year);if(state.period==='custom'){params.set('from_date',state.from_date);params.set('to_date',state.to_date);}
+      try{const result=await fetchJSON('/sdc/accounting/spending?'+params);if(!alive()||serial!==requestSerial)return;data=result;populatePeople();drawMetrics();drawGroups('sdcSpendPeople',data.breakdowns?.by_person,true);drawGroups('sdcSpendCategories',data.breakdowns?.by_category,false);drawRows();drawDocuments();}catch(err){if(!alive()||serial!==requestSerial)return;clearResults();status.textContent='Unable to load spending: '+err.message+'. Your saved records have not changed.';}finally{if(alive()&&serial===requestSerial){loading=false;q('sdcSpendExport').disabled=!data;q('sdcSpendNew').disabled=!data;}}
+    }
+    for(const button of host.querySelectorAll('[data-sdc-period]'))button.onclick=()=>{state.period=button.dataset.sdcPeriod;saveState();load();};
+    for(const id of ['sdcSpendMonth','sdcSpendYear','sdcSpendFrom','sdcSpendTo','sdcSpendPerson','sdcSpendScope'])q(id).onchange=()=>load();
+    q('sdcSpendSearch').oninput=()=>{if(data)drawRows();};q('sdcSpendDocSearch').oninput=drawDocuments;q('sdcSpendDocType').onchange=drawDocuments;q('sdcSpendNew').onclick=()=>openExpense();
+    q('sdcSpendHistorical').onclick=historicalRecords;
+    q('sdcSpendReviewAll').onclick=()=>{state.period='all';state.person='unassigned';q('sdcSpendPerson').value='unassigned';saveState();load();};
+    q('sdcSpendExport').onclick=()=>{if(!data||loading)return;const cells=value=>{if(typeof value==='number'&&Number.isFinite(value))return String(value);let raw=String(value??'');if(/^[\s]*[=+@-]/.test(raw))raw="'"+raw;return '"'+raw.replaceAll('"','""')+'"';};const rows=[['Date','Vendor','Description','Category','Amount','Paid by','Expense type','Reference','Source','Needs review'],...(data.items||[]).map(x=>[x.date,x.vendor,x.description,x.category,x.amount==null?'':Number(x.amount),x.person_name,x.expense_scope,x.reference,sourceName(x),(x.issues||[]).map(sdcIssue604).join('; ')])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(row=>row.map(cells).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='sdc_spending_'+state.period+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+    if(options.showSources)q('sdcSpendSources').open=true;
+    await load();if(!alive()||!data)return;
+    if(options.sdcTicket?.recordId){const item=(data.items||[]).find(x=>String(x.record_id)===String(options.sdcTicket.recordId))||(await allExpenses()).find(x=>String(x.record_id)===String(options.sdcTicket.recordId));if(!alive())return;if(item)openExpense(item);else q('sdcSpendStatus').textContent='That expense is not available. Open All time to review saved records.';}
+    else if(options.document){const doc=(data.documents||[]).find(x=>String(x.id)===String(options.document.id))||options.document;if(options.linkExisting)chooseExpense(doc);else if(doc.document_type==='receipt'&&doc.linked_expense_ids?.length)openLinked(doc);else openExpense(null,doc);}
+    else if(options.openExpense)openExpense();
   }
+  function renderSdcSpendingCards604(host){
+    const today=sdcToday604();
+    for(const [period,title]of [['month','Spent this month'],['year','Spent this year'],['all','Spent all time']]){
+      const card=document.createElement('button');card.type='button';card.className='btn';card.style.cssText='display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:18px;border:1px solid #f0d4bb;border-radius:14px;background:#fff6ed;text-align:left;min-height:115px';const caption=document.createElement('span');caption.textContent=title;caption.style.fontWeight='700';const value=document.createElement('strong');value.style.fontSize='27px';value.textContent='…';const note=document.createElement('small');note.className='hint';note.textContent='Loading recorded expenses';card.append(caption,value,note);card.onclick=()=>renderSdcSpending604({filters:{period,month:today.slice(0,7),year:today.slice(0,4),person:'all',scope:'all'}});host.append(card);
+      const params=new URLSearchParams({period,person:'all',scope:'all'});if(period==='month')params.set('month',today.slice(0,7));if(period==='year')params.set('year',today.slice(0,4));fetchJSON('/sdc/accounting/spending?'+params).then(result=>{if(!card.isConnected)return;const s=result.summary||{};value.textContent=Number(s.included_count)>0?sdcMoney604(s.net):'—';note.textContent=!Number(s.transaction_count)?'No expenses recorded'+(s.partial?' · Sources need review':''):s.partial?'Recorded amount · Some details need review':Number(s.unassigned_count)?'Recorded amount · '+s.unassigned_count+' unassigned':'Expenses less refunds · Everyone';}).catch(()=>{value.textContent='—';note.textContent='Spending unavailable · Open to retry';});
+    }
+  }
+  function renderSdcAccounting(){return renderSdcSpending604();}
+  function renderSdcAccountingOverview(){return renderSdcSpending604();}
+  // End Moses 6.04 unified SDC spending view.
+
   function showAccountingMetrics(platform,title,entries,back){
     clearWorkspaceActions();setWorkspace(title);
     workspaceBody.innerHTML='<div class="card" style="max-width:1160px;margin:auto"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h2>Overview & Reports</h2><button type="button" class="btn" id="accountMetricsBack">← Accounting Hub</button></div><p class="hint">Summary based on saved records. Amounts are not reconciled bank balances.</p><div id="accountMetricsGrid" class="grid2"></div></div>';
@@ -1517,19 +1660,19 @@
       }
     }).catch(console.error);
   }
-  async function renderSdcAccountingOverview(){
+  async function renderSdcSalesTaxReview604(){
     if(activePlatform!=='sdc')return;
-    clearWorkspaceActions();setWorkspace('SDC — Accounting Overview & Reports');
-    workspaceBody.innerHTML=`<div class="card" style="max-width:1300px;margin:auto"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><h2>Overview & Reports</h2><p class="hint">Saved orders, payments, taxes and expenses.</p></div><button class="btn" id="sdcReportBack">← Accounting Hub</button></div><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:18px 0"><label>Month <span style="display:flex;gap:5px;align-items:center"><button type="button" class="btn" id="sdcMonthPrev" aria-label="Previous month">←</button><input class="input" id="sdcReportMonth" type="month"><button type="button" class="btn" id="sdcMonthNext" aria-label="Next month">→</button></span></label><label>From <input class="input" id="sdcReportFrom" type="date"></label><label>Through <input class="input" id="sdcReportTo" type="date"></label><button class="btn" id="sdcReportAll">All dates</button><button class="btn btn-orange" id="sdcReportExport">Export transaction details CSV</button><button class="btn" id="sdcReportSummaryExport">Export summary CSV</button></div><p id="sdcReportStatus" class="hint" role="status">Loading saved records…</p><div id="sdcReportCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"></div><h3>Historical accounting details</h3><p class="hint">Completed historical orders are marked paid as reported. Missing tax and cost documentation is listed below.</p><div id="sdcReportReview"></div><button class="btn" id="sdcReportReviewExport" type="button">Export missing-details checklist CSV</button><h3>Expense categories</h3><div id="sdcReportCategories"></div><p class="hint">“—” means no amount was recorded. Paid-order figures are owner-reported, not bank-reconciled. Review tax and shipping classifications before filing.</p></div>`;
+    clearWorkspaceActions();setWorkspace('SDC — Order Sales & Tax Details');
+    workspaceBody.innerHTML=`<div class="card" style="max-width:1300px;margin:auto"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><h2>Order sales & tax details</h2><p class="hint">Saved order revenue, payments, tax and shipping. All expenses are tracked in Spending & Receipts.</p></div><button class="btn" id="sdcReportBack">← Spending & Receipts</button></div><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:18px 0"><label>Month <span style="display:flex;gap:5px;align-items:center"><button type="button" class="btn" id="sdcMonthPrev" aria-label="Previous month">←</button><input class="input" id="sdcReportMonth" type="month"><button type="button" class="btn" id="sdcMonthNext" aria-label="Next month">→</button></span></label><label>From <input class="input" id="sdcReportFrom" type="date"></label><label>Through <input class="input" id="sdcReportTo" type="date"></label><button class="btn" id="sdcReportAll">All dates</button><button class="btn btn-orange" id="sdcReportExport">Export order details CSV</button><button class="btn" id="sdcReportSummaryExport">Export summary CSV</button></div><p id="sdcReportStatus" class="hint" role="status">Loading saved records…</p><div id="sdcReportCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px"></div><h3>Historical accounting details</h3><p class="hint">Completed historical orders are marked paid as reported. Missing tax and cost documentation is listed below.</p><div id="sdcReportReview"></div><button class="btn" id="sdcReportReviewExport" type="button">Export missing-details checklist CSV</button><p class="hint">“—” means no amount was recorded. Paid-order figures are owner-reported, not bank-reconciled. Review tax and shipping classifications before filing.</p></div>`;
     const q=id=>document.getElementById(id),money=v=>Number(v||0).toLocaleString('en-US',{style:'currency',currency:'USD'});
     q('sdcReportBack').onclick=renderSdcAccounting;
-    let orders=[],expenses=[];
-    try{const results=await Promise.all([fetchJSON('/workspaces/sdc/orders'),fetchJSON('/workspaces/sdc/expenses')]);orders=results[0].items||[];expenses=results[1].items||[];}catch(err){q('sdcReportStatus').textContent='Unable to load SDC financial records: '+err.message;return;}
+    let orders=[];
+    try{const result=await fetchJSON('/workspaces/sdc/orders');orders=result.items||[];}catch(err){q('sdcReportStatus').textContent='Unable to load SDC financial records: '+err.message;return;}
     const dateOf=(row,isOrder)=>String((isOrder?(row.order_date||row.date):(row.date||row.order_date))||'').slice(0,10);
     const num=(row,key)=>{const v=row[key];return v===undefined||v===null||String(v).trim()===''?null:Number.isFinite(Number(v))?Number(v):null;};
     const csvCell=value=>{const raw=String(value??'');const safe=/^[\s]*[=+@]/.test(raw)?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"';};
     const inRange=(row,isOrder)=>{const d=dateOf(row,isOrder),a=q('sdcReportFrom').value,b=q('sdcReportTo').value;return (!a&&!b)||!!d&&(!a||d>=a)&&(!b||d<=b);};
-    const filtered=()=>({o:orders.filter(r=>inRange(r,true)),e:expenses.filter(r=>inRange(r,false))});
+    const filtered=()=>({o:orders.filter(r=>inRange(r,true))});
     const validPeriod=()=>!q('sdcReportFrom').value||!q('sdcReportTo').value||q('sdcReportFrom').value<=q('sdcReportTo').value;
     // Legacy fields are fallback values, not additional transactions. Prefer the newer
     // field on each order to avoid double-counting after a historical record is edited.
@@ -1549,7 +1692,7 @@
     };
     const exportRows=(filename,rows)=>{const content='\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);};
 
-    const draw=()=>{if(!validPeriod()){q('sdcReportStatus').textContent='Start date must be on or before end date.';q('sdcReportCards').replaceChildren();q('sdcReportReview').replaceChildren();q('sdcReportCategories').replaceChildren();return;}const {o,e}=filtered(),cards=q('sdcReportCards');cards.replaceChildren();
+    const draw=()=>{if(!validPeriod()){q('sdcReportStatus').textContent='Start date must be on or before end date.';q('sdcReportCards').replaceChildren();q('sdcReportReview').replaceChildren();return;}const {o}=filtered(),cards=q('sdcReportCards');cards.replaceChildren();
       const sum=(rows,key)=>rows.reduce((v,r)=>v+(num(r,key)||0),0),known=(rows,key)=>rows.filter(r=>num(r,key)!==null).length;
       // Compact accounting snapshot: separate recorded sales from payment evidence,
       // and do not display an unrecorded expense or remittance as a known $0.
@@ -1564,12 +1707,11 @@
         ['Shipping',displayMoney(o,'shipping_charged','shipping')],
         ['Shipping costs',displayMoney(o,'shipping_cost')],
         ['Marketplace fees',displayMoney(o,'marketplace_fees','channel_fee')],
-        ['Cost of goods',displayMoney(o,'cost_of_goods')],
-        ['Expenses',displayMoney(e,'amount')]
+        ['Cost of goods',displayMoney(o,'cost_of_goods')]
       ];
       for(const [name,value] of metrics){const card=document.createElement('div');card.className='card';card.style.padding='16px';const title=document.createElement('div');title.className='hint';title.textContent=name;const number=document.createElement('h2');number.style.margin='8px 0 0';number.textContent=String(value);card.append(title,number);cards.append(card);}
       const review=q('sdcReportReview');review.replaceChildren();const missing=o.map(row=>({row,missing:missingFields(row)})).filter(x=>x.missing.length);const summary=document.createElement('p');summary.className='hint';summary.textContent=`${o.filter(historicalPaid).length} historical orders reported paid by owner. ${missing.length} orders have missing tax or cost evidence; this is not an unpaid-order list.`;review.append(summary);const list=document.createElement('div');list.style.cssText='max-height:320px;overflow:auto;border:1px solid #dce3e8;border-radius:12px';for(const {row,missing:fields} of missing){const entry=document.createElement('div');entry.style.cssText='padding:10px 14px;border-bottom:1px solid #e5e9ed';const title=document.createElement('strong');title.textContent=String(row.customer||row.ref||row.id||'Unidentified order');const detail=document.createElement('div');detail.className='hint';detail.textContent='Order '+String(row.ref||row.id||'—')+' · Missing: '+fields.join(', ');entry.append(title,detail);list.append(entry);}review.append(list);
-      const groups=new Map();for(const row of e){const key=String(row.category||'Uncategorized').trim()||'Uncategorized';const entry=groups.get(key)||{count:0,total:0};entry.count++;entry.total+=num(row,'amount')||0;groups.set(key,entry);}const table=document.createElement('table');table.style.cssText='width:100%;border-collapse:collapse';for(const [name,entry] of [...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){const tr=document.createElement('tr');for(const v of [name,String(entry.count),money(entry.total)]){const td=document.createElement('td');td.textContent=v;td.style.cssText='padding:10px;border-bottom:1px solid #dce3e8';tr.append(td);}table.append(tr);}q('sdcReportCategories').replaceChildren(table);q('sdcReportStatus').textContent=`${o.length} orders · ${e.length} expenses`;};
+      q('sdcReportStatus').textContent=`${o.length} saved orders · Expense totals are in Spending & Receipts.`;};
     q('sdcReportMonth').onchange=()=>{const m=q('sdcReportMonth').value;if(!m)return;const [y,n]=m.split('-').map(Number);q('sdcReportFrom').value=m+'-01';q('sdcReportTo').value=new Date(Date.UTC(y,n,0)).toISOString().slice(0,10);draw();};
     const shiftMonth=delta=>{const current=q('sdcReportMonth').value||new Date().toISOString().slice(0,7);const [year,month]=current.split('-').map(Number);const next=new Date(Date.UTC(year,month-1+delta,1));q('sdcReportMonth').value=next.toISOString().slice(0,7);q('sdcReportMonth').onchange();};
     q('sdcMonthPrev').onclick=()=>shiftMonth(-1);
@@ -1578,19 +1720,18 @@
     q('sdcReportAll').onclick=()=>{q('sdcReportMonth').value='';q('sdcReportFrom').value='';q('sdcReportTo').value='';draw();};
     q('sdcReportReviewExport').onclick=()=>{if(!validPeriod())return;const {o}=filtered();exportRows('SDC_missing_financial_details_'+(q('sdcReportFrom').value||'all')+'.csv',[['order_reference','customer','order_date','missing_fields','review_status'],...o.map(row=>[row.ref||row.id||'',row.customer||'',dateOf(row,true),missingFields(row).join('; '),missingFields(row).length?'Needs verification':'Fields completed'])]);};
     q('sdcReportExport').onclick=()=>{
-      if(!validPeriod())return;const {o,e}=filtered();
+      if(!validPeriod())return;const {o}=filtered();
       // Human-readable, curated accounting export. No internal migration keys,
       // opaque IDs, duplicate source fields, or metadata columns.
-      const rows=[['Record type','Date','Reference','Customer / Vendor','Category / Channel','Description / Item','Sales recorded','Payment recorded / owner-confirmed','Sales tax recorded','Tax remitted','Shipping recorded','Shipping cost','Marketplace fees','Cost of goods','Expense amount','Payment method','Status','Notes','Review flags']];
-      for(const row of o)rows.push(['Order',dateOf(row,true),row.ref||row.order_number||'',row.customer||row.customer_name||'',row.channel||'',row.item||row.description||'',firstRecorded(row,'gross_collected','total')??'',firstRecorded(row,'payment_received')??(historicalPaid(row)?firstRecorded(row,'total'):''),firstRecorded(row,'sales_tax_collected','tax')??'',firstRecorded(row,'sales_tax_remitted')??'',firstRecorded(row,'shipping_charged','shipping')??'',firstRecorded(row,'shipping_cost')??'',firstRecorded(row,'marketplace_fees','channel_fee')??'',firstRecorded(row,'cost_of_goods')??'','',row.payment_method||'',row.payment_status||(historicalPaid(row)?'Paid — owner-confirmed (not bank-reconciled)':row.status||''),row.notes||'',missingFields(row).join('; ')]);
-      for(const row of e)rows.push(['Expense',dateOf(row,false),row.ref||row.reference||'',row.vendor||'',row.category||'Uncategorized',row.description||row.item||'','','','','','','','','',firstRecorded(row,'amount')??'','',row.status||'',row.notes||'','']);
-      exportRows('SDC_financial_summary_'+(q('sdcReportFrom').value||'all')+'_'+(q('sdcReportTo').value||'all')+'.csv',rows);
+      const rows=[['Record type','Date','Reference','Customer / Vendor','Category / Channel','Description / Item','Sales recorded','Payment recorded / owner-confirmed','Sales tax recorded','Tax remitted','Shipping recorded','Shipping cost','Marketplace fees','Cost of goods','Payment method','Status','Notes','Review flags']];
+      for(const row of o)rows.push(['Order',dateOf(row,true),row.ref||row.order_number||'',row.customer||row.customer_name||'',row.channel||'',row.item||row.description||'',firstRecorded(row,'gross_collected','total')??'',firstRecorded(row,'payment_received')??(historicalPaid(row)?firstRecorded(row,'total'):''),firstRecorded(row,'sales_tax_collected','tax')??'',firstRecorded(row,'sales_tax_remitted')??'',firstRecorded(row,'shipping_charged','shipping')??'',firstRecorded(row,'shipping_cost')??'',firstRecorded(row,'marketplace_fees','channel_fee')??'',firstRecorded(row,'cost_of_goods')??'',row.payment_method||'',row.payment_status||(historicalPaid(row)?'Paid — owner-confirmed (not bank-reconciled)':row.status||''),row.notes||'',missingFields(row).join('; ')]);
+      exportRows('SDC_order_financial_details_'+(q('sdcReportFrom').value||'all')+'_'+(q('sdcReportTo').value||'all')+'.csv',rows);
     };
     // A separate compact summary for bookkeepers and tax preparers. Transaction
     // details remain available in the adjacent export for source-level review.
     q('sdcReportSummaryExport').onclick=()=>{
       if(!validPeriod())return;
-      const {o,e}=filtered();
+      const {o}=filtered();
       const sum=(rows,key)=>rows.reduce((total,row)=>total+(num(row,key)||0),0);
       const metrics=[
         ['Orders',o.length,'Count'],
@@ -1601,15 +1742,10 @@
         ['Shipping recorded',sumRecorded(o,'shipping_charged','shipping'),'Historical shipping classification requires review'],
         ['Shipping costs',sum(o,'shipping_cost'),'Only entered shipping costs'],
         ['Marketplace fees',sumRecorded(o,'marketplace_fees','channel_fee'),'Current or historical fee; one per order'],
-        ['Cost of goods',sum(o,'cost_of_goods'),'Only entered costs; review expense overlap'],
-        ['Business expenses',sum(e,'amount'),'Separate expense ledger; review overlap'],
-        ['Expenses',e.length,'Count']
+        ['Cost of goods',sum(o,'cost_of_goods'),'Only entered costs; review expense overlap']
       ];
       const rows=[['SDC Financial Summary','From','Through','Value','Notes'],...metrics.map(([name,value,note])=>[name,q('sdcReportFrom').value||'All',q('sdcReportTo').value||'All',value,note])];
-      rows.push([],['Expense category','Count','Recorded amount']);
-      const categories=new Map();
-      for(const row of e){const key=String(row.category||'Uncategorized').trim()||'Uncategorized';const current=categories.get(key)||{count:0,amount:0};current.count++;current.amount+=num(row,'amount')||0;categories.set(key,current);}
-      for(const [name,v] of [...categories].sort((a,b)=>a[0].localeCompare(b[0])))rows.push([name,v.count,v.amount]);
+      rows.push([],['Expenses are tracked and exported from Spending & Receipts.']);
       exportRows('SDC_financial_summary_'+(q('sdcReportFrom').value||'all')+'_'+(q('sdcReportTo').value||'all')+'.csv',rows);
     };
     draw();
@@ -1776,7 +1912,7 @@
 
   // Phase 2R-J-B: workspace-specific estimate/invoice builder.
   // Existing collection and stored records remain the source of truth.
-  async function renderWorkspaceEstimateInvoice(platform,openNew=false,backAction=null,filterType=''){
+  async function renderWorkspaceEstimateInvoice(platform,openNew=false,backAction=null,filterType='',sdcTicket=null){
     if(activePlatform!==platform)return;
     clearWorkspaceActions();
     const company=platform==='sdc'?'Saddleback Design Co.':'Doorks';
@@ -1797,7 +1933,7 @@
           <label>Name / Customer<input class="input" name="customer" list="wedCustomers" required autocomplete="off"><datalist id="wedCustomers"></datalist></label>
           <label>Name / Address<textarea class="input" name="address" rows="2"></textarea></label>
           <label>Ship To / Bill To<textarea class="input" name="ship_to" rows="2" placeholder="Shipping or billing destination"></textarea></label>
-          <label>Work Order / Job #<input class="input" name="work_order_number"></label>
+          <label>${platform==='sdc'?'Order #':'Work Order / Job #'}<input class="input" name="work_order_number"></label>
           <label>PO #<input class="input" name="po_number"></label>
           <label>Status<select class="input" name="status" id="wedStatus"></select></label><label id="wedPaidWrap" hidden>Manually Recorded Payments (not processor-synced)<input class="input" name="paid" type="number" min="0" step=".01" value="0"></label><label>Prepared By<input class="input" name="prepared_by" placeholder="Employee name"></label>
           <label>Sales Tax %<input class="input" name="tax_rate" type="number" step=".01" min="0" value="7.75"></label>
@@ -1835,6 +1971,8 @@
     const q=id=>el(id),form=q('wedForm'),fmt=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
     const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     let records=[],editing=null,viewing=null,customers=[],catalog=[];
+    const sdcLinkHint=document.createElement('p');sdcLinkHint.className='hint';sdcLinkHint.hidden=true;
+    if(platform==='sdc')form.prepend(sdcLinkHint);
     const f=name=>form.elements.namedItem(name);
     function updateStatusOptions(type,current='Draft'){
       const options=type==='Invoice'?['Draft','Sent','Partially Paid','Paid','Voided']:['Draft','Sent','Approved','Declined','Expired','Voided'];
@@ -1847,6 +1985,7 @@
     f('paid').onchange=syncPayment;
     f('terms').onchange=()=>{f('custom_terms').hidden=f('terms').value!=='Other';};
 
+    if(platform==='sdc'&&sdcTicket)q('wedBack').textContent='← Back to Order';
     q('wedBack').onclick=()=>backAction?backAction():renderBusinessHub(platform);
     q('wedFilter').value=filterType;
     if(filterType){
@@ -1925,6 +2064,20 @@
       const data=item||{};for(const key of ['document_type','document_number','date','terms','customer','address','work_order_number','po_number','ship_to','tax_rate','notes','paid','prepared_by'])if(data[key]!=null&&f(key))f(key).value=data[key];
       if(!item&&platform==='pds'&&window.__pdsJobPODraft){const job=window.__pdsJobPODraft;form.elements.customer.value=job.customer;form.elements.work_order_number.value=job.job_number;form.elements.notes.value=job.description;customerSearch.value=job.customer;window.__pdsJobPODraft=null;}
       if(!item&&platform==='doorks'&&window.__doorksJobDraft){const job=window.__doorksJobDraft;for(const [key,value] of Object.entries({customer:job.customer,address:job.address,work_order_number:job.job_number,notes:job.description}))if(f(key))f(key).value=value;window.__doorksJobDraft=null;}
+      if(platform==='sdc'){
+        const order=sdcTicket?.order;
+        form.dataset.sdcOrderId=String(item?.source_order_id||order?.id||'');
+        if(!item&&order){
+          f('customer').value=order.customer||order.customer_name||'';
+          f('address').value=order.address||'';
+          f('ship_to').value=order.address||'';
+          f('work_order_number').value=order.order_number||order.ref||order.job_number||order.work_order_number||order.id;
+          f('notes').value=order.description||order.item||'';
+        }
+        f('work_order_number').readOnly=!!form.dataset.sdcOrderId;
+        sdcLinkHint.hidden=!form.dataset.sdcOrderId;
+        sdcLinkHint.textContent='Linked to SDC order '+String(f('work_order_number').value||form.dataset.sdcOrderId)+'.';
+      }
       if(!item&&window.__doorksAiIntakeDraft?.platform===platform&&window.__doorksAiIntakeDraft?.type===(type==='Invoice'?'invoice':'estimate')){f('notes').value=window.__doorksAiIntakeDraft.text;window.__doorksAiIntakeDraft=null;}
       if(!item&&platform==='doorks'&&!f('ship_to').value.trim()){
         const c=customers.find(x=>String(x.name||'').toLowerCase()===f('customer').value.toLowerCase());
@@ -1958,7 +2111,7 @@
     q('wedNewEstimate').onclick=()=>open(null,'Estimate');q('wedNewInvoice').onclick=()=>open(null,'Invoice');
     f('terms').onchange=()=>{const custom=f('custom_terms');custom.hidden=f('terms').value!=='Other';if(!custom.hidden)custom.focus();};
     f('document_type').onchange=()=>{q('wedEditorTitle').textContent=(editing?'Edit ':'New ')+f('document_type').value;updateStatusOptions(f('document_type').value);if(!editing&&platform==='doorks'){const defaultTerms=f('document_type').value==='Invoice'?doorksBusinessDefaults.invoice_terms:doorksBusinessDefaults.estimate_terms;if(defaultTerms){if([...f('terms').options].some(o=>o.value===defaultTerms)){f('terms').value=defaultTerms;f('custom_terms').hidden=true;}else{f('terms').value='Other';f('custom_terms').value=defaultTerms;f('custom_terms').hidden=false;}}}};
-    q('wedCancel').onclick=()=>{q('wedEditor').hidden=true;editing=null;};
+    q('wedCancel').onclick=()=>{q('wedEditor').hidden=true;editing=null;if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};
     function previewHtml(item){
       let lines=[];try{lines=Array.isArray(item.line_items)?item.line_items:JSON.parse(item.line_items||'[]');}catch{}
       if(!lines.length&&item.description)lines=[{description:item.description,quantity:1,rate:Number(item.amount)||0,taxable:false}];
@@ -2119,7 +2272,7 @@
       }catch(error){alert('Unable to prepare invoice email: '+(error.message||error));}
       finally{button.disabled=false;}
     };
-    q('wedDetailClose').onclick=()=>{q('wedDetails').hidden=true;viewing=null;};
+    q('wedDetailClose').onclick=()=>{q('wedDetails').hidden=true;viewing=null;if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};
     q('wedPrint').onclick=()=>{if(!viewing)return;const w=window.open('','_blank');if(!w){alert('Allow pop-ups to print.');return;}w.document.write('<!doctype html><html><head><title>'+escapeHtml(viewing.document_number)+'</title><style>@page{size:letter;margin:.5in}body{margin:0}tr{break-inside:avoid}</style></head><body>'+previewHtml(viewing)+'</body></html>');w.document.close();w.focus();w.print();};
     function draw(){const search=q('wedSearch').value.toLowerCase(),filter=q('wedFilter').value;const host=q('wedList');host.replaceChildren();const matching=records.filter(r=>{const date=String(r.date||r.created_at||'').slice(0,10);return (!filter||String(r.document_type||'').toLowerCase()===filter.toLowerCase())&&(!search||[r.customer,r.document_number,r.work_order_number,r.po_number,r.address,r.status].some(v=>String(v||'').toLowerCase().includes(search)));}).sort((a,b)=>String(b.created_at||b.date||'').localeCompare(String(a.created_at||a.date||''))||String(b.document_number||'').localeCompare(String(a.document_number||''),undefined,{numeric:true}));const count=document.createElement('p');count.className='hint';count.textContent=`Showing ${matching.length} ${filter?filter.toLowerCase()+'s':'documents'}`;host.append(count);for(const item of matching){const card=document.createElement('div');card.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:15px;margin-top:10px';const heading=document.createElement('strong');heading.textContent=`${item.document_type||'Document'} ${item.document_number||''} · ${item.customer||''}`;const meta=document.createElement('p');meta.className='hint';meta.textContent=`${item.date||''} · ${fmt(item.amount)} · ${item.status||''}${item.document_type==='Invoice'?' · Balance '+fmt(Math.max(0,(Number(item.amount)||0)-(Number(item.paid)||0))):''}`;const button=document.createElement('button');button.className='btn';button.textContent='View Document';button.onclick=()=>view(item);const edit=document.createElement('button');edit.className='btn';edit.style.marginLeft='8px';edit.textContent='Edit';edit.onclick=()=>open(item);card.append(heading,meta,button,edit);if(item.document_type==='Estimate'){const select=document.createElement('select');select.className='input';select.style.cssText='max-width:170px;display:inline-block;margin-left:8px';for(const status of ['Draft','Sent','Approved','Not Approved']){const opt=document.createElement('option');opt.value=status;opt.textContent=status;select.append(opt);}select.value=item.status||'Draft';select.onchange=async()=>{select.disabled=true;try{await fetchJSON(endpoint+'/'+encodeURIComponent(item.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:{status:select.value}})});await refresh();}catch(e){alert('Status update failed: '+(e.message||e));select.value=item.status||'Draft';}finally{select.disabled=false;}};card.append(select);}host.append(card);}}
     q('wedFilter').onchange=draw;q('wedSearch').oninput=draw;
@@ -2127,8 +2280,11 @@
     form.onsubmit=async e=>{e.preventDefault();const msg=q('wedMessage');const lines=getLines();if(!lines.some(l=>l.description||l.item)){msg.textContent='Add at least one line item.';return;}const totals=calculate();
       if(lines.some(l=>!Number.isFinite(l.quantity)||l.quantity<=0||!Number.isFinite(l.rate)||l.rate<0)||!Number.isFinite(Number(f('tax_rate').value))||Number(f('tax_rate').value)<0){msg.textContent='Each line needs a positive quantity, a valid nonnegative rate and a valid tax rate.';return;}if(!f('customer').value.trim()){msg.textContent='Select or enter a customer.';return;}
       if(f('document_type').value==='Invoice'&&(!Number.isFinite(Number(f('paid').value))||Number(f('paid').value)<0||Number(f('paid').value)>totals.total+.005)){msg.textContent='Recorded payments cannot exceed the invoice total.';return;}
-      const data={};for(const key of ['document_type','document_number','date','terms','customer','address','work_order_number','po_number','ship_to','tax_rate','notes','paid','prepared_by'])data[key]=f(key).value;if(data.terms==='Other'){data.terms=f('custom_terms').value.trim();if(!data.terms){msg.textContent='Enter custom payment terms.';return;}}if(platform==='doorks'){const matchedCustomer=customers.find(c=>String(c.name||'').trim().toLowerCase()===String(data.customer||'').trim().toLowerCase());data.customer_id=matchedCustomer?.id||editing?.customer_id||'';}data.line_items=JSON.stringify(lines);data.amount=totals.total;data.status=f('status').value;data.paid=Math.max(0,Number(f('paid').value)||0);data.tax_amount=totals.tax;data.description=lines.map(l=>l.description).filter(Boolean).join('; ');if(editing&&records.some(r=>r.id!==editing.id&&r.document_number===data.document_number&&r.document_type===data.document_type)){msg.textContent='That document number already exists in this workspace.';return;}const button=form.querySelector('[type="submit"]');button.disabled=true;msg.textContent='Saving…';try{const response=await fetchJSON(editing?endpoint+'/'+encodeURIComponent(editing.id):endpoint,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});await refresh();q('wedEditor').hidden=true;const saved=response.item||records.find(r=>r.document_number===data.document_number&&r.document_type===data.document_type);if(saved)view(saved);}catch(err){msg.textContent='Save failed: '+(err.message||err);}finally{button.disabled=false;}};
-    try{await refresh();if(openNew)open(null,filterType||'Estimate');}catch(err){q('wedList').textContent='Unable to load documents: '+(err.message||err);}
+      const data={};for(const key of ['document_type','document_number','date','terms','customer','address','work_order_number','po_number','ship_to','tax_rate','notes','paid','prepared_by'])data[key]=f(key).value;if(data.terms==='Other'){data.terms=f('custom_terms').value.trim();if(!data.terms){msg.textContent='Enter custom payment terms.';return;}}if(platform==='doorks'){const matchedCustomer=customers.find(c=>String(c.name||'').trim().toLowerCase()===String(data.customer||'').trim().toLowerCase());data.customer_id=matchedCustomer?.id||editing?.customer_id||'';}if(platform==='sdc'&&form.dataset.sdcOrderId)data.source_order_id=form.dataset.sdcOrderId;data.line_items=JSON.stringify(lines);data.amount=totals.total;data.status=f('status').value;data.paid=Math.max(0,Number(f('paid').value)||0);data.tax_amount=totals.tax;data.description=lines.map(l=>l.description).filter(Boolean).join('; ');if(editing&&records.some(r=>r.id!==editing.id&&r.document_number===data.document_number&&r.document_type===data.document_type)){msg.textContent='That document number already exists in this workspace.';return;}const button=form.querySelector('[type="submit"]');button.disabled=true;msg.textContent='Saving…';try{const response=await fetchJSON(editing?endpoint+'/'+encodeURIComponent(editing.id):endpoint,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});await refresh();q('wedEditor').hidden=true;const saved=response.item||records.find(r=>r.document_number===data.document_number&&r.document_type===data.document_type);if(platform==='sdc'&&sdcTicket?.reopen){await sdcTicket.reopen();return;}if(saved)view(saved);}catch(err){msg.textContent='Save failed: '+(err.message||err);}finally{button.disabled=false;}};
+    try{await refresh();
+      if(platform==='sdc'&&sdcTicket?.recordId){const target=records.find(row=>row.id===sdcTicket.recordId);if(!target)throw Error('The linked document is no longer available.');view(target);}
+      else if(openNew)open(null,filterType||'Estimate');
+    }catch(err){q('wedList').textContent='Unable to load documents: '+(err.message||err);}
   }
 
   // Shared status vocabulary for Doorks. Legacy New/Completed records remain visible.
@@ -2396,10 +2552,48 @@
 
   }
 
-  async function renderBusinessCollection(platform,kind,openNew=false,backAction=null) {
+  // SDC uses the existing document editors and server stores. The ticket context
+  // is kept only in this navigation closure and is discarded on workspace change.
+  async function openSdcOrderTicket(orderOrId){
+    if(activePlatform!=='sdc')return;
+    const orderId=typeof orderOrId==='object'?orderOrId?.id:orderOrId;
+    if(!orderId)return;
+    if(!window.SdcOrderTickets?.open){alert('The order ticket is still loading. Refresh the page and try again.');return;}
+    const navigation=(order,reopen,recordId='')=>({order,recordId,reopen:async()=>{
+      if(activePlatform!=='sdc')return;
+      await renderBusinessCollection('sdc','orders');
+      await reopen();
+    }});
+    return window.SdcOrderTickets.open(orderId,{
+      onEdit:async(order,reopen)=>{const nav=navigation(order,reopen,order.id);await renderBusinessCollection('sdc','orders',false,nav.reopen,nav);},
+      onCreate:async(type,order,reopen)=>{
+        const nav=navigation(order,reopen);
+        if(type==='purchase_order')return renderUnifiedPurchaseOrders('sdc',true,nav.reopen,null,nav);
+        if(type==='expense')return renderBusinessCollection('sdc','expenses',true,nav.reopen,nav);
+        return renderWorkspaceEstimateInvoice('sdc',true,nav.reopen,type==='invoice'?'Invoice':'Estimate',nav);
+      },
+      onOpen:async(doc,order,reopen)=>{
+        const nav=navigation(order,reopen,doc.id);
+        if(doc.collection==='purchase_orders')return renderUnifiedPurchaseOrders('sdc',false,nav.reopen,null,nav);
+        if(doc.collection==='expenses')return renderBusinessCollection('sdc','expenses',false,nav.reopen,nav);
+        return renderWorkspaceEstimateInvoice('sdc',false,nav.reopen,doc.document_type==='invoice'?'Invoice':'Estimate',nav);
+      },
+      onMoses:async(order,brief,reopen)=>{
+        const launcher=document.getElementById('workspaceMosesBubble'),panel=document.getElementById('workspaceMosesPanel');
+        if(panel?.hidden)launcher?.click();
+        const field=document.getElementById('mosesChatMessage');
+        if(!field){await reopen();alert('Moses chat is unavailable. Refresh and try again.');return;}
+        field.value='Review saved SDC order '+String(brief.order_reference||order.ref||order.id)+' (exact order ID: '+order.id+'). Use the current saved SDC order and its linked estimates, invoices, purchase orders and receipts. Identify the next steps and missing information. Keep this read-only until I approve an action.';
+        field.focus();
+      }
+    });
+  }
+
+  async function renderBusinessCollection(platform,kind,openNew=false,backAction=null,sdcTicket=null) {
     // Inventory uses the same part editor and image-backed master record as Parts List.
     if(platform==='doorks'&&kind==='inventory')return renderDoorksPartsStock(openNew);
     if(activePlatform!==platform)return;
+    if(platform==='sdc'&&kind==='expenses')return renderSdcSpending604({openExpense:openNew,backAction,sdcTicket});
     if(kind==='purchase_orders')return renderUnifiedPurchaseOrders(platform,openNew,backAction);
     if(kind==='estimates_invoices')return renderWorkspaceEstimateInvoice(platform,openNew,backAction);
     const labels=workspaceKinds[platform], fields=workspaceFields[kind];
@@ -2441,6 +2635,7 @@
     const types={email:'email',invoice_email:'email',phone:'tel',amount:'number',paid:'number',total:'number',tax:'number',shipping:'number',channel_fee:'number',gross_collected:'number',shipping_charged:'number',sales_tax_collected:'number',sales_tax_remitted:'number',shipping_cost:'number',marketplace_fees:'number',payment_received:'number',cost_of_goods:'number',price:'number',unit_cost:'number',quantity:'number',date:'date',order_date:'date',payment_date:'date',scheduled_date:'date',scheduled_time:'time',expected_date:'date',preferred_date:'date',preferred_time:'time'};
     const statuses=kind==='vendors'?['Prospect','Invited','Documents Pending','Under Review','Approved','Suspended']:kind==='purchase_orders'?['Draft','Submitted','Partially Received','Received','Billed','Paid','Cancelled']:kind==='orders'?['Open','In Production','Shipped','Delivered']:kind==='work_orders'?['Dispatch','Scheduled','In Progress','To Be Quoted','Quote Sent','Approved','Parts on Order','To Be Invoiced','Invoiced','Complete','Cancelled']:kind==='customer_inquiries'?['New','Contacted','Visit Requested','Scheduled','Converted','Closed']:kind==='vendor_assignments'?['Pending','Offered','Accepted','Declined','Scheduled','In Progress','Completed','Cancelled']:null;
     let records=[],editingId=null;
+    let sdcLinkedOrderId='';
     for(const field of fields){
       const label=document.createElement('label');label.style.cssText='display:grid;gap:5px;font-size:13px;font-weight:700;text-transform:capitalize;color:#374151';label.textContent=kind==='work_orders'?({po_number:'Purchase Order',service_type:'Service Type',service_type_other:'Other Service Type',priority_other:'Other Priority'}[field]||field.replaceAll('_',' ')):field.replaceAll('_',' ');
       let input;
@@ -2598,11 +2793,11 @@
     const submit=document.createElement('button');submit.type='submit';submit.className='btn btn-orange';submit.textContent='Save record';actions.append(submit);
     const cancel=document.createElement('button');cancel.type='button';cancel.className='btn';cancel.textContent='Cancel';actions.append(cancel);form.append(actions);
     let businessBackdrop=null,businessDirty=false;
-    const close=()=>{if(businessDirty&&!confirm('Discard unsaved changes?'))return;businessDirty=false;if(businessBackdrop){businessBackdrop.remove();businessBackdrop=null;editor.style.cssText='';workspaceBody.querySelector('#businessRecords').closest('.card').after(editor);}editor.hidden=true;editingId=null;form.reset();message.textContent='';if(kind==='work_orders'){el('businessSearch').closest('.card').hidden=false;el('businessBack').closest('.card').hidden=false;}};
+    const close=()=>{if(businessDirty&&!confirm('Discard unsaved changes?'))return;businessDirty=false;if(businessBackdrop){businessBackdrop.remove();businessBackdrop=null;editor.style.cssText='';workspaceBody.querySelector('#businessRecords').closest('.card').after(editor);}editor.hidden=true;editingId=null;form.reset();message.textContent='';if(kind==='work_orders'){el('businessSearch').closest('.card').hidden=false;el('businessBack').closest('.card').hidden=false;}if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};
     form.addEventListener('input',()=>businessDirty=true);
     cancel.onclick=close;el('businessClose').onclick=close;
-    el('businessBack').textContent=backAction?'← Back to Hub':'← Dashboard';el('businessBack').onclick=()=>backAction?backAction():showPlatformShell(platform);
-    const open=(item=null)=>{form.reset();message.textContent='';editingId=item?.id||null;for(const f of fields){const input=form.elements.namedItem(f);if(input&&item){const value=(kind==='work_orders'&&f==='status'?doorksFlowStatus(item[f]):item[f])??'';if(platform==='sdc'&&kind==='expenses'&&f==='category'&&input.tagName==='SELECT'&&value&&![...input.options].some(o=>o.value===String(value)))input.add(new Option(String(value)+' (historical)',String(value)));input.value=value;}}const assignmentVendorSelect=el('v47VendorSelect');if(assignmentVendorSelect){assignmentVendorSelect.value=item?.vendor_id||'';const search=form.querySelector('input[aria-label="Search saved vendors"]');if(search)search.value=assignmentVendorSelect.selectedOptions[0]?.textContent||'';}const poSupplierSelect=el('workspacePoSupplierSelect');if(poSupplierSelect)poSupplierSelect.value=item?.vendor_id||'';if(!item&&window.__doorksAiIntakeDraft?.platform===platform){const draft=window.__doorksAiIntakeDraft;const expected=kind==='vendors'?'vendor':kind==='customers'?'customer':'part';if(draft.type===expected){const dest=form.elements.namedItem('notes')||form.elements.namedItem('description');if(dest)dest.value=draft.text;window.__doorksAiIntakeDraft=null;}}el('businessFormTitle').textContent=(item?'Edit ':'New ')+labels[kind];submit.textContent=item?'Update record':'Save record';if(kind==='work_orders'){
+    el('businessBack').textContent=sdcTicket?'← Back to Order':backAction?'← Back to Hub':'← Dashboard';el('businessBack').onclick=()=>backAction?backAction():showPlatformShell(platform);
+    const open=(item=null)=>{form.reset();message.textContent='';editingId=item?.id||null;for(const f of fields){const input=form.elements.namedItem(f);if(input&&item){const value=(kind==='work_orders'&&f==='status'?doorksFlowStatus(item[f]):item[f])??'';if(platform==='sdc'&&((kind==='expenses'&&f==='category')||(kind==='orders'&&f==='status'))&&input.tagName==='SELECT'&&value&&![...input.options].some(o=>o.value===String(value)))input.add(new Option(String(value)+' (historical)',String(value)));input.value=value;}}const assignmentVendorSelect=el('v47VendorSelect');if(assignmentVendorSelect){assignmentVendorSelect.value=item?.vendor_id||'';const search=form.querySelector('input[aria-label="Search saved vendors"]');if(search)search.value=assignmentVendorSelect.selectedOptions[0]?.textContent||'';}const poSupplierSelect=el('workspacePoSupplierSelect');if(poSupplierSelect)poSupplierSelect.value=item?.vendor_id||'';if(!item&&window.__doorksAiIntakeDraft?.platform===platform){const draft=window.__doorksAiIntakeDraft;const expected=kind==='vendors'?'vendor':kind==='customers'?'customer':'part';if(draft.type===expected){const dest=form.elements.namedItem('notes')||form.elements.namedItem('description');if(dest)dest.value=draft.text;window.__doorksAiIntakeDraft=null;}}el('businessFormTitle').textContent=(item?'Edit ':'New ')+labels[kind];submit.textContent=item?'Update record':'Save record';if(kind==='work_orders'){
       for(const field of fields){const input=form.elements.namedItem(field);const label=input?.closest('label');if(!label)continue;
         const keep=new Set(['customer','contact','address','phone','email','status','po_number','service_type','service_type_other','priority','priority_other','scheduled_date','scheduled_time','description','notes']);
         label.hidden=!keep.has(field);label.style.display=label.hidden?'none':'';
@@ -2612,7 +2807,14 @@
       if(!businessBackdrop){businessBackdrop=document.createElement('div');businessBackdrop.style.cssText='position:fixed;inset:0;z-index:11000;background:rgba(15,23,42,.45);display:flex;justify-content:flex-end';editor.style.cssText='width:min(760px,100vw);height:100%;overflow:auto;box-sizing:border-box;border-radius:16px 0 0 16px;padding:24px;margin:0';businessBackdrop.append(editor);document.body.append(businessBackdrop);businessBackdrop.ondblclick=e=>{if(e.target===businessBackdrop)close()};}
       editor.scrollTop=0;
     }else editor.scrollIntoView({behavior:'smooth',block:'start'});};
-    el('businessNew').onclick=()=>open();
+    const openSdcRecord=(item=null)=>{
+      open(item);
+      if(platform!=='sdc')return;
+      sdcLinkedOrderId=String(item?.source_order_id||(kind==='expenses'&&sdcTicket?.order?.id)||'');
+      form.querySelector('[data-sdc-order-hint]')?.remove();
+      if(sdcLinkedOrderId){const hint=document.createElement('p');hint.dataset.sdcOrderHint='';hint.className='hint';hint.style.gridColumn='1/-1';hint.textContent='Linked to SDC order '+String(sdcTicket?.order?.order_number||sdcTicket?.order?.ref||sdcLinkedOrderId)+'.';form.prepend(hint);}
+    };
+    el('businessNew').onclick=()=>platform==='sdc'?openSdcRecord():open();
     const search=el('businessSearch');
     function draw(){const host=el('businessRecords');host.replaceChildren();const q=search.value.toLowerCase().trim();const filtered=records.filter(item=>!q||Object.values(item).some(v=>String(v??'').toLowerCase().includes(q)));
       const count=document.createElement('p');count.className='hint';count.textContent=`Showing ${filtered.length} of ${records.length} records`;host.append(count);
@@ -2645,7 +2847,12 @@
           const status=document.createElement('div');status.className='hint';status.textContent=item.authorization_status==='Authorized'?'Authorized':'Pending Authorization';row.append(status);
           const auth=document.createElement('button');auth.type='button';auth.className='btn';auth.textContent=item.authorization_status==='Authorized'?'Unauthorize':'Authorize';auth.onclick=async()=>{if(!confirm(auth.textContent+' this expense receipt?'))return;try{await fetchJSON(endpoint+'/'+encodeURIComponent(item.id)+'/authorization',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({authorized:item.authorization_status!=='Authorized'})});await refresh();}catch(err){alert(err.message||err);}};row.append(auth);
         }
-        const edit=document.createElement('button');edit.className='btn';edit.textContent='Edit';edit.onclick=()=>open(item);row.append(edit);
+        if(platform==='sdc'&&kind==='orders'){
+          details.hidden=true;title.textContent=(item.order_number||item.ref||item.id)+' · '+(item.customer||item.customer_name||'Order');
+          const summary=document.createElement('p');summary.className='hint';summary.textContent=[item.order_date||item.date,item.channel,item.item,item.status].filter(Boolean).join(' · ');row.append(summary);
+          const ticket=document.createElement('button');ticket.type='button';ticket.className='btn btn-orange';ticket.textContent='View ticket';ticket.onclick=()=>openSdcOrderTicket(item);row.append(ticket);
+        }
+        const edit=document.createElement('button');edit.className='btn';edit.textContent='Edit';edit.onclick=()=>platform==='sdc'?openSdcRecord(item):open(item);row.append(edit);
         if(platform==='doorks'&&kind==='customer_inquiries'){
           const convert=document.createElement('button');convert.className='btn';convert.style.marginLeft='8px';convert.textContent=item.work_order_number?'View linked WO':'Create Work Order';
           convert.onclick=async()=>{
@@ -2680,7 +2887,7 @@
     }
     search.oninput=draw;
     async function refresh(){const result=await fetchJSON(endpoint);records=Array.isArray(result.items)?result.items:[];draw();}
-    form.onsubmit=async e=>{e.preventDefault();message.textContent='Saving…';const data={};for(const field of fields){const input=form.elements.namedItem(field);if(platform==='doorks'&&kind==='work_orders'&&input?.closest('label')?.hidden)continue;data[field]=String(input?.value??'').trim();}submit.disabled=true;
+    form.onsubmit=async e=>{e.preventDefault();message.textContent='Saving…';const data={};for(const field of fields){const input=form.elements.namedItem(field);if(platform==='doorks'&&kind==='work_orders'&&input?.closest('label')?.hidden)continue;data[field]=String(input?.value??'').trim();}if(platform==='sdc'&&kind==='expenses'&&sdcLinkedOrderId)data.source_order_id=sdcLinkedOrderId;submit.disabled=true;
       try{const result=await fetchJSON(editingId?`${endpoint}/${encodeURIComponent(editingId)}`:endpoint,{method:editingId?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});
         if(platform==='doorks'&&kind==='work_orders'&&form.__dispatchFiles?.files.length){const jobId=editingId||result.item?.id;if(!jobId){message.textContent='Work order saved but upload could not start: missing job ID. Open the saved ticket to upload files.';await refresh();return;}
           const files=[...form.__dispatchFiles.files];let failed=[];let completed=0;message.textContent='Work order saved. Uploading 0 of '+files.length+' photos/files…';for(const file of files){message.textContent='Uploading '+(completed+1)+' of '+files.length+': '+file.name+'…';try{const fd=new FormData();fd.append('file',file);const res=await fetch('/workspaces/doorks/jobs/'+encodeURIComponent(jobId)+'/attachments',{method:'POST',body:fd,credentials:'same-origin'});if(!res.ok){const err=await res.json().catch(()=>({}));throw Error(err.detail||res.statusText)}}catch(err){failed.push(file.name+': '+err.message)}finally{completed++;message.textContent='Processed '+completed+' of '+files.length+' photos/files…';}}
@@ -2689,7 +2896,10 @@
       catch(err){message.textContent=`Save failed: ${err.message||'Unknown error'}`;console.error('Workspace save failed',err);}
       finally{submit.disabled=false;}
     };
-    try{await refresh();if(openNew)open();}catch(err){el('businessRecords').textContent=`Unable to load records: ${err.message||'Unknown error'}`;}
+    try{await refresh();
+      if(platform==='sdc'&&sdcTicket?.recordId){const target=records.find(row=>row.id===sdcTicket.recordId);if(!target)throw Error('This saved record is no longer available.');openSdcRecord(target);}
+      else if(openNew){if(platform==='sdc')openSdcRecord();else open();}
+    }catch(err){el('businessRecords').textContent=`Unable to load records: ${err.message||'Unknown error'}`;}
   }
   // Phase 2F: Doorks-only accounting pilot. No PDS accounting endpoints are used.
   function renderAccountingQuickMenu(platform,hostId){
@@ -3111,6 +3321,7 @@
     try{await refresh();if(payroll)el('dsCalculate').click();}catch(e){message.textContent='Unable to load: '+e.message;}
   }
   function showPlatformShell(platform,initialView='overview') {
+    if(!['pds','sdc'].includes(platform))platform='pds';
     activePlatform=platform;
     const brand=document.querySelector('.topbar .brand');if(brand)brand.textContent=platform==='pds'?'Priority Door Systems':platform==='sdc'?'Saddleback Design Co.':'Doorks';
     if(platformSelect)platformSelect.value=platform;
@@ -3150,7 +3361,7 @@
 
       addSdc('sdcJobNav','Products',()=>renderBusinessCollection('sdc','products'));
       addSdc('sdcOfficeNav','Business Hub',()=>renderBusinessHub('sdc'));
-      addSdc('sdcOfficeNav','Accounting Hub',()=>renderSdcAccounting());
+      addSdc('sdcOfficeNav','Spending & Receipts',()=>renderSdcAccounting());
       addSdc('sdcOfficeNav','Data Import',()=>renderAIDataImportCenter('sdc'));
       addSdc('sdcDevelopmentNav','Sales & Reports',()=>{
         clearWorkspaceActions();setWorkspace('SDC — Sales & Reports');workspaceBody.replaceChildren();
@@ -3227,6 +3438,7 @@
           ['Open Receivables','receivables',a=>a.filter(x=>!['paid','closed','cancelled','canceled'].includes(String(x.status||'').toLowerCase())).length]
         ];
         metricRoot.replaceChildren();
+        renderSdcSpendingCards604(metricRoot);
         for(const [label,kind,calculate] of definitions){
           const card=document.createElement('button');card.type='button';card.className='btn';
           card.style.cssText='display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:16px;border:1px solid #d9dee7;border-radius:12px;background:#fff;text-align:left;min-height:92px';
@@ -3260,10 +3472,10 @@
           const days=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
           for(let day=1;day<=days;day++){
             const date=month.getFullYear()+'-'+String(month.getMonth()+1).padStart(2,'0')+'-'+String(day).padStart(2,'0');
-            const matches=orders.filter(o=>['delivery_date','due_date','scheduled_date','production_date','date'].some(k=>String(o[k]||'').slice(0,10)===date));
+            const matches=orders.filter(o=>['delivery_date','due_date','scheduled_date','production_date','order_date','date'].some(k=>String(o[k]||'').slice(0,10)===date));
             const cell=document.createElement('button');cell.type='button';cell.style.cssText='min-height:68px;min-width:0;border:1px solid #d9dee7;border-radius:9px;background:#fff;padding:6px;text-align:left;cursor:pointer';cell.textContent=String(day);
             if(matches.length){const note=document.createElement('div');note.style.cssText='font-size:11px;color:#f97316;font-weight:700;overflow-wrap:anywhere';note.textContent=matches.length+' order'+(matches.length===1?'':'s');cell.append(note);cell.title=matches.map(o=>o.customer||o.item||o.order_number||'Order').join(' • ');}
-            cell.onclick=()=>renderBusinessCollection('sdc','orders');grid.append(cell);
+            cell.onclick=async()=>{if(matches.length===1){await openSdcOrderTicket(matches[0]);return;}await renderBusinessCollection('sdc','orders');if(matches.length>1){const search=el('businessSearch');if(search){search.value=date;search.dispatchEvent(new Event('input'));}}};grid.append(cell);
           }
         }
         drawSdcCalendar();
@@ -3280,6 +3492,14 @@
       fetchJSON(`/workspaces/${platform}/${kind}`).then(result=>{count.textContent=`${Array.isArray(result.items)?result.items.length:0} saved records`;}).catch(err=>{count.textContent=`Unable to load: ${err.message||'Error'}`;});
     }
   }
+  function showWorkspaceNotice(message){
+    if(!message)return;
+    document.getElementById('workspaceTransitionNotice')?.remove();
+    const notice=document.createElement('div');notice.id='workspaceTransitionNotice';notice.setAttribute('role','status');notice.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:15px;padding:13px 22px;background:#eff6ff;border-bottom:1px solid #cbdcf2;color:#29465c;font-size:14px';
+    const text=document.createElement('span');text.textContent=String(message).slice(0,800);notice.append(text);
+    const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='btn';dismiss.textContent='Dismiss';dismiss.onclick=()=>notice.remove();notice.append(dismiss);
+    document.querySelector('main.layout')?.before(notice);
+  }
   async function initializePlatform() {
     if (!currentUser) {
       if (platformSwitchWrap) platformSwitchWrap.style.display = "none";
@@ -3295,25 +3515,26 @@
     if (!admin) {
       // Older signed-in PDS sessions can lack the explicit workspace field.
       // The endpoint reconciles the server session before PDS widgets load.
-      try { await fetchJSON('/platforms/current'); }
+      try { const state=await fetchJSON('/platforms/current');showWorkspaceNotice(state.notice); }
       catch(err) { console.warn('PDS workspace initialization unavailable',err); }
       showPlatformShell('pds'); return;
     }
     try {
       const state = await fetchJSON("/platforms/current");
-      showPlatformShell(state.platform || "pds");
+      showPlatformShell(['pds','sdc'].includes(state.platform)?state.platform:'pds');
+      showWorkspaceNotice(state.notice);
     } catch (err) { console.warn("Platform selection unavailable", err); showPlatformShell("pds"); }
   }
+  if(platformSelect)for(const option of [...platformSelect.options])if(!['pds','sdc'].includes(option.value))option.remove();
   if (platformSelect) platformSelect.addEventListener("change", async () => {
     if (switchingPlatform || !currentUser || currentUser.role !== "office_admin") return;
     const target = platformSelect.value;
     platformSelect.value = activePlatform;
+    if(!['pds','sdc'].includes(target)){alert('Choose PDS or SDC. The Doorks workspace has been retired.');return;}
     if (target === activePlatform) return;
-    const pin = target === "pds" ? "" : prompt(`Enter the ${target === "sdc" ? "SDC" : "Doorks"} platform PIN:`);
-    if (pin === null) return;
     switchingPlatform = true;
     try {
-      await fetchJSON("/platforms/switch", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({platform:target,pin})});
+      await fetchJSON("/platforms/switch", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({platform:target})});
       // A full reload clears the old platform's in-memory UI and cached records.
       window.location.reload();
     } catch (err) { alert(err.message || "Unable to switch platforms"); }
@@ -4534,6 +4755,7 @@ async function apiListForms() {
     setVisible(navCustomers, false); // Accessible from Business Hub
     setVisible(navEstimateInvoice, !!role && perms.estimates);
     setVisible(navPartsList, false); // Available through Business Hub
+    setVisible(document.getElementById('navTechnicalLibrary'), activePlatform === 'pds' && ['office_admin','office','lead','tech'].includes(role));
     setVisible(navDoorLogs, !!role && perms.parts);
     setVisible(navToDoList, activePlatform !== 'pds' && !!role && ["office", "office_admin", "admin"].includes(String(role || "")));
     setVisible(navMyAssignments, !!role && ['tech', 'lead', 'office', 'office_admin', 'admin'].includes(String(role || '')) && activePlatform === 'pds');
@@ -10290,6 +10512,14 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     };
     controls.appendChild(storeOrdersLink);
 
+    // 6.02: technical documents have their own exact manufacturer/part links.
+    const technicalLibraryLink = document.createElement('button');
+    technicalLibraryLink.className = 'btn';
+    technicalLibraryLink.type = 'button';
+    technicalLibraryLink.textContent = '📚 Technical Library';
+    technicalLibraryLink.onclick = () => window.open('/pds/technical-documents', '_blank', 'noopener');
+    controls.appendChild(technicalLibraryLink);
+
     const list = document.createElement("div");
     list.style.display = "grid";
     list.style.gap = "8px";
@@ -10365,6 +10595,21 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           }catch(err){status.textContent='Website intake could not read this supplier: '+(err.message||err)+'. Enter details manually.';}
         };
         const upload=document.createElement('label');upload.style.cssText='display:grid;gap:5px;margin-top:10px';upload.textContent='Upload Part Photo (JPG, PNG, WEBP; max 5 MB)';const input=document.createElement('input');input.type='file';input.accept='.jpg,.jpeg,.png,.webp';upload.append(input);wrap.append(upload);input.onchange=async()=>{const file=input.files?.[0];if(!file)return;const status=website.querySelector('#part_url_status');if(file.size>5*1024*1024){status.textContent='Photo is larger than 5 MB';return;}try{const fd=new FormData();fd.append('file',file);const r=await fetch('/moses/part-image/pds',{method:'POST',body:fd,credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.detail||'Upload failed');wrap.querySelector('#part_image_url').value=d.url;showPhoto();status.textContent='Photo uploaded. Save the part to link it.';}catch(e){status.textContent='Photo upload failed: '+e.message;}};
+        const references = document.createElement('section');
+        references.style.cssText = 'border:1px solid #d2e2d8;border-radius:13px;background:#f5faf7;padding:15px;margin-top:16px;display:grid;gap:9px';
+        const referencesTitle = document.createElement('strong'); referencesTitle.textContent = '📚 Manuals & Technical Documents';
+        const referencesNote = document.createElement('p'); referencesNote.className = 'hint'; referencesNote.style.margin = '0';
+        referencesNote.textContent = part.id ? 'Open the manuals, parts breakdowns and installation sheets linked to this manufacturer and part number. Uploads are reviewed before Moses uses them.' : 'Save this part first, then attach manuals, installation sheets or parts breakdowns. Each document can serve multiple verified parts.';
+        references.append(referencesTitle,referencesNote);
+        if(part.id){
+          const documentsButton=document.createElement('button'); documentsButton.type='button'; documentsButton.className='btn'; documentsButton.textContent='📎 Open / Upload Documents';
+          documentsButton.onclick=()=>window.open('/pds/technical-documents?part_id='+encodeURIComponent(part.id),'_blank','noopener');
+          references.append(documentsButton);
+          fetchJSON('/pds/technical-documents/api/parts/'+encodeURIComponent(part.id)).then(result=>{if(!references.isConnected)return;const count=(result.items||[]).length;documentsButton.textContent='📎 '+count+' Document'+(count===1?'':'s')+' · Open / Upload';}).catch(()=>{referencesNote.textContent='Document links could not be loaded. Open the library to retry; part edits can still be saved.';});
+        }
+        const afterSaveLabel=document.createElement('label'); afterSaveLabel.style.cssText='display:flex;align-items:center;gap:8px;font-size:12px';
+        const afterSave=document.createElement('input');afterSave.type='checkbox';afterSave.id='part_documents_after_save';
+        const afterSaveText=document.createElement('span');afterSaveText.textContent='Open documents after saving this part';afterSaveLabel.append(afterSave,afterSaveText);references.append(afterSaveLabel);wrap.append(references);
         const actions = document.createElement("div");
         actions.style.display = "flex"; actions.style.gap = "8px"; actions.style.marginTop = "12px";
         const save = document.createElement("button"); save.className = "btn btn-orange"; save.textContent = "Save";
@@ -10375,7 +10620,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         drawerBody.appendChild(wrap);
         cancel.addEventListener("click", ()=> overlay.remove());
         save.addEventListener("click", async ()=>{
-          await apiSavePart({
+          save.disabled=true;
+          try {
+          const savedPart = await apiSavePart({
             id: part.id || "",
             item_type: wrap.querySelector('#part_item_type').value,
             store_segment: wrap.querySelector('#part_store_segment').value,
@@ -10401,6 +10648,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           });
           overlay.remove();
           refresh();
+          if(afterSave.checked && savedPart.id) location.assign('/pds/technical-documents?part_id='+encodeURIComponent(savedPart.id));
+          } catch(error) { alert('Part could not be saved: '+(error.message||error)); }
+          finally { save.disabled=false; }
         });
       });
     }
@@ -10446,7 +10696,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             await refresh();
           }catch(err){alert('Stock adjustment failed: '+(err.message||err));}
         };
-        actions.append(edit,stock);row.append(actions);
+        const manuals=document.createElement('button');manuals.className='btn';manuals.type='button';manuals.textContent='📚 Documents';manuals.title='Manuals, installation sheets and verified part references';
+        manuals.onclick=()=>window.open('/pds/technical-documents?part_id='+encodeURIComponent(p.id),'_blank','noopener');
+        actions.append(edit,stock,manuals);row.append(actions);
         list.appendChild(row);
       });
     }
@@ -16517,7 +16769,13 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       <details open style="border:1px solid #d9dee7;border-radius:10px;padding:12px"><summary style="cursor:pointer;font-weight:700">✨ AI Import — Upload or Paste Text</summary><div style="display:grid;gap:10px;margin-top:12px"><label>Upload PDF or image<input class="input" name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"></label><label>Or paste document text<textarea class="input" name="paste" rows="4" placeholder="Paste the packing slip, receipt, statement or bill text here…"></textarea></label><button class="btn" type="button" id="dvAnalyze">Analyze & Suggest Fields</button><p class="hint" id="dvAiStatus">AI results require review. File extraction needs the configured OpenAI API key.</p></div></details>
       <label>Notes / Extracted Text<textarea class="input" name="notes" rows="3" placeholder="Original text or review notes"></textarea></label><div style="display:flex;gap:8px"><button class="btn btn-orange" type="submit" id="dvSave">Save Document</button><button class="btn" type="button" id="dvCancel">Cancel</button></div><p id="dvStatus" role="status"></p></form></section>
     </div>`;
-    const q=id=>mount?vaultHost.querySelector('#'+id):el(id),form=q('dvForm');let records=[];
+    const q=id=>mount?vaultHost.querySelector('#'+id):el(id),form=q('dvForm');let records=[],sdcReceiptPreview604=null,sdcPreviewSource604=0;
+    let receiptSuggestion=null;
+    if(platform==='sdc'){
+      receiptSuggestion=document.createElement('p');receiptSuggestion.className='hint';receiptSuggestion.id='dvReceiptSuggestion604';receiptSuggestion.hidden=true;q('dvAiStatus').after(receiptSuggestion);
+      const clearSuggestion=()=>{sdcReceiptPreview604=null;sdcPreviewSource604++;receiptSuggestion.hidden=true;receiptSuggestion.textContent='';};
+      form.elements.file.addEventListener('change',clearSuggestion);form.elements.paste.addEventListener('input',clearSuggestion);form.elements.document_type.addEventListener('change',clearSuggestion);form.addEventListener('reset',clearSuggestion);
+    }
     if(mount){
       // Alternate only attaches the chosen type: no unrelated document options.
       const allowedName={estimate:'Estimate',invoice:'Invoice',purchase_order:'Purchase Order'}[initialType]||'Document';
@@ -16534,7 +16792,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     }
     q('dvFilter').value=initialType; if(libraryScope==='business'){/* Business documents may include receipts, packing slips and reference copies for numbered documents. */}else{q('dvFilter').querySelector('[value=other]')?.remove();}
     const types={receipt:'Receipt',packing_slip:'Packing Slip',vendor_bill:'Vendor Bill',statement:'Statement',estimate:'Estimate attachment',invoice:'Invoice attachment',purchase_order:'PO attachment',part_reference:'Part reference',supplier_document:'Supplier document',customer_document:'Customer document',other:'Other'};
-    function draw(){const filter=q('dvFilter').value,search=q('dvSearch').value.toLowerCase(),host=q('dvList');host.replaceChildren();const matching=records.filter(x=>(!filter||x.document_type===filter)&&(!search||[x.vendor,x.document_number,x.po_number,x.job_number,x.document_date,x.original_filename,x.notes].some(v=>String(v||'').toLowerCase().includes(search))));const count=document.createElement('p');count.className='hint';count.textContent=`${matching.length} document(s) · ${filter?types[filter]:'All types'}`;host.append(count);for(const item of matching){const card=document.createElement('div');card.className='card';card.style.margin='8px 0';const title=document.createElement('strong');title.textContent=(types[item.document_type]||'Document')+' · '+(item.vendor||'Unspecified supplier')+' · '+(item.document_number||'No number');const meta=document.createElement('p');meta.className='hint';meta.textContent=[item.document_date,item.po_number?'PO '+item.po_number:'',item.original_filename||'',item.review_status].filter(Boolean).join(' · ');card.append(title,meta);if(item.attachment){const url='/document-vault/'+platform+'/'+encodeURIComponent(item.id)+'/file';const imageFile=/\.(png|jpe?g|gif|webp|bmp)$/i.test(item.original_filename||'');const view=document.createElement('button');view.className='btn';view.textContent='View Details';view.onclick=()=>{const backdrop=document.createElement('div');backdrop.style.cssText='position:fixed;inset:0;z-index:'+(mount?'17000':'12000')+';background:#17213388;display:flex;justify-content:flex-end';const drawer=document.createElement('aside');drawer.style.cssText='background:white;width:min(720px,100vw);height:100%;overflow:auto;padding:24px;box-sizing:border-box';const heading=document.createElement('h2');heading.textContent=(types[item.document_type]||'Document')+' · '+(item.document_number||item.vendor||'Record');const close=document.createElement('button');close.className='btn';close.textContent='Close ×';close.onclick=()=>backdrop.remove();drawer.append(heading,close);for(const [label,value] of [['Supplier',item.vendor],['Document number',item.document_number],['Date',item.document_date],['Purchase order',item.po_number],['Related job',item.job_number],['Original file',item.original_filename],['Review status',item.review_status],['Notes',item.notes]]){if(!value)continue;const row=document.createElement('p');row.style.cssText='border-bottom:1px solid #e1e5eb;padding:12px 0;overflow-wrap:anywhere';const name=document.createElement('strong');name.textContent=label+': ';row.append(name,document.createTextNode(String(value)));drawer.append(row);}if(imageFile){const image=document.createElement('img');image.src=url;image.alt=item.original_filename||'Document preview';image.style.cssText='width:100%;max-height:520px;object-fit:contain;border-radius:12px';drawer.append(image);}const download=document.createElement('a');download.className='btn';download.href=url;download.target='_blank';download.rel='noopener';download.textContent='Open / Download Original';drawer.append(download);backdrop.append(drawer);backdrop.ondblclick=e=>{if(e.target===backdrop)backdrop.remove()};document.body.append(backdrop);};card.append(view);if(imageFile){const image=document.createElement('img');image.src=url;image.alt=item.original_filename||'Document preview';image.loading='lazy';image.style.cssText='display:block;max-width:220px;max-height:150px;object-fit:contain;border-radius:10px;margin:10px 0';card.append(image);}}if(item.notes){const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Notes';const body=document.createElement('p');body.textContent=item.notes;details.append(summary,body);card.append(details);}host.append(card);}}
+    function draw(){const filter=q('dvFilter').value,search=q('dvSearch').value.toLowerCase(),host=q('dvList');host.replaceChildren();const matching=records.filter(x=>(!filter||x.document_type===filter)&&(!search||[x.vendor,x.document_number,x.po_number,x.job_number,x.document_date,x.original_filename,x.notes].some(v=>String(v||'').toLowerCase().includes(search))));const count=document.createElement('p');count.className='hint';count.textContent=`${matching.length} document(s) · ${filter?types[filter]:'All types'}`;host.append(count);for(const item of matching){const card=document.createElement('div');card.className='card';card.style.margin='8px 0';const title=document.createElement('strong');title.textContent=(types[item.document_type]||'Document')+' · '+(item.vendor||'Unspecified supplier')+' · '+(item.document_number||'No number');const meta=document.createElement('p');meta.className='hint';meta.textContent=[item.document_date,item.po_number?'PO '+item.po_number:'',item.original_filename||'',item.review_status].filter(Boolean).join(' · ');card.append(title,meta);if(item.attachment){const url='/document-vault/'+platform+'/'+encodeURIComponent(item.id)+'/file';const imageFile=/\.(png|jpe?g|gif|webp|bmp)$/i.test(item.original_filename||'');const view=document.createElement('button');view.className='btn';view.textContent='View Details';view.onclick=()=>{const backdrop=document.createElement('div');backdrop.style.cssText='position:fixed;inset:0;z-index:'+(mount?'17000':'12000')+';background:#17213388;display:flex;justify-content:flex-end';const drawer=document.createElement('aside');drawer.style.cssText='background:white;width:min(720px,100vw);height:100%;overflow:auto;padding:24px;box-sizing:border-box';const heading=document.createElement('h2');heading.textContent=(types[item.document_type]||'Document')+' · '+(item.document_number||item.vendor||'Record');const close=document.createElement('button');close.className='btn';close.textContent='Close ×';close.onclick=()=>backdrop.remove();drawer.append(heading,close);for(const [label,value] of [['Supplier',item.vendor],['Document number',item.document_number],['Date',item.document_date],['Purchase order',item.po_number],['Related job',item.job_number],['Original file',item.original_filename],['Review status',item.review_status],['Notes',item.notes]]){if(!value)continue;const row=document.createElement('p');row.style.cssText='border-bottom:1px solid #e1e5eb;padding:12px 0;overflow-wrap:anywhere';const name=document.createElement('strong');name.textContent=label+': ';row.append(name,document.createTextNode(String(value)));drawer.append(row);}if(imageFile){const image=document.createElement('img');image.src=url;image.alt=item.original_filename||'Document preview';image.style.cssText='width:100%;max-height:520px;object-fit:contain;border-radius:12px';drawer.append(image);}const download=document.createElement('a');download.className='btn';download.href=url;download.target='_blank';download.rel='noopener';download.textContent='Open / Download Original';drawer.append(download);backdrop.append(drawer);backdrop.ondblclick=e=>{if(e.target===backdrop)backdrop.remove()};document.body.append(backdrop);};card.append(view);if(imageFile){const image=document.createElement('img');image.src=url;image.alt=item.original_filename||'Document preview';image.loading='lazy';image.style.cssText='display:block;max-width:220px;max-height:150px;object-fit:contain;border-radius:10px;margin:10px 0';card.append(image);}}if(item.notes){const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Notes';const body=document.createElement('p');body.textContent=item.notes;details.append(summary,body);card.append(details);}if(platform==='sdc'&&!mount&&['receipt','statement'].includes(item.document_type)){const actions=document.createElement('div');actions.style.cssText='display:flex;gap:9px;flex-wrap:wrap;margin-top:12px';const record=document.createElement('button');record.type='button';record.className='btn';record.textContent=item.document_type==='statement'?'Record a transaction':'Record expense';record.onclick=()=>renderSdcSpending604({document:item});const link=document.createElement('button');link.type='button';link.className='btn';link.textContent='Link existing expense';link.onclick=()=>renderSdcSpending604({document:item,linkExisting:true});const note=document.createElement('p');note.className='hint';note.textContent='This saved document is evidence. Spending changes only after you review and save an expense.';actions.append(record,link);card.append(actions,note);}host.append(card);}}
     q('dvFilter').onchange=draw;q('dvSearch').oninput=draw;
     q('dvNew').onclick=()=>{form.reset();form.elements.document_type.value=q('dvFilter').value||initialType||(libraryScope==='business'?'other':'receipt');q('dvEditor').hidden=false;q('dvStatus').textContent='';q('dvEditor').scrollIntoView({behavior:'smooth',block:'start'});};
     if(platform==='pds'&&window.__pdsJobImportedPO){
@@ -16556,8 +16814,15 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     }
 
     q('dvCancel').onclick=()=>q('dvEditor').hidden=true;
-    q('dvAnalyze').onclick=async()=>{const status=q('dvAiStatus'),button=q('dvAnalyze'),file=form.elements.file.files[0],paste=form.elements.paste.value.trim();if(!file&&!paste){status.textContent='Select a file or paste text first.';return;}button.disabled=true;status.textContent='Analyzing…';try{let result;if(file){const fd=new FormData();fd.append('document_type',form.elements.document_type.value);fd.append('file',file);const response=await fetch('/document-vault/'+platform+'/preview-file',{method:'POST',body:fd,credentials:'same-origin'});result=await response.json();if(!response.ok)throw new Error(result.detail||'AI extraction failed');}else{result=await fetchJSON('/document-vault/'+platform+'/preview-text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({document_type:form.elements.document_type.value,text:paste})});}for(const [key,value] of Object.entries(result.fields||{})){if(form.elements[key]&&value&&!form.elements[key].value)form.elements[key].value=value;}if(paste&&!form.elements.notes.value)form.elements.notes.value=paste.slice(0,4000);status.textContent=(result.source||'Suggestions')+' — '+(result.message||'Review before saving.');}catch(e){status.textContent=e.message||String(e);}finally{button.disabled=false;}};
-    form.onsubmit=async e=>{e.preventDefault();const save=q('dvSave');save.disabled=true;q('dvStatus').textContent='Saving…';try{const fd=new FormData();for(const name of ['document_type','vendor','document_number','document_date','po_number','job_number'])fd.append(name,form.elements[name].value);fd.append('notes',form.elements.notes.value||form.elements.paste.value.slice(0,4000));fd.append('library_scope',libraryScope);if(form.elements.file.files[0])fd.append('file',form.elements.file.files[0]);const response=await fetch('/document-vault/'+platform,{method:'POST',body:fd,credentials:'same-origin'});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Save failed');q('dvEditor').hidden=true;await refresh();}catch(err){q('dvStatus').textContent=err.message||String(err);}finally{save.disabled=false;}};
+    q('dvAnalyze').onclick=async()=>{const status=q('dvAiStatus'),button=q('dvAnalyze'),file=form.elements.file.files[0],paste=form.elements.paste.value.trim();if(!file&&!paste){status.textContent='Select a file or paste text first.';return;}button.disabled=true;status.textContent='Analyzing…';const previewSource=sdcPreviewSource604;try{let result;if(file){const fd=new FormData();fd.append('document_type',form.elements.document_type.value);fd.append('file',file);const response=await fetch('/document-vault/'+platform+'/preview-file',{method:'POST',body:fd,credentials:'same-origin'});result=await response.json();if(!response.ok)throw new Error(result.detail||'AI extraction failed');}else{result=await fetchJSON('/document-vault/'+platform+'/preview-text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({document_type:form.elements.document_type.value,text:paste})});}if(platform==='sdc'&&previewSource!==sdcPreviewSource604){status.textContent='The source changed while it was being read. Analyze the selected document again.';return;}
+      if(platform==='sdc'&&form.elements.document_type.value==='receipt'){
+        sdcReceiptPreview604=result.fields||{};const amount=sdcReceiptPreview604.amount??sdcReceiptPreview604.total,currency=String(sdcReceiptPreview604.currency||'').toUpperCase();
+        receiptSuggestion.hidden=amount===null||amount===undefined||amount==='';receiptSuggestion.textContent=receiptSuggestion.hidden?'':'Receipt amount suggestion: '+String(amount)+(currency?' '+currency:' — currency not identified')+'. Saving this document does not record spending. Review and save its expense next.';
+      }
+      for(const [key,value] of Object.entries(result.fields||{})){if(form.elements[key]&&value&&!form.elements[key].value)form.elements[key].value=value;}if(paste&&!form.elements.notes.value)form.elements.notes.value=paste.slice(0,4000);status.textContent=(result.source||'Suggestions')+' — '+(result.message||'Review before saving.');}catch(e){status.textContent=e.message||String(e);}finally{button.disabled=false;}};
+    form.onsubmit=async e=>{e.preventDefault();const save=q('dvSave');save.disabled=true;q('dvStatus').textContent='Saving…';try{const fd=new FormData();for(const name of ['document_type','vendor','document_number','document_date','po_number','job_number'])fd.append(name,form.elements[name].value);fd.append('notes',form.elements.notes.value||form.elements.paste.value.slice(0,4000));fd.append('library_scope',libraryScope);if(platform==='sdc'&&form.elements.document_type.value==='receipt'&&sdcReceiptPreview604)fd.append('extracted_json',JSON.stringify(sdcReceiptPreview604));if(form.elements.file.files[0])fd.append('file',form.elements.file.files[0]);const response=await fetch('/document-vault/'+platform,{method:'POST',body:fd,credentials:'same-origin'});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Save failed');q('dvEditor').hidden=true;await refresh();if(platform==='sdc'&&!mount&&['receipt','statement'].includes(result.item?.document_type)){
+        const notice=document.createElement('div');notice.className='card';notice.style.cssText='padding:18px;background:#fff5eb;border:1px solid #f0d4bb';notice.setAttribute('role','status');const heading=document.createElement('strong');heading.textContent=(result.item.document_type==='statement'?'Statement':'Receipt')+' saved';const text=document.createElement('p');text.className='hint';text.textContent='The document is saved. Review a new expense or link one you already recorded to include this evidence.';const actions=document.createElement('div');actions.style.cssText='display:flex;gap:9px;flex-wrap:wrap';for(const [name,linkExisting]of [[result.item.document_type==='statement'?'Review a transaction':'Review expense',false],['Link existing expense',true]]){const b=document.createElement('button');b.type='button';b.className='btn'+(!linkExisting?' btn-orange':'');b.textContent=name;b.onclick=()=>renderSdcSpending604({document:result.item,linkExisting});actions.append(b);}notice.append(heading,text,actions);q('dvList').prepend(notice);notice.scrollIntoView({behavior:'smooth',block:'nearest'});
+      }}catch(err){q('dvStatus').textContent=err.message||String(err);}finally{save.disabled=false;}};
     async function refresh(){const result=await fetchJSON('/document-vault/'+platform+'?library_scope='+encodeURIComponent(libraryScope));records=result.items||[];draw();}
     try{await refresh();}catch(err){q('dvList').textContent='Unable to load document library: '+(err.message||err);}
   }
@@ -16727,7 +16992,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     return renderUnifiedPurchaseOrders('pds',false,()=>renderEstimatePage(),host);
   }
 
-  async function renderUnifiedPurchaseOrders(platform,openNew=false,backAction=null,container=null){
+  async function renderUnifiedPurchaseOrders(platform,openNew=false,backAction=null,container=null,sdcTicket=null){
     if(platform!=='pds'&&activePlatform!==platform)return;
     const canManagePO=['office','office_admin'].includes(String(currentUser?.role||''));
     const isPds=platform==='pds',company=platform==='pds'?'Priority Door Systems':platform==='sdc'?'Saddleback Design Co.':'Doorks';
@@ -16745,7 +17010,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     if(platform==='doorks'||platform==='sdc'||platform==='pds'){const editor=container.querySelector('#upoEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Purchase order editor');}
     const q=id=>container.querySelector('#'+id),money=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
     const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    const fields=[['vendor','Supplier'],['vendor_address','Supplier Address'],['ship_to','Ship To Address'],['customer','Customer / Project'],['work_order_number','Job Number'],['sro_number','SRO #'],['salesperson','Salesperson'],['date','PO Date'],['expected_date','Needed By'],['status','Order Status'],['tracking_number','Tracking Number'],['arrival_date','Expected Arrival'],['payment_status','Payment Status'],['notes','Notes']];
+    const fields=[['vendor','Supplier'],['vendor_address','Supplier Address'],['ship_to','Ship To Address'],['customer','Customer / Project'],['work_order_number',platform==='sdc'?'Order #':'Job Number'],['sro_number','SRO #'],['salesperson','Salesperson'],['date','PO Date'],['expected_date','Needed By'],['status','Order Status'],['tracking_number','Tracking Number'],['arrival_date','Expected Arrival'],['payment_status','Payment Status'],['notes','Notes']];
     const mainKeys=new Set(['vendor','vendor_address','ship_to','customer','work_order_number','date','expected_date','status','tracking_number','arrival_date']);
     const advanced=document.createElement('details');advanced.style.cssText='margin-top:14px;border:1px solid #d9dee7;border-radius:12px;padding:12px';
     advanced.innerHTML='<summary style="cursor:pointer;font-weight:700">Additional Details — SRO, salesperson, status, payment & notes</summary>';
@@ -16908,13 +17173,19 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const list=document.createElement('datalist');list.id='upoDoorksParts';for(const part of doorksParts){const opt=document.createElement('option');opt.value=part.sku||part.part_number||part.name||'';opt.label=part.description||'';list.append(opt);}q('upoLines').after(list);
     }
     q('upoTax').oninput=total;q('upoShipping').oninput=total;q('upoAddLine').onclick=()=>addLine();
-    const close=()=>{q('upoEditor').hidden=true;q('upoDetails').hidden=true;};q('upoClose').onclick=close;q('upoCancel').onclick=close;q('upoDetailsClose').onclick=close;
+    const close=()=>{q('upoEditor').hidden=true;q('upoDetails').hidden=true;if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};q('upoClose').onclick=close;q('upoCancel').onclick=close;q('upoDetailsClose').onclick=close;
+    if(platform==='sdc'&&sdcTicket)q('upoBack').textContent='← Back to Order';
     q('upoBack').onclick=()=>backAction?backAction():isPds?renderEstimatePage():renderBusinessHub(platform);
     el('upoReceiving').onclick=()=>renderPoReceiving(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));
     const edit=item=>{if(!canManagePO)return;editing=item;viewing=null;q('upoDetails').hidden=true;q('upoEditor').hidden=false;q('upoEditorTitle').textContent=item?'Edit '+item.po_number:'New Purchase Order';form.reset();q('upoLines').replaceChildren();
       for(const [key] of fields){let value=item?.[key]??'';if(key==='work_order_number')value=item?.work_order_number||item?.work_order||'';if(key==='expected_date')value=item?.expected_date||item?.needed_by||'';form.elements[key].value=value;}
       if(!item&&platform==='doorks'&&window.__doorksJobDraft){const job=window.__doorksJobDraft;form.elements.customer.value=job.customer;form.elements.work_order_number.value=job.job_number;form.elements.notes.value=job.description;customerSearch.value=job.customer;window.__doorksJobDraft=null;}
       if(!item){form.elements.ship_to.value=platform==='doorks'?(poDefaults.default_ship_to||poDefaults.business_address||company+'\n'+address):company+'\n'+address;form.elements.date.value=new Date().toLocaleDateString('en-CA');if(window.__doorksAiIntakeDraft?.platform===platform&&window.__doorksAiIntakeDraft?.type==='purchase_order'){form.elements.notes.value=window.__doorksAiIntakeDraft.text;window.__doorksAiIntakeDraft=null;}}
+      if(platform==='sdc'){
+        const order=sdcTicket?.order;form.dataset.sdcOrderId=String(item?.source_order_id||order?.id||'');
+        if(!item&&order){form.elements.customer.value=order.customer||order.customer_name||'';customerSearch.value=form.elements.customer.value;form.elements.work_order_number.value=order.order_number||order.ref||order.job_number||order.work_order_number||order.id;form.elements.notes.value=order.description||order.item||'';}
+        form.elements.work_order_number.readOnly=!!form.dataset.sdcOrderId;
+      }
       form.dataset.linkedJobId=String(item?.job_id||'');
       if(!item&&platform==='pds'&&window.__pdsJobPODraft){
         const ref=window.__pdsJobPODraft;window.__pdsJobPODraft=null;
@@ -17053,6 +17324,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const data=Object.fromEntries(fields.map(([key])=>[key,String(form.elements[key].value||'').trim()]));
       data.line_items=raw;data.tax=String(q('upoTax').value||0);data.shipping=String(q('upoShipping').value||0);data.quantity=String(lines.reduce((n,x)=>n+x.quantity,0));data.unit_cost=String(lines.length===1?lines[0].rate:0);data.description=lines.map(x=>[x.item,x.description].filter(Boolean).join(' — ')).join('; ').slice(0,3900);
       data.supplier_id=supplierSelect.value;data.vendor_id=supplierSelect.value;data.total=String(total());data.amount=data.total;
+      if(platform==='sdc'&&form.dataset.sdcOrderId)data.source_order_id=form.dataset.sdcOrderId;
       if(isPds){
         data.work_order=data.work_order_number;
         data.job_id=data.work_order_number?form.dataset.linkedJobId||'':'';
@@ -17066,11 +17338,12 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       // returning a successful PO; do not create a second browser-side link.
       if(isPds&&data.work_order&&(!saved.job_id||String(saved.work_order||saved.work_order_number||'')!==String(data.work_order||'')))
         throw Error('PO saved but verified ticket linkage is missing. Do not create a duplicate; review '+(saved.po_number||'the PO')+'.');
-      await reload();const found=orders.find(x=>x.id===saved.id)||saved;show(found);
+      await reload();if(platform==='sdc'&&sdcTicket?.reopen){await sdcTicket.reopen();return;}const found=orders.find(x=>x.id===saved.id)||saved;show(found);
     }catch(e){msg.textContent='Could not save PO: '+(e.message||e);}finally{button.disabled=false;}};
     try{const result=await fetchJSON(supplierEndpoint);suppliers=(result.items||[]).filter(x=>platform!=='doorks'||!String(x.vendor_type||x.type||x.category||'').trim()||/supplier|distributor|material|manufacturer/i.test(String(x.vendor_type||x.type||x.category||'')));for(const supplier of suppliers){const option=document.createElement('option');option.value=supplier.id;option.textContent=supplier.name||'Unnamed';supplierSelect.append(option);const suggestion=document.createElement('option');suggestion.value=supplier.name||'';supplierOptions.append(suggestion);}}catch(e){console.warn('Supplier lookup unavailable',e);}
     try{const result=await fetchJSON(isPds?'/crm/customers':'/workspaces/'+platform+'/customers');customers=Array.isArray(result)?result:(result.items||result.customers||[]);for(const customer of customers){const option=document.createElement('option');option.value=customer.name||customer.customer||'';customerOptions.append(option);}}catch(e){console.warn('Customer lookup unavailable',e);}
     await reload(); // editor opened once above; do not clear ticket prefill.
+    if(platform==='sdc'&&sdcTicket?.recordId){const target=orders.find(row=>row.id===sdcTicket.recordId);if(target)show(target);else q('upoList').textContent='The linked purchase order is no longer available.';}
   }
 
   function renderInvoicePage() {
@@ -18399,6 +18672,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
   if (navCustomers) navCustomers.addEventListener("click", renderCustomersView);
   if (navContacts) navContacts.addEventListener("click", renderContactsView);
   if (navPartsList) navPartsList.addEventListener("click", renderPartsListView);
+  document.getElementById('navTechnicalLibrary')?.addEventListener('click',()=>window.open('/pds/technical-documents','_blank','noopener'));
   if (navDoorLogs) navDoorLogs.addEventListener("click", renderDoorLogsView);
 
 

@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timezone, date, time
 from hashlib import sha256
 from fastapi import HTTPException
+from app.services.workspace_retirement import require_active_workspace
 
 STATUSES = ('Open', 'In Production', 'Shipped', 'Delivered')
 DOORKS_STATUSES = ('Dispatch', 'Scheduled', 'In Progress', 'To Be Quoted', 'Quote Sent', 'Approved', 'Parts on Order', 'To Be Invoiced', 'Invoiced', 'Complete', 'Cancelled')
@@ -23,6 +24,7 @@ def enabled(platform='sdc'):
 def _guard(request, platform='sdc'):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in required')
+    require_active_workspace(platform)
     if platform not in ('sdc', 'doorks') or request.session.get('active_platform') != platform or getattr(request.state, 'auth_role', None) != 'office_admin':
         raise HTTPException(403, 'Active workspace office-admin required')
     if not enabled(platform):

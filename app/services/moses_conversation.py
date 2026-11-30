@@ -37,6 +37,10 @@ def followup(request, message: str, context: dict | None) -> dict | None:
         return {'answer': 'That action reference is invalid. Open Moses approvals to select a saved action.',
                 'action_verified': False, 'read_only': True}
     kind, pid, platform = (context[k] for k in ('kind', 'proposal_id', 'workspace'))
+    if platform == 'doorks':
+        return {'answer': ('That action belongs to the retired Doorks workspace. '
+                           'It cannot be resumed in PDS or SDC. No action has been changed.'),
+                'action_verified': False, 'read_only': True}
     if (not isinstance(kind, str) or kind not in _ACTION_KINDS or
             not isinstance(pid, str) or not re.fullmatch(r'[a-f0-9]{32}', pid) or
             platform not in ('pds', 'doorks', 'sdc')):

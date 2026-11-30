@@ -7,7 +7,7 @@ from app.services import moses_stripe as stripe
 from tests.test_moses_stripe import setup as stripe_setup, mock_session
 
 
-def setup(tmp_path, monkeypatch, platform='doorks'):
+def setup(tmp_path, monkeypatch, platform='sdc'):
     request = stripe_setup(tmp_path, monkeypatch, platform)
     monkeypatch.setenv('MOSES_INVOICE_SEND_ENABLED', 'true')
     monkeypatch.setenv('MOSES_EMAIL_PROVIDER', 'resend')
@@ -30,7 +30,7 @@ def setup(tmp_path, monkeypatch, platform='doorks'):
     return request, path
 
 
-@pytest.mark.parametrize('platform', ['doorks', 'sdc'])
+@pytest.mark.parametrize('platform', ['sdc'])
 def test_email_approval_pdf_and_ap_address(tmp_path, monkeypatch, platform):
     request, path = setup(tmp_path, monkeypatch, platform)
     delivered = []
@@ -50,35 +50,35 @@ def test_email_approval_pdf_and_ap_address(tmp_path, monkeypatch, platform):
 
 def test_rejection_stale_amount_and_uncertain_delivery(tmp_path, monkeypatch):
     req, path = setup(tmp_path, monkeypatch)
-    p = mail.propose(req, 'doorks', 'inv1')['proposal']
-    assert mail.decide(req, 'doorks', p['id'], False)['state'] == 'rejected'
-    p = mail.propose(req, 'doorks', 'inv1')['proposal']
+    p = mail.propose(req, 'sdc', 'inv1')['proposal']
+    assert mail.decide(req, 'sdc', p['id'], False)['state'] == 'rejected'
+    p = mail.propose(req, 'sdc', 'inv1')['proposal']
     data = json.loads(path.read_text()); data[0]['total'] = '130.50'; path.write_text(json.dumps(data))
-    with pytest.raises(HTTPException): mail.decide(req, 'doorks', p['id'], True)
+    with pytest.raises(HTTPException): mail.decide(req, 'sdc', p['id'], True)
     data[0]['total'] = '125.50'; path.write_text(json.dumps(data))
-    p = mail.propose(req, 'doorks', 'inv1')['proposal']
+    p = mail.propose(req, 'sdc', 'inv1')['proposal']
     monkeypatch.setattr(mail, '_transmit', lambda *args: (_ for _ in ()).throw(TimeoutError()))
-    assert mail.decide(req, 'doorks', p['id'], True)['state'] == 'uncertain'
-    with pytest.raises(HTTPException): mail.propose(req, 'doorks', 'inv1')
+    assert mail.decide(req, 'sdc', p['id'], True)['state'] == 'uncertain'
+    with pytest.raises(HTTPException): mail.propose(req, 'sdc', 'inv1')
 
 
 def test_paid_disabled_and_isolated(tmp_path, monkeypatch):
     req, _ = setup(tmp_path, monkeypatch)
-    req.session['active_platform'] = 'sdc'
-    with pytest.raises(HTTPException) as exc: mail.propose(req, 'doorks', 'inv1')
+    req.session['active_platform'] = 'pds'
+    with pytest.raises(HTTPException) as exc: mail.propose(req, 'sdc', 'inv1')
     assert exc.value.status_code == 403
-    req.session['active_platform'] = 'doorks'
+    req.session['active_platform'] = 'sdc'
     monkeypatch.delenv('MOSES_INVOICE_SEND_ENABLED')
-    with pytest.raises(HTTPException) as exc: mail.propose(req, 'doorks', 'inv1')
+    with pytest.raises(HTTPException) as exc: mail.propose(req, 'sdc', 'inv1')
     assert exc.value.status_code == 503
     monkeypatch.setenv('MOSES_INVOICE_SEND_ENABLED', 'true')
     # A paid checkout is no longer an active link and may not be emailed.
-    path = req.app.state.data_dir/'business_workspaces'/'doorks'/'moses_stripe_checkout.json'
+    path = req.app.state.data_dir/'business_workspaces'/'sdc'/'moses_stripe_checkout.json'
     rows = json.loads(path.read_text()); rows[0]['state'] = 'paid'; path.write_text(json.dumps(rows))
-    with pytest.raises(HTTPException) as exc: mail.propose(req, 'doorks', 'inv1')
+    with pytest.raises(HTTPException) as exc: mail.propose(req, 'sdc', 'inv1')
     assert exc.value.status_code == 409
 
-@pytest.mark.parametrize('platform', ['doorks', 'sdc'])
+@pytest.mark.parametrize('platform', ['sdc'])
 def test_moses_invoice_email_tool_only_prepares_request(tmp_path, monkeypatch, platform):
     import sys
     from types import SimpleNamespace
@@ -117,7 +117,7 @@ def test_pds_agent_does_not_have_invoice_mail_tool(tmp_path, monkeypatch):
     import sys
     from types import SimpleNamespace
     from app.services import moses_agent
-    from tests.test_moses_doorks_actions import req
+    from tests.test_moses_invoice_recipient import req
     captured = {}
     class FakeAgent:
         def __init__(self, **kwargs): captured.update(kwargs)

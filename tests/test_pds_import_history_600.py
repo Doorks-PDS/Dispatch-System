@@ -70,7 +70,7 @@ def test_real_file_import_keeps_verified_source_and_read_only_created_ids(accoun
     assert po.preview_import(batch,req)['duplicate_count']==1
     req.state.auth_user={'id':'admin-1','name':'Renamed Admin','email':'new@example.test'}
     result=po.commit_import(batch,req)
-    assert result['created']==1 and result['skipped']==1 and result['history_only']
+    assert result['created']==1 and result['skipped']==1 and result['history_only']==(kind!='vendors')
     detail=history.batch_detail(req,result['batch_id'])
     assert detail['uploader']=={'id':'admin-1','display_name':'Upload Admin','email':'admin@example.test'}
     assert detail['uploaded_at'] and detail['source']['filename']==kind+'-upload.csv'
@@ -78,21 +78,24 @@ def test_real_file_import_keeps_verified_source_and_read_only_created_ids(accoun
     assert detail['source']['bytes']==len(raw) and detail['source']['rows']==2
     assert detail['result']['added']==1 and detail['result']['selected']==2
     assert {r['id'] for r in detail['created']}=={r['id'] for r in saved_rows(req,kind)}
-    assert detail['created'][0]['description'] and not detail['review_token']
-    assert not any(detail[k] for k in ('removal_supported','can_undo','can_restore','can_restage'))
-    assert next(r for r in history.list_batches(req)['items'] if r['batch_id']==result['batch_id'])['history_only']
+    assert detail['created'][0]['description'] and bool(detail['review_token'])==(kind=='vendors')
+    assert detail['removal_supported']==detail['can_undo']==(kind=='vendors')
+    assert not detail['can_restore'] and not detail['can_restage']
+    assert next(r for r in history.list_batches(req)['items'] if r['batch_id']==result['batch_id'])['history_only']==(kind!='vendors')
     folder=Path(req.app.state.data_dir)/'pds_import_batches'/result['batch_id']
     assert (folder/'source.upload').read_bytes()==raw
     assert json.loads((folder/'before-import.json').read_text())['items']==[]
-    for call in (
-        lambda:history.undo_preview(req,result['batch_id'],history.BatchReview(review_token='a'*32)),
-        lambda:history.restore_preview(req,result['batch_id']),
-        lambda:history.restage_batch(req,result['batch_id']),
-        lambda:history.undo_batch(req,result['batch_id'],history.BatchConfirm(preview_token='b'*32,confirm=True,confirmation_text='REMOVE '+result['batch_id'][:8])),
-        lambda:history.restore_batch(req,result['batch_id'],history.BatchConfirm(preview_token='b'*32,confirm=True)),
-    ):
-        with pytest.raises(HTTPException) as error:call()
-        assert error.value.status_code==409
+    if kind!='vendors':
+        for call in (
+            lambda:history.undo_preview(req,result['batch_id'],history.BatchReview(review_token='a'*32)),
+            lambda:history.restore_preview(req,result['batch_id']),
+            lambda:history.restage_batch(req,result['batch_id']),
+            lambda:history.undo_batch(req,result['batch_id'],history.BatchConfirm(preview_token='b'*32,confirm=True,confirmation_text='REMOVE '+result['batch_id'][:8])),
+            lambda:history.restore_batch(req,result['batch_id'],history.BatchConfirm(preview_token='b'*32,confirm=True)),
+        ):
+            with pytest.raises(HTTPException) as error:call()
+            assert error.value.status_code==409
+
     before=copy.deepcopy(saved_rows(req,kind))
     assert po.commit_import(batch,req)=={'duplicate':True,**result}
     assert saved_rows(req,kind)==before
@@ -231,7 +234,7 @@ def test_actual_http_file_preview_source_token_round_trip(account):
         assert result.status_code==200,result.text
         detail=client.get('/pds/import/batches/'+result.json()['batch_id']).json()
         assert detail['source']['filename']=='suppliers.csv' and detail['uploader']['id']=='http-admin'
-        assert detail['history_only'] and detail['result']['added']==1
+        assert detail['removal_supported'] and not detail['history_only'] and detail['result']['added']==1
 
 
 def test_main_import_entry_uses_embedded_review_and_retains_source_token():

@@ -25,8 +25,7 @@ def seed(tmp_path, platform='sdc'):
     return path,original
 
 
-@pytest.mark.parametrize('platform,flag', [('sdc','DOORKS_SDC_MOSES_ACTIONS_ENABLED'),
-                                            ('doorks','DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED')])
+@pytest.mark.parametrize('platform,flag', [('sdc','DOORKS_SDC_MOSES_ACTIONS_ENABLED')])
 def test_propose_approve_invoice_confirms_existing_workflow(tmp_path,monkeypatch,platform,flag):
     monkeypatch.setenv(flag,'true')
     path,original=seed(tmp_path,platform)
@@ -72,6 +71,23 @@ def test_rejection_stale_and_unapproved(tmp_path,monkeypatch):
         moses_actions.decide(r,p['id'],True)
     assert err.value.status_code==409
     assert len(json.loads(path.read_text()))==2
+
+
+def test_retired_doorks_cannot_create_or_recover_an_invoice_proposal(tmp_path,monkeypatch):
+    monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED','true')
+    path,_=seed(tmp_path,'doorks')
+    before={str(p.relative_to(tmp_path)):p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
+    req=request(tmp_path,'doorks')
+    for call in (
+        lambda:moses_actions.propose_invoice(req,'est-1','doorks'),
+        lambda:moses_actions.pending(req,'doorks'),
+        lambda:moses_actions.recover(req,'doorks'),
+        lambda:moses_actions.decide(req,'a'*32,True,'doorks'),
+    ):
+        with pytest.raises(HTTPException) as err:call()
+        assert err.value.status_code==410
+    assert {str(p.relative_to(tmp_path)):p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}==before
+    assert not (path.parent/'moses_action_proposals.json').exists()
 
 
 def test_recovery_after_invoice_write_before_proposal_finalization(tmp_path,monkeypatch):

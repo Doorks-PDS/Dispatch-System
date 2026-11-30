@@ -11,6 +11,7 @@ from typing import Optional
 import httpx
 from fastapi import APIRouter, Request, Header, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse, Response
+from app.services.pds_supplier_archive import write_guard, validate_references
 
 router = APIRouter(prefix='/accounting', tags=['accounting'])
 _lock=RLock()
@@ -22,6 +23,10 @@ def require_office(request:Request, key:Optional[str]=None, pin=True):
         request.app.state.require_key(key)
     if getattr(request.state,'auth_role',None) not in ('office','office_admin'):
         raise HTTPException(403,'Accounting is restricted to office and office admin')
+    # This router always reads/writes PDS accounting storage. SDC has a separate
+    # finance router, and a previously unlocked PDS PIN must not cross workspaces.
+    if request.session.get('active_platform') != 'pds':
+        raise HTTPException(403,'Switch to the PDS workspace for PDS accounting')
     if pin:
         uid=str((getattr(request.state,'auth_user',None) or {}).get('id') or '')
         if not uid or request.session.get('accounting_pin_user') != uid:
@@ -115,7 +120,8 @@ def listing(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
 async def create(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
     require_office(request,x_api_key)
     item=sanitize(kind,await request.json());item.update(id=uuid.uuid4().hex,created_at=datetime.now(timezone.utc).isoformat())
-    with _lock:
+    with write_guard(request), _lock:
+        validate_references(request,item)
         base=paths(request);items=read(base,kind);items.append(item);write(base,kind,items)
     return {'ok':True,'item':item}
 
@@ -123,11 +129,12 @@ async def create(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
 async def update(kind:str,item_id:str,request:Request,x_api_key:Optional[str]=Header(None)):
     require_office(request,x_api_key)
     changes=await request.json()
-    with _lock:
+    with write_guard(request), _lock:
         base=paths(request);items=read(base,kind)
         item=next((i for i in items if i.get('id')==item_id),None)
         if item is None:raise HTTPException(404,'Record not found')
         combined={**item,**changes};clean=sanitize(kind,combined)
+        validate_references(request,clean)
         item.update(clean);item['updated_at']=datetime.now(timezone.utc).isoformat();write(base,kind,items)
     return {'ok':True,'item':item}
 

@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, Request, Uploa
 from fastapi.responses import FileResponse, Response
 import csv
 import io
+from app.services.pds_supplier_archive import write_guard, validate_references
 
 router = APIRouter(prefix="/receipts", tags=["receipts"])
 _lock = Lock()
@@ -102,7 +103,8 @@ async def create_receipt(
         "uploaded_by_id": str(user.get('id') or ''),
         "authorization_status": "Pending Authorization",
     }
-    with _lock:
+    with write_guard(request), _lock:
+        validate_references(request,record)
         target = base / filename
         target.write_bytes(data)
         try:
@@ -218,7 +220,7 @@ async def edit_receipt(request: Request, receipt_id: str, x_api_key: Optional[st
     if not isinstance(changes, dict) or any(k not in allowed for k in changes):
         raise HTTPException(400, "Invalid receipt fields")
     base, index = _paths(request)
-    with _lock:
+    with write_guard(request), _lock:
         items = _load(index)
         item = next((x for x in items if x.get("id") == receipt_id), None)
         if item is None:
@@ -243,6 +245,7 @@ async def edit_receipt(request: Request, receipt_id: str, x_api_key: Optional[st
             item.pop("authorized_by", None)
             item.pop("authorized_at", None)
         item["updated_at"] = datetime.now(timezone.utc).isoformat()
+        validate_references(request,item)
         tmp = index.with_suffix(".tmp")
         tmp.write_text(json.dumps(items, indent=2), encoding="utf-8")
         tmp.replace(index)

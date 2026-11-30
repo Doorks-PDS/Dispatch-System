@@ -18,6 +18,7 @@ import os
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from app.services.pds_supplier_archive import write_guard, validate_references, is_archived
 
 router = APIRouter(prefix='/pds-supplier-quotes', tags=['pds-supplier-quotes'])
 STATES = {'draft', 'awaiting_supplier', 'quote_received', 'ready_for_estimate', 'closed'}
@@ -74,7 +75,7 @@ def _folder(request):
 def _locked(request):
     folder = _folder(request)
     folder.mkdir(parents=True, exist_ok=True)
-    with (folder / 'lock').open('a+') as handle:
+    with write_guard(request), (folder / 'lock').open('a+') as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             yield folder / 'requests.json'
@@ -114,7 +115,7 @@ def _supplier(request, supplier_id, supplier_name, supplier_email):
     from app.routers.pds_purchase_orders import _read as read, _supplier_path
     saved = read(_supplier_path(request), [])
     if supplier_id:
-        record = next((s for s in saved if str(s.get('id')) == supplier_id and not s.get('deactivated_at')), None)
+        record = next((s for s in saved if str(s.get('id')) == supplier_id and not s.get('deactivated_at') and not is_archived(s)), None)
         if not record:
             raise HTTPException(422, 'Select an active saved supplier')
         # Never let an arbitrary email override a saved supplier identity.
@@ -182,6 +183,10 @@ def create_quote(payload: QuoteDraft, request: Request):
            'history': [{'status': 'draft', 'at': now, 'by': actor['name'],
                         'action': 'created', 'note': 'Request saved; no email sent'}]}
     with _locked(request) as path:
+        # Recheck under the archive lock; the supplier may have changed since
+        # request validation, and a new reference must not race batch removal.
+        row['supplier_name'],row['supplier_email']=_supplier(request,payload.supplier_id,payload.supplier_name,payload.supplier_email)
+        validate_references(request,row)
         rows = _read(path)
         rows.append(row)
         _save(path, rows)
@@ -253,6 +258,8 @@ def edit_quote_draft(quote_id: str, payload: QuoteDraft, request: Request):
     actor = _auth(request, write=True)
     name, email = _supplier(request, payload.supplier_id, payload.supplier_name, payload.supplier_email)
     with _locked(request) as path:
+        name,email=_supplier(request,payload.supplier_id,payload.supplier_name,payload.supplier_email)
+        validate_references(request,{'supplier_id':payload.supplier_id,'supplier_name':name})
         rows = _read(path)
         row = _find_quote(rows, quote_id)
         if row.get('status') != 'draft':

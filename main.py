@@ -18,6 +18,7 @@ from starlette.responses import FileResponse
 
 from app.services.atlas_chat import handle_chat
 from app.services.storage import get_repo_data_dir, get_writable_data_dir
+from app.services.workspace_retirement import retirement_response
 
 try:
     from app.services.forms_library import list_forms as _list_forms  # type: ignore
@@ -59,6 +60,7 @@ from app.services.timeoff_store import TimeOffStore
 from app.routers.timeoff import router as timeoff_router
 
 from app.routers.data import router as data_router
+from app.routers.pds_technical_library import router as pds_technical_library_router
 from app.routers.auth import router as auth_router
 from app.routers.admin import router as admin_router
 from app.services.user_store import UsersStore
@@ -229,6 +231,7 @@ app.include_router(accounting_ledger_router)
 app.include_router(calendar_router)
 app.include_router(pds_scheduling_router)
 app.include_router(data_router)
+app.include_router(pds_technical_library_router)
 from app.routers.pds_catalog_import import router as pds_catalog_import_router
 app.include_router(pds_catalog_import_router)
 app.include_router(notifications_router)
@@ -258,26 +261,25 @@ from app.routers.platforms import router as platforms_router
 app.include_router(platforms_router)
 from app.routers.workspaces import router as workspaces_router
 app.include_router(workspaces_router)
-from app.routers.doorks_job_files import router as doorks_job_files_router
-app.include_router(doorks_job_files_router)
+from app.routers.sdc_order_documents import router as sdc_order_documents_router
+app.include_router(sdc_order_documents_router)
+from app.routers.sdc_accounting import router as sdc_accounting_router
+app.include_router(sdc_accounting_router)
 from app.routers.pds_takeoffs import router as pds_takeoffs_router
 app.include_router(pds_takeoffs_router)
 from app.routers.workspace_ai import router as workspace_ai_router
 app.include_router(workspace_ai_router)
-from app.routers.doorks_accounting import router as doorks_accounting_router
-app.include_router(doorks_accounting_router)
-from app.routers.doorks_workflow import router as doorks_workflow_router
-app.include_router(doorks_workflow_router)
-from app.routers.doorks_operations import router as doorks_operations_router
-app.include_router(doorks_operations_router)
 from app.routers.doorks_storefront import router as doorks_storefront_router
 app.include_router(doorks_storefront_router)
 from app.routers.sdc_door_quotes import router as sdc_door_quotes_router
 app.include_router(sdc_door_quotes_router)
 from app.routers.pds_parts_store import router as pds_parts_store_router
 app.include_router(pds_parts_store_router)
-from app.routers.doorks_portals import router as doorks_portals_router
-app.include_router(doorks_portals_router)
+# Retired workspace UI and intake stay closed. Preserve only the verified
+# callback that reconciles payments initiated before retirement.
+from app.routers.doorks_portals import stripe_webhook as retired_doorks_stripe_webhook
+app.add_api_route('/doorks-portals/stripe/webhook', retired_doorks_stripe_webhook,
+                 methods=['POST'], include_in_schema=False)
 from app.routers.doorks_assistant import router as doorks_assistant_router
 app.include_router(doorks_assistant_router)
 from app.routers.moses_action_center import router as moses_action_center_router
@@ -323,6 +325,9 @@ class AuthContextMiddleware(BaseHTTPMiddleware):
 
         request.state.auth_user = user
         request.state.auth_role = role
+        retired_response = retirement_response(request)
+        if retired_response is not None:
+            return retired_response
         token = CURRENT_AUTH.set({"user": user, "role": role})
         try:
             response = await call_next(request)
@@ -365,6 +370,15 @@ def ui(_: Request):
         digest = hashlib.sha256((STATIC_DIR / filename).read_bytes()).hexdigest()[:12]
         html = html.replace(placeholder, digest)
     return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/pds/technical-documents", response_class=HTMLResponse)
+def pds_technical_documents_page(request: Request):
+    if not getattr(request.state, "auth_user", None):
+        raise HTTPException(status_code=401, detail="Sign in to PDS to open the technical library")
+    if request.session.get("active_platform", "pds") != "pds" or getattr(request.state, "auth_role", None) not in {"office_admin", "office", "lead", "tech"}:
+        raise HTTPException(status_code=403, detail="PDS staff access required")
+    return FileResponse(STATIC_DIR / "pds_technical_library.html", media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/forms")

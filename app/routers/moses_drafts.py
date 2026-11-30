@@ -828,6 +828,8 @@ def moses_create_catalog_part(payload: MosesNewPart, request: Request):
     from app.services.pds_catalog_guard import catalog_lock, atomic_json
     path = _parts_path(request)
     with _lock(path), catalog_lock(path):
+        from app.services.pds_supplier_archive import validate_references
+        validate_references(request,{'supplier':payload.supplier})
         try:
             catalog = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'items': []}
         except (OSError, UnicodeError, ValueError) as exc:

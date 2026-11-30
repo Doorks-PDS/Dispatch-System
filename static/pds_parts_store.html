@@ -7,6 +7,7 @@
 
 .inquiry-tag{font-size:11px;color:#1c5c85;font-weight:740}.inquiry-note{font-size:13px;color:#546b80;line-height:1.55;margin:7px 0 15px}.inquiry-form{display:grid;gap:12px}.inquiry-form label{display:grid;gap:5px;font-size:12px;font-weight:700}.inquiry-form input,.inquiry-form textarea{padding:12px;border:1px solid #c6d6e4;border-radius:9px;width:100%}.inquiry-form textarea{min-height:75px}.inquiry-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.inquiry-actions button{font-size:14px}.inquiry-warning{font-size:12px;color:#4a687f}
 .store-switch{display:flex;gap:5px;background:#eef3f8;border:1px solid #d7e3ec;border-radius:12px;padding:4px}.store-switch a{text-decoration:none;padding:9px 13px;border-radius:9px;font-size:12px;font-weight:800;color:#315f82}.store-switch a[aria-current=page]{background:#1b608b;color:#fff}@media(max-width:640px){.top{flex-wrap:wrap}.store-switch{order:3;width:100%;justify-content:center}.store-switch a{flex:1;text-align:center}}
+.part-documents{margin-top:22px;padding-top:17px;border-top:1px solid #dfe7ee}.part-documents h3{font-size:16px;margin:0 0 7px}.part-documents .document-note{font-size:12px;line-height:1.45;color:#6a7e90;margin:0 0 10px}.part-document-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.part-document{border:1px solid #e1e8ef;border-radius:10px;padding:11px 13px;background:#fafcfe}.part-document a{font-size:13px;font-weight:750;line-height:1.45;overflow-wrap:anywhere;text-decoration:none}.part-document a:hover{text-decoration:underline}.part-document small{display:block;font-size:11px;line-height:1.5;color:#63788c;margin-top:4px}.part-document p{font-size:12px;line-height:1.5;color:#536b80;margin:6px 0 0}
 </style></head><body>
 <header><div class="top"><div class="brand"><small>PRIORITY DOOR SYSTEMS</small><span id="storeBrand">Commercial Door Parts</span></div><nav class="store-switch" aria-label="Choose storefront"><a id="commercialLink" href="/pds-parts/commercial">Commercial</a><a id="residentialLink" href="/pds-parts/residential">Residential</a></nav><button type="button" id="openCart">Cart <span class="cart-number" id="cartCount">0</span></button></div></header>
 <main class="wrap"><section class="hero"><div><h1 id="storeHeading">Commercial Door Parts</h1></div></section><div class="searchbar"><input id="search" type="search" placeholder="Search exit devices, closers, parts…" aria-label="Search parts" autocomplete="off"></div><nav id="categories" class="tags" aria-label="Categories"></nav><div class="heading"><h2>Parts</h2><span class="muted" id="matchCount"></span></div><div class="grid" id="products" aria-live="polite"></div><div style="text-align:center;margin:22px"><button class="outline" id="loadMore" type="button" hidden>Show more</button></div><div class="ship">Usually ships in 1–3 business days after confirmation. Actual shipping and delivery vary by carrier and supplier.</div></main>
@@ -50,6 +51,9 @@ const $ = id => document.getElementById(id);
 const cash = n => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format((Number(n)||0)/100);
 const create=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined&&text!==null)el.textContent=String(text);if(cls)el.className=cls;return el;};
 const details=$('detailModal'), checkoutDialog=$('checkoutDialog'), inquiryDialog=$('inquiryModal');
+let detailRequest=0,detailController=null;
+function cancelDocumentLoad(){detailRequest++;if(detailController)detailController.abort();detailController=null;}
+details.addEventListener('close',()=>{if(!details.open)cancelDocumentLoad();});
 let inquiryPart=null,inquiryToken=crypto.randomUUID();
 const segment=location.pathname.replace(/\/$/,'').endsWith('/residential')?'residential':'commercial';
 const STORAGE='pds_parts_cart_597_'+segment;
@@ -87,11 +91,49 @@ $('closeDetail').onclick=()=>details.close();
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('cartDrawer').classList.contains('show'))setCart(false)});
 function photo(p,cls){const box=create('div',null,cls);if(p.image_url){const img=create('img');img.src=p.image_url;img.alt=p.description;img.loading='lazy';img.onerror=()=>box.replaceChildren(create('span','Photo coming soon','empty-image'));box.append(img);}else box.append(create('span','Photo coming soon','empty-image'));return box;}
 function mail(p){return 'mailto:reception@prioritydoors.com?subject='+encodeURIComponent('PDS part: '+(p.part_number||p.description))+'&body='+encodeURIComponent('Please confirm the price and availability for '+p.description+'.');}
-function showDetail(p){const host=$('detailContent');host.replaceChildren();const layout=create('div',null,'detail-grid');layout.append(photo(p,'detail-pic'));
+function publicDocumentUrl(value){
+ if(typeof value!=='string'||value.length>2100||/\s|\\/.test(value))return null;
+ try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||(!u.hash.match(/^#page=[1-9][0-9]*$/)))return null;return u.href;}catch(_){return null;}
+}
+async function loadPartDocuments(p,section,requestId,controller){
+ const message=section.querySelector('[role=status]');
+ try{
+  const response=await fetch('/pds-parts/api/catalog/'+encodeURIComponent(p.id)+'/documents?segment='+encodeURIComponent(segment),{credentials:'omit',signal:controller.signal});
+  if(!response.ok)throw Error('Documents unavailable');
+  const result=await response.json();
+  if(requestId!==detailRequest||!details.open||!section.isConnected)return;
+  if(result.part_id!==p.id)throw Error('Document response does not match this part');
+  const documents=Array.isArray(result.documents)?result.documents.slice(0,5):[];
+  const list=create('ul',null,'part-document-list');
+  for(const doc of documents){
+   if(!doc||typeof doc.title!=='string'||!doc.title||typeof doc.type_label!=='string'||typeof doc.relation_label!=='string')continue;
+   const url=publicDocumentUrl(doc.source_url);if(!url)continue;
+   const row=create('li',null,'part-document'),link=create('a',doc.title+' ↗');link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.referrerPolicy='no-referrer';
+   link.setAttribute('aria-label',doc.title+' (opens manufacturer document in a new tab)');
+   row.append(link);
+   const metadata=[doc.type_label,doc.relation_label];
+   if(typeof doc.revision==='string'&&doc.revision)metadata.push('Rev. '+doc.revision);
+   const pages=Array.isArray(doc.pages)?doc.pages.filter(n=>Number.isInteger(n)&&n>0&&n<=5000):[];
+   if(pages.length)metadata.push((pages.length===1?'Page ':'Pages ')+pages.join(', '));
+   row.append(create('small',metadata.join(' · ')));
+   if(typeof doc.applicability==='string'&&doc.applicability)row.append(create('p',doc.applicability));
+   list.append(row);
+  }
+  if(list.childElementCount){message.textContent='Manufacturer references open in a new tab. Check the listed model and options.';section.append(list);}
+  else message.textContent=result.available===false?'Documents are temporarily unavailable.':'No documents are linked to this part yet.';
+ }catch(error){
+  if(error.name==='AbortError'||requestId!==detailRequest||!details.open||!section.isConnected)return;
+  message.textContent='Documents are temporarily unavailable.';
+ }
+}
+function showDetail(p){cancelDocumentLoad();const requestId=detailRequest;const controller=new AbortController();detailController=controller;const host=$('detailContent');host.replaceChildren();const layout=create('div',null,'detail-grid');layout.append(photo(p,'detail-pic'));
  const info=create('div');info.append(create('div',p.manufacturer||p.category,'manufacturer'),create('div',p.description,'detail-title'),create('div',p.part_number?'Part # '+p.part_number:'','sku'));
  info.append(create('div',p.price_cents===null?'Request price':unitPrice(p),'detail-price'));
  if(p.inquiry_only){info.append(create('div',p.core_review?'Core return/charge may apply. Contact us for ordering.':'Contact us for availability and ordering.','inquiry-note'));}
- const actions=create('div',null,'detail-actions');const input=create('input');input.type='number';input.min='1';input.max='20';input.step='1';input.value='1';input.setAttribute('aria-label','Quantity');actions.append(input);const btn=create('button',canCart(p)?'Add to cart':'Ask about part',canCart(p)?'solid':'ghost');btn.type='button';btn.onclick=()=>{const qty=Number(input.value);if(!Number.isInteger(qty)||qty<1||qty>20){input.setCustomValidity('Select 1–20');input.reportValidity();input.setCustomValidity('');return;}if(canCart(p)){add(p.id,qty);details.close();setCart(true);}else{details.close();openInquiry(p,qty);}};actions.append(btn);info.append(actions);layout.append(info);host.append(layout);details.showModal();}
+ const actions=create('div',null,'detail-actions');const input=create('input');input.type='number';input.min='1';input.max='20';input.step='1';input.value='1';input.setAttribute('aria-label','Quantity');actions.append(input);const btn=create('button',canCart(p)?'Add to cart':'Ask about part',canCart(p)?'solid':'ghost');btn.type='button';btn.onclick=()=>{const qty=Number(input.value);if(!Number.isInteger(qty)||qty<1||qty>20){input.setCustomValidity('Select 1–20');input.reportValidity();input.setCustomValidity('');return;}if(canCart(p)){add(p.id,qty);details.close();setCart(true);}else{details.close();openInquiry(p,qty);}};actions.append(btn);info.append(actions);layout.append(info);host.append(layout);
+ const documents=create('section',null,'part-documents');documents.setAttribute('aria-label','Manuals and documents');documents.append(create('h3','Manuals & documents'));
+ const message=create('p','Looking for documents…','document-note');message.setAttribute('role','status');documents.append(message);host.append(documents);
+ details.showModal();loadPartDocuments(p,documents,requestId,controller);}
 function showCategories(){const nav=$('categories');nav.replaceChildren();for(const item of ['All',...categoriesList]){const btn=create('button',item,'tag');btn.type='button';btn.setAttribute('aria-pressed',String(item===category));btn.onclick=()=>{category=item;visible=60;showCategories();renderProducts();};nav.append(btn);}}
 function renderProducts(){const query=$('search').value.trim().toLowerCase();const rows=products.filter(p=>(category==='All'||category===p.category)&&(!query||[p.description,p.part_number,p.manufacturer,p.category].join(' ').toLowerCase().includes(query)));
  $('matchCount').textContent=rows.length+' parts';$('loadMore').hidden=rows.length<=visible;const host=$('products');host.replaceChildren();if(!rows.length){host.append(create('div','No matching parts','noresults'));return;}
