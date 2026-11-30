@@ -287,7 +287,7 @@ def test_new_proposal_after_resolution_needs_separate_fresh_approval(context, mo
     sent = delivery.decide(context.request, new_id, True)
     assert sent['sent'] is True and sent['state'] == 'sent'
     assert len(captured) == 1
-    assert '\n\nReply to this message' in json.loads(captured[0].data)['text']
+    assert json.loads(captured[0].data)['text'] == result['proposal']['text']
     assert context.job['status'] == 'Quote Sent'
     assert len(context.updates) == 1
     rows = records(context)
@@ -358,8 +358,17 @@ def test_invalid_saved_snapshot_fails_closed_without_write(context, snapshot):
     assert_unmodified(context, before)
 
 
-def test_actual_local_body_validation_is_known_not_sent(context):
-    context.document['customer'] = context.job['customer'] = 'Example\x00Company'
+def test_actual_local_body_validation_is_known_not_sent(context, monkeypatch):
+    # 6.08 rejects malformed customer/address data during preview. Inject a
+    # faulty template here to retain the actual transport preflight boundary.
+    original_content = delivery._email_content
+
+    def invalid_content(*args, **kwargs):
+        content = original_content(*args, **kwargs)
+        content['text'] += '\x00'
+        return content
+
+    monkeypatch.setattr(delivery, '_email_content', invalid_content)
     proposal = delivery.propose(context.request, 'estimate', context.document['number'])['proposal']
     result = delivery.decide(context.request, proposal['id'], True)
     assert result['state'] == 'not_sent' and result['sent'] is False
@@ -370,7 +379,7 @@ def test_actual_local_body_validation_is_known_not_sent(context):
     assert context.network == [] and context.updates == []
     assert context.job['status'] == 'Quote'
     # Correcting invalid content permits preparation, not automatic delivery.
-    context.document['customer'] = context.job['customer'] = 'Example Test Co'
+    monkeypatch.setattr(delivery, '_email_content', original_content)
     fresh = delivery.propose(context.request, 'estimate', context.document['number'])
     assert fresh['proposal']['state'] == 'pending' and fresh['sent'] is False
     assert fresh['proposal']['id'] != proposal['id']

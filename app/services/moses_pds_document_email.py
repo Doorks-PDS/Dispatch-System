@@ -23,6 +23,79 @@ from app.services.moses_delivery import _email
 from app.services.moses_mail_identity import identity
 
 KINDS = {'estimate': 'RE', 'invoice': 'JS'}
+EMAIL_TEMPLATE_VERSION = 'pds-document-email-608'
+
+
+def _message_value(raw, label):
+    """Normalize saved display text without allowing controls into the message."""
+    if raw is None:
+        return ''
+    if not isinstance(raw, str) or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', raw):
+        raise HTTPException(409, f'Saved {label} must be reviewed before emailing')
+    return ' '.join(raw.split())
+
+
+def _email_content(kind, number, customer, job):
+    """PDS office copy, using only the verified job's service location.
+
+    Document and CRM addresses may be billing destinations, so they are never
+    substituted for a missing site. Older jobs can still be identified by their
+    saved job number, with that fallback disclosed in the email review.
+    """
+    address = ''
+    for field in ('address', 'job_address', 'street_address'):
+        raw = job.get(field)
+        if _message_value(raw, 'job-site address'):
+            lines = [' '.join(line.split()).strip(' ,') for line in raw.splitlines()]
+            address = ', '.join(line for line in lines if line)
+            address = re.sub(r'\s*,\s*', ', ', address).strip(' ,')
+            if address:
+                break
+    job_number = _message_value(str(job.get('job_number') or ''), 'job number')
+    if address:
+        location = 'at ' + address.rstrip('. ')
+        warning = ''
+    elif job_number:
+        location = 'on job ' + job_number
+        warning = 'No job-site address is saved. This email uses the saved job number instead.'
+    else:
+        location = 'for ' + customer
+        warning = 'No job-site address or job number is saved. This email identifies the customer instead.'
+    if kind == 'estimate':
+        text = (
+            'Hello,\n\n'
+            f'Attached is estimate {number} for the recommended work {location}.\n\n'
+            'Please review and let us know if you would like to proceed. '
+            'Scheduling will be coordinated upon approval.\n\n'
+            '***PLEASE NOTE: Invoices 10 days past due will automatically incur a Late Charge of $35 '
+            'and after 15 days there will be a 22% APR interest charge applied. '
+            'Estimates are valid for 30 days unless otherwise noted.***\n\n'
+            'Thank you,\nPriority Door Systems\n\n'
+            '(760) 233-5037\nwww.prioritydoors.com'
+        )
+    else:
+        text = (
+            'Hello,\n\n'
+            f'Attached is invoice {number} for the completed work {location}.\n\n'
+            'Please remit payment at your earliest convenience. Thank you for your business.\n\n'
+            'Thank you,\n\n'
+            'Accounting Department\nPriority Door Systems\n\n'
+            '760-233-5037\nwww.prioritydoors.com'
+        )
+    return {'subject': f'{kind.title()} #{number} - {customer}', 'text': text,
+            'site_address': address, 'message_warning': warning,
+            'template_version': EMAIL_TEMPLATE_VERSION}
+
+
+def _content_fingerprint(snapshot):
+    """Bind preview to message/PDF while allowing reviewed To/CC selection."""
+    if not isinstance(snapshot.get('text'), str) or not snapshot['text'].strip():
+        # Historical snapshots did not store the body. Never synthesize one and
+        # present it as the copy that was previously approved or sent.
+        return None
+    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients'}
+    return _fingerprint({key: value for key, value in snapshot.items()
+                         if key not in recipient_fields})
 
 
 def _now():
@@ -230,12 +303,14 @@ def _snapshot(request, kind, number, recipients=None):
     if getattr(request.state, 'auth_role', None) == 'tech':
         if any(x.casefold() not in known for x in to_list + cc_list):
             raise HTTPException(403, 'Technicians can select only saved contacts for this customer')
+    customer = _message_value(doc['customer'], 'customer name')
+    content = _email_content(kind, str(doc['number']), customer, job)
     return {'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
             'filename': filename, 'job_id': str(job.get('id') or ''),
-            'job_number': str(job.get('job_number') or ''), 'customer': str(doc['customer']),
+            'job_number': str(job.get('job_number') or ''), 'customer': customer,
             'to': to_list[0], 'to_recipients': to_list, 'cc_recipients': cc_list,
             'from': mail['from'], 'reply_to': mail['reply_to'],
-            'cc': '; '.join(cc_list), 'subject': kind.title() + ' ' + str(doc['number']),
+            'cc': '; '.join(cc_list), **content,
             'pdf_sha256': hashlib.sha256(raw).hexdigest(), 'pdf_size': len(raw)}
 
 
@@ -248,6 +323,7 @@ def preview(request, kind, number):
         if job:
             choices = _customer_contact_choices(request, snap['customer'], job)
     return {k: v for k, v in snap.items() if k != 'pdf_sha256'} | {
+        'content_fingerprint': _content_fingerprint(snap),
         'available_recipients': choices,
         'attachment_verified': True, 'ready_for_approval': True,
         'sent': False, 'approval_required': True,
@@ -267,6 +343,10 @@ def _public(row):
             'cc_recipients': snap.get('cc_recipients') or [],
             'from': snap['from'], 'reply_to': snap['reply_to'],
             'subject': snap['subject'], 'filename': snap['filename'],
+            'text': snap.get('text'), 'site_address': snap.get('site_address'),
+            'customer': snap.get('customer'), 'message_warning': snap.get('message_warning'),
+            'template_version': snap.get('template_version'),
+            'content_fingerprint': _content_fingerprint(snap),
             'approved': row['state'] in ('sending', 'sent', 'uncertain'),
             'requested_by': row.get('requested_by'),
             'requested_role': row.get('requested_role'),
@@ -441,6 +521,10 @@ def decide(request, proposal_id, approve):
             _save(path, rows)
             return {'state': 'rejected', 'sent': False}
         snap = row['snapshot']
+        if _fingerprint(snap) != row.get('fingerprint'):
+            row.update(state='stale', decided_at=_now())
+            _save(path, rows)
+            raise HTTPException(409, 'Saved email review changed; reopen the email preview before sending')
         fresh = _snapshot(request, snap['kind'], snap['number'], {
             'to': snap.get('to_recipients') or [snap['to']],
             'cc': snap.get('cc_recipients') or [],
@@ -448,7 +532,7 @@ def decide(request, proposal_id, approve):
         if _fingerprint(fresh) != row['fingerprint']:
             row.update(state='stale', decided_at=_now())
             _save(path, rows)
-            raise HTTPException(409, 'PDF, recipient, or job changed; create a new proposal')
+            raise HTTPException(409, 'Email message, PDF, recipient, or job changed; reopen the email preview before sending')
         if os.getenv('MOSES_PDS_DOCUMENT_SEND_ENABLED', '').strip().lower() != 'true':
             raise HTTPException(503, 'PDS Resend document emailing is not enabled')
         from app.services.moses_email_transport import EmailNotSentError, ready, send_resend_attachment
@@ -479,8 +563,7 @@ def decide(request, proposal_id, approve):
                    'cc': (snap['cc_recipients'][0] if len(snap.get('cc_recipients') or []) == 1
                           else snap.get('cc_recipients') or []), 'reply_to': snap['reply_to'],
                    'subject': snap['subject'],
-                   'text': ('Please review the attached ' + snap['kind'] + ' ' + snap['number'] +
-                            ' for ' + snap['customer'] + '.\n\nReply to this message with questions.')}
+                   'text': snap['text']}
         key = hashlib.sha256((row['id'] + row['fingerprint']).encode()).hexdigest()
         try:
             provider_id = send_resend_attachment(message, content, snap['filename'],

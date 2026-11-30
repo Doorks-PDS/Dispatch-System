@@ -372,16 +372,25 @@
       if(!['estimate','invoice'].includes(kind)||!/^(RE|JS)[0-9]{5,}$/.test(number))return;
       const card=document.createElement('section');card.style.cssText='border:1px solid #cbd5e1;border-radius:10px;padding:12px;display:grid;gap:8px';
       const title=document.createElement('strong');title.textContent='PDS '+kind+' '+number+' — approval required';card.append(title);
-      const recipient=document.createElement('div');recipient.textContent='To: '+String(proposal.to||'')+' · From: '+String(proposal.from||'');card.append(recipient);
-      const subject=document.createElement('div');subject.textContent='Attachment: '+String(proposal.filename||'')+' · Subject: '+String(proposal.subject||'');card.append(subject);
+      const recipient=document.createElement('div');recipient.style.overflowWrap='anywhere';
+      recipient.textContent=['To: '+(proposal.to_recipients||[proposal.to||'—']).join('; '),proposal.cc_recipients?.length&&'CC: '+proposal.cc_recipients.join('; '),'From: '+String(proposal.from||'—'),'Reply-To: '+String(proposal.reply_to||'—')].filter(Boolean).join(' · ');card.append(recipient);
+      const attachment=document.createElement('div');attachment.textContent='Attachment: '+String(proposal.filename||'');card.append(attachment);
+      const messageReady=pdsEmailHasMessagePreview(proposal);
+      card.append(pdsEmailMessagePreview(proposal));
       const status=document.createElement('small');status.setAttribute('role','status');status.textContent='Not sent. Review document and recipient before approving.';card.append(status);
       if(proposal.state==='pending'){
-        const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px';
+        const buttons=document.createElement('div');buttons.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
+        if(!messageReady){
+          const review=document.createElement('button');review.type='button';review.className='btn';review.textContent='Review updated email';
+          review.onclick=()=>openEstimateInvoiceEmail({number,job_id:proposal.job_id,customer:proposal.customer},kind);buttons.append(review);
+        }
         for(const [approve,label] of [[true,'Approve and send'],[false,'Reject']]){
           const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=label;
+          btn.disabled=approve&&!messageReady;
           btn.onclick=async()=>{
+            if(approve&&!messageReady)return;
             if(document.body.dataset.platform!=='pds'){status.textContent='Workspace changed; refresh approvals.';return;}
-            if(approve&&!window.confirm('Send saved PDS '+kind+' '+number+' to '+String(proposal.to||'')+' with the verified PDF attached?'))return;
+            if(approve&&!window.confirm('Send this reviewed PDS '+kind+' '+number+' email and saved PDF to '+(proposal.to_recipients||[proposal.to||'']).join('; ')+(proposal.cc_recipients?.length?'\nCC: '+proposal.cc_recipients.join('; '):'')+'?'))return;
             for(const b of buttons.querySelectorAll('button'))b.disabled=true;
             try{
               const result=await fetchJSON('/moses-pds-email/proposals/'+encodeURIComponent(proposal.id)+'/decision',
@@ -5964,6 +5973,34 @@ function renderAttachmentSection(titleText, items, options = {}) {
     if(ref.attachment)row.append(open);
     else {const missing=document.createElement('small');missing.className='hint';missing.textContent='Reference details only — no original file uploaded';row.append(missing);}
     return row;
+  }
+
+  function pdsEmailHasMessagePreview(item) {
+    return typeof item?.text==='string' && Boolean(item.text.trim()) &&
+      typeof item?.subject==='string' && Boolean(item.subject.trim()) &&
+      typeof item?.template_version==='string' && Boolean(item.template_version) &&
+      /^[a-f0-9]{64}$/.test(String(item?.content_fingerprint||''));
+  }
+
+  function pdsEmailMessagePreview(item) {
+    const block=document.createElement('section');block.className='pds-email-message-preview';
+    block.setAttribute('aria-label','Email message preview');
+    block.style.cssText='padding:16px;border:1px solid #dce3e9;border-radius:12px;background:#f8fafc;color:#172133;min-width:0;overflow-wrap:anywhere';
+    const heading=document.createElement('strong');heading.textContent='Email message';block.append(heading);
+    const subject=document.createElement('div');subject.style.cssText='padding:10px 0;border-bottom:1px solid #dce3e9;font-weight:600';
+    subject.textContent='Subject: '+String(item?.subject||'—');block.append(subject);
+    if(pdsEmailHasMessagePreview(item)){
+      const body=document.createElement('div');body.className='pds-email-message-body';
+      body.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:15px;font-weight:400;line-height:1.6;margin-top:14px';
+      body.textContent=item.text;block.append(body);
+    }else{
+      const note=document.createElement('p');note.textContent='This request uses an older email format. Review an updated email before sending.';block.append(note);
+    }
+    if(item?.message_warning){
+      const warning=document.createElement('p');warning.style.cssText='margin:14px 0 0;padding:10px;border-radius:8px;background:#fff7ed;color:#834511;font-size:13px;line-height:1.5';
+      warning.textContent=String(item.message_warning);block.append(warning);
+    }
+    return block;
   }
 
   // Small read-only email audit shown beside saved PDS documents.
@@ -15152,7 +15189,7 @@ function renderEmployeesView() {
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");
     panel.setAttribute("aria-label", "Review PDS document email");
-    panel.style.cssText = "width:100%;max-width:520px;max-height:88vh;overflow:auto;padding:20px;background:#fff;color:#172133;border-radius:16px;display:grid;gap:12px";
+    panel.style.cssText = "width:100%;max-width:740px;max-height:88vh;overflow:auto;padding:20px;background:#fff;color:#172133;border-radius:16px;display:grid;gap:12px";
     const heading = document.createElement("h3");
     heading.textContent = "Review & Send " + (kind === "estimate" ? "Estimate" : "Invoice");
     const details = document.createElement("div");
@@ -15235,6 +15272,7 @@ function renderEmployeesView() {
       row("Document", preview.number);
       row("Customer", preview.customer);
       row("Job", preview.job_number);
+      row("Service address", preview.site_address || "Not saved");
       row("From", preview.from);
       row("Reply-To", preview.reply_to);
       // To and CC share the same reviewed proposal snapshot; edits after
@@ -15268,8 +15306,12 @@ function renderEmployeesView() {
         addCc.onclick=()=>addRecipient(ccInput);
         contacts.append(select,addTo,addCc);details.append(contacts);
       }
-      row("Subject", preview.subject);
       row("Attached PDF", preview.filename);
+      details.append(pdsEmailMessagePreview(preview));
+      if(!pdsEmailHasMessagePreview(preview)){
+        status.textContent='The complete email message could not be verified. Close and reopen this review before sending.';
+        await showHistory();return;
+      }
       if(preview.send_enabled===false && preview.requires_office_review !== true){
         status.textContent='Saved document verified, but PDS estimate/invoice emailing is disabled in Render. Contact the office administrator.';
         await showHistory();return;
@@ -15277,7 +15319,7 @@ function renderEmployeesView() {
       const technicianReview = preview.requires_office_review === true;
       status.textContent = technicianReview
         ? "Saved PDF verified. Submit for Office review; technicians cannot send customer documents."
-        : "Recipient and saved PDF verified. Sending requires your approval. To change the recipient, update the saved job contact first.";
+        : "Review the complete message, To/CC recipients and attached PDF before approving.";
       send.textContent = technicianReview ? "Submit for Office Review" : "Approve & Send via Resend";
       maySend = true;
       await showHistory();
@@ -15296,6 +15338,14 @@ function renderEmployeesView() {
             headers: { "Content-Type": "application/json" }, body: JSON.stringify(submittedRecipients) });
           const proposal = proposed.proposal;
           if (!proposal?.id) throw Error("The email proposal could not be verified");
+          if(!pdsEmailHasMessagePreview(proposal) ||
+              proposal.content_fingerprint !== preview.content_fingerprint ||
+              proposal.subject !== preview.subject || proposal.text !== preview.text ||
+              proposal.template_version !== preview.template_version){
+            status.textContent='The email message or saved document changed. Close and review the updated email before sending.';
+            maySend=false;
+            return;
+          }
           const normalize=value=>String(value||'').split(/[;,\n]/).map(v=>v.trim().toLowerCase()).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).sort();
           const actualTo=normalize((proposal.to_recipients||[proposal.to]).join(';'));
           const actualCc=normalize((proposal.cc_recipients||[]).join(';'));
@@ -15383,7 +15433,8 @@ function renderEmployeesView() {
           const card=document.createElement('article');card.style.cssText='border:1px solid #dce3e9;border-radius:12px;padding:13px;display:grid;gap:9px';
           const name=document.createElement('strong');name.textContent=(item.ready_label||'Ready for Review')+' · '+item.number;
           const details=document.createElement('small');details.style.cssText='color:#64748b;overflow-wrap:anywhere';
-          details.textContent=[item.job_number&&'Job #'+item.job_number,'To: '+(item.to_recipients||[item.to||'—']).join('; '),item.cc_recipients?.length&&'CC: '+item.cc_recipients.join('; '),item.requested_by&&'Prepared by: '+item.requested_by].filter(Boolean).join(' · ');
+          details.textContent=[item.job_number&&'Job #'+item.job_number,'To: '+(item.to_recipients||[item.to||'—']).join('; '),item.cc_recipients?.length&&'CC: '+item.cc_recipients.join('; '),'From: '+String(item.from||'—'),'Reply-To: '+String(item.reply_to||'—'),'Attached PDF: '+String(item.filename||item.attachment_filename||'—'),item.requested_by&&'Prepared by: '+item.requested_by].filter(Boolean).join(' · ');
+          const messageReady=pdsEmailHasMessagePreview(item);
           const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
           actions.append(buildButton('View/Edit',async()=>{
             try{
@@ -15395,7 +15446,11 @@ function renderEmployeesView() {
               shade.remove();openEstimateInvoiceDrawer({...job,__docEdit:doc},item.kind,null,{mosesJobFlow:true});
             }catch(e){status.textContent='Cannot open saved document: '+(e.message||e)}
           }));
-          actions.append(buildButton('Approve & Send',async()=>{
+          if(!messageReady)actions.append(buildButton('Review updated email',()=>{
+            shade.remove();openEstimateInvoiceEmail({number:item.number,job_id:item.job_id,customer:item.customer},item.kind);
+          }));
+          const approve=buildButton('Approve & Send',async()=>{
+            if(!messageReady)return;
             const recipients=(item.to_recipients||[item.to]).join('; ');
             const cc=(item.cc_recipients||[]).join('; ');
             if(!confirm('Send the saved PDF '+item.number+' via Resend to '+recipients+(cc?'\nCC: '+cc:'')+'?'))return;
@@ -15408,14 +15463,15 @@ function renderEmployeesView() {
                 :'Send outcome '+String(result.state||'unknown')+'. Review Resend before retrying.';
               if(result.state==='sent')await load();
             }catch(e){status.textContent='Send not confirmed: '+(e.message||e)+' · Review Resend history before retrying.';}
-          },true));
+          },true);
+          approve.disabled=!messageReady;actions.append(approve);
           actions.append(buildButton('Decline',async()=>{
             if(!confirm('Decline technician review for '+item.number+'? The document will remain saved.'))return;
             try{await fetchJSON('/moses-pds-email/proposals/'+encodeURIComponent(item.id)+'/decision',{
               method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approve:false})});await load()
             }catch(e){status.textContent='Decline failed: '+(e.message||e)}
           }));
-          card.append(name,details,actions);cards.append(card);
+          card.append(name,details,pdsEmailMessagePreview(item),actions);cards.append(card);
         }
       }catch(e){status.textContent='Review queue unavailable: '+(e.message||e)}
       finally{refresh.disabled=false}

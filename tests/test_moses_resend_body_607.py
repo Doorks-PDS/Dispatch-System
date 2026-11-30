@@ -232,9 +232,8 @@ class ResendBody607Tests(unittest.TestCase):
                 self.assertTrue(result['sent'])
                 self.assertEqual(result['delivery_status'], 'accepted_by_provider')
                 self.assertEqual(len(self.calls), before + 1)
-                self.assertEqual(json.loads(self.calls[-1].data)['text'],
-                    f'Please review the attached {kind} {number} for Offline Test Customer.'
-                    '\n\nReply to this message with questions.')
+                self.assertEqual(json.loads(self.calls[-1].data)['text'], preview['text'])
+                self.assertEqual(proposal['text'], preview['text'])
                 ledger = delivery._load(delivery._file(request))
                 self.assertEqual(ledger[0]['state'], 'sent')
                 self.assertEqual(ledger[0]['provider_message_id'], 'offline-message-607')

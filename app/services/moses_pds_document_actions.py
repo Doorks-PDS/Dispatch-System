@@ -44,7 +44,9 @@ def prepare(request, kind, number):
     if not isinstance(proposal, dict) or not re.fullmatch(r'[a-f0-9]{32}', str(proposal.get('id') or '')):
         raise HTTPException(503, 'Saved email approval could not be verified')
     safe = {k: proposal.get(k) for k in ('id','state','kind','number','job_number','to',
-            'from','subject','filename','sent')}
+            'to_recipients','cc_recipients','from','reply_to','cc','subject','text',
+            'site_address','customer','message_warning','template_version',
+            'content_fingerprint','filename','sent')}
     safe['kind'] = 'pds_document_email'
     safe['document_kind'] = kind
     safe['approval_required'] = True
@@ -53,7 +55,7 @@ def prepare(request, kind, number):
     if isinstance(existing, list):
         existing.append(safe)
     return {'proposal': safe, 'approval_required': True, 'sent': False,
-            'next_step': 'Review the exact recipient and PDF and approve or reject the pending email card.'}
+            'next_step': 'Review the complete email, recipients and PDF, then approve or reject the pending email card.'}
 
 
 def pending(request):
@@ -73,6 +75,9 @@ def pending(request):
                           'document_kind': item['kind'], 'number': item['number'],
                           'job_number': item['job_number'], 'to': item['to'], 'from': item['from'],
                           'subject': item['subject'], 'filename': item['filename'],
+                          **{key: item.get(key) for key in ('to_recipients','cc_recipients',
+                              'reply_to','cc','text','site_address','customer','message_warning',
+                              'template_version','content_fingerprint')},
                           'approval_required': True, 'sent': False})
     return {'workspace': 'pds', 'proposals': proposals[-30:], 'count': len(proposals),
             'note': 'Approval only. No messages were sent.'}
