@@ -415,7 +415,7 @@ def _part_record(row,batch_id):
     from app.routers.data import PartPayload,_part_https_url,_core_amount,_shipping_measurement
     obj=PartPayload(**row)
     new={'id':uuid.uuid4().hex,'item_type':obj.item_type,'manufacturer':obj.manufacturer,'part_number':obj.part_number,
-         'description':obj.description,'price':obj.price,'supplier_rate':obj.supplier_rate,'supplier':obj.supplier,
+         'name':str(row.get('name') or ''),'description':obj.description,'price':obj.price,'supplier_rate':obj.supplier_rate,'supplier':obj.supplier,
          'image_url':_part_https_url(obj.image_url) if obj.image_url else '',
          'product_url':_part_https_url(obj.product_url) if obj.product_url else '',
          'store_segment':row.get('store_segment','commercial'),'category':row.get('category',''),

@@ -100,7 +100,8 @@ def _seed_paths(request):
     # and explicit-file override; unrelated ZIPs and future releases are not
     # automatically trusted as a technical-document source.
     return sorted({*path.glob("pds_technical_seed_602*.zip"),
-                   *path.glob("pds_technical_seed_604_[0-9][0-9].zip")})
+                   *path.glob("pds_technical_seed_604_[0-9][0-9].zip"),
+                   *path.glob("pds_technical_seed_606_[0-9][0-9].zip")})
 
 
 def _validate_digest(identifier):
@@ -115,6 +116,24 @@ def _valid_pages(pages, count):
     if any(type(p) is not int or p < 1 or p > count for p in pages):
         raise HTTPException(422, "Evidence page is outside this PDF")
     return sorted(set(pages))
+
+
+def _seed_link(raw, documents):
+    link = dict(raw)
+    doc = documents[link["document_id"]]
+    if not link.get("manufacturer") or not link.get("part_number"):
+        raise ValueError("Seed association is missing exact identity")
+    if link.get("relation") not in RELATIONS or link.get("verification") != "verified":
+        raise ValueError("Unreviewed seed association")
+    link["pages"] = _valid_pages(link.get("pages"), doc["page_count"])
+    if not link.get("applicability") or not link.get("evidence"):
+        raise ValueError("Seed mapping is missing evidence")
+    raw_id = json.dumps([link["document_id"], _norm(link["manufacturer"]),
+                         _norm(link["part_number"]), link["relation"]], separators=(",", ":"))
+    link["id"] = "seed-" + hashlib.sha256(raw_id.encode()).hexdigest()[:24]
+    link["origin"] = "reviewed_seed"
+    link["identity_current"] = True
+    return link
 
 
 @lru_cache(maxsize=32)
@@ -150,24 +169,82 @@ def _seed_cached(path, size, stamp):
                 documents[identifier] = doc
             links = []
             for raw in manifest["links"]:
-                link = dict(raw)
-                doc = documents[link["document_id"]]
-                if not link.get("manufacturer") or not link.get("part_number"):
-                    raise ValueError("Seed association is missing exact identity")
-                if link.get("relation") not in RELATIONS or link.get("verification") != "verified":
-                    raise ValueError("Unreviewed seed association")
-                link["pages"] = _valid_pages(link.get("pages"), doc["page_count"])
-                if not link.get("applicability") or not link.get("evidence"):
-                    raise ValueError("Seed mapping is missing evidence")
-                raw_id = json.dumps([link["document_id"], _norm(link["manufacturer"]),
-                                     _norm(link["part_number"]), link["relation"]], separators=(",", ":"))
-                link["id"] = "seed-" + hashlib.sha256(raw_id.encode()).hexdigest()[:24]
-                link["origin"] = "reviewed_seed"
-                link["identity_current"] = True
-                links.append(link)
+                links.append(_seed_link(raw, documents))
             return documents, links
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, HTTPException) as exc:
         raise HTTPException(503, "Reviewed technical-document bundle needs repair; stored uploads were preserved") from exc
+
+
+@lru_cache(maxsize=8)
+def _seed_updates_cached(path, size, stamp):
+    del stamp
+    if size > 2 * 1024 * 1024:
+        raise ValueError("Oversized reviewed mapping update")
+    with Path(path).open("rb") as source:
+        raw = source.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValueError("Oversized reviewed mapping update")
+    value = json.loads(raw)
+    if (not isinstance(value, dict) or value.get("schema_version") != 1 or
+            value.get("release") != 606 or
+            not isinstance(value.get("document_updates"), list) or
+            not isinstance(value.get("links"), list) or
+            len(value["document_updates"]) > 100 or len(value["links"]) > 2000):
+        raise ValueError("Invalid reviewed mapping update")
+    return value
+
+
+def _seed_updates(request, documents, links):
+    """Extend reviewed discovery metadata without duplicating or changing PDFs.
+
+    Only the explicit 6.06 release file is read. Updates can add covered models
+    and verified links to an existing reviewed digest; they cannot change source
+    bytes, document provenance, the upload index, inventory, or catalog rows.
+    An explicit single-ZIP override remains isolated from sibling resources.
+    """
+    configured = getattr(request.app.state, "pds_technical_seed", None)
+    if configured:
+        directory = Path(configured)
+        if not directory.is_dir():
+            return
+    else:
+        directory = Path(__file__).resolve().parents[1] / "resources"
+    path = directory / "pds_technical_updates_606.json"
+    if not path.exists() and not path.is_symlink():
+        return
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Invalid reviewed mapping file")
+        info = path.stat()
+        updates = _seed_updates_cached(str(path.resolve()), info.st_size, info.st_mtime_ns)
+        seen = set()
+        for row in updates["document_updates"]:
+            if not isinstance(row, dict):
+                raise ValueError("Invalid document update")
+            identifier = _validate_digest(row.get("document_id"))
+            doc = documents[identifier]
+            models = row.get("models")
+            if (identifier in seen or row.get("sha256") != identifier or
+                    _norm(row.get("manufacturer")) != _norm(doc.get("manufacturer")) or
+                    type(row.get("page_count")) is not int or
+                    row["page_count"] != doc["page_count"] or
+                    not isinstance(models, list) or not 1 <= len(models) <= 100 or
+                    any(not isinstance(model, str) or not model.strip() or
+                        len(model) > 120 or any(ord(char) < 32 for char in model)
+                        for model in models) or not row.get("evidence")):
+                raise ValueError("Document update does not match the reviewed PDF")
+            _valid_pages(row.get("pages"), doc["page_count"])
+            seen.add(identifier)
+            # Never mutate the cached original shard metadata in place.
+            documents[identifier] = {**doc, "models": list(dict.fromkeys(
+                [*doc.get("models", []), *(model.strip() for model in models)]))}
+        for row in updates["links"]:
+            link = _seed_link(row, documents)
+            if _norm(link["manufacturer"]) != _norm(documents[link["document_id"]].get("manufacturer")):
+                raise ValueError("Reviewed update manufacturer does not match the source PDF")
+            links.setdefault(link["id"], link)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException) as exc:
+        raise HTTPException(503, "Reviewed technical-document mappings need repair; stored uploads were preserved") from exc
 
 
 def _seed(request):
@@ -181,6 +258,7 @@ def _seed(request):
             documents.setdefault(identifier, doc)
         for link in shard_links:
             links.setdefault(link["id"], link)
+    _seed_updates(request, documents, links)
     return documents, list(links.values())
 
 

@@ -12,7 +12,9 @@
     "us.allegion.com",
     "us.beasensors.com",
     "www.crl-arch.com",
-    "www.schlage.com"
+    "www.schlage.com",
+    "www.adamsrite.com",
+    "content.adamsrite.com"
   ],
   "documents": [
     {
@@ -1296,6 +1298,126 @@
       "revision": "",
       "publication_date": "",
       "page_count": 2,
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "11c48cea9a66100e419439a3e9edaec97d5e2499f5222c540401c9b8ab60e817",
+      "manufacturer": "Adams Rite",
+      "title": "3700 / 8700 / 8800 Starwheel Rim Exit Device Owner’s Manual",
+      "document_type": "user_manual",
+      "page_count": 16,
+      "revision": "E",
+      "publication_date": "",
+      "source_url": "https://www.adamsrite.com/adobe/assets/urn:aaid:aem:82c3bd47-634b-47f0-84c7-591b9a756e14/original/as/AADSS1056306.pdf",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "1c7e926e03afcd8796e3325e66ffa4055902a331b4f4dfa960b2eb4ec2ad34a1",
+      "manufacturer": "Adams Rite",
+      "title": "3600 / 8500 / 8600 Concealed Vertical Rod Exit Device Owner’s Manual",
+      "document_type": "user_manual",
+      "page_count": 12,
+      "revision": "F",
+      "publication_date": "",
+      "source_url": "https://www.adamsrite.com/adobe/assets/urn:aaid:aem:2829a6a1-a2f2-47b0-bc82-10c014f31371/original/as/AADSS1056303.pdf",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "2ea1da5a821929e714bd517e1dc36b84e189a244997d9090459482e5cc430020",
+      "manufacturer": "Adams Rite",
+      "title": "8800 Starwheel Rim Exit Device Installation Instructions",
+      "document_type": "installation_manual",
+      "page_count": 1,
+      "revision": "15",
+      "publication_date": "",
+      "source_url": "https://content.adamsrite.com/doc/AADSS1056325",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "6fda86eda2eaa5cc9d67e898a946cce888865f5b44569568e530b411669fcf8d",
+      "manufacturer": "Adams Rite",
+      "title": "P8800 Pullman Rim Exit Device Installation Instructions",
+      "document_type": "installation_manual",
+      "page_count": 1,
+      "revision": "1",
+      "publication_date": "",
+      "source_url": "https://content.assaabloyusa.com/doc/AADSS1176762&.pdf",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "780ac1aeca811ac96a6d3e2739208030eeebe8fd2dcd937981ec3309ab9031af",
+      "manufacturer": "Adams Rite",
+      "title": "8800 Series Starwheel Rim Exit Device — Technical Catalog Section",
+      "document_type": "technical_catalog",
+      "page_count": 2,
+      "revision": "Updated July 31, 2025",
+      "publication_date": "2025-07-31",
+      "source_url": "https://content.assaabloyusa.com/doc/AADSS1056125&.pdf",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "87b00f6f4d007cc53a8638efb9e21a970a0a7410859785e3e451bec8aca56b8b",
+      "manufacturer": "Adams Rite",
+      "title": "8600 Series Concealed Vertical Rod Exit Device — Technical Catalog Section",
+      "document_type": "technical_catalog",
+      "page_count": 2,
+      "revision": "Updated July 31, 2025",
+      "publication_date": "2025-07-31",
+      "source_url": "https://content.assaabloyusa.com/doc/AADSS1056124&.pdf",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "94487c3fa1a4070025d88ca9516fe0e9fd3396bdfd627ba89b4fac2c4a10c69b",
+      "manufacturer": "Adams Rite",
+      "title": "8600 Concealed Vertical Rod Exit Device Installation Instructions",
+      "document_type": "installation_manual",
+      "page_count": 2,
+      "revision": "17",
+      "publication_date": "",
+      "source_url": "https://content.assaabloyusa.com/doc/AADSS1056324&.pdf",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "c89e98bcd6d6341a4b9dfe4af459ab386ccdf9656d093344b5de952dbc06eb0c",
+      "manufacturer": "Adams Rite",
+      "title": "P8700 Pullman Rim Exit Device Installation Instructions",
+      "document_type": "installation_manual",
+      "page_count": 1,
+      "revision": "1",
+      "publication_date": "",
+      "source_url": "https://content.assaabloyusa.com/doc/AADSS1176763&.pdf",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "title": "8000 / 3000 Series Exit Device Cut Down Matrix",
+      "document_type": "instruction_sheet",
+      "page_count": 3,
+      "revision": "2",
+      "publication_date": "",
+      "source_url": "https://content.assaabloyusa.com/doc/AADSS1218490&.pdf",
+      "checked_date": "2026-11-30",
+      "public_reviewed": true
+    },
+    {
+      "id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "title": "8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide",
+      "document_type": "technical_catalog",
+      "page_count": 6,
+      "revision": "AR-049-0626",
+      "publication_date": "",
+      "source_url": "https://content.assaabloyusa.com/doc/AADSS1067012&.pdf",
       "checked_date": "2026-11-30",
       "public_reviewed": true
     }
@@ -5588,6 +5710,442 @@
         2
       ],
       "applicability": "MS1850S-family deadlock instructions; select the actual bolt, backset, cylinder and frame preparation."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8111-36",
+      "relation": "family_reference",
+      "pages": [
+        37,
+        38
+      ],
+      "applicability": "8111-36 is a configured 8100-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8111-36",
+      "relation": "system_manual",
+      "pages": [
+        2
+      ],
+      "applicability": "8111-36 is a configured 8100-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "8111-36",
+      "relation": "family_reference",
+      "pages": [
+        3
+      ],
+      "applicability": "8111-36 is a configured 8100-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8211-36",
+      "relation": "family_reference",
+      "pages": [
+        39,
+        40
+      ],
+      "applicability": "8211-36 is a configured 8200-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8211-36",
+      "relation": "system_manual",
+      "pages": [
+        2
+      ],
+      "applicability": "8211-36 is a configured 8200-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "8211-36",
+      "relation": "family_reference",
+      "pages": [
+        3
+      ],
+      "applicability": "8211-36 is a configured 8200-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8310-7136",
+      "relation": "family_reference",
+      "pages": [
+        41,
+        42
+      ],
+      "applicability": "8310-7136 is a configured 8300-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8310-7136",
+      "relation": "system_manual",
+      "pages": [
+        2
+      ],
+      "applicability": "8310-7136 is a configured 8300-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "8310-7136",
+      "relation": "family_reference",
+      "pages": [
+        3
+      ],
+      "applicability": "8310-7136 is a configured 8300-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8410-37136",
+      "relation": "family_reference",
+      "pages": [
+        43,
+        44
+      ],
+      "applicability": "8410-37136 is a configured 8400-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8410-37136",
+      "relation": "system_manual",
+      "pages": [
+        2
+      ],
+      "applicability": "8410-37136 is a configured 8400-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "8410-37136",
+      "relation": "family_reference",
+      "pages": [
+        3
+      ],
+      "applicability": "8410-37136 is a configured 8400-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8511-36",
+      "relation": "family_reference",
+      "pages": [
+        47,
+        48
+      ],
+      "applicability": "8511-36 is a configured 8500-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "1c7e926e03afcd8796e3325e66ffa4055902a331b4f4dfa960b2eb4ec2ad34a1",
+      "manufacturer": "Adams Rite",
+      "part_number": "8511-36",
+      "relation": "system_manual",
+      "pages": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "applicability": "8511-36 is a configured 8500-family listing. 3600 / 8500 / 8600 Concealed Vertical Rod Exit Device Owner’s Manual. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8511-36",
+      "relation": "system_manual",
+      "pages": [
+        2
+      ],
+      "applicability": "8511-36 is a configured 8500-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "8511-36",
+      "relation": "family_reference",
+      "pages": [
+        4
+      ],
+      "applicability": "8511-36 is a configured 8500-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "94487c3fa1a4070025d88ca9516fe0e9fd3396bdfd627ba89b4fac2c4a10c69b",
+      "manufacturer": "Adams Rite",
+      "part_number": "8611-36",
+      "relation": "system_manual",
+      "pages": [
+        1,
+        2
+      ],
+      "applicability": "8611-36 is a configured 8600-family listing. 8600 Concealed Vertical Rod Exit Device Installation Instructions. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8611-36",
+      "relation": "family_reference",
+      "pages": [
+        49,
+        50
+      ],
+      "applicability": "8611-36 is a configured 8600-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "1c7e926e03afcd8796e3325e66ffa4055902a331b4f4dfa960b2eb4ec2ad34a1",
+      "manufacturer": "Adams Rite",
+      "part_number": "8611-36",
+      "relation": "system_manual",
+      "pages": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "applicability": "8611-36 is a configured 8600-family listing. 3600 / 8500 / 8600 Concealed Vertical Rod Exit Device Owner’s Manual. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "87b00f6f4d007cc53a8638efb9e21a970a0a7410859785e3e451bec8aca56b8b",
+      "manufacturer": "Adams Rite",
+      "part_number": "8611-36",
+      "relation": "family_reference",
+      "pages": [
+        1,
+        2
+      ],
+      "applicability": "8611-36 is a configured 8600-family listing. 8600 Series Concealed Vertical Rod Exit Device — Technical Catalog Section. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8611-36",
+      "relation": "system_manual",
+      "pages": [
+        2
+      ],
+      "applicability": "8611-36 is a configured 8600-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8701-36",
+      "relation": "family_reference",
+      "pages": [
+        53,
+        54
+      ],
+      "applicability": "8701-36 is a configured 8700-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "11c48cea9a66100e419439a3e9edaec97d5e2499f5222c540401c9b8ab60e817",
+      "manufacturer": "Adams Rite",
+      "part_number": "8701-36",
+      "relation": "system_manual",
+      "pages": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        10,
+        12
+      ],
+      "applicability": "8701-36 is a configured 8700-family listing. 3700 / 8700 / 8800 Starwheel Rim Exit Device Owner’s Manual. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8701-36",
+      "relation": "system_manual",
+      "pages": [
+        3
+      ],
+      "applicability": "8701-36 is a configured 8700-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "8701-36",
+      "relation": "family_reference",
+      "pages": [
+        4
+      ],
+      "applicability": "8701-36 is a configured 8700-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "2ea1da5a821929e714bd517e1dc36b84e189a244997d9090459482e5cc430020",
+      "manufacturer": "Adams Rite",
+      "part_number": "8801-36",
+      "relation": "system_manual",
+      "pages": [
+        1
+      ],
+      "applicability": "8801-36 is a configured 8800-family listing. 8800 Starwheel Rim Exit Device Installation Instructions. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8801-36",
+      "relation": "family_reference",
+      "pages": [
+        55,
+        56
+      ],
+      "applicability": "8801-36 is a configured 8800-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "11c48cea9a66100e419439a3e9edaec97d5e2499f5222c540401c9b8ab60e817",
+      "manufacturer": "Adams Rite",
+      "part_number": "8801-36",
+      "relation": "system_manual",
+      "pages": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        11,
+        12
+      ],
+      "applicability": "8801-36 is a configured 8800-family listing. 3700 / 8700 / 8800 Starwheel Rim Exit Device Owner’s Manual. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "780ac1aeca811ac96a6d3e2739208030eeebe8fd2dcd937981ec3309ab9031af",
+      "manufacturer": "Adams Rite",
+      "part_number": "8801-36",
+      "relation": "family_reference",
+      "pages": [
+        1,
+        2
+      ],
+      "applicability": "8801-36 is a configured 8800-family listing. 8800 Series Starwheel Rim Exit Device — Technical Catalog Section. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8801-36",
+      "relation": "system_manual",
+      "pages": [
+        3
+      ],
+      "applicability": "8801-36 is a configured 8800-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8911-36",
+      "relation": "family_reference",
+      "pages": [
+        29,
+        30
+      ],
+      "applicability": "8911-36 is a configured 8900-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "dad4909a05f3c11fb97dddd2287bb357591426a258b9a8af37a2aee4c80670f6",
+      "manufacturer": "Adams Rite",
+      "part_number": "8911-36",
+      "relation": "system_manual",
+      "pages": [
+        2
+      ],
+      "applicability": "8911-36 is a configured 8900-family listing. 8000 / 3000 Series Exit Device Cut Down Matrix. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "8911-36",
+      "relation": "family_reference",
+      "pages": [
+        5
+      ],
+      "applicability": "8911-36 is a configured 8900-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "c89e98bcd6d6341a4b9dfe4af459ab386ccdf9656d093344b5de952dbc06eb0c",
+      "manufacturer": "Adams Rite",
+      "part_number": "P8701-36",
+      "relation": "system_manual",
+      "pages": [
+        1
+      ],
+      "applicability": "P8701-36 is a configured P8700-family listing. P8700 Pullman Rim Exit Device Installation Instructions. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "P8701-36",
+      "relation": "family_reference",
+      "pages": [
+        5
+      ],
+      "applicability": "P8701-36 is a configured P8700-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "6fda86eda2eaa5cc9d67e898a946cce888865f5b44569568e530b411669fcf8d",
+      "manufacturer": "Adams Rite",
+      "part_number": "P8801-36",
+      "relation": "system_manual",
+      "pages": [
+        1
+      ],
+      "applicability": "P8801-36 is a configured P8800-family listing. P8800 Pullman Rim Exit Device Installation Instructions. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "e2aece9a439bbd55eb6ce8cc1a1a1456950c10040554ecb2b1a1204ce81a644a",
+      "manufacturer": "Adams Rite",
+      "part_number": "P8801-36",
+      "relation": "family_reference",
+      "pages": [
+        5
+      ],
+      "applicability": "P8801-36 is a configured P8800-family listing. 8000 / 3000 Series Exit Devices — Overview Brochure and Selection Guide. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "87b00f6f4d007cc53a8638efb9e21a970a0a7410859785e3e451bec8aca56b8b",
+      "manufacturer": "Adams Rite",
+      "part_number": "8655",
+      "relation": "family_reference",
+      "pages": [
+        2
+      ],
+      "applicability": "8655 is a manufacturer-listed accessory. 8600 Series Concealed Vertical Rod Exit Device — Technical Catalog Section. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "91-0897-01",
+      "relation": "family_reference",
+      "pages": [
+        57,
+        58
+      ],
+      "applicability": "91-0897-01 is a manufacturer-listed accessory. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "91-0897-02",
+      "relation": "family_reference",
+      "pages": [
+        57,
+        58
+      ],
+      "applicability": "91-0897-02 is a manufacturer-listed accessory. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit."
     }
   ]
 }

@@ -1,14 +1,21 @@
-"""Admin-only SDC expenditure dashboard and explicit reviewed expense entry."""
+"""Admin-only SDC Accounting Hub, spending and explicit reviewed expense entry."""
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from app.services import sdc_spending
+from app.services import sdc_accounting_overview, sdc_spending
 
 router = APIRouter(prefix='/sdc/accounting', tags=['sdc-accounting'])
 
 
 class ExpensePayload(BaseModel):
     data: dict
+
+
+@router.get('/overview')
+def accounting_overview(request: Request, period: str = 'month', month: str = '', year: str = '',
+                        from_date: str = '', to_date: str = ''):
+    return sdc_accounting_overview.overview(request, period=period, month=month, year=year,
+                                           from_date=from_date, to_date=to_date)
 
 
 @router.get('/spending')

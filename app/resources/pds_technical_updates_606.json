@@ -1,0 +1,439 @@
+{
+  "schema_version": 1,
+  "release": 606,
+  "checked_date": "2026-11-30",
+  "document_updates": [
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "sha256": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "page_count": 79,
+      "models": [
+        "3900",
+        "8900",
+        "8099",
+        "8099M",
+        "8100",
+        "8200",
+        "8300",
+        "8400",
+        "8475",
+        "8500",
+        "8600",
+        "8675",
+        "8700",
+        "8800",
+        "8000 Series",
+        "91-0897-01",
+        "91-0897-02",
+        "31-0265-01-IP",
+        "91-0099",
+        "8000",
+        "8000-series"
+      ],
+      "pages": [
+        29,
+        35,
+        37,
+        39,
+        41,
+        43,
+        45,
+        47,
+        49,
+        51,
+        53,
+        55,
+        57
+      ],
+      "evidence": "Manufacturer 2026 parts manual: model-named assembly drawings, parts tables and exit-device accessories on the listed physical pages."
+    }
+  ],
+  "links": [
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "3900",
+      "relation": "family_reference",
+      "pages": [
+        29,
+        30
+      ],
+      "applicability": "3900: Surface concealed vertical rod exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 28–29, physical PDF pages 29–30.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8900",
+      "relation": "family_reference",
+      "pages": [
+        29,
+        30
+      ],
+      "applicability": "8900: Surface concealed vertical rod exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 28–29, physical PDF pages 29–30.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8099",
+      "relation": "family_reference",
+      "pages": [
+        35,
+        36
+      ],
+      "applicability": "8099: Dummy pushbar exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 34–35, physical PDF pages 35–36.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8099M",
+      "relation": "family_reference",
+      "pages": [
+        35,
+        36
+      ],
+      "applicability": "8099M: Dummy pushbar exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 34–35, physical PDF pages 35–36.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8100",
+      "relation": "family_reference",
+      "pages": [
+        37,
+        38
+      ],
+      "applicability": "8100: Surface vertical rod exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 36–37, physical PDF pages 37–38.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8200",
+      "relation": "family_reference",
+      "pages": [
+        39,
+        40
+      ],
+      "applicability": "8200: Surface vertical rod exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 38–39, physical PDF pages 39–40.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8300",
+      "relation": "family_reference",
+      "pages": [
+        41,
+        42
+      ],
+      "applicability": "8300: Mortise exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 40–41, physical PDF pages 41–42.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8400",
+      "relation": "family_reference",
+      "pages": [
+        43,
+        44
+      ],
+      "applicability": "8400: Mortise exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 42–43, physical PDF pages 43–44.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8475",
+      "relation": "family_reference",
+      "pages": [
+        45,
+        46
+      ],
+      "applicability": "8475: Mortise mid-panel exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 44–45, physical PDF pages 45–46.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8500",
+      "relation": "family_reference",
+      "pages": [
+        47,
+        48
+      ],
+      "applicability": "8500: Concealed vertical rod exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 46–47, physical PDF pages 47–48.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8600",
+      "relation": "family_reference",
+      "pages": [
+        49,
+        50
+      ],
+      "applicability": "8600: Concealed vertical rod exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 48–49, physical PDF pages 49–50.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8675",
+      "relation": "family_reference",
+      "pages": [
+        51,
+        52
+      ],
+      "applicability": "8675: Concealed vertical rod mid-panel exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 50–51, physical PDF pages 51–52.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8700",
+      "relation": "family_reference",
+      "pages": [
+        53,
+        54
+      ],
+      "applicability": "8700: Starwheel rim exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 52–53, physical PDF pages 53–54.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8800",
+      "relation": "family_reference",
+      "pages": [
+        55,
+        56
+      ],
+      "applicability": "8800: Starwheel rim exploded assembly and parts table. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 54–55, physical PDF pages 55–56.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8000 Series",
+      "relation": "family_reference",
+      "pages": [
+        57,
+        58
+      ],
+      "applicability": "8000 Series: Exit-device accessories, monitoring kits and cylinder-dogging assembly. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 56–57, physical PDF pages 57–58.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "91-0897-01",
+      "relation": "family_reference",
+      "pages": [
+        57,
+        58
+      ],
+      "applicability": "91-0897-01: Exit-device accessories, monitoring kits and cylinder-dogging assembly. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 56–57, physical PDF pages 57–58.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "91-0897-02",
+      "relation": "family_reference",
+      "pages": [
+        57,
+        58
+      ],
+      "applicability": "91-0897-02: Exit-device accessories, monitoring kits and cylinder-dogging assembly. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 56–57, physical PDF pages 57–58.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "31-0265-01-IP",
+      "relation": "family_reference",
+      "pages": [
+        57,
+        58
+      ],
+      "applicability": "31-0265-01-IP: Exit-device accessories, monitoring kits and cylinder-dogging assembly. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 56–57, physical PDF pages 57–58.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "91-0099",
+      "relation": "family_reference",
+      "pages": [
+        57,
+        58
+      ],
+      "applicability": "91-0099: Exit-device accessories, monitoring kits and cylinder-dogging assembly. Match the installed configuration; a family drawing does not establish every option or replacement fit.",
+      "evidence": "2026 Parts Manual, printed pages 56–57, physical PDF pages 57–58.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8000",
+      "relation": "family_reference",
+      "pages": [
+        37,
+        39,
+        41,
+        43,
+        47,
+        49,
+        53,
+        55,
+        57,
+        58
+      ],
+      "applicability": "8000-series assembly drawings, replacement-parts tables and accessories. Select the individual model section; Pullman P8700/P8800 is not inferred from Starwheel drawings.",
+      "evidence": "Reviewed 2026 Parts Manual exit-device sections, physical PDF pages 37–58.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8111-36",
+      "relation": "family_reference",
+      "pages": [
+        37,
+        38
+      ],
+      "applicability": "8111-36 is a configured 8100-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 37, 38.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8211-36",
+      "relation": "family_reference",
+      "pages": [
+        39,
+        40
+      ],
+      "applicability": "8211-36 is a configured 8200-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 39, 40.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8310-7136",
+      "relation": "family_reference",
+      "pages": [
+        41,
+        42
+      ],
+      "applicability": "8310-7136 is a configured 8300-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 41, 42.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8410-37136",
+      "relation": "family_reference",
+      "pages": [
+        43,
+        44
+      ],
+      "applicability": "8410-37136 is a configured 8400-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 43, 44.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8511-36",
+      "relation": "family_reference",
+      "pages": [
+        47,
+        48
+      ],
+      "applicability": "8511-36 is a configured 8500-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 47, 48.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8611-36",
+      "relation": "family_reference",
+      "pages": [
+        49,
+        50
+      ],
+      "applicability": "8611-36 is a configured 8600-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 49, 50.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8701-36",
+      "relation": "family_reference",
+      "pages": [
+        53,
+        54
+      ],
+      "applicability": "8701-36 is a configured 8700-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 53, 54.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8801-36",
+      "relation": "family_reference",
+      "pages": [
+        55,
+        56
+      ],
+      "applicability": "8801-36 is a configured 8800-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 55, 56.",
+      "verification": "verified"
+    },
+    {
+      "document_id": "4acecef6f0454de28bcd27473bac282087781777d865fd60b0b25e74b81792eb",
+      "manufacturer": "Adams Rite",
+      "part_number": "8911-36",
+      "relation": "family_reference",
+      "pages": [
+        29,
+        30
+      ],
+      "applicability": "8911-36 is a configured 8900-family listing. 2026 Parts Manual — Assembly Drawings and Replacement Parts. Check exact device, options, handing and revision; this reference does not imply other variants fit.",
+      "evidence": "Configured SKU identified in the official 2026 U.S. order table; family parts section reviewed on physical PDF pages 29, 30.",
+      "verification": "verified"
+    }
+  ]
+}

@@ -54,8 +54,9 @@ def test_added_original_pdfs_and_physical_page_text_are_verified(additions):
 def test_new_and_old_shards_merge_without_creating_runtime_data(tmp_path,additions):
     req=request(tmp_path)
     docs,links=library._seed(req)
-    assert len(docs)==192 and len(links)==636
-    assert len({(x['manufacturer'],x['part_number']) for x in links})==510
+    # The immutable 6.02/6.04 shards now coexist with the reviewed 6.06 increment.
+    assert len(docs)==213 and len(links)==778
+    assert len({(x['manufacturer'],x['part_number']) for x in links})==563
     assert not tmp_path.joinpath('pds_technical_library').exists()
     for key in [('Adams Rite','PS-EXIT'),('Schlage','900-4RL'),('Command Access','MLRK1-AR')]:
         result=library.search_for_moses(req,*key)
@@ -93,13 +94,13 @@ def test_archived_scan_limitations_are_preserved(additions):
 
 def test_real_public_manifest_has_only_reviewed_catalog_mappings(additions):
     value=json.loads((ROOT/'app/resources/pds_public_documents_604.json').read_text())
-    assert len(value['documents'])==107 and len(value['links'])==418
+    assert len(value['documents'])==117 and len(value['links'])==458
     docids={d['id'] for d in value['documents']}
-    assert len(docids)==107
+    assert len(docids)==117
     for d in value['documents']:
         assert public._document(d,set(value['approved_source_hosts'])) is not None
     pairs={(l['manufacturer'],l['part_number']) for l in value['links']}
-    assert len(pairs)==364
+    assert len(pairs)==378
     for maker,number in pairs:
         result=public.documents_for_part(ROOT,maker,number)
         expected={l['document_id'] for l in value['links'] if l['manufacturer']==maker and l['part_number']==number}
