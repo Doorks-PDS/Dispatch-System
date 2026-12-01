@@ -9496,6 +9496,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           visit.onclick=async()=>{
             try{const full=await apiGetJob(job.id);openDrawer('Job Details',drawerBody=>{
               const content=document.createElement('div');drawerBody.append(content);
+              if(job.instructions?.length){
+                const instructions=document.createElement('p');instructions.className='pds-visit-instruction-text';
+                instructions.textContent=job.instructions.join('\n');drawerBody.prepend(instructions);
+              }
               renderJobDetails(content,full,{visitId:job.visit_id,afterSave:refresh,afterDelete:refresh});
             })}catch(error){alert('Unable to open job: '+(error.message||error))}
           };
@@ -9649,7 +9653,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               });
             } catch(e) { alert('Unable to open job: '+(e.message||e)); }
           };
-          card.append(top,details,open);
+          card.append(top,details);
+          if(job.instructions?.length){
+            const instructions=document.createElement('p');instructions.className='pds-visit-instruction-text';
+            instructions.textContent=job.instructions.join('\n');card.append(instructions);
+          }
+          card.append(open);
           list.append(card);
         }
         currentView = {refresh};

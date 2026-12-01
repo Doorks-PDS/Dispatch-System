@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from app.routers.pds_scheduling import _people
 from app.services import moses_email_transport, pds_sms_consent
 from app.services.moses_delivery import _email
-from app.services.pds_visit_slot import scheduled_visits, visit_slot
+from app.services.pds_visit_slot import instruction_lines, scheduled_visits, visit_slot
 
 
 def guard(request):
@@ -55,9 +55,11 @@ class Stop(NamedTuple):
     customer: str
     address: str
     number: str
+    instructions: tuple[str, ...] = ()
 
     def text_line(self):
-        return " · ".join(x for x in (self.slot, self.customer, self.address, self.number) if x)
+        line = " · ".join(x for x in (self.slot, self.customer, self.address, self.number) if x)
+        return "\n".join((line, *self.instructions))
 
 
 def daily_stops(request, day):
@@ -73,7 +75,8 @@ def daily_stops(request, day):
         stop = Stop(label, str(j.get("customer") or ""), str(j.get("address") or ""),
                     "#" + str(j["job_number"]) if j.get("job_number") else "")
         for ident in ids - {None, ""}:
-            people.setdefault(str(ident), []).append((clock, stop.text_line(), stop))
+            personal = stop._replace(instructions=tuple(instruction_lines(j, ident)))
+            people.setdefault(str(ident), []).append((clock, personal.text_line(), personal))
     return {ident: [item[2] for item in sorted(rows)] for ident, rows in people.items()}
 
 
@@ -89,13 +92,14 @@ def schedule_email(day, name, stops):
     sections = []
     for stop in stops:
         text.append("\n".join(x for x in (stop.slot, stop.customer, stop.address,
-                                          f"Job {stop.number}" if stop.number else "") if x))
+                                          f"Job {stop.number}" if stop.number else "", *stop.instructions) if x))
         address = f'<div>{escape(stop.address)}</div>' if stop.address else ''
         number = f'<div style="color:#56616a;font-size:13px">Job {escape(stop.number)}</div>' if stop.number else ''
+        instructions = "".join(f'<div style="white-space:pre-line">{escape(line)}</div>' for line in stop.instructions)
         sections.append('<tr><td style="padding:12px 2px;border-top:1px solid #d8dfe2">'
                         f'<strong style="color:#884100">{escape(stop.slot)}</strong>'
                         f'<div style="font-size:16px;font-weight:bold">{escape(stop.customer)}</div>'
-                        f'{address}{number}</td></tr>')
+                        f'{address}{number}{instructions}</td></tr>')
     if not stops:
         notice = "No assigned stops. Your previous schedule has changed."
         text.append(notice)
@@ -121,6 +125,22 @@ def channel_ready(request, channel, destination):
     return ""
 
 
+def sms_messages(body):
+    # Leave room for part numbers and supplementary Unicode characters in each text.
+    if len(body.encode("utf-16-le")) // 2 <= 1500:
+        return [body]
+    chunks = []
+    while len(body) > 700:
+        end = max(body.rfind("\n", 0, 700), body.rfind(" ", 0, 700))
+        if end < 1:
+            end = 700
+        chunks.append(body[:end])
+        body = body[end:].lstrip()
+    if body:
+        chunks.append(body)
+    return [f"PDS ({i}/{len(chunks)})\n{part}" for i, part in enumerate(chunks, 1)]
+
+
 def submit(channel, destination, day, body):
     if channel == "email":
         reception = "reception@prioritydoors.com"
@@ -132,9 +152,13 @@ def submit(channel, destination, day, body):
     from twilio.rest import Client
     from twilio.http.http_client import TwilioHttpClient
     client = Client(os.environ["TWILIO_ACCOUNT_SID"], os.environ["TWILIO_AUTH_TOKEN"], http_client=TwilioHttpClient(timeout=15))
-    sid = client.messages.create(to=destination,from_=os.environ["PDS_TWILIO_NUMBER"],body=body).sid
-    if not sid: raise ValueError("Missing Twilio receipt")
-    return sid
+    receipts = []
+    for part in sms_messages(body):
+        sid = client.messages.create(to=destination, from_=os.environ["PDS_TWILIO_NUMBER"], body=part).sid
+        if not sid:
+            raise ValueError("Missing Twilio receipt")
+        receipts.append(sid)
+    return ",".join(receipts)
 
 
 def run(request, day, channels, *, send=False, expected=""):
@@ -154,7 +178,7 @@ def run(request, day, channels, *, send=False, expected=""):
                 if not lines and not last: continue
                 destination=person.get(channel) or ""
                 body="Priority Door Systems · "+day+"\n"+("\n".join(lines) if lines else "No assigned stops. Your previous schedule has changed.")
-                if channel=="sms" and len(body)>1480:
+                if channel=="sms" and len(body)>1480 and not any(stop.instructions for stop in stops):
                     body="Priority Door Systems · "+day+f"\n{len(lines)} scheduled stops. Open your PDS To-Do List for your full itinerary.\n"+lines[0][:350]
                 signature=hashlib.sha256(json.dumps([ident,destination,lines,body],ensure_ascii=False).encode()).hexdigest()
                 # Keep delivered signatures stable across email layout changes.

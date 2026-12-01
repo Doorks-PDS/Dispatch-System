@@ -4,9 +4,10 @@ from difflib import SequenceMatcher
 
 from fastapi import HTTPException
 from app.routers import pds_scheduling as scheduler
+from app.services import moses_dispatch_request as dispatch_request
 from app.services import moses_schedule_lookup as schedule
-from app.services.pds_conversation_tasks import ask, review
-from app.services.pds_visit_slot import ORDINALS, primary_visit
+from app.services.pds_conversation_tasks import YES, ask, review
+from app.services.pds_visit_slot import primary_visit
 
 
 def crew_member(entry, people):
@@ -40,91 +41,170 @@ def schedule_crew(request, task, message, commit):
     d = task["fields"]
     if commit:
         change = scheduler.VisitChange(**d['change'])
-        if not any(r['id'] == task['job'] and r['visit_id'] == d['visit_id'] for r in schedule.visits(request,d['day'],{"person":"","label":"PDS"})):
+        current_rows = schedule.visits(request, d["day"], {"person": "", "label": "PDS"})
+        if not any(r["id"] == task["job"] and r["visit_id"] == d["visit_id"]
+                   and r["customer"] == d["customer"] and (not d.get("number") or r["job_number"] == d["number"])
+                   for r in current_rows):
             raise HTTPException(409, "That visit moved or was canceled. Check the schedule again.")
         scheduler.save_visit(task['job'], d['visit_id'], change, request)
+        if d.get("notes_only"):
+            return f"Saved technician instructions for {d['customer']} on {change.date}."
         return f"Scheduled {d['names']} for {d['customer']} on {change.date}. " + d["slot"]
-    day = schedule.day_from(message) if schedule.DAY.search(message) else d.get('day')
-    if day:
-        d['day'] = day
-    target = re.sub(r"\b(?:"+"|".join(ORDINALS)+r") (?:job|stop)\b","visit",message,flags=re.I)
-    if not task.get("wait") or schedule.NUMBER.search(target) or re.search(r"\b(?:job|ticket|visit)\b",target,re.I) and not task.get("job"):
-        d["selector"] = target
-    for i, name in enumerate(ORDINALS,1):
-        if re.search(r"\b"+name+r" (?:job|stop)\b",message,re.I):
-            d["order"]=i
-    crew = re.search(r"\b(?:technicians?|techs?|crew)\s+(.+?)(?=\s+(?:for|to|on|at|as)\b|[,.;!?]?$)", message, re.I)
-    if not crew:
-        crew = re.search(r"\b(?:assign|schedule|put)\s+(.+?)\s+(?:to|on|for)\b",message,re.I)
-        if crew and re.search(r"\b(?:job|ticket|visit)\b",crew[1],re.I):
-            crew = None
-    if not crew and re.search(r"\b(?:schedule|assign|put)\b",message,re.I):
-        crew = re.search(r"\bwith\s+(?:the\s+)?(.+?)(?=\s+(?:on|for|as|tomorrow|today)\b|[,;.!?]|$)", message, re.I)
-    if not crew:
-        day_match = schedule.DAY.search(message)
-        if day_match:
-            crew = re.match(r"\s*,?\s*(?:with\s+)?([\w' -]+(?:\s+and\s+|\s+in\s+|\s*&\s*)[\w' -]+?)(?=\s*,|\s+as (?:the|their)|[.!?]*$)", message[day_match.end():], re.I)
-    if crew or task.get("wait") == "names":
-        raw = crew[1] if crew else message
-        raw = re.sub(r"\s+(?:are|will be)\s+(?:the |our )?(?:two |both )?(?:technicians?|techs?|crew)\b.*$", "", raw, flags=re.I)
-        raw = raw.strip(" .?!")
+    wait = task.get("wait")
+    if wait and YES.fullmatch(message) and task.get("last_question"):
+        return task["last_question"]
+    if d.get("selector") and "site" not in d and "number" not in d:
+        # Conversations begun on 6.22 can still be waiting for a name or date.
+        previous_number = schedule.NUMBER.search(d["selector"])
+        if previous_number:
+            d["number"] = previous_number[1]
+        elif dispatch_request.is_assignment(d["selector"]):
+            d["site"], _ = dispatch_request.split_fields(d["selector"])
+    note_command = dispatch_request.NOTE_COMMAND.match(message)
+    if note_command:
+        message = note_command["target"]
+        d["notes_only"] = True
+        target = schedule.DAY.sub("", message)
+        target = re.sub(r"['’]s\b|\b(?:job|ticket|visit|the|on|for)\b", " ", target, flags=re.I)
+        d["site"] = "" if schedule.NUMBER.search(message) else " ".join(target.strip(" .").split())
+        shared, notes = dispatch_request.split_instructions(note_command["note"])
+        if shared:
+            notes.insert(0, ("", shared))
+    else:
+        message, notes = dispatch_request.split_instructions(message)
+    if wait == "instructions" and not notes and d.get("unresolved_note"):
+        if crew_member(message.strip(" ."), scheduler._people(request)):
+            notes = [(message.strip(" ."), d["unresolved_note"])]
+    if wait == "instructions" and not notes and not note_command:
+        return ask(task, "instructions", task.get("last_question") or "Who is the instruction for?")
+    if notes:
+        d.pop("unresolved_note", None)
+        pending = dict(d.get("requested_notes", {}))
+        pending.update(notes)
+        d["requested_notes"] = pending
+    assignment = dispatch_request.is_assignment(message)
+    if assignment:
+        site, raw_crew = dispatch_request.split_fields(message)
+        d["site"] = site
+    else:
+        raw_crew = message if wait == "names" else ""
+    if task.get("review") and not (assignment or notes) and not raw_crew:
+        correction = re.fullmatch(r"(?:actually[, ]+)?(?:just |only |use |change (?:the )?crew to )(.+?)(?: instead| only)?[.!?]*", message, re.I)
+        if correction and not dispatch_request.STOP.search(message):
+            raw_crew = correction[1]
+    if schedule.DAY.search(message):
+        d["day"] = schedule.day_from(message)
+    day = d.get("day")
+    order = dispatch_request.STOP.search(message)
+    if order:
+        d["order"] = dispatch_request.STOP_NUMBERS[order[1].casefold()]
+    number = schedule.NUMBER.search(message)
+    if number:
+        d["number"] = number[1]
+    if raw_crew:
+        raw_crew = re.sub(r"\s+(?:are|will be)\s+(?:the |our )?(?:two |both )?(?:technicians?|techs?|crew)\b.*$", "", raw_crew, flags=re.I)
+        entries = [v.strip(" .?!") for v in re.split(r"\s*(?:,|\band\b|\bin\b|&)\s*", raw_crew, flags=re.I) if v.strip(" .?!")]
+        if wait == "names" and len(entries) == 1 and "unresolved" in d:
+            previous = list(d["crew_entries"])
+            previous[d["unresolved"]] = entries[0]
+            entries = previous
+        d["crew_entries"] = entries
         people = scheduler._people(request)
-        ids, names = [], []
-        for entry in re.split(r"\s*(?:,|\band\b|\bin\b|&)\s*", raw, flags=re.I):
-            if not entry.strip():
-                continue
-            matches = crew_member(entry.strip(), people)
+        crew = {}
+        for index, entry in enumerate(entries):
+            matches = crew_member(entry, people)
             if len(matches) != 1:
+                d["unresolved"] = index
                 d.pop("crew", None)
                 if matches:
                     choices = ", ".join(p["name"] for p in matches)
-                    return ask(task, "names", f"Which {entry.strip()} did you mean? {choices}. Please give the crew names.")
-                return ask(task, "names", f"I couldn’t match “{entry.strip()}” to a technician. Who should be on the crew?")
-            if matches[0]['id'] not in ids:
-                ids.append(matches[0]['id']);names.append(matches[0]['name'])
-        if ids:
-            d.update(crew=ids,names=' and '.join(names))
+                    return ask(task, "names", f"Which {entry} did you mean? {choices}.")
+                return ask(task, "names", f"I couldn’t match “{entry}” to a technician. What’s their name on the roster?")
+            crew[matches[0]["id"]] = matches[0]["name"]
+        if crew:
+            d.pop("unresolved", None)
+            d.update(crew=list(crew), names=" and ".join(crew.values()))
     if not day:
-        return ask(task,'date','Which day should I schedule the visit?')
-    rows=schedule.visits(request,day,{"person":"","label":"PDS"})
-    # Stop order in this instruction is the new assignment, never a search filter.
-    all_ids = [[r['id'],r['visit_id']] for r in rows]
-    previous_choices = d.get("choices", [])
-    followup = task.get("wait") == "job" and not schedule.DAY.search(message) and not schedule.NUMBER.search(message)
-    if followup and previous_choices:
-        live = [[r["id"], r["visit_id"]] for r in rows]
-        if live != d.get("offered_day"):
-            d.pop("choices",None)
-            return ask(task,"job","The schedule changed. Please give the customer or job number again.")
-        rows = [r for r in rows if [r["id"],r["visit_id"]] in previous_choices]
-    if (task.get('wait') in ('names','date') or task.get('review') and not schedule.NUMBER.search(target) and not any(schedule.mentions_customer(target,r) for r in rows) and not re.search(r'\b(?:at|for|with)\s+(?:the )?[\w-]+\s+(?:job|visit)',target,re.I)) and d.get('selector'):
-        query=d['selector']
-    elif followup:
-        query=message
-    else:
-        query=target
-    candidates=schedule.choose(rows,query)
-    if not candidates:
-        return ask(task,'job',f"No matching visit on {day}. Which date or customer did you mean?")
-    if len(candidates)>1:
-        d['offered_day']=all_ids
-        d['choices']=[[r['id'],r['visit_id']] for r in candidates]
-        return ask(task,'job',"Which visit?\n"+"\n".join(f"{i}. {schedule.line(r)}" for i,r in enumerate(candidates,1)))
-    row=candidates[0]
-    d['selector']='#'+row['job_number']
-    task['job']=row['id']
-    if not d.get('crew'):
-        return ask(task,'names','Who should be on the crew?')
+        return ask(task, "date", "Which day should I schedule the visit?")
+    rows = schedule.visits(request, day, {"person": "", "label": "PDS"})
+    all_ids = [[r["id"], r["visit_id"]] for r in rows]
+    if not assignment and wait == "job" and not (number or schedule.DAY.search(message)):
+        if d.get("choices"):
+            offered = d["choices"]
+            current = [[r["id"], r["visit_id"]] for r in rows]
+            if current != d.get("offered_day"):
+                d.pop("choices", None)
+                return ask(task, "job", "The schedule changed. Which customer or job number should I check?")
+            subset = [r for r in rows if [r["id"], r["visit_id"]] in offered]
+            if re.fullmatch(r"(?:the |option |#)?(?:\d+|first|second|third|fourth|fifth)(?: one| listed)?[.!?]?", message, re.I):
+                rows = schedule.choose(subset, message)
+            else:
+                rows = dispatch_request.site_candidates(subset, message)
+        else:
+            d["site"] = message.strip(" .?!")
+            d.pop("number", None)
+    if d.get("number"):
+        rows = [r for r in rows if r["job_number"] == d["number"]]
+    if d.get("site"):
+        rows = dispatch_request.site_candidates(rows, d["site"])
+    if not rows:
+        site = d.get("site") or d.get("number") or "that request"
+        return ask(task, "job", f"No matching visit for {site} on {day}. Which date or customer did you mean?")
+    if len(rows) > 1:
+        d["choices"] = [[r["id"],r["visit_id"]] for r in rows]
+        d["offered_day"] = all_ids
+        return ask(task, "job", "Which visit?\n" + "\n".join(f"{i}. {schedule.line(r)}" for i, r in enumerate(rows, 1)))
+    row = rows[0]
+    d["number"] = row["job_number"]
+    task["job"] = row["id"]
     job=request.app.state.calendar_store.get_job(row['id'])
     visit=next((v for v in [primary_visit(job),*job.get('schedule_visits',[])] if v['id']==row['visit_id']),None) if job else None
     if not visit or visit['date']!=day:
         return ask(task,'job','The visit moved. Which visit should I schedule?')
-    change=dict(date=day,employee_ids=d['crew'],expected={k:visit[k] for k in ('date','employee_ids','time','order')})
+    people = scheduler._people(request)
+    if d.get("notes_only"):
+        assigned = visit["employee_ids"]
+        if not assigned and d.get('crew'):
+            d['notes_only'] = False
+            assigned = d['crew']
+        if not assigned:
+            return ask(task, "names", "This visit has no assigned crew. Who should I schedule?")
+        d["crew"] = assigned
+        labels = {p["id"]: p["name"] for p in people}
+        d["names"] = " and ".join(labels.get(i, i) for i in assigned)
+    if not d.get("crew"):
+        return ask(task, "names", "Who should be on the crew?")
+    change = dict(date=day, expected={k:visit[k] for k in ('date','employee_ids','time','order')})
+    if not d.get("notes_only"):
+        change["employee_ids"] = d["crew"]
+    note_summary = []
+    if d.get("requested_notes"):
+        current = {i: v for i, v in visit.get("technician_notes", {}).items() if i in d["crew"]}
+        for who, value in d["requested_notes"].items():
+            if not value or len(value) > 600:
+                d["requested_notes"].pop(who)
+                return ask(task, "instructions", "Please give the instruction in 1–600 characters and say who it is for.")
+            if not who:
+                change["crew_note"] = value
+                change["expected"]["crew_note"] = visit.get("crew_note", "")
+                note_summary.append("Whole crew: " + value)
+                continue
+            matches = [p for p in crew_member(who, people) if p["id"] in d["crew"]]
+            if len(matches) != 1:
+                d["requested_notes"].pop(who)
+                d["unresolved_note"] = value
+                return ask(task, "instructions", f"Who on this crew should receive “{value}”? Please give their full name.")
+            person = matches[0]
+            current[person["id"]] = value
+            change["technician_notes"] = current
+            change["expected"]["technician_notes"] = visit.get("technician_notes", {})
+            note_summary.append(person["name"] + ": " + value)
     if d.get('order'):
         change['order']=d['order']
     slot=schedule.visit_slot({'published_stop_order':change.get('order',visit['order']),'published_visit_time':visit['time']})['visit_label']
     d.update(change=change,visit_id=row['visit_id'],customer=row['customer'],slot=slot)
-    return review(task,f"{row['customer']} · #{row['job_number']} · {day}\nCrew: {d['names']}\n{slot}")
+    details = "".join("\n" + line for line in note_summary)
+    return review(task,f"{row['customer']} · #{row['job_number']} · {day}\nCrew: {d['names']}\n{slot}{details}")
 
 
 def standalone(request, task, message):

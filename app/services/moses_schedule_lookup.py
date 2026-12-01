@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app.routers.pds_scheduling import _current_employee_id, _identity, _people
 from app.services.pds_sick_leave import office_today
-from app.services.pds_visit_slot import ORDINALS, scheduled_visits, visit_slot
+from app.services.pds_visit_slot import ORDINALS, instruction_lines, scheduled_visits, visit_slot
 
 WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
 DAY = re.compile(r"\b(?:day after tomorrow|today|tonight|tomorrow|yesterday|(?:(?:next|last|this) )?(?:" + "|".join(WEEK) + r")|\d{4}-\d{2}-\d{2})\b", re.I)
@@ -105,6 +105,8 @@ def visits(request, day, scope):
         row = {key: str(job.get(key) or "") for key in ("id","visit_id","job_number","customer","address","date","status","contact","phone")}
         row.update(visit_slot(job), crew=[names[i] for i in crew if i in names],
                    tentative=bool(job.get("assignment_tentative")), assigned=bool(crew))
+        if scope.get("person"):
+            row["instructions"] = instruction_lines(job, scope["person"])
         selected.append(row)
     return sorted(selected, key=lambda r: (r["visit_sort"], r["customer"].casefold(), r["job_number"]))
 
@@ -218,13 +220,13 @@ def lookup(request, text, previous=None):
     if len(chosen) == 1:
         row = chosen[0]
         memo["selected"] = [row['id'],row['visit_id']]
-        details = [line(row)]
+        details = [line(row), *row.get("instructions", [])]
         if re.search(r"\b(?:who|crew|assigned)\b",text,re.I):
             details.append(", ".join(row["crew"]) or ("Crew name unavailable" if row["assigned"] else "No crew assigned"))
         if re.search(r"\b(?:phone|contact)\b",text,re.I):
             details.append(" · ".join(filter(None,(row['contact'], row['phone']))) or "No contact listed")
     else:
-        details = [f"{i}. {line(row)}" for i,row in enumerate(chosen,1)]
+        details = ["\n".join([f"{i}. {line(row)}", *row.get("instructions", [])]) for i, row in enumerate(chosen, 1)]
     if changed:
         title = "The schedule changed. " + title
     return {"answer":title+"\n"+"\n".join(details), "matches":chosen, "schedule_title":title, "visit_lines":details}, memo

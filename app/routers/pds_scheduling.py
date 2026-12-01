@@ -8,9 +8,10 @@ from __future__ import annotations
 from app.services.job_history import display_jobs, editor_fields
 from datetime import date
 from uuid import UUID
+from typing import Annotated
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-from app.services.pds_visit_slot import primary_visit, scheduled_visits, visit_slot
+from app.services.pds_visit_slot import instruction_lines, primary_visit, scheduled_visits, visit_slot
 
 router = APIRouter(prefix='/pds-scheduling', tags=['pds-scheduling'])
 DOOR_TYPES = ('Automatic Door', 'Man Door', 'Storefront Door', 'Herculite Door',
@@ -262,14 +263,19 @@ def visit_plan(job_id: str, payload: VisitPlan, request: Request):
             'scheduled_time': visit_time, 'stop_order':order, 'assignment_confirmed': bool(payload.update_to_schedule)}
 
 
-class VisitSnapshot(BaseModel):
+class VisitNotes(BaseModel):
+    crew_note: str = Field(default="", max_length=600)
+    technician_notes: dict[str, Annotated[str, Field(max_length=600)]] = Field(default_factory=dict, max_length=30)
+
+
+class VisitSnapshot(VisitNotes):
     date: str
     employee_ids: list[str] = Field(max_length=30)
     time: str = Field(max_length=5)
     order: str = Field(max_length=2)
 
 
-class VisitChange(BaseModel):
+class VisitChange(VisitNotes):
     date: date
     employee_ids: list[str] | None = Field(default=None, max_length=30)
     time: str | None = Field(default=None, pattern=r"^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$")
@@ -303,11 +309,22 @@ def save_visit(job_id: str, visit_id: str, payload: VisitChange, request: Reques
         for employee_id in set(ids) - set(current.get('employee_ids', [])):
             _person(request, employee_id)
         fields['employee_ids'] = ids
+    note_keys = payload.model_fields_set & {"crew_note", "technician_notes"}
+    if "crew_note" in note_keys:
+        fields["crew_note"] = payload.crew_note.strip()
+    if "technician_notes" in note_keys:
+        ids = fields.get("employee_ids", current.get("employee_ids", []))
+        if set(payload.technician_notes) - set(ids):
+            raise HTTPException(422, "Individual instructions require a technician assigned to this visit.")
+        fields["technician_notes"] = {key: note.strip() for key, note in payload.technician_notes.items() if note.strip()}
     if payload.time is not None:
         fields['time'] = payload.time
     if 'order' in payload.model_fields_set:
         fields['order'] = str(payload.order or '')
-    expected = {**payload.expected.model_dump(), 'id': visit_id} if payload.expected else None
+    expected = {**payload.expected.model_dump(exclude_unset=True), 'id': visit_id} if payload.expected else None
+    if expected is not None:
+        for key in note_keys:
+            expected.setdefault(key, {} if key == "technician_notes" else "")
     try:
         saved = store.save_visit(job_id, visit_id, fields, expected, editor_fields(request))
     except KeyError as exc:
@@ -422,6 +439,7 @@ def my_jobs(request: Request, day: str = ''):
                       ('id', 'visit_id', 'job_number', 'date', 'scheduled_date', 'scheduled_time', 'customer', 'address', 'status', 'contact')})
         published=visit_slot(job)
         found[-1].update(published,scheduled_date=found[-1]['date'],scheduled_time=published['visit_time'])
+        found[-1]['instructions'] = instruction_lines(job, employee_id)
         found[-1]['tentative'] = bool(job.get('assignment_tentative', True))
     found.sort(key=lambda j: (j['date'],j['visit_sort'], j['job_number']))
     return {'ok': True, 'jobs': found, 'count': len(found),

@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import HTTPException
+from app.services import moses_dispatch_request as dispatch_request
 from app.services import moses_schedule_lookup as schedule
 from app.services.file_transaction import file_transaction, atomic_write_text
 from app.services.pds_sick_leave import directory, office_today
@@ -86,7 +87,7 @@ def suggested_intent(message):
 
 def intent(message):
     s = re.sub(r"^(?:hey[, ]+)?moses[, ]+", "", message.lower())
-    if re.search(r"\b(?:schedule|assign|put)\b", s) and (re.search(r"\b(?:technicians?|techs?|crew|(?:first|second|third) (?:job|stop))\b", s) or schedule.DAY.search(s) and re.search(r"\b(?:job|visit|ticket)\b.+\bwith\s+[\w-]+", s)) and not re.search(r"\b(?:send|email|remind|notify|don.t|do not|not|what if|who|where|if|never|already|did|how|show)\b",s):
+    if dispatch_request.is_assignment(s) or dispatch_request.NOTE_COMMAND.match(s):
         return "schedule"
     if re.search(
         r"\b(?:what if|don't|do not|who is|who's|what is|did we|already|if someone|maybe|how do|can i|balance|history|policy|list|show me)\b",
@@ -497,9 +498,13 @@ def handle(request, payload):
                 cancel_proposal(request, t)
             t = None
             state.pop("schedule", None)
+        if t and t["kind"] == kind == "schedule" and (dispatch_request.is_assignment(m) or dispatch_request.NOTE_COMMAND.match(m)):
+            # A complete new command supersedes the prior crew, order and shortlist.
+            t = None
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
-        if lookup and not answering_email and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
+        schedule_answer = t and t["kind"] == "schedule" and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
+        if lookup and not answering_email and not schedule_answer and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
             answer, memo = schedule.lookup(request, m, state.get("schedule"))
             state["schedule"] = memo
             state["last_job"] = (memo.get("selected") or [""])[0]

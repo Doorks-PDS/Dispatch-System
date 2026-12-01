@@ -619,14 +619,28 @@ class CalendarStore:
         existing = next((v for v in [primary, *extras] if v["id"] == visit_id), None)
         requested = {**(existing or {"employee_ids": [], "time": "", "order": ""}),
                      **fields, "id": visit_id}
+        if "technician_notes" in requested:
+            requested["technician_notes"] = {k: v for k, v in requested["technician_notes"].items()
+                                             if k in requested["employee_ids"] and v}
+        # Missing notes on older tickets are equivalent to empty fields.
+        for key in ("crew_note", "technician_notes"):
+            if not requested.get(key):
+                requested.pop(key, None)
         if existing and expected is None and existing != requested:
             raise ValueError("This visit was already saved. Reopen the ticket.")
-        if expected is not None and (not existing or (existing != expected and existing != requested)):
+        if expected is not None and (not existing or (existing != requested and any(
+                existing.get(k, {} if k == "technician_notes" else "") != v for k, v in expected.items()))):
             raise ValueError("This visit changed. Reopen the ticket to see its current schedule.")
         if any(v["id"] != visit_id and v["date"] == requested["date"] for v in [primary, *extras]):
             raise ValueError("This ticket already has a visit on that date. Select that visit to edit it.")
 
-        if visit_id == "primary":
+        editing_notes = (existing and fields.keys() <= {"date", "crew_note", "technician_notes"}
+                         and bool(fields.keys() & {"crew_note", "technician_notes"})
+                         and requested["date"] == existing["date"])
+        if visit_id == "primary" and editing_notes:
+            updates = {"crew_note": requested.get("crew_note", ""),
+                       "technician_notes": requested.get("technician_notes", {})}
+        elif visit_id == "primary":
             ids = requested["employee_ids"]
             updates = {
                 "date": requested["date"], "scheduled_date": requested["date"],
@@ -635,6 +649,8 @@ class CalendarStore:
                 "assignment_tentative": False, "scheduled_time": requested["time"],
                 "published_visit_time": requested["time"], "stop_order": requested["order"],
                 "published_stop_order": requested["order"],
+                "crew_note": requested.get("crew_note", ""),
+                "technician_notes": requested.get("technician_notes", {}),
             }
         else:
             if existing == requested:
@@ -644,7 +660,7 @@ class CalendarStore:
             else:
                 extras.append(requested)
             updates = {"schedule_visits": extras}
-        if requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
+        if not editing_notes and requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
             updates["status"] = "Scheduled"
         if all(job.get(key) == value for key, value in updates.items()):
             return job
@@ -694,12 +710,14 @@ class CalendarStore:
             "followup_job_id", "followup_job_number", "source_job_id", "source_job_number", "approved", "approved_at",
             "job_notes", "office_notes", "job_number", "kind", "completion_forms", "parts_order",
             "assigned_lead_id", "assigned_employee_ids", "assigned_technician_ids", "assignment_tentative",
-            "planned_employee_id", "planned_employee_ids", "scheduled_date", "scheduled_time", "published_visit_time", "stop_order", "published_stop_order", "schedule_visits"
+            "planned_employee_id", "planned_employee_ids", "scheduled_date", "scheduled_time", "published_visit_time", "stop_order", "published_stop_order", "schedule_visits", "crew_note", "technician_notes"
         ]:
             if k in payload:
                 if k == "completion_forms":
                     if isinstance(payload.get(k), list):
                         j[k] = self._normalize_completion_forms_for_rollup(payload.get(k))
+                elif k == "technician_notes":
+                    j[k] = dict(payload[k])
                 elif k == "schedule_visits":
                     j[k] = list(payload[k])
                 elif k == "parts_order":
@@ -732,6 +750,9 @@ class CalendarStore:
                     else:
                         j[k] = str(payload.get(k) or "").strip()
 
+        if j.get("technician_notes") and {"assigned_employee_ids", "assigned_technician_ids", "assigned_lead_id"}.intersection(payload):
+            assigned = primary_visit(j)["employee_ids"]
+            j["technician_notes"] = {k: v for k, v in j["technician_notes"].items() if k in assigned}
         if "date" in payload:
             j["date_display"] = _mmddyy(str(j.get("date", "")))
 

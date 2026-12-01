@@ -21,6 +21,12 @@ def visit_slot(job):
     return {"visit_label":" · ".join(labels) or "Time open","visit_sort":sort,"visit_time":time,"visit_order":rank or None}
 
 
+def instruction_lines(visit, employee_id):
+    common = visit.get("crew_note") or ""
+    personal = (visit.get("technician_notes") or {}).get(employee_id, "")
+    return [prefix + text for prefix, text in (("Crew: ", common), ("For you: ", personal)) if text]
+
+
 def scheduled_visits(jobs):
     """Project dated visits only for schedule consumers. Keep the ticket identity."""
     for job in jobs:
@@ -37,6 +43,7 @@ def scheduled_visits(jobs):
                 'scheduled_time': visit['time'], 'published_visit_time': visit['time'],
                 'stop_order': visit['order'], 'published_stop_order': visit['order'],
                 'assignment_tentative': False,
+                'crew_note': visit.get('crew_note', ''), 'technician_notes': visit.get('technician_notes', {}),
             }
 
 
@@ -47,4 +54,5 @@ def primary_visit(job):
         ids = [*ids, job['assigned_lead_id']]
     return {'id': 'primary', 'date': job.get('date', ''),
             'employee_ids': list(dict.fromkeys(ids)), 'time': slot['visit_time'],
-            'order': str(slot['visit_order'] or '')}
+            'order': str(slot['visit_order'] or ''),
+            **{key: job[key] for key in ('crew_note', 'technician_notes') if job.get(key)}}

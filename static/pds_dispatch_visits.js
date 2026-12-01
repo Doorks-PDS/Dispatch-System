@@ -13,9 +13,9 @@
   function snapshot(job) {
     const same = !job.scheduled_date || job.date === job.scheduled_date;
     return {
-      id: 'primary', date: job.date || '',
-      employee_ids: [...new Set([job.assigned_lead_id, ...(job.assigned_employee_ids || []),
-        ...(job.assigned_technician_ids || [])].filter(Boolean))],
+      id: 'primary', date: job.date || '', crew_note: job.crew_note || '', technician_notes: job.technician_notes || {},
+      employee_ids: [...new Set([...(job.assigned_employee_ids || []), ...(job.assigned_technician_ids || []),
+        job.assigned_lead_id].filter(Boolean))],
       time: job.published_visit_time ?? (same ? job.scheduled_time || '' : ''),
       order: String(job.published_stop_order ?? (same ? job.stop_order || '' : ''))
     };
@@ -53,7 +53,26 @@
     const field = (title, input) => {const label = make('label','',title); label.append(input);return label;};
     clock.append(field('Time',timeInput), field('Stop order',orderInput));
     const note = make('small','visit-note'); note.setAttribute('role','status');
-    plan.append(head,row,roster,clock,note);
+    const instructions = make('details', 'visit-instructions');
+    const instructionsTitle = make('summary', '', 'Technician instructions');
+    const crewNote = make('textarea');
+    crewNote.rows = 2; crewNote.maxLength = 600;
+    crewNote.placeholder = 'Go straight to the jobsite, meet at the shop…';
+    const individual = make('div', 'visit-individual-notes');
+    instructions.append(instructionsTitle, field('Whole crew', crewNote), individual);
+    let personalNotes = {};
+    function showInstructions() {
+      individual.replaceChildren();
+      for (const id of crewIds) {
+        const box = make('textarea');
+        box.rows = 1; box.maxLength = 600; box.value = personalNotes[id] || '';
+        box.placeholder = 'Individual instructions';
+        box.oninput = () => { personalNotes[id] = box.value; };
+        const name = staff.find(person => person.id === id)?.name || 'Saved technician (' + id + ')';
+        individual.append(field(name, box));
+      }
+    }
+    plan.append(head,row,roster,clock,instructions,note);
     const fold = (btn, panel, open) => {panel.hidden = !open;btn.setAttribute('aria-expanded', String(open));};
     const formatDay = iso => iso ? new Date(iso+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : 'Undated';
     function options() {
@@ -78,6 +97,7 @@
           showCrew(); [...roster.querySelectorAll('input')][options.indexOf(person)]?.focus();
         };
       }
+      showInstructions();
       if (!options.length) roster.textContent = 'No technicians available.';
     }
     function showTime() {
@@ -90,6 +110,9 @@
     }
     function display(v) {
       selected = v;
+      crewNote.value = v.crew_note || '';
+      personalNotes = {...v.technician_notes};
+      instructions.open = Boolean(crewNote.value || Object.keys(personalNotes).length);
       const draft = v.id==='primary' && (job.planned_employee_ids?.length || job.planned_employee_id || job.scheduled_time || job.stop_order || job.scheduled_date);
       dateInput.value = draft ? job.scheduled_date || v.date : v.date;
       crewIds = [...(draft && job.planned_employee_ids?.length ? job.planned_employee_ids :
@@ -119,15 +142,16 @@
     };
     save.onclick = async () => {
       if(busy || !dateInput.reportValidity() || !orderInput.reportValidity())return;
-      busy=true; row.inert=true;head.inert=true;roster.inert=true;clock.inert=true;
+      busy=true; instructions.inert=true; row.inert=true;head.inert=true;roster.inert=true;clock.inert=true;
       note.textContent='Saving…';
       try{
         const result=await write(fetchJSON,job.id,selected.id,{
-          date:dateInput.value,employee_ids:crewIds,time:timeInput.value,order:Number(orderInput.value)||null
+          date:dateInput.value, employee_ids:crewIds, time:timeInput.value, order:Number(orderInput.value)||null,
+          crew_note:crewNote.value, technician_notes:Object.fromEntries(crewIds.filter(id=>personalNotes[id]?.trim()).map(id=>[id,personalNotes[id]]))
         },creating?null:selected);
         await onSave(result,selected.id);
       }catch(error){note.textContent=error.message||String(error);}
-      finally{busy=false;row.inert=false;head.inert=false;roster.inert=false;clock.inert=false;}
+      finally{busy=false;instructions.inert=false;row.inert=false;head.inert=false;roster.inert=false;clock.inert=false;}
     };
     display(selected);
     const load=async()=>{

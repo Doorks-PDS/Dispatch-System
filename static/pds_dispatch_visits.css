@@ -21,3 +21,9 @@
   .pds-visit-controls .visit-notify {grid-column:2}
   .pds-office-ticket .pds-visit-controls > :is(button,input) {min-height:36px}
 }
+
+.pds-visit-editor .visit-instructions {margin:6px 0 0; font-size:13px}
+.visit-instructions summary {color:#8c420c; cursor:pointer; font-weight:650}
+.visit-instructions label {display:grid; gap:3px; margin:8px 0; font-size:13px}
+.visit-instructions textarea {width:100%; box-sizing:border-box; resize:vertical; font:inherit}
+.pds-visit-instruction-text {white-space:pre-line; overflow-wrap:anywhere; margin:6px 0; font-size:14px}
