@@ -45,22 +45,26 @@ def test_pds_staff_can_view_po_but_not_create_or_edit(tmp_path):
     assert len(pds_po.list_orders(office)['items'])==1
 
 
-def test_workspace_purchase_orders_are_read_only_for_leads_and_techs(tmp_path):
-    for platform in ('doorks','sdc'):
-        office=req(tmp_path,'office',platform)
-        saved=ws.create(platform,'purchase_orders',ws.Record(data={'vendor':'Supplier','status':'Draft'}),office)['item']
-        for role in ('lead','tech'):
-            r=req(tmp_path,role,platform)
-            assert ws.listing(platform,'purchase_orders',r)['items'][0]['id']==saved['id']
-            assert_denied(lambda:ws.create(platform,'purchase_orders',ws.Record(data={'vendor':'Other'}),r))
-            assert_denied(lambda:ws.update(platform,'purchase_orders',saved['id'],ws.Record(data={'status':'Ordered'}),r))
-            assert_denied(lambda:ws.delete(platform,'purchase_orders',saved['id'],r))
-            assert_denied(lambda:moses_po_delivery._guard(r,platform,require_send_enabled=False))
-        updated=ws.update(platform,'purchase_orders',saved['id'],ws.Record(data={'status':'Ordered'}),office)['item']
-        assert updated['status']=='Ordered'
-        moses_po_delivery._guard(office,platform,require_send_enabled=False)
-        admin=req(tmp_path,'office_admin',platform)
-        assert ws.listing(platform,'purchase_orders',admin)['items'][0]['id']==saved['id']
+def test_other_workspaces_enforce_current_po_access(tmp_path):
+    with pytest.raises(HTTPException) as retired:
+        ws.listing('doorks', 'purchase_orders', req(tmp_path, 'office_admin', 'doorks'))
+    assert retired.value.status_code == 410
+
+    admin = req(tmp_path, 'office_admin', 'sdc')
+    order = ws.Record(data={'vendor': 'Supplier', 'status': 'Draft'})
+    saved = ws.create('sdc', 'purchase_orders', order, admin)['item']
+    for role in ('office', 'lead', 'tech'):
+        employee = req(tmp_path, role, 'sdc')
+        assert_denied(lambda: ws.listing('sdc', 'purchase_orders', employee))
+        assert_denied(lambda: ws.create('sdc', 'purchase_orders', order, employee))
+        assert_denied(lambda: ws.update('sdc', 'purchase_orders', saved['id'], order, employee))
+        assert_denied(lambda: ws.delete('sdc', 'purchase_orders', saved['id'], employee))
+    for role in ('lead', 'tech'):
+        assert_denied(lambda: moses_po_delivery._guard(req(tmp_path, role, 'sdc'), 'sdc', require_send_enabled=False))
+    updated = ws.update('sdc', 'purchase_orders', saved['id'], ws.Record(data={'status': 'Ordered'}), admin)['item']
+    assert updated['status'] == 'Ordered'
+    assert ws.listing('sdc', 'purchase_orders', admin)['items'][0]['id'] == saved['id']
+    moses_po_delivery._guard(admin, 'sdc', require_send_enabled=False)
 
 
 def test_purchase_order_ui_has_view_only_staff_controls_and_pds_form_handoff():

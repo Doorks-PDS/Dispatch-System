@@ -4,6 +4,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from typing import Literal
 from app.services import pds_quickbooks_bridge as qb
+from app.routers.pds_qbwc import router as desktop_router
 
 router = APIRouter(prefix='/pds-quickbooks', tags=['pds-quickbooks'])
 
@@ -174,6 +175,11 @@ def qbo_sync_readiness(request: Request):
     purchase_orders = pos.preview(request)['purchase_orders']
     plan = numbering_service.get_plan(request)
     verified = bool(c['authorized'] and c['last_read_only_verification'])
+    if c['edition'] == 'desktop':
+        from app.services import pds_qbwc
+        desktop = pds_qbwc.status(request)
+        verified = bool(desktop['verified_at'])
+        c.update(company_name=desktop['company'], company_id=None, environment='desktop')
     def tally(records):
         return {'total': len(records),
                 'prepared': sum(x.get('handoff_status') == 'prepared_for_review' for x in records),
@@ -315,3 +321,6 @@ def qbo_download_trial_packet(kind: str, number: str, request: Request, check_du
 def qbo_master_link_coverage(request: Request):
     from app.services import pds_qbo_trial_packet as packet
     return packet.mapping_coverage(request)
+
+
+router.include_router(desktop_router)

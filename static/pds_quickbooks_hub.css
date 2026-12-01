@@ -127,3 +127,9 @@
 .qbh-number-steps>div{border-radius:12px;background:#f8faf8;border:1px solid #e3e9e3;padding:14px;display:grid;gap:6px}
 .qbh-number-steps strong{font-size:12px;color:#315541}.qbh-number-steps span{font-size:11px;color:#7b8b7e;line-height:1.5}
 @media(max-width:700px){.qbh-number-steps{grid-template-columns:1fr}.qbh-number-row{padding:14px}.qbh-number-banner{padding:14px}.qbh-number-select{width:100%}}
+
+#qbhDesktop h4 { margin: 0; font-size: 1rem; }
+#qbhDesktopStatus { overflow-wrap: anywhere; }
+#qbhDesktop input { display: block; width: 100%; max-width: 42rem; margin: .35rem 0 .65rem; }
+#qbhDesktop .btn { display: inline-flex; align-items: center; min-height: 2.3rem; }
+#qbhDesktop [hidden], #qbhDesktop[hidden], #qbhOnlineTools[hidden] { display: none; }

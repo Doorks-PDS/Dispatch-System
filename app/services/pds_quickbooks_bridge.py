@@ -242,11 +242,17 @@ def status(request):
     _admin(request)
     p = _ledger_path(request)
     ledger = _load(p)
-    return {'edition': _mode(request), 'connected_to_quickbooks': False,
+    result = {'edition': _mode(request), 'connected_to_quickbooks': False,
             'automatic_sync_enabled': False, 'invoices_only': True,
             'prepared_count': len(ledger['items']),
             'payments_modified': False, 'inventory_modified': False,
             'note': 'Invoice handoff prepared locally. Live QuickBooks sync requires the correct Online or Desktop adapter and one-time account authorization.'}
+    if result['edition'] == 'desktop':
+        from app.services import pds_qbwc
+        desktop = pds_qbwc.status(request)
+        result.update(desktop=desktop, connected_to_quickbooks=bool(desktop['verified_at']),
+                      note='Desktop verification reads the company name. Transaction posting is off.')
+    return result
 
 
 def preview(request):

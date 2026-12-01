@@ -11572,6 +11572,28 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           <div class="qbh-setup-grid"><button type="button" class="qbh-edition" data-qbh-edition="online"><span class="qbh-edition-icon">☁</span><strong>QuickBooks Online</strong><small>Intuit OAuth and API sync after company authorization; requires supported plan for purchase orders.</small><span class="qbh-edition-check">Select Online</span></button>
             <button type="button" class="qbh-edition" data-qbh-edition="desktop"><span class="qbh-edition-icon">▣</span><strong>QuickBooks Desktop</strong><small>Windows Web Connector, scheduled exchange and a supported company-file version.</small><span class="qbh-edition-check">Select Desktop</span></button></div>
           <div class="qbh-setup-actions"><button type="button" class="btn btn-orange" id="qbhSaveEdition">Save edition</button><span class="qbh-muted" id="qbhSetupStatus" role="status">No connection or transactions will be created.</span></div>
+          <div class="qbh-connection-note" id="qbhDesktop" hidden>
+            <h4>Office Web Connector</h4>
+            <p id="qbhDesktopStatus" role="status"></p>
+            <div id="qbhDesktopCreate">
+              <label for="qbhDesktopFile">Company file path from QuickBooks (F2)</label>
+              <input class="input" id="qbhDesktopFile" type="text" maxlength="512" spellcheck="false" autocomplete="off" />
+              <button type="button" class="btn btn-orange" id="qbhDesktopPair">Create connector</button>
+            </div>
+            <div id="qbhDesktopSecretBox" hidden>
+              <label for="qbhDesktopSecret">Connector password · copy before leaving setup</label>
+              <input class="input" id="qbhDesktopSecret" type="password" autocomplete="off" readonly />
+              <button type="button" class="btn" id="qbhDesktopCopy">Copy password</button>
+              <button type="button" class="btn" id="qbhDesktopReveal">Show password</button>
+            </div>
+            <div id="qbhDesktopPaired" hidden>
+              <p>On the office PC, add the .qwc file in Web Connector, enter the connector password and choose Update Selected.</p>
+              <a class="btn" href="/pds-quickbooks/desktop/company.qwc" download>Download .qwc</a>
+              <button type="button" class="btn" id="qbhDesktopRefresh">Check result</button>
+              <button type="button" class="btn" id="qbhDesktopDisconnect">Disconnect</button>
+            </div>
+          </div>
+          <div id="qbhOnlineTools">
           <div class="qbh-connection-note"><strong>QuickBooks Online connection checks</strong>
             <p>Prepare the Intuit app credentials in Render when ready. Credentials never go in browser forms. Connect first, then verify the exact PDS company without posting transactions.</p>
             <div class="qbh-muted" id="qbhConnectionChecks" role="status">Loading connection requirements…</div>
@@ -11664,6 +11686,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             <div id="qbhLaunchpadStatus" class="qbh-muted" role="status">Preflight is read-only. Prepare one unchanged invoice or supplier PO before review.</div>
             <div id="qbhLaunchpadDetails" style="display:grid;gap:6px;margin-top:8px;max-height:360px;overflow:auto"></div>
           </div>
+          </div>
           <div class="qbh-connection-note"><strong>Before enabling synchronization</strong><p id="qbhNextStep">Select the edition to see the next connection step.</p>
             <div class="qbh-muted" id="qbhSyncReadiness">Checking invoice and PO readiness…</div>
             <div class="qbh-muted">Match customers and suppliers, tax classifications and expense items. Confirm duplicate detection and perform a single supervised test before turning on any automatic sync.</div></div>
@@ -11679,6 +11702,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     let invoices=[],purchaseOrders=[],state=null,numbering=null,numberPolicies=null,feePlan=null,connection=null,readiness=null,selectedEdition='not_selected';
     function feedback(message,error=false) {const e=$('qbhFeedback');e.textContent=message||'';e.classList.toggle('qbh-error',error);}
     function tab(value) {
+      if (value !== 'setup') clearConnectorPassword();
       workspaceBody.querySelectorAll('[data-qbh-tab]').forEach(btn=>btn.setAttribute('aria-selected',String(btn.dataset.qbhTab===value)));
       workspaceBody.querySelectorAll('[data-qbh-panel]').forEach(panel=>{panel.hidden=panel.dataset.qbhPanel!==value;});
     }
@@ -11928,14 +11952,79 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       }catch(error){$('qbhFeeResult').textContent='Cannot preview: '+(error.message||error);}
       finally{button.disabled=false;}
     };
+    function drawDesktop(){
+      const desktop = state?.desktop;
+      const selected = selectedEdition === 'desktop';
+      $('qbhDesktop').hidden = !selected;
+      $('qbhOnlineTools').hidden = selected;
+      if (!selected) return;
+      const paired = Boolean(desktop?.configured);
+      const message = !desktop ? 'Save the Desktop edition to continue.' : desktop.setup_issue ||
+        (paired ? desktop.file : 'Create a read-only connection to your office company file.');
+      const verified = desktop?.verified_at
+        ? 'Last verified ' + new Date(desktop.verified_at).toLocaleString() + ' · ' + desktop.company : '';
+      $('qbhDesktopStatus').textContent = [message, verified, desktop?.error].filter(Boolean).join(' · ');
+      $('qbhDesktopCreate').hidden = !desktop || Boolean(desktop.setup_issue) || paired;
+      $('qbhDesktopPaired').hidden = !paired;
+      if (!paired || desktop.verified_at) clearConnectorPassword();
+      if (state?.edition === 'desktop') {
+        const summary = desktop?.error ? 'Verification needs attention' :
+          verified ? 'Company verified · read only' : paired ? 'Waiting for office PC' : 'Ready for setup';
+        $('qbhSyncSummary').textContent = summary;
+        workspaceBody.querySelector('.qbh-connection').textContent = summary;
+      }
+    }
+    function clearConnectorPassword(){
+      $('qbhDesktopSecret').value = '';
+      $('qbhDesktopSecret').type = 'password';
+      $('qbhDesktopCopy').textContent = 'Copy password';
+      $('qbhDesktopReveal').textContent = 'Show password';
+      $('qbhDesktopSecretBox').hidden = true;
+    }
+    $('qbhDesktopPair').onclick = async () => {
+      const button = $('qbhDesktopPair');
+      const path = $('qbhDesktopFile').value.trim();
+      if (!path) { $('qbhDesktopFile').focus(); return; }
+      button.disabled = true;
+      try {
+        const data = await fetchJSON('/pds-quickbooks/desktop/pair', {method:'POST',
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify({company_file:path})});
+        if (!$('qbhDesktop')) return;
+        $('qbhDesktopSecret').value = data.password;
+        $('qbhDesktopSecretBox').hidden = false;
+        await refresh(false);
+      } catch (err) { if ($('qbhDesktopStatus')) $('qbhDesktopStatus').textContent = err.message; }
+      finally { button.disabled = false; }
+    };
+    $('qbhDesktopReveal').onclick = () => {
+      const field = $('qbhDesktopSecret');
+      field.type = field.type === 'password' ? 'text' : 'password';
+      $('qbhDesktopReveal').textContent = field.type === 'text' ? 'Hide password' : 'Show password';
+    };
+    $('qbhDesktopCopy').onclick = async () => {
+      try { await navigator.clipboard.writeText($('qbhDesktopSecret').value); }
+      catch { $('qbhDesktopSecret').type = 'text'; $('qbhDesktopSecret').select();
+        $('qbhDesktopReveal').textContent = 'Hide password'; return; }
+      $('qbhDesktopCopy').textContent = 'Copied';
+    };
+    $('qbhDesktopRefresh').onclick = () => refresh(false);
+    $('qbhDesktopDisconnect').onclick = async () => {
+      if (!window.confirm('Disconnect this office connector? You will need a new profile and password to reconnect.')) return;
+      try {
+        await fetchJSON('/pds-quickbooks/desktop/disconnect', {method:'POST',
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify({confirm:true})});
+        clearConnectorPassword(); await refresh(false);
+      } catch (err) { if ($('qbhDesktopStatus')) $('qbhDesktopStatus').textContent = err.message; }
+    };
     function drawEdition(){
       workspaceBody.querySelectorAll('[data-qbh-edition]').forEach(button=>{
         const selected=button.dataset.qbhEdition===selectedEdition;
         button.classList.toggle('qbh-selected',selected);button.setAttribute('aria-pressed',String(selected));
       });
       const steps={online:'Online: authorize the PDS company with Intuit OAuth, verify its purchase-order plan, then test one vendor and one customer mapping.',
-        desktop:'Desktop: confirm the edition/year and supported Windows Web Connector; test supplier and invoice exchange with one company file.'};
+        desktop:'Verify the company name with the office Web Connector. Transaction posting is off.'};
       $('qbhNextStep').textContent=steps[selectedEdition]||'Select the QuickBooks edition to see its connection requirements.';
+      drawDesktop();
       $('qbhSaveEdition').disabled=selectedEdition==='not_selected'||selectedEdition===state?.edition;
     }
     async function refresh(showFeedback=true){
@@ -11946,8 +12035,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         selectedEdition=state.edition||'not_selected';
         $('qbhEditionSummary').textContent=state.edition==='online'?'QuickBooks Online':state.edition==='desktop'?'QuickBooks Desktop':'Edition not selected';
         $('qbhSyncSummary').textContent='Not connected · auto sync off';
-        $('qbhSetupStatus').textContent=state.edition==='not_selected'?'Select an edition to continue.':'Edition saved. No QuickBooks connection yet.';
-        draw();drawEdition();drawNumbering();drawFeePlan();drawConnection();if(showFeedback)feedback('PDS invoice and supplier PO records refreshed. No transactions were posted.');
+        $('qbhSetupStatus').textContent=state.edition==='not_selected'?'Select an edition to continue.':'Edition saved.';
+        draw();drawNumbering();drawFeePlan();drawConnection();drawEdition();if(showFeedback)feedback('PDS invoice and supplier PO records refreshed. No transactions were posted.');
       }catch(err){feedback('Unable to load QuickBooks Hub: '+(err.message||err),true);$('qbhInvoiceRows').textContent='Unable to load invoices.';$('qbhPORows').textContent='Unable to load supplier POs.';}
     }
     workspaceBody.querySelectorAll('[data-qbh-tab]').forEach(button=>button.onclick=()=>tab(button.dataset.qbhTab));

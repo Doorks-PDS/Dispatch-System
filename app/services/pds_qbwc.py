@@ -1,0 +1,260 @@
+"""QuickBooks Desktop company verification. The only qbXML request is CompanyQuery."""
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import ntpath
+import os
+from pathlib import Path
+import secrets
+import time
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4, uuid5
+from xml.etree import ElementTree as ET
+
+from fastapi import HTTPException
+
+from app.services import pds_quickbooks_bridge as qb
+from app.services.pds_qbo_connection import DEFAULT_SESSION_SECRET, _durable_path
+
+OWNER = UUID('ab8d1fc2-97b4-4f6a-8828-afd08c3d7550')
+INTUIT = 'http://developer.intuit.com/'
+SOAP = 'http://schemas.xmlsoap.org/soap/envelope/'
+LIMIT = 1024 * 1024
+SESSION_SECONDS = 600
+QUERY = ('<?xml version="1.0"?><?qbxml version="13.0"?>'
+         '<QBXML><QBXMLMsgsRq onError="stopOnError"><CompanyQueryRq requestID="1">'
+         '<IncludeRetElement>CompanyName</IncludeRetElement>'
+         '<IncludeRetElement>LegalCompanyName</IncludeRetElement>'
+         '</CompanyQueryRq></QBXMLMsgsRq></QBXML>')
+EXPIRED = 'This verification session ended. Choose Update Selected again.'
+WRONG_FILE = 'Open the file specified in QuickBooks Hub using the same network path, then retry.'
+NO_ACCESS = 'QuickBooks could not open the registered file. Check its path and local app authorization.'
+BAD_RESPONSE = 'QuickBooks did not return a successful company-name response.'
+
+
+def _path(request):
+    return Path(request.app.state.data_dir) / 'pds_quickbooks_desktop.json'
+
+
+def _digest(text):
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def _origin():
+    value = (os.getenv('PDS_QBWC_PUBLIC_URL') or os.getenv('RENDER_EXTERNAL_URL') or '').strip()
+    try:
+        url = urlsplit(value)
+        if (url.scheme == 'https' and url.hostname and not url.username and not url.password
+                and url.path in ('', '/') and not url.query and not url.fragment and url.port in (None, 443)
+                and not any(c.isspace() or c in '\\<>"' for c in value)):
+            return 'https://' + url.netloc
+    except ValueError:
+        pass
+    return ''
+
+
+def _setup_issue(request):
+    secret = os.getenv('DOORKS_SESSION_SECRET', '')
+    if len(secret) < 32 or secret == DEFAULT_SESSION_SECRET:
+        return 'Set DOORKS_SESSION_SECRET in Render to a strong, stable secret of at least 32 characters.'
+    if not _origin():
+        return 'Set PDS_QBWC_PUBLIC_URL to the public HTTPS origin of this Doorks service.'
+    if os.getenv('RENDER'):
+        try:
+            _durable_path(request)
+        except HTTPException as exc:
+            return str(exc.detail)
+    return ''
+
+
+def _guard(request):
+    qb._admin(request)
+    if qb._mode(request) != 'desktop':
+        raise HTTPException(409, 'Select and save QuickBooks Desktop first.')
+    issue = _setup_issue(request)
+    if issue:
+        raise HTTPException(503, issue)
+
+
+def _company_file(value):
+    value = value.strip()
+    drive, tail = ntpath.splitdrive(value)
+    if (not value.startswith('\\\\') or value.startswith(('\\\\?\\', '\\\\.\\'))
+            or drive.count('\\') != 3 or not tail.startswith('\\') or not tail.lower().endswith('.qbw')
+            or any(part in ('', '.', '..') for part in (drive[2:] + tail).split('\\'))
+            or any(ord(c) < 32 or c in '/:*?"<>|' for c in value)):
+        raise HTTPException(422, 'Paste the full network path ending in .QBW from the QuickBooks F2 screen.')
+    return value
+
+
+def _store(path, record):
+    qb._save(path, {'version': 1, 'items': record})
+
+
+def status(request):
+    qb._admin(request)
+    issue = _setup_issue(request)
+    record = {} if issue else qb._load(_path(request))['items']
+    if record and record['origin'] != _origin():
+        issue = 'The service address changed. Disconnect and create a new connector profile.'
+    return {'configured': bool(record), 'setup_issue': issue,
+            'file': record.get('file', ''), 'company': record.get('company', ''),
+            'verified_at': record.get('verified_at', ''), 'error': record.get('error', '')}
+
+
+def pair(request, company_file):
+    _guard(request)
+    target = _company_file(company_file)
+    path = _path(request)
+    with qb._lock(path):
+        if qb._load(path)['items']:
+            raise HTTPException(409, 'An office connector is already paired. Disconnect it to replace it.')
+        password = secrets.token_urlsafe(27)
+        _store(path, {'file': target, 'username': 'pds-' + uuid4().hex,
+                      'password_hash': _digest(password), 'origin': _origin()})
+    return {'password': password}
+
+
+def disconnect(request):
+    _guard(request)
+    path = _path(request)
+    with qb._lock(path):
+        _store(path, {})
+    return {'disconnected': True}
+
+
+def profile(request):
+    _guard(request)
+    record = qb._load(_path(request))['items']
+    if not record:
+        raise HTTPException(409, 'Create the office connector first.')
+    root = ET.Element('QBWCXML')
+    origin = record['origin']
+    values = [('AppName', 'Doorks PDS Company Verification'), ('AppID', ''),
+              ('AppURL', origin + '/pds-quickbooks/desktop/service'),
+              ('AppDescription', 'Verify the PDS QuickBooks company name.'),
+              ('AppSupport', origin + '/pds-quickbooks/desktop/help'), ('UserName', record['username']),
+              ('OwnerID', '{' + str(OWNER) + '}'),
+              ('FileID', '{' + str(uuid5(OWNER, ntpath.normcase(record['file']))) + '}'),
+              ('QBType', 'QBFS'), ('IsReadOnly', 'true'), ('PersonalDataPref', 'pdpNotNeeded')]
+    for name, value in values:
+        ET.SubElement(root, name).text = value
+    return ET.tostring(root, encoding='utf-8', xml_declaration=True)
+
+
+def _parse_xml(data):
+    if isinstance(data, bytes):
+        data = data.decode('utf-8-sig')
+    if len(data) > LIMIT or '<!' in data or '\0' in data:
+        raise ValueError('Invalid XML document')
+    return ET.fromstring(data)
+
+
+def _company_name(data):
+    root = _parse_xml(data)
+    rows = root.findall('./QBXMLMsgsRs/CompanyQueryRs')
+    if root.tag != 'QBXML' or len(rows) != 1:
+        return ''
+    row = rows[0]
+    if row.get('statusCode') != '0' or row.get('requestID') != '1' or len(row.findall('CompanyRet')) != 1:
+        return ''
+    return (row.findtext('CompanyRet/CompanyName') or row.findtext('CompanyRet/LegalCompanyName') or '').strip()[:255]
+
+
+def _rpc(request, method, args):
+    if method in ('serverVersion', 'getServerVersion'):
+        return '6.21'
+    if method == 'clientVersion':
+        return ''
+    unauthorized = {'authenticate': ['', 'nvu'], 'closeConnection': 'Done', 'connectionError': 'done',
+                    'sendRequestXML': '', 'receiveResponseXML': '-1', 'getLastError': EXPIRED}
+    if method not in unauthorized:
+        raise ValueError('Unknown Web Connector method')
+    path = _path(request)
+    if qb._mode(request) != 'desktop' or _setup_issue(request) or not path.is_file():
+        return unauthorized[method]
+    with qb._lock(path):
+        record = qb._load(path)['items']
+        if not record or record.get('origin') != _origin():
+            return unauthorized[method]
+        now = time.time()
+        session = record.get('session', {})
+        if method == 'authenticate':
+            if not (hmac.compare_digest(_digest(args.get('strPassword', '')), record['password_hash'])
+                    and hmac.compare_digest(args.get('strUserName', '').encode(), record['username'].encode())):
+                return unauthorized[method]
+            if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested'):
+                return ['', 'none']
+            ticket = str(uuid4())
+            record['session'] = {'token': _digest(ticket), 'expires': now + SESSION_SECONDS, 'stage': 'new'}
+            _store(path, record)
+            return [ticket, record['file']]
+        if (session.get('expires', 0) <= now
+                or not hmac.compare_digest(session.get('token', ''), _digest(args.get('ticket', '')))):
+            return unauthorized[method]
+        if method == 'closeConnection':
+            record.pop('session')
+            _store(path, record)
+            return 'Done'
+        if method == 'getLastError':
+            return record.get('error') or 'No additional requests.'
+        if method == 'connectionError':
+            record['error'] = NO_ACCESS
+            session['stage'] = 'failed'
+            _store(path, record)
+            return 'done'
+        if method == 'sendRequestXML':
+            if session['stage'] not in ('new', 'requested'):
+                return ''
+            if ntpath.normcase(args.get('strCompanyFileName', '')) != ntpath.normcase(record['file']):
+                record['error'] = WRONG_FILE
+                session['stage'] = 'failed'
+                _store(path, record)
+                return ''
+            session['stage'] = 'requested'
+            _store(path, record)
+            return QUERY
+        if session['stage'] == 'verified':
+            return '100'
+        if session['stage'] != 'requested':
+            return '-1'
+        try:
+            name = '' if args.get('hresult') else _company_name(args.get('response', ''))
+        except (ET.ParseError, ValueError):
+            name = ''
+        if name:
+            record.update(company=name, verified_at=datetime.now(timezone.utc).isoformat(), error='')
+            session['stage'] = 'verified'
+        else:
+            record['error'] = BAD_RESPONSE
+            session['stage'] = 'failed'
+        _store(path, record)
+        return '100' if name else '-1'
+
+
+def exchange(request, payload):
+    doc = _parse_xml(payload)
+    body = doc.find(f'{{{SOAP}}}Body')
+    if doc.tag != f'{{{SOAP}}}Envelope' or body is None or len(body) != 1:
+        raise ValueError('Invalid SOAP envelope')
+    operation = body[0]
+    if not operation.tag.startswith('{' + INTUIT + '}'):
+        raise ValueError('Invalid SOAP operation')
+    method = operation.tag.split('}', 1)[1]
+    args = {}
+    for child in operation:
+        key = child.tag.removeprefix('{' + INTUIT + '}')
+        if len(child) or '{' in key or key in args:
+            raise ValueError('Invalid SOAP parameter')
+        args[key] = child.text or ''
+    value = _rpc(request, method, args)
+    envelope = ET.Element(f'{{{SOAP}}}Envelope')
+    response_body = ET.SubElement(envelope, f'{{{SOAP}}}Body')
+    response = ET.SubElement(response_body, method + 'Response', {'xmlns': INTUIT})
+    result = ET.SubElement(response, method + 'Result')
+    if isinstance(value, list):
+        for part in value:
+            ET.SubElement(result, 'string').text = part
+    else:
+        result.text = value
+    return ET.tostring(envelope, encoding='utf-8', xml_declaration=True)
