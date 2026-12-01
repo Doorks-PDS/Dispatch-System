@@ -219,7 +219,11 @@ def answer(request, message: str, history: list[dict[str, str]]) -> str:
             query: Bounded customer, job, document, vendor or other reference.
         """
         from app.services.moses_pds_office_613 import search_records
-        return json.dumps(search_records(request, collection, query))
+        from app.services.moses_ticket_links import remember
+        result = search_records(request, collection, query)
+        if collection == 'jobs':
+            remember(request, result.get('matches', []))
+        return json.dumps(result)
 
     @function_tool
     def get_pds_office_record(collection: str, record_id: str) -> str:
@@ -233,7 +237,11 @@ def answer(request, message: str, history: list[dict[str, str]]) -> str:
             record_id: Exact saved ID returned by search_pds_office_records.
         """
         from app.services.moses_pds_office_613 import record_detail
-        return json.dumps(record_detail(request, collection, record_id))
+        from app.services.moses_ticket_links import remember
+        result = record_detail(request, collection, record_id)
+        if collection == 'jobs':
+            remember(request, [result.get('record')])
+        return json.dumps(result)
 
     @function_tool
     def search_pds_staff(query: str = '') -> str:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from app.services.pds_sick_leave import directory, office_today, require_office
 
 router = APIRouter(prefix="/timeoff", tags=["timeoff"])
 
@@ -45,6 +47,35 @@ class TimeOffUpdate(BaseModel):
     notes: Optional[str] = None
     emergency: Optional[bool] = None
     status: Optional[str] = None
+
+
+class SickCall(BaseModel):
+    employee_id: str = Field(min_length=1, max_length=100)
+    start_date: date
+    end_date: date
+
+
+@router.get("/out-sick")
+def sick_options(request: Request):
+    require_office(request)
+    return {"employees": directory(request), "today": office_today().isoformat()}
+
+
+@router.post("/out-sick")
+def record_sick(request: Request, payload: SickCall):
+    require_office(request)
+    if payload.end_date < payload.start_date:
+        raise HTTPException(400, "End date must be on or after the start date")
+    matches = [row for row in directory(request) if row["id"] == payload.employee_id]
+    if len(matches) != 1:
+        raise HTTPException(409, "Choose a current employee")
+    try:
+        item, created = _store(request).record_sick(
+            payload.employee_id, matches[0]["name"], payload.start_date.isoformat(),
+            payload.end_date.isoformat(), str(_auth_user(request)["id"]))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"item": item, "created": created}
 
 
 @router.get("")

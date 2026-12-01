@@ -4,7 +4,10 @@ import re
 from typing import Optional
 from fastapi import APIRouter, Header, HTTPException, Request, Form, File, UploadFile
 
+from app.routers.moses_voice import transcribe
+
 router = APIRouter(prefix="/moses", tags=["moses"])
+router.add_api_route("/transcribe", transcribe, methods=["POST"])
 
 @router.post("/form-assist")
 async def assist_form(request: Request, payload: dict, x_api_key: Optional[str] = Header(default=None)):

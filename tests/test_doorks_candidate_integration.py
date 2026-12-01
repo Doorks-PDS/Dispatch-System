@@ -52,8 +52,9 @@ def test_shared_module_does_not_issue_documents_for_portals():
 
 def test_moses_voice_requires_explicit_microphone_action_and_manual_send():
     """Current working voice UI is preserved while the chat gains history."""
-    assert "micButton.onclick=()=>" in APP
-    assert "r.start();listening=true;micButton.textContent='■ Stop listening'" in APP
+    assert "voiceRecording({button:micButton" in APP
+    recorder = (ROOT / "static" / "moses_recorder.js").read_text()
+    assert "button.onclick = start" in recorder and "getUserMedia({audio:true})" in recorder
     assert 'Review and press Send to Moses.' in APP
     assert "send.onclick=async()=>" in APP
     assert "close.onclick=()=>{stopSpeaking();stopListening();panel.hidden=true;launch.focus()}" in APP

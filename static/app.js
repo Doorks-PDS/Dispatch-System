@@ -68,15 +68,41 @@
   const navNotifications = el("navNotifications");
   const navAtlas = el("navAtlas");
   const navMoses = el("navMoses");
+  function voiceRecording(options) {
+    return window.MosesRecorder.mount({...options, scope:() => window.MosesOffice613?.scopeToken(),
+      transmit:(clip, signal) => fetchJSON('/moses/transcribe', {method:'POST', body:clip, signal})});
+  }
+
+  function showSickCall(host, draft) {
+    return window.PDSSickCall.show(host, draft, {request:fetchJSON,
+      scope:() => window.MosesOffice613.scopeToken(),
+      onSaved:() => {
+        if (['Calendar', 'Time Off Request', 'Weekly Dispatch Scheduler'].includes(el('workspaceTitle')?.textContent))
+          currentView?.refresh?.();
+      }});
+  }
+
   function installWorkspaceMoses(){
     if(document.getElementById('workspaceMosesBubble'))return;
     const launch=document.createElement('button');launch.id='workspaceMosesBubble';launch.type='button';launch.innerHTML='<span aria-hidden="true" class="moses-launch-glow"></span><span> Moses</span>';launch.setAttribute('aria-label','Open Moses assistant');launch.style.cssText='position:fixed;right:24px;bottom:22px;z-index:11000;background:#395c3e;color:white;border:0;border-radius:28px;padding:14px 18px;box-shadow:0 5px 24px #0004;font-weight:800;cursor:pointer';
     launch.hidden=true;launch.style.display='none'; // Never show Moses on the login page.
     const panel=document.createElement('section');panel.id='workspaceMosesPanel';panel.className='moses-chat-shell';panel.hidden=true;panel.style.cssText='position:fixed;right:20px;bottom:85px;z-index:11001;width:min(560px,calc(100vw - 24px));background:white;border:1px solid #d9dee7;border-radius:22px;padding:18px;box-shadow:0 18px 52px #0003;max-height:min(83vh,820px);overflow-y:auto';
+    const viewport=window.visualViewport;
+    const fitChat=()=>{
+      if(!viewport)return;
+      panel.style.setProperty('--moses-visible-height',viewport.height+'px');
+      panel.style.setProperty('--moses-visible-top',viewport.offsetTop+'px');
+    };
+    viewport?.addEventListener('resize',fitChat);viewport?.addEventListener('scroll',fitChat);fitChat();
     const header=document.createElement('div');header.className='moses-chat-header';header.style.cssText='display:flex;align-items:center;justify-content:space-between';const title=document.createElement('strong');title.textContent='Moses';const close=document.createElement('button');close.textContent='✕';close.className='btn';close.title='Close Moses';close.setAttribute('aria-label','Close Moses');close.onclick=()=>{stopSpeaking();stopListening();panel.hidden=true;launch.focus()};const draftsButton=document.createElement('button');draftsButton.type='button';draftsButton.className='btn';draftsButton.textContent='Drafts';draftsButton.title='Open saved Moses PDS quote-review drafts';draftsButton.onclick=()=>{if(typeof window.openMosesDrafts==='function')window.openMosesDrafts();else input.value='Show my saved quote drafts';};const headerActions=document.createElement('div');headerActions.className='moses-header-actions';
     const expandChat=document.createElement('button');expandChat.type='button';expandChat.className='btn moses-expand-btn';expandChat.textContent='⛶';expandChat.title='Expand Moses chat';expandChat.setAttribute('aria-label','Expand Moses chat');expandChat.setAttribute('aria-pressed','false');
     expandChat.onclick=()=>{const full=panel.classList.toggle('moses-chat-expanded');expandChat.textContent=full?'▣':'⛶';expandChat.title=full?'Restore compact chat':'Expand Moses chat';expandChat.setAttribute('aria-label',expandChat.title);expandChat.setAttribute('aria-pressed',String(full));};
-    headerActions.append(expandChat,draftsButton,close);header.append(title,headerActions);
+    const more=document.createElement('button');more.type='button';more.className='btn moses-more';
+    more.textContent='More';more.setAttribute('aria-label','More Moses actions');
+    const menuOpen=value=>{header.classList.toggle('show-actions',value);more.setAttribute('aria-expanded',String(value));more.textContent=value?'Less':'More';};
+    menuOpen(false);more.onclick=()=>menuOpen(!header.classList.contains('show-actions'));
+    headerActions.addEventListener('click',e=>{if(e.target.closest('button')!==more)menuOpen(false);});
+    headerActions.append(expandChat,draftsButton,more,close);header.append(title,headerActions);
     // Lightweight Jarvis-inspired state orb: UI only, no hidden audio recording or claim of live AI.
     if(!document.getElementById('mosesOrbStyle')){
       const css=document.createElement('style');css.id='mosesOrbStyle';css.textContent=`
@@ -173,11 +199,9 @@
     };
     const history=document.createElement('div');history.className='moses-chat-history';history.setAttribute('role','log');history.setAttribute('aria-label','Moses conversation');history.setAttribute('aria-live','polite');history.style.cssText='min-height:180px;max-height:min(42vh,420px);overflow:auto;display:grid;gap:9px;margin:12px 0;padding:4px 2px';
     const input=document.createElement('textarea');input.id='mosesChatMessage';input.className='input';input.rows=2;input.placeholder='Tell Moses what you need done…';input.setAttribute('aria-label','Message Moses');input.style.width='100%';
-    const send=document.createElement('button');send.className='btn';send.textContent='Send message ↗';send.classList.add('moses-send');send.style.margin='8px 0';
+    const send=document.createElement('button');send.className='btn';send.textContent='Send message';send.classList.add('moses-send');send.style.margin='8px 0';
 
-    // Moses Voice (opt-in). Browser-local speech synthesis and recognition.
-    // Browser speech recognition may use the browser vendor's cloud service.
-    // Only recognized text is sent to Moses when the user presses Send.
+    // Recording produces an editable message. Sending and spoken playback are separate actions.
     const voiceControls=document.createElement('div');voiceControls.className='moses-voice-inline';
     voiceControls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0';
     const speakToggle=document.createElement('button');
@@ -190,68 +214,60 @@
     const voiceStatus=document.createElement('small');voiceStatus.setAttribute('role','status');
     voiceStatus.style.cssText='display:block;width:100%;color:#56636f';
     const synth=('speechSynthesis' in window)?window.speechSynthesis:null;
-    const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-    let voiceReplies=false,recognizer=null,listening=false;
-    const stopSpeaking=()=>{try{synth?.cancel()}catch(_e){}};
-    const stopListening=()=>{setMosesMode('idle');if(recognizer){try{recognizer.stop()}catch(_e){}recognizer=null}listening=false;micButton.textContent='🎙 Talk to Moses'};
-    const say=(message)=>{
-      if(!voiceReplies||!synth||!message||panel.hidden)return;
-      stopSpeaking();
-      const utterance=new SpeechSynthesisUtterance(String(message).slice(0,3500));
-      utterance.lang='en-US';utterance.rate=0.96;utterance.pitch=0.9;
-      // Prefer an installed natural-sounding English voice, but always fall back
-      // to the device's default. Voice availability varies by browser and OS.
-      const voices=synth.getVoices();
-      const english=voices.filter(v=>/^en[-_]/i.test(v.lang));
-      utterance.voice=english.find(v=>v.localService&&/premium|enhanced|natural/i.test(v.name))
-        ||english.find(v=>v.localService)||english[0]||null;
-      utterance.onerror=()=>{voiceStatus.textContent='Voice playback unavailable on this device.'};
-      synth.speak(utterance);
+    let voiceReplies=false, utterance=null;
+    const stopSpeaking=()=>{utterance=null;try{synth?.cancel()}catch(_e){} stopVoice.hidden=true;};
+    voiceControls.append(micButton,speakToggle,stopVoice);
+    stopVoice.hidden=true;
+    const chatVoice=voiceRecording({button:micButton, textarea:input, status:voiceStatus,
+      controls:voiceControls, idleLabel:'Talk to Moses', readyLabel:'Dictation ready. Review and press Send to Moses.',
+      beforeStart:stopSpeaking, active:()=>!panel.hidden,
+      onState:state=>{
+        if(state==='recording')setMosesMode('listening');
+        else if(orb.dataset.mode==='listening')setMosesMode('idle');
+      }});
+    voiceControls.append(voiceStatus);
+    const stopListening=()=>{chatVoice.stop();chatVoice.pausePlayback();};
+    const say=(message,manual=false)=>{
+      if((!voiceReplies&&!manual)||!synth||!message||panel.hidden||chatVoice.busy)return;
+      stopSpeaking();chatVoice.pausePlayback();
+      const speech=new SpeechSynthesisUtterance(String(message).slice(0,3500));
+      utterance=speech;speech.lang='en-US';
+      const voices=synth.getVoices().filter(v=>/^en[-_]/i.test(v.lang));
+      speech.voice=voices.find(v=>v.localService)||voices[0]||null;
+      speech.onstart=()=>{if(utterance===speech){stopVoice.hidden=false;setMosesMode('speaking');}};
+      speech.onend=()=>{if(utterance===speech){utterance=null;stopVoice.hidden=true;setMosesMode('idle');}};
+      speech.onerror=e=>{if(utterance===speech){speech.onend();voiceStatus.textContent=
+        e.error==='not-allowed'?'Tap Read aloud under the reply.':'Check device volume and tap Read aloud to retry.';}};
+      synth.resume();synth.speak(speech);
     };
+    speakToggle.disabled=!synth;
     speakToggle.onclick=()=>{
-      if(!synth){voiceStatus.textContent='This browser does not support spoken replies.';return}
-      voiceReplies=!voiceReplies;
-      speakToggle.textContent='🔈 Voice replies: '+(voiceReplies?'On':'Off');
-      speakToggle.setAttribute('aria-pressed',String(voiceReplies));
-      voiceStatus.textContent=voiceReplies?'Moses will read new answers aloud.':'Voice replies off.';
-      if(!voiceReplies)stopSpeaking();
+      voiceReplies=!voiceReplies;speakToggle.setAttribute('aria-pressed',String(voiceReplies));
+      speakToggle.textContent='Voice replies: '+(voiceReplies?'On':'Off');
+      if(voiceReplies)say('Voice replies on.');else stopSpeaking();
     };
-    if(!Recognition){micButton.disabled=true;micButton.title='Speech recognition is not available in this browser';}
-    micButton.onclick=()=>{
-      if(listening){stopListening();return}
-      if(!Recognition)return;
-      stopSpeaking();
-      try{
-        const r=new Recognition();recognizer=r;r.lang='en-US';r.interimResults=false;r.continuous=false;
-        r.onresult=(event)=>{
-          const transcript=Array.from(event.results).map(result=>result[0]?.transcript||'').join(' ').trim();
-          if(transcript){input.value=[input.value.trim(),transcript].filter(Boolean).join(' ');input.focus();voiceStatus.textContent='Dictation ready. Review and press Send to Moses.'}
-        };
-        r.onerror=(event)=>{const kind=String(event.error||'error');const guidance={
-          'not-allowed':'Allow microphone access in the Samsung browser/site settings.',
-          'service-not-allowed':'Speech recognition service is unavailable in this browser. Use the Android keyboard microphone or type.',
-          'network':'Speech recognition requires a reliable network connection.',
-          'no-speech':'No speech detected. Tap Talk to Moses again and speak clearly.'
-        };voiceStatus.textContent=guidance[kind]||('Voice recognition error: '+kind+'. Your existing text was preserved.');stopListening()};
-        r.onend=()=>{listening=false;recognizer=null;micButton.textContent='🎙 Talk to Moses';if(orb.dataset.mode==='listening')setMosesMode('idle')};
-        r.start();listening=true;micButton.textContent='■ Stop listening';
-        voiceStatus.textContent='Listening… speech is transcribed into the message box.';setMosesMode('listening');
-      }catch(e){voiceStatus.textContent='Unable to start microphone: '+e.message;stopListening()}
-    };
-    stopVoice.onclick=()=>{stopSpeaking();stopListening();voiceStatus.textContent='Voice stopped.'};
-    // Never keep the microphone active when the user leaves the page.
-    document.addEventListener('visibilitychange',()=>{
-      if(document.hidden){stopSpeaking();stopListening();}
-    });
-    voiceControls.append(speakToggle,micButton,stopVoice,voiceStatus);
+    stopVoice.textContent='Stop playback';stopVoice.onclick=()=>{stopSpeaking();setMosesMode('idle');};
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){stopSpeaking();stopListening();}});
 
     // BEGIN 602 technical citation renderer: all other message content stays text.
+    function appendReplyText(container, value) {
+      // Preserve line breaks and use text nodes for all model-supplied content.
+      const text=value.replace(/^[-*] /gm,'• ');
+      const pattern=/^#{1,4} (.+)$|\*\*([^*\n]+)\*\*/gm;
+      let offset=0;
+      for(const match of text.matchAll(pattern)){
+        container.append(document.createTextNode(text.slice(offset,match.index)));
+        const strong=document.createElement('strong');strong.textContent=match[1]||match[2];
+        container.append(strong);offset=match.index+match[0].length;
+      }
+      container.append(document.createTextNode(text.slice(offset)));
+    }
     function appendTechnicalCitationText(container, content) {
       const text=String(content||'');
       const pattern=/\[([^\]\n]{1,180})\]\(([^)\s]{1,2200})\)|(\/pds\/technical-documents\/api\/documents\/[a-f0-9]{64}\/file(?:#page=[1-9][0-9]{0,3})?)(?=$|[\s).,;])/g;
       let position=0, match;
       while((match=pattern.exec(text))){
-        container.append(document.createTextNode(text.slice(position,match.index)));
+        appendReplyText(container,text.slice(position,match.index));
         let url;try{url=new URL(match[2]||match[3],location.origin);}catch(_){}
         const allowed=url && url.origin===location.origin && !url.search &&
           /^\/pds\/technical-documents(?:\/api\/documents\/[a-f0-9]{64}\/file)?$/.test(url.pathname) &&
@@ -260,11 +276,23 @@
         else container.append(document.createTextNode(match[0]));
         position=pattern.lastIndex;
       }
-      container.append(document.createTextNode(text.slice(position)));
+      appendReplyText(container,text.slice(position));
     }
     // END 602 technical citation renderer.
-    const add=(who,content)=>{const line=document.createElement('div');line.className='moses-chat-line';line.dataset.author=who==='You'?'you':'moses';if(who==='You')line.textContent=String(content||'');else appendTechnicalCitationText(line,content);line.setAttribute('aria-label',who+': '+String(content||''));history.append(line);history.scrollTop=history.scrollHeight};
-
+    const add=(who,content)=>{
+      const line=document.createElement('div');line.className='moses-chat-line';
+      line.dataset.author=who==='You'?'you':'moses';
+      if(who==='You')line.textContent=String(content||'');
+      else {
+        appendTechnicalCitationText(line,content);
+        if(synth) {
+          const read=document.createElement('button');read.type='button';read.className='moses-read-reply';
+          read.textContent='Read aloud';read.onclick=()=>say(content,true);line.append(read);
+        }
+      }
+      line.setAttribute('aria-label',who+': '+String(content||''));history.append(line);
+      history.scrollTop=history.scrollHeight;return line;
+    };
     // Workspace-scoped action approvals; backend verifies role, workspace, record version and flag.
     const actionPanel=document.createElement('section');actionPanel.style.cssText='display:grid;gap:8px;margin:10px 0';
     const pendingButton=document.createElement('button');pendingButton.className='btn';pendingButton.type='button';pendingButton.textContent='Review pending Moses actions';
@@ -537,8 +565,8 @@
             }else{
               const card=followCard(item.title||'Job review',
                 [item.customer,item.job_number?'Job #'+item.job_number:'',item.status].filter(Boolean).join(' · '));
-              const button=document.createElement('button');button.className='btn';button.type='button';button.textContent='Open PDS Jobs';
-              button.onclick=()=>{panel.hidden=true;renderAllJobsView(item.job_number||item.customer||'');};
+              const button=document.createElement('button');button.className='btn';button.type='button';button.textContent='Open Ticket';
+              button.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:item.record_id,fromChat:true,trigger:button}}));
               card.append(button);
             }
           }
@@ -556,11 +584,9 @@
     history.after(actionPanel);
     let mosesTurns=[],mosesWorkspace=document.body.dataset.platform||'',mosesLastAction=null;
     const mosesJobCards=(groups, fallback=[])=>{
+      const cardScope=window.MosesOffice613.scopeToken();
       const results=document.createElement('section');results.className='moses-job-results';
       results.style.cssText='display:grid;gap:10px;margin:10px 0';
-      const openJob=async row=>{
-        panel.hidden=true;renderAllJobsView(row.job_number||row.customer||row.name||'');
-      };
       const addCard=(row, groupName)=>{
         const card=document.createElement('article');card.style.cssText='border:1px solid #d8e3dc;background:#fff;border-radius:12px;padding:12px;display:grid;gap:7px';
         const top=document.createElement('div');top.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap';
@@ -569,7 +595,15 @@
         top.append(name,status);card.append(top);
         const meta=document.createElement('small');meta.textContent=[row.job_number?'Job #'+row.job_number:'',row.date||'',row.address||''].filter(Boolean).join(' • ');card.append(meta);
         const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
-        const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='Open Ticket';view.onclick=()=>openJob(row);actions.append(view);
+        const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='Open Ticket';
+        if(mosesWorkspace==='pds'){
+          if(row.id && (!row.type || row.type==='jobs')) {
+            view.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,fromChat:true,trigger:view,scope:cardScope}}));
+            actions.append(view);
+          }
+        }else{
+          view.onclick=()=>{panel.hidden=true;renderAllJobsView(row.job_number||row.customer||row.name||'');};actions.append(view);
+        }
         if(row.can_prepare_estimate && row.id && mosesWorkspace==='pds'){
           const estimate=document.createElement('button');estimate.type='button';estimate.className='btn btn-orange';estimate.textContent='Prepare Estimate';
           estimate.onclick=async()=>{
@@ -601,7 +635,10 @@
       }else for(const row of fallback)addCard(row,'');
       history.append(results);history.scrollTop=history.scrollHeight;
     };
-    send.onclick=async()=>{const question=input.value.trim();if(!question||send.disabled)return;const workspace=document.body.dataset.platform||'';const requestScope=window.MosesOffice613?.scopeToken();if(workspace!==mosesWorkspace){mosesTurns=[];mosesLastAction=null;history.replaceChildren();mosesWorkspace=workspace;}input.value='';add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);add('Moses',r.answer||'No response');say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
+    send.onclick=async()=>{if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
+      const question=input.value.trim();if(!question||send.disabled)return;
+      if(question.length>1500){voiceStatus.textContent='Send up to 1,500 characters at a time.';return;}
+      stopSpeaking();chatVoice.reset();const workspace=document.body.dataset.platform||'';const requestScope=window.MosesOffice613?.scopeToken();if(workspace!==mosesWorkspace){mosesTurns=[];mosesLastAction=null;history.replaceChildren();mosesWorkspace=workspace;}input.value='';add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
           showAction(proposal);
           if(proposal?.butler_action && /^[a-f0-9]{32}$/.test(String(proposal.id||'')))
             mosesLastAction={kind:proposal.butler_action,proposal_id:proposal.id,workspace};
@@ -630,7 +667,9 @@
         for(const proposal of r.job_proposals||[])window.MosesOffice613?.appendJobProposal?.(history,proposal);
         for(const plan of r.work_plans||[])window.MosesOffice613?.appendWorkPlan?.(history,plan);
         if((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length))mosesJobCards(r.queue_cards,r.matches||[]);
-        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{panel.hidden=true;const actions={all_jobs:()=>renderAllJobsView(),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}}catch(e){add('Moses','Unable to answer: '+e.message)}finally{send.disabled=false;setMosesMode('idle')}};
+        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{panel.hidden=true;const actions={all_jobs:()=>renderAllJobsView(),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+        history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
+      }catch(e){if(requestScope===window.MosesOffice613?.scopeToken()){if(!input.value)input.value=question;add('Moses','Unable to answer: '+e.message)}}finally{send.disabled=false;setMosesMode('idle')}};
     // SDC command center: persistent approval queue. No automatic task execution.
     const commandBtn=document.createElement('button');commandBtn.type='button';commandBtn.className='btn';commandBtn.textContent='Command Center';
     headerActions.insertBefore(commandBtn,close);
@@ -707,7 +746,7 @@
     const composeNote=document.createElement('span');composeNote.className='moses-compose-note';composeNote.textContent='Enter to send · Shift+Enter for a new line';
     composeRow.append(composeNote,send);
     const newChat=document.createElement('button');newChat.type='button';newChat.className='btn';newChat.textContent='New chat';newChat.title='Start a fresh conversation without changing any records';
-    newChat.onclick=()=>{if(send.disabled)return;if(mosesTurns.length||history.childElementCount){if(!confirm('Start a new Moses conversation? Any unsent text stays in the message box.'))return;}
+    newChat.onclick=()=>{if(send.disabled)return;if(chatVoice.busy)return;if(mosesTurns.length||history.childElementCount){if(!confirm('Start a new Moses conversation? Any unsent text stays in the message box.'))return;}
       mosesTurns=[];mosesLastAction=null;history.replaceChildren();setMosesMode('idle');input.focus();};
     headerActions.insertBefore(newChat,draftsButton);
     panel.append(header,orbRow,agentStatus,help,history,compose);
@@ -718,7 +757,7 @@
     panel.setAttribute('aria-label','Moses AI assistant');
 
     panel.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){event.stopPropagation();close.click()}});
-    launch.onclick=()=>{syncMosesWorkspace();panel.hidden=!panel.hidden;if(panel.hidden){stopSpeaking();stopListening()}else{checkAgentReadiness();input.focus()}};
+    launch.onclick=()=>{syncMosesWorkspace();panel.hidden=!panel.hidden;if(panel.hidden){stopSpeaking();stopListening()}else{checkAgentReadiness();if(!matchMedia('(pointer:coarse)').matches)input.focus()}};
     syncMosesWorkspace();document.body.append(launch,panel);
     window.MosesOffice613?.attach({fetchJSON,role:()=>currentUser?.role,userId:()=>currentUser?.id||currentUser?.username||'',
       openDocument:async packet=>{
@@ -3883,7 +3922,12 @@
 
   function openDrawer(titleText, renderFn, options = {}) {
     // Nested job inspection preserves the open Estimate/Invoice Helper and unsaved inputs.
-    if (!options.stack) document.querySelectorAll(".overlay").forEach(o => o.remove());
+    if (!options.stack) {
+      const chatTicket = document.querySelector('.overlay[data-moses-chat-ticket]');
+      const drawers = [...document.querySelectorAll('.overlay')];
+      // A form opened inside a chat ticket returns to that ticket first.
+      drawers.slice(chatTicket ? drawers.indexOf(chatTicket) + 1 : 0).forEach(o => o.remove());
+    }
 
     const overlay = document.createElement("div");
     overlay.className = "overlay";
@@ -6580,18 +6624,39 @@ function renderAttachmentSection(titleText, items, options = {}) {
     if (activePlatform !== 'pds' || !['office_admin','office','lead'].includes(currentUser?.role)) return;
     const jobId = String(event.detail?.job_id || '');
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(jobId)) return;
+    const scope = window.MosesOffice613.scopeToken();
+    const panel = el('workspaceMosesPanel');
+    const fromChat = !!event.detail?.fromChat;
+    const trigger = event.detail?.trigger;
+    if(event.detail?.scope && event.detail.scope!==scope)return;
+    if(trigger?.disabled)return;
+    if(trigger)trigger.disabled=true;
     try {
       const job = await apiGetJob(jobId);
+      if(scope!==window.MosesOffice613.scopeToken() || (fromChat && (panel?.hidden || !trigger?.isConnected)))return;
       if (String(job?.id) !== jobId) throw Error('Saved PDS job could not be verified');
-      openDrawer('Job Details', drawerBody => {
+      const previous = new Set(document.querySelectorAll('.overlay'));
+      const drawer = openDrawer('Job Details', drawerBody => {
         const local = document.createElement('div');
         drawerBody.appendChild(local);
         renderJobDetails(local, job, {});
-      });
-      // The ticket belongs in FRONT of Moses Drafts. Closing it returns to Drafts.
-      const topDrawer=[...document.querySelectorAll('.overlay')].at(-1);
-      if(topDrawer)topDrawer.style.zIndex='11250';
+      }, {stack:true});
+      if(fromChat){
+        drawer.dataset.mosesChatTicket='true';
+        const position=panel.querySelector('.moses-chat-history').scrollTop;
+        panel.hidden=true;
+        drawer.querySelector('.drawer-close')?.focus();
+        const watcher=new MutationObserver(()=>{
+          if(scope!==window.MosesOffice613.scopeToken()){watcher.disconnect();return;}
+          if([...document.querySelectorAll('.overlay')].some(node=>!previous.has(node)))return;
+          watcher.disconnect();panel.hidden=false;
+          panel.querySelector('.moses-chat-history').scrollTop=position;
+          trigger?.focus({preventScroll:true});
+        });
+        watcher.observe(document.body,{childList:true,attributes:true,attributeFilter:['data-platform']});
+      }else drawer.style.zIndex='11250';
     } catch (error) { alert('Could not open PDS ticket: ' + (error.message || error)); }
+    finally {if(trigger)trigger.disabled=false;}
   });
   document.addEventListener('moses-open-pds-standard-estimator', async event => {
     if(activePlatform!=='pds'||!['office_admin','office','lead'].includes(currentUser?.role))return;
@@ -8136,7 +8201,6 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       });
 
       // Moses: one transcript, then OpenAI proposes structured form fields for review.
-      const speechCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
       const speechPanel=document.createElement("details");speechPanel.className="card";
       speechPanel.style.cssText="margin:12px 0;padding:14px";
       const speechTitle=document.createElement("summary");speechTitle.style.cssText="cursor:pointer;font-weight:700";speechTitle.textContent="Moses Assistant (optional)";speechPanel.appendChild(speechTitle);
@@ -8146,50 +8210,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const voiceActions=document.createElement("div");voiceActions.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px";speechPanel.appendChild(voiceActions);
       const speechBtn=document.createElement("button");speechBtn.type="button";speechBtn.className="btn";speechBtn.textContent="Start Recording";voiceActions.appendChild(speechBtn);
       const aiBtn=document.createElement("button");aiBtn.type="button";aiBtn.className="btn btn-orange";aiBtn.textContent="Fill Form with OpenAI";voiceActions.appendChild(aiBtn);
-      if(!speechCtor){speechBtn.disabled=true;speechHint.textContent="Voice recognition is unavailable in this browser. Type notes below and select Fill Form with OpenAI.";}
-      else {let recognition=null,active=false,manualStop=false;
-        // Chrome/Android tablet speech engines often stop continuous dictation early.
-        // Short sessions preserve accepted text and never save the underlying form.
-        const tabletVoice=/Android/i.test(navigator.userAgent||"");
-        if(tabletVoice)speechHint.textContent="Tablet mode: record short phrases (15–30 seconds). Tap Start again to add more. You can also use the keyboard microphone. Review the transcript before Fill Form with OpenAI.";
-        speechBtn.addEventListener("click",()=>{
-          if(active){manualStop=true;try{recognition?.stop()}catch(_e){}return;}
-          let baseText=transcript.value.trim();
-          if(!speechCtor){speechHint.textContent="Use the keyboard microphone or type your notes.";return;}
-          recognition=new speechCtor();recognition.lang="en-US";
-          recognition.continuous=!tabletVoice;recognition.interimResults=!tabletVoice;
-          manualStop=false;
-          recognition.onresult=(e)=>{
-            // Rebuild from the current recognition session's results, rather than
-            // appending callbacks that may repeat on Android/Chrome.
-            let confirmed=[],interim=[];
-            for(let i=0;i<e.results.length;i++){
-              const part=(e.results[i][0]?.transcript||"").trim();
-              if(!part)continue;
-              (e.results[i].isFinal?confirmed:interim).push(part);
-            }
-            transcript.value=[baseText,...confirmed,...interim].filter(Boolean).join(" ");
-          };
-          recognition.onerror=(e)=>{
-            const code=String(e.error||"unknown");
-            const hints={"not-allowed":"Allow microphone access in Chrome site settings.",
-              "service-not-allowed":"Speech recognition service is blocked on this tablet.",
-              "no-speech":"No speech detected. Try nearer the microphone or in a quieter area.",
-              "network":"Speech recognition needs a reliable internet connection.",
-              "audio-capture":"No working microphone was found."};
-            speechHint.textContent=(hints[code]||`Voice recognition stopped (${code}).`)+" Existing transcript is preserved. Use keyboard dictation or type if needed.";
-          };
-          recognition.onend=()=>{
-            active=false;speechBtn.textContent="Start Recording";
-            if(manualStop)speechHint.textContent="Stopped. Review the transcript; tap Start again to add more, or Fill Form with OpenAI.";
-          };
-          try{recognition.start();active=true;speechBtn.textContent="Stop Recording";
-            speechHint.textContent=tabletVoice?"Listening for a short segment… tap Stop when finished.":"Listening… tap Stop when finished.";
-          }catch(e){active=false;speechBtn.textContent="Start Recording";speechHint.textContent=`Could not start microphone: ${e.message||e}. Use the keyboard microphone or type notes.`;}
-        });
-        document.addEventListener("visibilitychange",()=>{if(document.hidden&&active){manualStop=true;try{recognition?.stop()}catch(_e){}}});
-      }
+      const formVoice=voiceRecording({button:speechBtn, textarea:transcript, status:speechHint,
+        controls:voiceActions, idleLabel:'Start recording', active:()=>speechPanel.open,
+        readyLabel:'Review the transcript, record more, or fill the form.'});
+      speechPanel.addEventListener('toggle',()=>{if(!speechPanel.open){formVoice.stop();formVoice.pausePlayback();}});
       aiBtn.addEventListener("click",async()=>{
+        if(formVoice.busy){speechHint.textContent='Finish the recording and review the transcript first.';return;}
         const text=transcript.value.trim();if(!text){alert("Record or type your notes first.");return;}
         aiBtn.disabled=true;aiBtn.textContent="Organizing notes...";
         try{
@@ -9593,10 +9619,13 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         }catch(err){status.textContent='Not saved: '+(err.message||err);save.disabled=false}
       };
     };
-    async function refresh(){notice.textContent='Loading current PDS dispatches…';board.replaceChildren();
-      try{const [result,people]=await Promise.all([fetchJSON('/pds-scheduling/week?start='+encodeURIComponent(start)),fetchJSON('/pds-scheduling/assignable-staff')]);
+    let generation=0;
+    async function refresh(){const version=++generation;notice.textContent='Loading current PDS dispatches…';board.replaceChildren();
+      try{const [result,people,absences]=await Promise.all([fetchJSON('/pds-scheduling/week?start='+encodeURIComponent(start)),fetchJSON('/pds-scheduling/assignable-staff'),
+          apiListTimeOff({status:'approved',limit:5000}).catch(()=>null)]);
+        if(version!==generation || !root.isConnected)return;
         const jobs=result.jobs||[],staff=(people.staff||[]).slice().sort((a,b)=>a.name.localeCompare(b.name));
-        notice.textContent=jobs.length+' dispatches · Drag to reschedule';
+        notice.textContent=jobs.length+' dispatches · Drag to reschedule'+(absences?'':' · Time off unavailable');
         const scroll=document.createElement('div');scroll.style.cssText='overflow-x:auto;max-width:100%;padding-bottom:6px';
         const grid=document.createElement('div');
         const dayCount=scope.value==='day'?1:(weekends.checked?7:5);
@@ -9604,6 +9633,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const days=Array.from({length:scope.value==='day'?1:(weekends.checked?7:5)},(_,i)=>{const d=new Date((scope.value==='day'?selectedDay:start)+'T12:00:00');d.setDate(d.getDate()+i);return isoDate(d)});
         for(const day of days){const column=document.createElement('section');column.className='card';column.style.cssText='min-height:120px;padding:7px;display:grid;align-content:start;gap:5px;border:1px solid #dbe3e8;background:#fafcfd';
           const heading=document.createElement('strong');heading.textContent=new Date(day+'T12:00:00').toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});column.append(heading);
+          const away=(absences||[]).filter(row=>row.start_date<=day && day<=(row.end_date||row.start_date));
+          if(away.length){const label=document.createElement('small');label.className='pds-week-away';
+            label.textContent=[...new Set(away.map(row=>row.employee_name))].join(', ')+' Out';column.append(label);}
           column.ondragover=e=>{if(e.dataTransfer?.types.includes('text/plain'))e.preventDefault()};
           column.ondrop=async e=>{
             e.preventDefault();const id=e.dataTransfer?.getData('text/plain');
@@ -9627,7 +9659,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             actions.append(open,edit);card.append(name,detail,person,actions);column.append(card)}
           if(column.children.length===1){const empty=document.createElement('small');empty.className='hint';empty.textContent='No dispatches scheduled';column.append(empty)}grid.append(column)}scroll.append(grid);board.append(scroll);
         currentView={refresh};
-      }catch(error){notice.textContent='Scheduling board unavailable: '+(error.message||error)}
+      }catch(error){if(version!==generation)return;notice.textContent='Scheduling board unavailable: '+(error.message||error)}
     }
     workspaceBody.replaceChildren(root);await refresh();
   }
@@ -18388,6 +18420,12 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         <button class="btn btn-orange" id="tor_submit">Submit Request</button>
       </div>
     `;
+
+    if(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role)){
+      const quick=document.createElement('button');quick.type='button';quick.className='btn';quick.textContent='Out sick';
+      const review=document.createElement('div');formCard.querySelector('h3').after(quick,review);
+      quick.onclick=()=>{review.replaceChildren();showSickCall(review,null);};
+    }
 
     const listCard = document.createElement("div");
     listCard.className = "card";

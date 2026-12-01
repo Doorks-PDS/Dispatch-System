@@ -1,61 +1,19 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
-import threading
 import uuid
-import fcntl
-from contextlib import contextmanager
 from datetime import datetime, timezone
-from functools import wraps
 from pathlib import Path
 from typing import Any, Dict, List
 
+from app.services.file_transaction import (
+    atomic_write_text as _atomic_write_text, file_transaction as employee_transaction,
+    transactional as _transactional,
+)
 from app.services.storage import bootstrap_data_file
 
 
 ROLES = {"tech", "lead", "office", "office_admin"}
-_TRANSACTION_LOCKS: dict[str, threading.RLock] = {}
-_TRANSACTION_REGISTRY_LOCK = threading.Lock()
-_TRANSACTION_STATE = threading.local()
-
-
-@contextmanager
-def employee_transaction(path: Path):
-    """Serialize a complete employee read/modify/write across threads/workers.
-
-    The same path can be used by more than one store instance. Nested store
-    calls reuse this thread's flock; opening a second flock would self-block.
-    """
-    key = str(Path(path).resolve())
-    with _TRANSACTION_REGISTRY_LOCK:
-        lock = _TRANSACTION_LOCKS.setdefault(key, threading.RLock())
-    with lock:
-        held = getattr(_TRANSACTION_STATE, 'held', None)
-        if held is None:
-            held = _TRANSACTION_STATE.held = set()
-        if key in held:
-            yield
-            return
-        lock_path = Path(key).with_name(Path(key).name + '.lock')
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with lock_path.open('a+b') as handle:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            held.add(key)
-            try:
-                yield
-            finally:
-                held.remove(key)
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-
-
-def _transactional(method):
-    @wraps(method)
-    def wrapped(self, *args, **kwargs):
-        with employee_transaction(self.path):
-            return method(self, *args, **kwargs)
-    return wrapped
 
 
 def _now_iso() -> str:
@@ -69,23 +27,6 @@ def _read_json(path: Path, default: Any) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return default
-
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
-    finally:
-        try:
-            if os.path.exists(tmp_name):
-                os.remove(tmp_name)
-        except Exception:
-            pass
 
 
 def _write_json(path: Path, obj: Any) -> None:

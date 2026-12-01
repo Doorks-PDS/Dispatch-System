@@ -1,0 +1,41 @@
+#workspaceMosesPanel .moses-agent-status[hidden],
+#workspaceMosesPanel .moses-help:empty,
+#workspaceMosesPanel .moses-voice-inline [hidden],
+.moses-clip-controls [hidden], .pds-sick-review [hidden] { display:none!important }
+.moses-clip-controls, .pds-sick-actions { display:inline-flex; flex-wrap:wrap; gap:6px }
+.moses-clip-controls:not(:has(button:not([hidden]))) { display:none }
+.pds-sick-review { display:grid; gap:10px; padding:14px; margin:8px 0; border:1px solid #c8dcd6; border-radius:12px; background:#fff; color:#25443d }
+.pds-sick-review label { display:grid; gap:4px; font-size:13px; font-weight:600 }
+.pds-sick-review .input { width:100%; min-width:0; box-sizing:border-box }
+.pds-sick-review [role=status]:empty { display:none }
+.pds-week-away { padding:4px 6px; background:#f6ece2; color:#663c1c; border-radius:6px }
+.moses-read-reply { display:block; color:#375f55; background:transparent; border:0; padding:5px 0; margin-top:5px; cursor:pointer; text-decoration:underline }
+#workspaceMosesPanel .moses-chat-history { grid-auto-rows:max-content }
+#workspaceMosesPanel .moses-voice-inline small:empty { display:none }
+.moses-chat-header .moses-more { display:none }
+@media(max-width:640px) {
+  #workspaceMosesPanel.moses-chat-shell, #workspaceMosesPanel.moses-chat-shell.moses-chat-expanded {
+    top:calc(var(--moses-visible-top,0px) + max(6px,env(safe-area-inset-top)))!important; bottom:auto!important;
+    height:calc(var(--moses-visible-height,100dvh) - max(6px,env(safe-area-inset-top)) - max(6px,env(safe-area-inset-bottom)))!important; max-height:none!important; left:6px!important; right:6px!important
+  }
+  #workspaceMosesPanel .moses-chat-header { padding:6px 10px; flex-wrap:nowrap; align-items:flex-start!important }
+  #workspaceMosesPanel .moses-chat-header>strong { padding-top:4px }
+  #workspaceMosesPanel .moses-header-actions { flex:1; flex-wrap:wrap; justify-content:flex-end; gap:4px }
+  #workspaceMosesPanel .moses-more { display:inline-block }
+  #workspaceMosesPanel .moses-header-actions .btn { flex:none; white-space:nowrap }
+  #workspaceMosesPanel .moses-chat-header:not(.show-actions) .btn:not(.moses-more):not([data-moses-saved-work]):not([aria-label="Close Moses"]),
+  #workspaceMosesPanel .moses-expand-btn { display:none!important }
+  #workspaceMosesPanel [data-moses-saved-work] { order:-2 }
+  #workspaceMosesPanel .moses-more { order:-1 }
+  #workspaceMosesPanel .moses-orb-row { padding:6px 14px!important; gap:12px!important }
+  #workspaceMosesPanel .moses-orb { height:26px; width:26px }
+  #workspaceMosesPanel .moses-orb-row small, #workspaceMosesPanel .moses-compose-label, #workspaceMosesPanel .moses-compose-note { display:none }
+  #workspaceMosesPanel .moses-suggestions { flex-wrap:nowrap; overflow-x:auto; white-space:nowrap }
+  #workspaceMosesPanel .moses-compose { padding:8px 10px; gap:5px }
+  #workspaceMosesPanel textarea { font-family:inherit; font-size:16px; min-height:44px; max-height:18dvh; }
+  #workspaceMosesPanel .moses-compose-row { justify-content:flex-end }
+}
+
+body:has(.overlay[data-moses-chat-ticket]) #workspaceMosesBubble { display:none!important }
+.overlay[data-moses-chat-ticket], .overlay[data-moses-chat-ticket] ~ .overlay { z-index:11250 }
+body:has(.overlay[data-moses-chat-ticket]) #workspaceMosesPanel:not([hidden]) { z-index:11260!important }

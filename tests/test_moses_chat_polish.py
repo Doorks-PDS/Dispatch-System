@@ -17,7 +17,7 @@ def test_moses_new_chat_does_not_write_records_or_wipe_unsent_text():
     assert "moses-chat-line[data-author=you]" in APP
 
 def test_moses_samsung_voice_is_opt_in_and_does_not_autosend():
-    assert "micButton.onclick=()=>" in APP
+    assert "voiceRecording({button:micButton" in APP
     assert "Dictation ready. Review and press Send to Moses." in APP
     assert "if(orb.dataset.mode==='listening')setMosesMode('idle')" in APP
     assert "@media(max-width:640px)" in APP

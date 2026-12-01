@@ -7,6 +7,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from typing import Literal
+from app.services.moses_ticket_links import linked_tickets, remember as remember_tickets
+from app.services.pds_sick_leave import sick_call
 
 router=APIRouter(prefix='/doorks-assistant',tags=['doorks-assistant'])
 
@@ -810,7 +812,10 @@ def _execute_pds_tool(request, name, arguments=None):
     if name == 'get_pds_work_queue':
         if arguments not in (None, {}):
             return {'error': 'Invalid work queue arguments', 'read_only': True}
-        return _pds_work_queue(request)
+        result = _pds_work_queue(request)
+        for group in result.get('queues', {}).values():
+            remember_tickets(request, group.get('examples', []))
+        return result
     if name == 'get_pds_estimate_context':
         if not isinstance(arguments, dict) or set(arguments) != {'record_id'}:
             return {'error': 'Invalid quote context arguments', 'read_only': True}
@@ -818,7 +823,9 @@ def _execute_pds_tool(request, name, arguments=None):
     if name == 'get_pds_job_details':
         if not isinstance(arguments, dict) or set(arguments) != {'record_id'}:
             return {'error': 'Invalid job detail arguments', 'read_only': True}
-        return _pds_verified_job_details(request, arguments['record_id'])
+        result = _pds_verified_job_details(request, arguments['record_id'])
+        remember_tickets(request, [result.get('job')])
+        return result
     if name != 'search_pds_jobs':
         return {'error': 'Tool is not authorized', 'read_only': True}
     if not isinstance(arguments, dict) or set(arguments) != {'query'}:
@@ -856,6 +863,7 @@ def _execute_pds_tool(request, name, arguments=None):
         matches.sort(key=lambda job: (
             str(job.get('status') or '').strip().casefold() in priority,
             str(job.get('date') or ''), str(job.get('job_number') or '')), reverse=True)
+    remember_tickets(request, matches[:8])
     return {'matching_count': len(matches), 'examples_limited_to': 8,
             'examples': [{key: str(job[key])[:160] for key in display_keys
                           if isinstance(job.get(key), (str, int, float))}
@@ -1489,8 +1497,27 @@ def link_pds_document_draft(draft_id: str, payload: MosesDocumentDraftLink, requ
 
 
 @router.post('/chat')
-def chat(payload:Message,request:Request):
-    platform=allowed(request)
+def chat(payload: Message, request: Request):
+    platform = allowed(request)
+    if platform == 'pds' and request.state.auth_role in {'office', 'office_admin'}:
+        review = sick_call(request, payload.message)
+        if review is not None:
+            return {'answer': 'Review the employee and dates, then tap Record out sick to put the absence on the schedule.',
+                    'workspace': platform, 'sick_call': review, 'matches': [], 'navigation': []}
+    request.state.moses_ticket_candidates = {}
+    result = _chat_answer(payload, request, platform)
+    if (platform == 'pds' and request.state.auth_role in {'office', 'office_admin', 'lead'}
+            and not result.get('matches') and not result.get('queue_cards')):
+        selected = getattr(request.state, 'moses_job_context', {})
+        if selected.get('verified'):
+            remember_tickets(request, [{**selected, 'id': selected['job_id']}])
+        cards = linked_tickets(request, result.get('answer', ''))
+        if cards:
+            result['matches'] = cards
+    return result
+
+
+def _chat_answer(payload, request, platform):
     text=payload.message.strip()
     _moses_chat_context(payload, request)
     # 6.02 staff reference lookup is read-only and does not grant business actions.
