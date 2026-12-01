@@ -23,12 +23,12 @@ def test_action_center_is_clean_tabs_and_visible_cards_not_dropdown_sections():
     assert "moses-queue-layout" in CENTER
     assert "Open Full Job Flow" in CENTER
     assert "search.addEventListener('input',filterCards)" in CENTER
-    assert '/static/moses_action_center.js?v=617' in UI
+    assert '/static/moses_action_center.js?v=619' in UI
     assert 'max-height:calc(100dvh - 28px)' in CENTER
 
 
 def test_action_center_jobs_keep_all_direct_actions_and_workspace_bounds():
-    assert "document.dispatchEvent(new CustomEvent('moses-open-pds-job'" in CENTER
+    assert "sendAction('moses-open-pds-job'" in CENTER
     assert "new CustomEvent('moses-open-pds-job-flow'" in CENTER
     assert "new CustomEvent('moses-open-pds-jobflow-action'" in CENTER
     assert "run('supplier','Request Supplier Quote')" in CENTER
@@ -41,8 +41,8 @@ def test_action_center_jobs_keep_all_direct_actions_and_workspace_bounds():
     assert 'moses-open-pds-jobflow-action' in APP
     assert "pdsJobFlowLinkedDocuments(job,docs,choice)" in APP
     assert "if(saved.length)" in APP
-    assert "openEstimateInvoiceDrawer({...job,__docEdit:saved[0]}" in APP
-    assert "openEstimateInvoiceHelper(job,choice,null,{mosesJobFlow:true,queueDraft})" in APP
+    assert "openEstimateInvoiceDrawer({...job,__docEdit:doc}" in APP
+    assert "openEstimateInvoiceHelper(job,choice,null,{mosesJobFlow:true})" in APP
     assert 'PDS_SMS_SEND_ENABLED' not in CENTER  # Existing backend, not client, owns the send gate.
 
 

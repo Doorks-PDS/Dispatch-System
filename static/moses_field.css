@@ -165,3 +165,42 @@ button.btn.moses-mic-icon[data-capture-state="recording"]::before {width:11px;he
 /* Keep the existing launcher within reach while an estimate or invoice is open. */
 body[data-platform="pds"]:has(.overlay #part_lookup) #workspaceMosesBubble:not([hidden]) {display:inline-flex!important;z-index:11265!important}
 body[data-platform="pds"]:has(.overlay[data-moses-editing="true"] #part_lookup) #workspaceMosesPanel:not([hidden]) {z-index:11266!important}
+
+/* Office ticket and schedule controls */
+.pds-quote-actions,.pds-timeoff-head {display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.pds-timeoff-head {justify-content:space-between}
+.pds-timeoff-head h3,.pds-timeoff-layout h3 {margin:0}
+.pds-quote-actions {margin-top:8px;font-size:13px}
+.pds-quote-actions input,.jobrow-top select.input {width:auto;max-width:100%}
+.pds-quote-actions button {min-height:32px;padding:4px 10px}
+.pds-reminder-picker>summary {display:inline-flex;cursor:pointer;list-style:none}
+.pds-reminder-picker>summary::-webkit-details-marker {display:none}
+.pds-reminder-picker[open]>.pds-day-reminders {padding:8px 0}
+.pds-personal-schedule>.pds-day-reminders {align-items:flex-start;margin:8px 0}
+.pds-time-dictation {display:block;max-width:none;border:1px solid #cee0d8;border-radius:10px;background:#f7faf8;margin:0 0 12px}
+.pds-time-dictation summary {cursor:pointer;padding:10px 12px;color:#315c49;font-weight:650}
+.pds-time-dictation summary::after {content:"";display:inline-block;vertical-align:middle;margin-left:8px;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 35% 28%,#b1fcdf,#379b9d 54%,#183b52)}
+.pds-dictation-body {display:grid;gap:6px;padding:0 12px 10px}
+@media(max-width:760px){.pds-timeoff-layout {grid-template-columns:minmax(0,1fr)!important}}
+#workspaceMosesPanel .moses-linked-ticket {cursor:pointer}
+#workspaceMosesPanel .moses-ticket-link {background:none;border:0;padding:0;font:inherit;line-height:inherit;color:inherit;text-align:left;cursor:pointer}
+#workspaceMosesPanel .moses-ticket-link:hover {text-decoration:underline}
+#workspaceMosesPanel .moses-inline-draft,#workspaceMosesPanel .moses-inline-delivery {margin-top:8px;border-top:1px solid #dae4df;padding:8px 0;cursor:auto}
+#workspaceMosesPanel .moses-packet-review {grid-column:1/-1;flex-basis:100%;cursor:auto;display:flex;flex-wrap:wrap;gap:6px}
+#workspaceMosesPanel .moses-packet-review textarea {width:100%;min-height:76px}
+#workspaceMosesPanel .moses-work-row:has(.moses-packet-review){flex-wrap:wrap}
+#workspaceMosesPanel .moses-composer-bar {display:grid;gap:3px;border:1px solid #bad4d0;border-radius:16px;background:#fff;padding:4px 6px 5px}
+#workspaceMosesPanel .moses-composer-bar:focus-within {border-color:#55988b;box-shadow:0 0 0 2px #498b7c19}
+#workspaceMosesPanel .moses-composer-bar textarea {width:100%;min-height:37px;max-height:120px;box-sizing:border-box;border:0;box-shadow:none;background:transparent;outline:0;resize:none}
+#workspaceMosesPanel .moses-composer-bar .moses-compose-row {gap:6px;align-items:flex-end}
+#workspaceMosesPanel .moses-composer-bar .moses-send {width:40px;height:40px;padding:0;min-height:40px;border-radius:50%;font:700 23px/1 system-ui}
+#workspaceMosesPanel .moses-composer-bar .moses-voice-inline button.moses-mic-icon {display:inline-flex;gap:6px;align-items:center;justify-content:center;width:auto!important;max-width:none;min-height:40px;height:40px!important;padding:0 10px!important;border-radius:24px}
+#workspaceMosesPanel .moses-composer-bar .moses-mic-icon:after {content:attr(data-caption);font:600 13px/1 system-ui}
+#workspaceMosesPanel .moses-composer-bar:has([data-state="recording"]) {border-color:#cc7668;background:#fffaf8}
+#workspaceMosesPanel .moses-composer-bar [data-state="recording"] .moses-recording-clock {animation:moses-record-glow 1.6s ease-in-out infinite}
+@keyframes moses-record-glow {50%{opacity:.64}}
+@media(prefers-reduced-motion:reduce){#workspaceMosesPanel .moses-composer-bar .moses-recording-clock{animation:none!important}}
+
+#workspaceMosesPanel .moses-voice-inline[data-state="recording"] .moses-mic-icon {
+  box-shadow:0 0 0 calc(1px + var(--mic-level,0) * 5px) rgba(205,88,71,.18);
+}

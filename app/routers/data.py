@@ -1,4 +1,5 @@
 from __future__ import annotations
+from app.services.job_history import display_jobs
 from decimal import Decimal, InvalidOperation
 
 from collections import defaultdict
@@ -229,7 +230,7 @@ def list_all_jobs(
         return (has_job, -parsed.timestamp() if parsed != datetime.min else float("inf"), customer)
 
     deduped.sort(key=sort_key)
-    return {"ok": True, "jobs": deduped[: max(1, min(int(limit), 5000))]}
+    return {"ok": True, "jobs": display_jobs(request, deduped[: max(1, min(int(limit), 5000))])}
 
 
 @router.post("/legacy/{record_id}/promote")

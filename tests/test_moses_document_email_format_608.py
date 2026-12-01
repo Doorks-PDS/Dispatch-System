@@ -106,7 +106,7 @@ def make_context(tmp_path, monkeypatch):
             return dict(job)
 
         request = SimpleNamespace(
-            state=SimpleNamespace(auth_user={'id': 'offline-608-' + role},
+            state=SimpleNamespace(auth_user={'id': 'offline-608-' + role, 'name': 'Document Sender'},
                                   auth_role=role, moses_document_proposals=[]),
             session={'active_platform': 'pds'},
             app=SimpleNamespace(state=SimpleNamespace(
@@ -157,6 +157,7 @@ def test_exact_office_copy_survives_preview_approval_and_real_transport(make_con
     assert delivery.history(ctx.request, kind, ctx.number)[0]['text'] == text
     expected_update = ({'status': 'Quote Sent', 'sent_quote_number': ctx.number}
                        if kind == 'estimate' else {'status': 'Done'})
+    expected_update.update(last_modified_by='offline-608-office_admin', last_modified_by_name='Document Sender')
     assert ctx.writes == [expected_update]
 
 

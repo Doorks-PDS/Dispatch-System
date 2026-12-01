@@ -7,6 +7,7 @@ retry a potentially accepted provider request.
 """
 from __future__ import annotations
 
+from app.services.job_history import editor_fields
 import fcntl
 import hashlib
 import json
@@ -534,7 +535,7 @@ def _sync_sent_document_status(request, snapshot):
     else:
         return current
     updates['status'] = target
-    updated = store.update_job(job_id, updates)
+    updated = store.update_job(job_id, {**updates, **editor_fields(request)})
     if str(updated.get('status') or '') != target:
         raise RuntimeError('PDS job status update not verified')
     return target

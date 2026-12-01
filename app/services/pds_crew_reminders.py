@@ -6,6 +6,8 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import date
+from html import escape
+from typing import NamedTuple
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -48,7 +50,17 @@ def contacts(request):
     return out
 
 
-def itineraries(request, day):
+class Stop(NamedTuple):
+    slot: str
+    customer: str
+    address: str
+    number: str
+
+    def text_line(self):
+        return " · ".join(x for x in (self.slot, self.customer, self.address, self.number) if x)
+
+
+def daily_stops(request, day):
     people = {}
     for j in scheduled_visits(request.app.state.calendar_store.list_jobs()):
         if str(j.get("date") or "") != day or j.get("assignment_tentative") is True or str(j.get("source") or "").upper().startswith("LEGACY"):
@@ -58,10 +70,42 @@ def itineraries(request, day):
         ids = set((j.get("assigned_employee_ids") or []) + (j.get("assigned_technician_ids") or []) + [j.get("assigned_lead_id")])
         slot=visit_slot(j)
         clock,label=slot["visit_sort"],slot["visit_label"]
-        line = " · ".join(str(x) for x in (label, j.get("customer"), j.get("address"), "#"+str(j["job_number"]) if j.get("job_number") else "") if x)
+        stop = Stop(label, str(j.get("customer") or ""), str(j.get("address") or ""),
+                    "#" + str(j["job_number"]) if j.get("job_number") else "")
         for ident in ids - {None, ""}:
-            people.setdefault(str(ident), []).append((clock, line))
-    return {ident:[line for _,line in sorted(rows)] for ident,rows in people.items()}
+            people.setdefault(str(ident), []).append((clock, stop.text_line(), stop))
+    return {ident: [item[2] for item in sorted(rows)] for ident, rows in people.items()}
+
+
+def itineraries(request, day):
+    return {ident: [stop.text_line() for stop in stops] for ident, stops in daily_stops(request, day).items()}
+
+
+def schedule_email(day, name, stops):
+    when = date.fromisoformat(day)
+    heading = f"{when:%A, %B} {when.day}, {when.year}"
+    subject = f"PDS schedule · {name} · {when:%a, %b} {when.day}"
+    text = [f"{name} — {heading}"]
+    sections = []
+    for stop in stops:
+        text.append("\n".join(x for x in (stop.slot, stop.customer, stop.address,
+                                          f"Job {stop.number}" if stop.number else "") if x))
+        address = f'<div>{escape(stop.address)}</div>' if stop.address else ''
+        number = f'<div style="color:#56616a;font-size:13px">Job {escape(stop.number)}</div>' if stop.number else ''
+        sections.append('<tr><td style="padding:12px 2px;border-top:1px solid #d8dfe2">'
+                        f'<strong style="color:#884100">{escape(stop.slot)}</strong>'
+                        f'<div style="font-size:16px;font-weight:bold">{escape(stop.customer)}</div>'
+                        f'{address}{number}</td></tr>')
+    if not stops:
+        notice = "No assigned stops. Your previous schedule has changed."
+        text.append(notice)
+        sections.append(f'<tr><td style="padding:12px 2px">{notice}</td></tr>')
+    html = ('<div style="font-family:Arial,sans-serif;color:#25313a;line-height:1.5;max-width:560px">'
+            f'<div style="color:#56616a">Priority Door Systems · {escape(name)}</div>'
+            f'<h2 style="font-size:20px;margin:4px 0 12px">{heading}</h2>'
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+            + ''.join(sections) + '</table></div>')
+    return {"subject": subject, "text": "\n\n".join(text), "html": html}
 
 
 def channel_ready(request, channel, destination):
@@ -79,7 +123,12 @@ def channel_ready(request, channel, destination):
 
 def submit(channel, destination, day, body):
     if channel == "email":
-        return moses_email_transport.send_resend({"to":destination, "from":os.environ["MOSES_DOCUMENTS_FROM"],"reply_to":os.getenv("PDS_GENERAL_REPLY_TO","reception@prioritydoors.com"),"subject":f"PDS schedule · {day}","text":body})
+        reception = "reception@prioritydoors.com"
+        message = {**body, "to": destination, "from": os.environ["MOSES_DOCUMENTS_FROM"],
+                   "reply_to": os.getenv("PDS_GENERAL_REPLY_TO") or reception}
+        if destination.casefold() != reception:
+            message["cc"] = reception
+        return moses_email_transport.send_resend(message)
     from twilio.rest import Client
     from twilio.http.http_client import TwilioHttpClient
     client = Client(os.environ["TWILIO_ACCOUNT_SID"], os.environ["TWILIO_AUTH_TOKEN"], http_client=TwilioHttpClient(timeout=15))
@@ -92,7 +141,7 @@ def run(request, day, channels, *, send=False, expected=""):
     guard(request)
     day = date.fromisoformat(day).isoformat()
     if not channels or set(channels)-{"email","sms"}: raise HTTPException(422,"Choose email, text, or both")
-    roster, visits = contacts(request), itineraries(request, day)
+    roster, visits = contacts(request), daily_stops(request, day)
     results, plan = [], []
     with closing(database(request)) as db:
         prior = {r[0] for r in db.execute("SELECT DISTINCT person FROM reminders WHERE day=?", (day,))}
@@ -100,13 +149,17 @@ def run(request, day, channels, *, send=False, expected=""):
             person=roster.get(ident, {})
             for channel in sorted(set(channels)):
                 last=db.execute("SELECT * FROM reminders WHERE day=? AND person=? AND channel=? ORDER BY id DESC LIMIT 1",(day,ident,channel)).fetchone()
-                lines=visits.get(ident, [])
+                stops=visits.get(ident, [])
+                lines=[stop.text_line() for stop in stops]
                 if not lines and not last: continue
                 destination=person.get(channel) or ""
                 body="Priority Door Systems · "+day+"\n"+("\n".join(lines) if lines else "No assigned stops. Your previous schedule has changed.")
                 if channel=="sms" and len(body)>1480:
                     body="Priority Door Systems · "+day+f"\n{len(lines)} scheduled stops. Open your PDS To-Do List for your full itinerary.\n"+lines[0][:350]
                 signature=hashlib.sha256(json.dumps([ident,destination,lines,body],ensure_ascii=False).encode()).hexdigest()
+                # Keep delivered signatures stable across email layout changes.
+                if channel == "email":
+                    body = schedule_email(day, person.get("name") or "Crew schedule", stops)
                 reason=channel_ready(request,channel,destination)
                 if destination and sum(p.get(channel)==destination for p in roster.values())>1: reason="Shared staff contact — review"
                 plan.append((ident,person.get("name") or "Unmatched staff "+ident,channel,destination,signature,body,reason))

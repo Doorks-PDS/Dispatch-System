@@ -99,8 +99,8 @@ def test_workspace_isolation_from_desk():
 def test_frontend_uses_real_drafts_launch():
     content=Path(__file__).resolve().parents[1].joinpath('static/app.js').read_text()
     assert "['Moses saved drafts',drafts]" in content
-    assert "getElementById('mosesDraftsLaunch')" in content
-    assert "launch.click()" in content
+    assert "new Event('moses-center-drafts')" in content
+    assert "MosesDraftReview.open" in Path(__file__).resolve().parents[1].joinpath("static/moses_action_center.js").read_text()
 
 
 def test_results_bounded():

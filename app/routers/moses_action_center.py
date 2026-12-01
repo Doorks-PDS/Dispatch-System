@@ -3,6 +3,7 @@
 No new data store, no cross-workspace aggregation, and no execution endpoints.
 """
 from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
 from app.services.moses_action_center import overview, pds_draft_detail
 
 router = APIRouter(prefix='/moses-action-center', tags=['moses-action-center'])
@@ -68,3 +69,15 @@ def prepare_document_work(kind: Literal['estimate','invoice'], request: Request)
 @router.post('/pds/jobs/{job_id}/scope-suggestions')
 def suggest_scopes(job_id:str, count:int, request: Request):
     return pds_document_queue.split(request,job_id,count)
+
+
+class ScopeEdit(BaseModel):
+    scope: str = Field(min_length=1, max_length=12000)
+    previous: str
+    digest: str = Field(min_length=64, max_length=64)
+
+
+@router.put('/pds/document-work/{kind}/{job_id}/scope')
+def save_packet_scope(kind: str, job_id: str, payload: ScopeEdit, request: Request):
+    from app.services.pds_document_queue import save_scope
+    return save_scope(request, kind, job_id, payload.digest, payload.previous, payload.scope)

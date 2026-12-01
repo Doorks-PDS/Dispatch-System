@@ -9,7 +9,7 @@ from app.services.moses_pds_invoice_plan import _guard
 from app.services.pds_conversation_tasks import language_fields
 
 QUOTE = {"quote", "complete/quote", "to be quoted"}
-BILL = {"complete/quote", "complete", "completed", "to be invoiced"}
+BILL = {"complete/quote", "complete"}
 CLOSED = {"invoiced", "done", "cancelled", "canceled"}
 
 
@@ -30,6 +30,8 @@ def active_draft(job, row):
     if not job:
         return False
     kind = row.get("document_type", "estimate")
+    if kind == "invoice":
+        return eligible(job, kind)
     if kind == "purchase_order":
         return True
     if row.get("scope_key") and not row.get("linked_estimate_number") and state(job) in QUOTE | {"quote sent"}:
@@ -61,10 +63,7 @@ def eligible(job, kind):
         return False
     if kind == "estimate":
         return state(job) in QUOTE
-    history = job.get("status_history") or []
-    return state(job) in BILL or (state(job) == "quote sent" and any(
-        isinstance(h, dict) and str(h.get("from")).casefold() == "complete/quote" and
-        str(h.get("to")).casefold() == "quote sent" for h in history[-1:]))
+    return kind == "invoice" and state(job) in BILL
 
 
 def connection(request):
@@ -182,3 +181,21 @@ def split(request, job_id, count):
                 s=f["scope"]
                 rows.append({"index":f["source_form_index"], "text":s.get("recommendations") or s.get("additional_recommendations") or s.get("technician_observations") or ""})
     return {"rows":rows}
+
+
+def save_scope(request, kind, job_id, digest, previous, scope):
+    _guard(request)
+    if request.state.auth_role not in {"office", "office_admin"}:
+        raise HTTPException(403, "PDS office access required")
+    scope = scope.strip()
+    if kind not in {"estimate", "invoice"} or not scope:
+        raise HTTPException(422, "Enter a draft scope")
+    job = job_index(request).get(job_id)
+    if not job or not eligible(job, kind) or source(job, kind)[2] != digest:
+        raise HTTPException(409, "Job Flow changed. Refresh this draft.")
+    with closing(connection(request)) as db, db:
+        changed = db.execute("UPDATE packets SET scope=? WHERE job=? AND kind=? AND digest=? AND scope=?",
+                             (scope, job_id, kind, digest, previous))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "The draft changed. Refresh before saving.")
+    return {"scope": scope}

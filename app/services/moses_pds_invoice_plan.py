@@ -66,7 +66,7 @@ def inspect(request,job_id):
     linked=[d for d in docs if isinstance(d,dict) and str(d.get('job_id') or '')==job_id]
     existing=[d for d in linked if str(d.get('type') or '').lower()=='invoice']
     has_invoice=bool(snap['invoice_number']) or bool(existing)
-    eligible=snap['status'].strip().casefold() in ('to be invoiced','complete','completed') and not has_invoice
+    eligible=snap['status'].strip().casefold() in ('complete','complete/quote') and not has_invoice
     return {'workspace':'pds','job':snap,'source_hash':_hash(job),
             'existing_invoices':[str(d.get('number') or '')[:50] for d in existing],
             'ready_for_manual_review':eligible, 'official_invoice_created':False,
@@ -85,9 +85,9 @@ def prepare(request,limit=25):
     jobs=request.app.state.calendar_store.list_jobs()
     if not isinstance(jobs,list):
         raise HTTPException(503,'PDS jobs unavailable')
-    # Only explicitly flagged billing-ready work; do not bulk-infer from completed jobs.
+    # Match the current dispatch statuses shown in the office invoice queue.
     candidates=[j for j in jobs if isinstance(j,dict) and
-                str(j.get('status') or '').strip().casefold()=='to be invoiced']
+                str(j.get('status') or '').strip().casefold() in ('complete','complete/quote')]
     candidates.sort(key=lambda x:(str(x.get('date') or ''),str(x.get('id') or '')))
     saved=[]
     with _connect(request) as db:

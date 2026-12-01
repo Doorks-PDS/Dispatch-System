@@ -30,6 +30,33 @@
     meter.className = 'moses-recording-clock'; meter.hidden = true;
     meter.setAttribute('aria-hidden','true');
     extra.prepend(meter);
+    let audioContext, frame;
+    function stopMeter() {
+      if (frame) cancelAnimationFrame(frame);
+      frame = null;
+      if (audioContext) audioContext.close().catch(() => {});
+      audioContext = null;
+      controls.style.removeProperty('--mic-level');
+    }
+    function startMeter(media) {
+      if (!controls.classList.contains('moses-voice-inline') || !window.AudioContext ||
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      try {
+        audioContext = new AudioContext();
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = 256;
+        audioContext.createMediaStreamSource(media).connect(analyser);
+        const samples = new Uint8Array(analyser.fftSize);
+        const update = () => {
+          analyser.getByteTimeDomainData(samples);
+          let peak = 0;
+          for (const value of samples) peak = Math.max(peak, Math.abs(value - 128));
+          controls.style.setProperty('--mic-level', String(Math.min(1, peak / 44)));
+          frame = requestAnimationFrame(update);
+        };
+        update();
+      } catch (_) { stopMeter(); }
+    }
     let clock;
     button.classList.add('moses-mic-icon');
     const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
@@ -60,6 +87,7 @@
       onState?.(value);
     };
     const release = () => {
+      stopMeter();
       clearTimeout(limitTimer);
       stream?.getTracks().forEach(track => track.stop()); stream = null;
       if (owner === stop) owner = null;
@@ -159,7 +187,7 @@
           if (failed && !chunks.length) { setState('idle'); status.textContent = 'Microphone interrupted. Tap record to try again.'; return; }
           accept(new Blob(chunks, {type:r.mimeType || chunks[0]?.type || mimeType}));
         };
-        recorder = r; r.start(1000); setState('recording');
+        recorder = r; r.start(1000); setState('recording'); startMeter(media);
         status.textContent = 'Recording. Tap Stop to transcribe.';
         limitTimer = setTimeout(stop, 5 * 60 * 1000);
       } catch (e) {

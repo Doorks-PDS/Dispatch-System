@@ -1,5 +1,6 @@
 """Prepare and commit chat tasks through the PDS form, document and inventory services."""
 
+from app.services.job_history import editor_fields
 import os
 import re
 from datetime import datetime
@@ -181,7 +182,7 @@ def completion(request, t, m, job, commit):
             409, "The job changed. Review the form again before filing."
         )
     row = request.app.state.calendar_store.add_completion_form(
-        job["id"], d, command_id=t["id"]
+        job["id"], d, command_id=t["id"], editor=editor_fields(request)
     )
     return f"Filed the {'recommendation' if lead else 'completion'} form on job #{job['job_number']}. Form {row['id']}. Job status: {row['status_update']}."
 

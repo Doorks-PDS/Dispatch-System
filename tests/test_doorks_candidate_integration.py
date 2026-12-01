@@ -55,7 +55,7 @@ def test_moses_voice_requires_explicit_microphone_action_and_manual_send():
     assert "voiceRecording({button:micButton" in APP
     recorder = (ROOT / "static" / "moses_recorder.js").read_text()
     assert "button.onclick = start" in recorder and "getUserMedia({audio:true})" in recorder
-    assert 'Review and press Send to Moses.' in APP
+    assert 'Ready to send. Tap the mic to add more.' in APP
     assert "send.onclick=async()=>" in APP
     assert "close.onclick=()=>{stopSpeaking();stopListening();panel.hidden=true;launch.focus()}" in APP
     assert "document.addEventListener('visibilitychange'" in APP

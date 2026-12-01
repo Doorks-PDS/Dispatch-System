@@ -25,3 +25,9 @@
 .pds-office-ticket .pds-ticket-reference-grid .field,
 .pds-office-ticket .pds-ticket-reference-grid input.input {box-sizing:border-box;width:100%;min-width:0;min-height:42px;height:auto;line-height:1.35;margin:0;padding:10px 12px}
 .pds-office-ticket .pds-ticket-reference-grid input.input {height:42px;max-height:42px}
+.pds-office-ticket {gap:10px}
+.pds-office-ticket .pds-visit-editor {padding:10px 14px;border:1px solid #dbe3e9;border-radius:10px;box-shadow:none;background:white}
+.pds-office-ticket .pds-visit-head strong {font-size:14px;color:#a44d09}
+.pds-office-ticket .pds-ticket-reference-grid .field:has(>input){padding:0;border:0}
+.pds-office-ticket .pds-ticket-reference-grid small[role=status]:empty {display:none!important}
+.pds-office-ticket summary {cursor:pointer}

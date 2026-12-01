@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.job_history import display_jobs, editor_fields
 import mimetypes
 import os
 from pathlib import Path
@@ -165,7 +166,7 @@ def list_jobs(
     _require(request, x_api_key)
     try:
         jobs = _store(request).query_jobs(date=date, status=status, q=q, limit=limit, date_from=date_from, date_to=date_to, **({"include_visits": True} if include_visits else {}))
-        return {"ok": True, "jobs": jobs}
+        return {"ok": True, "jobs": display_jobs(request, jobs)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -176,15 +177,19 @@ def get_job(request: Request, job_id: str, x_api_key: Optional[str] = Header(def
     job = _store(request).get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return {"ok": True, "job": job}
+    return {"ok": True, "job": display_jobs(request, [job])[0]}
 
 
 @router.post("/jobs")
 def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     try:
-        job = _store(request).create_job(payload.dict())
-        return {"ok": True, "job": job}
+        fields = payload.dict()
+        editor = editor_fields(request)
+        if editor:
+            fields.update(editor, created_by=editor["last_modified_by"], created_by_name=editor["last_modified_by_name"])
+        job = _store(request).create_job(fields)
+        return {"ok": True, "job": display_jobs(request, [job])[0]}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -193,8 +198,8 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
 def update_job(request: Request, job_id: str, payload: JobUpdate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     try:
-        job = _store(request).update_job(job_id, payload.dict(exclude_unset=True))
-        return {"ok": True, "job": job}
+        job = _store(request).update_job(job_id, {**payload.dict(exclude_unset=True), **editor_fields(request)})
+        return {"ok": True, "job": display_jobs(request, [job])[0]}
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")
     except Exception as e:
@@ -215,8 +220,8 @@ def delete_job(request: Request, job_id: str, x_api_key: Optional[str] = Header(
 def start_checkin(request: Request, job_id: str, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     try:
-        job = _store(request).start_check_in(job_id)
-        return {"ok": True, "job": job}
+        job = _store(request).start_check_in(job_id, editor=editor_fields(request))
+        return {"ok": True, "job": display_jobs(request, [job])[0]}
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -225,8 +230,8 @@ def start_checkin(request: Request, job_id: str, x_api_key: Optional[str] = Head
 def stop_checkin(request: Request, job_id: str, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     try:
-        job = _store(request).stop_check_in(job_id)
-        return {"ok": True, "job": job}
+        job = _store(request).stop_check_in(job_id, editor=editor_fields(request))
+        return {"ok": True, "job": display_jobs(request, [job])[0]}
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -235,7 +240,7 @@ def stop_checkin(request: Request, job_id: str, x_api_key: Optional[str] = Heade
 def add_completion(request: Request, job_id: str, payload: CompletionCreate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     try:
-        form = _store(request).add_completion_form(job_id, payload.dict(exclude_unset=True))
+        form = _store(request).add_completion_form(job_id, payload.dict(exclude_unset=True), editor=editor_fields(request))
         return {"ok": True, "form": form}
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -253,7 +258,7 @@ def update_completion(
 ):
     _require(request, x_api_key)
     try:
-        form = _store(request).update_completion_form(job_id, form_id, payload.dict(exclude_unset=True))
+        form = _store(request).update_completion_form(job_id, form_id, payload.dict(exclude_unset=True), editor=editor_fields(request))
         return {"ok": True, "form": form}
     except KeyError:
         raise HTTPException(status_code=404, detail="Completion form not found")
@@ -271,7 +276,7 @@ async def upload_job_attachments(
     _require(request, x_api_key)
     try:
         blobs = await _bounded_calendar_files(files)
-        saved = _store(request).add_job_attachments(job_id, blobs)
+        saved = _store(request).add_job_attachments(job_id, blobs, editor=editor_fields(request))
         return {"ok": True, "files": saved}
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -307,7 +312,7 @@ async def upload_completion_attachments(
     _require(request, x_api_key)
     try:
         blobs = await _bounded_calendar_files(files)
-        saved = _store(request).add_completion_attachments(job_id, form_id, blobs)
+        saved = _store(request).add_completion_attachments(job_id, form_id, blobs, editor=editor_fields(request))
         return {"ok": True, "files": saved}
     except KeyError:
         raise HTTPException(status_code=404, detail="Completion form not found")

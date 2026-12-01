@@ -4,6 +4,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from app.services.file_transaction import atomic_write_text, transactional
@@ -78,7 +79,12 @@ class TimeOffStore:
             if stat and stat != str(item.get("status") or "").lower():
                 continue
             out.append(item)
-        out.sort(key=lambda x: (1 if x.get("emergency") else 0, str(x.get("start_date") or ""), str(x.get("created_at") or "")), reverse=True)
+        today = datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+        upcoming = [row for row in out if (row.get("end_date") or row.get("start_date") or "") >= today]
+        past = [row for row in out if (row.get("end_date") or row.get("start_date") or "") < today]
+        upcoming.sort(key=lambda row: (row.get("start_date") or "", row.get("created_at") or ""))
+        past.sort(key=lambda row: (row.get("end_date") or row.get("start_date") or "", row.get("created_at") or ""), reverse=True)
+        out = upcoming + past
         return out[: max(1, min(limit, 5000))]
 
     @staticmethod

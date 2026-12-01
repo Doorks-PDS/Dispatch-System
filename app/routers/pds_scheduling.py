@@ -5,6 +5,7 @@ No distance/travel-time estimates are made from unverified addresses.
 """
 from __future__ import annotations
 
+from app.services.job_history import display_jobs, editor_fields
 from datetime import date
 from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
@@ -173,7 +174,7 @@ def assign(job_id: str, payload: Assignment, request: Request):
     update = {'assigned_lead_id': payload.lead_id,
               'assigned_employee_ids': ids, 'assigned_technician_ids': [],
               'assignment_tentative': bool(payload.tentative)}
-    saved = store.update_job(job_id, update)
+    saved = store.update_job(job_id, {**update, **editor_fields(request)})
     if (saved.get('assigned_lead_id', '') != payload.lead_id or
             saved.get('assigned_employee_ids', []) != ids):
         raise HTTPException(503, 'Assignment storage not enabled')
@@ -244,7 +245,7 @@ def visit_plan(job_id: str, payload: VisitPlan, request: Request):
         updates.update({'date': visit_date, 'status': 'Scheduled',
                         'assigned_employee_ids': employee_ids,
                         'assigned_lead_id': '', 'assigned_technician_ids': [], 'assignment_tentative': False})
-    saved = store.update_job(job_id, updates)
+    saved = store.update_job(job_id, {**updates, **editor_fields(request)})
     if (not isinstance(saved, dict) or
         any(str(saved.get(key) or '') != value for key, value in (
             ('planned_employee_id', employee_id), ('scheduled_date', visit_date),
@@ -308,12 +309,12 @@ def save_visit(job_id: str, visit_id: str, payload: VisitChange, request: Reques
         fields['order'] = str(payload.order or '')
     expected = {**payload.expected.model_dump(), 'id': visit_id} if payload.expected else None
     try:
-        saved = store.save_visit(job_id, visit_id, fields, expected, str(request.state.auth_user['id']))
+        saved = store.save_visit(job_id, visit_id, fields, expected, editor_fields(request))
     except KeyError as exc:
         raise HTTPException(404, 'Job not found') from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    return {'ok': True, 'job': saved, 'visit_id': visit_id}
+    return {'ok': True, 'job': display_jobs(request, [saved])[0], 'visit_id': visit_id}
 
 
 class Skills(BaseModel):

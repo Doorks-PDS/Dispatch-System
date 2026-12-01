@@ -471,6 +471,10 @@ def update_draft(draft_id: str, payload: DraftEdit, request: Request):
         rows = _read(path)
         item = _find(rows, draft_id)
         _version(item, payload.version)
+        from app.services.pds_document_queue import active_draft
+        if not active_draft(request.app.state.calendar_store.get_job(item['job_id']), item):
+            raise HTTPException(409, 'This job has moved out of the draft queue.')
+
         checked_parts = _checked_parts(request, payload.selected_parts)
         if checked_parts and payload.parts_review != 'matched':
             raise HTTPException(409, 'Selected catalog parts must be marked matched')

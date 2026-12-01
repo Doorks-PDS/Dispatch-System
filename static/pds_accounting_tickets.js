@@ -78,7 +78,7 @@
  }
  async function jobReceipts(container,job){
    const number=String(job?.job_number||'').trim();if(!number)return;
-   const host=el('section','card pds-job-linked-receipts');host.append(el('h3','','Receipts & packing slips'),el('p','hint','Files submitted for this job. Stock balances are not modified by attaching a receipt.'));
+   const host=el('section','card pds-job-linked-receipts');host.append(el('h3','','Receipts & packing slips'));
    container.append(host);
    try{const data=await request('/receipts');if(!host.isConnected)return;
      const rows=(data.items||[]).filter(r=>String(r.job_number||'').trim().toLowerCase()===number.toLowerCase());

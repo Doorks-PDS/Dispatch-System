@@ -76,10 +76,10 @@ def pds_draft_detail(request, draft_id: str):
         raise HTTPException(404, 'Draft not found in the saved PDS review list')
     row = matches[0]
     fields = ('id','job_id','job_number','customer','state','scope','parts_required',
-              'parts_review','freight_review','review_note','version','updated_at')
+              'parts_review','freight_review','review_note','selected_parts','version','updated_at')
     return {'workspace': 'pds', 'read_only': True,
             'draft': {k: row[k] for k in fields if k in row},
-            'next_step': ('Open Moses Drafts to review. An office approval is required before estimator handoff.'
+            'next_step': ('Review scope, parts and freight.'
                           if row.get('state') == 'pending_review' else
                           'Open the existing PDS estimator using the verified saved handoff.'),
             'no_price_assumed': True, 'issued_estimate': False}

@@ -44,7 +44,7 @@ def test_idempotent_personal_notices_changed_assignment_and_opt_out(tmp_path,mon
     monkeypatch.setattr(crew.pds_sms_consent,'can_send',lambda root,phone:phone.endswith('01'))
     sent=[]
     def submit(ch,dest,day,body):
-        sent.append((ch,dest,body));return 'mock-receipt'
+        sent.append((ch,dest,body['text'] if ch=='email' else body));return 'mock-receipt'
     monkeypatch.setattr(crew,'submit',submit)
     def run():return crew.run(req,'2026-12-01',['sms','email'],send=True)['results']
     with ThreadPoolExecutor(2) as pool: results=list(pool.map(lambda _:run(),range(2)))
@@ -100,7 +100,10 @@ def test_active_bins_follow_jobflow_and_keep_unsent_billing_scope(tmp_path,monke
     j['completion_forms'][0]['recommendations']='Replace closer'
     assert rows()['estimate']['bucket']=='To prepare'
     j.update(status='Quote Sent',sent_quote_number='RE00085',status_history=[{'from':'Complete/Quote','to':'Quote Sent'}])
-    assert 'estimate' not in rows() and 'invoice' in rows()
+    assert not rows()
+    assert not queue.active_draft(j,{'document_type':'invoice','state':'pending_review'})
+    j['status']='Complete'
+    assert rows()['invoice']['bucket']=='To prepare'
     assert not queue.active_draft(j,{'state':'pending_review'})
     j['invoice_number']='JS00067'
     assert not rows()
@@ -121,3 +124,69 @@ def test_split_verified_against_form_and_time_card_review(tmp_path,monkeypatch):
     monkeypatch.setattr(voice,'language_fields',lambda *_:{})
     assert voice.propose('Started at 7 AM, lunch from noon to 12:30 PM, finished at 3:30 PM.')==dict(start='07:00',end='15:30',lunch_start='12:00',lunch_end='12:30',lunch_taken='yes')
     assert voice.propose('Started at seven. No lunch.')=={'lunch_taken':'no'}
+
+
+def test_invoice_queue_and_saved_scope_respect_current_job_and_concurrent_edits(tmp_path, monkeypatch):
+    req, jobs, _ = setup(tmp_path)
+    monkeypatch.setattr(queue, 'compose_batch', lambda *args: {})
+    job = jobs[0]
+    job.update(status='Complete/Quote', completion_forms=[{'tech_notes': 'Installed closer.'}])
+    packet = next(r for r in queue.board(req, 'invoice')['rows'] if r['kind'] == 'invoice')
+    args = (req, 'invoice', job['id'], packet['digest'], packet['scope'])
+    assert queue.save_scope(*args, 'Installed and checked closer.')['scope'] == 'Installed and checked closer.'
+    with pytest.raises(HTTPException) as stale:
+        queue.save_scope(*args, 'Second editor')
+    assert stale.value.status_code == 409
+    job['status'] = 'Quote Sent'
+    assert all(r['kind'] != 'invoice' for r in queue.board(req, 'invoice')['rows'])
+    with pytest.raises(HTTPException) as moved:
+        queue.save_scope(*args, 'Outdated invoice')
+    assert moved.value.status_code == 409
+
+
+def test_schedule_email_copies_reception_and_formats_only_that_employees_stops(tmp_path, monkeypatch):
+    req, jobs, _ = setup(tmp_path)
+    jobs[0].update(stop_order=1, customer='Door & <Glass>', scheduled_date='2026-12-01')
+    monkeypatch.setenv('MOSES_DOCUMENTS_FROM', 'dispatch@example.test')
+    monkeypatch.setattr(crew, 'channel_ready', lambda *args: '')
+    messages = []
+    monkeypatch.setattr(crew.moses_email_transport, 'send_resend', lambda m: messages.append(m) or 'provider-id')
+    crew.run(req, '2026-12-01', ['email'], send=True)
+    assert len(messages) == 2
+    assert all(m['cc'] == 'reception@prioritydoors.com' for m in messages)
+    drew = next(m for m in messages if m['to'] == 'drew@example.test')
+    assert 'Drew' in drew['subject'] and 'First job</strong>' in drew['html']
+    assert 'Door &amp; &lt;Glass&gt;' in drew['html'] and 'Door & <Glass>' in drew['text']
+    assert 'Store B' not in drew['html'] and 'Store B' not in drew['text']
+    jobs[0]['assigned_employee_ids'] = []
+    crew.run(req, '2026-12-01', ['email'], send=True)
+    assert len(messages) == 3 and 'No assigned stops' in messages[-1]['html']
+
+
+def test_crew_email_provider_receives_html_text_and_reception_copy(monkeypatch):
+    import io
+    import json
+
+    monkeypatch.setenv('MOSES_EMAIL_PROVIDER', 'resend')
+    monkeypatch.setenv('RESEND_API_KEY', 're_test_local')
+    monkeypatch.setenv('MOSES_DOCUMENTS_FROM', 'dispatch@example.test')
+    requests = []
+
+    def accept(request, timeout):
+        requests.append(json.loads(request.data))
+        reply = io.BytesIO(b'{"id":"local-receipt"}')
+        reply.status = 200
+        return reply
+
+    monkeypatch.setattr(crew.moses_email_transport, 'urlopen', accept)
+    stops = [crew.Stop('First job', 'Shop One', '1 Test St', '#42'),
+             crew.Stop('Second job · 1:30 PM', 'Shop Two', '2 Test St', '#43')]
+    message = crew.schedule_email('2026-12-02', 'Technician', stops)
+    assert crew.submit('email', 'tech@example.test', '2026-12-02', message) == 'local-receipt'
+    payload = requests[0]
+    assert payload['cc'] == ['reception@prioritydoors.com']
+    assert payload['to'] == ['tech@example.test']
+    assert 'First job</strong>' in payload['html'] and 'Second job · 1:30 PM</strong>' in payload['html']
+    assert 'First job\nShop One\n1 Test St\nJob #42' in payload['text']
+    crew.submit('email', 'Reception@PriorityDoors.com', '2026-12-02', message)
+    assert 'cc' not in requests[1]

@@ -3,6 +3,7 @@
 No AI decisions are trusted as authority; a saved exact job number determines target.
 This adapter only handles document reference fields and notes, not identity or status.
 """
+from app.services.job_history import editor_fields
 import hashlib
 import json
 from fastapi import HTTPException
@@ -111,8 +112,7 @@ def apply(request, job_number, expected_version, changes, confirmed):
             _validate_reference(request, job, updates['estimate_number'])
         if all(str(job.get(k) or '').strip() == v for k, v in updates.items()):
             return {'updated': False, 'job_id': str(job['id']), 'fields_changed': [], 'already_applied': True}
-        user = request.state.auth_user
-        updates['last_modified_by'] = str(user.get('name') or user.get('username') or user.get('id') or 'office_admin') if isinstance(user, dict) else 'office_admin'
+        updates.update(editor_fields(request))
         updated = store.update_job(str(job['id']), updates)
         if any(str(updated.get(k) or '').strip() != v for k,v in updates.items() if k in FIELDS):
             raise HTTPException(500, 'Saved changes could not be confirmed')

@@ -25,13 +25,6 @@
     if (!isAdmin() || scope !== scopeToken()) throw Error('Workspace changed. Reopen this work in PDS.');
     return response;
   }
-  function ask(text) {
-    if (!isPds()) return;
-    const panel = document.getElementById('workspaceMosesPanel');
-    if (panel?.hidden) document.getElementById('workspaceMosesBubble')?.click();
-    const input = document.getElementById('mosesChatMessage');
-    if (input) { input.value = text; input.focus(); }
-  }
   function taskJobContext() {
     if (!isPds() || !ticket?.host?.isConnected) return {};
     if (ticket.host.closest('[hidden]')) return {};
@@ -113,12 +106,12 @@
     const missing = Array.isArray(draft.missing_fields) ? draft.missing_fields : [];
     card.append(node('small', missing.length ? missing.length + ' details to review' : 'Ready for your document review'));
     const actions = node('div', undefined, 'moses-office-actions');
-    actions.append(button('Review draft', () => openDraft(draft.id), true), button('Continue with Moses', () => ask('Continue saved ' + typeName(draft.document_type).toLowerCase() + ' draft ' + draft.id + '. Read its latest version and help me resolve the remaining details.')));
+    actions.append(button('Review draft', () => document.dispatchEvent(new CustomEvent('moses-center-drafts',{detail:{officeDraft:draft.id}})), true));
     card.append(actions); host.append(card);
   }
   function amount(value) { return value === null || value === undefined || value === '' ? 'Needs review' : Number(value).toLocaleString('en-US',{style:'currency',currency:'USD'}); }
-  async function openDraft(id) {
-    const view = dialog('Moses · Document draft');
+  async function openDraft(id, host=null, refresh=null) {
+    const view = host ? {content:host,close:()=>host.replaceChildren()} : dialog('Moses · Document draft');
     const loading = status(view.content, 'Loading saved draft…');
     try {
       const result = await api('/document-drafts/' + encodeURIComponent(id));
@@ -152,8 +145,19 @@
         status(view.content, (suggestion.suggested_value ? 'Suggested ' + suggestion.field.replaceAll('_',' ') + ': ' + suggestion.suggested_value + '. ' : '') + suggestion.reason);
       }
       const actions = node('div',undefined,'moses-office-actions');
-      actions.append(button('Continue with Moses',() => { view.close(); ask('Read saved draft ' + draft.id + ' version ' + draft.version + ' and help me finish its missing details.'); }),
-        button('Open generator',async event => {
+      if(host && ['estimate','invoice'].includes(draft.document_type)){
+        const key=draft.document_type==='invoice'?'completed_work':'scope';
+        const label=node('label',key==='scope'?'Proposed work':'Completed work'), input=node('textarea');input.className='input';
+        input.value=draft.details?.[key] || '';input.placeholder='Enter revised wording';label.append(input);work.after(label);
+        actions.append(button('Save scope',async event=>{
+          const save=event.currentTarget;save.disabled=true;
+          try{
+            await api('/document-drafts/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:draft.version,details:{[key]:input.value}})});
+            host.replaceChildren();await openDraft(id,host,refresh);status(host,'Scope saved.');
+          }catch(e){status(host,e.message,true);save.disabled=false;}
+        }));
+      }
+      actions.append(button('Open generator',async event => {
           const control = event.currentTarget; control.disabled = true;
           try {
             const packet = await api('/document-drafts/' + encodeURIComponent(id) + '/handoff');
@@ -165,9 +169,10 @@
         },true), button('Archive draft',async event => {
           if (!confirm('Archive this working draft? Existing jobs, estimates, invoices and purchase orders are retained.')) return;
           const control=event.currentTarget; control.disabled=true;
-          try { await api('/document-drafts/' + encodeURIComponent(id) + '/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:draft.version})}); view.close(); openSavedWork(); }
+          try { await api('/document-drafts/' + encodeURIComponent(id) + '/archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:draft.version})}); view.close(); if(refresh)await refresh();else openSavedWork(); }
           catch(error) { status(view.content,error.message,true); control.disabled=false; }
         }));
+      if(host)actions.append(button('Close review',refresh));
       view.content.append(actions);
     } catch (error) { loading.remove(); status(view.content,error.message,true); }
   }
@@ -206,7 +211,7 @@
     card.append(node('strong',plan.title || 'Saved office work plan'));
     card.append(node('small',(plan.steps?.length || 0) + ' steps · Progress follows saved records and approval receipts'));
     const actions=node('div',undefined,'moses-office-actions');
-    actions.append(button('Review plan',()=>openPlan(plan.id)),button('Continue with Moses',()=>ask('Resume saved office work plan '+plan.id+'. Read its current steps and verify linked results. Carry out the next supported preparation steps, ask for missing information, and present any approvals required.')));
+    actions.append(button('Review plan',()=>openPlan(plan.id)));
     card.append(actions); host.append(card);
   }
   async function openPlan(id) {
@@ -226,7 +231,7 @@
         view.content.append(row);
       }
       status(view.content,'This plan keeps your progress. It does not start an unattended background job or send reminders automatically.');
-      view.content.append(button('Continue with Moses',()=>{view.close();ask('Resume saved work plan '+id+'. Re-read its saved progress and help me complete the next steps.');},true));
+
     } catch(error) { loading.remove();status(view.content,error.message,true); }
   }
   function appendJobProposal(host,proposal) {
@@ -283,5 +288,5 @@
     }
     if (scheduled) return; scheduled=true; requestAnimationFrame(() => { scheduled=false; syncContext(); });
   }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['data-platform','hidden']});
-  window.MosesOffice613={attach,markTicket,jobContext,taskJobContext,scopeToken,appendDraftCard,appendWorkPlan,appendJobProposal,openDraft,openPlan,openJobProposal,openSavedWork,ask,api,node,button,status,dialog};
+  window.MosesOffice613={attach,markTicket,jobContext,taskJobContext,scopeToken,appendDraftCard,appendWorkPlan,appendJobProposal,openDraft,openPlan,openJobProposal,openSavedWork,isAdmin,api,node,button,status,dialog};
 }());

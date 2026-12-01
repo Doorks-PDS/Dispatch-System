@@ -13,7 +13,7 @@ function mount(){
  if(document.getElementById('mosesDraftsLaunch'))return;
  const launch=h('button','Moses Drafts','btn');launch.type='button';launch.id='mosesDraftsLaunch';
  launch.hidden=true;launch.style.display='none';
- const openDrafts=(options={})=>{if(document.body.dataset.platform!=='pds'){window.alert('Switch to the PDS workspace to review quote drafts.');return;}focusJobId=String(options?.jobId||'');prepareIfMissing=!!options?.prepareIfMissing;pendingPartNumber=String(options?.partNumber||'');panel.hidden=false;panel.style.display='flex';render()};
+ const openDrafts=(options={})=>document.dispatchEvent(new CustomEvent('moses-center-drafts',{detail:options}));
  launch.onclick=openDrafts;
  window.openMosesDrafts=openDrafts;
  panel=h('section');panel.id='mosesDraftsPanel';panel.hidden=true;panel.style.cssText='position:fixed;inset:6vh max(14px,calc((100vw - 1100px)/2));z-index:11100;display:flex;flex-direction:column;background:#fff;border-radius:18px;box-shadow:0 15px 70px #0006;border:1px solid #dce5dd;overflow:hidden';
@@ -94,7 +94,7 @@ async function render(){
 }
 // Official document delivery is delegated to the existing PDS Resend approval service.
 // This view never creates a PDF or sends based on the Moses review approval alone.
-async function openDelivery(ticket){
+async function openDelivery(ticket,host=null){
  const veil=h('div');veil.style.cssText='position:fixed;inset:0;z-index:11120;background:#12291b99;display:flex;align-items:center;justify-content:center;padding:12px';
  const dialog=h('section');dialog.style.cssText='background:#fff;border-radius:16px;width:min(740px,100%);max-height:92vh;overflow:auto;padding:20px;display:grid;gap:12px';
  const heading=h('div');heading.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:10px';
@@ -104,7 +104,9 @@ async function openDelivery(ticket){
  const status=h('p');status.setAttribute('role','status');status.style.whiteSpace='pre-wrap';
  const docHost=h('div');docHost.style.cssText='display:grid;gap:12px';
  const reload=h('button','Refresh official documents','btn');reload.onclick=load;
- dialog.append(reload,status,docHost);veil.append(dialog);document.body.append(veil);
+ dialog.append(reload,status,docHost);veil.append(dialog);
+ if(host){host.querySelector('.moses-inline-delivery')?.remove();veil.className='moses-inline-delivery';veil.style.cssText='';dialog.style.cssText='display:grid;gap:8px';host.append(veil);}
+ else document.body.append(veil);
  const emailApi=async(path,method='GET',data)=>{
    const response=await fetch('/moses-pds-email'+path,{method,credentials:'same-origin',headers:data?{'Content-Type':'application/json'}:undefined,body:data?JSON.stringify(data):undefined});
    const payload=await response.json().catch(()=>({}));
@@ -212,10 +214,17 @@ async function openDelivery(ticket){
  }
  await load();
 }
-function openEditor(original){
- const item={...original,selected_parts:[...(original.selected_parts||[])]};const backdrop=h('div');backdrop.style.cssText='position:fixed;inset:0;background:#15241b85;z-index:11110;display:flex;align-items:center;justify-content:center;padding:12px';
+function openEditor(original, host=null, refreshList=render, partNumber=""){
+ const item={...original,selected_parts:(original.selected_parts||[]).map(part=>({...part}))};const backdrop=h('div');backdrop.style.cssText='position:fixed;inset:0;background:#15241b85;z-index:11110;display:flex;align-items:center;justify-content:center;padding:12px';
  const dialog=h('section');dialog.style.cssText='width:min(760px,100%);max-height:94vh;overflow:auto;background:#fff;border-radius:16px;padding:22px;box-sizing:border-box';
- const top=h('div');top.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:12px';top.append(h('h3',`${item.customer} · #${item.job_number||'—'}`));const close=h('button','Close ×','btn');close.onclick=()=>backdrop.remove();top.append(close);dialog.append(top);
+ if(partNumber && item.state==='pending_review' && !item.selected_parts.some(p=>p.part_number.toLowerCase()===partNumber.toLowerCase())){
+   item.selected_parts.push({part_number:partNumber,quantity:1});item.parts_review='matched';
+ }
+ if(host){
+   backdrop.className='moses-inline-draft';backdrop.style.cssText='';
+   dialog.style.cssText='display:grid;gap:8px';host.replaceChildren(backdrop);
+ }
+ const top=h('div');top.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:12px';top.append(h('h3',`${item.customer} · #${item.job_number||'—'}`));const close=h('button',host?'Close review':'Close ×','btn');close.onclick=()=>{backdrop.remove();if(host)refreshList();};top.append(close);dialog.append(top);
  const note=h('p');note.hidden=true;
  const form=h('div');form.style.cssText='display:grid;gap:12px';
  form.append(field('Proposed work / estimate description',item.scope,v=>{item.scope=v},'textarea'));
@@ -285,20 +294,27 @@ function openEditor(original){
  const actions=h('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';const result=h('small');result.setAttribute('role','status');
  const save=h('button','Save Changes','btn');const approve=h('button','Approve for Estimator','btn btn-orange');const decline=h('button','Decline','btn');
  const busy=x=>{for(const b of [save,approve,decline])b.disabled=x};
- save.onclick=async()=>{busy(true);try{const reply=await request('/'+encodeURIComponent(item.id),'PUT',{version:item.version,scope:item.scope,parts_review:item.parts_review,freight_review:item.freight_review,review_note:item.review_note,selected_parts:item.selected_parts});Object.assign(item,reply.item);result.textContent='Changes saved to Moses Drafts.';await render()}catch(e){result.textContent=e.message}finally{busy(false)}};
+ save.onclick=async()=>{busy(true);try{const reply=await request('/'+encodeURIComponent(item.id),'PUT',{version:item.version,scope:item.scope,parts_review:item.parts_review,freight_review:item.freight_review,review_note:item.review_note,selected_parts:item.selected_parts});Object.assign(item,reply.item);Object.assign(original,reply.item);result.textContent='Changes saved.';if(!host)await refreshList()}catch(e){result.textContent=e.message}finally{busy(false)}};
  for(const [button,approved] of [[approve,true],[decline,false]])button.onclick=async()=>{if(!window.confirm(approved?'Approve this review ticket for the PDS estimator? This does NOT issue or send an estimate.':'Decline this review ticket?'))return;busy(true);try{
   // Save edited fields before decision. A failed save never approves stale data.
   if(item.state==='pending_review'&&(item.scope!==original.scope||item.parts_review!==original.parts_review||item.freight_review!==original.freight_review||item.review_note!==original.review_note||JSON.stringify(item.selected_parts)!==JSON.stringify(original.selected_parts||[]))){
     const saved=await request('/'+encodeURIComponent(item.id),'PUT',{version:item.version,scope:item.scope,parts_review:item.parts_review,freight_review:item.freight_review,review_note:item.review_note,selected_parts:item.selected_parts});Object.assign(item,saved.item);
   }
-  const reply=await request('/'+encodeURIComponent(item.id)+'/decide','POST',{version:item.version,approve:approved});result.textContent=approved?'Approved for estimator. No document issued or emailed.':'Draft declined and retained for audit.';Object.assign(item,reply.item);backdrop.remove();await render();if(approved&&reply.item?.state==='ready_for_estimator'){document.dispatchEvent(new CustomEvent('moses-open-pds-estimator',{detail:{job_id:reply.item.job_id,draft_id:reply.item.id}}))}
+  const reply=await request('/'+encodeURIComponent(item.id)+'/decide','POST',{version:item.version,approve:approved});result.textContent=approved?'Approved for estimator. No document issued or emailed.':'Draft declined and retained for audit.';Object.assign(item,reply.item);backdrop.remove();await refreshList();if(approved&&reply.item?.state==='ready_for_estimator'){document.dispatchEvent(new CustomEvent('moses-open-pds-estimator',{detail:{job_id:reply.item.job_id,draft_id:reply.item.id}}))}
  }catch(e){result.textContent=e.message}finally{busy(false)}};
  actions.append(save,approve,decline);
- const reopen=h('button','Reopen','btn');reopen.onclick=async()=>{reopen.disabled=true;try{await request('/'+encodeURIComponent(item.id)+'/reopen','POST',{version:item.version});backdrop.remove();await render()}catch(e){result.textContent=e.message}finally{reopen.disabled=false}};
- const remove=h('button','Remove','btn');remove.onclick=async()=>{if(!window.confirm('Remove this draft from the list? Its audit history is kept.'))return;remove.disabled=true;try{await request('/'+encodeURIComponent(item.id)+'/archive','POST',{version:item.version});backdrop.remove();await render()}catch(e){result.textContent=e.message}finally{remove.disabled=false}};
+ const reopen=h('button','Reopen','btn');reopen.onclick=async()=>{reopen.disabled=true;try{await request('/'+encodeURIComponent(item.id)+'/reopen','POST',{version:item.version});backdrop.remove();await refreshList()}catch(e){result.textContent=e.message}finally{reopen.disabled=false}};
+ const remove=h('button','Remove','btn');remove.onclick=async()=>{if(!window.confirm('Remove this draft from the list? Its audit history is kept.'))return;remove.disabled=true;try{await request('/'+encodeURIComponent(item.id)+'/archive','POST',{version:item.version});backdrop.remove();await refreshList()}catch(e){result.textContent=e.message}finally{remove.disabled=false}};
  if(item.state!=='pending_review'){for(const b of [save,approve,decline])b.hidden=true;actions.append(reopen)}
+ if(item.state!=='pending_review')for(const control of form.querySelectorAll('input,textarea,select,button'))control.disabled=true;
+ if(item.state==='ready_for_estimator'){
+   const open=h('button','Open estimate','btn btn-orange');
+   open.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-estimator',{detail:{job_id:item.job_id,draft_id:item.id}}));actions.append(open);
+   const delivery=h('button','Estimate delivery','btn');delivery.onclick=()=>openDelivery(item,host);actions.append(delivery);
+ }
  actions.append(remove);form.append(actions,result);
- dialog.append(form);backdrop.append(dialog);backdrop.addEventListener('dblclick',e=>{if(e.target===backdrop)backdrop.remove()});document.body.append(backdrop);
+ dialog.append(form);backdrop.append(dialog);backdrop.addEventListener('dblclick',e=>{if(e.target===backdrop)backdrop.remove()});if(!host)document.body.append(backdrop);
 }
+window.MosesDraftReview={open:openEditor};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});else mount();
 })();

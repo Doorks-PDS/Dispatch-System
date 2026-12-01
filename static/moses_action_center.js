@@ -118,7 +118,8 @@
       } else if (!total) {
         inside.append(text('small', 'No items.', 'moses-center-empty'));
       }
-      for (const item of (Array.isArray(source?.items) ? source.items : []).slice(0, 12)) {
+      const items=Array.isArray(source?.items)?source.items:[];
+      for (const item of (actionType==='draft'?items:items.slice(0,12))) {
         const card = document.createElement('article');
         card.className='moses-center-card';
         card.dataset.mosesSearch=[item.title,item.customer,item.job_number,item.kind,item.status,item.state].filter(Boolean).join(' ').toLowerCase();
@@ -126,31 +127,24 @@
         card.append(text('small', [item.job_number && `Job #${item.job_number}`,
           String(item.status || item.state || '').replaceAll('_',' '),item.customer ? item.title : ''].filter(Boolean).join(' · ')));
         if (item.next_step && actionType === 'delivery') card.append(text('small',item.next_step));
+        if(item.record_id && (actionType==='work'||actionType==='draft'))linkTicket(card,card.firstElementChild,item.record_id);
         if (actionType === 'draft' && item.draft_id) {
-          const inspect = text('button', 'Review draft', 'btn');
-          inspect.type = 'button';
-          inspect.onclick = async () => {
-            inspect.disabled = true;
-            try {
-              const result = await request('/moses-action-center/pds/drafts/' + encodeURIComponent(item.draft_id));
-              const detail = text('small', [result.draft?.scope, result.draft?.parts_required,
-                result.next_step].filter(Boolean).join('\n\n'));
-              detail.style.whiteSpace = 'pre-wrap';
-              card.querySelector('[data-moses-draft-detail]')?.remove();
-              detail.dataset.mosesDraftDetail = '1';
-              card.append(detail);
-              const open = document.getElementById('mosesDraftsLaunch');
-              if (open && !open.hidden) {
-                const go = text('button', 'Open Moses Drafts workspace', 'btn');
-                go.type = 'button';
-                go.onclick = () => open.click();
-                card.append(go);
+          const review=text('button','Review draft','btn');
+          review.type='button';review.dataset.draft=item.draft_id;
+          const host=text('div');card.append(review,host);
+          review.onclick=async()=>{
+            review.disabled=true;
+            try{
+              if(item.officeDraft){
+                host.className='moses-inline-draft';review.hidden=true;
+                await window.MosesOffice613.openDraft(item.draft_id,host,load);return;
               }
-            } catch (err) {
-              card.append(text('small', 'Saved draft cannot be verified: ' + err.message));
-            } finally { inspect.disabled = false; }
+              const result=await request('/moses-action-center/pds/drafts/'+encodeURIComponent(item.draft_id));
+              if(result.draft?.id!==item.draft_id || result.draft.job_id!==item.record_id)throw Error('Draft changed. Refresh the list.');
+              window.MosesDraftReview.open(result.draft,host,load,review.dataset.part||'');
+              review.hidden=true;
+            }catch(e){status.textContent=e.message;review.disabled=false;}
           };
-          card.append(inspect);
         }
         if (actionType === 'work' && item.record_id && (document.body.dataset.platform || '') === 'pds') {
           const extras=document.createElement('details');extras.className='moses-row-more';
@@ -179,9 +173,6 @@
           };
           secondary.append(inspect);
           const buttons=document.createElement('div');buttons.className='moses-center-actions';
-          const view=text('button','View Job','btn');view.type='button';
-          view.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:item.record_id}}));
-          buttons.append(view);
           const statusLabel=String(item.status||'').toLowerCase();
           const isQuote=/quote|to be quoted/.test(statusLabel) || item.kind==='needs_quote';
           const isInvoice=/invoice|complete|done/.test(statusLabel);
@@ -262,10 +253,21 @@
         }
         inside.append(card);
       }
-      if(available && total>12)inside.append(text('small',actionType==='work'?'Showing 12 of '+total+'. Open Full Job Flow for the rest.':'Showing the first 12 of '+total+' records.','moses-center-empty'));
+      if(actionType!=='draft' && available && total>12)inside.append(text('small',actionType==='work'?'Showing 12 of '+total+'. Open Full Job Flow for the rest.':'Showing the first 12 of '+total+' records.','moses-center-empty'));
       contents.append(section);
     };
     const sendAction=(name,detail)=>document.dispatchEvent(new CustomEvent(name,{detail}));
+    function linkTicket(card, heading, id){
+      card.dataset.jobId=id;
+      const open=text('button',heading.textContent,'moses-ticket-link');
+      open.type='button';open.setAttribute('aria-label','Open ticket for '+heading.textContent);
+      open.onclick=()=>sendAction('moses-open-pds-job',{job_id:id});
+      heading.replaceChildren(open);
+      card.classList.add('moses-linked-ticket');
+      card.addEventListener('click',e=>{
+        if(!e.target.closest('button,input,select,textarea,label,a,summary,details,.moses-inline-draft,.moses-inline-delivery,.moses-packet-review') && !window.getSelection()?.toString())open.click();
+      });
+    }
     function queueSection(kind, board){
       const section=text('section','','moses-center-group');section.dataset.mosesTab=kind;
       const rows=board.rows.filter(r=>r.kind===kind);
@@ -291,9 +293,32 @@
           if(bucket==='Needs parts pricing')info.append(text('small',row.parts.join(' · ')));
           const actions=text('div','','moses-center-actions');
           const btn=(label,fn)=>{const b=text('button',label,'btn');b.type='button';b.onclick=fn;actions.append(b);};
-          btn('Job',()=>sendAction('moses-open-pds-job',{job_id:row.job_id}));
+          linkTicket(card,info.firstElementChild,row.job_id);
           if(bucket==='Needs parts pricing')btn('Supplier pricing',()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:'supplier'}));
-          if(bucket!=='Needs field notes')btn(row.draft?'Open draft':bucket==='Saved document'?'Open document':'Prepare manually',()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:kind,digest:row.draft?row.digest:null}));
+          if(row.draft){
+            btn('Review draft',()=>{
+              if(card.querySelector('.moses-packet-review'))return;
+              const review=text('section','','moses-packet-review');
+              const field=text('textarea');field.className='input';field.value=row.scope;field.setAttribute('aria-label','Draft scope');
+              field.readOnly=!board.can_prepare;
+              const message=text('small');message.setAttribute('role','status');
+              const save=text('button','Save scope','btn');save.type='button';save.hidden=!board.can_prepare;
+              save.onclick=async()=>{
+                save.disabled=true;
+                try{
+                  const res=await fetch('/moses-action-center/pds/document-work/'+kind+'/'+encodeURIComponent(row.job_id)+'/scope',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({digest:row.digest,previous:row.scope,scope:field.value})});
+                  const data=await res.json();if(!res.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not save scope');
+                  row.scope=data.scope;field.value=data.scope;message.textContent='Scope saved.';
+                }catch(e){message.textContent=e.message;}finally{save.disabled=false;}
+              };
+              const open=text('button','Open '+kind,'btn btn-orange');open.type='button';
+              open.onclick=()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:kind,digest:row.digest,scope:field.value});
+              const close=text('button','Close review','btn');close.type='button';close.onclick=()=>review.remove();
+              review.append(field,save,open,close,message);card.append(review);field.focus();
+            });
+          }else if(bucket!=='Needs field notes'){
+            btn(bucket==='Saved document'?'Open document':'Prepare manually',()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:kind,savedOnly:bucket==='Saved document'}));
+          }
           card.append(info,actions);group.append(card);
         }
         section.append(group);
@@ -378,6 +403,7 @@
               card.append(text('small',[doc.job_number&&'Job #'+doc.job_number,doc.to&&'To: '+doc.to].filter(Boolean).join(' · ')));
               const open=text('button','Review Document','btn btn-orange');open.type='button';
               open.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-document-review',{detail:{number:doc.number}}));
+              if(doc.job_id)linkTicket(card,card.firstElementChild,doc.job_id);
               card.append(open);inside.append(card);
             }
             if(!review.count)inside.append(text('small','No technician documents awaiting review.','moses-center-empty'));
@@ -401,7 +427,20 @@
             }contents.append(inv);
           }catch(error){status.textContent=error.message;}
         }
-        if (workspace === 'pds') renderCards(data.drafts, 'Saved drafts', 'draft');
+        if(workspace==='pds'){
+          try{
+            const saved=await request('/moses-drafts');
+            if(sequence!==count || document.body.dataset.platform!==workspace)return;
+            const items=saved.items.map(d=>({record_id:d.job_id,draft_id:d.id,customer:d.customer,job_number:d.job_number,status:d.state,title:d.scope_title || 'Estimate'}));
+            if(window.MosesOffice613?.isAdmin()){
+              const officeDrafts=await window.MosesOffice613.api('/document-drafts');
+              for(const d of officeDrafts.items)items.push({record_id:d.job_id,draft_id:d.id,officeDraft:true,customer:d.customer,job_number:d.job_number,status:d.state,title:d.document_type.replace('_',' ')});
+            }
+            if(sequence!==count || document.body.dataset.platform!==workspace)return;
+            data.drafts={available:true,count:items.length,items};
+          }catch(error){data.drafts={available:false,note:error.message};}
+          renderCards(data.drafts,'Saved drafts','draft');
+        }
         renderCards(data.approvals, 'Approvals', 'approval');
         if (workspace === 'pds') renderCards(data.work, 'PDS jobs needing attention', 'work');
         renderCards(data.delivery, 'Delivery issues', 'delivery');
@@ -434,6 +473,11 @@
       try{
         const board=await request('/moses-action-center/pds/document-work');
         if(jobVersion!==JSON.stringify(board)&&!area.hidden&&!panel.hidden){
+          const editing=contents.querySelector('.moses-center-group:not([hidden]) :is(.moses-inline-draft,.moses-packet-review)');
+          if(editing){
+            const card=editing.closest('.moses-center-card');
+            if(board.rows.some(r=>r.job_id===card?.dataset.jobId && (r.kind===activeTab || activeTab==='draft')))return;
+          }
           const query=search.value,scroll=contents.scrollTop;
           await load();search.value=query;filterCards();contents.scrollTop=scroll;
         }
@@ -450,6 +494,31 @@
       button.setAttribute('aria-expanded',String(!area.hidden));
       if (!area.hidden) await load();
     };
+    document.addEventListener('moses-center-drafts',async event=>{
+      if(!panel.isConnected||document.body.dataset.platform!=='pds')return;
+      if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();
+      activeTab='draft';
+      if(area.hidden)await button.onclick();else{await load();selectTab('draft');}
+      const options=event.detail||{};
+      if(options.officeDraft){
+        const review=Array.from(contents.querySelectorAll('button[data-draft]')).find(b=>b.dataset.draft===options.officeDraft);
+        if(review){review.click();review.scrollIntoView({block:'nearest'});}else status.textContent='This draft has moved out of the queue.';
+        return;
+      }
+      if(!options.jobId)return;
+      try{
+        let rows=(await request('/moses-drafts')).items.filter(d=>d.job_id===options.jobId);
+        if(!rows.length && options.prepareIfMissing){
+          const response=await fetch('/moses-drafts/prepare-job',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({record_id:options.jobId})});
+          const reply=await response.json();if(!response.ok)throw Error(reply.detail||'Could not prepare a draft');
+          rows=[reply.item];await load();
+        }
+        if(!rows.length){status.textContent='No saved draft for this job.';return;}
+        const draft=rows.find(d=>d.state==='pending_review')||rows[0];
+        const review=Array.from(contents.querySelectorAll('button[data-draft]')).find(b=>b.dataset.draft===draft.id);
+        if(review){review.dataset.part=options.partNumber||'';review.click();review.scrollIntoView({block:'nearest'});}
+      }catch(e){status.textContent=e.message;}
+    });
     const headerActions=header.querySelector('.moses-header-actions');
     if(headerActions)headerActions.prepend(button);
     else header.append(button);

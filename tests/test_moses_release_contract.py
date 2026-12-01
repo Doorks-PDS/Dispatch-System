@@ -31,7 +31,7 @@ def test_moses_router_never_introduces_external_execution_clients():
 
 def test_moses_ui_requires_manual_review_and_has_voice_stop():
     app = (ROOT / 'static/app.js').read_text()
-    assert 'Review and press Send to Moses.' in app
+    assert 'Ready to send. Tap the mic to add more.' in app
     assert 'stopSpeaking();stopListening()' in app
     assert 'expected_draft_version' in app
     assert 'file-deliverable' in app

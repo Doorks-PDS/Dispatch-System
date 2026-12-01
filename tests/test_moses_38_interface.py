@@ -8,7 +8,7 @@ UI = (ROOT / "templates/ui.html").read_text()
 def test_expand_scroll_voice_and_no_duplicate_quote_button():
     assert "moses-chat-expanded" in APP
     assert "max-height:none!important;overflow-y:auto!important" in APP
-    assert "compose.append(input,composeRow,voiceStatus)" in APP
+    assert "bar.append(input,composeRow);compose.append(bar,voiceStatus)" in APP
     assert "Review PDS quotes';quoteTriageBtn" not in APP
     assert "moses-launch-glow{margin-right:9px" in APP
 
@@ -28,7 +28,7 @@ def test_quote_parts_review_does_not_send_or_save():
 
 def test_ui_assets_versioned():
     assert '/static/app.js?v=__APP_ASSET_VERSION__' in UI
-    assert '/static/moses_action_center.js?v=617' in UI
+    assert '/static/moses_action_center.js?v=619' in UI
 
 
 def test_approved_time_off_is_shown_above_jobs_without_mutations():

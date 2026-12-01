@@ -5,8 +5,8 @@ from app.services import moses_pds_invoice_plan as invoices
 
 class Jobs:
     def __init__(self):
-        self.rows=[{'id':'a1','job_number':'1126-01','customer':'Customer A','status':'To Be Invoiced'},
-                   {'id':'a2','job_number':'1126-02','customer':'Customer B','status':'To Be Invoiced','invoice_number':'JS00030'}]
+        self.rows=[{'id':'a1','job_number':'1126-01','customer':'Customer A','status':'Complete/Quote'},
+                   {'id':'a2','job_number':'1126-02','customer':'Customer B','status':'Complete','invoice_number':'JS00030'}]
     def list_jobs(self):return self.rows
     def get_job(self,id):return next((j for j in self.rows if j['id']==id),None)
 class Docs:

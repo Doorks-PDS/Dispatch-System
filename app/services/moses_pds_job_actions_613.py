@@ -6,6 +6,7 @@ messages or updates accounting, customer identity, documents, or stock.
 """
 from __future__ import annotations
 
+from app.services.job_history import editor_fields
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import date, datetime, timezone
@@ -415,7 +416,7 @@ def decide(request, proposal_id, version, approve):
             # Same authoritative writer used by calendar and scheduler routes.
             # A single call applies the reviewed patch; no notification handler
             # or customer dispatch email route is invoked.
-            store.update_job(row["record_id"], {**deepcopy(updates), "last_modified_by": actor})
+            store.update_job(row["record_id"], {**deepcopy(updates), **editor_fields(request)})
             saved = _job(store, row["record_id"])
             if any(saved.get(key) != value for key, value in updates.items()):
                 raise ValueError("Saved changes do not match the reviewed proposal")

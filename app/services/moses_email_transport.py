@@ -51,6 +51,8 @@ def send_resend(message, pdf_bytes=None):
     payload = {'from':header(message['from']), 'to':[header(message['to'])],
                'subject':header(message['subject']), 'text':message['text'],
                'reply_to':header(message['reply_to'])}
+    if message.get('html'):
+        payload['html'] = message['html']
     if message.get('cc'):
         payload['cc'] = [header(message['cc'])]
     if pdf_bytes is not None:

@@ -5,6 +5,7 @@ Interrupted executions are quarantined rather than automatically replayed.
 """
 from __future__ import annotations
 
+from app.services.job_history import editor_fields
 import json
 import os
 import re
@@ -158,7 +159,7 @@ def decide(request, proposal_id, approve):
         _save(path, rows)
         try:
             store.update_job(proposal['record_id'], {'status': proposal['new_status'],
-                                                    'last_modified_by': _actor(request)})
+                                                    **editor_fields(request)})
             confirmed = store.get_job(proposal['record_id'])
             if confirmed is None or confirmed.get('status') != proposal['new_status']:
                 raise RuntimeError('Saved PDS status could not be verified')

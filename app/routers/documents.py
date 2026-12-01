@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.job_history import editor_fields
 from typing import Optional, Any, List, Dict
 import json
 import re
@@ -690,7 +691,7 @@ def create_signoff(request: Request, payload: SignoffCreate, x_api_key: Optional
                 signoffs = list(docs.get("signoffs") or [])
                 signoffs.append(filename)
                 docs["signoffs"] = signoffs
-                job_store.update_job(payload.job_id, {"job_notes": job.get("job_notes") or "", "office_notes": job.get("office_notes") or "", "parts_order": job.get("parts_order") or {}, "completion_forms": job.get("completion_forms") or [],})
+                job_store.update_job(payload.job_id, {**editor_fields(request), "job_notes": job.get("job_notes") or "", "office_notes": job.get("office_notes") or "", "parts_order": job.get("parts_order") or {}, "completion_forms": job.get("completion_forms") or [],})
                 data2 = job_store._load()
                 for i,j in enumerate(data2.get("jobs", [])):
                     if str(j.get("id")) == str(payload.job_id):

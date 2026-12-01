@@ -143,6 +143,15 @@ DOOR_TYPES = [
 ]
 
 
+def _touch_job(job, editor):
+    now = _now_iso()
+    if editor and editor.get("last_modified_by"):
+        job["last_modified_by"] = str(editor["last_modified_by"]).strip()
+        job["last_modified_by_name"] = str(editor.get("last_modified_by_name") or "").strip()
+    job["last_modified_at"] = now
+    job["updated_at"] = now
+
+
 @dataclass
 class CalendarStore:
     project_root: Path | str
@@ -545,7 +554,9 @@ class CalendarStore:
             "job_notes": str(payload.get("job_notes") or "").strip(),
             "office_notes": str(payload.get("office_notes") or "").strip(),
             "created_by": created_by,
+            "created_by_name": str(payload.get("created_by_name") or "").strip(),
             "last_modified_by": last_modified_by,
+            "last_modified_by_name": str(payload.get("last_modified_by_name") or "").strip(),
             "last_modified_at": created_at,
             "attachments": [],
             "completion_forms": [],
@@ -637,7 +648,8 @@ class CalendarStore:
             updates["status"] = "Scheduled"
         if all(job.get(key) == value for key, value in updates.items()):
             return job
-        return self.update_job(job_id, {**updates, "last_modified_by": actor})
+        editor = actor if isinstance(actor, dict) else {"last_modified_by": actor}
+        return self.update_job(job_id, {**updates, **editor})
 
     @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -746,12 +758,7 @@ class CalendarStore:
         self._append_status_history(j, old_status, new_status)
         self._backfill_approved(j)
 
-        modified_at = _now_iso()
-        modified_by = str(payload.get("last_modified_by") or "").strip()
-        if modified_by:
-            j["last_modified_by"] = modified_by
-        j["last_modified_at"] = modified_at
-        j["updated_at"] = modified_at
+        _touch_job(j, payload)
         jobs[idx] = j
         self._save(data)
         return j
@@ -784,7 +791,7 @@ class CalendarStore:
         self._save(data)
 
     @transactional
-    def start_check_in(self, job_id: str) -> Dict[str, Any]:
+    def start_check_in(self, job_id: str, *, editor=None) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -795,14 +802,14 @@ class CalendarStore:
                 j["check_in"]["active"] = True
                 j["check_in"]["started_at"] = _now_iso()
                 j["check_in"]["stopped_at"] = None
-                j["updated_at"] = _now_iso()
+                _touch_job(j, editor)
                 jobs[i] = j
                 self._save(data)
                 return j
         raise KeyError("Job not found")
 
     @transactional
-    def stop_check_in(self, job_id: str) -> Dict[str, Any]:
+    def stop_check_in(self, job_id: str, *, editor=None) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -812,14 +819,14 @@ class CalendarStore:
                 j.setdefault("check_in", {})
                 j["check_in"]["active"] = False
                 j["check_in"]["stopped_at"] = _now_iso()
-                j["updated_at"] = _now_iso()
+                _touch_job(j, editor)
                 jobs[i] = j
                 self._save(data)
                 return j
         raise KeyError("Job not found")
 
     @transactional
-    def add_completion_form(self, job_id: str, payload: Dict[str, Any], *, command_id="") -> Dict[str, Any]:
+    def add_completion_form(self, job_id: str, payload: Dict[str, Any], *, command_id="", editor=None) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -936,7 +943,7 @@ class CalendarStore:
                 form["moses_command"] = command_id
             j["completion_forms"].append(form)
 
-            j["updated_at"] = _now_iso()
+            _touch_job(j, editor)
             jobs[i] = j
             self._save(data)
             return form
@@ -944,7 +951,7 @@ class CalendarStore:
         raise KeyError("Job not found")
 
     @transactional
-    def update_completion_form(self, job_id: str, form_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def update_completion_form(self, job_id: str, form_id: str, payload: Dict[str, Any], *, editor=None) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -1040,7 +1047,7 @@ class CalendarStore:
                 f["updated_at"] = _now_iso()
                 forms[fi] = f
 
-                j["updated_at"] = _now_iso()
+                _touch_job(j, editor)
                 jobs[i] = j
                 self._save(data)
                 return f
@@ -1048,7 +1055,7 @@ class CalendarStore:
         raise KeyError("Completion form not found")
 
     @transactional
-    def add_job_attachments(self, job_id: str, files: List[Tuple[str, bytes]]) -> List[Dict[str, Any]]:
+    def add_job_attachments(self, job_id: str, files: List[Tuple[str, bytes]], *, editor=None) -> List[Dict[str, Any]]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -1070,7 +1077,7 @@ class CalendarStore:
                 j["attachments"].append(meta)
                 saved_meta.append(meta)
 
-            j["updated_at"] = _now_iso()
+            _touch_job(j, editor)
             jobs[i] = j
             self._save(data)
             return saved_meta
@@ -1078,7 +1085,7 @@ class CalendarStore:
         raise KeyError("Job not found")
 
     @transactional
-    def add_completion_attachments(self, job_id: str, form_id: str, files: List[Tuple[str, bytes]]) -> List[Dict[str, Any]]:
+    def add_completion_attachments(self, job_id: str, form_id: str, files: List[Tuple[str, bytes]], *, editor=None) -> List[Dict[str, Any]]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -1111,7 +1118,7 @@ class CalendarStore:
                 f["updated_at"] = _now_iso()
                 forms[fi] = f
 
-                j["updated_at"] = _now_iso()
+                _touch_job(j, editor)
                 jobs[i] = j
                 self._save(data)
                 return saved_meta

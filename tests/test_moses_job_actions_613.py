@@ -101,6 +101,7 @@ def test_schedule_assignment_and_notes_are_one_reviewed_write(system):
     assert job["office_notes"] == "Keep original office note\nBring access hardware"
     assert job["status"] == "Dispatch" and job["po_number"] == "CUSTOMER-PO-123"
     assert job["last_modified_by"] == "admin-1"
+    assert job["last_modified_by_name"] == "Office Admin"
 
 
 def test_duplicate_proposal_and_repeated_approval_do_not_repeat_job_write(system):

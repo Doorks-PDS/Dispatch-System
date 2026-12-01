@@ -9,14 +9,16 @@
   }
   const post=(api,url,body)=>api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   function reminders(api, getDay) {
-    const host=node('div','','pds-day-reminders');
+    const host=node('details','','pds-reminder-picker');
+    host.append(node('summary','🔔 Reminders','btn'));
+    const panel=node('div','','pds-day-reminders');host.append(panel);
     const date=node('input','','input');date.type='date';date.setAttribute('aria-label','Crew reminder date');
     const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
     const next=new Date(today+'T12:00:00Z');next.setUTCDate(next.getUTCDate()+1);date.value=next.toISOString().slice(0,10);
     const channels=node('select','','input');channels.setAttribute('aria-label','Reminder delivery');
     for(const [label,value] of [['Email + text','both'],['Email','email'],['Text','sms']])channels.add(new Option(label,value));
     const send=node('button','Send reminders','btn');const status=node('div','','hint');status.setAttribute('role','status');
-    if(!getDay)host.append(date);host.append(channels,send,status);
+    if(!getDay)panel.append(date);panel.append(channels,send,status);
     send.onclick=async()=>{
       const day=getDay?getDay():date.value;
       if(!day){status.textContent='Choose a schedule date.';return;}
@@ -36,8 +38,11 @@
     const controls=node('div','','pds-day-reminders'),mic=node('button','','btn'),apply=node('button','Fill times','btn');
     const transcript=node('textarea','','input');transcript.rows=2;transcript.placeholder='Start, finish and lunch times';transcript.setAttribute('aria-label','Spoken time card');
     const status=node('small','','hint');status.setAttribute('role','status');
-    controls.append(mic,apply);host.append(controls,transcript,status);
-    const recorder=record({button:mic,textarea:transcript,status,controls,active:()=>host.isConnected,idleLabel:'Dictate time card',readyLabel:'Record more',onState:mode=>{apply.disabled=!['idle','ready'].includes(mode);}});
+    const summary=node('summary','Moses · Dictate time card');
+    const body=node('div','','pds-dictation-body');
+    controls.append(mic,apply);body.append(controls,transcript,status);host.append(summary,body);
+    const recorder=record({button:mic,textarea:transcript,status,controls,active:()=>host.isConnected && host.open,idleLabel:'Dictate time card',readyLabel:'Record more',onState:mode=>{apply.disabled=!['idle','ready'].includes(mode);}});
+    host.addEventListener('toggle',()=>{if(!host.open){recorder.stop();recorder.pausePlayback();}});
     apply.onclick=async()=>{
       if(!transcript.value.trim()){status.textContent='Record or enter your times first.';return;}
       apply.disabled=true;
