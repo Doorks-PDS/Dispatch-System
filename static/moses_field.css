@@ -219,3 +219,11 @@ body[data-platform="pds"]:has(.overlay[data-moses-editing="true"] #part_lookup) 
 .pds-ticket-paperclip:focus-visible,.pds-reminder-picker>summary.btn:focus-visible {outline:2px solid #ae500a;outline-offset:2px}
 .moses-schedule-stop {display:block;width:100%;text-align:left;font:inherit;color:#205c4c;background:transparent;border:0;border-bottom:1px solid #dae7e2;padding:8px 0;cursor:pointer}
 .moses-schedule-stop:hover,.moses-schedule-stop:focus-visible {text-decoration:underline}
+
+.pds-dispatch-primary {align-items:center}
+.pds-dispatch-primary > .btn,.pds-dispatch-primary > .pds-ticket-paperclip {
+  box-sizing:border-box;height:34px;min-height:34px;padding-block:0!important;
+}
+.pds-dispatch-primary > .pds-ticket-paperclip {width:32px;padding:0;font-size:13px;line-height:1}
+.btn.pds-ticket-convert {background:rgba(249,115,22,.11);border:1px solid rgba(194,86,10,.3);color:#88400e;font:inherit;font-weight:700;font-size:12px;padding:7px 10px;line-height:1.1;border-radius:10px}
+.btn.pds-ticket-convert:hover {background:rgba(249,115,22,.19)}

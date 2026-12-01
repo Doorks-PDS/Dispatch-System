@@ -234,7 +234,7 @@ def _customer_contact_choices(request, company, job):
 
 def _staff_contact_choices(request):
     """Saved active PDS staff only; default suggestions are never recipients."""
-    from app.services.pds_staff_email_613 import directory
+    from app.services.pds_account_recipients import directory
     return directory(request)['items']
 
 

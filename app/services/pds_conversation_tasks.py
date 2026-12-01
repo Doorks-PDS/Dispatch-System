@@ -86,7 +86,7 @@ def suggested_intent(message):
 
 def intent(message):
     s = re.sub(r"^(?:hey[, ]+)?moses[, ]+", "", message.lower())
-    if re.search(r"\b(?:schedule|assign|put)\b", s) and re.search(r"\b(?:technicians?|techs?|crew|first job|second job)\b", s) and not re.search(r"\b(?:send|email|remind|notify|don.t|do not|not|what if|who|where|if|never|already|did|how|show)\b",s):
+    if re.search(r"\b(?:schedule|assign|put)\b", s) and (re.search(r"\b(?:technicians?|techs?|crew|(?:first|second|third) (?:job|stop))\b", s) or schedule.DAY.search(s) and re.search(r"\b(?:job|visit|ticket)\b.+\bwith\s+[\w-]+", s)) and not re.search(r"\b(?:send|email|remind|notify|don.t|do not|not|what if|who|where|if|never|already|did|how|show)\b",s):
         return "schedule"
     if re.search(
         r"\b(?:what if|don't|do not|who is|who's|what is|did we|already|if someone|maybe|how do|can i|balance|history|policy|list|show me)\b",
@@ -423,7 +423,8 @@ def standalone_requested(task, message, open_job):
         return True
     if re.search(r"\b(?:standalone|(?:no|without) (?:a )?job(?: number| ticket)?|don.t have a job number)\b",message,re.I):
         return True
-    return bool(re.search(r"\bnew estimate\b",message,re.I) and not (task.get("job") or open_job
+    explicit_customer = re.search(r"\bnew (?:estimate|quote|proposal) for (?!this |the current |the open |the job |job |ticket )", message, re.I)
+    return bool(re.search(r"\bnew (?:estimate|quote|proposal)\b",message,re.I) and not (task.get("job") or (open_job and not explicit_customer)
                 or schedule.NUMBER.search(message) or schedule.DAY.search(message)))
 
 
@@ -473,6 +474,29 @@ def handle(request, payload):
                 "task_version": 0,
             }
         t = state.get("task")
+        reopen = re.fullmatch(r"(?:please )?(?:open|show|review)(?: me)? (?:the |that |my )?(?:estimate|quote)(?: draft)?[.!?]?", m, re.I)
+        last_card = state.get("last", {}).get("standalone_estimate")
+        revision = re.fullmatch(r"(?:please )?(?:change|set|update|correct) (?:the )?(customer(?: name)?|(?:site )?address|scope)(?: (?:to|is)|:)\s+(.+)", m, re.I)
+        if not t and last_card and (reopen or revision) and request.state.auth_role in OFFICE:
+            card = dict(last_card)
+            if revision:
+                field = revision[1].lower()
+                key = "customer" if field.startswith("customer") else "address" if "address" in field else "scope"
+                card[key] = revision[2].strip()
+            answer = {"answer": "\n".join(filter(None, [f"Estimate for {card['customer']}", card.get("address"), card["scope"]])),
+                      "standalone_estimate": card, "reopen_estimate": bool(reopen),
+                      "workspace": "pds", "task_version": state["version"]+1, "navigation": [], "matches": []}
+            state.update(last=answer, version=answer["task_version"])
+            state["receipts"][ctx.turn] = {"input": m, "response": answer}
+            state["receipts"] = dict(list(state["receipts"].items())[-12:])
+            atomic_write_text(path, json.dumps(state, ensure_ascii=False))
+            return answer
+        if t and t["kind"] == kind == "update" and schedule.notification_site(m):
+            # A newly addressed message starts a fresh envelope, even in the same thread.
+            if t.get("proposal"):
+                cancel_proposal(request, t)
+            t = None
+            state.pop("schedule", None)
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
         if lookup and not answering_email and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):

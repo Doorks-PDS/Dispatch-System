@@ -242,11 +242,19 @@ def task_reference(request, task, text, context=None):
         return None, error
     rows = visits(request, day, scope)
     identities = [[r['id'],r['visit_id']] for r in rows]
-    memo = {"day":day, "scope":scope,"choices":identities}
+    named_site = notification_site(text)
+    date_only = not re.sub(r"\b(?:try|check|on|for|instead|please|how about|what about)\b|[ ,?.!]", "", DAY.sub("", text), flags=re.I)
+    if not named_site and (date_only or text.strip().casefold() in {"yes","ok","okay"}):
+        named_site = prior.get("site", "")
+    if named_site:
+        rows = [r for r in rows if site_matches(named_site,r)]
+    memo = {"day":day, "scope":scope,"choices":identities, "site":named_site}
     task["schedule_ref"] = memo
     same = day == prior.get("day") and scope == prior.get("scope")
     if same and "choices" in prior and prior["choices"] != identities and not DAY.search(text):
         return None, f"The schedule changed. Which customer or job should I check on {label(day, scope)}?"
+    if not rows and named_site:
+        return None, f"{named_site} isn’t listed for {label(day,scope)}. Which date or customer should I check?"
     if not rows:
         return None, f"{label(day, scope)}\nNo matching visits. Which day or customer did you mean?"
     previous_options = prior.get("options")
@@ -259,6 +267,7 @@ def task_reference(request, task, text, context=None):
     if len(chosen) == 1:
         row = chosen[0]
         memo["selected"] = [row["id"],row["visit_id"]]
+        memo["visit_details"] = [row["visit_order"], row["visit_time"], row["tentative"], row["customer"]]
         return row, ""
     if not chosen:
         site = notification_site(text) or "That stop"
@@ -270,4 +279,8 @@ def current_target(request, task):
     ref = task.get("schedule_ref")
     if not ref or not ref.get('selected'):
         return True
-    return any([r['id'],r['visit_id']] == ref['selected'] for r in visits(request, ref['day'], ref['scope']))
+    for row in visits(request, ref['day'], ref['scope']):
+        if [row['id'], row['visit_id']] == ref['selected']:
+            snapshot = [row["visit_order"], row["visit_time"], row["tentative"], row["customer"]]
+            return "visit_details" not in ref or ref["visit_details"] == snapshot
+    return False

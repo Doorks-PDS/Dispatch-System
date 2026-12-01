@@ -462,7 +462,7 @@ def correspondence(request, t, m, job, commit):
                       if [r["id"], r["visit_id"]] == ref.get("selected")), {})
         if visit.get("visit_order") != 1 or visit.get("tentative"):
             d.pop("body", None)
-            return ask(t, "body", f"The calendar shows {job['customer']} on {date_label} as {visit.get('visit_label') or 'unassigned'}. What timing should the customer receive?")
+            return ask(t, "body", f"The calendar shows {job['customer']} (#{job['job_number']}) on {date_label} as {visit.get('visit_label') or 'unassigned'}{' (tentative)' if visit.get('tentative') else ''}. What timing should the customer receive?")
         if re.fullmatch(r"\s*(?:they['’]re|they are|you are|we are|it['’]s)\s+(?:scheduled|on the schedule)\s+for\s+(?:(?:tomorrow|today)\s+(?:morning\s+)?)?(?:the |our )?first (?:job|stop)[.?!]*", body, re.I):
             body = f"Your service visit is scheduled for {date_label}. You’re our first stop of the day."
     if body:
@@ -710,7 +710,8 @@ def advance(request, t, m, pointer, commit):
         if not job:
             return question
         if was_waiting:
-            m = " ".join(t["inputs"])
+            # Disambiguation replies identify the visit; they are not customer-facing prose.
+            m = t["inputs"][0] if kind == "update" else " ".join(t["inputs"])
     if kind == "form":
         return completion(request, t, m, job, commit)
     if kind == "estimate":

@@ -22,7 +22,7 @@
    const header=el('div','drawer-hd'),title=el('h2','',kind==='statement'?'Statement Details':'Receipt Details');
    const close=el('button','drawer-close','×');close.type='button';close.setAttribute('aria-label','Close ticket');
    header.append(title,close);const content=el('div','drawer-bd');drawer.append(header,content);overlay.append(drawer);document.body.append(overlay);
-   const dismiss=()=>overlay.remove();close.onclick=dismiss;overlay.addEventListener('dblclick',event=>{if(event.target===overlay)dismiss()});
+   const trigger=document.activeElement;close.focus();const dismiss=()=>{overlay.remove();if(trigger?.isConnected)trigger.focus();};overlay.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();dismiss();}});close.onclick=dismiss;overlay.addEventListener('dblclick',event=>{if(event.target===overlay)dismiss()});
    const summary=el('section','card pds-accounting-summary');content.append(summary);
    if(kind==='statement'){
       field(summary,'Issuer',record.issuer);field(summary,'Statement period',[record.period_start,record.period_end].filter(Boolean).join(' — '));
@@ -55,18 +55,29 @@
            const current=await request('/accounting/statements');const fresh=(current.items||[]).find(r=>r.id===record.id);
            if(!fresh||!Array.isArray(fresh.transactions)||fresh.transactions.length!==txs.length)throw Error('Statement changed; reopen ticket');
            const before=fresh.transactions[index];if(JSON.stringify(before)!==JSON.stringify(txs[index]))throw Error('Transaction was updated elsewhere; reopen ticket');
-           if(receiptId && txs.some((row,j)=>j!==index&&row.matched_receipt_id===receiptId))throw Error('Receipt already linked to another charge in this statement');
+           if(receiptId && fresh.transactions.some((row,j)=>j!==index&&row.matched_receipt_id===receiptId))throw Error('Receipt already linked to another charge in this statement');
            const changed=fresh.transactions.map((t,i)=>i===index?{...t,category:selector.value==='Uncategorized'?'':selector.value,exclude_from_expenses:excluded.checked,...(receiptId!==undefined?{matched_receipt_id:receiptId}:{} )}:t);
            await request('/accounting/statements/'+encodeURIComponent(record.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({...fresh,transactions:changed})});
            txs[index]={...changed[index]};status.textContent=receiptId!==undefined?'Link saved — reopen to review':'Saved';
-         }catch(e){status.textContent='Not saved: '+(e.message||e);selector.value=tx.category||'Uncategorized';excluded.checked=!!tx.exclude_from_expenses}finally{selector.disabled=excluded.disabled=false;}};
-         selector.onchange=save;excluded.onchange=save;
+         }catch(e){status.textContent='Not saved: '+(e.message||e);selector.value=txs[index].category||'Uncategorized';excluded.checked=!!txs[index].exclude_from_expenses}finally{selector.disabled=excluded.disabled=false;}};
+         selector.onchange=()=>save();excluded.onchange=()=>save();
       });
       if(!txs.length)content.append(el('p','hint','No individual transactions were saved for this statement. Use the statement editor and Read with AI to extract and review charges from the original.'));
    }else{
-      for(const [key,label] of [['vendor','Vendor'],['date','Date'],['amount','Amount'],['employee','Employee'],['category','Category'],['document_type','Document type'],['job_number','Linked job #'],['stock_reference','Stock reference'],['po_number','Purchase order #'],['receipt_number','Receipt #'],['card_last4','Card last four'],['notes','Notes'],['authorization_status','Authorization']]){
-        const value=key==='amount'?dollars(record[key]):record[key];field(summary,label,value);
+      title.textContent=record.vendor||'Receipt details';
+      const headline=el('div','pds-receipt-headline');
+      headline.append(el('strong','',dollars(record.amount)),el('span','',record.authorization_status||'Pending authorization'));
+      summary.append(headline);
+      for(const [key,label] of [['date','Purchase date'],['employee','Submitted by'],['category','Expense category'],['receipt_number','Document #'],['card_last4','Card ending']]){
+        if(record[key])field(summary,label,record[key]);
       }
+      const related=el('section','card pds-accounting-summary');
+      related.append(el('h3','','Job & purchasing'));
+      for(const [key,label] of [['job_number','Job #'],['po_number','Purchase order #'],['stock_reference','Stock reference']]){
+        if(record[key])field(related,label,record[key]);
+      }
+      if(related.children.length>1)content.append(related);
+      if(record.notes){content.append(el('h3','','Notes'),el('p','',record.notes));}
    }
    const file=kind==='statement'&&record.attachment?'/accounting/statements/'+encodeURIComponent(record.id)+'/file':kind==='receipt'&&record.stored_file?'/receipts/'+encodeURIComponent(record.id)+'/file':'';
    if(file){const actions=el('div','pds-accounting-files');const a=el('a','btn','Download Original');a.href=file;a.target='_blank';a.rel='noopener noreferrer';actions.append(a);content.append(actions);

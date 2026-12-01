@@ -58,6 +58,8 @@ def schedule_crew(request, task, message, commit):
         crew = re.search(r"\b(?:assign|schedule|put)\s+(.+?)\s+(?:to|on|for)\b",message,re.I)
         if crew and re.search(r"\b(?:job|ticket|visit)\b",crew[1],re.I):
             crew = None
+    if not crew and re.search(r"\b(?:schedule|assign|put)\b",message,re.I):
+        crew = re.search(r"\bwith\s+(?:the\s+)?(.+?)(?=\s+(?:on|for|as|tomorrow|today)\b|[,;.!?]|$)", message, re.I)
     if not crew:
         day_match = schedule.DAY.search(message)
         if day_match:
@@ -134,7 +136,7 @@ def standalone(request, task, message):
     scope = re.search(r"\b(?:to|for)\s+(" + action + r"\b.+?)(?=\s+for (?:the )?(?:customer|client)\b|$)", original, re.I)
     customer = re.search(r"\b(?:estimate|quote|proposal)\s+for\s+(?:(?:the\s+)?(?:customer|custer|client)\s+)?(.+?)(?=[,.]?\s+(?:the\s+)?(?:site\s+)?address\b|\s+at\s+\d|[,;]?\s+to\s+"+action+r"\b|[.!?]?$)", original, re.I)
     address = re.search(r"(?:\b(?:site\s+)?address\s*(?:is\b|:)\s*|\bat\s+(?=\d))(.+?)(?=\s*[,;.]?\s+to\s+" + action + r"\b|[.!?]?$)", original, re.I)
-    if customer:
+    if customer and not re.match(action+r"\b", customer[1], re.I):
         d.setdefault("customer", customer[1].strip(" .,;:"))
     if address:
         d.setdefault("address", address[1].strip(" .,;:"))
@@ -148,6 +150,16 @@ def standalone(request, task, message):
         return ask(task, "standalone_customer", "I can start an estimate without a job ticket. What customer name should appear on it?")
     if not d.get("scope"):
         return ask(task, "standalone_scope", f"What work should the estimate for {d['customer'].rstrip('.')} cover?")
+    if task.get("wait") == "closer_term":
+        word = message.strip(" .!").casefold()
+        if word in {"closer", "a closer", "door closer", "a door closer"}:
+            d["scope"] = re.sub(r"\bclothes drawer\b", "door closer", d["scope"], flags=re.I)
+        elif word in {"drawer", "a drawer", "clothes drawer", "keep drawer"}:
+            d["term_checked"] = True
+        else:
+            return ask(task, "closer_term", "Which part should appear on the estimate: door closer or drawer?")
+    if not d.get("term_checked") and re.search(r"\bclothes drawer\b",d["scope"],re.I) and re.search(r"\bdoor\b",d["scope"],re.I):
+        return ask(task, "closer_term", "I heard “clothes drawer” on the door. Did you mean a door closer or a drawer?")
     task["standalone_card"] = {k: d[k] for k in ("customer", "address", "scope") if d.get(k)}
     task['finished']=True
     return "\n".join(filter(None, [f"Estimate for {d['customer']}", d.get("address"), d["scope"], "Open the estimate to review parts and pricing."]))
