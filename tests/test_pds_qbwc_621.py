@@ -1,4 +1,5 @@
 """Office setup and QBWC SOAP exchange with simulated Desktop responses."""
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -77,6 +78,21 @@ def result_xml(name='Contractor & Company', code='0', request_id='1'):
 
 def desktop_status(client):
     return client.get('/pds-quickbooks/status').json()['desktop']
+
+
+def test_registration_can_check_certificate_at_profile_url(client, tmp_path):
+    setup(client)
+    profile = ET.fromstring(client.get(BASE + '/company.qwc').content)
+    path = urlsplit(profile.findtext('AppURL')).path
+    pairing = tmp_path / 'pds_quickbooks_desktop.json'
+    saved = pairing.read_bytes()
+    guest = {'office-role': ''}
+    probe = client.get(path, headers=guest, follow_redirects=False)
+    assert probe.status_code == 200
+    assert probe.headers['content-type'].startswith('text/plain')
+    head = client.head(path, headers=guest, follow_redirects=False)
+    assert head.status_code == 200 and head.content == b''
+    assert pairing.read_bytes() == saved
 
 
 def test_read_only_handshake_and_repeat(client, tmp_path):
