@@ -111,6 +111,8 @@ def intent(message):
         return "crew"
     if re.search(r"\b(?:send|email)\b.*\b(?:proposal|estimate|quote|re\d{3,})\b", s):
         return "send"
+    if schedule.DAY.search(s) and schedule.notification_site(s) and re.search(r"\b(?:send|notify|email|update|prepare|draft)\b", s):
+        return "update"
     if re.search(r"\b(?:update|tell|notify|let|email|text|message)\b", s) and re.search(
         r"\b(?:customer|client|heading|on (?:our|my|the) way|en route|eta)\b", s
     ):

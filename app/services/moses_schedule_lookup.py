@@ -114,10 +114,33 @@ def mentions_customer(text, row):
     return bool(name and re.search(r"(?<!\w)"+re.escape(name)+r"(?!\w)",text,re.I))
 
 
+def notification_site(text):
+    # The addressee is in the request, while stop order can be in the message body.
+    stop = r"(?=\s+(?:for\s+|on\s+)?(?:" + DAY.pattern + r")|[,;.!?]|\s+(?:that|letting|saying|and let)\b|$)"
+    match = re.search(r"\b(?:e-?mail\s+to|(?:contact|customer|client)\s+(?:at|for)|(?:notify|e-?mail|update)\s+(?!the\s+(?:contact|customer|client)\b))\s*(.+?)" + stop, text, re.I)
+    if not match:
+        return ""
+    site = re.sub(r"^the\s+", "", match[1].strip(), flags=re.I)
+    if re.search(r"\b(?:job|visit|scheduled|ticket|contact|customer|them|email|me|our|my|notify|tell|this|that)\b", site, re.I):
+        return ""
+    return site
+
+
+def site_matches(site, row):
+    def words(value):
+        return " " + " ".join(re.findall(r"[^\W_]+", value.casefold())) + " "
+    return any(words(site) in words(row[key]) for key in ("customer", "address"))
+
+
 def choose(rows, text):
+    site = notification_site(text)
+    if site:
+        rows = [r for r in rows if site_matches(site, r)]
     number = NUMBER.search(text)
     if number:
         return [r for r in rows if r["job_number"] == number[1]]
+    if site:
+        return rows
     matched = [r for r in rows if mentions_customer(text,r)]
     # Respect an explicit site even when there is only one other visit that day.
     locations = [
@@ -134,7 +157,7 @@ def choose(rows, text):
             phrase = re.sub(r'^the\s+', '', location[1].strip(" .,'").casefold())
             if not phrase or re.search(r"\b(?:technicians?|techs?|crew|tomorrow|today|yesterday|this|that|my|our|next|first|second|third|for|scheduled)\b", phrase):
                 continue
-            matched = [r for r in rows if phrase in (r["customer"]+" "+r["address"]).casefold()]
+            matched = [r for r in rows if site_matches(phrase, r)]
             if not matched:
                 return []
             break
@@ -223,7 +246,7 @@ def task_reference(request, task, text, context=None):
     task["schedule_ref"] = memo
     same = day == prior.get("day") and scope == prior.get("scope")
     if same and "choices" in prior and prior["choices"] != identities and not DAY.search(text):
-        return None, f"The schedule changed. {label(day, scope)}\n" + ("\n".join(f"{i}. {line(r)}" for i,r in enumerate(rows,1)) or "No visits are scheduled.")
+        return None, f"The schedule changed. Which customer or job should I check on {label(day, scope)}?"
     if not rows:
         return None, f"{label(day, scope)}\nNo matching visits. Which day or customer did you mean?"
     previous_options = prior.get("options")
@@ -238,7 +261,8 @@ def task_reference(request, task, text, context=None):
         memo["selected"] = [row["id"],row["visit_id"]]
         return row, ""
     if not chosen:
-        return None, f"That stop isn’t listed for {label(day,scope)}. Which visit did you mean?"
+        site = notification_site(text) or "That stop"
+        return None, f"{site} isn’t listed for {label(day,scope)}. Which date or customer should I check?"
     return None, f"Which visit on {label(day,scope)}?\n" + "\n".join(f"{i}. {line(r)}" for i,r in enumerate(chosen,1))
 
 
