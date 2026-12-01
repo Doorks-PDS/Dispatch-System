@@ -24,3 +24,10 @@
 .pds-receipt-more {align-self:center}.pds-receipt-more summary {font-size:13px;padding:6px}
 .pds-accounting-nav~* button[aria-pressed=true] {background:#fff3e7;color:#91440f;border-color:#eab686}
 [data-pds-receipt-pending][hidden] {display:none!important}
+
+.pds-ledger-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:8px}
+.pds-ledger-metrics>div {display:grid;gap:4px;background:#f4f7f5;padding:10px 12px;border-radius:8px}
+.pds-ledger-metrics small {color:#526358}.pds-ledger-metrics strong {font-size:20px}
+.pds-ledger-filters>div:first-child label {font-size:13px}
+.pds-ledger-filters>div:first-child label[hidden] {display:none}
+.pds-ledger-filters>div:first-child .input {width:auto;max-width:100%;font-size:13px;min-height:32px}

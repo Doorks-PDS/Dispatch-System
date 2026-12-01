@@ -1533,7 +1533,12 @@
     const q=id=>el(id), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const currency=v=>Number(v||0).toLocaleString('en-US',{style:'currency',currency:'USD'});
     let mode=tab,rows=[],editing=null;
-    if(platform==='pds') accountingNav('manual-ledger');
+    if(platform==='pds'){
+      accountingNav('manual-ledger');
+      const details=q('mlSummary').parentElement;details.open=true;
+      details.querySelector('summary').textContent='Ledger balances · all time';
+      q('mlPeriod').closest('section').classList.add('pds-ledger-filters');
+    }
     const ledgerPanel=q('mlRows');
     let sequence=0;
     q('mlBack').onclick=back;
@@ -1579,7 +1584,13 @@
         if(mode==='bills')rows=[...rows,...register.supplier_bills.filter(x=>x.origin==='linked_workflow').map(x=>({...x,supplier:x.supplier||x.vendor,linked_workflow:true}))];
         if(mode==='sent')rows=[...rows,...register.workflow_payment_events.filter(x=>x.action==='payment_sent').map(x=>({id:x.id,party:'Linked supplier bill',reference_id:x.reference||x.source_id,amount:x.amount,date:(x.created_at||'').slice(0,10),direction:'sent',linked_workflow:true}))];
       }
-      draw();const totals=await fetchJSON(`/accounting-ledger/${platform}/summary`);if(!current())return;q('mlSummary').textContent=`All-time bills: ${currency(totals.billed)} · Manual payments sent: ${currency(totals.paid_to_suppliers)} · Open manual supplier balance: ${currency(totals.manual_supplier_balance)}${platform==='doorks'?' · Linked workflow bills and payments are included in the list below.':' · Payments received: '+currency(totals.received_from_customers)}`;}catch(err){if(current())ledgerPanel.textContent='Unable to load records: '+(err.message||err);}}
+      draw();const totals=await fetchJSON(`/accounting-ledger/${platform}/summary`);if(!current())return;if(platform==='pds'){
+        const summary=q('mlSummary');summary.replaceChildren();summary.className='pds-ledger-metrics';
+        for(const [label,value] of [['Supplier bills',totals.billed],['Payments sent',totals.paid_to_suppliers],['Supplier balance due',totals.manual_supplier_balance],['Payments received',totals.received_from_customers]]){
+          const card=document.createElement('div');const small=document.createElement('small');small.textContent=label;
+          const amount=document.createElement('strong');amount.textContent=currency(value);card.append(small,amount);summary.append(card);
+        }
+      }else q('mlSummary').textContent=`All-time bills: ${currency(totals.billed)} · Manual payments sent: ${currency(totals.paid_to_suppliers)} · Open manual supplier balance: ${currency(totals.manual_supplier_balance)}${platform==='doorks'?' · Linked workflow bills and payments are included in the list below.':' · Payments received: '+currency(totals.received_from_customers)}`;}catch(err){if(current())ledgerPanel.textContent='Unable to load records: '+(err.message||err);}}
     function switchMode(next){mode=next;editing=null;
       for(const [id,value] of [['mlBills','bills'],['mlSent','sent'],['mlReceived','received']]){
         if(q(id))q(id).setAttribute('aria-pressed',String(mode===value));
@@ -1605,18 +1616,31 @@
     {const ledgerBtn=document.createElement('button');ledgerBtn.className='btn btn-orange';ledgerBtn.textContent='Supplier Bills & Payments';ledgerBtn.onclick=()=>renderManualAccountingLedger(platform,'bills');el('apNewPO').before(ledgerBtn);}
     el('apNewPO').onclick=()=>platform==='pds'?renderEstimatePage('purchase_orders'):renderBusinessCollection(platform,'purchase_orders',true,back);
     const endpoint=platform==='pds'?'/pds-purchase-orders':'/workspaces/'+platform+'/purchase_orders';
+    const apPage=el('apMetrics');
     let orders=[];
     try{
-      const response=await fetchJSON(endpoint);
+      const response=await fetchJSON(endpoint);if(!apPage.isConnected)return;
       orders=Array.isArray(response)?response:Array.isArray(response.items)?response.items:Array.isArray(response.orders)?response.orders:Array.isArray(response.records)?response.records:[];
-    }catch(e){el('apRows').textContent='Could not load purchase orders: '+(e.message||e);return;}
+    }catch(e){if(apPage.isConnected)el('apRows').textContent='Could not load purchase orders: '+(e.message||e);return;}
     const money=n=>'$'+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
     const getData=o=>o.data&&typeof o.data==='object'?o.data:o;
     const getAmount=o=>{const d=getData(o);return Number(d.amount||d.total||d.total_amount||0)||0;};
     const isPaid=o=>{const d=getData(o);return String(d.payment_status||'').toLowerCase()==='paid'||String(d.status||'').toLowerCase()==='paid';};
     const relevant=orders.filter(o=>!['cancelled','canceled'].includes(String(getData(o).status||'').toLowerCase()));
     const unpaid=relevant.filter(o=>!isPaid(o));
-    const metrics=[['Purchase Orders',relevant.length],['Unpaid / Unconfirmed POs',unpaid.length],['PO Value Not Marked Paid',money(unpaid.reduce((n,o)=>n+getAmount(o),0))]];
+    let metrics=[['Purchase Orders',relevant.length],['Unpaid / Unconfirmed POs',unpaid.length],['PO Value Not Marked Paid',money(unpaid.reduce((n,o)=>n+getAmount(o),0))]];
+    if(platform==='pds'){
+      const root=apPage;
+      let ledger=null;
+      try{ledger=await fetchJSON('/accounting-ledger/pds/summary');}catch{}
+      if(!root?.isConnected)return;
+      const drafts=relevant.filter(o=>String(getData(o).status||'draft').toLowerCase()==='draft');
+      const ordered=unpaid.filter(o=>!drafts.includes(o));
+      metrics=[['Open supplier bills',ledger?.unpaid_supplier_bills??'Unavailable'],
+        ['Supplier balance due',ledger?money(ledger.manual_supplier_balance):'Unavailable'],
+        ['Unpaid ordered PO value',money(ordered.reduce((sum,o)=>sum+getAmount(o),0))],
+        ['Draft purchase orders',drafts.length]];
+    }
     const metricHost=el('apMetrics');
     for(const [label,value] of metrics){const card=document.createElement('div');card.className='card';const t=document.createElement('div');t.className='hint';t.textContent=label;const v=document.createElement('h2');v.textContent=String(value);card.append(t,v);metricHost.append(card);}
     const render=()=>{
