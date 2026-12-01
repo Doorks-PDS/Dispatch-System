@@ -50,7 +50,7 @@ class StaffEmailUpdate(BaseModel):
 
 @router.get('/email-directory')
 def staff_email_directory(request: Request):
-    from app.services.pds_staff_email_613 import directory
+    from app.services.pds_account_recipients import directory
     return directory(request)
 
 

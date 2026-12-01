@@ -9,6 +9,32 @@ from app.services.pds_conversation_tasks import ask, review
 from app.services.pds_visit_slot import ORDINALS, primary_visit
 
 
+def crew_member(entry, people):
+    words = re.findall(r"[\w'-]+", entry.casefold())
+    if not words:
+        return []
+    roster = [(p, p['name'].casefold().split()) for p in people if p.get('name')]
+    exact = [p for p, name in roster if name == words]
+    if exact:
+        return exact
+    variants = {"steve", "steven", "stephen"}
+    def first_matches(first):
+        return first == words[0] or {first, words[0]} <= variants
+
+    if len(words) == 1:
+        return [p for p, name in roster if first_matches(name[0]) or words[0] == name[-1]]
+    if len(words) != 2:
+        return []
+    def consonants(word):
+        return re.sub("[aeiou]", "", word)
+    same_surname = [p for p, name in roster if name[-1] == words[-1] and
+                    (first_matches(name[0]) or SequenceMatcher(None, words[0], name[0]).ratio() >= .76)]
+    if same_surname:
+        return same_surname
+    return [p for p, name in roster if first_matches(name[0]) and
+            len(consonants(words[-1])) >= 3 and consonants(words[-1]) == consonants(name[-1])]
+
+
 def schedule_crew(request, task, message, commit):
     scheduler._dispatcher(request)
     d = task["fields"]
@@ -32,21 +58,28 @@ def schedule_crew(request, task, message, commit):
         crew = re.search(r"\b(?:assign|schedule|put)\s+(.+?)\s+(?:to|on|for)\b",message,re.I)
         if crew and re.search(r"\b(?:job|ticket|visit)\b",crew[1],re.I):
             crew = None
+    if not crew and re.search(r"\b(?:schedule|assign|put)\b",message,re.I):
+        crew = re.search(r"\bwith\s+(?:the\s+)?(.+?)(?=\s+(?:on|for|as|tomorrow|today)\b|[,;.!?]|$)", message, re.I)
+    if not crew:
+        day_match = schedule.DAY.search(message)
+        if day_match:
+            crew = re.match(r"\s*,?\s*(?:with\s+)?([\w' -]+(?:\s+and\s+|\s+in\s+|\s*&\s*)[\w' -]+?)(?=\s*,|\s+as (?:the|their)|[.!?]*$)", message[day_match.end():], re.I)
     if crew or task.get("wait") == "names":
         raw = crew[1] if crew else message
+        raw = re.sub(r"\s+(?:are|will be)\s+(?:the |our )?(?:two |both )?(?:technicians?|techs?|crew)\b.*$", "", raw, flags=re.I)
+        raw = raw.strip(" .?!")
         people = scheduler._people(request)
         ids, names = [], []
-        for entry in re.split(r"\s*(?:,|\band\b|&)\s*",raw,flags=re.I):
-            words = re.findall(r"[\w'-]+",entry.casefold())
-            if not words:
+        for entry in re.split(r"\s*(?:,|\band\b|\bin\b|&)\s*", raw, flags=re.I):
+            if not entry.strip():
                 continue
-            exact = [p for p in people if p['name'].casefold() == ' '.join(words)]
-            matches = exact or [p for p in people if len(words)==1 and words[0] in p['name'].casefold().split()
-                or len(words)>=2 and words[-1] == p['name'].casefold().split()[-1]
-                and SequenceMatcher(None,words[0],p['name'].casefold().split()[0]).ratio() >= .72]
-            if len(matches)!=1:
-                d.pop('crew',None)
-                return ask(task,'names',f"Who should be on the crew? I couldn’t match “{entry.strip()}” to one employee. Please give the crew names.")
+            matches = crew_member(entry.strip(), people)
+            if len(matches) != 1:
+                d.pop("crew", None)
+                if matches:
+                    choices = ", ".join(p["name"] for p in matches)
+                    return ask(task, "names", f"Which {entry.strip()} did you mean? {choices}. Please give the crew names.")
+                return ask(task, "names", f"I couldn’t match “{entry.strip()}” to a technician. Who should be on the crew?")
             if matches[0]['id'] not in ids:
                 ids.append(matches[0]['id']);names.append(matches[0]['name'])
         if ids:
@@ -98,19 +131,35 @@ def standalone(request, task, message):
     if request.state.auth_role not in {"office","office_admin"}:
         raise HTTPException(403,"Office access is required to start a standalone estimate.")
     d=task['fields']
-    if not d.get('scope'):
-        original=task['inputs'][0]
-        scope=re.search(r"\b(?:to|for)\s+((?:furnish|install|replace|repair|adjust|provide)\b.+?)(?=\s+for (?:the )?(?:customer|client)\b|$)",original,re.I)
-        if scope:
-            d['scope']=scope[1].strip(" .")
-    if task.get('wait')=='standalone_customer':
-        d['customer']=message.strip()
-    elif task.get('wait')=='standalone_scope':
-        d['scope']=message.strip(' .')
-    if not d.get('customer'):
-        return ask(task,'standalone_customer','I can start an estimate without a job ticket. What customer name should appear on it?')
-    if not d.get('scope'):
-        return ask(task,'standalone_scope',f"What work should the estimate for {d['customer']} cover?")
-    task['standalone_card']={'customer':d['customer'],'scope':d['scope']}
+    original = task["inputs"][0]
+    action = r"(?:re[- ]?secure|furnish|install|replace|repair|adjust|provide|remove|supply|inspect|service)"
+    scope = re.search(r"\b(?:to|for)\s+(" + action + r"\b.+?)(?=\s+for (?:the )?(?:customer|client)\b|$)", original, re.I)
+    customer = re.search(r"\b(?:estimate|quote|proposal)\s+for\s+(?:(?:the\s+)?(?:customer|custer|client)\s+)?(.+?)(?=[,.]?\s+(?:the\s+)?(?:site\s+)?address\b|\s+at\s+\d|[,;]?\s+to\s+"+action+r"\b|[.!?]?$)", original, re.I)
+    address = re.search(r"(?:\b(?:site\s+)?address\s*(?:is\b|:)\s*|\bat\s+(?=\d))(.+?)(?=\s*[,;.]?\s+to\s+" + action + r"\b|[.!?]?$)", original, re.I)
+    if customer and not re.match(action+r"\b", customer[1], re.I):
+        d.setdefault("customer", customer[1].strip(" .,;:"))
+    if address:
+        d.setdefault("address", address[1].strip(" .,;:"))
+    if scope:
+        d.setdefault("scope", scope[1].strip(" .,"))
+    if task.get("wait") == "standalone_customer":
+        d["customer"] = message.strip().rstrip("!?").strip()
+    elif task.get("wait") == "standalone_scope":
+        d["scope"] = message.strip(" .")
+    if not d.get("customer"):
+        return ask(task, "standalone_customer", "I can start an estimate without a job ticket. What customer name should appear on it?")
+    if not d.get("scope"):
+        return ask(task, "standalone_scope", f"What work should the estimate for {d['customer'].rstrip('.')} cover?")
+    if task.get("wait") == "closer_term":
+        word = message.strip(" .!").casefold()
+        if word in {"closer", "a closer", "door closer", "a door closer"}:
+            d["scope"] = re.sub(r"\bclothes drawer\b", "door closer", d["scope"], flags=re.I)
+        elif word in {"drawer", "a drawer", "clothes drawer", "keep drawer"}:
+            d["term_checked"] = True
+        else:
+            return ask(task, "closer_term", "Which part should appear on the estimate: door closer or drawer?")
+    if not d.get("term_checked") and re.search(r"\bclothes drawer\b",d["scope"],re.I) and re.search(r"\bdoor\b",d["scope"],re.I):
+        return ask(task, "closer_term", "I heard “clothes drawer” on the door. Did you mean a door closer or a drawer?")
+    task["standalone_card"] = {k: d[k] for k in ("customer", "address", "scope") if d.get(k)}
     task['finished']=True
-    return f"Estimate for {d['customer']}\n{d['scope']}\nOpen the estimate to review parts and pricing."
+    return "\n".join(filter(None, [f"Estimate for {d['customer']}", d.get("address"), d["scope"], "Open the estimate to review parts and pricing."]))

@@ -146,7 +146,7 @@ def _invoice_snapshots_sent(request):
     return snapshots
 
 
-def _row(request, doc, jobs, issued):
+def _row(request, doc, jobs, issued, *, reporting=False):
     number = str(doc.get('number') or '').upper()
     if not INVOICE_RE.fullmatch(number) or doc.get('type') != 'invoice':
         return None
@@ -216,6 +216,22 @@ def _row(request, doc, jobs, issued):
                'terms': str(doc.get('terms') or ''), 'pdf_verified': valid_pdf,
                'resend_accepted': issued_exact, 'ready': not reasons, 'needs_review': reasons,
                'invoice_created_at': str(doc.get('created_at') or '')}
+    if reporting:
+        # Accounting reads the invoice calculation without opening a connector or handoff.
+        fields = ('number', 'job_number', 'customer', 'date', 'subtotal', 'tax', 'total',
+                  'pdf_verified', 'resend_accepted', 'needs_review')
+        row = {key: payload[key] for key in fields}
+        complete = not error and doc.get('tax_rate') not in (None, '') and all(
+            item.get('rate') not in (None, '') and item.get('qty') not in (None, '') for item in lines)
+        row['calculation_verified'] = complete
+        if complete:
+            taxable_sales = taxable.quantize(MONEY, rounding=ROUND_HALF_UP)
+            row.update(taxable_sales=str(taxable_sales),
+                       nontaxable_sales=str(subtotal.quantize(MONEY, rounding=ROUND_HALF_UP) - taxable_sales),
+                       tax_rate=str(rate))
+        elif not error:
+            row['needs_review'].append('Check the saved invoice rates and tax rate')
+        return row
     # Description, line item, customer or payment-term changes must invalidate
     # a prepared handoff even if the numeric total happens to be unchanged.
     payload['source_sha256'] = hashlib.sha256(
@@ -225,13 +241,13 @@ def _row(request, doc, jobs, issued):
     return payload
 
 
-def _rows(request):
+def _rows(request, *, reporting=False):
     docs = request.app.state.documents_store.list_documents()
     jobs = request.app.state.calendar_store.list_jobs()
     if not isinstance(docs, list) or not isinstance(jobs, list):
         raise HTTPException(503, 'PDS document or job store unavailable')
     issued = _invoice_snapshots_sent(request)
-    rows = [_row(request, d, jobs, issued) for d in docs if isinstance(d, dict)]
+    rows = [_row(request, d, jobs, issued, reporting=reporting) for d in docs if isinstance(d, dict)]
     numbers = [r['number'] for r in rows if r is not None]
     if len(numbers) != len(set(numbers)):
         raise HTTPException(409, 'Duplicate PDS invoice numbers require office reconciliation')
@@ -326,3 +342,7 @@ def export_review_csv(request):
                          row['subtotal'], row['tax'], row['total'],
                          _excel_safe(row['terms']), item.get('state', '')])
     return out.getvalue()
+
+
+def accounting_invoice_register(request):
+    return sorted(_rows(request, reporting=True).values(), key=lambda row: row['number'], reverse=True)

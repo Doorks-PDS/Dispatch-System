@@ -1,1 +1,33 @@
 .pds-accounting-drawer .drawer-bd{padding:20px;overflow:auto}.pds-accounting-drawer h2{margin:0;font-size:21px}.pds-accounting-drawer .pds-accounting-summary{display:grid;gap:9px;margin:0 0 18px}.pds-accounting-field{display:flex;gap:8px;justify-content:space-between;align-items:start;border-bottom:1px solid #e5eaf0;padding:6px 0;overflow-wrap:anywhere}.pds-accounting-field strong{color:#52647a;min-width:120px;font-size:12px}.pds-accounting-field span{font-size:13px;text-align:right;max-width:75%}.pds-accounting-metrics{padding:10px;border-radius:10px;background:#f5f8fa}.pds-accounting-drawer .pds-transaction-entries{display:grid;gap:12px}.pds-accounting-drawer .pds-tx-row{padding:15px}.pds-tx-heading{display:flex;justify-content:space-between;gap:9px;flex-wrap:wrap}.pds-accounting-drawer .pds-tx-matches{display:grid;gap:6px;margin:10px 0;padding:9px;border-radius:8px;background:#f3f8f3;font-size:12px}.pds-accounting-drawer .pds-tx-controls{display:grid;gap:8px;margin-top:10px}.pds-tx-check{display:flex;gap:8px;align-items:center;font-size:12px}.pds-accounting-files{display:flex;gap:8px;margin:12px 0}.pds-accounting-image{width:100%;max-height:560px;object-fit:contain;border:1px solid #ddd;border-radius:10px}.pds-job-linked-receipts{margin-top:15px;padding:16px}.pds-job-linked-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #e6e9ed}
+
+.pds-accounting-nav {display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px;border-bottom:1px solid #dbe1e5}
+.pds-accounting-nav button {appearance:none;background:transparent;border:0;border-bottom:2px solid transparent;padding:9px 10px;color:#535d64;cursor:pointer;line-height:1.25;font-family:inherit;font-size:13px;font-weight:600}
+.pds-accounting-nav button:is(:hover,[aria-current=page]) {color:#893c0d;background:#fff7ee;border-color:#d66b24}
+.pds-accounting-content .btn,.pds-accounting-files .btn {text-decoration:none}
+.pds-accounting-content a.btn,.pds-accounting-content .pds-export {display:inline-flex;align-items:center;width:auto;min-height:30px;align-self:center;color:#39464e;font:600 12px/1.25 system-ui;padding:5px 9px}
+.pds-accounting-content .grid2 {grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:8px}
+.pds-accounting-content .grid2>.card,#apMetrics>.card {padding:12px}
+.pds-accounting-content .grid2 h2,#apMetrics h2 {font-size:20px;margin:5px 0}
+.pds-financial-report {margin-bottom:18px}
+.pds-report-heading,.pds-receipt-headline,.pds-register-entry {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pds-report-heading h3,.pds-financial-report h4 {margin:12px 0}
+.pds-report-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:8px;align-items:start}
+.pds-report-grid details {border:1px solid #d9e2dc;border-radius:9px;padding:10px 12px;min-width:0}
+.pds-report-grid summary,.pds-financial-report summary,.pds-receipt-more summary {cursor:pointer}
+.pds-report-grid summary small {color:#526358}
+.pds-report-grid summary strong {display:block;font-size:21px;margin-top:4px}
+.pds-report-grid details[open] {grid-column:1/-1}
+.pds-register-entry {font-size:13px;border-top:1px solid #e1e7e4;padding:8px 0;overflow-wrap:anywhere}
+.pds-invoice-register {margin:12px 0}.pds-invoice-register h4 {margin:6px 0}
+.pds-receipt-headline {padding:7px 0 12px;border-bottom:1px solid #dce3dc}
+.pds-receipt-headline strong {font-size:23px}.pds-receipt-headline span {font-size:13px}
+.pds-receipt-more {align-self:center}.pds-receipt-more summary {font-size:13px;padding:6px}
+.pds-accounting-nav~* button[aria-pressed=true] {background:#fff3e7;color:#91440f;border-color:#eab686}
+[data-pds-receipt-pending][hidden] {display:none!important}
+
+.pds-ledger-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:8px}
+.pds-ledger-metrics>div {display:grid;gap:4px;background:#f4f7f5;padding:10px 12px;border-radius:8px}
+.pds-ledger-metrics small {color:#526358}.pds-ledger-metrics strong {font-size:20px}
+.pds-ledger-filters>div:first-child label {font-size:13px}
+.pds-ledger-filters>div:first-child label[hidden] {display:none}
+.pds-ledger-filters>div:first-child .input {width:auto;max-width:100%;font-size:13px;min-height:32px}

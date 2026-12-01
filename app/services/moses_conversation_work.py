@@ -447,13 +447,24 @@ def correspondence(request, t, m, job, commit):
     saved_contact = re.fullmatch(r"use[d]? (?:the )?saved contact[.!]?", m, re.I)
     envelope_only = bool(copy and re.fullmatch(r"(?:yes|ok|okay)?(?:\s*and)?", m, re.I) or saved_contact)
     specified = labelled(m, {"message": "body", "body": "body"})
-    direct = re.search(r"\b(?:saying|tell (?:the customer|them|him|her)|let (?:the customer|them|him|her) know|notify (?:the customer|them) that)\s+(?:that\s+)?(.+)$", m, re.I)
+    direct = re.search(r"\b(?:saying|tell (?:the customer|them|him|her)|let(?:ting)? (?:the customer|them|him|her) know|notify (?:the customer|them) that)\s+(?:that\s+)?(.+)$", m, re.I)
     ref = t.get("schedule_ref") or {}
     day = ref.get("day")
     date_label = date.fromisoformat(day).strftime("%A, %B %d").replace(" 0", " ") if day else ""
     body = specified.get("body") or (direct[1] if direct else "")
+    if not body and schedule.notification_site(m):
+        clause = re.search(r"\bthat\s+(.+)$", m, re.I)
+        body = clause[1] if clause else ""
     if not body and t.get("wait") == "body" and not envelope_only:
         body = m
+    if body and day and re.search(r"\bfirst (?:job|stop)\b", body, re.I):
+        visit = next((r for r in schedule.visits(request, day, ref["scope"])
+                      if [r["id"], r["visit_id"]] == ref.get("selected")), {})
+        if visit.get("visit_order") != 1 or visit.get("tentative"):
+            d.pop("body", None)
+            return ask(t, "body", f"The calendar shows {job['customer']} (#{job['job_number']}) on {date_label} as {visit.get('visit_label') or 'unassigned'}{' (tentative)' if visit.get('tentative') else ''}. What timing should the customer receive?")
+        if re.fullmatch(r"\s*(?:they['’]re|they are|you are|we are|it['’]s)\s+(?:scheduled|on the schedule)\s+for\s+(?:(?:tomorrow|today)\s+(?:morning\s+)?)?(?:the |our )?first (?:job|stop)[.?!]*", body, re.I):
+            body = f"Your service visit is scheduled for {date_label}. You’re our first stop of the day."
     if body:
         body = re.sub(r"^(?:it['’]s|it is|we['’]re) scheduled\b", "Your service visit is scheduled", body.strip(), flags=re.I)
         if date_label:
@@ -699,7 +710,8 @@ def advance(request, t, m, pointer, commit):
         if not job:
             return question
         if was_waiting:
-            m = " ".join(t["inputs"])
+            # Disambiguation replies identify the visit; they are not customer-facing prose.
+            m = t["inputs"][0] if kind == "update" else " ".join(t["inputs"])
     if kind == "form":
         return completion(request, t, m, job, commit)
     if kind == "estimate":
