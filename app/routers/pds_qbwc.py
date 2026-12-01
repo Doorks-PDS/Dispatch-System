@@ -37,6 +37,8 @@ def profile(request: Request):
                     headers={**PRIVATE, 'Content-Disposition': 'attachment; filename="Doorks-PDS.qwc"'})
 
 
+# Web Connector probes the profile's AppURL before it starts a SOAP session.
+@router.api_route('/service', methods=['GET', 'HEAD'], response_class=PlainTextResponse, include_in_schema=False)
 @router.get('/help', response_class=PlainTextResponse)
 def help_page():
     return 'Open Doorks > QuickBooks Hub > Setup to view the last company verification.'
