@@ -19,7 +19,15 @@ class MosesJobContext(BaseModel):
     job_id: str = Field(default='', max_length=80, pattern=r'^[A-Za-z0-9_-]*$')
 
 
+class MosesTaskContext(BaseModel):
+    thread: str = Field(pattern=r"^[a-fA-F0-9-]{32,36}$")
+    turn: str = Field(pattern=r"^[a-fA-F0-9-]{32,36}$")
+    version: int = Field(default=0, ge=0)
+    job_id: str = Field(default="",max_length=80,pattern=r"^[A-Za-z0-9_-]*$")
+
+
 class Message(BaseModel):
+    task_context: MosesTaskContext | None = None
     message: str=Field(min_length=1,max_length=1500)
     history: list[dict[str, str]] = Field(default_factory=list, max_length=12)
     action_context: dict[str, str] = Field(default_factory=dict)
@@ -1499,7 +1507,12 @@ def link_pds_document_draft(draft_id: str, payload: MosesDocumentDraftLink, requ
 @router.post('/chat')
 def chat(payload: Message, request: Request):
     platform = allowed(request)
-    if platform == 'pds' and request.state.auth_role in {'office', 'office_admin'}:
+    if platform == 'pds' and payload.task_context:
+        from app.services.pds_conversation_tasks import handle
+        response = handle(request,payload)
+        if response is not None:
+            return response
+    if platform == 'pds' and not payload.task_context and request.state.auth_role in {'office', 'office_admin'}:
         review = sick_call(request, payload.message)
         if review is not None:
             return {'answer': 'Review the employee and dates, then tap Record out sick to put the absence on the schedule.',

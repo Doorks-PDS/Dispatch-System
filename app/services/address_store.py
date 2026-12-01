@@ -175,6 +175,14 @@ class AddressStore:
                 dedup[key] = dict(item)
         return list(dedup.values())
 
+    def customer_sites(self, customer: str) -> list[str]:
+        name = _normalize_key(customer)
+        if not name:
+            return []
+        rows = [r for r in self._load_items() + self.list_legacy()
+                if _normalize_key(r.get("customer") or r.get("company_name")) == name]
+        return sorted({r["address"] for r in self._dedupe(rows)}, key=str.casefold)
+
     def list(self, q: str = "", limit: int = 1000, include_legacy: bool = True, saved_only: bool = False) -> List[Dict[str, Any]]:
         qn = _normalize_key(q)
         saved = self._load_items()
@@ -206,8 +214,10 @@ class AddressStore:
 
         items = self._load_items()
         key = _normalize_key(address)
+        owner = _normalize_key(payload.get("customer") or payload.get("company_name"))
         for item in items:
-            if _normalize_key(item.get("address")) == key:
+            existing_owner = _normalize_key(item.get("customer") or item.get("company_name"))
+            if _normalize_key(item.get("address")) == key and not (owner and existing_owner and owner != existing_owner):
                 item.update({
                     "address": address,
                     "customer": _clean(payload.get("customer") or payload.get("company_name") or item.get("customer")),

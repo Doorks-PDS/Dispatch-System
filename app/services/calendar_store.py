@@ -19,6 +19,9 @@ from app.services.storage import (
 )
 
 
+from app.services.file_transaction import transactional
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -285,6 +288,7 @@ class CalendarStore:
             cur["jobs"] = jobs
         return cur
 
+    @transactional
     def _ensure_schema(self) -> None:
         base = self._base_schema()
         cur = _read_json(self.path, base)
@@ -415,6 +419,7 @@ class CalendarStore:
         data["sales_lead_counter"] = n + 1
         return str(n)
 
+    @transactional
     def list_jobs(self) -> List[Dict[str, Any]]:
         data = self._load()
         jobs = data.get("jobs", [])
@@ -442,12 +447,14 @@ class CalendarStore:
     def all(self) -> List[Dict[str, Any]]:
         return self.list_jobs()
 
+    @transactional
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
         for j in self.list_jobs():
             if str(j.get("id")) == job_id:
                 return j
         return None
 
+    @transactional
     def get_by_job_number(self, job_number: str) -> Optional[Dict[str, Any]]:
         job_number = str(job_number or "").strip()
         if not job_number:
@@ -474,6 +481,7 @@ class CalendarStore:
                 return True
         return False
 
+    @transactional
     def preview_next_job_number(self, kind: str, date_yyyy_mm_dd: str) -> str:
         data = self._load()
         normalized_kind = str(kind or "dispatch").strip().lower()
@@ -481,6 +489,7 @@ class CalendarStore:
             return self._next_sales_lead_number(data)
         return self._next_dispatch_job_number(data, date_yyyy_mm_dd)
 
+    @transactional
     def create_job(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
@@ -587,6 +596,7 @@ class CalendarStore:
             normalized.append(f)
         return normalized
 
+    @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
@@ -688,6 +698,7 @@ class CalendarStore:
         self._save(data)
         return j
 
+    @transactional
     def delete_job(self, job_id: str) -> None:
         with self._lock:
             data = self._load()
@@ -714,6 +725,7 @@ class CalendarStore:
 
         self._save(data)
 
+    @transactional
     def start_check_in(self, job_id: str) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
@@ -731,6 +743,7 @@ class CalendarStore:
                 return j
         raise KeyError("Job not found")
 
+    @transactional
     def stop_check_in(self, job_id: str) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
@@ -747,7 +760,8 @@ class CalendarStore:
                 return j
         raise KeyError("Job not found")
 
-    def add_completion_form(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    @transactional
+    def add_completion_form(self, job_id: str, payload: Dict[str, Any], *, command_id="") -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -756,6 +770,10 @@ class CalendarStore:
             if str(j.get("id")) != job_id:
                 continue
 
+            if command_id:
+                prior = next((f for f in j.get("completion_forms", []) if f.get("moses_command") == command_id), None)
+                if prior:
+                    return prior
             form_id = uuid.uuid4().hex
             form_date = str(payload.get("date") or payload.get("form_date") or "").strip()
             if not form_date:
@@ -856,6 +874,8 @@ class CalendarStore:
             }
 
             j.setdefault("completion_forms", [])
+            if command_id:
+                form["moses_command"] = command_id
             j["completion_forms"].append(form)
 
             j["updated_at"] = _now_iso()
@@ -865,6 +885,7 @@ class CalendarStore:
 
         raise KeyError("Job not found")
 
+    @transactional
     def update_completion_form(self, job_id: str, form_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
@@ -968,6 +989,7 @@ class CalendarStore:
 
         raise KeyError("Completion form not found")
 
+    @transactional
     def add_job_attachments(self, job_id: str, files: List[Tuple[str, bytes]]) -> List[Dict[str, Any]]:
         with self._lock:
             data = self._load()
@@ -997,6 +1019,7 @@ class CalendarStore:
 
         raise KeyError("Job not found")
 
+    @transactional
     def add_completion_attachments(self, job_id: str, form_id: str, files: List[Tuple[str, bytes]]) -> List[Dict[str, Any]]:
         with self._lock:
             data = self._load()
@@ -1037,6 +1060,7 @@ class CalendarStore:
 
         raise KeyError("Completion form not found")
 
+    @transactional
     def query_jobs(
         self,
         date: Optional[str] = None,

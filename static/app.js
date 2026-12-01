@@ -582,6 +582,9 @@
     actionPanel.append(followButton,followPanel);
     pendingButton.onclick=refreshPending;
     history.after(actionPanel);
+    const taskId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+    let chatScope,thread=taskId(),version=0,pendingTurn;
+    function resetTask(){thread=taskId();version=0;pendingTurn=null;}
     let mosesTurns=[],mosesWorkspace=document.body.dataset.platform||'',mosesLastAction=null;
     const mosesJobCards=(groups, fallback=[])=>{
       const cardScope=window.MosesOffice613.scopeToken();
@@ -638,7 +641,10 @@
     send.onclick=async()=>{if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
       const question=input.value.trim();if(!question||send.disabled)return;
       if(question.length>1500){voiceStatus.textContent='Send up to 1,500 characters at a time.';return;}
-      stopSpeaking();chatVoice.reset();const workspace=document.body.dataset.platform||'';const requestScope=window.MosesOffice613?.scopeToken();if(workspace!==mosesWorkspace){mosesTurns=[];mosesLastAction=null;history.replaceChildren();mosesWorkspace=workspace;}input.value='';add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
+      stopSpeaking();chatVoice.reset();const workspace=document.body.dataset.platform||'';const requestScope=window.MosesOffice613?.scopeToken();if(workspace!==mosesWorkspace||chatScope!==requestScope){chatScope=requestScope;resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();mosesWorkspace=workspace;}const taskJob=window.MosesOffice613?.taskJobContext()?.job_id||'';
+      if(!pendingTurn||pendingTurn.text!==question||pendingTurn.job!==taskJob)pendingTurn={text:question,job:taskJob,id:taskId()};
+      const currentThread=thread;
+      input.value='';add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,job_id:taskJob}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;pendingTurn=null;if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
           showAction(proposal);
           if(proposal?.butler_action && /^[a-f0-9]{32}$/.test(String(proposal.id||'')))
             mosesLastAction={kind:proposal.butler_action,proposal_id:proposal.id,workspace};
@@ -747,7 +753,7 @@
     composeRow.append(composeNote,send);
     const newChat=document.createElement('button');newChat.type='button';newChat.className='btn';newChat.textContent='New chat';newChat.title='Start a fresh conversation without changing any records';
     newChat.onclick=()=>{if(send.disabled)return;if(chatVoice.busy)return;if(mosesTurns.length||history.childElementCount){if(!confirm('Start a new Moses conversation? Any unsent text stays in the message box.'))return;}
-      mosesTurns=[];mosesLastAction=null;history.replaceChildren();setMosesMode('idle');input.focus();};
+      resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();setMosesMode('idle');input.focus();};
     headerActions.insertBefore(newChat,draftsButton);
     panel.append(header,orbRow,agentStatus,help,history,compose);
     compose.append(suggestions,composeLabel,input,voiceControls,composeRow);
@@ -5424,7 +5430,7 @@ function isApprovedEstimateJob(job, monthPrefix = "") {
     return combinedAddressStrings(customerAddresses, filteredKnown);
   }
 
-  function wireKnownAddressAutofill({ input, customerInput = null, knownAddresses = [], extraAddresses = [] }) {
+  function wireLegacyKnownAddressAutofill({ input, customerInput = null, knownAddresses = [], extraAddresses = [] }) {
     if (!input) return;
     if (wireGoogleAddressAutocomplete(input)) return;
 
@@ -5460,6 +5466,73 @@ function isApprovedEstimateJob(job, monthPrefix = "") {
     // Apply only on explicit change/selection. Do not apply on blur because that
     // can overwrite manually typed addresses that are not yet saved.
     input.addEventListener("change", apply);
+  }
+
+  function wireKnownAddressAutofill({input, customerInput, knownAddresses = [], extraAddresses = [], customerRecords = []}) {
+    if (!input) return;
+    if (document.body.dataset.platform !== 'pds') {
+      return wireLegacyKnownAddressAutofill({input,customerInput,knownAddresses,extraAddresses});
+    }
+    input.removeAttribute('list');
+    const options = document.createElement('div');
+    options.className = 'pds-address-options';
+    input.after(options);
+    const company = () => (customerInput?.value || '').trim();
+    const scoped = new Map(), loading = new Map();
+    let generation = 0, timer, open = false;
+    function close() { open=false; generation++; clearTimeout(timer); options.replaceChildren(); }
+    function paint(saved,regional,filter) {
+      options.replaceChildren();
+      const seen = new Set();
+      function group(label,items) {
+        let title;
+        for (const row of items) {
+          const text = row.formatted_address;
+          const key = (text || '').trim().toLowerCase();
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          if (!title) {title=document.createElement('small'); title.textContent=label; options.append(title);}
+          const b = document.createElement('button');
+          b.type='button'; b.textContent=text;
+          b.onclick=()=>{input.value=text; input.dispatchEvent(new Event('input',{bubbles:true}));
+            input.dispatchEvent(new Event('change',{bubbles:true}));
+            input.dispatchEvent(new CustomEvent('doorks:address-selected',{detail:row})); input.focus(); close();};
+          options.append(b);
+        }
+      }
+      group('Saved customer sites',saved.filter(x=>!filter || x.toLowerCase().includes(filter)).map(formatted_address=>({formatted_address})));
+      group('Southern California street matches',regional);
+    }
+    async function show(typed) {
+      open=true;clearTimeout(timer);
+      const g=++generation, c=company(), q=input.value.trim(), filter=typed?q.toLowerCase():'';
+      const local=customerSpecificAddressStrings(customerRecords.filter(r=>[r.name,r.customer,r.company_name,r.customer_name,r.company].some(n=>String(n||'').toLowerCase()===c.toLowerCase())).map(r=>r.address||r.site_address||r.job_address).filter(Boolean),knownAddresses,c);
+      let saved=c?[...local,...(scoped.get(c)||[])]:[], regional=[];
+      const current=()=>open && g===generation && c===company() && input.isConnected;
+      paint(saved,regional,filter);
+      if (c && !scoped.has(c)) {
+        if (!loading.has(c)) {
+          const pending = fetchJSON('/addresses/pds/suggestions?customer=' + encodeURIComponent(c))
+            .then(r => { scoped.set(c, r.saved || []); return scoped.get(c); })
+            .finally(() => loading.delete(c));
+          loading.set(c, pending);
+        }
+        loading.get(c).then(rows => {
+          if (current()) { saved = [...local, ...rows]; paint(saved, regional, filter); }
+        }).catch(() => {});
+      }
+      if(!current() || !typed || !/^\d+\s+\S{2}/.test(q)) return;
+      timer=setTimeout(async()=>{try{const r=await fetchJSON('/addresses/pds/suggestions?street='+encodeURIComponent(q));
+        if(current()){regional=r.regional||[];paint(saved,regional,filter);}}catch{}},180);
+    }
+    input.addEventListener('focus',()=>show(false));
+    input.addEventListener('click',()=>{if(!open)show(false);});
+    input.addEventListener('input',()=>show(true));
+    input.addEventListener('keydown',e=>{if(e.key==='Escape')close();if(e.key==='ArrowDown'&&options.querySelector('button')){e.preventDefault();options.querySelector('button').focus();}});
+    options.addEventListener('keydown',e=>{if(e.key==='Escape'){input.focus();close();}});
+    const leave=e=>{if(!options.contains(e.relatedTarget)&&e.relatedTarget!==input)close();};
+    input.addEventListener('focusout',leave);options.addEventListener('focusout',leave);
+    customerInput?.addEventListener('input',close);customerInput?.addEventListener('change',close);
   }
 
   function collectJobTechSummary(job) {
@@ -7097,7 +7170,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       }
     }
 
-    if(currentUser?.role==='office_admin' && activePlatform==='pds' && job.id){
+    if(['office_admin','office','lead','tech'].includes(currentUser?.role) && activePlatform==='pds' && job.id){
       const assistant=document.createElement('button');assistant.type='button';styleActionButton(assistant,'blue',true);assistant.textContent='Ask Moses';
       assistant.onclick=()=>{window.MosesOffice613?.markTicket(card,job);window.MosesOffice613?.ask('Help me with this job. Review its saved details and tell me what is ready and what needs attention.');};
       secondaryActions.append(assistant);
@@ -7536,6 +7609,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         <div><div class="label">Contact</div><input class="input" id="ej_contact" list="${contactListId}" /></div>
       `;
       row1.querySelector("#ej_address").value = job.address || "";
+      wireKnownAddressAutofill({input:row1.querySelector("#ej_address"),customerInput:rowJob.querySelector("#ej_customer"),customerRecords:customers});
       row1.querySelector("#ej_contact").value = job.contact || "";
 
       const row2 = document.createElement("div");
@@ -9011,7 +9085,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           input: addressInput,
           customerInput: newJobCustomerInput,
           knownAddresses,
-          extraAddresses: existingAddresses,
+          extraAddresses: existingAddresses, customerRecords: customers,
         });
         // Saved addresses remain available through the Street Address autocomplete.
         addressInput.addEventListener("change", () => {
@@ -9024,9 +9098,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         addressInput.addEventListener("doorks:address-selected", (ev) => {
           const d = (ev && ev.detail) || {};
           if (d.formatted_address) addressInput.value = d.formatted_address;
-          if (cityInput) cityInput.value = d.city || cityInput.value || "";
-          if (stateInput) stateInput.value = d.state || stateInput.value || "";
-          if (zipInput) zipInput.value = d.zip || zipInput.value || "";
+          if (cityInput) cityInput.value = d.city || "";
+          if (stateInput) stateInput.value = d.state || "";
+          if (zipInput) zipInput.value = d.zip || "";
         });
         // Optional AI intake: never creates a job or overwrites populated fields without review.
         const aiPanel=document.createElement("details");
@@ -15878,7 +15952,7 @@ function serializeDocItems(items, laborOnly) {
         if (normalized) { dom.taxRateSelect.value = "__custom__"; dom.taxRateCustom.value = normalized; dom.taxRateCustom.style.display = "block"; dom.taxRateHint.textContent = "Custom sales tax entered."; return; }
         dom.taxRateSelect.value = ""; dom.taxRateCustom.value = ""; dom.taxRateCustom.style.display = "none"; dom.taxRateHint.textContent = "Choose a city tax rate or select Custom."; }
       function getCurrentTaxRateValue() { return dom.taxRateSelect.value === "__custom__" ? String(dom.taxRateCustom.value || "").trim() : String(dom.taxRateSelect.value || "").trim(); }
-      dom.type.value = docType; if (editDoc) { dom.type.disabled = true; dom.type.title = 'Document type cannot be changed on an existing numbered document'; } dom.date.value = (editDoc && editDoc.date) || yyyyMmDd(new Date()); wireKnownAddressAutofill({ input: dom.address, customerInput: dom.customer, knownAddresses, extraAddresses: customers.map(c => c.address).filter(Boolean) }); if (editDoc && editDoc.tax_rate != null) setTaxRateValue(editDoc.tax_rate); else setTaxRateValue("");
+      dom.type.value = docType; if (editDoc) { dom.type.disabled = true; dom.type.title = 'Document type cannot be changed on an existing numbered document'; } dom.date.value = (editDoc && editDoc.date) || yyyyMmDd(new Date()); wireKnownAddressAutofill({ input: dom.address, customerInput: dom.customer, knownAddresses, customerRecords: customers, extraAddresses: customers.map(c => c.address).filter(Boolean) }); if (editDoc && editDoc.tax_rate != null) setTaxRateValue(editDoc.tax_rate); else setTaxRateValue("");
       if (dom.terms) dom.terms.value = (editDoc && editDoc.terms) || "";
       if (job) { dom.customer.value = (editDoc && editDoc.customer) || job.customer || ""; dom.address.value = (editDoc && editDoc.address) || job.address || ""; dom.ship.value = (editDoc && editDoc.ship_to) || job.address || job.customer || ""; dom.po.value = (editDoc && editDoc.po_number) || pdsCustomerPO(job) || "";
         if(/^PO-\d{5,}$/i.test(dom.po.value))dom.po.value=''; // legacy supplier PO copied into customer document
@@ -18047,7 +18121,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       allLogs = Array.isArray(data) ? data : [];
       customers = await apiListCustomers().catch(() => []);
       knownAddresses = await apiListAddresses({ limit: 1500 }).catch(() => []);
-      wireKnownAddressAutofill({ input: card.querySelector("#dl_address"), customerInput: card.querySelector("#dl_customer"), knownAddresses, extraAddresses: customers.map(c => c.address || c.site_address || c.job_address || "").filter(Boolean) });
+      wireKnownAddressAutofill({ input: card.querySelector("#dl_address"), customerInput: card.querySelector("#dl_customer"), knownAddresses, customerRecords: customers, extraAddresses: customers.map(c => c.address || c.site_address || c.job_address || "").filter(Boolean) });
       renderCustomerDatalist();
       renderList();
     }

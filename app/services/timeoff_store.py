@@ -38,7 +38,8 @@ class TimeOffStore:
         atomic_write_text(self.path, json.dumps(data, indent=2, ensure_ascii=False))
 
     @transactional
-    def record_sick(self, employee_id, name, start, end, actor):
+    def record_sick(self, employee_id, name, start, end, actor, *, approved=True):
+        status = "approved" if approved else "pending"
         data = self._load()
         for row in data["items"]:
             if not isinstance(row, dict):
@@ -51,13 +52,15 @@ class TimeOffStore:
             last = str(row.get("end_date") or first)
             if last < start or first > end:
                 continue
-            if (row.get("reason") == "sick" and row.get("status") == "approved"
+            if (row.get("reason") == "sick" and row.get("status") == status
                     and first == start and last == end):
                 return row, False
             raise ValueError("This employee already has time off in that range. Review the existing request.")
         item = self._new_item({"employee_name": name, "start_date": start, "end_date": end,
-                               "notes": "Out sick", "emergency": True, "status": "approved"})
-        item.update(employee_id=employee_id, reason="sick", approved_by=actor)
+                               "notes": "Out sick", "emergency": True, "status": status})
+        item.update(employee_id=employee_id, reason="sick", requested_by=actor)
+        if approved:
+            item["approved_by"] = actor
         data["items"].append(item)
         self._save(data)
         return item, True

@@ -323,6 +323,7 @@ def _pds_stock_office(request: Request) -> str:
 
 
 class PdsStockAdjustment(BaseModel):
+    request_id: str = Field(default="", max_length=120)
     delta: int = Field(ge=-100000, le=100000)
     reason: str = Field(min_length=3, max_length=300)
 
@@ -351,6 +352,12 @@ def adjust_pds_part_stock(part_id: str, payload: PdsStockAdjustment, request: Re
             try:
                 events = _stock_records(path)
                 balance = _pds_stock_balances(request).get(part_id, 0)
+                if payload.request_id:
+                    previous = next((e for e in events if e.get('request_id') == payload.request_id), None)
+                    if previous:
+                        if (previous['part_id'],previous['delta'],previous['actor'],previous['reason']) != (part_id,payload.delta,actor,payload.reason.strip()):
+                            raise HTTPException(409,'This receipt ID belongs to a different adjustment')
+                        return {'ok':True,'event_id':previous['id'],'stock_on_hand':balance,'verified':True}
                 if balance + payload.delta < 0:
                     raise HTTPException(409, 'Cannot reduce stock below zero')
                 if payload.delta == 0:
@@ -358,6 +365,8 @@ def adjust_pds_part_stock(part_id: str, payload: PdsStockAdjustment, request: Re
                 event = {'id': uuid.uuid4().hex, 'part_id': part_id, 'delta': payload.delta,
                          'reason': payload.reason.strip(), 'actor': actor,
                          'created_at': datetime.now(timezone.utc).isoformat()}
+                if payload.request_id:
+                    event['request_id'] = payload.request_id
                 events.append(event)
                 tmp = path.with_name('.' + path.name + '.' + uuid.uuid4().hex + '.tmp')
                 try:

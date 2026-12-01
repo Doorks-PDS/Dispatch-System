@@ -27,7 +27,8 @@ def _read_json(path: Path, default: Any) -> Any:
 
 def _write_json(path: Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+    from app.services.file_transaction import atomic_write_text
+    atomic_write_text(path, json.dumps(obj, indent=2, ensure_ascii=False))
 
 
 def _safe_float(value: Any) -> float:
@@ -530,7 +531,16 @@ class DocumentsStore:
             "updated_at": _now_iso(),
         }
 
-    def create_pdf(self, doc_type: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def create_pdf(self, doc_type: str, payload: Dict[str, Any], *, command_id="") -> Dict[str, Any]:
+        from app.services.file_transaction import file_transaction
+        with file_transaction(self.index_path):
+            if command_id:
+                prior = next((r for r in self._load()["items"] if r.get("moses_command") == command_id), None)
+                if prior:
+                    return prior
+            return self._create_pdf(doc_type, payload, command_id)
+
+    def _create_pdf(self, doc_type, payload, command_id):
         payload = dict(payload)
         # References belong to estimates only, including when callers copy a quote.
         # Validate before allocating a number or writing a PDF/index.
@@ -547,6 +557,8 @@ class DocumentsStore:
         path = self.dir / filename
         self._write_pdf(path, doc_type, payload, number)
         item = self._build_item(doc_type, number, filename, path, payload)
+        if command_id:
+            item["moses_command"] = command_id
         data = self._load()
         items = [x for x in data.get("items", []) if str(x.get("filename") or "") != filename]
         items.append(item)
@@ -555,6 +567,11 @@ class DocumentsStore:
         return item
 
     def update_document(self, filename: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        from app.services.file_transaction import file_transaction
+        with file_transaction(self.index_path):
+            return self._update_document(filename, payload)
+
+    def _update_document(self, filename: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         existing = self.get_document(filename)
         if not existing:
             raise KeyError("Document not found")
@@ -596,6 +613,11 @@ class DocumentsStore:
         return item
 
     def delete_document(self, filename: str) -> None:
+        from app.services.file_transaction import file_transaction
+        with file_transaction(self.index_path):
+            return self._delete_document(filename)
+
+    def _delete_document(self, filename: str) -> None:
         data = self._load()
         items = data.get("items", [])
         kept = [x for x in items if str(x.get("filename") or "") != str(filename)]

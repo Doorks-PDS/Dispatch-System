@@ -66,3 +66,22 @@ def delete_address(request: Request, item_id: str, x_api_key: Optional[str] = He
         return {"ok": True}
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/pds/suggestions")
+def pds_suggestions(request: Request, customer: str = Query(default="", max_length=240),
+                    street: str = Query(default="", max_length=128)):
+    if not getattr(request.state, "auth_user", None) or request.session.get("active_platform") != "pds":
+        raise HTTPException(403, "Sign in to PDS to search service addresses")
+    if street:
+        from app.services.socal_addresses import suggest
+        return {"regional": suggest(street)}
+    saved = _store(request).customer_sites(customer)
+    if customer.strip():
+        from app.services.address_store import _normalize_key
+        company = _normalize_key(customer)
+        jobs = request.app.state.calendar_store.list_jobs()
+        saved.extend(job["address"].strip() for job in jobs
+                     if _normalize_key(job.get("customer")) == company
+                     and isinstance(job.get("address"),str) and job["address"].strip())
+    return {"saved": list(dict.fromkeys(saved))}

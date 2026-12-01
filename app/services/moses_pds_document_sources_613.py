@@ -154,6 +154,10 @@ def _confirmed_completed(request, value):
 def read_catalog(request):
     """Read the same catalog location as PDS without bootstrapping any files."""
     _guard(request)
+    return _catalog_rows(request)
+
+
+def _catalog_rows(request):
     state = request.app.state
     data_dir = getattr(state, 'data_dir', None)
     if not data_dir:
@@ -192,9 +196,14 @@ def catalog_identity(row):
 
 
 def resolve_catalog_part(request, part_id):
+    _guard(request)
+    return _resolve_catalog_part(request, part_id)
+
+
+def _resolve_catalog_part(request, part_id):
     if not isinstance(part_id, str) or not 1 <= len(part_id) <= 200:
         raise HTTPException(422, 'Select the exact saved catalog part ID')
-    matches = [row for row in read_catalog(request) if catalog_identity(row) == part_id]
+    matches = [row for row in _catalog_rows(request) if catalog_identity(row) == part_id]
     if len(matches) != 1:
         raise HTTPException(409, 'Selected catalog part is missing or ambiguous; search and select again')
     return matches[0]
@@ -357,6 +366,19 @@ def build_document(request, job, document_type, details):
     The caller must preserve this result's missing_fields and source snapshots.
     """
     _guard(request)
+    return _build_document(request, job, document_type, details)
+
+
+def build_staff_estimate(request, job, details):
+    from app.routers.documents import _document_permission
+    from app.services.pds_conversation_tasks import visible_job
+    _document_permission(request, None, "estimate")
+    if request.session.get("active_platform") != "pds" or not visible_job(request,_verified_job(request,job)):
+        raise HTTPException(403,"Select an accessible PDS job before preparing an estimate")
+    return _build_document(request,job,"estimate",details)
+
+
+def _build_document(request, job, document_type, details):
     if document_type not in ('estimate', 'invoice'):
         raise HTTPException(422, 'Estimate or invoice required')
     if not isinstance(details, dict) or set(details) - _DETAILS:
@@ -447,7 +469,7 @@ def build_document(request, job, document_type, details):
         if not isinstance(identifier, str) or identifier in seen:
             raise HTTPException(422, 'Duplicate or invalid selected part')
         seen.add(identifier)
-        row = resolve_catalog_part(request, identifier)
+        row = _resolve_catalog_part(request, identifier)
         selected_rows.append(row)
         try:
             quantity = _number(selection.get('quantity'), maximum=10000)

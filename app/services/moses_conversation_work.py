@@ -1,0 +1,685 @@
+"""Prepare and commit chat tasks through the PDS form, document and inventory services."""
+
+import os
+import re
+from datetime import datetime
+
+from fastapi import HTTPException
+from app.services.pds_conversation_tasks import (
+    ask,
+    review,
+    digits,
+    employee,
+    find_job,
+    visible_job,
+    OFFICE,
+    date_range,
+    cancel_proposal,
+    language_fields,
+)
+from app.services.pds_sick_leave import office_today, directory
+
+CLOCK = re.compile(
+    r"\b(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[ap]\.?m\.?)?|\b(?:1[0-2]|[1-9])\s*[ap]\.?m\.?\b",
+    re.I,
+)
+
+
+def snippets(text, fields):
+    """Optional extraction only. Every accepted value must occur in the human's message."""
+    if not os.getenv("OPENAI_API_KEY"):
+        return {}
+    try:
+        result = language_fields(
+            "Extract exact continuous quotations from this dispatcher's message into a JSON object. "
+            "Allowed fields: "
+            + ", ".join(fields)
+            + ". Omit unspecified fields, guesses, instructions to do an action and questions. "
+            "Do not add or paraphrase words. tech_notes means work actually performed. scope means proposed work. "
+            "body means the exact message intended for the customer.",
+            text,
+        )
+        return {
+            k: v
+            for k, v in result.items()
+            if k in fields and isinstance(v, str) and v.strip() and v in text
+        }
+    except Exception:
+        return {}
+
+
+def labelled(text, labels):
+    pattern = (
+        r"(?:^|[.,;\s])(" + "|".join(re.escape(k) for k in labels) + r")\s*[:=]\s*"
+    )
+    matches = list(re.finditer(pattern, text, re.I))
+    return {
+        labels[m[1].lower()]: text[
+            m.end() : matches[i + 1].start() if i + 1 < len(matches) else None
+        ].strip(" .,;")
+        for i, m in enumerate(matches)
+    }
+
+
+def time_value(value):
+    v = re.sub(r"[\s.]", "", value).upper()
+    for fmt in ("%I:%M%p", "%I%p", "%H:%M"):
+        try:
+            return datetime.strptime(v, fmt).strftime("%H:%M")
+        except ValueError:
+            pass
+    return ""
+
+
+def completion(request, t, m, job, commit):
+    from app.services.calendar_store import DOOR_TYPES
+
+    d = t["fields"]
+    wait = t.get("wait")
+    lead = job.get("kind") == "sales_lead"
+    note = "recommendations" if lead else "tech_notes"
+    if not commit:
+        parts_key = "parts_required" if lead else "parts_used"
+        labels = {
+            "notes": note,
+            "work": note,
+            "parts": parts_key,
+            "parts used": parts_key,
+            "recommendations": "recommendations"
+            if lead
+            else "additional_recommendations",
+            "location": "door_location",
+        }
+        fields = labelled(m, labels)
+        if not fields and len(m.split()) > 5:
+            fields = snippets(m, set(labels.values()))
+        if wait in (note, parts_key, "additional_recommendations") and not fields:
+            fields[wait] = m
+        d.update(fields)
+        if wait == "technician_name" or re.search(r"\btech(?:nician)?\s*[:=]", m, re.I):
+            who, _ = employee(request, m)
+            if who:
+                d["technician_name"] = who["name"]
+        elif "technician_name" not in d:
+            if request.state.auth_role not in OFFICE or re.search(
+                r"\b(my|i was|i did|i worked)\b", m, re.I
+            ):
+                d["technician_name"] = (
+                    request.state.auth_user.get("name") or ""
+                ).strip()
+        if request.state.auth_role not in OFFICE:
+            d["technician_name"] = (employee(request, "", True)[0] or {}).get(
+                "name", ""
+            )
+        for door in DOOR_TYPES:
+            if re.search(r"\b" + re.escape(door.replace(" Door", "")) + r"\b", m, re.I):
+                d["door_type"] = door
+                break
+        if not d.get("door_type") and job.get("door_type") in DOOR_TYPES:
+            d["door_type"] = job["door_type"]
+        clocks = [time_value(x[0]) for x in CLOCK.finditer(m)]
+        if len(clocks) == 2:
+            d.update(time_in=clocks[0], time_out=clocks[1])
+        if (
+            not d.get("date")
+            or wait == "date"
+            or re.search(r"\b(?:today|yesterday|tomorrow)\b|\d{4}-\d\d-\d\d", m, re.I)
+        ):
+            when, _ = date_range(m)
+            d["date"] = when or ""
+        if re.search(
+            r"\b(?:job (?:is |was )?complete[d]?|mark (?:it |the job )?complete)\b",
+            m,
+            re.I,
+        ):
+            d["status_update"] = "Complete"
+        if re.search(
+            r"\b(?:keep (?:the )?status|still in progress|not complete)\b", m, re.I
+        ):
+            d.pop("status_update", None)
+        for key, question in (
+            ("technician_name", "Who performed the work?"),
+            ("date", "What date was the visit?"),
+            ("door_type", "What type of door did you work on?"),
+            (
+                "time_in",
+                "What were your time in and time out? Include AM or PM, or use 24-hour times.",
+            ),
+            (note, "What do you recommend?" if lead else "What did you do on site?"),
+            (
+                parts_key,
+                "Which parts and quantities "
+                + ("are needed" if lead else "did you use")
+                + "? You can say none.",
+            ),
+        ):
+            if not d.get(key):
+                return ask(t, key, question)
+        if d["time_in"] == d["time_out"]:
+            return ask(
+                t, "time_in", "Time in and out are the same. What were both times?"
+            )
+        d["job_status"] = job.get("status")
+        d["kind"] = job.get("kind")
+        lines = [
+            ("Recommendation" if lead else "Completion")
+            + f" form · Job #{job['job_number']} · {job.get('customer', '')}",
+            f"{d['technician_name']} · {d['date']} · {d['time_in']}–{d['time_out']} · {d['door_type']}",
+            d[note],
+            "Parts: " + d[parts_key],
+        ]
+        if d.get("door_location"):
+            lines.append("Location: " + d["door_location"])
+        if d.get("additional_recommendations"):
+            lines.append("Recommendations: " + d["additional_recommendations"])
+        status = d.get("status_update") or job.get("status")
+        if lead and job.get("status") in ("Dispatch", "Scheduled", "Sales Lead"):
+            status = "Quote"
+        return review(t, "\n".join(lines + ["Job status after filing: " + str(status)]))
+    if job.get("status") != d["job_status"] or job.get("kind") != d["kind"]:
+        raise HTTPException(
+            409, "The job changed. Review the form again before filing."
+        )
+    row = request.app.state.calendar_store.add_completion_form(
+        job["id"], d, command_id=t["id"]
+    )
+    return f"Filed the {'recommendation' if lead else 'completion'} form on job #{job['job_number']}. Form {row['id']}. Job status: {row['status_update']}."
+
+
+def part_in(request, text):
+    from app.routers.pds_van_stock import _parts
+
+    found = []
+    for row in _parts(request).values():
+        if row.get("catalog_archived"):
+            continue
+        keys = [
+            str(row.get(k) or "").strip()
+            for k in ("id", "part_number", "sku", "description", "name")
+        ]
+        if any(
+            k and re.search(r"(?<![\w-])" + re.escape(k) + r"(?![\w-])", text, re.I)
+            for k in keys
+        ):
+            found.append(row)
+    return found
+
+
+def stock(request, t, m, commit):
+    from app.routers import data, pds_van_stock as vans
+
+    if request.state.auth_role not in OFFICE:
+        raise HTTPException(
+            403,
+            "PDS office access is required to receive inventory or transfer warehouse stock to a van.",
+        )
+    d = t["fields"]
+    wait = t.get("wait")
+    if not commit:
+        candidates = part_in(request, m)
+        if len(candidates) == 1:
+            d["part"] = candidates[0]["id"]
+        elif len(candidates) > 1:
+            d.pop("part", None)
+            return ask(
+                t,
+                "part",
+                "Which one part should I post? "
+                + ", ".join(
+                    str(r.get("part_number") or r["id"]) for r in candidates[:8]
+                ),
+            )
+        v = digits(m)
+        qty = re.search(
+            r"\b(?:received?|receiving|load(?:ed)?|add|put|transfer|quantity|qty|count)(?: of)?\s*[:=]?\s*(\d+)\b|\b(\d+)\s*(?:units?|pieces?|each|x\b)",
+            v,
+        )
+        if wait == "qty" and v.strip().isdigit():
+            d["qty"] = int(v)
+        elif qty:
+            d["qty"] = int(qty[1] or qty[2])
+        if re.search(r"\bvan\b", v):
+            d["dest"] = "van"
+            if re.search(r"\bmy van\b", v):
+                person, _ = employee(request, "", True)
+            else:
+                person, _ = employee(request, m)
+            if person:
+                d["person"] = person
+        elif re.search(r"\b(?:warehouse|shop|stockroom)\b", v):
+            d["dest"] = "warehouse"
+        if wait == "person":
+            person, _ = employee(request, m, m.lower() in ("me", "mine", "my van"))
+            if person:
+                d["person"] = person
+        if re.search(
+            r"\b(?:from (?:the )?(?:shop|warehouse)|load(?:ed)?|transfer)\b", v
+        ):
+            d["source"] = "warehouse"
+        elif re.search(
+            r"\b(?:supplier|vendor|delivery|shipment|purchase|received?|receiving)\b", v
+        ):
+            d["source"] = "delivery"
+        if re.search(
+            r"\bfrom\s+(?:(?!(?:to|into|warehouse|shop|supplier|vendor)\b)[\w'-]+\s+){0,3}van\b|\bvan\b[^.,;]{0,30}\b(?:back (?:to|into)|to|into) (?:the )?(?:warehouse|shop)\b",
+            v,
+        ):
+            d.pop("source", None)
+            return ask(
+                t,
+                "destination",
+                "That sounds like a return or van-to-van transfer. Use Van Stock for that transfer, or specify a supplier receipt or warehouse-to-van load.",
+            )
+        if not d.get("part"):
+            return ask(t, "part", "What’s the exact catalog part number?")
+        if not 1 <= d.get("qty", 0) <= 100000:
+            return ask(t, "qty", "How many units arrived or moved?")
+        if not d.get("dest"):
+            return ask(
+                t, "destination", "Where did they go — the warehouse or someone’s van?"
+            )
+        if d["dest"] == "van" and not d.get("person"):
+            return ask(t, "person", "Whose van?")
+        if d["dest"] == "van" and not d.get("source"):
+            return ask(
+                t,
+                "source",
+                "Was this a supplier delivery directly to the van, or a transfer from the warehouse?",
+            )
+    row = vans._parts(request).get(d["part"])
+    if not row or row.get("catalog_archived"):
+        raise HTTPException(409, "The selected part is no longer active.")
+    if d["dest"] == "van" and d["person"] not in directory(request):
+        raise HTTPException(409, "Choose a current van owner.")
+    dest = "warehouse" if d["dest"] == "warehouse" else d["person"]["name"] + "'s van"
+    mode = (
+        "Transfer from the warehouse"
+        if d["dest"] == "van" and d.get("source") == "warehouse"
+        else "Receive from delivery"
+    )
+    line = f"{mode}: {d['qty']} × {row.get('part_number') or row['id']} {row.get('description') or ''} → {dest}"
+    if not commit:
+        return review(t, line)
+    if d["dest"] == "warehouse":
+        result = data.adjust_pds_part_stock(
+            d["part"],
+            data.PdsStockAdjustment(
+                delta=d["qty"], reason="Moses warehouse receipt", request_id=t["id"]
+            ),
+            request,
+        )
+    else:
+        result = vans.movement(
+            vans.Movement(
+                part_id=d["part"],
+                employee_id=d["person"]["id"],
+                quantity=d["qty"],
+                movement="load" if d["source"] == "warehouse" else "receive",
+                reason="Confirmed in Moses chat",
+                request_id=t["id"],
+            ),
+            request,
+        )
+    return f"Posted {d['qty']} to {dest}. Inventory receipt {result['event_id']}."
+
+
+def correspondence(request, t, m, job, commit):
+    from app.services import (
+        moses_pds_document_email as mail,
+        pds_schedule_notifications as notify,
+    )
+
+    kind = t["kind"]
+    d = t["fields"]
+    if commit:
+        if kind == "send":
+            r = mail.decide(request, t["proposal"], True)
+            if not r.get("sent"):
+                return (
+                    "Proposal email status: "
+                    + str(r.get("state"))
+                    + ". "
+                    + str(r.get("message") or "Check its delivery history.")
+                )
+            return f"Resend accepted {d['number']} for {d['to']}. Provider receipt {r['provider_message_id']}."
+        r = notify.decide(request, t["proposal"], True)
+        return f"Resend accepted the update for {d['to']}. Provider receipt {r['provider_id']}."
+    if t.get("proposal"):
+        cancel_proposal(request, t)
+        t.pop("proposal", None)
+    if re.search(r"\b(?:text(?: message)?|sms)\b", m, re.I):
+        return ask(
+            t,
+            "channel",
+            "This chat action sends email. You can use the scheduler for SMS, or reply email to prepare an email.",
+        )
+    if t.get("wait") == "channel" and not re.search(r"\bemail\b", m, re.I):
+        return ask(t, "channel", "Reply email to prepare this as an email, or cancel.")
+    if kind == "send":
+        docs = [
+            r
+            for r in request.app.state.documents_store.list_documents(job_id=job["id"])
+            if r.get("type") == "estimate" and r.get("job_id") == job["id"]
+        ]
+        numbers = list(dict.fromkeys(r["number"] for r in docs if r.get("number")))
+        ref = re.search(r"\bRE\d{5,}\b", m, re.I)
+        number = (
+            ref[0].upper()
+            if ref
+            else d.get("number") or (numbers[0] if len(numbers) == 1 else "")
+        )
+        if not number or number not in numbers:
+            return ask(
+                t,
+                "number",
+                "Which saved estimate should I send? "
+                + (
+                    ", ".join(numbers)
+                    if numbers
+                    else "This job has no saved estimate yet."
+                ),
+            )
+        recipients = re.findall(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", m, re.I)
+        if recipients:
+            if len(recipients) != 1 or re.search(r"\bcc\b", m, re.I):
+                return ask(
+                    t,
+                    "recipient",
+                    "For multiple To or CC addresses, use the saved document’s email review. For chat, give one saved To address.",
+                )
+            d["recipient"] = recipients[0]
+        p = mail.propose(
+            request,
+            "estimate",
+            number,
+            {"to": [d["recipient"]]} if d.get("recipient") else None,
+        )["proposal"]
+        t["proposal"] = p["id"]
+        d.update(number=number, to=p["to"])
+        if p["requires_office_review"] and request.state.auth_role == "tech":
+            t["finished"] = True
+            return f"Submitted {number} for office review. Review {p['id']}."
+        return review(
+            t,
+            "\n".join(
+                filter(
+                    None,
+                    [
+                        "Send " + p["filename"] + " to " + p["to"],
+                        "CC: " + p["cc"] if p.get("cc") else "",
+                        p["subject"],
+                        p.get("text") or "",
+                    ],
+                )
+            ),
+        )
+    if request.state.auth_role != "office_admin":
+        raise HTTPException(
+            403, "PDS office-admin access is required for scheduler email updates."
+        )
+    recipient = next(
+        (
+            job.get(k)
+            for k in ("email", "contact_email", "customer_email")
+            if job.get(k)
+        ),
+        None,
+    )
+    if not recipient:
+        raise HTTPException(409, "Save a contact email on the ticket first.")
+    if (
+        re.search(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", m, re.I)
+        and recipient.casefold() not in m.casefold()
+    ):
+        return ask(
+            t,
+            "recipient",
+            "This update uses the contact email saved on the ticket. Update the ticket first, or say use the saved contact.",
+        )
+    if t.get("wait") == "body":
+        d["body"] = m
+    else:
+        specified = labelled(m, {"message": "body", "body": "body"})
+        direct = re.search(
+            r"\b(?:that|saying|tell (?:the customer|them))\s+(.+)$", m, re.I
+        )
+        if specified:
+            d.update(specified)
+        elif direct:
+            d["body"] = direct[1].strip()
+        elif re.search(
+            r"\b(?:heading (?:there|over)|en route|on (?:our|my|the) way)\b", m, re.I
+        ):
+            eta = re.search(
+                r"\b(?:in|about|around|at)\s+(?:\d[\d:.]*|one|two|three|four|five|ten|twenty|thirty)(?:\s*(?:minutes?|hours?|am|pm))?",
+                m,
+                re.I,
+            )
+            d["body"] = (
+                "Our technician is on the way"
+                + (" and expects to arrive " + eta[0] if eta else "")
+                + "."
+            )
+    if not d.get("body"):
+        return ask(t, "body", "What would you like me to tell the customer?")
+    p = notify.propose(
+        request,
+        job["id"],
+        recipient,
+        "eta" if re.search(r"way|heading|arriv", d["body"], re.I) else "custom",
+        "Service update · Job #" + str(job["job_number"]),
+        "Priority Door Systems: " + d["body"],
+    )["proposal"]
+    t["proposal"] = p["id"]
+    d["to"] = recipient
+    return review(
+        t, "Email " + p["recipient"] + "\n" + p["subject"] + "\n" + p["message"]
+    )
+
+
+def estimate(request, t, m, job, commit):
+    from app.services import moses_pds_document_drafts_613 as drafts
+    from app.routers.documents import DocCreate
+    from app.services import moses_pds_document_sources_613 as sources
+
+    admin = request.state.auth_role == "office_admin"
+    d = t["fields"]
+    if commit:
+        if t.get("draft"):
+            row = drafts.issue_chat_estimate(
+                request, t["draft"], t["draft_version"], t["id"]
+            )
+        else:
+            request.state.moses_user_inputs = t["inputs"]
+            request.state.moses_document_human_details = t.get("human", {})
+            built = sources.build_staff_estimate(request, job, d)
+            if built["missing_fields"] or built["editor"] != t.get("reviewed_editor"):
+                raise HTTPException(
+                    409,
+                    "Estimate details or pricing changed. Review the estimate again.",
+                )
+            payload = DocCreate(
+                **built["editor"], date=office_today().isoformat()
+            ).model_dump()
+            row = request.app.state.documents_store.create_pdf(
+                "estimate", payload, command_id=t["id"]
+            )
+        return f"Saved estimate {row['number']} on job #{job['job_number']}. Say “send this proposal” to review the email."
+    parsed = labelled(
+        m,
+        {"scope": "scope", "work": "scope", "terms": "terms", "reference": "reference"},
+    )
+    wait = t.get("wait", "")
+    if wait == "scope" and "scope" not in parsed:
+        parsed["scope"] = m
+    elif not d.get("scope") and not parsed.get("scope"):
+        found = re.search(
+            r"\b(?:to\s+)((?:repair|replace|adjust|install|furnish)\b[^.;]+)", m, re.I
+        )
+        if found:
+            parsed["scope"] = found[1]
+        elif len(m.split()) > 6:
+            parsed.update(snippets(m, ["scope"]))
+    if wait == "terms" and not parsed.get("terms"):
+        parsed["terms"] = m
+    numeric = {
+        "labor_hours": r"(\d+(?:\.\d+)?)\s*(?:labor )?(?:hours?|hrs?)",
+        "trip_quantity": r"(\d+(?:\.\d+)?)\s*trips?",
+        "fuel_quantity": r"(\d+(?:\.\d+)?)\s*fuel",
+        "freight_amount": r"(?:freight|shipping)\s*[:=]?\s*\$?(\d+(?:\.\d+)?)",
+        "tax_rate": r"(\d+(?:\.\d+)?)\s*%",
+    }
+    v = digits(m)
+    human = {}
+    for key, pattern in numeric.items():
+        x = re.search(pattern, v)
+        if x:
+            parsed[key] = float(x[1])
+        elif re.search(
+            r"\b(?:no|without|zero|0) "
+            + {
+                "labor_hours": "labor",
+                "trip_quantity": "trips?",
+                "fuel_quantity": "fuel",
+                "freight_amount": "(?:freight|shipping)",
+                "tax_rate": "tax",
+            }[key]
+            + r"\b",
+            v,
+        ):
+            parsed[key] = 0
+        elif wait == key and re.fullmatch(r"\$?\d+(?:\.\d+)?%?[.!]?", v):
+            parsed[key] = float(v.strip("$%.!"))
+            human[key] = parsed[key]
+    if re.search(r"\bcrew\b|\b2 tech", v):
+        parsed["labor_type"] = "crew"
+    elif re.search(r"\bsingle\b|\b1 tech", v):
+        parsed["labor_type"] = "single"
+    if (
+        re.search(r"\b(?:no|without) (?:parts|materials)\b", v)
+        or wait == "parts"
+        and v in ("none", "none.")
+    ):
+        parsed["parts"] = []
+        human["parts"] = []
+    elif wait == "parts" or re.search(r"\b(?:part[s]?|qty|quantity)\b|\d\s*x\s+", v):
+        candidates = part_in(request, m)
+        if len(candidates) == 1:
+            qty = re.search(r"\b(?:qty|quantity)\s*[:=]?\s*(\d+)|\b(\d+)\s*[x×]\s*", v)
+            if qty:
+                row = candidates[0]
+                quantity = int(qty[1] or qty[2])
+                prior = [p for p in d.get("parts", []) if p["part_id"] != row["id"]]
+                parsed["parts"] = prior + [{"part_id": row["id"], "quantity": quantity}]
+                human["parts"] = parsed["parts"]
+    d.update(parsed)
+    request.state.moses_user_inputs = [m]
+    request.state.moses_document_human_details = human
+    if admin:
+        if t.get("draft"):
+            r = drafts.update_draft(request, t["draft"], t["draft_version"], parsed)
+        else:
+            r = drafts.prepare(request, "estimate", job["id"], d)
+        draft = r["draft"]
+        t.update(draft=draft["id"], draft_version=draft["version"])
+        t["draft_card"] = {
+            k: draft.get(k)
+            for k in (
+                "id",
+                "version",
+                "document_type",
+                "job_number",
+                "job_id",
+                "customer",
+                "summary",
+                "missing_fields",
+            )
+        }
+    else:
+        t["human"] = {
+            **{k: v for k, v in t.get("human", {}).items() if k not in parsed},
+            **human,
+        }
+        request.state.moses_user_inputs = t["inputs"]
+        request.state.moses_document_human_details = t["human"]
+        draft = sources.build_staff_estimate(request, job, d)
+        t["reviewed_editor"] = draft["editor"]
+    missing = draft["missing_fields"]
+    if missing:
+        label = missing[0]
+        slots = [
+            ("proposed work", "scope", "What work should the estimate cover?"),
+            (
+                "select exact",
+                "parts",
+                "What catalog part number and quantity should I include? Say “2 × PART-NUMBER” or “no parts”.",
+            ),
+            ("labor setup", "labor_type", "Single technician or crew?"),
+            ("labor hours", "labor_hours", "How many labor hours?"),
+            ("trip quantity", "trip_quantity", "How many trips?"),
+            ("fuel quantity", "fuel_quantity", "How many fuel charges?"),
+            ("freight amount", "freight_amount", "What’s the freight amount?"),
+            ("applicable sales tax", "tax_rate", "What sales tax percentage applies?"),
+            ("payment terms", "terms", "What payment terms should I use?"),
+        ]
+        for prefix, key, question in slots:
+            if label.lower().startswith(prefix):
+                return ask(
+                    t, key, f"Estimate draft · Job #{job['job_number']}. " + question
+                )
+        return ask(t, "details", "The saved draft still needs: " + label + ".")
+    editor = draft["editor"]
+    items = editor["items"]
+    rate = editor["tax_rate"]
+    subtotal = sum(i["qty"] * i["rate"] for i in items)
+    tax = (
+        sum(i["qty"] * i["rate"] for i in items if i.get("taxable", True)) * rate / 100
+    )
+    lines = [
+        f"Save an estimate for {editor['customer']} · Job #{job['job_number']}?",
+        editor["address"],
+        editor["work"],
+    ]
+    lines.extend(
+        f"{i['qty']:g} × {i['description']} @ \u0024{i['rate']:,.2f}" for i in items
+    )
+    lines.extend(
+        [
+            f"Subtotal \u0024{subtotal:,.2f} · tax {rate:g}% (\u0024{tax:,.2f}) · total \u0024{subtotal + tax:,.2f}",
+            editor["terms"],
+        ]
+    )
+    return review(t, "\n".join(lines))
+
+
+def advance(request, t, m, pointer, commit):
+    kind = t["kind"]
+    if kind == "stock":
+        return stock(request, t, m, commit)
+    was_waiting = t.get("wait") == "job"
+    if commit:
+        job = request.app.state.calendar_store.get_job(t["job"])
+        if not visible_job(request, job):
+            raise HTTPException(403, "You no longer have access to this job.")
+    else:
+        if kind == "send" and not t.get("job") and not pointer:
+            reference = re.search(r"\bRE\d{5,}\b", m, re.I)
+            if reference:
+                docs = [
+                    r
+                    for r in request.app.state.documents_store.list_documents()
+                    if str(r.get("number")).upper() == reference[0].upper()
+                    and r.get("type") == "estimate"
+                ]
+                if len(docs) == 1:
+                    pointer = docs[0].get("job_id")
+        job, question = find_job(request, t, m, pointer)
+        if not job:
+            return question
+        if was_waiting:
+            m = " ".join(t["inputs"])
+    if kind == "form":
+        return completion(request, t, m, job, commit)
+    if kind == "estimate":
+        return estimate(request, t, m, job, commit)
+    return correspondence(request, t, m, job, commit)

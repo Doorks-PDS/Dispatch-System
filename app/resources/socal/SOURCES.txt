@@ -1,0 +1,7 @@
+Street names, address ranges, parity and ZIP codes: US Census Bureau 2025 TIGER/Line, ADDRFEAT.
+https://www2.census.gov/geo/tiger/TIGER2025/ADDRFEAT/
+Counties: San Diego, Orange, Riverside, Los Angeles, San Bernardino, Ventura, Imperial,
+Santa Barbara, Kern and San Luis Obispo. A street-range match does not verify a building or unit.
+Postal place names: GeoNames US postal codes, https://download.geonames.org/export/zip/US.zip
+Used under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+Filtered to California and joined by ZIP. Postal place may differ from municipality.

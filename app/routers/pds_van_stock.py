@@ -550,7 +550,7 @@ class Movement(BaseModel):
     employee_id: str = Field(min_length=1, max_length=120)
     part_id: str = Field(min_length=1, max_length=120)
     quantity: int = Field(ge=0, le=100000)
-    movement: Literal['load', 'return', 'used', 'count']
+    movement: Literal['load', 'return', 'used', 'count', 'receive']
     reason: str = Field(min_length=3, max_length=300)
     request_id: str = Field(min_length=8, max_length=120)
 
@@ -580,6 +580,8 @@ def _apply_movement(payload: Movement, request: Request, actor: str):
             if warehouse[payload.part_id] < payload.quantity:
                 raise HTTPException(409, 'Insufficient warehouse stock')
             delta, warehouse_delta = payload.quantity, -payload.quantity
+        elif payload.movement == 'receive':
+            delta, warehouse_delta = payload.quantity, 0
         elif payload.movement == 'return':
             if existing < payload.quantity:
                 raise HTTPException(409, 'Cannot return more than van stock')
@@ -590,7 +592,7 @@ def _apply_movement(payload: Movement, request: Request, actor: str):
             delta, warehouse_delta = -payload.quantity, 0
         else:  # Explicit physically verified count; not a warehouse transfer.
             delta, warehouse_delta = payload.quantity - existing, 0
-        source_status = ('opening_or_adjusted_count_unverified' if delta != 0 else 'count_confirmed_no_change') if payload.movement == 'count' else ('warehouse_transfer' if payload.movement in ('load','return') else 'job_consumption')
+        source_status = ('opening_or_adjusted_count_unverified' if delta != 0 else 'count_confirmed_no_change') if payload.movement == 'count' else ('warehouse_transfer' if payload.movement in ('load','return') else 'supplier_receipt' if payload.movement == 'receive' else 'job_consumption')
         event = {'id': uuid.uuid4().hex, 'request_id': payload.request_id,
                  'employee_id': payload.employee_id, 'part_id': payload.part_id,
                  'quantity': payload.quantity, 'movement': payload.movement,
@@ -633,7 +635,7 @@ def change_history(request: Request, limit: int = 100):
 def movement(payload: Movement, request: Request):
     # Field staff may record only *their own* van's actual usage or count.
     # Warehouse transfers and inter-van transfers remain office-managed.
-    if payload.movement in ('load', 'return'):
+    if payload.movement in ('load', 'return', 'receive'):
         actor = _guard(request, write=True)
     else:
         actor = _van_write(request, payload.employee_id)

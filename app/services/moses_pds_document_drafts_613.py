@@ -380,3 +380,32 @@ def link_saved_document(request, draft_id, version, document_id):
                    updated_at=_now(), updated_by=_actor(request))
         _write(path, rows)
     return {"saved_document": verified, "draft": _card(row), "duplicate": False}
+
+
+def issue_chat_estimate(request, draft_id, version, command_id):
+    """A confirmed, owner-bound chat turn can file exactly its reviewed draft."""
+    from app.routers.documents import DocCreate, _document_permission
+    from app.services.pds_sick_leave import office_today
+    _guard(request)
+    _document_permission(request, None, "estimate")
+    path = _path(request)
+    with _lock(path):
+        rows = _read(path)
+        row = _find(rows, draft_id)
+        if row["document_type"] != "estimate" or row["created_by"] != _actor(request):
+            raise HTTPException(403, "This is not your estimate draft")
+        if row["state"] == "filed" and row.get("issue_command") == command_id:
+            return _saved_document(request, row, row["saved_document"]["id"])
+        _version(row, version)
+        job = _job(request, row["job_id"])
+        current = _build(request, "estimate", job, row["details"], row.get("evidence", []), row.get("human_details", {}))
+        if (current["missing_fields"] or _hash(current["sources"]) != row["source_digest"]
+                or _hash(current["editor"]) != _hash(row["built"]["editor"])):
+            raise HTTPException(409, "Job, parts or pricing changed. Review the estimate again.")
+        payload = DocCreate(**current["editor"], date=office_today().isoformat()).model_dump()
+        doc = request.app.state.documents_store.create_pdf("estimate", payload, command_id=command_id)
+        verified = _saved_document(request, row, doc["filename"])
+        row.update(state="filed",saved_document=verified,version=version+1,updated_at=_now(),
+                   updated_by=_actor(request),issue_command=command_id)
+        _write(path,rows)
+        return verified

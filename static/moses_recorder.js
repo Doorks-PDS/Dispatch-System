@@ -26,6 +26,12 @@
     const file = document.createElement('input');
     file.type = 'file'; file.accept = 'audio/*,video/mp4,video/webm'; file.hidden = true;
     extra.append(file); controls.append(extra);
+    const meter = document.createElement('span');
+    meter.className = 'moses-recording-clock'; meter.hidden = true;
+    meter.setAttribute('aria-hidden','true');
+    extra.prepend(meter);
+    let clock;
+    button.classList.add('moses-mic-icon');
     const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
     let state = 'idle', token = 0, sessionScope, clip = null, url = '', stream = null;
     let recorder = null, controller = null, limitTimer, observer;
@@ -33,9 +39,22 @@
     const setState = value => {
       state = value;
       button.disabled = value === 'uploading' || value === 'stopping' || value === 'failed';
-      button.textContent = ({recording:'Stop recording', requesting:'Cancel microphone',
+      const label = ({recording:'Stop recording', requesting:'Cancel microphone',
         stopping:'Finishing…', uploading:'Transcribing…'})[value] ||
         (canRecord ? (clip ? 'Record more' : idleLabel) : 'Choose audio clip');
+      button.setAttribute('aria-label', label); button.title = label;
+      button.dataset.captureState = value;
+      button.textContent = label;
+      clearInterval(clock);
+      meter.hidden = value !== 'recording';
+      if (!meter.hidden) {
+        const started = Date.now();
+        const tick = () => {
+          const seconds = Math.floor((Date.now() - started) / 1000);
+          meter.textContent = '● Recording ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0');
+        };
+        tick(); clock = setInterval(tick, 1000);
+      }
       listen.hidden = !clip; retry.hidden = clear.hidden = value !== 'failed';
       onState?.(value);
     };

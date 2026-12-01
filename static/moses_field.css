@@ -3,7 +3,7 @@
 #workspaceMosesPanel .moses-voice-inline [hidden],
 .moses-clip-controls [hidden], .pds-sick-review [hidden] { display:none!important }
 .moses-clip-controls, .pds-sick-actions { display:inline-flex; flex-wrap:wrap; gap:6px }
-.moses-clip-controls:not(:has(button:not([hidden]))) { display:none }
+.moses-clip-controls:not(:has(button:not([hidden]),.moses-recording-clock:not([hidden]))) { display:none }
 .pds-sick-review { display:grid; gap:10px; padding:14px; margin:8px 0; border:1px solid #c8dcd6; border-radius:12px; background:#fff; color:#25443d }
 .pds-sick-review label { display:grid; gap:4px; font-size:13px; font-weight:600 }
 .pds-sick-review .input { width:100%; min-width:0; box-sizing:border-box }

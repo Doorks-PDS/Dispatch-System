@@ -26,23 +26,24 @@
     return response;
   }
   function ask(text) {
-    if (!isAdmin()) return;
+    if (!isPds()) return;
     const panel = document.getElementById('workspaceMosesPanel');
     if (panel?.hidden) document.getElementById('workspaceMosesBubble')?.click();
     const input = document.getElementById('mosesChatMessage');
     if (input) { input.value = text; input.focus(); }
   }
-  function jobContext() {
-    if (!isAdmin() || !ticket?.host?.isConnected) return {};
+  function taskJobContext() {
+    if (!isPds() || !ticket?.host?.isConnected) return {};
     if (ticket.host.closest('[hidden]')) return {};
     return {job_id: ticket.id};
   }
+  function jobContext() { return isAdmin() ? taskJobContext() : {}; }
   function syncContext() {
     if (document.body.dataset.platform !== observedPlatform) {
       observedPlatform = document.body.dataset.platform;
       ticket = null;
     }
-    const available = !!jobContext().job_id;
+    const available = !!taskJobContext().job_id;
     if (contextRow) {
       if (contextRow.hidden !== !available) contextRow.hidden = !available;
       const label = contextRow.querySelector('span');
@@ -52,7 +53,7 @@
     document.querySelectorAll('[data-moses-saved-work]').forEach(element => { if (element.hidden !== !isAdmin()) element.hidden = !isAdmin(); });
   }
   function markTicket(host, job) {
-    if (!isAdmin() || !host || !job?.id) return;
+    if (!isPds() || !host || !job?.id) return;
     observedPlatform = document.body.dataset.platform;
     ticket = {id:String(job.id), label:[job.job_number ? 'Job #' + job.job_number : 'Saved job', job.customer].filter(Boolean).join(' · '), host};
     syncContext();
@@ -283,5 +284,5 @@
     }
     if (scheduled) return; scheduled=true; requestAnimationFrame(() => { scheduled=false; syncContext(); });
   }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['data-platform','hidden']});
-  window.MosesOffice613={attach,markTicket,jobContext,scopeToken,appendDraftCard,appendWorkPlan,appendJobProposal,openDraft,openPlan,openJobProposal,openSavedWork,ask,api,node,button,status,dialog};
+  window.MosesOffice613={attach,markTicket,jobContext,taskJobContext,scopeToken,appendDraftCard,appendWorkPlan,appendJobProposal,openDraft,openPlan,openJobProposal,openSavedWork,ask,api,node,button,status,dialog};
 }());
