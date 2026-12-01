@@ -1,6 +1,6 @@
 """Office-admin approval workflow for PDS Scheduler notification email."""
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.services import pds_schedule_notifications as notifications
 
 router=APIRouter(prefix='/pds-schedule-notifications',tags=['pds-schedule-notifications'])
@@ -36,9 +36,25 @@ from typing import Literal
 
 class CrewReminder(BaseModel):
     day: date
-    channels: list[Literal["email", "sms"]]
+    channels: list[Literal["email", "sms"]] = Field(min_length=1, max_length=2)
+    recipient_ids: list[str] | None = Field(default=None, max_length=200)
+    quick_message: str = Field(default="", max_length=600)
+    job_id: str = Field(default="", max_length=100)
+    visit_id: str = Field(default="", max_length=100)
+    fingerprint: str = Field(default="", max_length=64)
+
+    def options(self):
+        return self.model_dump(exclude={"day", "channels", "fingerprint"})
+
+
+@router.post('/staff/reminder-preview')
+def staff_preview(payload: CrewReminder, request: Request):
+    from app.services.pds_crew_reminders import run
+    return run(request, payload.day.isoformat(), payload.channels, preview=True, **payload.options())
+
 
 @router.post('/staff/remind')
 def staff_reminder(payload: CrewReminder, request: Request):
     from app.services.pds_crew_reminders import run
-    return run(request, payload.day.isoformat(), payload.channels, send=True)
+    return run(request, payload.day.isoformat(), payload.channels, send=True,
+               expected=payload.fingerprint, **payload.options())

@@ -9701,7 +9701,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const toMonday=(value)=>{const d=new Date(value+'T12:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));return d.toISOString().slice(0,10)};
     const isoDate=(d)=>{const local=new Date(d.getTime()-d.getTimezoneOffset()*60000);return local.toISOString().slice(0,10)};
     let start=toMonday(isoDate(new Date())), selectedDay=isoDate(new Date());dayField.value=selectedDay;
-    if(['office','office_admin'].includes(currentUser?.role))controls.append(window.PdsWork617.reminders(fetchJSON,()=>dayField.value));
+    const staffReminders=window.PdsWork617.reminders(fetchJSON,()=>dayField.value);
+    controls.append(staffReminders);
     const move=(n)=>{const d=new Date(start+'T12:00:00');d.setDate(d.getDate()+n*7);start=isoDate(d);const pick=new Date(selectedDay+'T12:00:00');pick.setDate(pick.getDate()+n*7);selectedDay=isoDate(pick);dayField.value=selectedDay;refresh()};
     prev.onclick=()=>move(-1);next.onclick=()=>move(1);today.onclick=()=>{selectedDay=isoDate(new Date());dayField.value=selectedDay;start=toMonday(selectedDay);refresh()};
     scope.onchange=()=>refresh();weekends.onchange=()=>refresh();dayField.onchange=()=>{if(!dayField.value)return;selectedDay=dayField.value;start=toMonday(selectedDay);refresh()};
@@ -9747,7 +9748,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       };
     };
     let generation=0;
-    async function refresh(){const version=++generation;notice.textContent='Loading current PDS dispatches…';board.replaceChildren();
+    async function refresh(){
+      staffReminders.syncScope();
+      const version=++generation;notice.textContent='Loading current PDS dispatches…';board.replaceChildren();
       try{const [result,people,absences]=await Promise.all([fetchJSON('/pds-scheduling/week?start='+encodeURIComponent(start)),fetchJSON('/pds-scheduling/assignable-staff'),
           apiListTimeOff({status:'approved',limit:5000}).catch(()=>null)]);
         if(version!==generation || !root.isConnected)return;

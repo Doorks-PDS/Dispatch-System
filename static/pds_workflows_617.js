@@ -8,29 +8,173 @@
     return el;
   }
   const post=(api,url,body)=>api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  function reminders(api, getDay) {
-    const host=node('details','','pds-reminder-picker');
-    host.append(node('summary','🔔 Reminders','btn'));
-    const panel=node('div','','pds-day-reminders');host.append(panel);
-    const date=node('input','','input');date.type='date';date.setAttribute('aria-label','Crew reminder date');
-    const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
-    const next=new Date(today+'T12:00:00Z');next.setUTCDate(next.getUTCDate()+1);date.value=next.toISOString().slice(0,10);
-    const channels=node('select','','input');channels.setAttribute('aria-label','Reminder delivery');
-    for(const [label,value] of [['Email + text','both'],['Email','email'],['Text','sms']])channels.add(new Option(label,value));
-    const send=node('button','Send reminders','btn');const status=node('div','','hint');status.setAttribute('role','status');
-    if(!getDay)panel.append(date);panel.append(channels,send,status);
+  function reminders(api, getDay, getVisit) {
+    const host = node('details', '', 'pds-reminder-picker');
+    host.append(node('summary', getVisit ? 'Staff reminder' : '🔔 Reminders', 'btn'));
+    const panel = node('div', '', 'pds-reminder-composer');
+    const form = node('fieldset');
+    const field = (name, control) => {
+      const label = node('label', name, 'reminder-field');
+      label.append(control);
+      return label;
+    };
+    const date = node('input');
+    date.type = 'date';
+    const today = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Los_Angeles'}).format(new Date());
+    const tomorrow = new Date(today+'T12:00:00Z');
+    tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
+    date.value = tomorrow.toISOString().slice(0,10);
+    date.setAttribute('aria-label', 'Crew reminder date');
+    const channels = node('select');
+    channels.setAttribute('aria-label', 'Reminder delivery');
+    for (const [name,value] of [['Email + text','both'], ['Email','email'], ['Text','sms']])
+      channels.add(new Option(name,value));
+    const options = node('div', '', 'reminder-options');
+    if (!getDay) options.append(field('Date', date));
+    options.append(field('Send by', channels));
+    const people = node('fieldset', '', 'reminder-people');
+    const message = node('textarea');
+    message.rows = 1;
+    message.maxLength = 600;
+    message.placeholder = 'Pick up the hinges at the shop before your first stop.';
+    const preview = node('details', '', 'reminder-preview');
+    const previewText = node('div');
+    preview.append(node('summary','Preview reminders'), previewText);
+    const send = node('button','Send reminders','btn');
+    const status = node('div','','hint');
+    status.setAttribute('role','status');
+    form.append(options, people, field('Quick message (optional)',message), preview, send);
+    panel.append(form,status);
+    host.append(panel);
+    let revision = 0, timer, scopeKey, selected = null, lastPreview, sending = false;
+    function scope() {
+      return {day:getDay ? getDay() : date.value, ...(getVisit ? getVisit() : {})};
+    }
+    function payload() {
+      const {day,job_id,visit_id} = scope();
+      return {day,job_id,visit_id,channels:channels.value === 'both' ? ['email','sms'] : [channels.value],
+        recipient_ids:selected === null ? null : [...selected], quick_message:message.value.trim()};
+    }
+    function showPeople(items) {
+      const previousFocus = document.activeElement?.dataset?.recipient;
+      people.replaceChildren(node('legend','Send to'));
+      if (items.length > 2) {
+        const all = selected.size === items.length;
+        const toggleAll=node('button',all ? 'Clear selection' : 'Select all','btn');
+        toggleAll.onclick=()=>{
+          selected=new Set(all ? [] : items.map(p=>p.id));
+          showPeople(items);queuePreview();
+        };
+        people.append(toggleAll);
+      }
+      for (const person of items) {
+        const box = node('input'); box.type='checkbox'; box.checked=selected.has(person.id);
+        box.dataset.recipient=person.id;
+        const label=node('label');label.append(box,document.createTextNode(person.name));people.append(label);
+        box.onchange=()=>{
+          if (box.checked) selected.add(person.id); else selected.delete(person.id);
+          if (items.length > 2) showPeople(items);
+          queuePreview();
+        };
+        if (previousFocus===person.id) box.focus();
+      }
+    }
+    const channelLabel = value => value === 'sms' ? 'Text' : 'Email';
+    function describe(row) { return [row.employee, channelLabel(row.channel), row.status].join(' · '); }
+    async function load(version) {
+      const current = scope();
+      const error = current.error || (!current.day && 'Choose a schedule date.');
+      if (error) { status.textContent=error; return; }
+      const data = payload();
+      try {
+        const result = await post(api,'/pds-schedule-notifications/staff/reminder-preview',data);
+        if (version !== revision || !host.open) return;
+        if (selected === null) selected=new Set(result.recipients.map(p=>p.id));
+        showPeople(result.recipients);
+        previewText.replaceChildren();
+        for (const row of result.results) {
+          previewText.append(node('strong',describe(row)),node('pre',row.text));
+        }
+        preview.hidden = result.results.length===0;
+        lastPreview = {payload:{...data,recipient_ids:[...selected]}, fingerprint:result.fingerprint};
+        const ready = result.results.filter(row=>row.status==='Ready').length;
+        send.disabled = !ready;
+        if (!result.recipients.length) status.textContent = 'No published crew reminders for this date.';
+        else if (!selected.size) status.textContent = 'Select at least one technician.';
+        else if (!ready) status.textContent = result.results.map(describe).join('\n') || 'No reminders for this delivery method.';
+        else status.textContent = result.results.filter(row=>row.status!=='Ready').map(describe).join('\n');
+      } catch (error) {
+        if (version === revision) {
+          status.textContent=error.message || String(error);
+          retry.hidden=false;
+        }
+      }
+    }
+    function queuePreview(delay=0) {
+      clearTimeout(timer);
+      const version=++revision;
+      lastPreview=null;send.disabled=true;preview.hidden=true;retry.hidden=true;
+      if (!host.open || sending) return;
+      status.textContent='Checking reminders…';
+      timer=setTimeout(()=>load(version),delay);
+    }
+    const retry=node('button','Refresh recipients','btn');
+    retry.hidden=true;panel.append(retry);
+    // Reload the roster without broadening a prior explicit selection after a change.
+    async function refreshRoster() {
+      clearTimeout(timer);
+      const version=++revision;
+      lastPreview=null;send.disabled=true;retry.hidden=true;preview.hidden=true;
+      try {
+        const current=scope();
+        if(current.error) {status.textContent=current.error;return;}
+        const result=await post(api,'/pds-schedule-notifications/staff/reminder-preview',
+          {...payload(),recipient_ids:null,quick_message:''});
+        if(version!==revision || !host.open)return;
+        const available=result.recipients.map(p=>p.id);
+        selected=new Set(available.filter(id=>selected===null || selected.has(id)));
+        showPeople(result.recipients);
+        queuePreview();
+      } catch (error) {
+        if(version===revision){status.textContent=error.message || String(error);retry.hidden=false;}
+      }
+    }
+    retry.onclick=refreshRoster;
+    host.syncScope=()=>{
+      const key=JSON.stringify(scope());
+      if (key===scopeKey) return;
+      scopeKey=key;selected=null;message.value='';people.replaceChildren();
+      queuePreview();
+    };
+    host.ontoggle=()=>{
+      const same=scopeKey===JSON.stringify(scope());
+      host.syncScope();
+      if(same)queuePreview();
+    };
+    date.onchange=host.syncScope;
+    channels.onchange=()=>queuePreview();
+    message.oninput=()=>queuePreview(220);
+    send.disabled=true;
     send.onclick=async()=>{
-      const day=getDay?getDay():date.value;
-      if(!day){status.textContent='Choose a schedule date.';return;}
-      send.disabled=true;status.textContent='Sending staff schedules…';
-      try{
-        const result=await post(api,'/pds-schedule-notifications/staff/remind',{day,channels:channels.value==='both'?['email','sms']:[channels.value]});
-        status.replaceChildren();
-        if(!result.results.length){status.textContent='No assigned stops or changes for '+day+'.';return;}
-        const details=node('details');const n=result.results.filter(r=>r.status==='Submitted').length;
-        details.append(node('summary',n+' submitted · '+day+' · View results'));
-        result.results.forEach(r=>details.append(node('div',[r.employee,r.channel,r.status].join(' · '))));status.append(details);
-      }catch(err){status.textContent=err.message;}finally{send.disabled=false;}
+      if(sending || !lastPreview) return;
+      const key=JSON.stringify(scope());
+      if(key!==scopeKey){host.syncScope();return;}
+      const draft=lastPreview, version=++revision;
+      sending=true;form.disabled=true;send.disabled=true;lastPreview=null;
+      status.textContent='Sending…';
+      try {
+        const result=await post(api,'/pds-schedule-notifications/staff/remind',
+          {...draft.payload,fingerprint:draft.fingerprint});
+        if(version===revision) {
+          status.textContent=result.results.map(describe).join('\n');
+          preview.hidden=true;
+        }
+      } catch (error) {
+        if(version===revision){status.textContent=error.message || String(error);retry.hidden=false;}
+      } finally {
+        sending=false;form.disabled=false;
+        if(version!==revision && host.open)queuePreview();
+      }
     };
     return host;
   }

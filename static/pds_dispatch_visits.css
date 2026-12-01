@@ -27,3 +27,20 @@
 .visit-instructions label {display:grid; gap:3px; margin:8px 0; font-size:13px}
 .visit-instructions textarea {width:100%; box-sizing:border-box; resize:vertical; font:inherit}
 .pds-visit-instruction-text {white-space:pre-line; overflow-wrap:anywhere; margin:6px 0; font-size:14px}
+
+.pds-reminder-composer {box-sizing:border-box;display:grid;gap:6px;margin:6px 0;width:min(100%,30rem);max-width:100%;text-align:left}
+.pds-reminder-composer>fieldset,.pds-reminder-composer .reminder-people {border:0;padding:0;margin:0;min-width:0}
+.pds-reminder-composer>fieldset {display:grid;gap:8px}
+.pds-reminder-composer .reminder-options,.pds-reminder-composer .reminder-people {display:flex;gap:5px 10px;align-items:end;flex-wrap:wrap}
+.pds-reminder-composer .reminder-field {display:grid;gap:3px;font-size:13px;font-weight:600;color:#354552}
+.pds-reminder-composer legend {padding:0;font-weight:600;font-size:13px}
+.pds-reminder-composer .reminder-people label {display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer}
+.pds-reminder-composer .reminder-people input[type=checkbox] {width:16px;height:16px;min-height:0;margin:0}
+.pds-reminder-composer .reminder-field :is(select,input),.pds-visit-editor .visit-instructions select {width:auto;max-width:100%;min-height:32px;padding:4px 7px}
+.pds-reminder-composer .reminder-field textarea,.pds-visit-editor .visit-instructions textarea {box-sizing:border-box;width:100%;height:2.6em;min-height:2.6em;margin:0;padding:6px 8px;resize:vertical;font:inherit;line-height:1.35}
+.pds-reminder-composer button {justify-self:start}
+.pds-reminder-composer pre {margin:4px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.pds-reminder-composer [role=status] {white-space:pre-line}
+.pds-reminder-composer .reminder-preview {font-size:13px}
+.pds-reminder-composer [hidden] {display:none!important}
+.pds-visit-editor>.pds-reminder-picker {margin:6px 0}

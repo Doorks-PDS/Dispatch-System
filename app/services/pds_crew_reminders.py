@@ -56,6 +56,8 @@ class Stop(NamedTuple):
     address: str
     number: str
     instructions: tuple[str, ...] = ()
+    job_id: str = ""
+    visit_id: str = ""
 
     def text_line(self):
         line = " · ".join(x for x in (self.slot, self.customer, self.address, self.number) if x)
@@ -75,7 +77,8 @@ def daily_stops(request, day):
         stop = Stop(label, str(j.get("customer") or ""), str(j.get("address") or ""),
                     "#" + str(j["job_number"]) if j.get("job_number") else "")
         for ident in ids - {None, ""}:
-            personal = stop._replace(instructions=tuple(instruction_lines(j, ident)))
+            personal = stop._replace(instructions=tuple(instruction_lines(j, ident)),
+                                     job_id=str(j.get("id") or ""), visit_id=j["visit_id"])
             people.setdefault(str(ident), []).append((clock, personal.text_line(), personal))
     return {ident: [item[2] for item in sorted(rows)] for ident, rows in people.items()}
 
@@ -84,12 +87,16 @@ def itineraries(request, day):
     return {ident: [stop.text_line() for stop in stops] for ident, stops in daily_stops(request, day).items()}
 
 
-def schedule_email(day, name, stops):
+def schedule_email(day, name, stops, quick_message=""):
     when = date.fromisoformat(day)
     heading = f"{when:%A, %B} {when.day}, {when.year}"
     subject = f"PDS schedule · {name} · {when:%a, %b} {when.day}"
     text = [f"{name} — {heading}"]
     sections = []
+    if quick_message:
+        text.append(quick_message)
+        sections.append('<tr><td style="padding:8px 2px 14px;white-space:pre-line">'
+                        + escape(quick_message) + '</td></tr>')
     for stop in stops:
         text.append("\n".join(x for x in (stop.slot, stop.customer, stop.address,
                                           f"Job {stop.number}" if stop.number else "", *stop.instructions) if x))
@@ -161,32 +168,68 @@ def submit(channel, destination, day, body):
     return ",".join(receipts)
 
 
-def run(request, day, channels, *, send=False, expected=""):
+def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
+        quick_message="", job_id="", visit_id="", preview=False):
     guard(request)
     day = date.fromisoformat(day).isoformat()
-    if not channels or set(channels)-{"email","sms"}: raise HTTPException(422,"Choose email, text, or both")
+    if not channels or set(channels) - {"email", "sms"}:
+        raise HTTPException(422, "Choose email, text, or both")
+    quick_message = quick_message.strip()
+    if bool(job_id) != bool(visit_id):
+        raise HTTPException(422, "Choose a saved visit.")
+    if len(quick_message) > 600:
+        raise HTTPException(422, "Keep the quick message to 600 characters.")
+    if send and (quick_message or job_id) and recipient_ids is None:
+        raise HTTPException(422, "Select the technicians who should receive this reminder.")
     roster, visits = contacts(request), daily_stops(request, day)
     results, plan = [], []
     with closing(database(request)) as db:
-        prior = {r[0] for r in db.execute("SELECT DISTINCT person FROM reminders WHERE day=?", (day,))}
-        for ident in sorted(visits.keys() | prior):
-            person=roster.get(ident, {})
+        if job_id:
+            on_visit = {ident: stop for ident, stops in visits.items() for stop in stops
+                        if stop.job_id == job_id and stop.visit_id == visit_id}
+            eligible = set(on_visit)
+        else:
+            previous = db.execute("SELECT DISTINCT person FROM reminders WHERE day=?", (day,))
+            eligible = set(visits) | {row[0] for row in previous}
+        audience = [{"id": ident, "name": roster.get(ident, {}).get("name") or "Unmatched staff " + ident}
+                    for ident in sorted(eligible, key=lambda i: (roster.get(i, {}).get("name", "").casefold(), i))]
+        selected = eligible if recipient_ids is None else set(recipient_ids)
+        if selected - eligible:
+            raise HTTPException(409, "The selected crew changed. Review the recipients again.")
+        if send and recipient_ids is not None and not selected:
+            raise HTTPException(422, "Select at least one technician.")
+        for ident in sorted(selected):
+            person = roster.get(ident, {})
+            stops = visits.get(ident, [])
+            lines = [stop.text_line() for stop in stops]
+            note = quick_message
+            if note and job_id:
+                stop = on_visit[ident]
+                note = " · ".join(filter(None, (stop.customer, stop.number))) + "\n" + note
             for channel in sorted(set(channels)):
-                last=db.execute("SELECT * FROM reminders WHERE day=? AND person=? AND channel=? ORDER BY id DESC LIMIT 1",(day,ident,channel)).fetchone()
-                stops=visits.get(ident, [])
-                lines=[stop.text_line() for stop in stops]
-                if not lines and not last: continue
-                destination=person.get(channel) or ""
-                body="Priority Door Systems · "+day+"\n"+("\n".join(lines) if lines else "No assigned stops. Your previous schedule has changed.")
-                if channel=="sms" and len(body)>1480 and not any(stop.instructions for stop in stops):
-                    body="Priority Door Systems · "+day+f"\n{len(lines)} scheduled stops. Open your PDS To-Do List for your full itinerary.\n"+lines[0][:350]
-                signature=hashlib.sha256(json.dumps([ident,destination,lines,body],ensure_ascii=False).encode()).hexdigest()
-                # Keep delivered signatures stable across email layout changes.
+                last = db.execute("SELECT 1 FROM reminders WHERE day=? AND person=? AND channel=? LIMIT 1",
+                                  (day, ident, channel)).fetchone()
+                if not lines and not last:
+                    continue
+                destination = person.get(channel) or ""
+                header = "Priority Door Systems · " + day
+                itinerary = "\n".join(lines) if lines else "No assigned stops. Your previous schedule has changed."
+                body = header + "\n" + itinerary
+                if channel == "sms" and len(body) > 1480 and not any(stop.instructions for stop in stops):
+                    body = header + f"\n{len(lines)} scheduled stops. Open your PDS To-Do List for your full itinerary.\n" + lines[0][:350]
+                # The pre-6.24 signature identifies the underlying itinerary. A quick
+                # message is part of this delivery, never a saved instruction for later.
+                signature = hashlib.sha256(json.dumps([ident, destination, lines, body], ensure_ascii=False).encode()).hexdigest()
+                if note:
+                    signature += ":" + hashlib.sha256(note.encode()).hexdigest()
+                    body = f"{header}\n{note}\n\n{itinerary}"
                 if channel == "email":
-                    body = schedule_email(day, person.get("name") or "Crew schedule", stops)
-                reason=channel_ready(request,channel,destination)
-                if destination and sum(p.get(channel)==destination for p in roster.values())>1: reason="Shared staff contact — review"
-                plan.append((ident,person.get("name") or "Unmatched staff "+ident,channel,destination,signature,body,reason))
+                    body = schedule_email(day, person.get("name") or "Crew schedule", stops, note)
+                reason = channel_ready(request, channel, destination)
+                if destination and sum(p.get(channel) == destination for p in roster.values()) > 1:
+                    reason = "Shared staff contact — review"
+                plan.append((ident, person.get("name") or "Unmatched staff " + ident,
+                             channel, destination, signature, body, reason))
         token=hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
         if expected and token!=expected: raise HTTPException(409,"Schedule or contacts changed. Review the current reminders again.")
         for ident,name,channel,destination,signature,body,reason in plan:
@@ -195,7 +238,18 @@ def run(request, day, channels, *, send=False, expected=""):
                 last=db.execute("SELECT * FROM reminders WHERE day=? AND person=? AND channel=? ORDER BY id DESC LIMIT 1",(day,ident,channel)).fetchone()
                 state=reason or "Ready"
                 if last and last["status"]=="review": state="Check provider before resending"
-                elif last and last["signature"]==signature: state="Already submitted"
+                elif last and (last["signature"] == signature or last["signature"].split(":")[0] == signature):
+                    state="Already submitted"
+                elif last and last["signature"].split(":")[0] == signature.split(":")[0]:
+                    # A delayed retry of an earlier note must not send it again after
+                    # another note on the same itinerary. A changed itinerary starts a new run.
+                    base = signature.split(":")[0]
+                    found = db.execute("""SELECT 1 FROM reminders WHERE day=? AND person=? AND channel=?
+                        AND signature=? AND status='submitted' AND id>COALESCE((SELECT MAX(id) FROM reminders
+                        WHERE day=? AND person=? AND channel=? AND substr(signature,1,64)<>?),0) LIMIT 1""",
+                        (day,ident,channel,signature,day,ident,channel,base)).fetchone()
+                    if found:
+                        state="Already submitted"
                 if send and state=="Ready":
                     receipt=db.execute("INSERT INTO reminders(day,person,channel,signature,status,actor) VALUES(?,?,?,?,'review',?)",(day,ident,channel,signature,str(request.state.auth_user["id"]))).lastrowid
             if send and state=="Ready":
@@ -207,7 +261,12 @@ def run(request, day, channels, *, send=False, expected=""):
                     with db: db.execute("UPDATE reminders SET provider_id=?,status='submitted' WHERE id=?",(provider_id,receipt))
                     state="Submitted"
             results.append({"employee":name,"channel":channel,"status":state})
-    return {"day":day,"results":results,"fingerprint":token}
+            if preview:
+                results[-1].update(person_id=ident, text=body["text"] if channel=="email" else body)
+    result = {"day":day,"results":results,"fingerprint":token}
+    if preview:
+        result["recipients"] = audience
+    return result
 
 
 def conversation(request, task, message, commit):
