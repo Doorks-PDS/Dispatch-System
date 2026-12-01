@@ -95,6 +95,37 @@ def test_registration_can_check_certificate_at_profile_url(client, tmp_path):
     assert pairing.read_bytes() == saved
 
 
+def test_reset_keeps_installed_profile_and_rotates_only_credentials(client, tmp_path):
+    old = setup(client)
+    profile = client.get(BASE + '/company.qwc').content
+    ticket, file = rpc(client, 'authenticate', **old)
+    assert rpc(client, 'sendRequestXML', ticket=ticket, strCompanyFileName=file) == qbwc.QUERY
+    assert rpc(client, 'receiveResponseXML', ticket=ticket, response=result_xml()) == '100'
+    previous = desktop_status(client)
+    assert previous['verified_at']
+    result = client.post(BASE + '/reset-password', json={'confirm': True})
+    assert result.status_code == 200 and result.headers['Cache-Control'] == 'no-store'
+    new_password = result.json()['password']
+    assert len(new_password) >= 32 and new_password != old['strPassword']
+    assert client.get(BASE + '/company.qwc').content == profile
+    assert desktop_status(client) == previous
+    assert rpc(client, 'getLastError', ticket=ticket) == qbwc.EXPIRED
+    assert rpc(client, 'authenticate', **old) == ['', 'nvu']
+    user = {'strUserName': old['strUserName'], 'strPassword': new_password}
+    new_ticket, file = rpc(client, 'authenticate', **user)
+    assert new_ticket and file == FILE
+    assert rpc(client, 'sendRequestXML', ticket=new_ticket, strCompanyFileName=file) == qbwc.QUERY
+    assert new_password not in (tmp_path / 'pds_quickbooks_desktop.json').read_text()
+
+
+def test_password_reset_requires_existing_pairing_and_confirmation(client):
+    url = BASE + '/reset-password'
+    assert client.post(url, json={'confirm': True}).status_code == 409
+    user = setup(client)
+    assert client.post(url, json={'confirm': False}).status_code == 422
+    assert rpc(client, 'authenticate', **user)[1] == FILE
+
+
 def test_read_only_handshake_and_repeat(client, tmp_path):
     user = setup(client)
     assert rpc(client, 'serverVersion') == '6.21'
@@ -162,6 +193,7 @@ def test_only_pds_admin_can_manage_profile(client, role, workspace):
     assert client.post(BASE+'/pair',json={'company_file':FILE},headers=headers).status_code == 403
     assert client.get(BASE+'/company.qwc',headers=headers).status_code == 403
     assert client.post(BASE+'/disconnect',json={'confirm':True},headers=headers).status_code == 403
+    assert client.post(BASE+'/reset-password',json={'confirm':True},headers=headers).status_code == 403
 
 
 def test_requires_network_path_https_and_production_session_secret(client, monkeypatch):

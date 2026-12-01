@@ -102,6 +102,14 @@ def status(request):
             'verified_at': record.get('verified_at', ''), 'error': record.get('error', '')}
 
 
+def _issue_password(path, record):
+    password = secrets.token_urlsafe(27)
+    record['password_hash'] = _digest(password)
+    record.pop('session', None)
+    _store(path, record)
+    return {'password': password}
+
+
 def pair(request, company_file):
     _guard(request)
     target = _company_file(company_file)
@@ -109,10 +117,19 @@ def pair(request, company_file):
     with qb._lock(path):
         if qb._load(path)['items']:
             raise HTTPException(409, 'An office connector is already paired. Disconnect it to replace it.')
-        password = secrets.token_urlsafe(27)
-        _store(path, {'file': target, 'username': 'pds-' + uuid4().hex,
-                      'password_hash': _digest(password), 'origin': _origin()})
-    return {'password': password}
+        return _issue_password(path, {'file': target, 'username': 'pds-' + uuid4().hex, 'origin': _origin()})
+
+
+def reset_password(request):
+    _guard(request)
+    path = _path(request)
+    with qb._lock(path):
+        record = qb._load(path)['items']
+        if not record:
+            raise HTTPException(409, 'Create the office connector first.')
+        if record['origin'] != _origin():
+            raise HTTPException(409, 'The connector address has changed. Create a new profile.')
+        return _issue_password(path, record)
 
 
 def disconnect(request):

@@ -24,6 +24,13 @@ def pair(payload: Pairing, request: Request):
     return JSONResponse(desktop.pair(request, payload.company_file), headers=PRIVATE)
 
 
+@router.post('/reset-password')
+def reset_password(payload: Confirmation, request: Request):
+    if not payload.confirm:
+        raise HTTPException(422, 'Confirm the connector password reset.')
+    return JSONResponse(desktop.reset_password(request), headers=PRIVATE)
+
+
 @router.post('/disconnect')
 def disconnect(payload: Confirmation, request: Request):
     if not payload.confirm:
