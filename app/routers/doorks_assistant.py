@@ -1518,6 +1518,11 @@ def chat(payload: Message, request: Request):
         if review is not None:
             return {'answer': 'Review the employee and dates, then tap Record out sick to put the absence on the schedule.',
                     'workspace': platform, 'sick_call': review, 'matches': [], 'navigation': []}
+    if platform == 'pds' and not payload.task_context:
+        from app.services import moses_schedule_lookup as schedule
+        if schedule.lookup_intent(payload.message):
+            result, _ = schedule.lookup(request, payload.message)
+            return {**result, 'workspace':'pds', 'read_only':True, 'navigation':[]}
     request.state.moses_ticket_candidates = {}
     result = _chat_answer(payload, request, platform)
     if (platform == 'pds' and request.state.auth_role in {'office', 'office_admin', 'lead'}

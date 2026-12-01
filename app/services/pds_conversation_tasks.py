@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import HTTPException
+from app.services import moses_schedule_lookup as schedule
 from app.services.file_transaction import file_transaction, atomic_write_text
 from app.services.pds_sick_leave import directory, office_today
 
@@ -71,20 +72,22 @@ def suggested_intent(message):
     proposed = language_fields(
         "Return JSON with kind. Identify a direct request to perform exactly one PDS task. "
         "sick means reporting an actual sick absence, form means filing field completion paperwork, "
-        "estimate means creating an estimate, send means sending an existing proposal, update means sending a customer update, "
+        "schedule means assigning named staff to a visit. estimate means creating an estimate, send means sending an existing proposal, update means sending a customer update, "
         "catalog means appending requested wording or search terms to the description of an existing master catalog part, not editing an estimate line. stock means receiving parts or loading a van. crew means an instruction to tell the whole team of assigned staff their daily itinerary or reminding the team of their schedule. Distinguish internal crew from a customer ETA. Use none for questions, negations, hypothetical, informational or unrelated requests. "
         "Never act, infer approval or choose a person, date, quantity or document.",
         message,
     ).get("kind")
     return (
         proposed
-        if proposed in ("sick", "form", "estimate", "send", "update", "stock", "crew", "catalog")
+        if proposed in ("sick", "form", "estimate", "send", "update", "stock", "crew", "catalog","schedule")
         else ""
     )
 
 
 def intent(message):
     s = re.sub(r"^(?:hey[, ]+)?moses[, ]+", "", message.lower())
+    if re.search(r"\b(?:schedule|assign|put)\b", s) and re.search(r"\b(?:technicians?|techs?|crew|first job|second job)\b", s) and not re.search(r"\b(?:send|email|remind|notify|don.t|do not|not|what if|who|where|if|never|already|did|how|show)\b",s):
+        return "schedule"
     if re.search(
         r"\b(?:what if|don't|do not|who is|who's|what is|did we|already|if someone|maybe|how do|can i|balance|history|policy|list|show me)\b",
         s,
@@ -170,13 +173,26 @@ def visible_job(request, job):
     ids = [job.get("assigned_lead_id")]
     for field in ("assigned_employee_ids", "assigned_technician_ids"):
         ids.extend(job.get(field) or [])
-    return bool(emp and emp["id"] in ids)
+    return bool(emp and (emp["id"] in ids or any(emp["id"] in visit.get("employee_ids", []) for visit in job.get("schedule_visits", []))))
 
 
 def find_job(request, task, message, pointer):
     store = request.app.state.calendar_store
     # A ticket pointer can select a new task, but cannot silently retarget a pending task.
-    number = re.search(r"\b(?:job\s*#?\s*)?(\d{4}-\d{1,5}|\d{6})\b", message, re.I)
+    number = schedule.NUMBER.search(message)
+    explicit_open = pointer and re.search(r"\b(?:this|current|open) (?:job|ticket)\b",message,re.I)
+    if not explicit_open and not task.get("job") and (
+        schedule.DAY.search(message) or task.get("schedule_ref")
+    ):
+        row, prompt = schedule.task_reference(request, task, message)
+        if not row:
+            return None, ask(task, "job", prompt)
+        pointer = row["id"]
+        job = store.get_job(pointer)
+        if not visible_job(request, job):
+            return None, ask(task, "job", "That visit is no longer available. Which visit should I use?")
+        task["job"] = job["id"]
+        return job, ""
     if number:
         job = store.get_by_job_number(number[1])
     elif task.get("job") or pointer:
@@ -214,9 +230,13 @@ def find_job(request, task, message, pointer):
                 + ", ".join("#" + str(j.get("job_number")) for j in options[:8]),
             )
     if not visible_job(request, job):
-        return None, ask(
-            task, "job", "Which job is this for? Give me a job number you can access."
-        )
+        if pointer or number:
+            prompt = "Which visit on your schedule? Give me a day, customer, or job number you can access."
+        else:
+            prompt = "Which visit is this for? You can give me the customer, day, or job number."
+            if task["kind"] == "estimate":
+                prompt += " For a new estimate, say “no job ticket”."
+        return None, ask(task, "job", prompt)
     if task.get("job") and task["job"] != job["id"]:
         return None, ask(
             task,
@@ -396,6 +416,15 @@ def sick(request, t, m, commit):
     ) + f" {label}. {row['status'].capitalize()} sick leave · request {row['id']}."
 
 
+def standalone_requested(task, message, open_job):
+    if task.get("standalone"):
+        return True
+    if re.search(r"\b(?:standalone|(?:no|without) (?:a )?job(?: number| ticket)?|don.t have a job number)\b",message,re.I):
+        return True
+    return bool(re.search(r"\bnew estimate\b",message,re.I) and not (task.get("job") or open_job
+                or schedule.NUMBER.search(message) or schedule.DAY.search(message)))
+
+
 def handle(request, payload):
     ctx = payload.task_context
     m = clean(payload.message)
@@ -411,9 +440,10 @@ def handle(request, payload):
     key = hashlib.sha256((str(actor) + "\0" + ctx.thread).encode()).hexdigest()
     path = Path(request.app.state.data_dir) / "moses_conversations" / (key + ".json")
     kind = intent(m)
-    if not path.exists() and not kind:
+    dated_lookup = not kind and schedule.lookup_intent(m)
+    if not path.exists() and not kind and not dated_lookup:
         kind = suggested_intent(m)
-    if not path.exists() and not kind:
+    if not path.exists() and not kind and not dated_lookup:
         if ctx.version:
             return {
                 "answer": "This task is unavailable for the signed-in account. Start a new chat.",
@@ -441,8 +471,51 @@ def handle(request, payload):
                 "task_version": 0,
             }
         t = state.get("task")
+        lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
+        answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
+        if lookup and not answering_email and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
+            answer, memo = schedule.lookup(request, m, state.get("schedule"))
+            state["schedule"] = memo
+            state["last_job"] = (memo.get("selected") or [""])[0]
+            if t:
+                answer["answer"] += "\nYour pending task is still open."
+            state["version"] += 1
+            answer.update(task_version=state["version"], workspace="pds", navigation=[], read_only=True)
+            state["last"] = answer
+            state["receipts"][ctx.turn] = {"input": m, "response": answer}
+            state["receipts"] = dict(list(state["receipts"].items())[-12:])
+            atomic_write_text(path, json.dumps(state, ensure_ascii=False))
+            return answer
         if not t and not kind and path.exists():
             kind = suggested_intent(m)
+        resume = re.fullmatch(r"(?:resume|continue|go back to) (?:my |the |that )?(estimate|schedule|form|update|send|catalog|sick|crew|stock)(?: task| draft)?[.!]?",m,re.I)
+        resuming = bool(resume and resume[1].lower() in state.get("paused", {}))
+        repeat = bool(t and re.fullmatch(r"(?:answer|repeat|show)(?: me)? (?:the |your )?last question[.!?]?",m,re.I))
+        if resuming or repeat:
+            if resuming:
+                if t and t.get("proposal") and t["kind"] in {"update","send"}:
+                    cancel_proposal(request,t)
+                    t.pop("proposal",None)
+                    t.update(review=False,last_question="What would you like the email to say?")
+                if t:
+                    state["paused"][t["kind"]]=t
+                t=state["paused"].pop(resume[1].lower())
+                state["task"]=t
+            answer={"answer":t.get("last_question") or "What would you like to change?", "workspace":"pds","task_version":state["version"]+1,"matches":[],"navigation":[]}
+            state.update(last=answer,version=answer["task_version"])
+            state["receipts"][ctx.turn]={"input":m,"response":answer}
+            state["receipts"]=dict(list(state["receipts"].items())[-12:])
+            atomic_write_text(path,json.dumps(state,ensure_ascii=False))
+            return answer
+        switched = bool(t and kind and kind != t["kind"] and not re.match(r"^(?:scope|work|message|notes)\s*:",m,re.I))
+        if switched:
+            previous_kind=t["kind"]
+            if t.get("proposal") and t["kind"] in ("update","send"):
+                cancel_proposal(request,t)
+                t.pop("proposal",None)
+                t.update(review=False, last_question="Review the message and recipients again before sending.")
+            state.setdefault("paused",{})[t["kind"]]=t
+            t=None
         cancel = m.lower().strip(".!") in (
             "cancel",
             "stop",
@@ -457,6 +530,7 @@ def handle(request, payload):
             "do not save it",
             "stop that",
         )
+        standalone_card = None
         changed_part = None
         confirm = bool(YES.fullmatch(m)) and t and t.get("review")
         if t and cancel:
@@ -474,20 +548,12 @@ def handle(request, payload):
                         }
                     return None
                 t = {"kind": kind, "id": uuid.uuid4().hex, "fields": {}, "inputs": []}
-            elif (
-                kind
-                and kind != t["kind"]
-                and not confirm
-                and t.get("wait")
-                not in ("tech_notes", "recommendations", "scope", "body")
-            ):
-                return {
-                    "answer": "There’s an unfinished "
-                    + t["kind"]
-                    + " task. Say cancel to switch, or answer the last question.",
-                    "task_version": state["version"],
-                }
-            elif not confirm and (
+                if kind in {"form","estimate","send","update"} and state.get("schedule") and (
+                    schedule.DAY.search(m) or re.search(r"\b(?:this|that|it|first|second|third|those|the (?:job|visit|stop))\b", m, re.I)
+                    and not ctx.job_id
+                ):
+                    t["schedule_ref"] = dict(state["schedule"])
+            elif not confirm and t.get("wait") != "job" and (
                 re.match(
                     r"^(?:what is|who is|show me|list |how do|what jobs|how many)",
                     m,
@@ -498,7 +564,15 @@ def handle(request, payload):
             if not confirm:
                 t["inputs"] = (t["inputs"] + [m])[-12:]
             try:
-                if t["kind"] == "catalog":
+                if t["kind"] == "schedule":
+                    from app.services.moses_visit_tasks import schedule_crew
+                    answer=schedule_crew(request,t,m,confirm)
+                elif t["kind"] == "estimate" and standalone_requested(t,m,ctx.job_id):
+                    from app.services.moses_visit_tasks import standalone
+                    t["standalone"]=True
+                    t.pop("job",None)
+                    answer=standalone(request,t,m)
+                elif t["kind"] == "catalog":
                     from app.services.pds_catalog_wording import conversation
                     answer = conversation(request,t,m,confirm,getattr(ctx,'part_id',''))
                 elif t["kind"] == "crew":
@@ -523,6 +597,8 @@ def handle(request, payload):
                     )
                 if t.get("job"):
                     state["last_job"] = t["job"]
+                standalone_card = t.pop("standalone_card",None)
+                t["last_question"]=answer
                 changed_part = t.pop("catalog_changed", None)
                 if confirm or t.pop("finished", False):
                     t = None
@@ -539,6 +615,10 @@ def handle(request, payload):
             "matches": [],
             "navigation": [],
         }
+        if switched:
+            response["answer"] += f"\nSay “resume {previous_kind}” to return to your previous task."
+        if standalone_card:
+            response["standalone_estimate"]=standalone_card
         if changed_part:
             response["catalog_part_updated"] = changed_part
         if t and t.get("draft_card"):

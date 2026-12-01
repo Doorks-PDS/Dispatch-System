@@ -649,7 +649,33 @@
       const partId = [...document.querySelectorAll('#part_lookup')].filter(el=>el.getClientRects().length).at(-1)?.dataset.catalogPartId || '';
       if(!pendingTurn||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.partId!==partId)pendingTurn={text:question,job:taskJob,partId,id:taskId()};
       const currentThread=thread;
-      input.value='';input.dispatchEvent(new Event('input'));add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,job_id:taskJob,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;pendingTurn=null;if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
+      input.value='';input.dispatchEvent(new Event('input'));add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,job_id:taskJob,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;pendingTurn=null;if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');
+        if(r.standalone_estimate && workspace==='pds'){
+          const open=document.createElement('button');
+          open.type='button';open.className='btn btn-orange';open.textContent='Open estimate';
+          open.onclick=async()=>{
+            if(requestScope!==window.MosesOffice613?.scopeToken() || workspace!==document.body.dataset.platform)return;
+            await openEstimateInvoiceDrawer(null,'estimate',null,{skipHelper:true,standaloneEstimate:r.standalone_estimate});
+          };
+          reply.append(open);
+        }
+        if (r.schedule_title && r.visit_lines && r.matches?.length) {
+          const readButton = reply.querySelector('.moses-read-reply');
+          const heading = document.createElement('strong');heading.textContent=r.schedule_title;
+          reply.replaceChildren(heading);
+          for (const [i, text] of r.visit_lines.entries()) {
+            const visit=r.matches[i];
+            const line=document.createElement(visit?'button':'div');
+            line.textContent=text;
+            if(visit){
+              line.type='button';line.className='moses-schedule-stop';
+              line.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:visit.id,visit_id:visit.visit_id,day:visit.date,fromSchedule:true,fromChat:true,trigger:line,scope:requestScope}}));
+            }
+            reply.append(line);
+          }
+          if(readButton)reply.append(readButton);
+        }
+        if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
           showAction(proposal,reply);
           if(proposal?.butler_action && /^[a-f0-9]{32}$/.test(String(proposal.id||'')))
             mosesLastAction={kind:proposal.butler_action,proposal_id:proposal.id,workspace};
@@ -677,7 +703,7 @@
         for(const draft of r.document_drafts||[])window.MosesOffice613?.appendDraftCard(history,draft);
         for(const proposal of r.job_proposals||[])window.MosesOffice613?.appendJobProposal?.(history,proposal);
         for(const plan of r.work_plans||[])window.MosesOffice613?.appendWorkPlan?.(history,plan);
-        if((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length))mosesJobCards(r.queue_cards,r.matches||[]);
+        if(!r.schedule_title && ((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length)))mosesJobCards(r.queue_cards,r.matches||[]);
         for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{panel.hidden=true;const actions={all_jobs:()=>renderAllJobsView(),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
       }catch(e){if(requestScope===window.MosesOffice613?.scopeToken()){if(!input.value)input.value=question;add('Moses','Unable to answer: '+e.message)}}finally{send.disabled=false;setMosesMode('idle')}};
@@ -6739,7 +6765,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
   });
   // Moses draft review links to existing PDS ticket/estimator, not a duplicate editor.
   document.addEventListener('moses-open-pds-job', async event => {
-    if (activePlatform !== 'pds' || !['office_admin','office','lead'].includes(currentUser?.role)) return;
+    if (activePlatform !== 'pds' || !(['office_admin','office','lead'].includes(currentUser?.role) || (currentUser?.role==='tech' && event.detail?.fromSchedule))) return;
     const jobId = String(event.detail?.job_id || '');
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(jobId)) return;
     const scope = window.MosesOffice613.scopeToken();
@@ -6750,6 +6776,10 @@ function renderAttachmentSection(titleText, items, options = {}) {
     if(trigger?.disabled)return;
     if(trigger)trigger.disabled=true;
     try {
+      if (event.detail?.fromSchedule && ['lead','tech'].includes(currentUser?.role)) {
+        const roster=await fetchJSON('/pds-scheduling/my-jobs?day='+encodeURIComponent(event.detail.day));
+        if (!roster.jobs.some(v=>v.id===jobId && v.visit_id===event.detail.visit_id)) throw Error('This visit is no longer on your schedule.');
+      }
       const job = await apiGetJob(jobId);
       if(scope!==window.MosesOffice613.scopeToken() || (fromChat && (panel?.hidden || !trigger?.isConnected)))return;
       if (String(job?.id) !== jobId) throw Error('Saved PDS job could not be verified');
@@ -6757,7 +6787,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       const drawer = openDrawer('Job Details', drawerBody => {
         const local = document.createElement('div');
         drawerBody.appendChild(local);
-        renderJobDetails(local, job, {});
+        renderJobDetails(local, job, {visitId:event.detail?.visit_id});
       }, {stack:true});
       if(fromChat){
         drawer.dataset.mosesChatTicket='true';
@@ -7143,7 +7173,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
     btnForm.textContent = (job.kind === "sales_lead") ? "Recommendation Form" : "Completion Form";
     primaryActions.appendChild(btnForm);
 
-    const jobUploadLabel = makeUploadLabel("📎", "blue", true);
+    const jobUploadLabel = document.createElement("label");
+    jobUploadLabel.className="pds-ticket-paperclip";
+    jobUploadLabel.textContent="📎";
     jobUploadLabel.setAttribute("aria-label","Upload job files");
     jobUploadLabel.title = "Upload job files";
     jobUploadLabel.tabIndex = 0;
@@ -7422,7 +7454,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         if(!rows.length){historyView.textContent='No saved notifications.';return}
         for(const item of rows){
           const entry=document.createElement('details');entry.style.cssText='border:1px solid #e7eaef;border-radius:8px;padding:7px';
-          const label=document.createElement('summary');label.textContent=[item.method, String(item.status||'pending'),item.recipient||'',String(item.created_at||'').slice(0,16)].filter(Boolean).join(' · ');
+          const label=document.createElement('summary');label.textContent=[item.method, String(item.status||'pending'),item.recipient||'',item.cc?'CC: '+item.cc:'',String(item.created_at||'').slice(0,16)].filter(Boolean).join(' · ');
           const body=document.createElement('p');body.textContent=String(item.message||'');body.style.cssText='white-space:pre-wrap;margin:7px 0';entry.append(label,body);historyView.append(entry);
         }
       });
@@ -15775,7 +15807,7 @@ function serializeDocItems(items, laborOnly) {
     await doorksLoadSharedTicket();
     assertMosesDocumentScope();
     openDrawer("Estimate / Invoice", async (drawerBody, overlay) => {
-      if(ctx?.mosesJobFlow)overlay.style.zIndex=String(Math.max(11250,Number(overlay.style.zIndex||0)));
+      if(ctx?.mosesJobFlow||ctx.standaloneEstimate)overlay.style.zIndex=String(Math.max(11250,Number(overlay.style.zIndex||0)));
       const editDoc = job && job.__docEdit ? job.__docEdit : null;
       const [customers, employees, pricing, knownAddresses] = await Promise.all([apiListCustomers().catch(() => []), apiListEmployees().catch(() => []), apiGetPricing().catch(() => ({ trip:190, fuel:20, labor:190, crew_labor:250, tax:7.75 })), apiListAddresses({ limit: 1500 }).catch(() => [])]);
       try{assertMosesDocumentScope();}catch(e){overlay?.remove();return;}
@@ -16252,6 +16284,10 @@ function serializeDocItems(items, laborOnly) {
       }
 
       await applyHelperPrefill();
+      if(ctx.standaloneEstimate && !job && !editDoc){
+        dom.customer.value=ctx.standaloneEstimate.customer;
+        dom.work.value='Proposal Includes -\n'+ctx.standaloneEstimate.scope;
+      }
       if(ctx.estimateSeries||ctx.queueDraft)dom.type.disabled=true;
       if(ctx.helperPrefill?.scopeText)dom.work.value=(docType==='estimate'?'Proposal Includes -':'Invoice Includes -')+'\n'+ctx.helperPrefill.scopeText;
       const invoiceSource=(!editDoc && docType==='invoice' && ctx?.invoiceSourceEstimate)||null;

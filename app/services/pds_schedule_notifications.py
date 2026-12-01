@@ -37,6 +37,9 @@ def _db(request):
       category TEXT NOT NULL,subject TEXT NOT NULL,message TEXT NOT NULL,
       status TEXT NOT NULL,created_at TEXT NOT NULL,decided_at TEXT,
       provider_id TEXT,actor TEXT NOT NULL,last_error TEXT)''')
+    db.execute('BEGIN IMMEDIATE')
+    if 'cc' not in {r['name'] for r in db.execute('PRAGMA table_info(proposals)')}:
+        db.execute("ALTER TABLE proposals ADD COLUMN cc TEXT NOT NULL DEFAULT ''")
     db.commit()
     try:
         with db:
@@ -80,10 +83,24 @@ def email_readiness(request):
     return {'enabled': not issues, 'from': sender, 'reply_to': reply, 'issues': issues}
 
 
-def propose(request,job_id,recipient,category,subject,message):
+def sender_email(request):
+    user = request.state.auth_user
+    users = getattr(request.app.state, 'users_store', None)
+    account = users.get_by_id(user['id']) if users and user.get('id') else {}
+    if email := _email(user.get('email') or (account or {}).get('email') or user.get('username')):
+        return email
+    employees = getattr(request.app.state, 'employees_store', None)
+    linked = [e for e in employees.list() if user.get('id') and e.get('login_user_id') == user['id']] if employees else []
+    return _email(linked[0].get('email')) if len(linked) == 1 else ''
+
+
+def propose(request,job_id,recipient,category,subject,message,cc=''):
     _guard(request)
     job=_job(request,job_id)
     recipient=_verified_email(job,recipient)
+    if cc and (not _email(cc) or _email(cc).casefold() != sender_email(request).casefold()):
+        raise HTTPException(422, 'The copy must use your saved staff email.')
+    cc = (_email(cc) or '') if _email(cc).casefold() != recipient.casefold() else ''
     category=str(category or '').strip()
     if category not in CATEGORIES:
         raise HTTPException(422,'Unsupported notification category')
@@ -102,26 +119,26 @@ def propose(request,job_id,recipient,category,subject,message):
         db.execute('BEGIN IMMEDIATE')
         existing = db.execute(
             """SELECT id FROM proposals WHERE job_id=? AND recipient=? AND category=?
-               AND subject=? AND message=? AND status='pending'
+               AND subject=? AND message=? AND cc=? AND status='pending'
                ORDER BY created_at ASC LIMIT 1""",
-            (job_id, recipient, category, subject, message),
+            (job_id, recipient, category, subject, message, cc),
         ).fetchone()
         if existing:
             pid = existing['id']
             reused = True
         else:
-            db.execute('INSERT INTO proposals (id,job_id,recipient,category,subject,message,status,created_at,actor) VALUES (?,?,?,?,?,?,?,?,?)',
-                       (pid,job_id,recipient,category,subject,message,'pending',_now(),actor))
+            db.execute('INSERT INTO proposals (id,job_id,recipient,category,subject,message,status,created_at,actor,cc) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                       (pid,job_id,recipient,category,subject,message,'pending',_now(),actor,cc))
             reused = False
         db.commit()
-    return {'proposal':{'id':pid,'job_id':job_id,'recipient':recipient,'status':'pending','subject':subject,'message':message},
+    return {'proposal':{'id':pid,'job_id':job_id,'recipient':recipient,'cc':cc,'status':'pending','subject':subject,'message':message},
             'reused_pending':reused,'sent':False,'approval_required':True}
 
 def history(request,job_id):
     _guard(request)
     _job(request,job_id)
     with _db(request) as db:
-        items=db.execute('SELECT id,job_id,recipient,category,subject,message,status,created_at,decided_at,provider_id,actor FROM proposals WHERE job_id=? ORDER BY created_at DESC LIMIT 100',(job_id,)).fetchall()
+        items=db.execute('SELECT id,job_id,recipient,cc,category,subject,message,status,created_at,decided_at,provider_id,actor FROM proposals WHERE job_id=? ORDER BY created_at DESC LIMIT 100',(job_id,)).fetchall()
     return {'items':[dict(item) for item in items]}
 
 def decide(request,pid,approve):
@@ -147,6 +164,8 @@ def decide(request,pid,approve):
         db.commit()
     message={'from':sender,'to':row['recipient'],'reply_to':os.getenv('PDS_GENERAL_REPLY_TO','reception@prioritydoors.com'),
              'subject':row['subject'],'text':row['message']}
+    if row['cc']:
+        message['cc'] = row['cc']
     # Reuse Resend's shared provider approval transport, but no fake document attachment.
     from app.services.moses_email_transport import send_resend
     try:

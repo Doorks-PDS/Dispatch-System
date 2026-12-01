@@ -204,3 +204,18 @@ body[data-platform="pds"]:has(.overlay[data-moses-editing="true"] #part_lookup) 
 #workspaceMosesPanel .moses-voice-inline[data-state="recording"] .moses-mic-icon {
   box-shadow:0 0 0 calc(1px + var(--mic-level,0) * 5px) rgba(205,88,71,.18);
 }
+
+.pds-ticket-paperclip,.pds-reminder-picker>summary.btn {
+  box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center;
+  background:rgba(249,115,22,.11); border:1px solid rgba(194,86,10,.3);
+  border-radius:10px; color:#88400e; cursor:pointer; box-shadow:none;
+}
+.pds-ticket-paperclip {align-self:center;width:36px;height:36px;font-size:15px}
+.pds-reminder-picker>summary.btn,.pds-personal-schedule>.pds-day-reminders>.btn {
+  height:36px; min-height:36px; padding:0 12px;
+  font-family:inherit; font-size:13px; font-weight:800; line-height:1.15;
+}
+.pds-ticket-paperclip:hover,.pds-reminder-picker>summary.btn:hover {background:rgba(249,115,22,.19)}
+.pds-ticket-paperclip:focus-visible,.pds-reminder-picker>summary.btn:focus-visible {outline:2px solid #ae500a;outline-offset:2px}
+.moses-schedule-stop {display:block;width:100%;text-align:left;font:inherit;color:#205c4c;background:transparent;border:0;border-bottom:1px solid #dae7e2;padding:8px 0;cursor:pointer}
+.moses-schedule-stop:hover,.moses-schedule-stop:focus-visible {text-decoration:underline}

@@ -1,0 +1,249 @@
+"""Resolve conversational job references against the current PDS visit calendar."""
+import re
+from datetime import date, timedelta
+
+from fastapi import HTTPException
+
+from app.routers.pds_scheduling import _current_employee_id, _identity, _people
+from app.services.pds_sick_leave import office_today
+from app.services.pds_visit_slot import ORDINALS, scheduled_visits, visit_slot
+
+WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
+DAY = re.compile(r"\b(?:day after tomorrow|today|tonight|tomorrow|yesterday|(?:(?:next|last|this) )?(?:" + "|".join(WEEK) + r")|\d{4}-\d{2}-\d{2})\b", re.I)
+NUMBER = re.compile(r"(?<![\w-])(?:job\s*#?\s*)?(\d{4}-\d{1,5}|\d{6})(?![\w-])", re.I)
+MINE = re.compile(r"\b(?:my|mine|assigned to me|i(?:'m)?|am i)\b", re.I)
+SCHEDULE = re.compile(r"\b(?:schedul\w*|calendar|stops?|route|itinerary|jobs?|visits?|dispatches|assignments?|booked|heading|headed|working|going|on (?:the )?books)\b", re.I)
+DETAIL = re.compile(r"\b(?:address|where|what time|when|who|crew|contact|phone|directions?)\b", re.I)
+OTHER = re.compile(r"\b(?:invoice|estimate|quote|proposal|payment|sick|out of office|time off|vacation|parts|stock|weather|holiday|reminders?|text|email|send|reschedule|move|assign|cancel|remove|delete)\b", re.I)
+
+
+def day_from(text):
+    days = list(dict.fromkeys(d.casefold() for d in DAY.findall(text)))
+    if len(days) != 1:
+        return ""
+    ref = days[0].lower()
+    today = office_today()
+    offsets = {"today": 0, "tonight": 0, "tomorrow": 1, "day after tomorrow": 2, "yesterday": -1}
+    if ref in offsets:
+        return (today + timedelta(days=offsets[ref])).isoformat()
+    if ref.split()[-1] in WEEK:
+        weekday = WEEK.index(ref.split()[-1])
+        offset = (weekday - today.weekday()) % 7
+        if ref.startswith("last "):
+            offset = offset - 7
+        elif ref.startswith("next "):
+            offset = 7 - today.weekday() + weekday
+        return (today + timedelta(days=offset)).isoformat()
+    try:
+        return date.fromisoformat(ref).isoformat()
+    except ValueError:
+        return ""
+
+
+def lookup_intent(text, previous=None):
+    if OTHER.search(text) or re.search(r"\b(?:next|this|last) (?:week|month)\b", text, re.I):
+        return False
+    day = DAY.search(text)
+    if day:
+        return bool(SCHEDULE.search(text) or DETAIL.search(text) or re.search(
+            r"\b(?:what(?:'s| do (?:i|we) have| about| have (?:i|we) got)|how (?:about|many)|anything|am i on|do i have)\b", text, re.I)
+            or previous and len(text.split()) <= 4)
+    if previous and (DETAIL.search(text) and re.search(r"\b(?:it|that|there|one|job|crew|stop|visit|address|contact|phone|what time|who's (?:on|assigned))\b", text, re.I) or re.fullmatch(
+            r"(?:the |option |stop )?(?:first|second|third|fourth|fifth|\d+)(?: one| stop| job)?[.!?]*", text, re.I)):
+        return True
+    return False
+
+
+def scope_for(request, text, prior=None):
+    user, role = _identity(request)
+    people = _people(request)
+    explicit = re.search(r"\b([\w-]+(?: [\w-]+)?)'s (?:first |next )?(?:schedule|route|jobs?|stops?|visits?)\b", text, re.I)
+    matches = [p for p in people if re.search(r"(?<!\w)" + re.escape(p['name']) + r"(?!\w)", text, re.I)]
+    if not matches:
+        matches = [p for p in people if re.search(r"(?<!\w)" + re.escape(p['name'].split()[0]) + r"(?!\w)", text, re.I)]
+    if matches:
+        if role not in {"office","office_admin"} and (len(matches) != 1 or matches[0]["id"] != _current_employee_id(request, user)):
+            return None, "I can show your own PDS visits."
+        if len(matches) > 1:
+            return None, "Which employee? " + ", ".join(p["name"] for p in matches) + "."
+        person = matches[0]
+        return {"person": person["id"], "label": person["name"]}, ""
+    if explicit and not DAY.search(explicit[1]) and explicit[1].lower().split()[-1] not in {"what", "who", "day"}:
+        return None, "Which employee’s schedule? Use their name as it appears on the calendar."
+    crew = re.search(r"\b(?:we|our|everyone|whole (?:crew|team)|all (?:jobs|stops|visits)|company)\b", text, re.I)
+    mine = MINE.search(re.sub(r"\b(?:show|tell|give) me\b", "", text, flags=re.I))
+    if role not in {"office","office_admin"} or mine and not crew:
+        return {"person": _current_employee_id(request, user), "label": user.get("name") or user.get("username") or "Your schedule"}, ""
+    return ({"person": "", "label": "PDS"} if crew or not prior else prior), ""
+
+
+def visits(request, day, scope):
+    user, role = _identity(request)
+    if role not in {"office", "office_admin"} and scope.get("person") != _current_employee_id(request, user):
+        raise HTTPException(403, "Only your assigned visits are available.")
+    names = {p['id']: p['name'] for p in _people(request)}
+    store = request.app.state.calendar_store
+    # Production calendar getters can backfill data. A Moses lookup is read-only.
+    path = getattr(store, 'path', None)
+    if path is None:
+        jobs = store.list_jobs()
+    else:
+        from app.services.moses_pds_office_613 import _read
+        jobs = _read(path, 'jobs')
+    if not isinstance(jobs, list):
+        raise HTTPException(503, "The PDS schedule is unavailable.")
+    selected = []
+    # Old records can omit the optional secondary-visit collection.
+    for job in scheduled_visits(jobs):
+        if job.get("date") != day or not job.get("id") or str(job.get("source","")).upper().startswith("LEGACY"):
+            continue
+        if str(job.get("status","")).casefold() in {"canceled","cancelled"}:
+            continue
+        crew = list(dict.fromkeys(filter(None, [job.get("assigned_lead_id"), *(job.get("assigned_employee_ids") or []), *(job.get("assigned_technician_ids") or [])])))
+        if scope.get("person") and scope["person"] not in crew:
+            continue
+        row = {key: str(job.get(key) or "") for key in ("id","visit_id","job_number","customer","address","date","status","contact","phone")}
+        row.update(visit_slot(job), crew=[names[i] for i in crew if i in names],
+                   tentative=bool(job.get("assignment_tentative")), assigned=bool(crew))
+        selected.append(row)
+    return sorted(selected, key=lambda r: (r["visit_sort"], r["customer"].casefold(), r["job_number"]))
+
+
+def mentions_customer(text, row):
+    name = re.sub(r"^the\s+", "", row["customer"], flags=re.I)
+    return bool(name and re.search(r"(?<!\w)"+re.escape(name)+r"(?!\w)",text,re.I))
+
+
+def choose(rows, text):
+    number = NUMBER.search(text)
+    if number:
+        return [r for r in rows if r["job_number"] == number[1]]
+    matched = [r for r in rows if mentions_customer(text,r)]
+    # Respect an explicit site even when there is only one other visit that day.
+    locations = [
+        r"\b(?:job|ticket|visit|stop|estimate|quote|form)\s+(?:at|for)\s+(.+?)(?=\s+(?:today|tomorrow|on|to|and)\b|[?.,!]|$)",
+        r"\bwith\s+(.+?)(?=\s+(?:today|tomorrow|on)\b|[?.,!]|$)",
+        r"\bfor\s+(?:the\s+)?([\w &’'-]+?)\s+(?:job|ticket|visit)\b",
+        r"\b(?:schedule|assign)\s+(?:the\s+)?([\w &’'-]+?)\s+(?:job|ticket|visit)\b",
+    ]
+    if not matched:
+        for pattern in locations:
+            location = re.search(pattern, text, re.I)
+            if not location:
+                continue
+            phrase = re.sub(r'^the\s+', '', location[1].strip(" .,'").casefold())
+            if not phrase or re.search(r"\b(?:technicians?|techs?|crew|tomorrow|today|yesterday|this|that|my|our|next|first|second|third|for|scheduled)\b", phrase):
+                continue
+            matched = [r for r in rows if phrase in (r["customer"]+" "+r["address"]).casefold()]
+            if not matched:
+                return []
+            break
+    candidates = matched or rows
+    for i, ordinal in enumerate(ORDINALS, 1):
+        if re.search(r"\b"+ordinal+r"\b", text, re.I):
+            stops = [r for r in candidates if r["visit_order"] == i]
+            if stops and not re.search(r"\b(?:one|option|listed)\b", text, re.I):
+                return stops
+            return candidates[i-1:i]
+    pos = re.fullmatch(r"(?:option |#)?(\d{1,2})[.!?]*", text, re.I)
+    if pos:
+        index = int(pos[1]) - 1
+        return candidates[index:index+1] if index >= 0 else []
+    if matched:
+        return matched
+    # A short site/city reply can disambiguate tickets with the same customer.
+    tokens = [w for w in re.findall(r"[\w'-]+", text.casefold()) if w not in
+              {"the","one","at","in","for","job","site","please","on","street","address","of","what","is","which","it","was","and","that"}]
+    if tokens:
+        partial = [r for r in rows if all(w in (r["customer"]+" "+r["address"]).casefold() for w in tokens)]
+        if partial:
+            return partial
+    return candidates
+
+
+def line(row):
+    slot = row["visit_label"] + (" (tentative)" if row["tentative"] else "")
+    return " · ".join(x for x in (slot, row["customer"], row["address"], "#"+row["job_number"] if row["job_number"] else "") if x)
+
+
+def label(day, scope):
+    dt = date.fromisoformat(day)
+    return f"{scope['label']} · {dt:%A, %B} {dt.day}"
+
+
+def lookup(request, text, previous=None):
+    previous = previous or {}
+    day = day_from(text) if DAY.search(text) else previous.get("day")
+    if not day:
+        return {"answer":"Which day should I check?", "matches":[]}, previous
+    scope, error = scope_for(request, text, previous.get("scope"))
+    if error:
+        return {"answer":error, "matches":[]}, previous
+    rows = visits(request, day, scope)
+    all_ids = [[r["id"],r["visit_id"]] for r in rows]
+    if not DAY.search(text) and previous.get("selected") and scope == previous.get("scope") and DETAIL.search(text) and not re.search(r"\b(?:first|second|third|all)\b",text,re.I):
+        rows = [r for r in rows if [r["id"],r["visit_id"]] == previous["selected"]]
+    changed = not DAY.search(text) and scope == previous.get("scope") and previous.get("choices") is not None and [ [r["id"],r["visit_id"]] for r in rows ] != previous["choices"] and not previous.get("selected")
+    if not DAY.search(text) and scope == previous.get("scope") and previous.get("options") and not changed:
+        rows = [r for r in rows if [r["id"],r["visit_id"]] in previous["options"]]
+    chosen = rows if changed else choose(rows, text)
+    title = label(day, scope)
+    memo = {"day":day,"scope":scope,"choices":all_ids}
+    memo["options"] = [[r["id"],r["visit_id"]] for r in chosen]
+    if not chosen:
+        return {"answer":f"{title}\nNo matching visits on the schedule.", "matches":[]}, memo
+    if len(chosen) == 1:
+        row = chosen[0]
+        memo["selected"] = [row['id'],row['visit_id']]
+        details = [line(row)]
+        if re.search(r"\b(?:who|crew|assigned)\b",text,re.I):
+            details.append(", ".join(row["crew"]) or ("Crew name unavailable" if row["assigned"] else "No crew assigned"))
+        if re.search(r"\b(?:phone|contact)\b",text,re.I):
+            details.append(" · ".join(filter(None,(row['contact'], row['phone']))) or "No contact listed")
+    else:
+        details = [f"{i}. {line(row)}" for i,row in enumerate(chosen,1)]
+    if changed:
+        title = "The schedule changed. " + title
+    return {"answer":title+"\n"+"\n".join(details), "matches":chosen, "schedule_title":title, "visit_lines":details}, memo
+
+
+def task_reference(request, task, text, context=None):
+    """Return a verified visit or one clarifying question to an active job task."""
+    prior = task.get("schedule_ref") or context or {}
+    day = day_from(text) if DAY.search(text) else prior.get("day")
+    if not day:
+        return None, "Which day is the visit?"
+    target_text = re.sub(r"\b(?:i need to|i want to|can i|help me|cc me)\b","",text,flags=re.I)
+    scope, error = scope_for(request, target_text, prior.get("scope"))
+    if error:
+        return None, error
+    rows = visits(request, day, scope)
+    identities = [[r['id'],r['visit_id']] for r in rows]
+    memo = {"day":day, "scope":scope,"choices":identities}
+    task["schedule_ref"] = memo
+    same = day == prior.get("day") and scope == prior.get("scope")
+    if same and "choices" in prior and prior["choices"] != identities and not DAY.search(text):
+        return None, f"The schedule changed. {label(day, scope)}\n" + ("\n".join(f"{i}. {line(r)}" for i,r in enumerate(rows,1)) or "No visits are scheduled.")
+    if not rows:
+        return None, f"{label(day, scope)}\nNo matching visits. Which day or customer did you mean?"
+    previous_options = prior.get("options")
+    if same and previous_options and not DAY.search(text) and not NUMBER.search(text):
+        rows = [r for r in rows if [r["id"],r["visit_id"]] in previous_options]
+    chosen = choose(rows, text)
+    memo["options"] = [[r["id"],r["visit_id"]] for r in chosen]
+    if same and not DAY.search(text) and prior.get("selected") and len(chosen) == len(rows) and not NUMBER.search(text):
+        chosen = [r for r in chosen if [r["id"],r["visit_id"]] == prior["selected"]]
+    if len(chosen) == 1:
+        row = chosen[0]
+        memo["selected"] = [row["id"],row["visit_id"]]
+        return row, ""
+    if not chosen:
+        return None, f"That stop isn’t listed for {label(day,scope)}. Which visit did you mean?"
+    return None, f"Which visit on {label(day,scope)}?\n" + "\n".join(f"{i}. {line(r)}" for i,r in enumerate(chosen,1))
+
+
+def current_target(request, task):
+    ref = task.get("schedule_ref")
+    if not ref or not ref.get('selected'):
+        return True
+    return any([r['id'],r['visit_id']] == ref['selected'] for r in visits(request, ref['day'], ref['scope']))

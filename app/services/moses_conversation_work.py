@@ -348,6 +348,7 @@ def correspondence(request, t, m, job, commit):
     if t.get("proposal"):
         cancel_proposal(request, t)
         t.pop("proposal", None)
+        t["review"] = False
     if re.search(r"\b(?:text(?: message)?|sms)\b", m, re.I):
         return ask(
             t,
@@ -428,39 +429,51 @@ def correspondence(request, t, m, job, commit):
     )
     if not recipient:
         raise HTTPException(409, "Save a contact email on the ticket first.")
-    if (
-        re.search(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", m, re.I)
-        and recipient.casefold() not in m.casefold()
-    ):
-        return ask(
-            t,
-            "recipient",
-            "This update uses the contact email saved on the ticket. Update the ticket first, or say use the saved contact.",
-        )
-    if t.get("wait") == "body":
-        d["body"] = m
-    else:
-        specified = labelled(m, {"message": "body", "body": "body"})
-        direct = re.search(
-            r"\b(?:that|saying|tell (?:the customer|them))\s+(.+)$", m, re.I
-        )
-        if specified:
-            d.update(specified)
-        elif direct:
-            d["body"] = direct[1].strip()
-        elif re.search(
-            r"\b(?:heading (?:there|over)|en route|on (?:our|my|the) way)\b", m, re.I
-        ):
-            eta = re.search(
-                r"\b(?:in|about|around|at)\s+(?:\d[\d:.]*|one|two|three|four|five|ten|twenty|thirty)(?:\s*(?:minutes?|hours?|am|pm))?",
-                m,
-                re.I,
-            )
-            d["body"] = (
-                "Our technician is on the way"
-                + (" and expects to arrive " + eta[0] if eta else "")
-                + "."
-            )
+    from app.services import moses_schedule_lookup as schedule
+    from datetime import date
+
+    address_pattern = r"[\w.+-]+@[\w.-]+\.[a-z]{2,}"
+    copy = re.search(r"\b(?:cc|copy)\s+(?:(?:me|myself)\b(?:\s*\(\s*(" + address_pattern + r")\s*\))?|(" + address_pattern + r"))", m, re.I)
+    if copy:
+        own = notify.sender_email(request)
+        requested = copy[1] or copy[2] or own
+        if not own or requested.casefold() != own.casefold():
+            return ask(t, "cc", "I need your saved staff email to copy you. Check the email on your employee profile.")
+        d["cc"] = own
+        m = (m[:copy.start()] + m[copy.end():]).strip(" ,.")
+    addresses = re.findall(address_pattern, m, re.I)
+    if any(a.casefold() != recipient.casefold() for a in addresses):
+        return ask(t, "recipient", "I can send to the saved contact on this ticket. Say “use the saved contact” or update the ticket.")
+    saved_contact = re.fullmatch(r"use[d]? (?:the )?saved contact[.!]?", m, re.I)
+    envelope_only = bool(copy and re.fullmatch(r"(?:yes|ok|okay)?(?:\s*and)?", m, re.I) or saved_contact)
+    specified = labelled(m, {"message": "body", "body": "body"})
+    direct = re.search(r"\b(?:saying|tell (?:the customer|them|him|her)|let (?:the customer|them|him|her) know|notify (?:the customer|them) that)\s+(?:that\s+)?(.+)$", m, re.I)
+    ref = t.get("schedule_ref") or {}
+    day = ref.get("day")
+    date_label = date.fromisoformat(day).strftime("%A, %B %d").replace(" 0", " ") if day else ""
+    body = specified.get("body") or (direct[1] if direct else "")
+    if not body and t.get("wait") == "body" and not envelope_only:
+        body = m
+    if body:
+        body = re.sub(r"^(?:it['’]s|it is|we['’]re) scheduled\b", "Your service visit is scheduled", body.strip(), flags=re.I)
+        if date_label:
+            spoken_slot = re.fullmatch(r"Your service visit is scheduled (?:for|at)\s+(\d{1,2}(?::\d{2})?)\s*([ap])\.?m\.?\s+(today|tomorrow|yesterday)\.?",body,re.I)
+            if spoken_slot and schedule.day_from(spoken_slot[3]) == day:
+                body = f"Your service visit is scheduled for {date_label} at {spoken_slot[1]} {spoken_slot[2].upper()}M."
+            else:
+                def exact_day(match):
+                    return date_label if schedule.day_from(match[0]) == day else match[0]
+                body = schedule.DAY.sub(exact_day, body)
+        d["body"] = body[:1].upper() + body[1:]
+    elif not envelope_only and re.search(r"\b(?:heading (?:there|over)|en route|on (?:our|my|the) way)\b", m, re.I):
+        eta = re.search(r"\b(?:in|about|around|at)\s+(?:\d[\d:.]*|one|two|three|four|five|ten|twenty|thirty)(?:\s*(?:minutes?|hours?|am|pm))?",m,re.I)
+        d["body"] = "Our technician is on the way" + (" and expects to arrive " + eta[0] if eta else "") + "."
+    elif not d.get("body") and date_label and re.search(r"\bschedul\w*\b", m, re.I):
+        selected = next((r for r in schedule.visits(request, day, ref["scope"]) if [r["id"],r["visit_id"]] == ref.get("selected")), {})
+        if selected and not selected["tentative"]:
+            slot = selected["visit_time"]
+            when = " at " + datetime.strptime(slot, "%H:%M").strftime("%I:%M %p").lstrip("0") if slot else ""
+            d["body"] = f"Your service visit is scheduled for {date_label}{when}."
     if not d.get("body"):
         return ask(t, "body", "What would you like me to tell the customer?")
     p = notify.propose(
@@ -470,11 +483,12 @@ def correspondence(request, t, m, job, commit):
         "eta" if re.search(r"way|heading|arriv", d["body"], re.I) else "custom",
         "Service update · Job #" + str(job["job_number"]),
         "Priority Door Systems: " + d["body"],
+        cc=d.get("cc",""),
     )["proposal"]
     t["proposal"] = p["id"]
     d["to"] = recipient
     return review(
-        t, "Email " + p["recipient"] + "\n" + p["subject"] + "\n" + p["message"]
+        t, "Email " + p["recipient"] + ("\nCC: " + p["cc"] if p.get("cc") else "") + "\n" + p["subject"] + "\n" + p["message"]
     )
 
 
@@ -658,6 +672,13 @@ def advance(request, t, m, pointer, commit):
     if kind == "stock":
         return stock(request, t, m, commit)
     was_waiting = t.get("wait") == "job"
+    if t.get("job") and t.get("schedule_ref"):
+        from app.services.moses_schedule_lookup import current_target
+        if not current_target(request, t):
+            if t.get("proposal") and kind in ("update","send"):
+                cancel_proposal(request, t)
+            t["finished"] = True
+            return "That visit has moved or its assignment has changed. Please select the visit again."
     if commit:
         job = request.app.state.calendar_store.get_job(t["job"])
         if not visible_job(request, job):

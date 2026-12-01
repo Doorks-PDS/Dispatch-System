@@ -11,6 +11,9 @@ from app.services.pds_conversation_tasks import ask, language_fields, review
 def parse(message):
     """Common spoken requests also work when the language model is unavailable."""
     msg = re.sub(r"^(?:hey[, ]+)?moses[, ]+", "", message, flags=re.I).strip(" .!?")
+    spoken = re.search(r"(?:description of (?:the )?part[, ]+)?(?:i think (?:it.s|it is) (?:a |an )?)?([\w.-]+\s+[\w.-]*\d[\w.-]*)[, ]+(?:only )?(?:add|append|include) (?:the (?:word|phrase) )?(.+?)(?: to (?:it|that|the description))?$", msg, re.I)
+    if spoken:
+        return {"target":spoken[1].strip(), "words":spoken[2].strip(" ‘“”’\"'.")}
     patterns = (
         r"(?:add|append|put|include)\s+(?P<words>.+?)\s+(?:to|into|in|on)\s+(?:the\s+)?description\s+(?:of|for|on)\s+(?P<target>.+)",
         r"(?:add|append|put|include)\s+(?P<words>.+?)\s+(?:to|into|in|on)\s+(?P<target>.+?)(?:'s)?\s+description",
@@ -54,7 +57,8 @@ def matches(rows, target):
                                   for term in brands) or not brands:
             continue
         found.append(row)
-    return found
+    fully_named = [r for r in found if normalized(target) == normalized(label(r))]
+    return fully_named or found
 
 
 def label(row):
@@ -89,7 +93,11 @@ def conversation(request, task, message, commit, pointer):
     waiting = task.get('wait')
     if task.get('review'):
         correction = re.fullmatch(r'(?:actually[, ]+)?(?:use|make (?:it|that)|say) (.+?)(?: instead)?[.!]?',message,re.I)
-        if correction:
+        exact_words = re.search(r"\b(?:only |just )?(?:add|append|include) (?:only |just )?the (?:word|phrase) (.+?)(?: to it)?[.!]?$",message,re.I)
+        if exact_words:
+            fields['words']=exact_words[1].strip(' “”.')
+            waiting='corrected'
+        elif correction:
             fields['words'] = correction[1].strip(' “”.')
             waiting = 'corrected'
     if waiting == 'part':
@@ -105,6 +113,12 @@ def conversation(request, task, message, commit, pointer):
             exact = [identifier for identifier in choices if identifier in by_id and normalized(term) in {
                 normalized(by_id[identifier].get('part_number')),normalized(by_id[identifier].get('supplier')),
                 normalized(label(by_id[identifier]))}]
+            if not exact:
+                # Dictated manufacturer names vary. A repeated exact SKU can
+                # distinguish one of the already offered family variants.
+                model_tokens = {normalized(word) for word in term.split() if any(c.isdigit() for c in word)}
+                nearby = matches([by_id[i] for i in choices if i in by_id], term)
+                exact = [r['id'] for r in nearby if normalized(r.get('part_number')) in model_tokens]
             if len(exact)==1:
                 fields['id'] = exact[0]
             else:
