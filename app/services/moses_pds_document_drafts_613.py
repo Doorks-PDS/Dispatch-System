@@ -260,7 +260,10 @@ def list_drafts(request):
     path = _path(request)
     with _lock(path):
         rows = _read(path)
-    active = sorted((row for row in rows if row["state"] == "draft"),
+    from app.services.pds_document_queue import active_draft, job_index
+    rows=[row for row in rows if row["state"]=="draft"]
+    jobs = job_index(request,rows) if rows else {}
+    active = sorted((row for row in rows if row["state"] == "draft" and active_draft(jobs.get(str(row["job_id"])),row)),
                     key=lambda row: row["updated_at"], reverse=True)
     return {"workspace": "pds", "items": [_card(row) for row in active[:100]],
             "count": len(active), "limit": 100, "read_only": True}
@@ -308,6 +311,9 @@ def handoff(request, draft_id):
         row = _find(_read(path), draft_id)
         _version(row, row["version"])
         job = _job(request, row["job_id"])
+        from app.services.pds_document_queue import active_draft
+        if not active_draft(job,row):
+            raise HTTPException(409,"Job Flow has already advanced this work. Open the current ticket.")
         current = _build(request, row["document_type"], job, row["details"], row.get("evidence", []), row.get("human_details", {}))
         if _hash(current["sources"]) != row["source_digest"] or _hash(current["editor"]) != _hash(row["built"]["editor"]):
             raise HTTPException(409, "Job, parts, pricing or supplier information changed. Ask Moses to refresh this draft before opening the generator")
@@ -398,6 +404,9 @@ def issue_chat_estimate(request, draft_id, version, command_id):
             return _saved_document(request, row, row["saved_document"]["id"])
         _version(row, version)
         job = _job(request, row["job_id"])
+        from app.services.pds_document_queue import active_draft
+        if not active_draft(job,row):
+            raise HTTPException(409,"Job Flow has already advanced this work. Open the current ticket.")
         current = _build(request, "estimate", job, row["details"], row.get("evidence", []), row.get("human_details", {}))
         if (current["missing_fields"] or _hash(current["sources"]) != row["source_digest"]
                 or _hash(current["editor"]) != _hash(row["built"]["editor"])):

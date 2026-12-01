@@ -22,7 +22,7 @@ def test_multiple_to_cc_approval_and_saved_pdf(tmp_path, monkeypatch):
         'to':'customer@example.com; ap@example.com',
         'cc':'manager@example.com, ap@example.com'})['proposal']
     assert proposal['to_recipients']==['customer@example.com','ap@example.com']
-    assert proposal['cc_recipients']==['manager@example.com']
+    assert proposal['cc_recipients']==['manager@example.com','estimates@prioritydoors.com']
     observed=[]
     monkeypatch.setenv('MOSES_PDS_DOCUMENT_SEND_ENABLED','true')
     monkeypatch.setattr(transport,'ready',lambda sender:None)
@@ -30,7 +30,7 @@ def test_multiple_to_cc_approval_and_saved_pdf(tmp_path, monkeypatch):
     sent=docmail.decide(request,proposal['id'],True)
     assert sent['state']=='sent'
     assert observed[0]['to']==['customer@example.com','ap@example.com']
-    assert observed[0]['cc']=='manager@example.com'
+    assert observed[0]['cc']==['manager@example.com','estimates@prioritydoors.com']
     assert job['status']=='Quote Sent'
     assert docmail.history(request,'estimate',record['number'])[0]['to_recipients']==['customer@example.com','ap@example.com']
 

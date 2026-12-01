@@ -63,7 +63,7 @@ def test_customer_notification_form_is_compact_and_preflighted():
     a = JS.index('      // Customer notifications are independent approval requests.')
     b = JS.index('      plan.append(notify);', a)
     block = JS[a:b]
-    for required in ('✉ Notify Customer','Review & Prepare','Approve & Send','Discard',
+    for required in ('Hide customer notification','Review & Prepare','Approve & Send','Discard',
                      "'/pds-schedule-notifications/email/readiness'", 'recipientEmail',
                      'Notification history', 'historyDetails', 'emailGate?.enabled',
                      'Message', 'Priority Door Systems:', 'send_uncertain'):

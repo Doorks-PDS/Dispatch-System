@@ -6,8 +6,10 @@ No distance/travel-time estimates are made from unverified addresses.
 from __future__ import annotations
 
 from datetime import date
+from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+from app.services.pds_visit_slot import primary_visit, scheduled_visits, visit_slot
 
 router = APIRouter(prefix='/pds-scheduling', tags=['pds-scheduling'])
 DOOR_TYPES = ('Automatic Door', 'Man Door', 'Storefront Door', 'Herculite Door',
@@ -169,7 +171,7 @@ def assign(job_id: str, payload: Assignment, request: Request):
         if payload.lead_id in ids:
             raise HTTPException(422, 'Assigned lead should not be listed twice')
     update = {'assigned_lead_id': payload.lead_id,
-              'assigned_employee_ids': ids,
+              'assigned_employee_ids': ids, 'assigned_technician_ids': [],
               'assignment_tentative': bool(payload.tentative)}
     saved = store.update_job(job_id, update)
     if (saved.get('assigned_lead_id', '') != payload.lead_id or
@@ -186,6 +188,7 @@ class VisitPlan(BaseModel):
     employee_ids: list[str] = Field(default_factory=list, max_length=30)
     scheduled_date: str = Field(default='', max_length=10)
     scheduled_time: str = Field(default='', max_length=5)
+    stop_order: int | None = Field(default=None,ge=1,le=99)
     update_to_schedule: bool = False
 
 
@@ -223,15 +226,24 @@ def visit_plan(job_id: str, payload: VisitPlan, request: Request):
             raise HTTPException(422, 'Scheduled date must be YYYY-MM-DD') from exc
     if visit_time and not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', visit_time):
         raise HTTPException(422, 'Scheduled time must be HH:MM')
-    if payload.update_to_schedule and not (employee_ids and visit_date and visit_time):
-        raise HTTPException(422, 'Choose an employee, date and time before Update to Schedule')
+    if payload.update_to_schedule and not (employee_ids and visit_date):
+        raise HTTPException(422, 'Choose an employee and date before Update to Schedule')
     updates = {'planned_employee_id': employee_id,
                'planned_employee_ids': employee_ids,
                'scheduled_date': visit_date, 'scheduled_time': visit_time}
+    order = str(payload.stop_order or '') if 'stop_order' in payload.model_fields_set else str(job.get('stop_order') or '')
+    updates['stop_order']=order
+    if payload.update_to_schedule:
+        updates['published_stop_order']=order
+        updates['published_visit_time'] = visit_time
+    else:
+        published=visit_slot(job)
+        updates.setdefault('published_visit_time',published['visit_time'])
+        updates.setdefault('published_stop_order',str(published['visit_order'] or ''))
     if payload.update_to_schedule:
         updates.update({'date': visit_date, 'status': 'Scheduled',
                         'assigned_employee_ids': employee_ids,
-                        'assigned_lead_id': '', 'assignment_tentative': False})
+                        'assigned_lead_id': '', 'assigned_technician_ids': [], 'assignment_tentative': False})
     saved = store.update_job(job_id, updates)
     if (not isinstance(saved, dict) or
         any(str(saved.get(key) or '') != value for key, value in (
@@ -246,7 +258,62 @@ def visit_plan(job_id: str, payload: VisitPlan, request: Request):
             'job_date': str(saved.get('date') or ''), 'status': saved.get('status'),
             'planned_employee_id': employee_id, 'planned_employee_ids': employee_ids,
             'assigned_employee_ids': saved.get('assigned_employee_ids') or [], 'scheduled_date': visit_date,
-            'scheduled_time': visit_time, 'assignment_confirmed': bool(payload.update_to_schedule)}
+            'scheduled_time': visit_time, 'stop_order':order, 'assignment_confirmed': bool(payload.update_to_schedule)}
+
+
+class VisitSnapshot(BaseModel):
+    date: str
+    employee_ids: list[str] = Field(max_length=30)
+    time: str = Field(max_length=5)
+    order: str = Field(max_length=2)
+
+
+class VisitChange(BaseModel):
+    date: date
+    employee_ids: list[str] | None = Field(default=None, max_length=30)
+    time: str | None = Field(default=None, pattern=r"^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$")
+    order: int | None = Field(default=None, ge=1, le=99)
+    expected: VisitSnapshot | None = None
+
+
+@router.put('/jobs/{job_id}/visits/{visit_id}')
+def save_visit(job_id: str, visit_id: str, payload: VisitChange, request: Request):
+    _dispatcher(request)
+    if visit_id != 'primary':
+        try:
+            UUID(visit_id)
+        except ValueError:
+            raise HTTPException(422, 'Invalid visit reference')
+    store = request.app.state.calendar_store
+    job = store.get_job(job_id)
+    if not job:
+        raise HTTPException(404, 'Job not found')
+    if str(job.get('source') or '').upper().startswith('LEGACY'):
+        raise HTTPException(409, 'Historical jobs cannot be rescheduled here')
+    current = next((v for v in [primary_visit(job), *job.get('schedule_visits', [])]
+                    if v['id'] == visit_id), {})
+    if visit_id == 'primary' and payload.expected is None:
+        raise HTTPException(422, 'Current visit details are required')
+    fields = {'date': payload.date.isoformat()}
+    if payload.employee_ids is not None:
+        ids = payload.employee_ids
+        if len(set(ids)) != len(ids) or any(not value.strip() for value in ids):
+            raise HTTPException(422, 'Choose unique employees')
+        for employee_id in set(ids) - set(current.get('employee_ids', [])):
+            _person(request, employee_id)
+        fields['employee_ids'] = ids
+    if payload.time is not None:
+        fields['time'] = payload.time
+    if 'order' in payload.model_fields_set:
+        fields['order'] = str(payload.order or '')
+    expected = {**payload.expected.model_dump(), 'id': visit_id} if payload.expected else None
+    try:
+        saved = store.save_visit(job_id, visit_id, fields, expected, str(request.state.auth_user['id']))
+    except KeyError as exc:
+        raise HTTPException(404, 'Job not found') from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {'ok': True, 'job': saved, 'visit_id': visit_id}
 
 
 class Skills(BaseModel):
@@ -299,7 +366,7 @@ def office_week(request: Request, start: str):
     if not isinstance(jobs, list):
         raise HTTPException(503, 'PDS dispatch data unavailable')
     output=[]
-    for job in jobs:
+    for job in scheduled_visits(jobs):
         if not isinstance(job, dict) or not job.get('id'):
             continue
         if str(job.get('source') or '').upper().startswith('LEGACY'):
@@ -311,15 +378,17 @@ def office_week(request: Request, start: str):
         ids = job.get('assigned_employee_ids') or []
         if not isinstance(ids, list): ids=[]
         output.append({
-            'id':str(job['id']), 'job_number':str(job.get('job_number') or ''),
+            'id':str(job['id']), 'visit_id':job['visit_id'], 'visit_snapshot':primary_visit(job), 'job_number':str(job.get('job_number') or ''),
             'customer':str(job.get('customer') or '')[:160],
             'date':day, 'status':str(job.get('status') or ''),
             'scheduled_date':planned, 'scheduled_time':str(job.get('scheduled_time') or ''),
+            'stop_order':str(job.get('stop_order') or ''), **visit_slot(job),
             'planned_employee_id':str(job.get('planned_employee_id') or ''),
+            'planned_employee_ids':job.get('planned_employee_ids') or [],
             'assigned_employee_ids':[str(v) for v in ids],
             'assigned_names':[names[str(i)] for i in ids if str(i) in names],
         })
-    output.sort(key=lambda row:(row['date'],row['scheduled_time'],row['job_number']))
+    output.sort(key=lambda row:(row['date'],row['visit_sort'],row['job_number']))
     return {'ok':True,'week_start':start,'jobs':output,'count':len(output),'read_only':True}
 
 
@@ -337,7 +406,7 @@ def my_jobs(request: Request, day: str = ''):
             raise HTTPException(422, 'Date must be YYYY-MM-DD')
     jobs = request.app.state.calendar_store.list_jobs()
     found = []
-    for job in jobs:
+    for job in scheduled_visits(jobs):
         if not isinstance(job, dict):
             continue
         assigned = list(dict.fromkeys((job.get('assigned_employee_ids') or []) + (job.get('assigned_technician_ids') or [])))
@@ -349,9 +418,11 @@ def my_jobs(request: Request, day: str = ''):
             continue
         # Allowlist keeps private office notes and other customers' records out.
         found.append({k: str(job.get(k) or '')[:200] for k in
-                      ('id', 'job_number', 'date', 'scheduled_date', 'scheduled_time', 'customer', 'address', 'status', 'contact')})
+                      ('id', 'visit_id', 'job_number', 'date', 'scheduled_date', 'scheduled_time', 'customer', 'address', 'status', 'contact')})
+        published=visit_slot(job)
+        found[-1].update(published,scheduled_date=found[-1]['date'],scheduled_time=published['visit_time'])
         found[-1]['tentative'] = bool(job.get('assignment_tentative', True))
-    found.sort(key=lambda j: (j['date'], j['job_number']))
+    found.sort(key=lambda j: (j['date'],j['visit_sort'], j['job_number']))
     return {'ok': True, 'jobs': found, 'count': len(found),
-            'order_type': 'date_and_job_number_not_geographic_distance',
+            'order_type': 'date_stop_order_time_job_number',
             'note': 'Assignments are tentative and may change; all jobs remain on the shared calendar'}

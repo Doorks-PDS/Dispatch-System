@@ -13,12 +13,12 @@ def test_pds_context_cards_are_white_with_subtle_outline():
 
 
 def test_staff_plan_compact_and_keeps_workspace_permissions():
-    assert "caption.textContent='Technicians'" in APP
-    assert "textContent='Date'" in APP
-    assert "textContent='Time'" in APP
-    assert "textContent='Reconnecting PDS…'" in APP
-    assert "'/platforms/switch'" in APP
-    assert "'/pds-scheduling/assignable-staff'" in APP
+    editor = (ROOT/"static/pds_dispatch_visits.js").read_text()
+    for name in ("Technicians", "Visit date", "Time or stop order", "Notify customer", "Save schedule"):
+        assert name in editor
+    assert "'/pds-scheduling/assignable-staff'" in editor
+    assert "Reload staff" in editor
+
 
 
 def test_draft_view_job_closes_overlay_and_review_is_reversible():

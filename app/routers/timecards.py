@@ -121,3 +121,15 @@ def pds_timecard_approval_summary(request: Request, month: str = ""):
     """
     from app.services.moses_pds_timecards import pending_approvals
     return pending_approvals(request, month)
+
+from pydantic import Field
+
+class SpokenTimeCard(BaseModel):
+    transcript: str = Field(min_length=1,max_length=6000)
+
+@router.post("/dictation")
+def timecard_dictation(payload: SpokenTimeCard, request: Request):
+    from app.services.pds_timecard_dictation import propose
+    if not _auth_user(request) or request.session.get("active_platform")!="pds" or _auth_role(request) not in {"office_admin","office","tech","lead"}:
+        raise HTTPException(403,"PDS time card access required")
+    return {"fields":propose(payload.transcript)}

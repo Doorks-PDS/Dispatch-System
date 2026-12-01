@@ -116,6 +116,8 @@ def receipts(request):
         rows=db.execute('SELECT id,job_id,job_hash,source_json,created_at FROM handoffs ORDER BY created_at DESC LIMIT 60').fetchall()
     result=[]
     for row in rows:
+        job=request.app.state.calendar_store.get_job(row['job_id'])
+        if not job or _hash(job)!=row['job_hash'] or not inspect(request,row['job_id'])['ready_for_manual_review']:continue
         data=json.loads(row['source_json'])
         result.append({'id':row['id'],'job_id':row['job_id'],'job_number':data.get('job_number'),
                        'created_at':row['created_at'],'kind':'invoice_review_packet',

@@ -156,7 +156,7 @@ def test_orb_and_week_scheduler_are_guarded_frontend_features():
     assert 'moses-orb' in text and 'prefers-reduced-motion' in text
     assert "function renderPdsWeekScheduler()" in text
     assert "openDrawer('Job Details',body=>" in text
-    assert "renderJobDetails(local,full,{afterSave:refresh,afterDelete:refresh})" in text
+    assert "renderJobDetails(local,full,{visitId:job.visit_id,afterSave:refresh,afterDelete:refresh})" in text
     assert "'Update to Schedule'" in text
     assert "if(!confirm('Schedule '+" in text
     assert "ids.length+' technician(s)?'" in text

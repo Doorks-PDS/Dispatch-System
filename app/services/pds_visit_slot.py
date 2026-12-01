@@ -1,0 +1,50 @@
+"""Published visit details shared by the crew calendar and notification service."""
+import re
+
+ORDINALS = ("First","Second","Third","Fourth","Fifth","Sixth","Seventh","Eighth","Ninth","Tenth")
+
+
+def visit_slot(job):
+    same_day = not job.get("scheduled_date") or job.get("scheduled_date")==job.get("date")
+    time = str(job.get("published_visit_time", job.get("scheduled_time","") if same_day else "") or "")
+    order = str(job.get("published_stop_order",job.get("stop_order","") if same_day else "") or "")
+    rank = int(order) if order.isdigit() and 1<=int(order)<=99 else 0
+    labels = []
+    if rank:
+        labels.append((ORDINALS[rank-1]+" job") if rank<=len(ORDINALS) else f"Stop {rank}")
+    if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",time):
+        hour,minute=map(int,time.split(":"))
+        labels.append(f"{hour%12 or 12}:{minute:02} {'PM' if hour>=12 else 'AM'}")
+    else:
+        time=""
+    sort=f"0-{rank:02}-{time}" if rank else "1-"+time if time else "2"
+    return {"visit_label":" · ".join(labels) or "Time open","visit_sort":sort,"visit_time":time,"visit_order":rank or None}
+
+
+def scheduled_visits(jobs):
+    """Project dated visits only for schedule consumers. Keep the ticket identity."""
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        yield {**job, 'visit_id': 'primary'}
+        for visit in job.get('schedule_visits', []):
+            ids = visit['employee_ids']
+            yield {
+                **job, 'visit_id': visit['id'], 'date': visit['date'],
+                'date_display': '', 'scheduled_date': visit['date'],
+                'assigned_employee_ids': ids, 'assigned_technician_ids': [], 'assigned_lead_id': '',
+                'planned_employee_ids': ids, 'planned_employee_id': next(iter(ids), ''),
+                'scheduled_time': visit['time'], 'published_visit_time': visit['time'],
+                'stop_order': visit['order'], 'published_stop_order': visit['order'],
+                'assignment_tentative': False,
+            }
+
+
+def primary_visit(job):
+    slot = visit_slot(job)
+    ids = (job.get('assigned_employee_ids') or []) + (job.get('assigned_technician_ids') or [])
+    if job.get('assigned_lead_id'):
+        ids = [*ids, job['assigned_lead_id']]
+    return {'id': 'primary', 'date': job.get('date', ''),
+            'employee_ids': list(dict.fromkeys(ids)), 'time': slot['visit_time'],
+            'order': str(slot['visit_order'] or '')}

@@ -67,9 +67,7 @@ def pending(request):
     if not isinstance(rows, list):
         raise HTTPException(503, 'Document email approval ledger unavailable')
     proposals = []
-    for row in rows:
-        if row.get('state') != 'pending':
-            continue
+    for row in delivery.active_pending(request,rows):
         item = delivery._public(row)
         proposals.append({'id': item['id'], 'state': item['state'], 'kind': 'pds_document_email',
                           'document_kind': item['kind'], 'number': item['number'],

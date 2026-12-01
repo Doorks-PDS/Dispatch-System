@@ -66,7 +66,7 @@ def test_saved_draft_job_and_pending_approval_are_combined_read_only(connected):
 
 def test_saved_draft_detail_verified_and_unpriced(connected):
     _draft(connected)
-    result=action.pds_draft_detail(Request(connected),'d123')
+    result=action.pds_draft_detail(Request(connected,jobs=[{'id':'j1','status':'Quote'}]),'d123')
     assert result['draft']['job_number']=='1026-73'
     assert result['no_price_assumed'] and not result['issued_estimate']
     assert result['draft']['state']=='pending_review'

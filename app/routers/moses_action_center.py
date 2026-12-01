@@ -53,3 +53,18 @@ def prepare_invoice_handoffs(request:Request):
 def pds_estimate_scopes(job_id: str, request: Request):
     from app.services.moses_pds_estimate_scopes import inspect
     return inspect(request, job_id)
+
+from typing import Literal
+from app.services import pds_document_queue
+
+@router.get('/pds/document-work')
+def document_work(request: Request):
+    return pds_document_queue.board(request)
+
+@router.post('/pds/document-work/{kind}/prepare')
+def prepare_document_work(kind: Literal['estimate','invoice'], request: Request):
+    return pds_document_queue.board(request,prepare=kind)
+
+@router.post('/pds/jobs/{job_id}/scope-suggestions')
+def suggest_scopes(job_id:str, count:int, request: Request):
+    return pds_document_queue.split(request,job_id,count)

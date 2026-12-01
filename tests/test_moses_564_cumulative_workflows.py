@@ -50,7 +50,7 @@ def test_dispatch_and_sales_lead_quick_date_persists_both_fields():
     text = _app()
     assert "['dispatch', 'sales_lead'].includes(String(job.kind" in text
     assert "apiUpdateJob(job.id, { date: newDate, scheduled_date: newDate })" in text
-    assert "buttons.append(savePlan, update);" in text
+    assert "window.PdsDispatchVisits.editor(job,ctx?.visitId" in text
     source = CALENDAR.read_text(encoding='utf-8')
     assert "scheduled_date: Optional[str] = None" in source
     assert "scheduled_time: Optional[str] = None" in source

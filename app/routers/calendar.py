@@ -160,10 +160,11 @@ def list_jobs(
     limit: int = 200,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    include_visits: bool = False,
 ):
     _require(request, x_api_key)
     try:
-        jobs = _store(request).query_jobs(date=date, status=status, q=q, limit=limit, date_from=date_from, date_to=date_to)
+        jobs = _store(request).query_jobs(date=date, status=status, q=q, limit=limit, date_from=date_from, date_to=date_to, **({"include_visits": True} if include_visits else {}))
         return {"ok": True, "jobs": jobs}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

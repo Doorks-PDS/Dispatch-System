@@ -177,7 +177,8 @@ def test_document_preview_and_tech_proposal_offer_saved_staff_without_auto_cc(tm
     request.app.state.users_store = holder.app.state.users_store
     monkeypatch.setattr(delivery, 'identity', mail_identity)
     preview = delivery.preview(request, kind, document['number'])
-    assert preview['cc_recipients'] == []
+    archive='estimates@prioritydoors.com' if kind=='estimate' else 'invoice@prioritydoors.com'
+    assert preview['cc_recipients'] == [archive]
     assert preview['to_recipients'] == ['customer@example.com']
     assert {row['email'] for row in preview['available_staff_recipients']} == {'jason@prioritydoors.com', 'drew@prioritydoors.com'}
     assert preview['available_recipients'][0]['email'] == 'customer@example.com'
@@ -185,7 +186,7 @@ def test_document_preview_and_tech_proposal_offer_saved_staff_without_auto_cc(tm
         'to': 'customer@example.com; JASON@prioritydoors.com',
         'cc': 'jason@prioritydoors.com; drew@prioritydoors.com; DREW@prioritydoors.com'})['proposal']
     assert result['to_recipients'] == ['customer@example.com', 'JASON@prioritydoors.com']
-    assert result['cc_recipients'] == ['drew@prioritydoors.com']
+    assert result['cc_recipients'] == ['drew@prioritydoors.com',archive]
     assert result['requires_office_review'] and result['state'] == 'pending'
     with pytest.raises(HTTPException) as exc:
         delivery.decide(request, result['id'], True)

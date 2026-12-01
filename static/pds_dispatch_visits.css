@@ -1,0 +1,23 @@
+.pds-office-ticket .pds-visit-editor {container-type:inline-size; margin:8px 0; padding:8px 10px; border:1px solid #dce2e6; border-radius:10px; background:white;color:#23323d}
+.pds-visit-editor [hidden] {display:none!important}
+.pds-visit-head,.pds-visit-controls {display:flex;align-items:center;gap:5px}
+.pds-visit-head {margin:0 0 5px;min-height:20px;font-size:13px}
+.pds-visit-head .visit-add {margin-left:auto;color:#485f6d;background:none;border:0;font-size:12px;cursor:pointer}
+.pds-visit-head select {width:auto;max-width:50%;padding:1px 4px;font-size:12px}
+.pds-visit-controls {display:grid;grid-template-columns:minmax(65px,1.4fr) minmax(112px,1fr) minmax(68px,.85fr) auto auto}
+.pds-office-ticket .pds-visit-controls > :is(button,input),.pds-office-ticket .visit-clock :is(input,select) {box-sizing:border-box;min-width:0;width:100%;height:32px;min-height:32px;margin:0;padding:3px 7px;border:1px solid #cdd7dd;border-radius:7px;font:inherit;font-size:12px;line-height:1.2;color:#23323d;background:#fff}
+.pds-visit-controls button {cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pds-visit-controls .visit-choice {text-align:left}
+.pds-office-ticket .pds-visit-controls .visit-save {font-weight:700;background:var(--orange,#ef7518);color:#fff;border-color:transparent;padding:3px 12px}
+.pds-visit-controls .visit-notify::before {content:"";display:inline-block;width:14px;height:11px;border:1.5px solid currentColor;border-radius:2px;vertical-align:-1px;margin-right:4px;background:linear-gradient(34deg,transparent 47%,currentColor 49% 56%,transparent 58%) left top/51% 68% no-repeat,linear-gradient(-34deg,transparent 47%,currentColor 49% 56%,transparent 58%) right top/51% 68% no-repeat}
+.pds-visit-editor .visit-roster,.pds-visit-editor .visit-clock {display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:6px;padding:5px 0;border-top:1px solid #e7ecee}
+.pds-visit-editor .visit-roster {max-height:150px;overflow:auto}
+.pds-visit-editor .visit-roster label,.pds-visit-editor .visit-clock label {display:flex;align-items:center;gap:4px;font-size:13px}
+.pds-visit-editor .visit-roster input {width:16px;height:16px;min-height:0;margin:0}
+.pds-office-ticket .visit-clock input {width:auto}
+.pds-visit-editor .visit-note:not(:empty){display:block;margin-top:5px;font-size:12px}
+@container (max-width:420px) {
+  .pds-visit-controls {grid-template-columns:minmax(60px,1fr) minmax(114px,1fr) minmax(65px,.85fr)}
+  .pds-visit-controls .visit-notify {grid-column:2}
+  .pds-office-ticket .pds-visit-controls > :is(button,input) {min-height:36px}
+}

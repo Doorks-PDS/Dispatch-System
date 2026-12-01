@@ -303,13 +303,15 @@ def _snapshot(request, kind, number, recipients=None):
     cc_list = _mailboxes(recipients.get('cc', mail['cc']), field='CC')
     if not to_list:
         raise HTTPException(422, 'At least one To recipient is required')
+    archive = 'estimates@prioritydoors.com' if kind == 'estimate' else 'invoice@prioritydoors.com'
+    if archive not in {x.casefold() for x in cc_list}: cc_list.append(archive)
     cc_list = [x for x in cc_list if x.casefold() not in {t.casefold() for t in to_list}]
     if len(to_list) + len(cc_list) > 12:
         raise HTTPException(422, 'Too many To/CC recipients')
     if getattr(request.state, 'auth_role', None) == 'tech':
         if any(x.casefold() not in known for x in to_list + cc_list):
             known.update(x['email'].casefold() for x in _staff_contact_choices(request))
-        if any(x.casefold() not in known for x in to_list + cc_list):
+        if any(x.casefold() not in known for x in to_list) or any(x.casefold() not in known | {archive} for x in cc_list):
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
     content = _email_content(kind, str(doc['number']), customer, job)
@@ -318,7 +320,7 @@ def _snapshot(request, kind, number, recipients=None):
             'job_number': str(job.get('job_number') or ''), 'customer': customer,
             'to': to_list[0], 'to_recipients': to_list, 'cc_recipients': cc_list,
             'from': mail['from'], 'reply_to': mail['reply_to'],
-            'cc': '; '.join(cc_list), **content,
+            'cc': '; '.join(cc_list), 'job_flow_status': str(job.get('status') or ''), **content,
             'pdf_sha256': hashlib.sha256(raw).hexdigest(), 'pdf_size': len(raw)}
 
 
@@ -380,6 +382,32 @@ def _public(row):
             'resolution': row.get('resolution')}
 
 
+def active_pending(request, rows):
+    from app.services.pds_document_queue import job_index
+    pending=[row for row in rows if row.get('state')=='pending']
+    if not pending:
+        return []
+    jobs=job_index(request,[row.get('snapshot',{}) for row in pending])
+    sent={(r.get('snapshot',{}).get('kind'),r.get('snapshot',{}).get('number')) for r in rows if r.get('state') in {'sending','sent','uncertain'}}
+    active=[]
+    for row in pending:
+        snap=row.get('snapshot',{})
+        job=jobs.get(str(snap.get('job_id')))
+        if not job or (snap.get('kind'),snap.get('number')) in sent:
+            continue
+        status=str(job.get('status') or '').strip().casefold()
+        if status in {'cancelled','canceled'}:
+            continue
+        if snap.get('kind')=='estimate':
+            number=str(job.get('sent_quote_number') or '').casefold()
+            if number and number==str(snap.get('number')).casefold():
+                continue
+            if status in {'quote sent','done','invoiced'} and status!=str(snap.get('job_flow_status') or '').casefold():
+                continue
+        active.append(row)
+    return active
+
+
 def review_queue(request):
     """Office-only inbox for technician estimate/invoice reviews.
 
@@ -390,7 +418,7 @@ def review_queue(request):
         raise HTTPException(403, 'Office access required to review technician documents')
     path = _file(request)
     with _locked(path):
-        rows = [r for r in _load(path) if r.get('state') == 'pending'
+        rows = [r for r in active_pending(request,_load(path)) if r.get('state') == 'pending'
                 and r.get('requested_role') == 'tech'
                 and r.get('snapshot', {}).get('kind') in ('estimate', 'invoice')]
         items = [_public(r) for r in rows]
@@ -539,6 +567,10 @@ def decide(request, proposal_id, approve):
             row.update(state='rejected', decided_by=_actor(request), decided_at=_now())
             _save(path, rows)
             return {'state': 'rejected', 'sent': False}
+        if row not in active_pending(request,rows):
+            row.update(state='stale',decided_at=_now())
+            _save(path,rows)
+            raise HTTPException(409,'Job Flow or the delivery record changed. Reopen the saved document.')
         snap = row['snapshot']
         if _fingerprint(snap) != row.get('fingerprint'):
             row.update(state='stale', decided_at=_now())

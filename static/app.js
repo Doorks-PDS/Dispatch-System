@@ -645,9 +645,10 @@
       const question=input.value.trim();if(!question||send.disabled)return;
       if(question.length>1500){voiceStatus.textContent='Send up to 1,500 characters at a time.';return;}
       stopSpeaking();chatVoice.reset();const workspace=document.body.dataset.platform||'';const requestScope=window.MosesOffice613?.scopeToken();if(workspace!==mosesWorkspace||chatScope!==requestScope){chatScope=requestScope;resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();mosesWorkspace=workspace;}const taskJob=window.MosesOffice613?.taskJobContext()?.job_id||'';
-      if(!pendingTurn||pendingTurn.text!==question||pendingTurn.job!==taskJob)pendingTurn={text:question,job:taskJob,id:taskId()};
+      const partId = [...document.querySelectorAll('#part_lookup')].filter(el=>el.getClientRects().length).at(-1)?.dataset.catalogPartId || '';
+      if(!pendingTurn||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.partId!==partId)pendingTurn={text:question,job:taskJob,partId,id:taskId()};
       const currentThread=thread;
-      input.value='';add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,job_id:taskJob}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;pendingTurn=null;if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
+      input.value='';add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,job_id:taskJob,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;pendingTurn=null;if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
           showAction(proposal,reply);
           if(proposal?.butler_action && /^[a-f0-9]{32}$/.test(String(proposal.id||'')))
             mosesLastAction={kind:proposal.butler_action,proposal_id:proposal.id,workspace};
@@ -756,7 +757,17 @@
 
     new MutationObserver(()=>{if(panel.hidden)menuOpen(false);}).observe(panel,{attributes:true,attributeFilter:['hidden']});
     panel.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){event.stopPropagation();close.click()}});
-    launch.onclick=()=>{syncMosesWorkspace();panel.hidden=!panel.hidden;if(panel.hidden){stopSpeaking();stopListening()}else{checkAgentReadiness();if(!matchMedia('(pointer:coarse)').matches)input.focus()}};
+    launch.onclick=()=>{
+      syncMosesWorkspace();
+      const editor=document.querySelector('body[data-platform="pds"] .overlay #part_lookup')?.closest('.overlay');
+      const bringForward=editor && editor.dataset.mosesEditing!=='true';
+      panel.hidden=bringForward?false:!panel.hidden;
+      if(editor)editor.dataset.mosesEditing=String(!panel.hidden);
+      if(panel.hidden){stopSpeaking();stopListening();return;}
+      if(editor && panel.classList.contains('moses-action-view'))document.getElementById('mosesActionCenterBtn')?.click();
+      checkAgentReadiness();
+      if(!matchMedia('(pointer:coarse)').matches)input.focus();
+    };
     syncMosesWorkspace();document.body.append(launch,panel);
     window.MosesOffice613?.attach({fetchJSON,role:()=>currentUser?.role,userId:()=>currentUser?.id||currentUser?.username||'',
       openDocument:async packet=>{
@@ -3930,6 +3941,11 @@
 
     const overlay = document.createElement("div");
     overlay.className = "overlay";
+    if(options.stack){
+      const prior=[...document.querySelectorAll('.overlay')].at(-1);
+      const priorZ=prior?parseInt(getComputedStyle(prior).zIndex,10):0;
+      if(priorZ>0)overlay.style.zIndex=String(priorZ+1);
+    }
 
     const drawer = document.createElement("div");
     drawer.className = "drawer";
@@ -4109,6 +4125,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    document.dispatchEvent(new Event('pds-job-work-changed'));
     return data.job;
   }
 
@@ -6657,6 +6674,11 @@ function renderAttachmentSection(titleText, items, options = {}) {
     document.head.appendChild(link);
   }
 
+  document.addEventListener('moses-pds-inventory',ev=>{
+    if(activePlatform!=='pds'||!['office','office_admin','lead'].includes(currentUser?.role))return;
+    document.getElementById('workspaceMosesPanel').hidden=true;
+    if(ev.detail==='stock')renderVanStockView();else renderPoReceiving('pds',()=>renderEstimatePage());
+  });
   // Action Center uses the exact saved-document and supplier workflows as Job Flow.
   // These events only open review screens; no document or email is issued here.
   document.addEventListener('moses-open-pds-job-flow', () => {
@@ -6673,7 +6695,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       if(String(job?.id)!==jobId)throw Error('Saved job identity mismatch');
       if(choice==='supplier'){
         await pdsQuickSupplierQuoteRequest(job.job_number||'',
-          {description:job.parts_needed||job.recommendations||''});
+          {description:(job.completion_forms||[]).map(f=>f.parts_required).filter(Boolean).join('\n')||job.parts_needed||job.recommendations||''});
         return;
       }
       const docs=await apiListDocuments();
@@ -6681,7 +6703,13 @@ function renderAttachmentSection(titleText, items, options = {}) {
       if(saved.length){
         openEstimateInvoiceDrawer({...job,__docEdit:saved[0]},choice,null,{mosesJobFlow:true});
       }else{
-        openEstimateInvoiceHelper(job,choice,null,{mosesJobFlow:true});
+        let queueDraft=null;
+        if(event.detail?.digest){
+          const board=await fetchJSON('/moses-action-center/pds/document-work');
+          queueDraft=board.rows.find(r=>r.job_id===jobId && r.kind===choice && r.digest===event.detail.digest && r.draft);
+          if(!queueDraft)throw Error('Job Flow changed. Refresh the queue.');
+        }
+        openEstimateInvoiceHelper(job,choice,null,{mosesJobFlow:true,queueDraft});
       }
     }catch(error){alert('Moses Job Flow action unavailable: '+(error.message||error))}
   });
@@ -6862,6 +6890,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
   }
 
   function renderJobDetails(container, job, ctx) {
+    container.dataset.pdsJobTicket=String(job.id||'');
     container.innerHTML = "";
     pdsLoadOfficePolish();
 
@@ -6875,10 +6904,11 @@ function renderAttachmentSection(titleText, items, options = {}) {
     header.style.gap = "10px";
 
     const left = document.createElement("div");
+    const selectedVisit = (job.schedule_visits||[]).find(v=>v.id===ctx?.visitId);
     const idLabel = job.kind === "sales_lead" ? "Sales Lead #" : "Job #";
     left.innerHTML = `
       <h3 style="margin:0;">${job.customer || `${idLabel}${job.job_number || ""}`}</h3>
-      <div class="hint" style="margin-top:4px;"><b>${idLabel}${job.job_number || ""}</b> - ${mmDdYy(job.date)}</div>
+      <div class="hint" style="margin-top:4px;"><b>${idLabel}${job.job_number || ""}</b> - ${mmDdYy(selectedVisit?.date||job.date)}</div>
     `;
 
     const right = document.createElement("div");
@@ -6942,7 +6972,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       // PDS dispatch-date quick-edit: update the actual calendar date via the
       // existing one-field job API. This never rewrites the entire ticket.
       if (['dispatch', 'sales_lead'].includes(String(job.kind || 'dispatch')) &&
-          ['office', 'office_admin', 'admin', 'lead'].includes(String(currentUser?.role || ''))) {
+          (['admin', 'lead'].includes(String(currentUser?.role || '')) || String(job.source||'').toUpperCase().startsWith('LEGACY') && ['office', 'office_admin'].includes(String(currentUser?.role || '')))) {
         const dateGroup = document.createElement('div');
         dateGroup.style.cssText = 'display:flex;align-items:center;gap:7px;flex-wrap:wrap';
         const dateLabel = document.createElement('label');
@@ -7272,99 +7302,18 @@ function renderAttachmentSection(titleText, items, options = {}) {
     card.appendChild(ticketInfo);
     // Keep ticket action buttons visible immediately before Scheduler.
     card.append(notes, officeNotes, actions);
-    // Compact office scheduling plan: intentionally separate from the job date.
-    // An unfinished visit plan does not move the calendar or assign a To-Do.
     if (job.id && !String(job.source||'').toUpperCase().startsWith('LEGACY') &&
         ['office','office_admin'].includes(String(currentUser?.role||''))) {
-      const plan=document.createElement('section');plan.className='pds-office-group';
-      plan.style.cssText='margin:7px 0;padding:8px 10px;border:1px solid #d9dee7;border-radius:10px';
-      const heading=document.createElement('strong');heading.textContent='Scheduler';heading.style.cssText='display:block;font-size:14px;margin-bottom:3px';
-      const row=document.createElement('div');row.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:4px';
-      const employeeLabel=document.createElement('div');employeeLabel.style.cssText='grid-column:1/-1';
-      const caption=document.createElement('strong');caption.textContent='Technicians';employeeLabel.append(caption);
-      const employeeRows=document.createElement('div');employeeRows.style.cssText='display:grid;gap:4px;margin-top:3px';employeeLabel.append(employeeRows);
-      let staffOptions=[];
-      const selectRow=(value='')=>{
-        const line=document.createElement('div');line.style.cssText='display:flex;gap:6px;align-items:center';
-        const control=document.createElement('select');control.className='input';control.style.flex='1';
-        control.add(new Option('Select employee',''));
-        for(const person of staffOptions)control.add(new Option(person.name,person.id));control.value=value;
-        const remove=document.createElement('button');remove.type='button';remove.className='btn';remove.textContent='−';remove.setAttribute('aria-label','Remove technician');remove.onclick=()=>{line.remove();if(!employeeRows.children.length)selectRow()};
-        line.append(control,remove);employeeRows.append(line);return control;
-      };
-      const knownIds=(Array.isArray(job.planned_employee_ids)&&job.planned_employee_ids.length?job.planned_employee_ids:job.assigned_employee_ids?.length?job.assigned_employee_ids:[job.planned_employee_id||'']).map(String);
-      for(const id of knownIds)selectRow(id);
-      const addTech=document.createElement('button');addTech.type='button';addTech.className='btn';addTech.textContent='+ Technician';addTech.style.marginTop='3px';addTech.style.padding='5px 8px';addTech.onclick=()=>{if(employeeRows.children.length<30)selectRow()};employeeLabel.append(addTech);row.append(employeeLabel);
-      const selectedIds=()=>[...employeeRows.querySelectorAll('select')].map(x=>x.value).filter(Boolean);
-      const dateLabel=document.createElement('label');dateLabel.textContent='Date';
-      const dateInput=document.createElement('input');dateInput.type='date';dateInput.className='input';
-      dateInput.value=String(job.scheduled_date||'');dateLabel.append(dateInput);row.append(dateLabel);
-      const timeLabel=document.createElement('label');timeLabel.textContent='Time';
-      const timeInput=document.createElement('input');timeInput.type='time';timeInput.className='input';
-      timeInput.value=String(job.scheduled_time||'');timeLabel.append(timeInput);row.append(timeLabel);
-      const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:5px;flex-wrap:wrap;margin-top:4px';
-      const savePlan=document.createElement('button');savePlan.type='button';savePlan.className='btn';savePlan.textContent='Save Schedule';
-      const moveDate=document.createElement('button');moveDate.type='button';moveDate.className='btn';moveDate.textContent='Move Date';
-      const update=document.createElement('button');update.type='button';update.className='btn btn-orange';update.textContent='Update to Schedule';
-      const note=document.createElement('small');note.className='hint';note.setAttribute('role','status');
-      note.textContent='';
-      buttons.append(savePlan, update);plan.append(heading,row,buttons,note);card.appendChild(plan);
-      fetchJSON('/pds-scheduling/assignable-staff').then(result=>{
-        const staff=[...(result.staff||[])].sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
-        staffOptions=staff;const values=(job.planned_employee_ids?.length?job.planned_employee_ids:job.assigned_employee_ids?.length?job.assigned_employee_ids:[job.planned_employee_id||'']);employeeRows.replaceChildren();for(const id of values)selectRow(String(id));
-      }).catch(async err=>{
-        const message=String(err.message||err);
-        if(/Select the PDS workspace/i.test(message)){
-          let platform='';try{platform=String((await fetchJSON('/platforms/current')).platform||'')}catch(_){}
-          note.textContent=platform==='pds'?'Staff list temporarily unavailable. Reload to reconnect the PDS session.':'Session changed to another workspace. Reload the page to reconnect to PDS.';
-          const reload=document.createElement('button');reload.type='button';reload.className='btn';reload.textContent='Reload staff';reload.onclick=async()=>{
-            reload.disabled=true;note.textContent='Reconnecting PDS…';
-            try{if(currentUser?.role==='office_admin')await fetchJSON('/platforms/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform:'pds',pin:''})});window.location.reload()}
-            catch(e){note.textContent='Could not reconnect PDS: '+(e.message||e);reload.disabled=false;note.append(' ',reload)}
-          };note.append(' ',reload);
-        }else note.textContent='Staff list unavailable: '+message;
+      const {plan,notifyToggle,dateInput,timeInput,note}=window.PdsDispatchVisits.editor(job,ctx?.visitId,fetchJSON,async(saved,visitId)=>{
+        renderJobDetails(container,saved,{...ctx,visitId,scheduleSaved:true});
+        refreshBadges();
+        document.querySelector('.cal-grid')?.dispatchEvent(new Event('pds-visit-saved'));
+        if(ctx?.afterSave)try{await ctx.afterSave()}catch(e){console.warn('Schedule saved; view refresh failed',e)}
       });
-      const submit=async(schedule)=>{
-        const ids=selectedIds();if(new Set(ids).size!==ids.length){note.textContent='Remove duplicate technicians.';return;}
-        const body={employee_id:ids[0]||'',employee_ids:ids,scheduled_date:dateInput.value,
-                    scheduled_time:timeInput.value,update_to_schedule:schedule};
-        if(schedule&&(!ids.length||!body.scheduled_date||!body.scheduled_time)){
-          note.textContent='Choose an employee, scheduled date and time first.';return;
-        }
-        savePlan.disabled=update.disabled=true;note.textContent=schedule?'Updating calendar & To-Do…':'Saving visit plan…';
-        try{
-          const confirmed=await fetchJSON('/pds-scheduling/jobs/'+encodeURIComponent(job.id)+'/visit-plan',{
-            method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-          if(!confirmed.ok||confirmed.updated_to_schedule!==schedule||confirmed.scheduled_date!==body.scheduled_date||
-             confirmed.scheduled_time!==body.scheduled_time||JSON.stringify(confirmed.planned_employee_ids)!==JSON.stringify(ids))
-            throw Error('Visit plan not confirmed by server');
-          if(schedule){
-            const actual=await apiGetJob(job.id);
-            if(actual.date!==body.scheduled_date||actual.status!=='Scheduled')throw Error('New schedule not verified');
-            renderJobDetails(container,actual,ctx);refreshBadges();
-            if(ctx?.afterSave)try{await ctx.afterSave()}catch(e){console.warn('Schedule saved; refresh unavailable',e)}
-          }else{job.planned_employee_id=body.employee_id;job.planned_employee_ids=ids;job.scheduled_date=body.scheduled_date;
-                job.scheduled_time=body.scheduled_time;note.textContent='Visit plan saved. Original job date and status unchanged.';}
-        }catch(err){note.textContent='Not confirmed: '+(err.message||err)}
-        finally{savePlan.disabled=update.disabled=false;}
-      };
-      // Move the actual shared calendar date independently of staff/time planning.
-      moveDate.onclick=async()=>{
-        const target=dateInput.value;
-        if(!target){note.textContent='Choose a date to move this job.';return;}
-        if(target===String(job.date||'')){note.textContent='Already on this calendar date.';return;}
-        if(!confirm('Move '+(job.job_number||job.customer)+' to '+target+' on the shared calendar?'))return;
-        moveDate.disabled=true;note.textContent='Moving calendar date…';
-        try{
-          const actual=await apiUpdateJob(job.id,{date:target,scheduled_date:target});
-          if(String(actual?.date||'')!==target)throw Error('Calendar date was not verified');
-          renderJobDetails(container,actual,ctx);refreshBadges();
-          if(ctx?.afterSave)await ctx.afterSave();
-        }catch(err){note.textContent='Move could not be verified: '+(err.message||err);moveDate.disabled=false;}
-      };
+      if(ctx?.scheduleSaved)note.textContent='Schedule saved';
+      card.append(plan);
       // Customer notifications are independent approval requests. Never send when scheduling.
-      const notify=document.createElement('section');notify.style.cssText='margin-top:10px;border-top:1px solid #e6e9ed;padding-top:12px';
-      const notifyToggle=document.createElement('button');notifyToggle.type='button';notifyToggle.className='btn';notifyToggle.textContent='✉ Notify Customer';notifyToggle.setAttribute('aria-expanded','false');notify.append(notifyToggle);
+      const notify=document.createElement('section');
       const notifyBody=document.createElement('div');notifyBody.hidden=true;notifyBody.style.cssText='display:none;gap:12px;margin-top:12px';notify.append(notifyBody);
       const notifyForm=document.createElement('div');notifyForm.className='pds-customer-notify-fields';notifyForm.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px';notifyBody.append(notifyForm);
       const makeNotifyField=(caption,control,wide=false)=>{
@@ -7421,7 +7370,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       notifyToggle.onclick=()=>{
         notifyBody.hidden=!notifyBody.hidden;notifyBody.style.display=notifyBody.hidden?'none':'grid';
         notifyToggle.setAttribute('aria-expanded',String(!notifyBody.hidden));
-        notifyToggle.textContent=notifyBody.hidden?'✉ Notify Customer':'✉ Hide Customer Notification';
+        notifyToggle.title=notifyBody.hidden?'Notify customer':'Hide customer notification';
         if(!notifyBody.hidden)refreshReadiness();
       };
       const preset=()=>{
@@ -7437,7 +7386,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
         else if(action==='eta')message.value='Priority Door Systems: Technician ETA update for '+customer+(when?'. Planned visit: '+when:'')+'. Please contact our office for a confirmed arrival time. '+contact;
         else message.value='Priority Door Systems: Regarding your service at '+customer+'. '+contact;
       };
-      kind.addEventListener('change',preset);preset();
+      kind.addEventListener('change',preset);
+      dateInput.addEventListener('change',preset);timeInput.addEventListener('change',preset);preset();
       method.addEventListener('change',showMethod);recipientEmail.addEventListener('change',showMethod);showMethod();
       historyDetails.addEventListener('toggle',async()=>{
         if(!historyDetails.open)return;
@@ -7498,22 +7448,6 @@ function renderAttachmentSection(titleText, items, options = {}) {
         requestApproval.disabled=false;showMethod();
       };
       plan.append(notify);
-      savePlan.onclick=async()=>{
-        const requested=dateInput.value,original=String(job.date||'');
-        if(!requested||requested===original){await submit(false);return;}
-        const move=confirm(`The visit plan date (${requested}) differs from the calendar job date (${original||'unset'}).\n\nOK: save and move the calendar job.\nCancel: save only the visit plan; leave the calendar unchanged.`);
-        if(!move){await submit(false);return;}
-        if(selectedIds().length&&timeInput.value){await submit(true);return;}
-        // Moving a calendar date does not require inventing an assigned tech/time.
-        // In that case update the job date only, without marking it Scheduled.
-        savePlan.disabled=true;note.textContent='Moving calendar job without assigning technicians…';
-        try{
-          const actual=await apiUpdateJob(job.id,{date:requested,scheduled_date:requested});
-          if(String(actual?.date||'')!==requested)throw Error('New job date not verified');
-          renderJobDetails(container,actual,ctx);refreshBadges();
-          if(ctx?.afterSave)await ctx.afterSave();
-        }catch(err){note.textContent='Date move not confirmed: '+(err.message||err);savePlan.disabled=false;}
-      };
     }
     const noteHeading=document.createElement('h3');noteHeading.className='pds-office-section-label';noteHeading.textContent='Notes & history';
     card.appendChild(noteHeading);
@@ -8660,6 +8594,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     let cur = new Date();
     cur.setDate(1);
 
+    grid.addEventListener('pds-visit-saved',refresh);
     let calendarRequestId = 0;
     async function refresh() {
       const requestId = ++calendarRequestId;
@@ -8686,6 +8621,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         // Calendar-only request: never use the unfiltered, capped job list.
         // Keep all historical months available by requesting their visible dates.
         const qs = new URLSearchParams({
+          include_visits: "true",
           date_from: yyyyMmDd(start),
           date_to: yyyyMmDd(end),
           limit: "1000"
@@ -8870,7 +8806,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     function openDailySchedule(dateStr, preloadedJobs = null) {
       openDrawer(`Daily Schedule (${mmDdYy(dateStr)})`, async (container) => {
         let jobs = preloadedJobs;
-        if (!jobs) jobs = await apiListJobs({ date: dateStr, limit: 2000 });
+        if (!jobs) jobs = await apiListJobs({ date: dateStr, include_visits:true, limit: 2000 });
 
         if (!jobs.length) {
           container.innerHTML = `<div class="hint">No jobs scheduled for this day.</div>`;
@@ -8901,7 +8837,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
           row.addEventListener("click", async () => {
             const full = await apiGetJob(j.id);
-            renderJobDetails(container, full, { afterSave: refresh, afterDelete: refresh });
+            renderJobDetails(container, full, { visitId:j.visit_id, afterSave: refresh, afterDelete: refresh });
           });
 
           container.appendChild(row);
@@ -9429,22 +9365,22 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         dayButton.setAttribute('aria-label','Show assigned jobs for '+iso);
         dayButton.onclick=()=>{dateField.value=iso;refresh()};column.append(dayButton);
         const matches=jobs.filter(j=>String(j.scheduled_date||j.date||'')===iso)
-          .sort((a,b)=>String(a.scheduled_time||'').localeCompare(String(b.scheduled_time||'')));
+          .sort((a,b)=>String(a.visit_sort||'').localeCompare(String(b.visit_sort||'')));
         const counter=document.createElement('small');counter.className='pds-week-count';counter.textContent=matches.length?`${matches.length} scheduled`:'No visits';column.append(counter);
         for(const job of matches){
           const visit=document.createElement('button');visit.type='button';visit.className='pds-todo-visit';
           const accent=pdsScheduleStatusColor(job.status);visit.style.setProperty('--pds-visit-color',accent);
-          const time=document.createElement('span');time.className='pds-visit-time';time.textContent=job.scheduled_time||'Time TBD';
+          const time=document.createElement('span');time.className='pds-visit-time';time.textContent=job.visit_label||job.scheduled_time||'Time open';
           const customer=document.createElement('span');customer.className='pds-visit-customer';customer.textContent=job.customer||'Job';
           const footer=document.createElement('span');footer.className='pds-visit-footer';
           const number=document.createElement('span');number.textContent=job.job_number?'#'+job.job_number:'Job';
           const status=document.createElement('span');status.className='pds-visit-status';status.textContent=job.status||'Dispatch';
           footer.append(number,status);visit.append(time,customer,footer);
-          visit.title=[job.customer,job.job_number,job.status,job.scheduled_time].filter(Boolean).join(' · ');
+          visit.title=[job.customer,job.job_number,job.status,job.visit_label].filter(Boolean).join(' · ');
           visit.onclick=async()=>{
             try{const full=await apiGetJob(job.id);openDrawer('Job Details',drawerBody=>{
               const content=document.createElement('div');drawerBody.append(content);
-              renderJobDetails(content,full,{afterSave:refresh,afterDelete:refresh});
+              renderJobDetails(content,full,{visitId:job.visit_id,afterSave:refresh,afterDelete:refresh});
             })}catch(error){alert('Unable to open job: '+(error.message||error))}
           };
           column.append(visit);
@@ -9468,7 +9404,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       scheduler.textContent='▦ Weekly Dispatch Scheduler';scheduler.style.marginBottom='12px';
       scheduler.onclick=()=>renderPdsWeekScheduler();
       const officeList=document.createElement('div');officeList.style.cssText='display:grid;gap:10px';
-      officeTasks.append(officeHeader,scheduler,officeList);root.append(officeTasks);
+      const scheduleActions=document.createElement('div');scheduleActions.className='pds-day-reminders';scheduleActions.append(scheduler);
+      if(['office','office_admin'].includes(currentUser?.role))scheduleActions.append(window.PdsWork617.reminders(fetchJSON));
+      officeTasks.append(officeHeader,scheduleActions,officeList);root.append(officeTasks);
       officeTasks._refresh=async()=>{
         officeList.replaceChildren();
         try{
@@ -9489,7 +9427,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               const name=document.createElement('strong');name.textContent=job.customer||'Job';
               const info=document.createElement('p');info.className='hint';info.textContent=[job.job_number&&'Job #'+job.job_number,job.status,job.date,job.address,job.quote_assigned_to&&'Quote: '+job.quote_assigned_to].filter(Boolean).join(' · ');
               const open=document.createElement('button');open.type='button';open.className='btn';open.textContent='View Job';
-              open.onclick=async()=>{try{const full=await apiGetJob(job.id);openDrawer('Job Details',body=>{const local=document.createElement('div');body.append(local);renderJobDetails(local,full,{afterSave:refresh,afterDelete:refresh})})}catch(error){alert('Unable to open job: '+(error.message||error))}};
+              open.onclick=async()=>{try{const full=await apiGetJob(job.id);openDrawer('Job Details',body=>{const local=document.createElement('div');body.append(local);renderJobDetails(local,full,{visitId:job.visit_id,afterSave:refresh,afterDelete:refresh})})}catch(error){alert('Unable to open job: '+(error.message||error))}};
               const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
               const note=document.createElement('small');note.className='hint';note.setAttribute('role','status');
               buttons.append(open);
@@ -9580,7 +9518,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           top.append(name,statusPill(job.status));
           const details = document.createElement('p');
           details.className = 'hint';
-          details.textContent = [job.job_number && 'Job #'+job.job_number,job.scheduled_date||job.date,job.scheduled_time||'Time TBD',job.address,job.tentative?'Tentative assignment':'Assigned'].filter(Boolean).join(' · ');
+          details.textContent = [job.job_number && 'Job #'+job.job_number,job.scheduled_date||job.date,job.visit_label||job.scheduled_time||'Time open',job.address,job.tentative?'Tentative assignment':'Assigned'].filter(Boolean).join(' · ');
           const open = document.createElement('button');
           open.type = 'button';
           open.className = 'btn';
@@ -9591,7 +9529,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               openDrawer('Job Details', drawerBody => {
                 const local = document.createElement('div');
                 drawerBody.append(local);
-                renderJobDetails(local,full,{afterSave:refresh,afterDelete:refresh});
+                renderJobDetails(local,full,{visitId:job.visit_id,afterSave:refresh,afterDelete:refresh});
               });
             } catch(e) { alert('Unable to open job: '+(e.message||e)); }
           };
@@ -9641,6 +9579,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const toMonday=(value)=>{const d=new Date(value+'T12:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));return d.toISOString().slice(0,10)};
     const isoDate=(d)=>{const local=new Date(d.getTime()-d.getTimezoneOffset()*60000);return local.toISOString().slice(0,10)};
     let start=toMonday(isoDate(new Date())), selectedDay=isoDate(new Date());dayField.value=selectedDay;
+    if(['office','office_admin'].includes(currentUser?.role))controls.append(window.PdsWork617.reminders(fetchJSON,()=>dayField.value));
     const move=(n)=>{const d=new Date(start+'T12:00:00');d.setDate(d.getDate()+n*7);start=isoDate(d);const pick=new Date(selectedDay+'T12:00:00');pick.setDate(pick.getDate()+n*7);selectedDay=isoDate(pick);dayField.value=selectedDay;refresh()};
     prev.onclick=()=>move(-1);next.onclick=()=>move(1);today.onclick=()=>{selectedDay=isoDate(new Date());dayField.value=selectedDay;start=toMonday(selectedDay);refresh()};
     scope.onchange=()=>refresh();weekends.onchange=()=>refresh();dayField.onchange=()=>{if(!dayField.value)return;selectedDay=dayField.value;start=toMonday(selectedDay);refresh()};
@@ -9654,7 +9593,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         openDrawer('Job Details',drawerBody=>{
           const content=document.createElement('div');
           drawerBody.append(content);
-          renderJobDetails(content,full,{afterSave:refresh,afterDelete:refresh});
+          renderJobDetails(content,full,{visitId:job.visit_id,afterSave:refresh,afterDelete:refresh});
         });
       }catch(err){notice.textContent='Unable to open job: '+(err.message||err)}
     };
@@ -9662,7 +9601,6 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const popup=document.createElement('div');popup.style.cssText='position:fixed;inset:0;z-index:13000;background:#1524369c;display:flex;align-items:center;justify-content:center;padding:12px';
       const form=document.createElement('form');form.className='card';form.style.cssText='width:min(460px,100%);max-height:90vh;overflow:auto;display:grid;gap:10px';
       const h=document.createElement('h3');h.textContent='Schedule · '+(job.customer||job.job_number);h.style.margin='0';form.append(h);
-      const label=document.createElement('p');label.className='hint';label.textContent='Changing the visit here updates the shared job date and status only after confirmation. For multi-day work, create or use a separate visit record where supported.';form.append(label);
       const employeeBox=document.createElement('div');employeeBox.style.cssText='display:grid;gap:5px';
       const employeeRows=document.createElement('div');employeeRows.style.cssText='display:grid;gap:6px';employeeBox.append(employeeRows);
       const addEmployee=(id='')=>{const line=document.createElement('div');line.style.cssText='display:flex;gap:6px';const select=document.createElement('select');select.className='input';select.style.flex='1';select.add(new Option('Select employee',''));for(const p of staff)select.add(new Option(p.name,p.id));select.value=id;const remove=document.createElement('button');remove.className='btn';remove.type='button';remove.textContent='−';remove.setAttribute('aria-label','Remove technician');remove.onclick=()=>{line.remove();if(!employeeRows.children.length)addEmployee()};line.append(select,remove);employeeRows.append(line)};
@@ -9670,18 +9608,18 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const add=document.createElement('button');add.type='button';add.className='btn';add.textContent='+ Technician';add.onclick=()=>{if(employeeRows.children.length<30)addEmployee()};employeeBox.append(add);
       const selectedIds=()=>[...employeeRows.querySelectorAll('select')].map(x=>x.value).filter(Boolean);
       const date=document.createElement('input');date.className='input';date.type='date';date.required=true;date.value=chosenDate||job.scheduled_date||job.date||'';
-      const time=document.createElement('input');time.className='input';time.type='time';time.required=true;time.value=job.scheduled_time||'';
-      for(const [name,control] of [['Technicians',employeeBox],['Scheduled date',date],['Scheduled time',time]]){const label=document.createElement('label');label.textContent=name;label.style.cssText='display:grid;gap:4px';label.append(control);form.append(label)}
+      const time=document.createElement('input');time.className='input';time.type='time';time.value=job.scheduled_time||'';
+      const order=window.PdsWork617.stopOrder(job.stop_order);
+      for(const [name,control] of [['Technicians',employeeBox],['Scheduled date',date],['Time (optional)',time],['Stop order',order]]){const label=document.createElement('label');label.textContent=name;label.style.cssText='display:grid;gap:4px';label.append(control);form.append(label)}
       const status=document.createElement('small');status.setAttribute('role','status');form.append(status);
       const actions=document.createElement('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
       const cancel=document.createElement('button');cancel.type='button';cancel.className='btn';cancel.textContent='Cancel';cancel.onclick=()=>popup.remove();
       const save=document.createElement('button');save.type='submit';save.className='btn btn-orange';save.textContent='Update to Schedule';actions.append(cancel,save);form.append(actions);popup.append(form);document.body.append(popup);
-      form.onsubmit=async(e)=>{e.preventDefault();const ids=selectedIds();if(!ids.length||!date.value||!time.value){status.textContent='Choose a technician, date and time.';return;}if(new Set(ids).size!==ids.length){status.textContent='Remove duplicate technicians.';return;}
-        if(!confirm('Schedule '+(job.job_number||job.customer)+' for '+date.value+' at '+time.value+' with '+ids.length+' technician(s)?'))return;
+      form.onsubmit=async(e)=>{e.preventDefault();const ids=selectedIds();if(!ids.length||!date.value){status.textContent='Choose a technician and date.';return;}if(new Set(ids).size!==ids.length){status.textContent='Remove duplicate technicians.';return;}
+        if(!confirm('Schedule '+(job.job_number||job.customer)+' for '+date.value+(time.value?' at '+time.value:'')+(order.value?' · stop '+order.value:'')+' with '+ids.length+' technician(s)?'))return;
         save.disabled=true;status.textContent='Saving verified schedule…';
-        try{const payload={employee_id:ids[0],employee_ids:ids,scheduled_date:date.value,scheduled_time:time.value,update_to_schedule:true};
-          const result=await fetchJSON('/pds-scheduling/jobs/'+encodeURIComponent(job.id)+'/visit-plan',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-          if(!result.ok||!result.assignment_confirmed||result.job_date!==date.value||result.status!=='Scheduled')throw Error('Saved schedule could not be confirmed');
+        try{
+          await window.PdsDispatchVisits.write(fetchJSON,job.id,job.visit_id,{employee_ids:ids,date:date.value,time:time.value,order:Number(order.value)||null},job.visit_snapshot);
           popup.remove();notice.textContent='Schedule confirmed for '+(job.job_number||job.customer)+'.';await afterSave();
         }catch(err){status.textContent='Not saved: '+(err.message||err);save.disabled=false}
       };
@@ -9706,19 +9644,18 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           column.ondragover=e=>{if(e.dataTransfer?.types.includes('text/plain'))e.preventDefault()};
           column.ondrop=async e=>{
             e.preventDefault();const id=e.dataTransfer?.getData('text/plain');
-            const job=jobs.find(j=>j.id===id);
+            const job=jobs.find(j=>j.id+'/'+j.visit_id===id);
             if(!job||day===job.date)return;
             if(!confirm('Move '+(job.job_number||job.customer)+' to '+day+' on the shared calendar?'))return;
             notice.textContent='Moving '+(job.job_number||job.customer)+'…';
             try{
-              const saved=await apiUpdateJob(job.id,{date:day,scheduled_date:day});
-              if(String(saved?.date||'')!==day)throw Error('Saved calendar date was not verified');
+              await window.PdsDispatchVisits.write(fetchJSON,job.id,job.visit_id,{date:day},job.visit_snapshot);
               await refresh();notice.textContent='Moved '+(job.job_number||job.customer)+' to '+day+'.';
             }catch(err){notice.textContent='Move failed: '+(err.message||err);}
           };
           for(const job of jobs.filter(j=>j.date===day)){const card=document.createElement('article');card.draggable=!!job.id;card.style.cssText='padding:7px;border-radius:8px;background:white;border:1px solid #dce3e8;display:grid;gap:3px;cursor:grab;font-size:12px;min-width:0';
-            card.ondragstart=e=>{e.dataTransfer.setData('text/plain',job.id);e.dataTransfer.effectAllowed='move'};
-            const name=document.createElement('strong');name.textContent=job.customer||'Dispatch';name.style.cssText='font-size:12px;line-height:1.25;overflow-wrap:anywhere';const detail=document.createElement('small');detail.textContent=[job.job_number,job.scheduled_time,job.status].filter(Boolean).join(' · ');
+            card.ondragstart=e=>{e.dataTransfer.setData('text/plain',job.id+'/'+job.visit_id);e.dataTransfer.effectAllowed='move'};
+            const name=document.createElement('strong');name.textContent=job.customer||'Dispatch';name.style.cssText='font-size:12px;line-height:1.25;overflow-wrap:anywhere';const detail=document.createElement('small');detail.textContent=[job.job_number,job.visit_label,job.status].filter(Boolean).join(' · ');
             const person=document.createElement('small');person.textContent=job.assigned_names?.join(', ')||'Unassigned';
             const actions=document.createElement('div');actions.style.cssText='display:flex;gap:4px;flex-wrap:wrap';
             const open=document.createElement('button');open.type='button';open.className='btn';open.textContent='View Job';open.style.cssText='font-size:11px;padding:4px 6px';open.onclick=()=>openTicket(job);
@@ -9752,6 +9689,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const planning=document.createElement('button');planning.type='button';planning.className='btn btn-orange';
       planning.textContent='▦ Weekly Dispatch Scheduler';planning.style.margin='8px 0 2px';
       planning.onclick=()=>renderPdsWeekScheduler();root.append(planning);
+      if(['office','office_admin'].includes(currentUser?.role))root.append(window.PdsWork617.reminders(fetchJSON));
     }
 
     const list = document.createElement("div");
@@ -13073,7 +13011,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       }
     }
 
+    const voiceBox=document.createElement('section');voiceBox.className='pds-time-dictation';
+    const timeVoice=activePlatform==='pds'?window.PdsWork617.timecard(voiceBox,form,voiceRecording,fetchJSON):null;
     btnSave.addEventListener("click", async () => {
+      if(timeVoice?.busy){alert('Finish the recording before saving the time card.');return;}
       if (btnSave.disabled) return;
       const originalSaveText = btnSave.textContent || "Save";
       try {
@@ -13096,6 +13037,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         });
         btnSave.textContent = "Saved ✓";
         showDoorksToast("Time card saved ✓");
+        timeVoice?.clear();
         ta.value = "";
         form.querySelector("#tc_start").value = "";
         form.querySelector("#tc_end").value = "";
@@ -13121,6 +13063,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     filterWrap.querySelector("#tc_filter").addEventListener("change", refresh);
 
     root.appendChild(card);
+    if(timeVoice)root.appendChild(voiceBox);
     root.appendChild(form);
     root.appendChild(notes);
     root.appendChild(actions);
@@ -15530,9 +15473,10 @@ function renderEmployeesView() {
       toInput.placeholder='ap@customer.com; manager@customer.com';
       toLabel.append(toInput);details.append(toLabel);
       const ccLabel=document.createElement('label');ccLabel.style.cssText='display:grid;gap:5px;font-weight:700';
-      ccLabel.textContent='CC (optional; semicolon separated)';
+      const archiveEmail=kind==='estimate'?'estimates@prioritydoors.com':'invoice@prioritydoors.com';
+      row('Always copied',archiveEmail);ccLabel.textContent='Additional CC';
       const ccInput=document.createElement('textarea');ccInput.className='input';ccInput.rows=2;
-      ccInput.value=(preview.cc_recipients||[]).join('; ');
+      ccInput.value=(preview.cc_recipients||[]).filter(x=>x.toLowerCase()!==archiveEmail).join('; ');
       ccInput.placeholder='Additional recipients';ccLabel.append(ccInput);details.append(ccLabel);
       window.PdsStaffEmail613?.attachRecipients({toInput,ccInput,staff:preview.available_staff_recipients||[],warning:preview.staff_recipient_warning||''});
       if(Array.isArray(preview.available_recipients) && preview.available_recipients.length){
@@ -15794,7 +15738,7 @@ function serializeDocItems(items, laborOnly) {
     await doorksLoadSharedTicket();
     assertMosesDocumentScope();
     openDrawer("Estimate / Invoice", async (drawerBody, overlay) => {
-      if(ctx?.mosesJobFlow)overlay.style.zIndex='11250';
+      if(ctx?.mosesJobFlow)overlay.style.zIndex=String(Math.max(11250,Number(overlay.style.zIndex||0)));
       const editDoc = job && job.__docEdit ? job.__docEdit : null;
       const [customers, employees, pricing, knownAddresses] = await Promise.all([apiListCustomers().catch(() => []), apiListEmployees().catch(() => []), apiGetPricing().catch(() => ({ trip:190, fuel:20, labor:190, crew_labor:250, tax:7.75 })), apiListAddresses({ limit: 1500 }).catch(() => [])]);
       try{assertMosesDocumentScope();}catch(e){overlay?.remove();return;}
@@ -15887,7 +15831,7 @@ function serializeDocItems(items, laborOnly) {
             <div class="jobrow-top" style="font-weight:1000; margin-top:6px;"><div>Total</div><div id="doc_total">$0.00</div></div>
           </div>
         </div>
-        <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;"><button class="btn btn-orange" id="doc_generate">Generate PDF</button><button class="btn" id="doc_cancel">Cancel</button></div>`;
+        <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;"><button class="btn btn-orange" id="doc_generate">Save PDF</button><button class="btn" id="doc_save_email">Save &amp; Email</button><button class="btn" id="doc_cancel">Cancel</button></div>`;
       drawerBody.appendChild(card);
       card.appendChild(buildCustomerDatalist("doc_customer_list", customers));
       card.querySelector('#doc_new_customer').onclick=async()=>{
@@ -16031,6 +15975,7 @@ function serializeDocItems(items, laborOnly) {
       }
       function renderPartLookupResults(results,q=''){
         currentPartResults=Array.isArray(results)?results:[];
+        dom.partLookup.dataset.catalogPartId=q && currentPartResults.length===1 ? currentPartResults[0].id : '';
         dom.partResults.replaceChildren();
         const choices=[...filterCharges(q).map(p=>({item:p,charge:true})),...currentPartResults.slice(0,12).map(p=>({item:p,charge:false}))];
         dom.partLookupHint.textContent=choices.length?`${choices.length} matching charges or parts`:'No catalog match. Select + New to create a part, service or supplier request.';
@@ -16039,16 +15984,18 @@ function serializeDocItems(items, laborOnly) {
           const code=document.createElement('strong'); code.textContent=(charge?item.icon+' ': (item.item_type==='service'?'🛠️ ':'📦 '))+(charge?item.code:item.Item||item.part_number||'PART');
           const desc=document.createElement('span');desc.textContent=(charge?item.description:item.Description||'')+' · $'+money(charge?item.rate:item.Price);
           row.append(code,desc);
-          row.onclick=()=>insertItem(charge?item:{code:item.Item||item.part_number||'',description:item.Description||item.description||'',qty:1,rate:Number(item.Price??item.price??0),kind:item.item_type==='service'?'service':'part',taxable:item.item_type!=='service'});
+          row.onclick=()=>{dom.partLookup.dataset.catalogPartId=charge?'':item.id;insertItem(charge?item:{code:item.Item||item.part_number||'',description:item.Description||item.description||'',qty:1,rate:Number(item.Price??item.price??0),kind:item.item_type==='service'?'service':'part',taxable:item.item_type!=='service'});};
           dom.partResults.append(row);
         }
       }
       let searchTimer=null;
+      let lookupGeneration=0;
       async function searchParts(q){
+        const generation=++lookupGeneration;
         // Built-in charges can always be selected; catalog results come from the saved PDS Parts List.
-        try{const parts=await apiListParts({q:q||'',limit:q?25:10});if(dom.partLookup.value.trim()!==q)return;renderPartLookupResults(parts,q);}catch{renderPartLookupResults([],q);}
+        try{const parts=await apiListParts({q:q||'',limit:q?25:10});if(generation!==lookupGeneration || dom.partLookup.value.trim()!==q)return;renderPartLookupResults(parts,q);}catch{if(generation===lookupGeneration && dom.partLookup.value.trim()===q)renderPartLookupResults([],q);}
       }
-      function addPartToItems(part){if(part)insertItem({code:part.Item||part.part_number||'',description:part.Description||part.description||'',qty:1,rate:Number(part.Price??part.price??0),kind:part.item_type==='service'?'service':'part',taxable:part.item_type!=='service'});}
+      function addPartToItems(part){if(part)dom.partLookup.dataset.catalogPartId=part.id||'';if(part)insertItem({code:part.Item||part.part_number||'',description:part.Description||part.description||'',qty:1,rate:Number(part.Price??part.price??0),kind:part.item_type==='service'?'service':'part',taxable:part.item_type!=='service'});}
       function findPartMatch(q){const n=String(q||'').trim().toLowerCase();if(!n)return null;return currentPartResults.find(p=>String(p.Item||'').trim().toLowerCase()===n)||currentPartResults.find(p=>String(p.Description||'').trim().toLowerCase()===n)||currentPartResults.find(p=>`${p.Item||''} ${p.Description||''}`.toLowerCase().includes(n))||null;}
       function suggestForDescription(tr,line,value){
         const cell=tr.querySelector('[data-k="description"]')?.closest('td');if(!cell)return;
@@ -16098,8 +16045,9 @@ function serializeDocItems(items, laborOnly) {
         if(saved.__supplierQuoteRequest){dom.partLookupHint.textContent='Supplier quote saved as Draft. Record verified supplier pricing before using it in the estimate.';return;}
         insertItem({code:saved.part_number||'',description:saved.description||'',qty:1,rate:Number(saved.price||0),kind:saved.item_type==='service'?'service':'part',taxable:saved.item_type!=='service'});
       };
+      dom.partLookup.addEventListener('pds-catalog-updated',()=>{if(dom.partLookup.value.trim())searchParts(dom.partLookup.value.trim());});
       dom.partLookup.addEventListener('focus',()=>searchParts(dom.partLookup.value.trim()));
-      dom.partLookup.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchParts(dom.partLookup.value.trim()),180);});
+      dom.partLookup.addEventListener('input',()=>{delete dom.partLookup.dataset.catalogPartId;clearTimeout(searchTimer);searchTimer=setTimeout(()=>searchParts(dom.partLookup.value.trim()),180);});
       dom.partLookup.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const q=dom.partLookup.value.trim();const preset=filterCharges(q)[0];if(preset)insertItem(preset);else addPartToItems(findPartMatch(q)||currentPartResults[0]);}});
       card.querySelector('#add_blank').addEventListener('click',()=>{items.push(createDocLineItem({kind:'other',qty:1,rate:0,taxable:false}));renderItems();const rows=dom.tbody.querySelectorAll('tr');rows[rows.length-1]?.querySelector('[data-k="description"]')?.focus();});
       card.querySelector("#doc_cancel").addEventListener("click", ()=> overlay.closeDocumentEditor());
@@ -16267,6 +16215,8 @@ function serializeDocItems(items, laborOnly) {
       }
 
       await applyHelperPrefill();
+      if(ctx.estimateSeries||ctx.queueDraft)dom.type.disabled=true;
+      if(ctx.helperPrefill?.scopeText)dom.work.value=(docType==='estimate'?'Proposal Includes -':'Invoice Includes -')+'\n'+ctx.helperPrefill.scopeText;
       const invoiceSource=(!editDoc && docType==='invoice' && ctx?.invoiceSourceEstimate)||null;
       if(invoiceSource){
         if(String(invoiceSource.job_id||'')!==String(job?.id||'') &&
@@ -16345,7 +16295,17 @@ function serializeDocItems(items, laborOnly) {
           ship_to: dom.ship.value.trim()
         };
       }
-card.querySelector("#doc_generate").addEventListener("click", async ()=>{ const generateButton=card.querySelector('#doc_generate');if(ctx?.mosesOfficeDraft&&generateButton.disabled)return;if(ctx?.mosesOfficeDraft)generateButton.disabled=true;try {
+      const generateButton=card.querySelector('#doc_generate'), emailButton=card.querySelector('#doc_save_email');
+      async function saveDocument(emailAfter=false){
+        if(generateButton.disabled)return;
+        generateButton.disabled=emailButton.disabled=true;
+        let saved=null;
+        try {
+          if(ctx.queueDraft){
+            const board=await fetchJSON('/moses-action-center/pds/document-work');
+            const current=board.rows.find(r=>r.job_id===job.id && r.kind===docType);
+            if(!current?.draft || current.digest!==ctx.queueDraft.digest)throw Error('Job Flow changed. Reopen this job from the Action Center.');
+          }
         if(ctx?.mosesOfficeDraft){
           assertMosesDocumentScope();
           const packet=ctx.mosesOfficeDraft;
@@ -16392,21 +16352,45 @@ card.querySelector("#doc_generate").addEventListener("click", async ()=>{ const 
       if(!draftCheck){alert('Shared document draft validation is unavailable. Please reload.');return;}
       if(!draftCheck.valid){alert(draftCheck.errors.join("\n"));return;}
       assertMosesDocumentScope();
-      const payload = buildCurrentDocPayloadForExport(); const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); assertMosesDocumentScope(); if (job && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
+      const payload = buildCurrentDocPayloadForExport(); const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || {...payload,type:docType}; assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
 if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(ctx.mosesOfficeDraft.draft_id)+'/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:ctx.mosesOfficeDraft.version,document_id:resp.doc?.filename||''})});}catch(linkError){console.warn('Document saved; working draft linkage needs review',linkError);}}
-const updated = await apiUpdateJob(job.id, {
-  po_number: dom.po.value.trim(),
-  // Estimate/follow-up quote creation should populate Sent Estimate # only.
-  // Never overwrite the job's actual Estimate # and never auto-move the dispatch to Quote Sent.
-  estimate_number: job.estimate_number || "",
-  invoice_number: docType === "invoice" ? newDocNumber : (job.invoice_number || ""),
-  // Preparing/saving a document is not sending it. Confirmed Resend delivery
-  // workflow owns the Quote Sent / Done status transitions.
-  status: job.status || "Dispatch",
-  quote_assigned_to: dom.completedBy.value || (job.quote_assigned_to || ""),
-  sent_quote_number: job.sent_quote_number || ""
-}); if (overlay) overlay.remove(); if (ctx && ctx.afterSave) await ctx.afterSave(); if (container) renderJobDetails(container, updated, ctx); refreshBadges(); return; } if (overlay) overlay.remove(); if (ctx && ctx.refreshDocs) await ctx.refreshDocs(); if (currentView && currentView.refresh) currentView.refresh(); } catch(e){ alert(e.message || String(e)); } finally {if(ctx?.mosesOfficeDraft)generateButton.disabled=false;} });
-    }, { documentEditorState: ctx.documentEditorState });
+        const changes={};
+        if(dom.po.value.trim()!==String(job.po_number||''))changes.po_number=dom.po.value.trim();
+        if(dom.completedBy.value && dom.completedBy.value!==job.quote_assigned_to)changes.quote_assigned_to=dom.completedBy.value;
+        if(docType==='invoice')changes.invoice_number=newDocNumber;
+        if(Object.keys(changes).length)await apiUpdateJob(job.id,changes);
+      }
+      }catch(e){
+        if(!saved){alert(e.message||String(e));return;}
+        alert('The PDF was saved. The ticket update needs review: '+(e.message||e));
+      }finally{generateButton.disabled=emailButton.disabled=false;}
+      if(!saved)return;
+      overlay.remove();
+      try{
+        if(ctx.afterSave)await ctx.afterSave();
+        if(ctx.refreshDocs&&ctx.refreshDocs!==ctx.afterSave)await ctx.refreshDocs();
+        if(job?.id){
+          const latest=await apiGetJob(job.id);
+          let ticket=container?.isConnected?container:[...document.querySelectorAll('[data-pds-job-ticket]')].find(n=>n.dataset.pdsJobTicket===String(job.id));
+          const ticketCtx={afterSave:ctx.afterSave,afterDelete:ctx.afterDelete};
+          if(ticket)renderJobDetails(ticket,latest,ticketCtx);
+          else {
+            const reopened=openDrawer('Job Details',body=>{ticket=body;renderJobDetails(body,latest,ticketCtx);},{stack:true});
+            if(ctx.mosesJobFlow)reopened.style.zIndex=String(Math.max(11250,Number(reopened.style.zIndex||0)));
+          }
+          const series=ctx.estimateSeries;
+          if(docType==='estimate' && series && series.index+1<series.rows.length){
+            openEstimateInvoiceHelper(latest,'estimate',ticket,{...ticketCtx,estimateSeries:{rows:series.rows,index:series.index+1},documentEditorState:ctx.documentEditorState});
+          }
+          refreshBadges();
+        }else if(currentView?.refresh)currentView.refresh();
+      }catch(err){alert('Document saved. Reopen the ticket to refresh it. '+(err.message||err));}
+      document.dispatchEvent(new Event('pds-job-work-changed'));
+      if(emailAfter)await openEstimateInvoiceEmail(saved,docType);
+      }
+      generateButton.onclick=()=>saveDocument(false);
+      emailButton.onclick=()=>saveDocument(true);
+    }, { documentEditorState: ctx.documentEditorState, stack:!!job?.id });
   }
 
 
@@ -16506,7 +16490,7 @@ const updated = await apiUpdateJob(job.id, {
     }
 
     openDrawer(initialType === "invoice" ? "Invoice Helper" : "Estimate Helper", async (drawerBody, overlay) => {
-      if(ctx?.mosesJobFlow)overlay.style.zIndex='11250';
+      if(ctx?.mosesJobFlow)overlay.style.zIndex=String(Math.max(11250,Number(overlay.style.zIndex||0)));
       const pricing = await apiGetPricing().catch(() => ({ trip:175, fuel:20, labor:175, crew_labor:235, tax:7.75 }));
       const forms = Array.isArray(job && job.completion_forms) ? job.completion_forms : [];
 
@@ -16619,23 +16603,11 @@ const updated = await apiUpdateJob(job.id, {
       card.className = "card";
       card.innerHTML = `
         <h3>${ctx?.mosesJobFlow ? 'Moses · '+(initialType === 'invoice'?'Invoice':'Estimate')+' Recommendation Review' : (initialType === "invoice" ? "Invoice Helper" : "Estimate Helper")}</h3>
-        <div class="hint">Answer a few quick questions to prefill the editable ${initialType === "invoice" ? "invoice" : "estimate"}. You can still edit everything before saving.</div>
+
         ${initialType === 'estimate' ? '<div style="margin-top:12px;"><label class="label" for="helper_document_reference">Reference (optional)</label><input class="input" id="helper_document_reference" maxlength="240" placeholder="Sales Lead #, Job # or customer reference" aria-describedby="helper_document_reference_hint" /><div class="hint" id="helper_document_reference_hint">Printed on the estimate PDF. Edit or clear it as needed.</div></div>' : ''}
 
-        <div class="card" style="padding:12px; margin-top:12px;">
-          <div class="jobrow-top">
-            <div>
-              <div class="jobrow-name">Want Help?</div>
-              <div class="hint">Choose No to skip this helper and open the normal editable page.</div>
-            </div>
-            <div style="display:flex; gap:8px;">
-              <button class="btn btn-orange" id="help_yes">Yes</button>
-              <button class="btn" id="help_no">No</button>
-            </div>
-          </div>
-        </div>
-
-        <div id="helper_questions" style="display:none; margin-top:12px;">
+        <div id="helper_scopes"></div>
+        <div id="helper_questions" style="margin-top:12px;">
           <div class="card" style="padding:12px; margin-bottom:12px;">
             <div class="jobrow-top">
               <div>
@@ -16731,7 +16703,14 @@ const updated = await apiUpdateJob(job.id, {
       drawerBody.appendChild(card);
 
       const questions = card.querySelector("#helper_questions");
+      if(ctx.queueDraft){
+        const label=document.createElement('label');label.className='label';label.textContent='Draft scope';
+        const field=document.createElement('textarea');field.className='input';field.value=ctx.queueDraft.scope;
+        field.oninput=()=>ctx.queueScopeText=field.value;
+        label.append(field);questions.prepend(label);
+      }
       const referenceInput=card.querySelector('#helper_document_reference');
+      const readScopes=job?.id && initialType==='estimate' ? window.PdsWork617.scopes(card.querySelector('#helper_scopes'),forms,ctx.estimateSeries,card.querySelector('#helper_source_form'),job.id,fetchJSON):()=>null;
       const referenceJobNumber=String(job?.job_number||'').trim();
       const defaultReference=referenceJobNumber ? `${job.kind === 'sales_lead' ? 'Sales Lead' : 'Job'} #${referenceJobNumber}` : '';
       if(referenceInput)referenceInput.value=String(ctx?.helperPrefill && Object.prototype.hasOwnProperty.call(ctx.helperPrefill,'reference') ? (ctx.helperPrefill.reference ?? '') : defaultReference);
@@ -16744,8 +16723,6 @@ const updated = await apiUpdateJob(job.id, {
         const source=card.querySelector('#helper_source_form');
         source.value=String(sourceIndex);
         questions.style.display='block';
-        card.querySelector('#help_yes').disabled=true;
-        card.querySelector('#help_yes').closest('.card').style.display='none';
         if(initialType==='invoice'){
           card.querySelector('#helper_trip_qty').value='0';
           card.querySelector('#helper_fuel_qty').value='0';
@@ -16759,8 +16736,6 @@ const updated = await apiUpdateJob(job.id, {
       let linkedWarning=document.createElement('small');linkedWarning.className='hint';
       if(ctx?.mosesJobFlow){
         questions.style.display='block';
-        card.querySelector('#help_yes').disabled=true;
-        card.querySelector('#help_yes').closest('.card').style.display='none';
         const openJob=card.querySelector('#helper_view_job');
         openJob.onclick=()=>{
           const jobOverlay=openDrawer('Job Details', container=>renderJobDetails(container,job,{}),{stack:true});
@@ -16811,28 +16786,6 @@ const updated = await apiUpdateJob(job.id, {
       const recommendationBtn = card.querySelector("#helper_view_recommendation");
       if (completionBtn) completionBtn.addEventListener("click", () => renderReferencePanel("completion"));
       if (recommendationBtn) recommendationBtn.addEventListener("click", () => renderReferencePanel("recommendation"));
-
-      card.querySelector("#help_no").addEventListener("click", () => {
-        if(referenceInput && referenceInput.value.trim().length>240){alert('Keep the reference to 240 characters or fewer.');referenceInput.focus();return;}
-        if (overlay) overlay.remove();
-        const selectedIndex=ctx?.sourceFormId
-          ? forms.findIndex(f=>String(f?.id||'')===String(ctx.sourceFormId)) : -1;
-        if(ctx?.sourceFormId && selectedIndex<0){
-          alert('The saved source form is no longer available. Review the job before invoicing.');return;
-        }
-        const helperPrefill={...(ctx?.helperPrefill || {}),
-          ...(selectedIndex>=0 ? {autoFill:true,sourceIndex:selectedIndex,tripQty:0,fuelQty:0} : {})};
-        delete helperPrefill.reference;
-        if(referenceInput)helperPrefill.reference=referenceInput.value.trim();
-        openEstimateInvoiceDrawer(job, initialType, container, {
-          ...(ctx || {}), skipHelper: true, helperPrefill
-        });
-      });
-
-      card.querySelector("#help_yes").addEventListener("click", () => {
-        questions.style.display = "block";
-        card.querySelector("#help_yes").disabled = true;
-      });
 
       const helperSelectedParts = [];
       const helperPartSearch = card.querySelector("#helper_part_search");
@@ -16895,6 +16848,8 @@ const updated = await apiUpdateJob(job.id, {
             alert('The invoice source must be the saved completion form. Please review its selection.');return;
           }
         }
+        const series=readScopes();
+        if(series && !series.rows[series.index].text){alert('Enter the work for estimate '+(series.index+1)+'.');return;}
         const linkedEstimate=linkedEstimates.find(doc=>doc.filename===linkedSelect.value);
         if(linkedEstimate && !Array.isArray(linkedEstimate.items)){
           alert('This estimate has no verified structured pricing lines. Open its saved document to review before invoicing.');return;
@@ -16914,6 +16869,10 @@ const updated = await apiUpdateJob(job.id, {
           autoFill: card.querySelector("#helper_auto_fill").value === "yes",
           sourceIndex: card.querySelector("#helper_source_form") && card.querySelector("#helper_source_form").value !== "" ? Number(card.querySelector("#helper_source_form").value) : null,
         };
+        if(series){
+          helperPrefill.scopeText=series.rows[series.index].text;helperPrefill.autoFill=false;
+          if(series.rows[series.index].index!=null)helperPrefill.sourceIndex=series.rows[series.index].index;
+        }else if(ctx.queueDraft?.scope){helperPrefill.scopeText=ctx.queueScopeText??ctx.queueDraft.scope;helperPrefill.autoFill=false;}
         if(linkedEstimate){
           // Never layer helper trip, fuel, labor or parts onto copied quote lines.
           helperPrefill.tripQty=0;helperPrefill.fuelQty=0;helperPrefill.hours=0;
@@ -16921,9 +16880,9 @@ const updated = await apiUpdateJob(job.id, {
         }
         if (overlay) overlay.remove();
         openEstimateInvoiceDrawer(job, initialType, container, { ...(ctx || {}), skipHelper: true, helperPrefill,
-          invoiceSourceEstimate:linkedEstimate||null });
+          estimateSeries:series,invoiceSourceEstimate:linkedEstimate||null });
       });
-    }, { documentEditorState: ctx.documentEditorState });
+    }, { documentEditorState: ctx.documentEditorState, stack:!!job?.id });
   }
 
 
@@ -17087,18 +17046,18 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     btnPO.innerHTML = `<span>Purchase Orders</span>`;
     tabs.append(btnGen, btnEst, btnInv, btnPO);
 
-    const hubIntro=document.createElement('div');hubIntro.className='card pds-office-business-hub';hubIntro.innerHTML='<h2>Business Hub</h2><div id="pdsBusinessCards"></div>';
+    const hubIntro=document.createElement('div');hubIntro.className='card pds-office-business-hub';hubIntro.innerHTML='<nav id="pdsBusinessCards" aria-label="Business Hub"></nav>';
     root.append(hubIntro);
     makeHubCards(hubIntro.querySelector('#pdsBusinessCards'),[
       {icon:'📝',label:'Generator',description:'Create estimates, invoices or purchase orders.',open:()=>btnGen.click()},
       {icon:'📋',label:'Estimates',description:'Search and manage saved estimates.',open:()=>btnEst.click()},
       {icon:'🧾',label:'Invoices',description:'Search and manage saved invoices.',open:()=>btnInv.click()},
-      {icon:'📦',label:'Purchase Orders',description:'Manage PDS supplier purchase orders.',open:()=>btnPO.click()},
-      {icon:'👥',label:'Customers & Contacts',description:'Open the existing PDS customer and contact database.',open:()=>renderCustomersView()},
-      {icon:'🏢',label:'Suppliers',description:'Manage PDS supplier records.',open:()=>renderPdsVendorHub()},
+      {icon:'📦',label:'Purchase Orders',description:'Track orders with suppliers.',open:()=>btnPO.click()},
+      {icon:'👥',label:'Customers & Contacts',description:'Customer sites and contacts.',open:()=>renderCustomersView()},
+      {icon:'🏢',label:'Suppliers',description:'Supplier contacts and terms.',open:()=>renderPdsVendorHub()},
       {icon:'🧰',label:'Parts List',description:'Search parts, prices and preferred suppliers.',open:()=>renderPartsListView()},
       {icon:'⚙️',label:'Business Settings',description:'Document pricing, tax and default billing terms.',open:()=>renderPdsBusinessSettingsHub()},
-      {icon:'📎',label:'Document Library & AI Upload',description:'Estimates, invoices, POs, packing slips, parts and supplier documents; uploads are reviewed references.',open:()=>renderDocumentVault('pds','',()=>renderEstimatePage(),'business')}
+      {icon:'📎',label:'Document Library & AI Upload',description:'Find documents or upload one for review.',open:()=>renderDocumentVault('pds','',()=>renderEstimatePage(),'business')}
     ]);
     const businessBack=document.createElement('button');businessBack.className='btn';businessBack.type='button';businessBack.textContent='← Business Hub';businessBack.style.margin='0 0 12px';businessBack.hidden=true;
     const body = document.createElement("div");

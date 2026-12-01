@@ -63,29 +63,22 @@ def suggested_intent(message):
     # The language interpreter has no write tools. General inquiries use the existing agent.
     if (
         len(message.split()) < 4
-        or message.endswith("?")
         or re.match(
             r"^(who|what|how|why|when|list|show|check|is|are|did|does)\b", message, re.I
         )
-    ):
-        return ""
-    if not re.search(
-        r"\b(employee|flu|absence|called in|off today|proposal|estimate|quote|paperwork|dispatch|client|customer|warehouse|van|stock|inventory)\b",
-        message,
-        re.I,
     ):
         return ""
     proposed = language_fields(
         "Return JSON with kind. Identify a direct request to perform exactly one PDS task. "
         "sick means reporting an actual sick absence, form means filing field completion paperwork, "
         "estimate means creating an estimate, send means sending an existing proposal, update means sending a customer update, "
-        "stock means receiving parts or loading a van. Use none for questions, negations, hypothetical, informational or unrelated requests. "
+        "catalog means appending requested wording or search terms to the description of an existing master catalog part, not editing an estimate line. stock means receiving parts or loading a van. crew means an instruction to tell the whole team of assigned staff their daily itinerary or reminding the team of their schedule. Distinguish internal crew from a customer ETA. Use none for questions, negations, hypothetical, informational or unrelated requests. "
         "Never act, infer approval or choose a person, date, quantity or document.",
         message,
     ).get("kind")
     return (
         proposed
-        if proposed in ("sick", "form", "estimate", "send", "update", "stock")
+        if proposed in ("sick", "form", "estimate", "send", "update", "stock", "crew", "catalog")
         else ""
     )
 
@@ -97,11 +90,22 @@ def intent(message):
         s,
     ):
         return ""
+    if (re.search(r"\b(?:add|include|append|put|update|edit|change|mention|tag)\b",s)
+            and re.search(r"\b(?:description|search terms?|keywords?)\b",s)
+            and not re.search(r"\b(?:line item|scope of work|job description|estimate description|invoice description)\b",s)
+            and (re.search(r"\b(?:catalog|part|model|sku|manufacturer)\b",s)
+                 or re.search(r"\b[a-z]+[- ]?\d+",s))):
+        return "catalog"
     if re.search(r"\b(?:sick|ill|called out|calling out)\b", s) and not re.search(
         r"\b(?:isn't|not|wasn't|if|were|who|why)\b", s
     ):
         if not re.match(r"^(?:was|is|are|did|has)\b", s):
             return "sick"
+    if (re.search(r"\b(?:remind|notify|send|text|email|update|tell|share)\b",s)
+        and re.search(r"\b(?:schedules?|itinerar(?:y|ies)|assignments?|routes?)\b",s)
+        and re.search(r"\b(?:everyone|everybody|crew|team|staff|guys|techs|technicians|leads|employees)\b",s)
+        and not re.search(r"\b(?:customers?|clients?|except|only|excluding|besides)\b",s)):
+        return "crew"
     if re.search(r"\b(?:send|email)\b.*\b(?:proposal|estimate|quote|re\d{3,})\b", s):
         return "send"
     if re.search(r"\b(?:update|tell|notify|let|email|text|message)\b", s) and re.search(
@@ -453,6 +457,7 @@ def handle(request, payload):
             "do not save it",
             "stop that",
         )
+        changed_part = None
         confirm = bool(YES.fullmatch(m)) and t and t.get("review")
         if t and cancel:
             if t.get("proposal") and t["kind"] in ("update", "send"):
@@ -493,7 +498,13 @@ def handle(request, payload):
             if not confirm:
                 t["inputs"] = (t["inputs"] + [m])[-12:]
             try:
-                if t["kind"] == "sick":
+                if t["kind"] == "catalog":
+                    from app.services.pds_catalog_wording import conversation
+                    answer = conversation(request,t,m,confirm,getattr(ctx,'part_id',''))
+                elif t["kind"] == "crew":
+                    from app.services.pds_crew_reminders import conversation
+                    answer = conversation(request,t,m,confirm)
+                elif t["kind"] == "sick":
                     answer = sick(request, t, m, confirm)
                 else:
                     from app.services.moses_conversation_work import advance
@@ -512,6 +523,7 @@ def handle(request, payload):
                     )
                 if t.get("job"):
                     state["last_job"] = t["job"]
+                changed_part = t.pop("catalog_changed", None)
                 if confirm or t.pop("finished", False):
                     t = None
             except (HTTPException, ValueError) as exc:
@@ -527,6 +539,8 @@ def handle(request, payload):
             "matches": [],
             "navigation": [],
         }
+        if changed_part:
+            response["catalog_part_updated"] = changed_part
         if t and t.get("draft_card"):
             response["document_drafts"] = [t["draft_card"]]
         state.update(task=t, last=response)

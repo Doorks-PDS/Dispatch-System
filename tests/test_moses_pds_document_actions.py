@@ -39,6 +39,7 @@ class DummyDelivery:
         return [{'id':'a'*32,'state':'pending','snapshot':{'kind':'estimate','number':'RE00075',
                 'job_number':'1026-73','to':'verified@example.com','from':'estimates@example.com',
                 'subject':'Estimate RE00075','filename':'RE00075.pdf'}}]
+    def active_pending(self,req,rows):return [row for row in rows if row["state"]=="pending"]
     def _public(self,row):
         return {'id':row['id'],'state':row['state'],**row['snapshot']}
 

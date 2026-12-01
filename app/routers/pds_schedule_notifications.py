@@ -30,3 +30,15 @@ def history(job_id:str,request:Request):
 @router.post('/email/proposals/{proposal_id}/decision')
 def decide(proposal_id:str,payload:Decision,request:Request):
     return notifications.decide(request,proposal_id,payload.approve)
+
+from datetime import date
+from typing import Literal
+
+class CrewReminder(BaseModel):
+    day: date
+    channels: list[Literal["email", "sms"]]
+
+@router.post('/staff/remind')
+def staff_reminder(payload: CrewReminder, request: Request):
+    from app.services.pds_crew_reminders import run
+    return run(request, payload.day.isoformat(), payload.channels, send=True)

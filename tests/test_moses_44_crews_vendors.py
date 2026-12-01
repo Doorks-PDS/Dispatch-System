@@ -60,7 +60,7 @@ def test_moses_launcher_draft_drawer_and_vendor_ui():
     assert "batchBtn.textContent='✦ Moses'" in app
     assert "document.getElementById('workspaceMosesBubble')" in app
     assert "async function openPdsJobFlowWorkQueue()" in app
-    assert "const selectedIds=()=>[...employeeRows.querySelectorAll('select')]" in app
+    assert "checkbox.checked = crewIds.includes(person.id)" in (ROOT/"static/pds_dispatch_visits.js").read_text()
     assert "renderPdsServiceVendors()" in app
     assert "document.dispatchEvent(new CustomEvent('moses-open-pds-job'" in drafts
     assert "topDrawer.style.zIndex='11250'" in app

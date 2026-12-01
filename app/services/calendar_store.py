@@ -20,6 +20,7 @@ from app.services.storage import (
 
 
 from app.services.file_transaction import transactional
+from app.services.pds_visit_slot import primary_visit, scheduled_visits
 
 
 def _now_iso() -> str:
@@ -597,6 +598,48 @@ class CalendarStore:
         return normalized
 
     @transactional
+    def save_visit(self, job_id, visit_id, fields, expected, actor):
+        """Compare and write a single visit while holding the ticket store lock."""
+        job = self.get_job(job_id)
+        if not job:
+            raise KeyError("Job not found")
+        extras = list(job.get("schedule_visits", []))
+        primary = primary_visit(job)
+        existing = next((v for v in [primary, *extras] if v["id"] == visit_id), None)
+        requested = {**(existing or {"employee_ids": [], "time": "", "order": ""}),
+                     **fields, "id": visit_id}
+        if existing and expected is None and existing != requested:
+            raise ValueError("This visit was already saved. Reopen the ticket.")
+        if expected is not None and (not existing or (existing != expected and existing != requested)):
+            raise ValueError("This visit changed. Reopen the ticket to see its current schedule.")
+        if any(v["id"] != visit_id and v["date"] == requested["date"] for v in [primary, *extras]):
+            raise ValueError("This ticket already has a visit on that date. Select that visit to edit it.")
+
+        if visit_id == "primary":
+            ids = requested["employee_ids"]
+            updates = {
+                "date": requested["date"], "scheduled_date": requested["date"],
+                "assigned_employee_ids": ids, "assigned_technician_ids": [], "assigned_lead_id": "",
+                "planned_employee_ids": ids, "planned_employee_id": next(iter(ids), ""),
+                "assignment_tentative": False, "scheduled_time": requested["time"],
+                "published_visit_time": requested["time"], "stop_order": requested["order"],
+                "published_stop_order": requested["order"],
+            }
+        else:
+            if existing == requested:
+                return job
+            if existing:
+                extras[extras.index(existing)] = requested
+            else:
+                extras.append(requested)
+            updates = {"schedule_visits": extras}
+        if requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
+            updates["status"] = "Scheduled"
+        if all(job.get(key) == value for key, value in updates.items()):
+            return job
+        return self.update_job(job_id, {**updates, "last_modified_by": actor})
+
+    @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
@@ -613,6 +656,19 @@ class CalendarStore:
         j = jobs[idx]
         old_status = str(j.get("status") or "")
         old_kind = str(j.get("kind") or "dispatch")
+        if "date" in payload and payload["date"] != j.get("date"):
+            if any(visit["date"] == payload["date"] for visit in j.get("schedule_visits", [])):
+                raise ValueError("This ticket already has a visit on that date")
+            # A calendar-only move carries the published slot and crew to the new day.
+            # Older records can also have a separate, unpublished planning date.
+            if "published_visit_time" not in payload:
+                visit = primary_visit(j)
+                payload = {**payload, "scheduled_date": payload["date"],
+                           "scheduled_time": visit["time"], "stop_order": visit["order"],
+                           "planned_employee_ids": payload.get("planned_employee_ids", visit["employee_ids"]),
+                           "planned_employee_id": payload.get("planned_employee_id", next(iter(visit["employee_ids"]), "")),
+                           "published_visit_time": visit["time"], "published_stop_order": visit["order"]}
+
 
         if str(payload.get("kind") or "").strip() == "dispatch" and str(j.get("kind") or "") == "sales_lead":
             incoming_job_number = str(payload.get("job_number") or "").strip()
@@ -626,12 +682,14 @@ class CalendarStore:
             "followup_job_id", "followup_job_number", "source_job_id", "source_job_number", "approved", "approved_at",
             "job_notes", "office_notes", "job_number", "kind", "completion_forms", "parts_order",
             "assigned_lead_id", "assigned_employee_ids", "assigned_technician_ids", "assignment_tentative",
-            "planned_employee_id", "planned_employee_ids", "scheduled_date", "scheduled_time"
+            "planned_employee_id", "planned_employee_ids", "scheduled_date", "scheduled_time", "published_visit_time", "stop_order", "published_stop_order", "schedule_visits"
         ]:
             if k in payload:
                 if k == "completion_forms":
                     if isinstance(payload.get(k), list):
                         j[k] = self._normalize_completion_forms_for_rollup(payload.get(k))
+                elif k == "schedule_visits":
+                    j[k] = list(payload[k])
                 elif k == "parts_order":
                     if isinstance(payload.get(k), dict):
                         cur_po = j.get("parts_order") if isinstance(j.get("parts_order"), dict) else {}
@@ -1069,8 +1127,11 @@ class CalendarStore:
         limit: int = 200,
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
+        include_visits: bool = False,
     ) -> List[Dict[str, Any]]:
         jobs = self.list_jobs()
+        if include_visits:
+            jobs = list(scheduled_visits(jobs))
 
         if date_from:
             jobs = [j for j in jobs if str(j.get("date") or "") >= date_from]

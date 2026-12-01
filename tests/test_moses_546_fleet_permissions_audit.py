@@ -108,6 +108,6 @@ def test_fleet_ui_has_owner_edit_controls_and_readable_history():
     from pathlib import Path
     js=(Path(__file__).resolve().parents[1]/'static/app.js').read_text()
     for needle in ('Fleet Hub','van.can_edit','Stock History · Who changed what',
-                   'event.quantity_before','event.quantity_after',"'✉ Notify Customer'",
+                   'event.quantity_before','event.quantity_after',"'Hide customer notification'",
                    'Adjust Stock','Last Upload','Customer & Contact Directory'):
         assert needle in js, needle

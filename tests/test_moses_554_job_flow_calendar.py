@@ -103,6 +103,6 @@ def test_timeoff_single_clickable_pill_and_side_request_details():
 
 def test_doc_creation_preserves_status_until_provider_accepted_send():
     editor=js_section('async function openEstimateInvoiceDrawer(', 'function pdsCompletedInvoiceText(')
-    assert 'status: job.status || "Dispatch"' in editor
-    assert 'sent_quote_number: job.sent_quote_number || ""' in editor
-    assert 'invoice_number: docType === "invoice" ? newDocNumber' in editor
+    assert 'status: job.status || "Dispatch"' not in editor
+    assert 'sent_quote_number: job.sent_quote_number || ""' not in editor
+    assert "if(docType==='invoice')changes.invoice_number=newDocNumber" in editor

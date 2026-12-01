@@ -67,7 +67,8 @@
     area.style.cssText = 'display:none;gap:10px;padding:12px 18px;margin:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid #e1e5e9';
     const status = text('small', '');
     status.setAttribute('role', 'status');
-    let activeTab = 'work';
+    let activeTab = 'estimate';
+    let jobVersion='', checking=false;
     const toolbar = document.createElement('div');toolbar.className='moses-center-toolbar';
     const heading = text('strong', 'Action Center');
     const refresh = text('button', 'Refresh', 'btn');refresh.type = 'button';
@@ -79,7 +80,8 @@
     search.setAttribute('aria-label','Search Moses actions');
     status.style.cssText='display:block;color:#687683;font-size:12px';
     const contents = document.createElement('div');contents.style.cssText='display:grid;gap:10px';
-    area.append(toolbar,tabs,search,status,contents);
+    const layout=text('div','','moses-queue-layout'),main=text('div','','moses-queue-main');
+    contents.className='moses-queue-results';main.append(search,status,contents);layout.append(tabs,main);area.append(toolbar,layout);
     const selectTab = (key) => {
       activeTab=key;search.value='';
       for(const card of contents.querySelectorAll('.moses-center-card'))card.hidden=false;
@@ -122,7 +124,7 @@
         card.dataset.mosesSearch=[item.title,item.customer,item.job_number,item.kind,item.status,item.state].filter(Boolean).join(' ').toLowerCase();
         card.append(text('strong', item.customer || item.title || item.kind || 'Saved action'));
         card.append(text('small', [item.job_number && `Job #${item.job_number}`,
-          item.status || item.state,item.customer ? item.title : ''].filter(Boolean).join(' · ')));
+          String(item.status || item.state || '').replaceAll('_',' '),item.customer ? item.title : ''].filter(Boolean).join(' · ')));
         if (item.next_step && actionType === 'delivery') card.append(text('small',item.next_step));
         if (actionType === 'draft' && item.draft_id) {
           const inspect = text('button', 'Review draft', 'btn');
@@ -193,12 +195,6 @@
           if(isQuote||needsParts)run('supplier','Request Supplier Quote');
           if(isQuote)run('estimate','Estimate',true);
           if(isInvoice)run('invoice','Invoice',true);
-          const ask=text('button','Ask Moses','btn');ask.type='button';
-          ask.onclick=()=>{
-            const input=q('#mosesChatMessage',panel);if(!input){status.textContent='Moses chat unavailable.';return;}
-            input.value='Review PDS job '+(item.job_number||item.record_id)+' and suggest the next authorized steps from its saved records. Do not save or send anything without approval.';
-            area.hidden=true;area.style.display='none';panel.classList.remove('moses-action-view');button.textContent='Action Center';button.setAttribute('aria-expanded','false');input.focus();
-          };secondary.append(ask);
           if (isQuote) {
             const split = text('button','Separate estimate scopes','btn');split.type='button';
             split.onclick=async()=>{
@@ -269,7 +265,43 @@
       if(available && total>12)inside.append(text('small',actionType==='work'?'Showing 12 of '+total+'. Open Full Job Flow for the rest.':'Showing the first 12 of '+total+' records.','moses-center-empty'));
       contents.append(section);
     };
-    const load = async () => {
+    const sendAction=(name,detail)=>document.dispatchEvent(new CustomEvent(name,{detail}));
+    function queueSection(kind, board){
+      const section=text('section','','moses-center-group');section.dataset.mosesTab=kind;
+      const rows=board.rows.filter(r=>r.kind===kind);
+      const head=text('div','','moses-center-toolbar');head.append(text('strong',kind==='estimate'?'Estimates':'Invoices'));
+      if(board.can_prepare){
+        const prepare=text('button','Prepare drafts','btn btn-orange');prepare.type='button';
+        prepare.disabled=!rows.some(r=>r.bucket==='To prepare');
+        prepare.onclick=async()=>{prepare.disabled=true;try{
+          const res=await fetch('/moses-action-center/pds/document-work/'+kind+'/prepare',{method:'POST',credentials:'same-origin'});
+          if(!res.ok)throw Error((await res.json()).detail||'Preparation failed');
+          await load();
+        }catch(e){status.textContent=e.message;prepare.disabled=false;}};
+        head.append(prepare);
+      }
+      section.append(head);
+      for(const bucket of ['To prepare','Needs parts pricing','Draft ready','Saved document','Needs field notes']){
+        const matches=rows.filter(row=>row.bucket===bucket);
+        if(!matches.length)continue;
+        const group=text('section','','moses-work-bin');group.append(text('h4',bucket+' ('+matches.length+')'));
+        for(const row of matches){
+          const card=text('article','','moses-center-card moses-work-row');card.dataset.mosesSearch=[row.customer,row.job_number,bucket,...row.parts].join(' ').toLowerCase();
+          const info=text('div');info.append(text('strong',row.customer||'Job'),text('small','Job #'+(row.job_number||'—')));
+          if(bucket==='Needs parts pricing')info.append(text('small',row.parts.join(' · ')));
+          const actions=text('div','','moses-center-actions');
+          const btn=(label,fn)=>{const b=text('button',label,'btn');b.type='button';b.onclick=fn;actions.append(b);};
+          btn('Job',()=>sendAction('moses-open-pds-job',{job_id:row.job_id}));
+          if(bucket==='Needs parts pricing')btn('Supplier pricing',()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:'supplier'}));
+          if(bucket!=='Needs field notes')btn(row.draft?'Open draft':bucket==='Saved document'?'Open document':'Prepare manually',()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:kind,digest:row.draft?row.digest:null}));
+          card.append(info,actions);group.append(card);
+        }
+        section.append(group);
+      }
+      if(!rows.length)section.append(text('small','No jobs in this queue.','moses-center-empty'));
+      contents.append(section);
+    }
+    async function load(){
       const workspace = document.body.dataset.platform || '';
       const sequence = ++count;
       const keepTools=panel.querySelector('#mosesReviewTools');
@@ -354,6 +386,21 @@
             // A technician or lead does not have office access. Do not show the tab.
           }
         }
+        let office=null;
+        if(workspace==='pds'){
+          try{
+            office=await request('/moses-action-center/pds/document-work');
+            if(sequence!==count || document.body.dataset.platform!==workspace)return;
+            jobVersion=JSON.stringify(office);
+            queueSection('estimate',office);queueSection('invoice',office);
+            const inv=text('section','','moses-center-group');inv.dataset.mosesTab='inventory';inv.append(text('strong','Inventory'));
+            const stock=await request('/pds-van-stock').catch(()=>null);
+            for(const [name,kind,sub] of [['Van & warehouse stock','stock',stock?'Warehouse reorder alerts · '+Number(stock.alerts?.warehouse||0):'Review stock levels'],['Receiving','receiving','Record parts received against a purchase order']]){
+              const item=text('article','','moses-center-card moses-work-row'),info=text('div'),open=text('button','Open','btn');open.onclick=()=>sendAction('moses-pds-inventory',kind);
+              info.append(text('strong',name),text('small',sub));item.append(info,open);inv.append(item);
+            }contents.append(inv);
+          }catch(error){status.textContent=error.message;}
+        }
         if (workspace === 'pds') renderCards(data.drafts, 'Saved drafts', 'draft');
         renderCards(data.approvals, 'Approvals', 'approval');
         if (workspace === 'pds') renderCards(data.work, 'PDS jobs needing attention', 'work');
@@ -361,12 +408,13 @@
         const tools=panel.querySelector('#mosesReviewTools');
         const approvals=contents.querySelector('[data-moses-tab="approval"]');
         if(tools && approvals){tools.hidden=false;approvals.prepend(tools);}
-        const labels={work:'Jobs',review:'Ready for Review',draft:'Drafts',approval:'Approvals',delivery:'Delivery',sms:'Texts'};
-        const counts={work:data.work?.count,review:contents.querySelector('[data-moses-tab="review"]')?.querySelectorAll('.moses-center-card').length,draft:data.drafts?.count,
+        const labels={estimate:'Estimates',invoice:'Invoices',inventory:'Inventory',work:'Job Flow',review:'Ready for Review',draft:'Drafts',approval:'Approvals',delivery:'Delivery',sms:'Texts'};
+        const counts={estimate:office?.rows.filter(r=>r.kind==='estimate').length,invoice:office?.rows.filter(r=>r.kind==='invoice').length,work:data.work?.count,review:contents.querySelector('[data-moses-tab="review"]')?.querySelectorAll('.moses-center-card').length,draft:data.drafts?.count,
           approval:data.approvals?.count,delivery:data.delivery?.count,
           sms:contents.querySelector('[data-moses-tab="sms"]')?.querySelectorAll('.moses-center-card').length||0};
         const kinds=workspace==='pds'?['work','draft','approval','delivery','sms']:['approval','delivery'];
         if(counts.review!==undefined)kinds.splice(1,0,'review');
+        if(office)kinds.unshift('estimate','invoice','inventory');
         tabs.replaceChildren();
         for(const kind of kinds){
           const total=counts[kind];const tab=text('button',labels[kind]+(Number(total)>0?' ('+total+')':''),'btn');
@@ -380,6 +428,19 @@
         status.textContent = 'Could not verify action center: ' + err.message + '. No records were changed.';
       } finally { refresh.disabled = false; }
     };
+    async function sync(){
+      if(area.hidden||panel.hidden||!panel.isConnected||document.hidden||document.body.dataset.platform!=='pds'||checking||refresh.disabled)return;
+      checking=true;
+      try{
+        const board=await request('/moses-action-center/pds/document-work');
+        if(jobVersion!==JSON.stringify(board)&&!area.hidden&&!panel.hidden){
+          const query=search.value,scroll=contents.scrollTop;
+          await load();search.value=query;filterCards();contents.scrollTop=scroll;
+        }
+      }catch(_){/* The existing queue stays available for manual refresh. */}finally{checking=false;}
+    }
+    const timer=setInterval(()=>{if(panel.isConnected)sync();else{clearInterval(timer);window.removeEventListener('focus',sync);document.removeEventListener('pds-job-work-changed',sync);}},15000);
+    window.addEventListener('focus',sync);document.addEventListener('pds-job-work-changed',sync);
     refresh.onclick = load;
     button.onclick = async () => {
       area.hidden = !area.hidden;
@@ -399,7 +460,7 @@
         area.hidden = true; area.style.display = 'none'; panel.classList.remove('moses-action-view');
         const tools=panel.querySelector('#mosesReviewTools');if(tools){tools.hidden=true;panel.append(tools);}
         button.textContent='Action Center';button.setAttribute('aria-expanded','false');contents.replaceChildren();tabs.replaceChildren();
-        activeTab=(document.body.dataset.platform||'')==='pds'?'work':'approval';
+        activeTab=(document.body.dataset.platform||'')==='pds'?'estimate':'approval';
       }
     };
     document.addEventListener('click', onClick);

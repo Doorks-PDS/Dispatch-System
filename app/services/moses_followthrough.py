@@ -119,6 +119,9 @@ def _pds_work(request):
     for job in jobs:
         state = str(job.get('status') or '').strip().casefold()
         queue = next((kind for kind, states in PDS_WORK.items() if state in states), None)
+        from app.services.pds_document_queue import settled
+        if queue in ('needs_quote','needs_invoice') and settled(job,'estimate' if queue=='needs_quote' else 'invoice'):
+            continue
         if not queue:
             continue
         exact_id = str(job.get('id') or '')
@@ -168,7 +171,11 @@ def _pds_drafts(request):
     allowed = {'pending_review': ('Review draft estimate', 0),
                'ready_for_estimator': ('Approved draft awaiting estimator', 1)}
     result = []
+    from app.services.pds_document_queue import active_draft, job_index
+    jobs = job_index(request,rows)
     for row in rows:
+        if row.get('archived_at') or not active_draft(jobs.get(str(row.get('job_id'))),row):
+            continue
         state = row.get('state')
         if state not in allowed:
             continue

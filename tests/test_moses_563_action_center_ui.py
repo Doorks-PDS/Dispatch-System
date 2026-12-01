@@ -20,10 +20,10 @@ def test_action_center_is_clean_tabs_and_visible_cards_not_dropdown_sections():
     assert 'moses-center-card' in CENTER
     assert "section.dataset.mosesTab=actionType" in CENTER
     assert "section = document.createElement('details')" not in CENTER
-    assert "text('summary'" not in CENTER
+    assert "moses-queue-layout" in CENTER
     assert "Open Full Job Flow" in CENTER
     assert "search.addEventListener('input',filterCards)" in CENTER
-    assert '/static/moses_action_center.js?v=5' in UI
+    assert '/static/moses_action_center.js?v=617' in UI
     assert 'max-height:calc(100dvh - 28px)' in CENTER
 
 
@@ -42,7 +42,7 @@ def test_action_center_jobs_keep_all_direct_actions_and_workspace_bounds():
     assert "pdsJobFlowLinkedDocuments(job,docs,choice)" in APP
     assert "if(saved.length)" in APP
     assert "openEstimateInvoiceDrawer({...job,__docEdit:saved[0]}" in APP
-    assert "openEstimateInvoiceHelper(job,choice,null,{mosesJobFlow:true})" in APP
+    assert "openEstimateInvoiceHelper(job,choice,null,{mosesJobFlow:true,queueDraft})" in APP
     assert 'PDS_SMS_SEND_ENABLED' not in CENTER  # Existing backend, not client, owns the send gate.
 
 

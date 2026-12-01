@@ -217,7 +217,10 @@ def list_drafts(request: Request):
         return {'items': [], 'count': 0, 'workspace': 'pds', 'storage': 'server_data_dir'}
     with _lock(path):
         items = _read(path)
-    return {'items': [_safe_ticket(row) for row in items[-300:][::-1] if not row.get('archived_at')],
+    from app.services.pds_document_queue import active_draft, job_index
+    jobs = job_index(request,items)
+    items = [row for row in items if not row.get('archived_at') and active_draft(jobs.get(str(row.get('job_id'))),row)]
+    return {'items': [_safe_ticket(row) for row in items[-300:][::-1]],
             'count': len(items), 'workspace': 'pds', 'storage': 'server_data_dir'}
 
 

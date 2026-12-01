@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from app.services import pds_document_queue
 
 PATH = Path(__file__).resolve().parents[1] / 'app/services/moses_followthrough.py'
 spec = importlib.util.spec_from_file_location('moses_followthrough_under_test', PATH)
@@ -23,13 +24,14 @@ def stub_workspace_reader(monkeypatch):
     routers = types.ModuleType('app.routers'); routers.__path__ = []
     workspaces = types.ModuleType('app.routers.workspaces')
     workspaces.load = lambda path: json.loads(Path(path).read_text(encoding='utf-8'))
+    monkeypatch.setitem(sys.modules,'app.services.pds_document_queue',pds_document_queue)
     monkeypatch.setitem(sys.modules, 'app', app)
     monkeypatch.setitem(sys.modules, 'app.routers', routers)
     monkeypatch.setitem(sys.modules, 'app.routers.workspaces', workspaces)
 
 
 def request(base):
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(data_dir=base)))
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(data_dir=base,calendar_store=SimpleNamespace(get_job=lambda key: {'id':key,'status':'Quote'}))))
 
 
 def save(base, rows):
