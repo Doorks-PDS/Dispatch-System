@@ -40,12 +40,14 @@ typing-inspection==0.4.2
 typing_extensions==4.15.0
 tzdata==2025.3
 urllib3==2.6.3
-uvicorn==0.30.6
+uvicorn==0.31.1
 uvloop==0.22.1
 watchfiles==1.1.1
 websockets==16.0
-openai-agents>=0.4,<1
-openai>=2.0,<3
+# Keep the tested SDK pair together. Older Agents usage initialization fails
+# with OpenAI's required cache_write_tokens field (fixed upstream in 0.18.1).
+openai-agents==0.18.1
+openai==2.54.0
 pydantic>=2.10,<3
 
 twilio>=9.0,<10

@@ -12,6 +12,14 @@ def may_retry_read_only(exc: Exception, request) -> bool:
         return False
     if getattr(request.state, 'moses_document_proposals', None):
         return False
+    if getattr(request.state, 'moses_document_drafts', None):
+        return False
+    if getattr(request.state, 'moses_saved_review_drafts', None):
+        return False
+    if getattr(request.state, 'moses_work_plans', None):
+        return False
+    if getattr(request.state, 'moses_job_proposals', None):
+        return False
     # Authorization errors must not be treated as a model outage.
     status = getattr(exc, 'status_code', None)
     if isinstance(status, int) and status in (400, 401, 403, 404, 409, 422):

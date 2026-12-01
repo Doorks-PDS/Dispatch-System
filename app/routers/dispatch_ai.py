@@ -22,9 +22,9 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
     if role not in {"office", "office_admin", "lead"}:
         raise HTTPException(403, "Dispatch document intake requires dispatch access")
     if len(email_text) > 30000:
-        raise HTTPException(400, "Pasted email is too long")
+        raise HTTPException(400, "Intake notes are too long")
     content = [{"type": "input_text", "text": (
-        "Extract job details from the supplied customer work order, estimate, or email. "
+        "Extract job details from the supplied customer work order, estimate, email, or staff-dictated intake notes. "
         "Return ONLY a JSON object with these string keys: " + ", ".join(FIELDS) + ". "
         "Use empty strings for missing or uncertain values. date must be YYYY-MM-DD if known. "
         "job_notes should summarize requested work, not invent repairs or costs. "
@@ -34,7 +34,7 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
         "Extract address only when clearly labeled as job site/service location, never from email signatures, billing or mailing addresses. "
         "If multiple candidate customers or addresses appear, leave the corresponding field empty. "
         "Do not guess customer, address, PO, or job numbers. "
-        "Pasted email follows (may be empty):\n" + email_text
+        "Intake text (pasted or dictated) follows (may be empty):\n" + email_text
     )}]
     if file is not None and file.filename:
         suffix = Path(file.filename).suffix.lower()
@@ -49,7 +49,7 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
         else:
             content.append({"type": "input_image", "image_url": uri, "detail": "high"})
     elif not email_text.strip():
-        raise HTTPException(400, "Provide a document or pasted email")
+        raise HTTPException(400, "Provide a document or intake notes")
     key = os.getenv("OPENAI_API_KEY", "").strip()
     if not key:
         raise HTTPException(503, "OpenAI API key is not configured")

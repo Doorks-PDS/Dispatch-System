@@ -1,18 +1,27 @@
 """Permission-gated Moses chat. Internal office search is scoped to active workspace."""
 from __future__ import annotations
-import json, os
+import json, os, re
 from pathlib import Path
 from urllib.request import Request as UrlRequest, urlopen
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from typing import Literal
 
 router=APIRouter(prefix='/doorks-assistant',tags=['doorks-assistant'])
+
+
+class MosesJobContext(BaseModel):
+    """A UI selection is a pointer, never client-supplied job evidence."""
+    model_config = ConfigDict(extra='forbid')
+    job_id: str = Field(default='', max_length=80, pattern=r'^[A-Za-z0-9_-]*$')
+
+
 class Message(BaseModel):
     message: str=Field(min_length=1,max_length=1500)
     history: list[dict[str, str]] = Field(default_factory=list, max_length=12)
     action_context: dict[str, str] = Field(default_factory=dict)
+    job_context: MosesJobContext | None = None
 
 def allowed(request):
     if not getattr(request.state,'auth_user',None):raise HTTPException(401,'Sign in to use Moses')
@@ -31,6 +40,31 @@ class AtlasPublicQuestion(BaseModel):
 _atlas_chat_lock = __import__('threading').Lock()
 _atlas_chat_hits = {}
 _atlas_chat_global = {}
+
+_ATLAS_CUSTOM_INQUIRY_GUIDANCE = (
+    'Atlas is tailored to the way your business works. Use the short inquiry form '
+    'on this page to share what you want to manage and discuss the scope and quote. '
+    'Existing records can be reviewed for import; the options depend on the source '
+    'files and the agreed setup.'
+)
+_ATLAS_PUBLIC_PRICING_QUESTION = re.compile(
+    r'\b(packages?|tiers?|platinum|premium)\b|\bbasic\s+(plan|package|tier)\b|'
+    r'\bhow\s+much\b|\b(prices?|pricing|costs?)\b', re.I
+)
+_ATLAS_PUBLIC_QUOTE_OUTPUT = re.compile(
+    r'[$€£]\s*\d|\b\d[\d,.]*\s*(?:USD|dollars?|euros?|pounds?)\b|'
+    r'\b(?:USD|dollars?|euros?|pounds?)\s*\d|'
+    r'\b(?:platinum|premium)\b|\bbasic\s+(?:plan|package|tier)\b', re.I
+)
+
+
+def _atlas_public_pricing_question(message: str) -> bool:
+    """Keep software quote questions separate from a customer's estimate workflow."""
+    if not _ATLAS_PUBLIC_PRICING_QUESTION.search(message):
+        return False
+    if re.search(r'\b(atlas|packages?|tiers?|platinum|premium)\b', message, re.I):
+        return True
+    return not re.search(r'\b(estimates?|invoices?|parts?|customers?|vendors?)\b', message, re.I)
 
 @router.post('/public/atlas-chat')
 async def atlas_public_chat(payload: AtlasPublicQuestion, request: Request):
@@ -59,13 +93,23 @@ async def atlas_public_chat(payload: AtlasPublicQuestion, request: Request):
         hits.append(now)
         _atlas_chat_hits[who] = hits
         _atlas_chat_global[day] = total + 1
+    if _atlas_public_pricing_question(payload.message):
+        return {'answer': _ATLAS_CUSTOM_INQUIRY_GUIDANCE, 'scope': 'public_product_only'}
     # Never send business records, secrets, private user sessions or file contents.
     system = (
         'You are Moses, a friendly public Atlas software product assistant for Saddleback Design Co. '
-        'Answer questions about Atlas software ONLY. Atlas provides dispatch, scheduling, work orders, '
+        'Answer questions about Atlas software ONLY. Atlas is tailored software for a range of '
+        'service businesses, configured around their workflows. The PDS door-service workspace '
+        'is one real example, not a limit on the industries Atlas can serve. Supported workflows '
+        'include dispatch, scheduling, work orders, '
         'customer and vendor records, field forms, estimates, invoices, purchasing, receiving, '
-        'accounting and AI-assist functions depending on package and configuration. '
-        'Basic $3,000; Platinum $5,000; Premium $7,500; Personalized custom quote. '
+        'accounting and AI-assist functions depending on agreed scope and configuration. '
+        'Existing records can be reviewed for import and mapped to the configured workspace; '
+        'supported formats, data quality and migration scope require review. Never promise '
+        'universal imports, automatic migration, every integration or a delivery date. '
+        'Atlas does not publish fixed tier packages or starting prices. Direct software pricing '
+        'questions to the short inquiry form for a tailored scope and quote. Do not repeat '
+        'former tier names or prices even if they appear in conversation history. '
         'State that actions require permissions and appropriate approval; public chat does not '
         'access customer records, use office tools, send email, make payments, or book demos. '
         'Never invent capabilities, availability, promises, technical integrations or prices. '
@@ -92,6 +136,10 @@ async def atlas_public_chat(payload: AtlasPublicQuestion, request: Request):
         if not isinstance(answer,str) or not answer.strip():raise ValueError('empty answer')
     except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
         raise HTTPException(503, 'Live product assistant temporarily unavailable')
+    # A provider or old client history must not reintroduce retired public offers.
+    # This applies only to the public product assistant, never internal documents.
+    if _ATLAS_PUBLIC_QUOTE_OUTPUT.search(answer):
+        answer = _ATLAS_CUSTOM_INQUIRY_GUIDANCE
     return {'answer':answer.strip()[:900], 'scope':'public_product_only'}
 
 
@@ -1177,10 +1225,274 @@ def _model_answer(output):
     return ' '.join(c.get('text', '') for o in output.get('output', [])
                     for c in o.get('content', []) if c.get('type') == 'output_text')
 
+def _pds_document_draft_guard(request):
+    if not getattr(request.state, 'auth_user', None):
+        raise HTTPException(401, 'Sign in to use Moses')
+    if (request.session.get('active_platform') != 'pds'
+            or getattr(request.state, 'auth_role', None) != 'office_admin'):
+        raise HTTPException(403, 'PDS office-admin access required')
+
+
+def _moses_chat_context(payload, request):
+    """Re-read a selected ticket and retain user wording separately from AI text."""
+    request.state.moses_document_drafts = []
+    request.state.moses_work_plans = []
+    request.state.moses_job_proposals = []
+    request.state.moses_saved_review_drafts = []
+    request.state.moses_job_context = {}
+    request.state.moses_document_human_details = {}
+    request.state.moses_user_inputs = [
+        row['content'].strip()[:1200] for row in payload.history[-10:]
+        if row.get('role') == 'user' and isinstance(row.get('content'), str)
+        and row['content'].strip()
+    ] + [payload.message.strip()]
+    pointer = payload.job_context.job_id if payload.job_context else ''
+    if not pointer:
+        return
+    _pds_document_draft_guard(request)
+    store = getattr(request.app.state, 'calendar_store', None)
+    if store is None:
+        raise HTTPException(503, 'The selected PDS job cannot be verified')
+    try:
+        source_path = getattr(store, 'path', None)
+        if source_path is not None:
+            raw = json.loads(Path(source_path).read_text(encoding='utf-8'))
+            jobs = raw.get('jobs') if isinstance(raw, dict) else None
+            if not isinstance(jobs, list) or any(not isinstance(row, dict) for row in jobs):
+                raise ValueError('Invalid calendar records')
+        else:
+            # Small in-memory adapters have no on-disk source. The production
+            # CalendarStore path is read directly to avoid its read-time backfill.
+            jobs = store.list_jobs()
+        matches = [row for row in jobs if isinstance(row, dict) and str(row.get('id') or '') == pointer]
+        job = matches[0] if len(matches) == 1 else None
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, UnicodeError) as exc:
+        raise HTTPException(409, 'Reopen the PDS job before using its Moses context') from exc
+    if not isinstance(job, dict) or str(job.get('id') or '') != pointer:
+        raise HTTPException(409, 'Reopen the PDS job before using its Moses context')
+    # A named job overrides a UI selection only after an exact unique saved match.
+    # Unresolved references clear the implicit selection, rather than binding a
+    # different customer's document to the ticket which happens to be open.
+    refs = re.findall(
+        r'\b(?:job|ticket|work\s*order)\s*(?:number|no\.?|#)?\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{0,79})',
+        payload.message, re.I)
+    known_refs = {str(row.get(key) or '').strip().casefold()
+                  for row in jobs for key in ('id', 'job_number') if isinstance(row, dict)}
+    refs = [ref for ref in refs if any(c.isdigit() for c in ref) or ref.casefold() in known_refs]
+    current_refs = {pointer.casefold(), str(job.get('job_number') or '').strip().casefold()}
+    other = list(dict.fromkeys(ref for ref in refs if ref.casefold() not in current_refs))
+    if other:
+        hits = [row for row in jobs or [] if isinstance(row, dict) and any(
+            ref.casefold() in {str(row.get('id') or '').casefold(),
+                              str(row.get('job_number') or '').strip().casefold()}
+            for ref in other)]
+        mentions_selected = any(ref.casefold() in current_refs for ref in refs)
+        if len(other) != 1 or len(hits) != 1 or mentions_selected:
+            request.state.moses_job_context = {
+                'verified': False, 'selection_conflict': True,
+                'requested_references': other,
+                'instruction': 'Resolve the named job with saved records before preparing a draft.'}
+            return
+        job = hits[0]
+    request.state.moses_job_context = {
+        'verified': True, 'job_id': str(job['id']),
+        **{key: str(job.get(key) or '')[:240]
+           for key in ('job_number', 'customer', 'address', 'status')},
+    }
+
+
+def _moses_partial_result(request, platform):
+    """Do not lose a saved draft when a later model response fails."""
+    drafts = getattr(request.state, 'moses_document_drafts', []) or []
+    reviews = getattr(request.state, 'moses_saved_review_drafts', []) or []
+    actions = getattr(request.state, 'moses_action_proposals', []) or []
+    documents = getattr(request.state, 'moses_document_proposals', []) or []
+    plans = getattr(request.state, 'moses_work_plans', []) or []
+    jobs = getattr(request.state, 'moses_job_proposals', []) or []
+    if not (drafts or reviews or actions or documents or plans or jobs):
+        return None
+    return {
+        'answer': ('Moses saved review work before the AI response was interrupted. '
+                   'Open the saved draft or pending approval below before retrying. '
+                   'No document was sent or purchase placed by this chat.'),
+        'workspace': platform, 'matches': [], 'navigation': [],
+        'agent_connected': False, 'agent_mode': 'saved_work_recovery',
+        'document_drafts': drafts, 'saved_review_drafts': reviews,
+        'work_plans': plans,
+        'job_proposals': jobs,
+        'action_proposals': actions, 'document_proposals': documents,
+    }
+
+
+class MosesDocumentDraftPrepare(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    document_type: Literal['estimate', 'invoice', 'purchase_order']
+    job_id: str = Field(min_length=1, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')
+    details: dict = Field(default_factory=dict)
+
+
+class MosesDocumentDraftUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    version: StrictInt = Field(ge=1)
+    details: dict = Field(default_factory=dict)
+
+
+class MosesDocumentDraftArchive(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    version: StrictInt = Field(ge=1)
+
+
+class MosesDocumentDraftLink(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    version: StrictInt = Field(ge=1)
+    document_id: str = Field(min_length=1, max_length=240)
+
+
+class MosesWorkPlanStep(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    title: str = Field(min_length=1, max_length=240)
+    kind: Literal['review', 'estimate', 'invoice', 'purchase_order', 'job_update', 'customer_message', 'follow_up']
+    job_id: str = Field(default='', max_length=80, pattern=r'^[A-Za-z0-9_-]*$')
+
+
+class MosesWorkPlanPrepare(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    title: str = Field(min_length=1, max_length=200)
+    steps: list[MosesWorkPlanStep] = Field(min_length=1, max_length=20)
+
+
+class MosesWorkPlanResult(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    version: StrictInt = Field(ge=1)
+    step_id: str = Field(min_length=1, max_length=80)
+    result_kind: str = Field(min_length=1, max_length=60)
+    result_id: str = Field(min_length=1, max_length=100)
+
+
+class MosesPdsJobProposal(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    job_id: str = Field(min_length=1, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')
+    changes: dict
+
+
+class MosesPdsJobDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    version: StrictInt = Field(ge=1)
+    approve: StrictBool
+
+
+@router.get('/pds/job-proposals')
+def pds_job_proposals(request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_job_actions_613 import pending
+    return pending(request)
+
+
+@router.post('/pds/job-proposals')
+def prepare_pds_job_proposal(payload: MosesPdsJobProposal, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_job_actions_613 import propose
+    return propose(request, payload.job_id, payload.changes)
+
+
+@router.get('/pds/job-proposals/{proposal_id}')
+def pds_job_proposal(proposal_id: str, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_job_actions_613 import get_proposal
+    return get_proposal(request, proposal_id)
+
+
+@router.post('/pds/job-proposals/{proposal_id}/decide')
+def decide_pds_job_proposal(proposal_id: str, payload: MosesPdsJobDecision, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_job_actions_613 import decide
+    return decide(request, proposal_id, payload.version, payload.approve)
+
+
+@router.get('/pds/work-plans')
+def pds_work_plans(request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_workplans_613 import list_plans
+    return list_plans(request)
+
+
+@router.post('/pds/work-plans')
+def prepare_pds_work_plan(payload: MosesWorkPlanPrepare, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_workplans_613 import create_plan
+    return create_plan(request, payload.title, [step.model_dump() for step in payload.steps])
+
+
+@router.get('/pds/work-plans/{plan_id}')
+def pds_work_plan(plan_id: str, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_workplans_613 import get_plan
+    return get_plan(request, plan_id)
+
+
+@router.post('/pds/work-plans/{plan_id}/results')
+def attach_pds_work_plan_result(plan_id: str, payload: MosesWorkPlanResult, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_workplans_613 import attach_result
+    return attach_result(request, plan_id, payload.version, payload.step_id, payload.result_kind, payload.result_id)
+
+
+@router.get('/pds/document-drafts')
+def pds_document_drafts(request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_document_drafts_613 import list_drafts
+    return list_drafts(request)
+
+
+@router.post('/pds/document-drafts')
+def prepare_pds_document_draft(payload: MosesDocumentDraftPrepare, request: Request):
+    _pds_document_draft_guard(request)
+    request.state.moses_document_human_details = payload.details
+    from app.services.moses_pds_document_drafts_613 import prepare
+    return prepare(request, payload.document_type, payload.job_id, payload.details)
+
+
+@router.get('/pds/document-drafts/{draft_id}')
+def pds_document_draft(draft_id: str, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_document_drafts_613 import get_draft
+    return get_draft(request, draft_id)
+
+
+@router.patch('/pds/document-drafts/{draft_id}')
+def update_pds_document_draft(draft_id: str, payload: MosesDocumentDraftUpdate, request: Request):
+    _pds_document_draft_guard(request)
+    request.state.moses_document_human_details = payload.details
+    from app.services.moses_pds_document_drafts_613 import update_draft
+    return update_draft(request, draft_id, payload.version, payload.details)
+
+
+@router.get('/pds/document-drafts/{draft_id}/handoff')
+def pds_document_draft_handoff(draft_id: str, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_document_drafts_613 import handoff
+    return handoff(request, draft_id)
+
+
+@router.post('/pds/document-drafts/{draft_id}/archive')
+def archive_pds_document_draft(draft_id: str, payload: MosesDocumentDraftArchive, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_document_drafts_613 import archive_draft
+    return archive_draft(request, draft_id, payload.version)
+
+
+@router.post('/pds/document-drafts/{draft_id}/link')
+def link_pds_document_draft(draft_id: str, payload: MosesDocumentDraftLink, request: Request):
+    _pds_document_draft_guard(request)
+    from app.services.moses_pds_document_drafts_613 import link_saved_document
+    return link_saved_document(request, draft_id, payload.version, payload.document_id)
+
+
 @router.post('/chat')
 def chat(payload:Message,request:Request):
     platform=allowed(request)
     text=payload.message.strip()
+    _moses_chat_context(payload, request)
     # 6.02 staff reference lookup is read-only and does not grant business actions.
     # A ready office-admin agent retains natural-language tool interpretation.
     if platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office_admin', 'office', 'lead', 'tech'):
@@ -1259,11 +1571,17 @@ def chat(payload:Message,request:Request):
         except Exception as exc:
             import logging
             logging.getLogger(__name__).error('Moses PDS document request failed exception_type=%s', type(exc).__name__)
+            saved = _moses_partial_result(request, platform)
+            if saved is not None:
+                return saved
             return {'answer': 'Moses could not verify this request. Review existing email approvals before retrying.',
                     'workspace': platform, 'matches': [], 'navigation': [], 'agent_connected': False}
         return {'answer': _answer, 'workspace': platform, 'matches': [], 'navigation': [],
                 'action_proposals': request.state.moses_action_proposals,
                 'document_proposals': request.state.moses_document_proposals,
+                'document_drafts': request.state.moses_document_drafts,
+                'work_plans': request.state.moses_work_plans,
+                'job_proposals': request.state.moses_job_proposals,
                 'agent_connected': True}
     # A configured live Moses should interpret natural requests before any
     # keyword-based queue/priority shortcuts. The shortcuts below are ONLY the
@@ -1282,12 +1600,15 @@ def chat(payload:Message,request:Request):
                 logging.getLogger(__name__).error(
                     'Moses live conversation failed workspace=%s exception_type=%s',
                     platform, type(exc).__name__)
+                saved = _moses_partial_result(request, platform)
+                if saved is not None:
+                    return saved
                 # Recover only SDK schema validation, never make unsafe writes.
                 if type(exc).__name__ == 'ValidationError' and type(exc).__module__.startswith('pydantic') and not getattr(request.state, 'moses_action_proposals', None) and not getattr(request.state, 'moses_document_proposals', None):
                     try:
                         details=exc.errors(include_input=False,include_url=False)
                         summary=[{'type':v.get('type'),'loc':v.get('loc')} for v in details[:4]]
-                        logging.getLogger(__name__).error('Moses tool schema validation: %s',summary)
+                        logging.getLogger(__name__).error('Moses SDK validation: %s',summary)
                         from app.services.moses_agent import read_only_recovery
                         safe_answer=read_only_recovery(request,text,history)
                         return {'answer':safe_answer,'workspace':platform,'matches':[],'navigation':[],
@@ -1338,7 +1659,10 @@ def chat(payload:Message,request:Request):
             return {'answer': natural_answer, 'workspace': platform,
                     'matches': [], 'navigation': [], 'agent_connected': True,
                     'action_proposals': request.state.moses_action_proposals,
-                    'document_proposals': request.state.moses_document_proposals}
+                    'document_proposals': request.state.moses_document_proposals,
+                    'document_drafts': request.state.moses_document_drafts,
+                    'work_plans': request.state.moses_work_plans,
+                    'job_proposals': request.state.moses_job_proposals}
     # Record lookup is restricted to office admins; technicians receive generic help.
     role=str(getattr(request.state,'auth_role',''))
     can_search=role in ('office_admin','office','lead') if platform=='pds' else role=='office_admin'
@@ -1809,6 +2133,7 @@ def chat(payload:Message,request:Request):
         # Doorks and PDS keep their existing read-only fallbacks until enabled.
         if moses_agent_enabled(platform):
             request.state.moses_action_proposals = []
+            request.state.moses_document_proposals = []
             try:
                 from app.services.moses_agent import answer as agent_answer
                 answer = agent_answer(request, text, history)
@@ -1816,10 +2141,17 @@ def chat(payload:Message,request:Request):
             except Exception as exc:
                 import logging
                 logging.getLogger(__name__).error('Moses agent turn failed workspace=%s exception_type=%s', platform, type(exc).__name__)
+                saved = _moses_partial_result(request, platform)
+                if saved is not None:
+                    return saved
                 answer = 'Moses could not complete the live AI request. Check pending approvals before retrying; no action is confirmed.'
                 proposals = []
             return {'answer': answer, 'matches': matches, 'navigation': navigation, 'workspace': platform,
-                    'action_proposals': proposals}
+                    'action_proposals': proposals,
+                    'document_proposals': request.state.moses_document_proposals,
+                    'document_drafts': request.state.moses_document_drafts,
+                    'work_plans': request.state.moses_work_plans,
+                    'job_proposals': request.state.moses_job_proposals}
 
     prompt='Answer the user directly, conversationally, and helpfully. For SDC, use the provided read-only business snapshot to answer counts, priorities, and business questions without asking the user to create a task. Do not invent financial totals or pretend sampled records are exhaustive. If authorized matches exist, identify them explicitly and do not claim no records exist. You are Moses, a concise office assistant for '+platform+'. Only use the authorized records supplied. Never invent data or imply actions were performed. Do not reveal credentials. If the data is insufficient say so.'
     data={'model':os.getenv('DOORKS_MOSES_MODEL','gpt-4.1-mini'),'input':[

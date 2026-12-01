@@ -14,15 +14,18 @@ def test_atlas_redesign_video_and_inquiry_are_connected(tmp_path):
         with TestClient(main.app) as client:
             page = client.get('/software')
             assert page.status_code == 200
-            assert 'Run the work.' in page.text
+            assert 'Software built' in page.text and 'Bring the records you already have.' in page.text
             assert 'id="atlas-real-stage"' in page.text
             assert 'id="atlas-real-next"' in page.text
-            assert '<video' not in page.text
+            assert 'id="atlas-demo-video"' in page.text
             assert 'atlas_preview_1.webp' not in page.text
             assert '/static/atlas_real_team.webp' in page.text
             assert 'id="atlas-moses-workflows"' in page.text
             assert 'id="atlas-butler-briefing"' in page.text
-            assert "'/api/software/inquiries'" in page.text
+            assert 'data-endpoint="/api/software/inquiries"' in page.text
+            script = client.get('/static/atlas_storefront_612.js')
+            assert script.status_code == 200
+            assert 'fetch(form.dataset.endpoint' in script.text
 
             inquiry = {
                 'company': 'Synthetic Atlas Company',

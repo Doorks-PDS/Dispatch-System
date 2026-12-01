@@ -3,8 +3,12 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import uuid
+import fcntl
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -12,6 +16,46 @@ from app.services.storage import bootstrap_data_file
 
 
 ROLES = {"tech", "lead", "office", "office_admin"}
+_TRANSACTION_LOCKS: dict[str, threading.RLock] = {}
+_TRANSACTION_REGISTRY_LOCK = threading.Lock()
+_TRANSACTION_STATE = threading.local()
+
+
+@contextmanager
+def employee_transaction(path: Path):
+    """Serialize a complete employee read/modify/write across threads/workers.
+
+    The same path can be used by more than one store instance. Nested store
+    calls reuse this thread's flock; opening a second flock would self-block.
+    """
+    key = str(Path(path).resolve())
+    with _TRANSACTION_REGISTRY_LOCK:
+        lock = _TRANSACTION_LOCKS.setdefault(key, threading.RLock())
+    with lock:
+        held = getattr(_TRANSACTION_STATE, 'held', None)
+        if held is None:
+            held = _TRANSACTION_STATE.held = set()
+        if key in held:
+            yield
+            return
+        lock_path = Path(key).with_name(Path(key).name + '.lock')
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open('a+b') as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            held.add(key)
+            try:
+                yield
+            finally:
+                held.remove(key)
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _transactional(method):
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with employee_transaction(self.path):
+            return method(self, *args, **kwargs)
+    return wrapped
 
 
 def _now_iso() -> str:
@@ -74,16 +118,19 @@ class EmployeesStore:
             data["items"] = []
         return data
 
+    @_transactional
     def _ensure(self) -> None:
         data = _read_json(self.path, None)
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             data = _read_json(self.backup_path, self._base())
         _write_json(self.path, self._normalize(data))
 
+    @_transactional
     def _load(self) -> Dict[str, Any]:
         self._ensure()
         return self._normalize(_read_json(self.path, self._base()))
 
+    @_transactional
     def _save(self, data: Dict[str, Any]) -> None:
         _write_json(self.path, self._normalize(data))
 
@@ -97,12 +144,14 @@ class EmployeesStore:
                 return idx
         return -1
 
+    @_transactional
     def list(self) -> List[Dict[str, Any]]:
         items = self._load().get("items", [])
         if not isinstance(items, list):
             return []
         return sorted([x for x in items if isinstance(x, dict)], key=lambda x: str(x.get("name", "")).lower())
 
+    @_transactional
     def create(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         data = self._load()
         items = data.get("items", [])
@@ -131,6 +180,7 @@ class EmployeesStore:
         self._save(data)
         return item
 
+    @_transactional
     def update(self, emp_id: str, payload: Dict[str, Any]) -> Dict[str, Any] | None:
         data = self._load()
         items = data.get("items", [])
@@ -169,6 +219,7 @@ class EmployeesStore:
         self._save(data)
         return item
 
+    @_transactional
     def delete(self, emp_id: str) -> None:
         data = self._load()
         items = data.get("items", [])

@@ -6,10 +6,11 @@ import re
 
 from app.services.openai_assist import call_openai_text
 from app.services.pds_invoice_description import invoice_description, invoice_fallback
+from app.services.documents_store import DOCUMENT_REFERENCE_MAX_LENGTH, normalize_document_reference
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -48,12 +49,18 @@ class DocCreate(BaseModel):
     po_number: str = ""
     invoice_number: str = ""
     job_number: str = ""
+    reference: str = Field(default="", max_length=DOCUMENT_REFERENCE_MAX_LENGTH)
     tax_rate: float = 0.0
     terms: str = ""
     completed_by: str = ""
     date: str = ""
     type: str = ""
     items: List[dict[str, Any]] = []
+
+    @field_validator("reference")
+    @classmethod
+    def clean_reference(cls, value: str) -> str:
+        return normalize_document_reference(value)
 
 
 class AutoDescriptionPayload(BaseModel):
@@ -509,14 +516,14 @@ def list_documents(
 @router.post("/estimate")
 def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'estimate')
-    item = _store(request).create_pdf("estimate", payload.dict())
+    item = _store(request).create_pdf("estimate", payload.model_dump())
     return {"ok": True, "doc": _doc_response(item)}
 
 
 @router.post("/invoice")
 def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'invoice')
-    item = _store(request).create_pdf("invoice", payload.dict())
+    item = _store(request).create_pdf("invoice", payload.model_dump(exclude={"reference"}))
     return {"ok": True, "doc": _doc_response(item)}
 
 
@@ -526,7 +533,13 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
     if not existing: raise HTTPException(404, 'Document not found')
     _document_permission(request, x_api_key, existing.get('type') or '', 'edit')
     try:
-        item = _store(request).update_document(filename, payload.dict())
+        changes = payload.model_dump()
+        # References belong to estimates only. Preserve a saved estimate's
+        # reference for old clients; an explicit blank still clears it.
+        kind = payload.type or existing.get("type") or "estimate"
+        if kind != "estimate" or "reference" not in payload.model_fields_set:
+            changes.pop("reference", None)
+        item = _store(request).update_document(filename, changes)
         return {"ok": True, "doc": _doc_response(item)}
     except KeyError:
         raise HTTPException(status_code=404, detail="Document not found")

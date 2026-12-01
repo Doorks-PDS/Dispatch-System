@@ -1,7 +1,7 @@
 """Regression coverage for the public floating Moses assistant.
 
 The previous guided inline demo was intentionally replaced. Keep the lead
-form, package cards, and customer-data boundary intact.
+form, custom inquiry direction, and customer-data boundary intact.
 """
 from pathlib import Path
 
@@ -17,7 +17,8 @@ def test_floating_moses_replaces_inline_demo_without_removing_lead_form():
     assert 'id="atlas-moses-demo"' not in page
     assert 'id="atlas-moses-workflows"' in page
     assert 'id="lead"' in page and '/api/software/inquiries' in page
-    assert 'id="packages"' in page
+    assert 'id="packages"' not in page
+    assert 'name="package"' not in page
 
 
 def test_public_moses_uses_public_product_endpoint_only():

@@ -19,10 +19,10 @@ def test_compact_tour_and_accessibility():
     assert html.count('data-real-slide=')==5
     assert html.count('id="atlas-real-prev"')==1
     assert html.count('id="atlas-real-next"')==1
-    assert 'id="atlas-real-features"' in html
-    assert 'function showPoints()' in html
-    assert 'max-height:308px' in html
-    assert 'aria-pressed' in html
+    assert 'role="tablist"' in html and 'role="tabpanel"' in html
+    assert 'aria-selected' in html
+    script=(ROOT/'static/atlas_storefront_612.js').read_text()
+    assert "event.key === 'ArrowRight'" in script and "event.key === 'ArrowLeft'" in script
     assert '/api/software/inquiries' in html
     assert '/static/atlas_hero_mountains.webp' in html
 

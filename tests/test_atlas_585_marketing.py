@@ -24,11 +24,11 @@ def draft(**overrides):
 
 def test_public_storefront_is_custom_first_and_keeps_real_screens_and_leads():
     html=(ROOT/'static'/'sdc_software.html').read_text()
-    assert 'Run the work.' in html and 'Your way.' in html
-    assert 'software built around' in html
+    assert 'Software built' in html and 'Bring your existing records.' in html
+    assert 'Software Built Around Your Business' in html
     assert 'id="atlas-real-stage"' in html
     assert html.count('data-real-slide=')==5
-    assert 'atlas_preview_1.webp' not in html and '<video' not in html
+    assert 'atlas_preview_1.webp' not in html and 'id="atlas-demo-video"' in html
     assert 'id="lead"' in html and '/api/software/inquiries' in html
     assert 'id="atlas-moses-chat-widget"' in html
     assert 'meta name="keywords"' not in html

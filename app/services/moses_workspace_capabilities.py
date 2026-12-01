@@ -12,7 +12,9 @@ from fastapi import HTTPException
 READ_ONLY = {
     'doorks': ('business_briefing', 'workspace_record_search', 'work_order_lookup', 'purchase_order_receiving_review',
                'supplier_bill_match', 'supplier_payment_reconciliation', 'stripe_test_status'),
-    'pds': ('business_briefing', 'pds_job_lookup', 'pds_job_detail', 'pds_work_queue', 'pds_estimate_context', 'pds_estimate_description_preview', 'purchase_order_receiving_review'),
+    'pds': ('business_briefing', 'pds_job_lookup', 'pds_job_detail', 'pds_work_queue', 'pds_estimate_context', 'pds_estimate_description_preview', 'purchase_order_receiving_review',
+            'pds_office_overview', 'pds_office_record_search', 'pds_catalog_parts', 'pds_supplier_search',
+            'pds_staff_directory', 'pds_timecard_approval_counts', 'pds_saved_work_plans'),
     'sdc': ('business_briefing', 'workspace_record_search', 'order_status_reporting', 'expense_reporting',
             'purchase_order_receiving_review', 'stripe_test_status'),
 }
@@ -20,7 +22,7 @@ PROPOSALS = {
     'doorks': ('work_order', 'status', 'schedule', 'estimate_draft', 'draft_invoice',
                'purchase_order', 'receiving', 'supplier_bill', 'part', 'email_preview',
                'invoice_test_checkout'),
-    'pds': ('job_status', 'receiving', 'part', 'email_preview'),
+    'pds': ('job_status', 'job_schedule', 'job_assignment', 'job_notes', 'receiving', 'part', 'email_preview'),
     'sdc': ('order_status', 'draft_invoice', 'purchase_order', 'receiving', 'part',
             'email_preview', 'invoice_test_checkout'),
 }
@@ -53,6 +55,7 @@ def inspect(request):
         'agent_enabled': os.getenv(FLAGS[platform], '').strip().lower() == 'true',
         'read_only_tools': list(READ_ONLY[platform]),
         'approval_proposal_categories': list(PROPOSALS[platform]),
+        'working_draft_categories': ['estimate', 'invoice', 'purchase_order', 'office_work_plan'] if platform == 'pds' else [],
         'full_editor_parity_verified': False,
         'release_checks_outstanding': list(UNVERIFIED),
         'note': ('Capability inventory is a code-level contract, not evidence of live execution. '

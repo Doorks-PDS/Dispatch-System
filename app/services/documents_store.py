@@ -39,6 +39,40 @@ def _safe_float(value: Any) -> float:
 
 DOC_NUMBER_FLOORS = {"estimate": 75, "invoice": 20}
 DOC_NUMBER_PREFIXES = {"estimate": "RE", "invoice": "JS"}
+DOCUMENT_REFERENCE_MAX_LENGTH = 240
+
+
+def normalize_document_reference(value: Any) -> str:
+    """A display-only reference; it never changes the saved job association."""
+    text = str(value or "")
+    if any((ord(char) < 32 and char not in "\t\r\n") or ord(char) == 127 for char in text):
+        raise ValueError("Reference contains unsupported control characters")
+    text = " ".join(text.split())
+    if len(text) > DOCUMENT_REFERENCE_MAX_LENGTH:
+        raise ValueError(f"Reference must be {DOCUMENT_REFERENCE_MAX_LENGTH} characters or fewer")
+    return text
+
+
+def _reference_lines(text: str, max_width: float) -> List[str]:
+    """Wrap reference text without clipping long, unbroken customer numbers."""
+    lines: List[str] = []
+    line = ""
+    for word in text.split():
+        trial = f"{line} {word}".strip()
+        if stringWidth(trial, "Helvetica", 9) <= max_width:
+            line = trial
+            continue
+        if line:
+            lines.append(line)
+            line = ""
+        for char in word:
+            if line and stringWidth(line + char, "Helvetica", 9) > max_width:
+                lines.append(line)
+                line = ""
+            line += char
+    if line:
+        lines.append(line)
+    return lines
 
 
 def _parse_doc_number(value: Any, prefix: str) -> int:
@@ -328,6 +362,23 @@ class DocumentsStore:
 
         y = top_box_y - box_h - 16
 
+        # Keep the editable sales-lead/job/customer reference outside the small
+        # metadata box so it is fully visible, including longer customer IDs.
+        reference = normalize_document_reference(payload.get("reference")) if doc_type == "estimate" else ""
+        if reference:
+            reference_lines = _reference_lines(reference, content_w - 86)
+            reference_h = 18 + 12 * len(reference_lines)
+            c.setStrokeColor(colors.HexColor("#d1d5db"))
+            c.setLineWidth(1)
+            c.roundRect(left, y - reference_h, content_w, reference_h, 6, stroke=1, fill=0)
+            c.setFillColor(colors.HexColor("#111827"))
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(left + 10, y - 18, "Reference:")
+            c.setFont("Helvetica", 9)
+            for index, line in enumerate(reference_lines):
+                c.drawString(left + 76, y - 18 - 12 * index, line)
+            y -= reference_h + 20
+
         work_title = "Work Scope" if doc_type == "estimate" else "Work Performed"
         c.setFillColor(colors.HexColor("#111827"))
         c.setFont("Helvetica-Bold", 11)
@@ -465,6 +516,7 @@ class DocumentsStore:
             "ship_to": str(payload.get("ship_to") or ""),
             "po_number": str(payload.get("po_number") or ""),
             "job_number": str(payload.get("job_number") or ""),
+            **({"reference": normalize_document_reference(payload.get("reference"))} if doc_type == "estimate" else {}),
             "invoice_number": str(payload.get("invoice_number") or ""),
             "completed_by": str(payload.get("completed_by") or ""),
             "tax_rate": float(payload.get("tax_rate") or 0.0),
@@ -479,6 +531,13 @@ class DocumentsStore:
         }
 
     def create_pdf(self, doc_type: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        payload = dict(payload)
+        # References belong to estimates only, including when callers copy a quote.
+        # Validate before allocating a number or writing a PDF/index.
+        if doc_type == "estimate":
+            payload["reference"] = normalize_document_reference(payload.get("reference"))
+        else:
+            payload.pop("reference", None)
         requested_number = str(payload.get("number") or "").strip()
         data = self._load()
         number = requested_number if self._valid_requested_number(doc_type, requested_number, data) else self._next_number(doc_type)
@@ -499,7 +558,12 @@ class DocumentsStore:
         existing = self.get_document(filename)
         if not existing:
             raise KeyError("Document not found")
+        payload = dict(payload)
         doc_type = str(payload.get("type") or existing.get("type") or "estimate")
+        if doc_type == "estimate" and "reference" in payload:
+            payload["reference"] = normalize_document_reference(payload["reference"])
+        elif doc_type != "estimate":
+            payload.pop("reference", None)
         number = str(payload.get("number") or existing.get("number") or "").strip()
         if not number:
             number = self._next_number(doc_type)
@@ -507,6 +571,8 @@ class DocumentsStore:
         new_path = self.dir / new_filename
         merged = dict(existing)
         merged.update(payload)
+        if doc_type != "estimate":
+            merged.pop("reference", None)
         merged["type"] = doc_type
         merged["number"] = number
         self._write_pdf(new_path, doc_type, merged, number)

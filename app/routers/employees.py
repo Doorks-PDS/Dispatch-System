@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 router = APIRouter(prefix="/employees", tags=["employees"])
 
@@ -35,6 +35,41 @@ class EmployeeUpdate(BaseModel):
     email: Optional[str] = None
     address: Optional[str] = None
     password: Optional[str] = None
+
+
+class StaffEmailApply(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    fingerprint: str = Field(min_length=64, max_length=64, pattern=r'^[a-f0-9]{64}$')
+
+
+class StaffEmailUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    email: StrictStr = Field(max_length=254)
+    expected_email: StrictStr = Field(max_length=254)
+
+
+@router.get('/email-directory')
+def staff_email_directory(request: Request):
+    from app.services.pds_staff_email_613 import directory
+    return directory(request)
+
+
+@router.get('/email-directory/review')
+def staff_email_review(request: Request):
+    from app.services.pds_staff_email_613 import directory
+    return directory(request, review=True)
+
+
+@router.post('/email-directory/apply-provided')
+def staff_email_apply(request: Request, payload: StaffEmailApply):
+    from app.services.pds_staff_email_613 import apply_provided
+    return apply_provided(request, payload.fingerprint)
+
+
+@router.put('/email-directory/{employee_id}')
+def staff_email_update(request: Request, employee_id: str, payload: StaffEmailUpdate):
+    from app.services.pds_staff_email_613 import update_email
+    return update_email(request, employee_id, payload.email, payload.expected_email)
 
 
 @router.get("")

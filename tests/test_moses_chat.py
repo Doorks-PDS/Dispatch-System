@@ -363,8 +363,11 @@ def test_agents_sdk_is_not_used_for_non_admin(monkeypatch):
     from app.services import moses_agent
     monkeypatch.setattr(moses_agent, 'answer', lambda *_: pytest.fail('SDK called for non-admin'))
     monkeypatch.setattr(assistant, '_request_model', lambda *_: {'output': [{'content': [{'type':'output_text','text':'Limited assistance'}]}]})
-    result = assistant.chat(assistant.Message(message='Hello'), request(platform='sdc', role='technician'))
-    assert result['answer'] == 'Limited assistance'
+    # SDC is an office-admin-only workspace; a non-admin must not receive
+    # an alternate generic-model path around that boundary.
+    with pytest.raises(HTTPException) as exc:
+        assistant.chat(assistant.Message(message='Hello'), request(platform='sdc', role='technician'))
+    assert exc.value.status_code == 403
 
 def test_agent_sdk_tools_are_read_only_or_proposal_only(monkeypatch):
     import sys
@@ -386,8 +389,9 @@ def test_agent_sdk_tools_are_read_only_or_proposal_only(monkeypatch):
     assert result == 'Done, no records changed'
     assert captured['run_kwargs']['max_turns'] == 16
     assert captured['config']['tracing_disabled'] is True
-    assert len(captured['tools']) == 26
     assert len({tool.__name__ for tool in captured['tools']}) == len(captured['tools'])
+    assert 'get_order_ticket_context' in {fn.__name__ for fn in captured['tools']}
+    assert not any(fn.__name__.startswith(('approve_', 'execute_', 'send_')) for fn in captured['tools'])
     assert {'get_business_briefing', 'get_moses_permissions'} <= {fn.__name__ for fn in captured['tools']}
     assert 'propose_customer_estimate_email' in {fn.__name__ for fn in captured['tools']}
     assert 'propose_draft_purchase_order' in {fn.__name__ for fn in captured['tools']}

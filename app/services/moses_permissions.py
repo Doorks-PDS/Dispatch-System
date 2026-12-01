@@ -14,11 +14,17 @@ from fastapi import HTTPException
 # capability maps to its specific implementation, not generic superuser access.
 CAPABILITIES = {
     'pds': (
-        ('jobs', 'Search jobs, completion forms and prepare unpriced estimates', None),
+        ('jobs', 'Search saved jobs, completion forms and linked documents', None),
+        ('office_records', 'Read saved customers, contacts, suppliers, parts, schedules and approval counts', None),
+        ('document_drafts', 'Prepare and revise saved estimate, invoice and purchase-order working drafts', None),
+        ('work_plans', 'Save multi-step office work plans and verify their linked results', None),
+        ('job_updates', 'Propose scheduling, staff assignments and appended job notes for office approval', None),
         ('status', 'Propose a PDS work-order status update', 'DOORKS_MOSES_PDS_STATUS_ACTIONS_ENABLED'),
         ('parts', 'Propose PDS catalog parts', 'DOORKS_MOSES_PDS_PART_ACTIONS_ENABLED'),
         ('dispatch_email', 'Propose approved customer dispatch email', 'MOSES_DISPATCH_SEND_ENABLED'),
         ('purchase_order_email', 'Propose approved vendor PO email', 'MOSES_PO_SEND_ENABLED'),
+        ('document_email', 'Prepare approved PDS estimate and invoice email', 'MOSES_PDS_DOCUMENT_SEND_ENABLED'),
+        ('schedule_email', 'Prepare an approved customer schedule email', 'PDS_SCHEDULE_EMAIL_SEND_ENABLED'),
     ),
     'doorks': (
         ('records', 'Search jobs, customers, vendors and documents', None),
@@ -89,8 +95,12 @@ def inspect(request):
                  'disabled' if not configured else
                  'provider_setup_required' if not provider_configured else
                  'proposal_enabled')
+        if workspace == 'pds' and ident in ('document_drafts', 'work_plans'):
+            state = 'draft_enabled'
+        elif workspace == 'pds' and ident == 'job_updates':
+            state = 'proposal_enabled'
         out.append({'id': ident, 'description': description,
-                    'status': state, 'approval_required': flag is not None,
+                    'status': state, 'approval_required': flag is not None or ident == 'job_updates',
                     'configured': configured,
                     'provider_configured': provider_configured,
                     'execution_verified': False})
@@ -119,5 +129,6 @@ def report(request):
         'approval_policy': 'Per-action explicit office-admin review; never direct execution from the model',
         'notes': ('Configured does not mean provider-connected, approved, or live-verified. '
                   'Stripe remains TEST MODE ONLY. PDS accounting and employee payroll updates '
-                  'are not authorized by these permissions.'),
+                  'are not authorized by these permissions. PDS financial and receipt reads retain the Accounting Hub unlock. '
+                  'Working drafts do not allocate document numbers or send mail. Work plans do not start background automation.'),
     }

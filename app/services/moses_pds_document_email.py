@@ -231,6 +231,12 @@ def _customer_contact_choices(request, company, job):
     return choices
 
 
+def _staff_contact_choices(request):
+    """Saved active PDS staff only; default suggestions are never recipients."""
+    from app.services.pds_staff_email_613 import directory
+    return directory(request)['items']
+
+
 def _snapshot(request, kind, number, recipients=None):
     _guard(request, kind)
     prefix = KINDS.get(kind)
@@ -297,12 +303,14 @@ def _snapshot(request, kind, number, recipients=None):
     cc_list = _mailboxes(recipients.get('cc', mail['cc']), field='CC')
     if not to_list:
         raise HTTPException(422, 'At least one To recipient is required')
+    cc_list = [x for x in cc_list if x.casefold() not in {t.casefold() for t in to_list}]
     if len(to_list) + len(cc_list) > 12:
         raise HTTPException(422, 'Too many To/CC recipients')
-    cc_list = [x for x in cc_list if x.casefold() not in {t.casefold() for t in to_list}]
     if getattr(request.state, 'auth_role', None) == 'tech':
         if any(x.casefold() not in known for x in to_list + cc_list):
-            raise HTTPException(403, 'Technicians can select only saved contacts for this customer')
+            known.update(x['email'].casefold() for x in _staff_contact_choices(request))
+        if any(x.casefold() not in known for x in to_list + cc_list):
+            raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
     content = _email_content(kind, str(doc['number']), customer, job)
     return {'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
@@ -322,9 +330,20 @@ def preview(request, kind, number):
                     if str(j.get('id') or '') == snap['job_id']), None)
         if job:
             choices = _customer_contact_choices(request, snap['customer'], job)
+    staff_choices, staff_warning = [], ''
+    try:
+        staff_choices = _staff_contact_choices(request)
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        # Customer-only document delivery remains available if the optional
+        # employee directory needs repair. Never replace it with guessed emails.
+        staff_warning = 'Staff emails could not be loaded. Review Employee Settings.'
     return {k: v for k, v in snap.items() if k != 'pdf_sha256'} | {
         'content_fingerprint': _content_fingerprint(snap),
         'available_recipients': choices,
+        'available_staff_recipients': staff_choices,
+        'staff_recipient_warning': staff_warning,
         'attachment_verified': True, 'ready_for_approval': True,
         'sent': False, 'approval_required': True,
         'send_enabled': os.getenv('MOSES_PDS_DOCUMENT_SEND_ENABLED', '').strip().lower() == 'true',

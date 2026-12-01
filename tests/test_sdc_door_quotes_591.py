@@ -1,4 +1,4 @@
-"""Moses 5.91: 30-second SDC contact form, authentic media, shared sales overview."""
+"""SDC contact-first form, authentic media, and shared sales overview."""
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -89,7 +89,8 @@ def test_navigation_form_and_photo_paths():
     assert 'name="full_name"' in form and 'name="email"' in form
     assert 'name="opening_width"' not in form
     assert 'name="postal_code"' not in form
-    assert '30 seconds' in form
+    assert '30 seconds' not in form
+    assert 'Your name and email are all you need to start.' in form
     assert '/static/sdc_real_doors_cover.jpg' not in form
     for f in ('sdc_project_hero.webp', 'sdc_project_collection.webp', 'sdc_project_cane.webp', 'sdc_project_sliding.webp', 'sdc_project_detail.webp'):
         image = ROOT / 'static' / f

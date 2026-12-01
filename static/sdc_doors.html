@@ -3,72 +3,256 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Custom wood and woven cane doors by Saddleback Design Co. Tell us what you're planning and we'll follow up with a quote.">
+<meta name="description" content="Custom wood and woven cane doors by Saddleback Design Co. Share your idea and request a quote. No measurements needed to get started.">
 <title>Custom Wood Doors | Saddleback Design Co.</title>
 <style>
-:root{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#2b302c;background:#f7f5f0;accent-color:#384c38}*{box-sizing:border-box}
-body{margin:0}a{color:inherit}.wrap{width:min(1150px,calc(100% - 42px));margin:auto}
-header{background:#fdfcf9;border-bottom:1px solid #e8e1d8}.top{min-height:76px;display:flex;justify-content:space-between;align-items:center;gap:18px}
-.logo{text-decoration:none;font-size:13px;letter-spacing:.22em;font-weight:900;line-height:1.5}.logo span{display:block;font-size:10px;letter-spacing:.18em;color:#7f766a;font-weight:600}
-.top a.cta{padding:9px 16px;border:1px solid #bcb2a4;border-radius:30px;text-decoration:none;font-size:13px;font-weight:650}
-main{padding:32px 0 56px}.hero{display:grid;grid-template-columns:.95fr 1.05fr;gap:44px;align-items:start}
-.kicker{font-size:11px;letter-spacing:.16em;font-weight:850;color:#957553;text-transform:uppercase;margin:0 0 11px}h1{font-family:Georgia,'Times New Roman',serif;font-size:clamp(39px,4.6vw,62px);font-weight:400;line-height:1.07;letter-spacing:-.045em;margin:0 0 16px}
-.lede{font-size:16px;line-height:1.65;color:#68645b;margin:0 0 24px;max-width:500px}
-.form-card{background:#fff;border:1px solid #e4dfd5;box-shadow:0 15px 55px #372f240b;border-radius:18px;padding:24px}
-.form-card h2{font-size:19px;margin:0 0 5px;letter-spacing:-.02em}.form-card .sub{font-size:13px;color:#6b6b60;margin:0 0 16px;line-height:1.5}
-.fields{display:grid;grid-template-columns:1fr 1fr;gap:13px}.full{grid-column:1/-1}label{display:block;font-weight:700;font-size:12px;margin:0 0 5px}
-input,select,textarea{font:inherit;font-size:14px;display:block;width:100%;min-width:0;border:1px solid #d9d5cd;background:#fdfcfb;border-radius:9px;padding:11px 12px;color:#2a322c}
-textarea{height:77px;resize:vertical}input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #99bb9b;outline-offset:2px}
-.extra{margin:13px 0;border-top:1px solid #ece9e3;padding-top:11px}.extra summary{font-size:13px;cursor:pointer;font-weight:700;color:#456749}.extra input{margin-top:10px;border-style:dashed}
-small.help{color:#807b72;font-size:11px;line-height:1.5;display:block;margin-top:6px}
-button.primary{border:0;background:#324b38;color:#fff;cursor:pointer;border-radius:9px;padding:13px 20px;font:inherit;font-size:14px;font-weight:800;width:100%;margin-top:5px}button.primary:hover{background:#223c2a}button.primary:disabled{opacity:.65;cursor:wait}
-.status{min-height:20px;font-size:13px;font-weight:650;margin:12px 0 0}.status.good{color:#286541}.status.bad{color:#a12926}
+:root{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#2b302c;background:#f7f5f0;accent-color:#384c38}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0}
+a{color:inherit}
+.wrap{width:min(1180px,calc(100% - 48px));margin:auto}
+header{background:#fdfcf9;border-bottom:1px solid #e8e1d8}
+.top{min-height:78px;display:flex;justify-content:space-between;align-items:center;gap:18px}
+.logo{text-decoration:none;font-size:14px;letter-spacing:.2em;font-weight:800;line-height:1.5}
+.logo span{display:block;font-size:11px;letter-spacing:.18em;color:#6e665b;font-weight:600}
+.top nav{display:flex;align-items:center;gap:24px}
+.top nav a{font-size:14px;font-weight:650;text-decoration:none}
+.top nav .cta{padding:11px 18px;border:1px solid #bcb2a4;border-radius:7px}
+.top nav a:hover{color:#456749}
+main{padding:36px 0 56px}
+.hero{display:grid;grid-template-columns:1fr 1.06fr;gap:44px;align-items:start}
+.kicker{font-size:12px;letter-spacing:.14em;font-weight:750;color:#806343;text-transform:uppercase;margin:0 0 12px}
+h1{font-family:Georgia,'Times New Roman',serif;font-size:clamp(40px,4.6vw,60px);font-weight:400;line-height:1.06;letter-spacing:-.035em;margin:0 0 16px;max-width:520px}
+.lede{font-size:16px;line-height:1.6;color:#625f56;margin:0 0 24px;max-width:450px}
+.form-card{background:#fff;border:1px solid #e4dfd5;box-shadow:0 12px 40px #372f2408;border-radius:14px;padding:24px;scroll-margin-top:24px}
+.form-card h2{font-size:21px;margin:0 0 6px;letter-spacing:-.025em}
+.form-card .sub{font-size:14px;color:#66665c;margin:0 0 20px;line-height:1.5}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.full{grid-column:1/-1}
+label{display:block;font-weight:650;font-size:14px;margin:0 0 6px}
+.optional{font-size:12px;font-weight:400;color:#726e64}
+input,select,textarea{font:inherit;font-size:16px;display:block;width:100%;min-width:0;border:1px solid #d9d5cd;background:#fdfcfb;border-radius:7px;padding:10px 11px;color:#2a322c;min-height:44px}
+input::placeholder,textarea::placeholder{color:#817c73}
+textarea{height:78px;resize:vertical}
+input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #99bb9b;outline-offset:3px}
+.extra{margin:16px 0;border-top:1px solid #ece9e3;border-bottom:1px solid #ece9e3;padding:12px 0}
+.extra summary{font-size:14px;cursor:pointer;font-weight:650;color:#405d43;line-height:1.5}
+.photo-field{margin-top:13px}
+.photo-field input{font-size:14px;border-style:dashed;padding:10px;background:#f8f8f4}
+.photo-field input::file-selector-button{font:inherit;font-weight:600;background:#fff;border:1px solid #cfcfc3;border-radius:5px;padding:7px 10px;margin-right:10px;cursor:pointer}
+.help{color:#716c63;font-size:12px;line-height:1.5;display:block;margin:7px 0 0}
+button.primary{border:0;background:#324b38;color:#fff;cursor:pointer;border-radius:7px;padding:13px 18px;font:inherit;font-size:16px;font-weight:700;width:100%;min-height:48px}
+button.primary:hover{background:#223c2a}
+button.primary:disabled{opacity:.65;cursor:wait}
+.follow-up{font-size:12px;line-height:1.5;color:#716c63;text-align:center;margin:10px 0 0}
+.status{font-size:14px;line-height:1.5;font-weight:550;margin:14px 0 0;padding:12px;border-radius:7px;overflow-wrap:anywhere}
+.status:empty{display:none}
+.status.good{color:#28523a;background:#edf5ed;border:1px solid #cddfce}
+.status.bad{color:#8d2c24;background:#fff2ee;border:1px solid #e7c8c1}
 .bot{position:absolute!important;left:-10000px!important;width:1px!important;height:1px!important;overflow:hidden!important}
-.visual{position:relative}.visual .large{width:100%;max-height:720px;aspect-ratio:4/5;object-fit:cover;border-radius:18px;display:block;box-shadow:0 18px 55px #241c1620}
-.photo-note{font-size:12px;color:#7a7166;margin:10px 0 0}.gallery{margin-top:39px}.gallery h2{font-family:Georgia,serif;font-size:26px;font-weight:400;margin:0 0 16px}
-.gallery-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.gallery img{display:block;width:100%;height:220px;object-fit:cover;border-radius:13px}
-footer{border-top:1px solid #e5dfd8;padding:21px;text-align:center;font-size:12px;color:#777267}
-@media(max-width:860px){.hero{grid-template-columns:1fr;gap:26px}.visual{max-width:720px;margin:0 auto}.visual .large{max-height:420px;aspect-ratio:16/10}.wrap{width:min(100% - 32px,680px)}main{padding-top:26px}h1{font-size:clamp(37px,10vw,53px)}.gallery{margin-top:26px}}
-@media(max-width:540px){.fields{grid-template-columns:1fr}.form-card{padding:18px}.gallery-grid{gap:8px}.gallery img{height:130px}.top{min-height:65px}}
+.visual{margin:0;min-width:0}
+.visual .large{width:100%;height:auto;aspect-ratio:4/5.5;object-fit:cover;object-position:45% center;border-radius:14px;display:block}
+.photo-note{font-size:12px;color:#6e665c;margin:12px 0 0;line-height:1.5}
+.gallery{margin-top:46px;padding-top:30px;border-top:1px solid #e0dbd1}
+.gallery-heading{display:flex;justify-content:space-between;align-items:end;gap:20px;margin-bottom:18px}
+.gallery h2{font-family:Georgia,serif;font-size:30px;font-weight:400;letter-spacing:-.02em;margin:0 0 7px}
+.gallery-heading p{font-size:14px;line-height:1.5;color:#6b645b;margin:0}
+.gallery-heading a{font-size:14px;line-height:1.5;font-weight:650;text-underline-offset:4px;white-space:nowrap}
+.gallery-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.gallery figure{margin:0;min-width:0}
+.gallery img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:9px}
+.gallery figcaption{font-size:13px;line-height:1.4;color:#625c53;margin-top:9px}
+footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12px;color:#6f695f}
+@media(max-width:900px){
+  .hero{grid-template-columns:1fr;gap:26px}
+  .wrap{width:min(100% - 36px,680px)}
+  main{padding-top:26px}
+  h1{font-size:clamp(39px,8vw,55px);max-width:540px}
+  .lede{max-width:520px}
+  .visual .large{max-height:480px;aspect-ratio:4/3;object-position:center 58%}
+  .gallery{margin-top:32px}
+  .gallery-grid{grid-template-columns:repeat(2,1fr)}
+}
+@media(max-width:540px){
+  .top{min-height:70px;gap:10px}
+  .top nav{gap:0}
+  .top nav .work-link{display:none}
+  .top nav .cta{font-size:13px;padding:10px 12px}
+  .logo{font-size:12px}
+  .logo span{font-size:10px}
+  .fields{grid-template-columns:1fr;gap:14px}
+  .form-card{padding:20px}
+  .form-card h2{font-size:20px}
+  .gallery-heading{align-items:start;flex-direction:column;gap:12px}
+  .gallery-grid{gap:16px 12px}
+  .gallery figcaption{font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
-<header><div class="wrap top"><a class="logo" href="/saddleback/doors">SADDLEBACK<span>DESIGN CO.</span></a><a class="cta" href="#quote">Get a quote</a></div></header>
+<header>
+  <div class="wrap top">
+    <a class="logo" href="/saddleback/doors">SADDLEBACK<span>DESIGN CO.</span></a>
+    <nav aria-label="Page navigation">
+      <a class="work-link" href="#our-work">Our work</a>
+      <a class="cta" href="#quote">Get a quote</a>
+    </nav>
+  </div>
+</header>
 <main class="wrap">
-<section class="hero" aria-label="Custom door quote request">
-<div>
-<p class="kicker">Made-to-order wood & cane doors</p>
-<h1>Let's make the doors you have in mind.</h1>
-<p class="lede">Working on a remodel or new project? Tell us how to reach you. We'll help with options, measurements, pricing and the next steps.</p>
-<div class="form-card" id="quote">
-<h2>Get a custom quote</h2><p class="sub">About 30 seconds to get started. No measurements needed.</p>
-<form id="quoteForm" enctype="multipart/form-data">
-<div class="fields">
-<div><label for="full_name">Your name *</label><input id="full_name" name="full_name" autocomplete="name" maxlength="120" required placeholder="Name"></div>
-<div><label for="email">Email *</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required placeholder="you@example.com"></div>
-<div><label for="phone">Phone (optional)</label><input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="45" placeholder="(555) 555-5555"></div>
-<div><label for="door_style">Door style (optional)</label><select id="door_style" name="door_style"><option value="Not sure">Not sure yet</option><option>Single</option><option>Double</option><option>Sliding</option><option>Bi-fold</option><option>Barn</option><option>Other</option></select></div>
-<div class="full"><label for="notes">Tell us what you're planning (optional)</label><textarea id="notes" name="notes" maxlength="2500" placeholder="A quick description is plenty."></textarea></div>
-</div>
-<details class="extra"><summary>Add a reference photo (optional)</summary><input id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic" multiple><small class="help">Up to 5 photos, 8 MB each. Only our team can view them.</small></details>
-<div class="bot" aria-hidden="true"><label for="website">Website</label><input name="website" id="website" tabindex="-1" autocomplete="off"></div>
-<button class="primary" id="send" type="submit">Request my quote</button>
-<p class="status" id="status" role="status" aria-live="polite"></p>
-</form>
-</div>
-</div>
-<div class="visual"><img class="large" src="/static/sdc_project_hero.webp" alt="Installed custom wood and woven cane doors in a Saddleback project" width="937" height="1250" fetchpriority="high"><p class="photo-note">Real Saddleback Design Co. projects · Made to order</p></div>
-</section>
-<section class="gallery" aria-label="More custom door projects"><h2>Our work</h2><div class="gallery-grid"><img src="/static/sdc_project_collection.webp" width="1050" height="788" loading="lazy" alt="Custom wood and cane doors in several finishes"><img src="/static/sdc_project_cane.webp" width="937" height="1250" loading="lazy" alt="Custom double wood and cane doors"><img src="/static/sdc_project_sliding.webp" width="937" height="1250" loading="lazy" alt="Wood and cane double doors with sliding hardware"></div></section>
+  <section class="hero" aria-labelledby="page-title">
+    <div>
+      <p class="kicker">Made-to-order wood &amp; cane doors</p>
+      <h1 id="page-title">Doors made for<br>your space.</h1>
+      <p class="lede">Have a style in mind or need a little direction? Share your idea. We’ll help with options, measurements and a custom quote.</p>
+      <div class="form-card" id="quote">
+        <h2>Tell us about your project</h2>
+        <p class="sub" id="form-help">Your name and email are all you need to start.</p>
+        <form id="quoteForm" enctype="multipart/form-data" aria-describedby="form-help">
+          <div class="fields">
+            <div>
+              <label for="full_name">Your name</label>
+              <input id="full_name" name="full_name" autocomplete="name" maxlength="120" required placeholder="Full name">
+            </div>
+            <div>
+              <label for="email">Email</label>
+              <input id="email" name="email" type="email" autocomplete="email" maxlength="254" required placeholder="you@example.com">
+            </div>
+            <div>
+              <label for="phone">Phone <span class="optional">(optional)</span></label>
+              <input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="45" placeholder="Phone number">
+            </div>
+            <div>
+              <label for="door_style">Door style <span class="optional">(optional)</span></label>
+              <select id="door_style" name="door_style">
+                <option value="Not sure">Not sure yet</option>
+                <option>Single</option><option>Double</option><option>Sliding</option>
+                <option>Bi-fold</option><option>Barn</option><option>Other</option>
+              </select>
+            </div>
+            <div class="full">
+              <label for="notes">What are you picturing? <span class="optional">(optional)</span></label>
+              <textarea id="notes" name="notes" maxlength="2500" placeholder="A room, a style or a quick description of your project. No measurements needed."></textarea>
+            </div>
+          </div>
+          <details class="extra" id="photoDetails">
+            <summary>Add reference photos <span class="optional">(optional)</span></summary>
+            <div class="photo-field">
+              <label for="photos">Your space or inspiration</label>
+              <input id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple aria-describedby="photo-help">
+              <p class="help" id="photo-help">Up to 5 photos, 8 MB each. JPG, PNG, WebP or HEIC. Only our team can view them.</p>
+            </div>
+          </details>
+          <div class="bot" aria-hidden="true">
+            <label for="website">Website</label>
+            <input name="website" id="website" tabindex="-1" autocomplete="off">
+          </div>
+          <button class="primary" id="send" type="submit">Request a quote</button>
+          <p class="follow-up">We’ll follow up about your project. Measurements can come later.</p>
+          <p class="status" id="status" role="status" aria-live="polite" tabindex="-1"></p>
+        </form>
+      </div>
+    </div>
+    <figure class="visual">
+      <img class="large" src="/static/sdc_project_hero.webp" alt="Installed wood and woven cane double doors in a Saddleback project" width="937" height="1250" fetchpriority="high">
+      <figcaption class="photo-note">A real Saddleback Design Co. project.</figcaption>
+    </figure>
+  </section>
+  <section class="gallery" id="our-work" aria-labelledby="work-title">
+    <div class="gallery-heading">
+      <div><h2 id="work-title">A closer look at our work.</h2><p>Wood, woven cane and the details that make each space its own.</p></div>
+      <a href="#quote">Let’s talk about your doors</a>
+    </div>
+    <div class="gallery-grid">
+      <figure><img src="/static/sdc_project_collection.webp" width="1050" height="788" loading="lazy" alt="Saddleback wood and cane door collection in several finishes"><figcaption>Different finishes, the same natural character.</figcaption></figure>
+      <figure><img src="/static/sdc_project_cane.webp" width="937" height="1250" loading="lazy" alt="Custom double wood doors with woven cane panels"><figcaption>Wood and woven cane.</figcaption></figure>
+      <figure><img src="/static/sdc_project_sliding.webp" width="937" height="1250" loading="lazy" alt="Wood and cane double doors with sliding hardware"><figcaption>Sliding doors for your space.</figcaption></figure>
+      <figure><img src="/static/sdc_project_detail.webp" width="937" height="1250" loading="lazy" alt="Close-up of a wood door frame and woven cane panel"><figcaption>A closer look at the materials.</figcaption></figure>
+    </div>
+  </section>
 </main>
 <footer>Saddleback Design Co. · Custom doors made for your space</footer>
 <script>
-(()=>{'use strict';const form=document.getElementById('quoteForm'),send=document.getElementById('send'),status=document.getElementById('status');
-const params=new URLSearchParams(location.search);
-for(const key of ['utm_source','utm_medium','utm_campaign'])if(params.has(key)){const el=document.createElement('input');el.type='hidden';el.name=key;el.value=params.get(key).slice(0,100);form.append(el)}
-form.addEventListener('submit',async event=>{event.preventDefault();status.textContent='';status.className='status';const photos=form.elements.photos.files;
-if(photos.length>5||[...photos].some(f=>f.size>8*1024*1024)){status.textContent='Please select up to five photos, each 8 MB or less.';status.classList.add('bad');return}
-send.disabled=true;send.textContent='Sending…';try{const result=await fetch('/api/saddleback/door-quotes',{method:'POST',body:new FormData(form),credentials:'same-origin'});const response=await result.json().catch(()=>({}));if(!result.ok)throw Error(typeof response.detail==='string'?response.detail:'Unable to send your request. Please try again.');status.textContent='Thanks! We received your request and will reach out to discuss your project.';status.classList.add('good');form.reset()}catch(error){status.textContent=error.message;status.classList.add('bad')}finally{send.disabled=false;send.textContent='Request my quote'}});
+(() => {
+  'use strict';
+  const form = document.getElementById('quoteForm');
+  const send = document.getElementById('send');
+  const status = document.getElementById('status');
+  const photos = document.getElementById('photos');
+  const params = new URLSearchParams(location.search);
+
+  for (const key of ['utm_source', 'utm_medium', 'utm_campaign']) {
+    if (!params.has(key)) continue;
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = key;
+    input.value = params.get(key).slice(0, 100);
+    form.append(input);
+  }
+
+  function showStatus(message, kind) {
+    status.textContent = message;
+    status.className = 'status ' + kind;
+    status.focus({preventScroll: true});
+  }
+
+  function validatePhotos() {
+    const files = Array.from(photos.files || []);
+    if (files.length > 5) return 'Please select up to five photos.';
+    if (files.some(file => file.size > 8 * 1024 * 1024)) return 'Each photo must be 8 MB or less. Please choose a smaller file.';
+    return '';
+  }
+
+  photos.addEventListener('change', () => {
+    const message = validatePhotos();
+    photos.setAttribute('aria-invalid', String(Boolean(message)));
+    if (message) showStatus(message, 'bad');
+    else if (status.classList.contains('bad')) {
+      status.textContent = '';
+      status.className = 'status';
+    }
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (send.disabled) return;
+    status.textContent = '';
+    status.className = 'status';
+    if (!form.reportValidity()) return;
+    const photoError = validatePhotos();
+    if (photoError) {
+      document.getElementById('photoDetails').open = true;
+      photos.setAttribute('aria-invalid', 'true');
+      showStatus(photoError, 'bad');
+      return;
+    }
+
+    send.disabled = true;
+    send.textContent = 'Sending…';
+    form.setAttribute('aria-busy', 'true');
+    try {
+      const result = await fetch('/api/saddleback/door-quotes', {
+        method: 'POST', body: new FormData(form), credentials: 'same-origin'
+      });
+      const response = await result.json().catch(() => ({}));
+      if (!result.ok || response.ok !== true) {
+        throw new Error(typeof response.detail === 'string' ? response.detail : 'Unable to send your request. Your details are still here. Please try again.');
+      }
+      const reference = typeof response.reference === 'string' && /^[a-f0-9]{8}$/i.test(response.reference) ? ' Your reference: ' + response.reference.toUpperCase() + '.' : '';
+      form.reset();
+      document.getElementById('photoDetails').open = false;
+      photos.removeAttribute('aria-invalid');
+      showStatus('Thank you. We received your request and will follow up to discuss your project.' + reference, 'good');
+    } catch (error) {
+      showStatus(error instanceof TypeError ? 'We couldn’t connect. Your details are still here. Please check your connection and try again.' : error.message, 'bad');
+    } finally {
+      send.disabled = false;
+      send.textContent = 'Request a quote';
+      form.removeAttribute('aria-busy');
+    }
+  });
 })();
 </script>
 </body>

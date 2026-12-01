@@ -128,7 +128,7 @@ match.mount({host,fields:{customer:'Irvine Company',address:'100 Main Street'},c
   addresses:[{customer:'The Irvine Company',address:'100 Main St'},{customer:'North Italia',address:'200 Oak St'}],
   customerInput,addressInput,statusBox});
 const nodes=descendants(host), searches=nodes.filter(x=>x.tagName==='input');
-const button=nodes.find(x=>x.tagName==='button');
+const button=nodes.find(x=>x.dataset.mosesIdentityApply==='true');
 const before={customer:customerInput.value,address:addressInput.value};
 const lists=nodes.filter(x=>x.tagName==='datalist');
 const suggestions=lists.map(list=>list.children.map(x=>x.value));
@@ -165,7 +165,7 @@ const addressInput=new Element('input','Original address'), prompts=[],answers=A
 global.confirm=message=>{prompts.push(message);return answers.shift();};
 match.mount({host,fields:{customer:'New customer',address:'100 New Street'},customers:[],addresses:[],
   customerInput,addressInput,statusBox:{textContent:''}});
-const button=descendants(host).find(x=>x.tagName==='button');
+const button=descendants(host).find(x=>x.dataset.mosesIdentityApply==='true');
 button.dispatchEvent(new Event('click'));
 console.log(JSON.stringify({values:[customerInput.value,addressInput.value],prompts,
   events:customerInput.events.concat(addressInput.events)}));

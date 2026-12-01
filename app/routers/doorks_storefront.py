@@ -17,6 +17,8 @@ def _shared_workspace_lock():
     from app.routers import workspaces as ws
     return ws._lock
 
+# Retained for existing lead records and protected proposal previews only.
+# New public inquiries are scoped around the visitor's workflow, without tiers.
 PACKAGES = (
     {'name':'Basic','description':'Dispatch, work orders, scheduling, customers, forms and team management.'},
     {'name':'Platinum','description':'Basic plus customer and vendor portals, assignment tracking and document collaboration.'},
@@ -29,7 +31,7 @@ class SoftwareInquiry(BaseModel):
     contact: str = Field(min_length=1, max_length=120)
     email: str = Field(min_length=3, max_length=254)
     phone: str = Field(default='', max_length=40)
-    package: str = Field(min_length=1, max_length=40)
+    package: str = Field(default='', max_length=40)
     notes: str = Field(default='', max_length=2000)
     website: str = Field(default='', max_length=200)  # hidden honeypot; never reuse for company URL
     company_website: str = Field(default='', max_length=300)
@@ -45,17 +47,30 @@ def software_storefront(request: Request):
 
 @router.get('/api/software/packages')
 def software_packages():
-    return {'packages': PACKAGES, 'pricing':'Contact us for a quote'}
+    # Keep the legacy URL and response keys for older clients without publishing
+    # obsolete tiers. Historical selections remain readable in the private queue.
+    return {'packages': [], 'pricing': 'Scope and pricing are discussed after an inquiry',
+            'inquiry_url': '/software#lead',
+            'message': 'Tell us how your business works so we can discuss a tailored software setup.'}
 
-def _recent_matching_inquiry(rows, company, email, package, now):
+def _recent_matching_inquiry(rows, inquiry, now):
     """Prevent accidental double-submission without merging different inquiries."""
+    def content_key(row):
+        # Attribution can vary on a retry without changing what the visitor sent.
+        # Compare every contact/scope field and preserve internal notes whitespace.
+        # Missing optional fields on older records mean the same thing as blanks.
+        fields = ('company', 'email', 'package', 'contact', 'phone', 'company_website', 'notes')
+        values = [str(row.get(field) or '').strip() for field in fields]
+        values[0] = values[0].casefold()
+        values[1] = values[1].casefold()
+        return tuple(values)
+
+    submitted = content_key(inquiry)
     cutoff = now - timedelta(minutes=2)
     for row in reversed(rows):
         if not isinstance(row, dict):
             continue
-        if (str(row.get('company', '')).strip().casefold() != company.casefold()
-                or str(row.get('email', '')).strip().casefold() != email.casefold()
-                or row.get('package') != package):
+        if content_key(row) != submitted:
             continue
         try:
             created = datetime.fromisoformat(str(row.get('created_at', '')).replace('Z', '+00:00'))
@@ -101,15 +116,16 @@ def submit_software_inquiry(payload: SoftwareInquiry, request: Request):
         raise HTTPException(400,'Business name and contact are required')
     if any(ord(ch) < 32 and ch not in '\t\n\r' for ch in payload.notes):
         raise HTTPException(400,'Invalid inquiry text')
-    if payload.package not in {p['name'] for p in PACKAGES}:
-        raise HTTPException(400,'Select an available package')
+    package = payload.package.strip()
+    if package and package not in {p['name'] for p in PACKAGES}:
+        raise HTTPException(400,'Unsupported inquiry option')
     if ('@' not in payload.email or '.' not in payload.email.rsplit('@',1)[-1]
             or any(ch.isspace() for ch in payload.email.strip())):
         raise HTTPException(400,'Enter a valid email address')
     base = Path(request.app.state.data_dir) / 'business_workspaces' / 'sdc'
     path = base / 'software_leads.json'
     record = {'id':uuid.uuid4().hex, 'company':payload.company.strip(), 'contact':payload.contact.strip(),
-              'email':payload.email.strip(), 'phone':payload.phone.strip(), 'company_website':payload.company_website.strip(), 'package':payload.package,
+              'email':payload.email.strip(), 'phone':payload.phone.strip(), 'company_website':payload.company_website.strip(), 'package':package,
               'notes':payload.notes.strip(), 'setup_assistance':'Discuss during consultation',
               'status':'New', 'source':'public_software_storefront',
               'utm_source':payload.utm_source.strip(), 'utm_medium':payload.utm_medium.strip(),
@@ -123,7 +139,7 @@ def submit_software_inquiry(payload: SoftwareInquiry, request: Request):
             raise HTTPException(500,'Inquiry storage unavailable') from exc
         if not isinstance(existing,list):
             raise HTTPException(500,'Inquiry storage unavailable')
-        duplicate = _recent_matching_inquiry(existing, record['company'], record['email'], record['package'], datetime.now(timezone.utc))
+        duplicate = _recent_matching_inquiry(existing, record, datetime.now(timezone.utc))
         if duplicate:
             return {'ok': True, 'message': 'Inquiry received', 'reference': str(duplicate['id'])[:8], 'duplicate': True}
         # Duplicate retries return their existing reference before the hourly limit.

@@ -78,9 +78,10 @@ def test_only_sdc_office_admin_seeds_launch_drafts(tmp_path):
             storefront.sdc_marketing_seed_launch(req(tmp_path,role,platform))
 
 
-def test_storefront_uses_approved_mountain_art_and_real_screens_remain():
+def test_storefront_keeps_brand_share_art_and_real_workflow_examples():
     html=(ROOT/'static'/'sdc_software.html').read_text()
-    assert 'src="/static/atlas_hero_mountains.webp"' in html
+    assert 'property="og:image"' in html and '/static/atlas_hero_mountains.webp' in html
+    assert 'id="atlas-demo-video"' in html
     assert '/static/atlas_real_extra_2.webp' not in html.split('</section>',1)[0]
     assert html.count('data-real-slide=')==5
     assert '/api/software/inquiries' in html and 'atlas-moses-chat-widget' in html

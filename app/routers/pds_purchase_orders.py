@@ -1,7 +1,9 @@
 """PDS-only purchase orders. Existing estimate/invoice stores are untouched."""
 from __future__ import annotations
-import json, os, re, uuid
+import hashlib, json, os, re, uuid
+from copy import deepcopy
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from threading import RLock
 from fastapi import APIRouter, HTTPException, Request
@@ -13,6 +15,8 @@ _lock = RLock()
 
 class POInput(BaseModel):
     data: dict
+    moses_draft_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
+    moses_draft_version: int | None = Field(default=None, gt=0, strict=True)
 
 def _guard(request: Request):
     if not getattr(request.state, 'auth_user', None):
@@ -101,9 +105,9 @@ def _verified_order_job(request: Request, data: dict):
     return job
 
 
-def _order_data(request: Request, data: dict, *, existing=None):
+def _order_data(request: Request, data: dict, *, existing=None, verified_job=None):
     prepared = {**(existing or {}), **data}
-    job = _verified_order_job(request, prepared)
+    job = verified_job if verified_job is not None else _verified_order_job(request, prepared)
     cleaned = _clean(prepared)
     if job:
         cleaned['job_id'] = str(job.get('id') or '')
@@ -132,6 +136,172 @@ def _order_data(request: Request, data: dict, *, existing=None):
     return cleaned, job
 
 
+def _moses_issue_records(path):
+    """Fail closed before allocating a number when the existing PO file is bad."""
+    try:
+        if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_size > 64 * 1024 * 1024)):
+            raise ValueError('Invalid purchase-order file')
+        rows = _read(path, [])
+        if not isinstance(rows, list) or any(not isinstance(row, dict) or not row.get('id') for row in rows):
+            raise ValueError('Invalid purchase-order records')
+        identifiers = [str(row['id']) for row in rows]
+        if len(identifiers) != len(set(identifiers)):
+            raise ValueError('Duplicate purchase-order identifiers')
+        return rows
+    except (OSError, ValueError, TypeError, UnicodeError) as exc:
+        raise HTTPException(503, 'Purchase-order records need review; no order was created') from exc
+
+
+def _moses_issue_fingerprint(data):
+    try:
+        encoded = json.dumps(_clean(data), sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, 'Purchase-order values must be finite JSON values') from exc
+    return hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+
+
+def _moses_issue_amount(value, label, *, positive=False):
+    if value is None or value == '' or isinstance(value, bool):
+        raise HTTPException(422, 'Confirm ' + label + '; enter zero explicitly when there is no charge')
+    try:
+        number = Decimal(str(value))
+        if (not number.is_finite() or number < 0 or number > Decimal('10000000')
+                or (positive and number == 0)):
+            raise ValueError('Invalid amount')
+    except (ValueError, InvalidOperation) as exc:
+        raise HTTPException(422, 'Invalid ' + label) from exc
+    return number
+
+
+def _moses_issue_validate(request, data, job):
+    """Human-reviewed form values still need authoritative job and total checks."""
+    for field in ('work_order', 'work_order_number'):
+        value = str(data.get(field) or '').strip()
+        if value and value.casefold() != str(job.get('job_number') or '').strip().casefold():
+            raise HTTPException(409, 'PO job number does not match this Moses draft')
+    customer = ' '.join(str(data.get('customer') or '').split()).casefold()
+    if customer and customer != ' '.join(str(job.get('customer') or '').split()).casefold():
+        raise HTTPException(409, 'PO customer does not match this Moses draft')
+    cleaned, _ = _order_data(request, data, verified_job=job)
+    from app.services.moses_pds_po_sources_613 import _suppliers
+    supplier_id = str(cleaned.get('supplier_id') or '').strip()
+    suppliers = [row for row in _suppliers(request) if str(row.get('id') or '') == supplier_id]
+    if not supplier_id or len(suppliers) != 1 or not str(suppliers[0].get('name') or '').strip():
+        raise HTTPException(409, 'Choose one active saved supplier before saving the Moses purchase order')
+    cleaned['supplier_id'] = supplier_id
+    cleaned['vendor'] = str(suppliers[0]['name'])
+    if not str(cleaned.get('ship_to') or '').strip():
+        raise HTTPException(422, 'Confirm the delivery or pickup destination')
+    if cleaned['status'] == 'Received':
+        raise HTTPException(409, 'Use the receiving workflow to confirm receipt')
+    try:
+        lines = json.loads(cleaned.get('line_items') or '')
+        if not isinstance(lines, list) or not 1 <= len(lines) <= 100 or any(not isinstance(line, dict) for line in lines):
+            raise ValueError('Invalid line items')
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, 'Confirm the purchase-order line items') from exc
+    subtotal = Decimal('0')
+    for line in lines:
+        if not str(line.get('item') or line.get('description') or '').strip():
+            raise HTTPException(422, 'Each purchase-order line needs an item or description')
+        quantity = _moses_issue_amount(line.get('quantity'), 'each quantity', positive=True)
+        rate = _moses_issue_amount(line.get('rate'), 'each supplier cost')
+        subtotal += quantity * rate
+    tax = _moses_issue_amount(cleaned.get('tax'), 'the tax amount')
+    shipping = _moses_issue_amount(cleaned.get('shipping'), 'the shipping amount')
+    total = _moses_issue_amount(cleaned.get('total'), 'the order total')
+    expected = (subtotal + tax + shipping).quantize(Decimal('0.01'))
+    if total.quantize(Decimal('0.01')) != expected:
+        raise HTTPException(422, 'The purchase-order total does not match its reviewed items, tax and shipping')
+    validate_supplier_references(request, cleaned)
+    return cleaned
+
+
+def _file_moses_po(request, drafts, path, rows, row, record, version):
+    """Called only while holding the draft lock; do not recursively lock it."""
+    verified = drafts._saved_document(request, row, record['id'])
+    if row['state'] == 'filed':
+        if (row.get('saved_document') or {}).get('id') != record['id']:
+            raise HTTPException(409, 'This Moses draft is linked to another document; review the existing PO')
+        return
+    drafts._version(row, version)
+    row.update(state='filed', saved_document=verified, version=version + 1,
+               updated_at=drafts._now(), updated_by=drafts._actor(request))
+    drafts._write(path, rows)
+
+
+def _create_moses_order(payload, request, actor):
+    """A reviewed draft can issue once; identical retries recover its saved PO.
+
+    Lock order: draft -> catalog/supplier -> PO file -> process PO lock. Existing
+    manual PO writers never acquire the draft lock. The source builders only
+    read files, so there is no reverse lock path. The idempotency receipt lives
+    inside the atomically written PO record, before the draft is filed.
+    """
+    from app.services import moses_pds_document_drafts_613 as drafts
+    from app.services.doorks_po_lock import po_write_lock
+    from app.services.pds_catalog_guard import atomic_json
+    drafts._guard(request)
+    if payload.moses_draft_id is None or payload.moses_draft_version is None:
+        raise HTTPException(422, 'Both the saved Moses draft ID and exact version are required')
+    fingerprint = _moses_issue_fingerprint(payload.data)
+    path = drafts._path(request)
+    with drafts._lock(path), po_write_lock(request, 'pds'), _lock:
+        rows = drafts._read(path)
+        row = drafts._find(rows, payload.moses_draft_id)
+        if row['document_type'] != 'purchase_order':
+            raise HTTPException(409, 'This Moses draft is not a purchase order')
+        if str(payload.data.get('job_id') or '').strip() != row['job_id']:
+            raise HTTPException(409, 'The purchase order must use the exact saved job from this Moses draft')
+        records, sequence = _paths(request, create=False)
+        items = _moses_issue_records(records)
+        previous = [item for item in items if item.get('moses_draft_id') == row['id']]
+        if len(previous) > 1:
+            raise HTTPException(503, 'Multiple purchase orders reference this draft; review them before continuing')
+        if previous:
+            record = previous[0]
+            if (record.get('moses_draft_version') != payload.moses_draft_version
+                    or record.get('moses_payload_sha256') != fingerprint):
+                raise HTTPException(409, 'This draft already created a purchase order with different reviewed values; open that PO to edit it')
+            if record.get('job_id') != row['job_id']:
+                raise HTTPException(409, 'The saved PO job link changed; review the existing purchase order')
+            _file_moses_po(request, drafts, path, rows, row, record, payload.moses_draft_version)
+            return {**deepcopy(record), 'moses_replayed': True}
+        drafts._version(row, payload.moses_draft_version)
+        job = drafts._job(request, row['job_id'])
+        current = drafts._build(request, 'purchase_order', job, row['details'], row.get('evidence', []), row.get('human_details', {}))
+        if (drafts._hash(current['sources']) != row['source_digest']
+                or drafts._hash(current['editor']) != drafts._hash(row['built']['editor'])):
+            raise HTTPException(409, 'Job, parts or supplier information changed; refresh the Moses draft before saving')
+        cleaned = _moses_issue_validate(request, payload.data, job)
+        try:
+            sequence_value = _read(sequence, {'last': 0})
+            last = sequence_value.get('last') if isinstance(sequence_value, dict) else None
+            if type(last) is not int or last < 0:
+                raise ValueError('Invalid sequence')
+        except (OSError, ValueError, TypeError) as exc:
+            raise HTTPException(503, 'Purchase-order numbering needs review; no order was created') from exc
+        for item in items:
+            match = re.fullmatch(r'PO-(\d+)', str(item.get('po_number', '')))
+            if match:
+                last = max(last, int(match.group(1)))
+        now = datetime.now(timezone.utc).isoformat()
+        record = {'id': str(uuid.uuid4()), 'po_number': f'PO-{last + 1:05d}', 'created_at': now, 'updated_at': now,
+                  **cleaned, 'created_by': actor['name'], 'created_by_id': actor['id'], 'created_by_role': actor['role'],
+                  'updated_by': actor['name'], 'updated_by_id': actor['id'],
+                  'moses_draft_id': row['id'], 'moses_draft_version': payload.moses_draft_version,
+                  'moses_payload_sha256': fingerprint}
+        atomic_json(sequence, {'last': last + 1})
+        atomic_json(records, items + [record])
+        # If filing fails or the response is lost, the next identical request
+        # finds this durable PO receipt and cannot allocate another number.
+        try:
+            _file_moses_po(request, drafts, path, rows, row, record, payload.moses_draft_version)
+        except Exception as exc:
+            raise HTTPException(503, 'Purchase order ' + record['po_number'] + ' was saved, but its Moses receipt could not be confirmed. Retry the same submission to recover it; do not create another draft.') from exc
+        return {**deepcopy(record), 'moses_replayed': False}
+
+
 @router.get('')
 def list_orders(request: Request):
     _guard(request)
@@ -143,6 +313,8 @@ def list_orders(request: Request):
 def create_order(payload: POInput, request: Request):
     _office_guard(request)
     actor = _actor(request)  # fail before allocating a PO number or writing files
+    if payload.moses_draft_id is not None or payload.moses_draft_version is not None:
+        return _create_moses_order(payload, request, actor)
     from app.services.doorks_po_lock import po_write_lock
     with po_write_lock(request, 'pds'), _lock:
         records, sequence = _paths(request)
@@ -175,6 +347,8 @@ def create_order(payload: POInput, request: Request):
 @router.patch('/{record_id}')
 def update_order(record_id: str, payload: POInput, request: Request):
     _office_guard(request)
+    if payload.moses_draft_id is not None or payload.moses_draft_version is not None:
+        raise HTTPException(422, 'Moses issuance identifiers belong on the new purchase-order submission only')
     from app.services.doorks_po_lock import po_write_lock
     with po_write_lock(request, 'pds'), _lock:
         records, _ = _paths(request)

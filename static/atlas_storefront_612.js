@@ -1,0 +1,139 @@
+/* Atlas public storefront: real demos and a short inquiry. No business-data access. */
+(() => {
+  'use strict';
+  const form = document.getElementById('lead');
+  if (!form) return;
+  const status = document.getElementById('result');
+  const fields = document.getElementById('inquiry-fields');
+  const confirmation = document.getElementById('inquiry-success');
+  const submit = form.querySelector('[type="submit"]');
+  const query = new URLSearchParams(location.search);
+  let sending = false;
+  const attribution = () => {
+    for (const name of ['utm_source', 'utm_medium', 'utm_campaign']) {
+      form.elements[name].value = (query.get(name) || '').slice(0, 100);
+    }
+    form.elements.landing_page.value = (location.pathname + location.search).slice(0, 300);
+  };
+  attribution();
+  const fieldNames = {company: 'Business name', contact: 'Your name', email: 'Email', phone: 'Phone', company_website: 'Website', notes: 'Project description'};
+  function errorText(body, response) {
+    if (typeof body.detail === 'string') return body.detail;
+    if (Array.isArray(body.detail)) return body.detail.map(item => {
+      const key = Array.isArray(item.loc) ? item.loc[item.loc.length - 1] : '';
+      return (fieldNames[key] ? fieldNames[key] + ': ' : '') + (item.msg || 'Please check this field.');
+    }).join(' ');
+    return response.status === 429 ? 'Please wait before sending another inquiry.' : 'We couldn’t save your inquiry. Please try again.';
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (sending) return;
+    for (const key of ['company', 'contact', 'email', 'phone', 'company_website']) form.elements[key].value = form.elements[key].value.trim();
+    if (!form.reportValidity()) return;
+    sending = true;
+    submit.disabled = true;
+    submit.textContent = 'Sending…';
+    status.dataset.state = 'pending';
+    status.textContent = 'Saving your inquiry…';
+    try {
+      const payload = Object.fromEntries(new FormData(form).entries());
+      const response = await fetch(form.dataset.endpoint, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+      let body;
+      try { body = await response.json(); } catch (_) { throw new Error('We couldn’t confirm your inquiry was saved. Your details are still here; please try again.'); }
+      if (!body || typeof body !== 'object') throw new Error('We couldn’t confirm your inquiry was saved. Please try again.');
+      if (!response.ok) throw new Error(errorText(body, response));
+      if (typeof body.reference !== 'string' || !body.reference.trim()) throw new Error('We couldn’t confirm your inquiry was saved. Your details are still here; please try again.');
+      document.getElementById('inquiry-reference').textContent = body.reference;
+      status.textContent = '';
+      status.dataset.state = '';
+      fields.hidden = true;
+      confirmation.hidden = false;
+      confirmation.focus();
+      form.reset();
+      attribution();
+    } catch (error) {
+      status.dataset.state = 'error';
+      status.textContent = error instanceof TypeError ? 'We couldn’t connect. Your details are still here; check your connection and try again.' : (error.message || 'We couldn’t save your inquiry. Please try again.');
+      status.focus();
+    } finally {
+      sending = false;
+      submit.disabled = false;
+      submit.textContent = 'Talk about my project';
+    }
+  });
+  document.getElementById('inquiry-another').addEventListener('click', () => {
+    confirmation.hidden = true;
+    fields.hidden = false;
+    form.elements.contact.focus();
+  });
+  document.querySelector('[data-open-product-chat]').addEventListener('click', () => {
+    const opener = document.querySelector('[data-moses-open]');
+    if (opener && opener.getAttribute('aria-expanded') !== 'true') opener.click();
+    const question = document.querySelector('[data-moses-panel] input');
+    if (question) question.focus();
+  });
+  const gallery = document.getElementById('atlas-real-stage');
+  const slides = Array.from(gallery.querySelectorAll('[data-real-slide]'));
+  let slide = 0;
+  function showSlide(index) {
+    slide = (index + slides.length) % slides.length;
+    slides.forEach((item, i) => { item.hidden = i !== slide; });
+    document.getElementById('atlas-real-count').textContent = String(slide + 1).padStart(2, '0') + ' / ' + String(slides.length).padStart(2, '0');
+  }
+  document.getElementById('atlas-real-prev').addEventListener('click', () => showSlide(slide - 1));
+  document.getElementById('atlas-real-next').addEventListener('click', () => showSlide(slide + 1));
+  gallery.addEventListener('keydown', event => {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      showSlide(slide + (event.key === 'ArrowRight' ? 1 : -1));
+    }
+  });
+  const demos = {
+    work_order_dispatch: {title: 'From a work order to a dispatch', description: 'Read a work order, review customer and address matches, then apply the details and save.', label: 'Work order intake'},
+    email_dispatch: {title: 'Turn an email into a dispatch', description: 'Paste a service email, review the extracted details, add the job number and attachment, then save.', label: 'Email intake'},
+    parts_import: {title: 'Bring a parts list into the workspace', description: 'Preview the rows, check matches, approve the selected import and see the updated parts list.', label: 'Parts import'},
+    supplier_import: {title: 'Review suppliers before importing', description: 'Check new and matching supplier records, then confirm the import.', label: 'Supplier import'}
+  };
+  const video = document.getElementById('atlas-demo-video');
+  const tabs = Array.from(document.querySelectorAll('[data-demo]'));
+  const panel = document.getElementById('atlas-demo-panel');
+  const videoError = document.getElementById('demo-error');
+  let currentDemo = 'work_order_dispatch';
+  function selectDemo(tab) {
+    const key = tab.dataset.demo;
+    if (!demos[key]) return;
+    tabs.forEach(item => {
+      item.setAttribute('aria-selected', String(item === tab));
+      item.tabIndex = item === tab ? 0 : -1;
+    });
+    panel.setAttribute('aria-labelledby', tab.id);
+    if (currentDemo === key) return;
+    currentDemo = key;
+    video.pause();
+    videoError.hidden = true;
+    video.poster = '/static/atlas_media_612/' + key + '.webp';
+    video.src = '/static/atlas_media_612/' + key + '.mp4';
+    video.setAttribute('aria-label', demos[key].label + ' screen recording');
+    video.querySelector('a').href = video.src;
+    video.querySelector('a').textContent = 'Open the ' + demos[key].label.toLowerCase() + ' recording';
+    video.load();
+    document.getElementById('demo-title').textContent = demos[key].title;
+    document.getElementById('demo-description').textContent = demos[key].description;
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectDemo(tab));
+    tab.addEventListener('keydown', event => {
+      let next;
+      if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = tabs.length - 1;
+      else return;
+      event.preventDefault();
+      tabs[next].focus();
+      selectDemo(tabs[next]);
+    });
+  });
+  video.addEventListener('error', () => { videoError.hidden = false; });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) video.pause(); });
+})();

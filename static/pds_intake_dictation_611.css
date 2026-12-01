@@ -1,0 +1,11 @@
+/* Scoped to the optional Moses dispatch intake dictation controls. */
+.pds-intake-dictation{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 0}
+.pds-intake-dictation .pds-intake-dictation-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:7px 12px;font:inherit;font-size:14px;font-weight:700;line-height:1.3;flex:0 0 auto}
+.pds-intake-dictation-icon{display:inline-flex;width:17px;height:17px;flex:0 0 17px}
+.pds-intake-dictation-icon svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pds-intake-dictation-help{font-size:13px;line-height:1.45;color:#596573;flex:1 1 240px}
+.pds-intake-dictation-status,.pds-intake-dictation-interim{margin:0;flex:1 1 100%;font-size:13px;line-height:1.45;overflow-wrap:anywhere;color:#475569}
+.pds-intake-dictation-interim{padding:8px 10px;border-radius:8px;background:#f1f5f9}
+.pds-intake-dictation.is-listening .pds-intake-dictation-button{border-color:#f97316;background:#fff4e8;color:#9a3412}
+.pds-intake-dictation [hidden]{display:none!important}
+@media(pointer:coarse){.pds-intake-dictation .pds-intake-dictation-button{min-height:44px}}
