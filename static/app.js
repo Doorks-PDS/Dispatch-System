@@ -658,6 +658,7 @@
             await openEstimateInvoiceDrawer(null,'estimate',null,{skipHelper:true,standaloneEstimate:r.standalone_estimate});
           };
           reply.append(open);
+          if(r.reopen_estimate) await open.onclick();
         }
         if (r.schedule_title && r.visit_lines && r.matches?.length) {
           const readButton = reply.querySelector('.moses-read-reply');
@@ -1518,7 +1519,7 @@
 
   // Shared manual payment / supplier bill workspace: PDS, Doorks and SDC.
   // Does not post to bank, inventory, existing PDS receipt records or QuickBooks.
-  async function renderManualAccountingLedger(platform,tab='bills'){
+  async function renderManualAccountingLedger(platform,tab='bills',prefill=null){
     if(activePlatform!==platform)return;
     const back=platform==='pds'?()=>renderAccountingView('hub'):platform==='sdc'?renderSdcAccounting:renderDoorksAccountingHub;
     clearWorkspaceActions();setWorkspace((platform==='pds'?'PDS':platform==='sdc'?'SDC':'Doorks')+' — Accounting Ledger');
@@ -1532,32 +1533,76 @@
     const q=id=>el(id), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const currency=v=>Number(v||0).toLocaleString('en-US',{style:'currency',currency:'USD'});
     let mode=tab,rows=[],editing=null;
+    if(platform==='pds'){
+      accountingNav('manual-ledger');
+      const details=q('mlSummary').parentElement;details.open=true;
+      details.querySelector('summary').textContent='Ledger balances · all time';
+      q('mlPeriod').closest('section').classList.add('pds-ledger-filters');
+    }
+    const ledgerPanel=q('mlRows');
+    let sequence=0;
     q('mlBack').onclick=back;
     const ledgerAi=document.createElement('button');ledgerAi.className='btn';ledgerAi.textContent='✨ AI Intake';ledgerAi.onclick=()=>renderBusinessAiIntake(platform,()=>renderManualAccountingLedger(platform,mode));q('mlNew').before(ledgerAi);
-    const mlPeriodState=window.__mlPeriodState||(window.__mlPeriodState={mode:'month',month:new Date().toLocaleDateString('en-CA').slice(0,7),from:'',to:''});
-    for(const [id,key] of [['mlPeriod','mode'],['mlMonth','month'],['mlFrom','from'],['mlTo','to']]){q(id).value=mlPeriodState[key];q(id).onchange=()=>{mlPeriodState[key]=q(id).value;updateMlPeriod();draw();};}
+    const mlPeriodState=platform==='pds' ? pdsAccountingPeriod() :
+      (window.__mlPeriodState ||= {mode:'month',month:yyyyMmDd(new Date()).slice(0,7),from:'',to:''});
+    const periodFields=[['mlPeriod','mode'],['mlMonth','month'],['mlFrom',platform==='pds'?'start':'from'],['mlTo',platform==='pds'?'end':'to']];
+    let yearLabel;
+    if(platform==='pds'){
+      q('mlPeriod').add(new Option('Year','year'));
+      yearLabel=document.createElement('label');yearLabel.textContent='Year';
+      const input=document.createElement('input');input.type='number';input.min='1900';input.max='2100';input.className='input';input.id='mlYear';
+      yearLabel.append(input);q('mlMonthWrap').after(yearLabel);periodFields.push(['mlYear','year']);
+    }
+    for(const [id,key] of periodFields){
+      q(id).value=mlPeriodState[key];q(id).onchange=()=>{
+        if(!q(id).checkValidity())return;
+        mlPeriodState[key]=q(id).value;updateMlPeriod();draw();
+      };
+    }
     // Month arrows provide one-click navigation; the native month picker remains available.
     const mlMonthInput=q('mlMonth');
     const mlArrows=document.createElement('span');mlArrows.style.cssText='display:inline-flex;gap:5px;align-items:center;margin-left:8px';
     for(const [label,step] of [['‹',-1],['›',1]]){const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=label;btn.title=step<0?'Previous month':'Next month';btn.setAttribute('aria-label',btn.title);btn.onclick=()=>{const [year,month]=(mlPeriodState.month||new Date().toISOString().slice(0,7)).split('-').map(Number);const d=new Date(year,month-1+step,1);mlPeriodState.month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');mlMonthInput.value=mlPeriodState.month;draw();};mlArrows.append(btn);}
     q('mlMonthWrap').append(mlArrows);
-    function updateMlPeriod(){q('mlMonthWrap').hidden=mlPeriodState.mode!=='month';q('mlFromWrap').hidden=mlPeriodState.mode!=='custom';q('mlToWrap').hidden=mlPeriodState.mode!=='custom';}updateMlPeriod();
+    function updateMlPeriod(){if(yearLabel)yearLabel.hidden=mlPeriodState.mode!=='year';q('mlMonthWrap').hidden=mlPeriodState.mode!=='month';q('mlFromWrap').hidden=mlPeriodState.mode!=='custom';q('mlToWrap').hidden=mlPeriodState.mode!=='custom';}updateMlPeriod();
     q('mlBills').onclick=()=>switchMode('bills');q('mlSent').onclick=()=>switchMode('sent');if(q('mlReceived'))q('mlReceived').onclick=()=>switchMode('received');
     const schema={bills:[['supplier','Supplier','text'],['bill_number','Bill Number','text'],['amount','Bill Amount','number'],['bill_date','Bill Date','date'],['due_date','Due Date','date'],['po_number','Related PO #','text'],['status','Status','select:Open|On Hold|Voided']],sent:[['reference_id','Supplier Bill Reference','text'],['party','Supplier','text'],['amount','Amount Paid','number'],['date','Payment Date','date'],['method','Payment Method','select:Check|Cash|ACH|E-Check|Card|Wire|Other'],['confirmation','Check / Transaction Reference','text']],received:[['reference_id','Customer Invoice Reference','text'],['party','Customer','text'],['amount','Amount Received','number'],['date','Payment Date','date'],['method','Payment Method','select:Check|Cash|ACH|E-Check|Card|Wire|Other'],['confirmation','Check / Transaction Reference','text']]};
     function openForm(item=null){editing=item;q('mlEditor').hidden=false;q('mlFormTitle').textContent=(item?'Edit ':'New ')+(mode==='bills'?'Supplier Bill':mode==='sent'?'Payment Sent':'Payment Received');const host=q('mlFields');host.replaceChildren();for(const [key,label,type] of schema[mode]){const wrap=document.createElement('label');wrap.textContent=label;let input;if(type.startsWith('select:')){input=document.createElement('select');for(const val of type.slice(7).split('|')){const o=document.createElement('option');o.value=val;o.textContent=val;input.append(o);}}else{input=document.createElement('input');input.type=type;if(type==='number'){input.min='0';input.step='0.01';}}input.className='input';input.name=key;input.required=['supplier','bill_number','amount','reference_id','method'].includes(key);input.value=item?.[key]??'';wrap.append(input);host.append(wrap);}q('mlForm').elements.namedItem('notes').value=item?.notes||'';q('mlEditor').scrollIntoView({behavior:'smooth',block:'start'});}
     q('mlNew').onclick=()=>openForm();q('mlCancel').onclick=()=>{q('mlEditor').hidden=true;editing=null;};
-    function draw(){const needle=q('mlSearch').value.toLowerCase();const target=q('mlRows');target.replaceChildren();const subset=rows.filter(x=>{const date=String(x.date||x.bill_date||x.created_at||'').slice(0,10);const inPeriod=mlPeriodState.mode==='all'||(mlPeriodState.mode==='month'&&date.slice(0,7)===mlPeriodState.month)||(mlPeriodState.mode==='custom'&&(!mlPeriodState.from||date>=mlPeriodState.from)&&(!mlPeriodState.to||date<=mlPeriodState.to));return inPeriod&&(mode==='bills'||x.direction===(mode==='sent'?'sent':'received'))&&Object.values(x).some(v=>String(v??'').toLowerCase().includes(needle));});if(!subset.length){target.textContent='No matching records.';return;}for(const item of subset){const card=document.createElement('div');card.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:14px;margin-top:10px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center';const info=document.createElement('div');const title=document.createElement('strong');title.textContent=mode==='bills'?(item.supplier+' — '+item.bill_number):((item.party||'Payment')+' — '+item.reference_id);const detail=document.createElement('p');detail.className='hint';detail.textContent=[currency(item.amount),item.date||item.bill_date||'',item.status||item.method||'',mode==='bills'&&item.payment_status?'Payment: '+item.payment_status+' · Balance '+currency(item.balance):'',item.verification||''].filter(Boolean).join(' · ');info.append(title,detail);card.append(info);if(mode==='bills'){if(item.linked_workflow){const tag=document.createElement('span');tag.className='hint';tag.textContent='Linked PO bill · Balance '+currency(item.balance)+' · Manage payments in Connected Workflows';card.append(tag);}else{const btn=document.createElement('button');btn.className='btn';btn.textContent='Edit Bill';btn.onclick=()=>openForm(item);card.append(btn);}}target.append(card);}}
+    function draw(){const needle=q('mlSearch').value.toLowerCase();const target=q('mlRows');target.replaceChildren();const subset=rows.filter(x=>{const date=String(x.date||x.bill_date||x.created_at||'').slice(0,10);const inPeriod=platform==='pds'?accountingDateInPeriod(date,mlPeriodState):mlPeriodState.mode==='all'||(mlPeriodState.mode==='month'&&date.slice(0,7)===mlPeriodState.month)||(mlPeriodState.mode==='custom'&&(!mlPeriodState.from||date>=mlPeriodState.from)&&(!mlPeriodState.to||date<=mlPeriodState.to));return inPeriod&&(mode==='bills'||x.direction===(mode==='sent'?'sent':'received'))&&Object.values(x).some(v=>String(v??'').toLowerCase().includes(needle));});if(!subset.length){target.textContent='No matching records.';return;}for(const item of subset){const card=document.createElement('div');card.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:14px;margin-top:10px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center';const info=document.createElement('div');const title=document.createElement('strong');title.textContent=mode==='bills'?(item.supplier+' — '+item.bill_number):((item.party||'Payment')+' — '+item.reference_id);const detail=document.createElement('p');detail.className='hint';detail.textContent=[currency(item.amount),item.date||item.bill_date||'',item.status||item.method||'',mode==='bills'&&item.payment_status?'Payment: '+item.payment_status+' · Balance '+currency(item.balance):'',item.verification||''].filter(Boolean).join(' · ');info.append(title,detail);card.append(info);if(mode==='bills'){if(item.linked_workflow){const tag=document.createElement('span');tag.className='hint';tag.textContent='Linked PO bill · Balance '+currency(item.balance)+' · Manage payments in Connected Workflows';card.append(tag);}else{const btn=document.createElement('button');btn.className='btn';btn.textContent='Edit Bill';btn.onclick=()=>openForm(item);card.append(btn);
+        if(platform==='pds' && item.status!=='Voided' && Number(item.balance)>0){
+          const pay=document.createElement('button');pay.className='btn';pay.textContent='Record payment';
+          pay.onclick=()=>renderManualAccountingLedger('pds','sent',{party:item.supplier,reference_id:item.bill_number,amount:item.balance});
+          card.append(pay);
+        }
+      }}target.append(card);}}
     q('mlSearch').oninput=draw;
-    async function refresh(){try{const kind=mode==='bills'?'bills':'payments';const response=await fetchJSON(`/accounting-ledger/${platform}/${kind}`);rows=response.items||[];
+    async function refresh(){const seq=++sequence;const current=()=>ledgerPanel.isConnected && seq===sequence;try{const kind=mode==='bills'?'bills':'payments';const response=await fetchJSON(`/accounting-ledger/${platform}/${kind}`);if(!current())return;rows=response.items||[];
       if(platform==='doorks'){
         const register=await fetchJSON('/doorks-operations/financial-register');
+        if(!current())return;
         if(mode==='bills')rows=[...rows,...register.supplier_bills.filter(x=>x.origin==='linked_workflow').map(x=>({...x,supplier:x.supplier||x.vendor,linked_workflow:true}))];
         if(mode==='sent')rows=[...rows,...register.workflow_payment_events.filter(x=>x.action==='payment_sent').map(x=>({id:x.id,party:'Linked supplier bill',reference_id:x.reference||x.source_id,amount:x.amount,date:(x.created_at||'').slice(0,10),direction:'sent',linked_workflow:true}))];
       }
-      draw();const totals=await fetchJSON(`/accounting-ledger/${platform}/summary`);q('mlSummary').textContent=`Manual bills: ${currency(totals.billed)} · Manual payments sent: ${currency(totals.paid_to_suppliers)} · Open manual supplier balance: ${currency(totals.manual_supplier_balance)}${platform==='doorks'?' · Linked workflow bills and payments are included in the list below.':' · Payments received: '+currency(totals.received_from_customers)}`;}catch(err){q('mlRows').textContent='Unable to load records: '+(err.message||err);}}
-    function switchMode(next){mode=next;editing=null;q('mlEditor').hidden=true;q('mlSearch').value='';q('mlTitle').textContent=mode==='bills'?'Supplier Bills':mode==='sent'?'Payments Sent':'Payments Received';q('mlNew').textContent=mode==='bills'?'+ New Supplier Bill':'+ Record Payment';refresh();}
+      draw();const totals=await fetchJSON(`/accounting-ledger/${platform}/summary`);if(!current())return;if(platform==='pds'){
+        const summary=q('mlSummary');summary.replaceChildren();summary.className='pds-ledger-metrics';
+        for(const [label,value] of [['Supplier bills',totals.billed],['Payments sent',totals.paid_to_suppliers],['Supplier balance due',totals.manual_supplier_balance],['Payments received',totals.received_from_customers]]){
+          const card=document.createElement('div');const small=document.createElement('small');small.textContent=label;
+          const amount=document.createElement('strong');amount.textContent=currency(value);card.append(small,amount);summary.append(card);
+        }
+      }else q('mlSummary').textContent=`All-time bills: ${currency(totals.billed)} · Manual payments sent: ${currency(totals.paid_to_suppliers)} · Open manual supplier balance: ${currency(totals.manual_supplier_balance)}${platform==='doorks'?' · Linked workflow bills and payments are included in the list below.':' · Payments received: '+currency(totals.received_from_customers)}`;}catch(err){if(current())ledgerPanel.textContent='Unable to load records: '+(err.message||err);}}
+    function switchMode(next){mode=next;editing=null;
+      for(const [id,value] of [['mlBills','bills'],['mlSent','sent'],['mlReceived','received']]){
+        if(q(id))q(id).setAttribute('aria-pressed',String(mode===value));
+      }q('mlEditor').hidden=true;q('mlSearch').value='';q('mlTitle').textContent=mode==='bills'?'Supplier Bills':mode==='sent'?'Payments Sent':'Payments Received';q('mlNew').textContent=mode==='bills'?'+ New Supplier Bill':'+ Record Payment';refresh();}
     q('mlForm').onsubmit=async event=>{event.preventDefault();const data={};for(const [key] of schema[mode])data[key]=q('mlForm').elements.namedItem(key).value;data.notes=q('mlForm').elements.namedItem('notes').value;if(mode!=='bills')data.direction=mode==='sent'?'sent':'received';const kind=mode==='bills'?'bills':'payments';const url=`/accounting-ledger/${platform}/${kind}`+(editing?'/'+encodeURIComponent(editing.id):'');q('mlError').textContent='Saving…';try{await fetchJSON(url,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});q('mlEditor').hidden=true;editing=null;await refresh();}catch(err){q('mlError').textContent='Save failed: '+(err.message||err);}};
     switchMode(tab);
+    if(prefill){
+      openForm();
+      for(const [key,value] of Object.entries(prefill)){
+        const field=q('mlForm').elements.namedItem(key);if(field)field.value=value;
+      }
+    }
   }
 
   async function renderAccountsPayable(platform){
@@ -1565,30 +1610,49 @@
     const back=platform==='pds'?()=>renderAccountingView('hub'):platform==='sdc'?renderSdcAccounting:renderDoorksAccountingHub;
     clearWorkspaceActions();
     setWorkspace((platform==='pds'?'PDS':platform==='sdc'?'SDC':'Doorks')+' — Accounts Payable');
-    workspaceBody.innerHTML='<div class="card" style="max-width:1160px;margin:auto"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><h2>Accounts Payable</h2><p class="hint">Purchase order commitments and payment status. These amounts are NOT verified supplier bills or accounting liabilities.</p></div><button class="btn" id="apBack">← Accounting Hub</button></div><div id="apMetrics" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:18px 0"></div><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><input class="input" id="apSearch" placeholder="Search supplier, PO or status…" style="flex:1;min-width:200px"><button class="btn" id="apNewPO">+ Purchase Order</button></div><div id="apRows" style="margin-top:14px">Loading purchase orders…</div></div>';
+    workspaceBody.innerHTML='<div class="card" style="max-width:1160px;margin:auto"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><h2>Accounts Payable</h2><p class="hint">Review purchase orders, then enter the supplier bill when it arrives.</p></div><button class="btn" id="apBack">← Accounting Hub</button></div><div id="apMetrics" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:18px 0"></div><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><input class="input" id="apSearch" placeholder="Search supplier, PO or status…" style="flex:1;min-width:200px"><button class="btn" id="apNewPO">+ Purchase Order</button></div><div id="apRows" style="margin-top:14px">Loading purchase orders…</div></div>';
+    if(platform==='pds') accountingNav('payables');
     el('apBack').onclick=back;
     {const ledgerBtn=document.createElement('button');ledgerBtn.className='btn btn-orange';ledgerBtn.textContent='Supplier Bills & Payments';ledgerBtn.onclick=()=>renderManualAccountingLedger(platform,'bills');el('apNewPO').before(ledgerBtn);}
     el('apNewPO').onclick=()=>platform==='pds'?renderEstimatePage('purchase_orders'):renderBusinessCollection(platform,'purchase_orders',true,back);
     const endpoint=platform==='pds'?'/pds-purchase-orders':'/workspaces/'+platform+'/purchase_orders';
+    const apPage=el('apMetrics');
     let orders=[];
     try{
-      const response=await fetchJSON(endpoint);
+      const response=await fetchJSON(endpoint);if(!apPage.isConnected)return;
       orders=Array.isArray(response)?response:Array.isArray(response.items)?response.items:Array.isArray(response.orders)?response.orders:Array.isArray(response.records)?response.records:[];
-    }catch(e){el('apRows').textContent='Could not load purchase orders: '+(e.message||e);return;}
+    }catch(e){if(apPage.isConnected)el('apRows').textContent='Could not load purchase orders: '+(e.message||e);return;}
     const money=n=>'$'+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
     const getData=o=>o.data&&typeof o.data==='object'?o.data:o;
     const getAmount=o=>{const d=getData(o);return Number(d.amount||d.total||d.total_amount||0)||0;};
     const isPaid=o=>{const d=getData(o);return String(d.payment_status||'').toLowerCase()==='paid'||String(d.status||'').toLowerCase()==='paid';};
     const relevant=orders.filter(o=>!['cancelled','canceled'].includes(String(getData(o).status||'').toLowerCase()));
     const unpaid=relevant.filter(o=>!isPaid(o));
-    const metrics=[['Purchase Orders',relevant.length],['Unpaid / Unconfirmed POs',unpaid.length],['PO Value Not Marked Paid',money(unpaid.reduce((n,o)=>n+getAmount(o),0))]];
+    let metrics=[['Purchase Orders',relevant.length],['Unpaid / Unconfirmed POs',unpaid.length],['PO Value Not Marked Paid',money(unpaid.reduce((n,o)=>n+getAmount(o),0))]];
+    if(platform==='pds'){
+      const root=apPage;
+      let ledger=null;
+      try{ledger=await fetchJSON('/accounting-ledger/pds/summary');}catch{}
+      if(!root?.isConnected)return;
+      const drafts=relevant.filter(o=>String(getData(o).status||'draft').toLowerCase()==='draft');
+      const ordered=unpaid.filter(o=>!drafts.includes(o));
+      metrics=[['Open supplier bills',ledger?.unpaid_supplier_bills??'Unavailable'],
+        ['Supplier balance due',ledger?money(ledger.manual_supplier_balance):'Unavailable'],
+        ['Unpaid ordered PO value',money(ordered.reduce((sum,o)=>sum+getAmount(o),0))],
+        ['Draft purchase orders',drafts.length]];
+    }
     const metricHost=el('apMetrics');
     for(const [label,value] of metrics){const card=document.createElement('div');card.className='card';const t=document.createElement('div');t.className='hint';t.textContent=label;const v=document.createElement('h2');v.textContent=String(value);card.append(t,v);metricHost.append(card);}
     const render=()=>{
       const needle=el('apSearch').value.trim().toLowerCase(), host=el('apRows');host.replaceChildren();
       const shown=relevant.filter(o=>{const d=getData(o);return [d.vendor,d.supplier,d.po_number,d.status,d.payment_status].some(x=>String(x||'').toLowerCase().includes(needle));});
       if(!shown.length){host.textContent='No matching purchase orders.';return;}
-      for(const item of shown){const d=getData(item),row=document.createElement('div');row.className='card';row.style.marginBottom='10px';const heading=document.createElement('strong');heading.textContent=(d.po_number||'Purchase order')+' — '+(d.vendor||d.supplier||'Supplier not specified');const info=document.createElement('p');info.className='hint';info.textContent='PO value: '+money(getAmount(item))+'  |  Status: '+(d.status||'Not set')+'  |  Payment: '+(d.payment_status||'Not confirmed');row.append(heading,info);host.append(row);}
+      for(const item of shown){const d=getData(item),row=document.createElement('div');row.className='card';row.style.marginBottom='10px';const heading=document.createElement('strong');heading.textContent=(d.po_number||'Purchase order')+' — '+(d.vendor||d.supplier||'Supplier not specified');const info=document.createElement('p');info.className='hint';info.textContent='PO value: '+money(getAmount(item))+'  |  Status: '+(d.status||'Not set')+'  |  Payment: '+(d.payment_status||'Not confirmed');row.append(heading,info);
+        if(platform==='pds'){
+          const bill=document.createElement('button');bill.type='button';bill.className='btn';bill.textContent='Enter supplier bill';
+          bill.onclick=()=>renderManualAccountingLedger('pds','bills',{supplier:d.vendor||d.supplier||'',po_number:d.po_number||''});row.append(bill);
+        }
+        host.append(row);}
     };
     el('apSearch').oninput=render;render();
   }
@@ -7154,6 +7218,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
     actions.style.marginTop = "12px";
 
     const primaryActions = document.createElement("div");
+    primaryActions.className = "pds-dispatch-primary";
     primaryActions.style.display = "flex";
     primaryActions.style.gap = "8px";
     primaryActions.style.flexWrap = "wrap";
@@ -7202,13 +7267,13 @@ function renderAttachmentSection(titleText, items, options = {}) {
         jobUploadInput.value = "";
       }
     });
-    primaryActions.appendChild(jobUploadLabel);
+    primaryActions.insertBefore(jobUploadLabel, btnForm);
 
     if (job.kind === "sales_lead") {
       const canTurnToJob = !!(currentUser && ["office", "office_admin", "admin"].includes(String(currentUser.role || "")));
       if (canTurnToJob) {
         const btnTurnToJob = document.createElement("button");
-        btnTurnToJob.className = "btn";
+        btnTurnToJob.className = "btn pds-ticket-convert";
         btnTurnToJob.textContent = "Turn to Job";
         btnTurnToJob.addEventListener("click", async () => {
           try {
@@ -7232,7 +7297,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             alert(e.message || String(e));
           }
         });
-        primaryActions.appendChild(btnTurnToJob);
+        secondaryActions.appendChild(btnTurnToJob);
       }
 
       if (String(job.status || "") === "Quote Sent") {
@@ -7261,7 +7326,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       styleActionButton(b, "blue", true);
       b.textContent = "Estimate";
       b.addEventListener("click", () => openEstimateDrawer(job, container, ctx));
-      secondaryActions.appendChild(b);
+      secondaryActions.prepend(b);
     }
 
     if (shouldShowInvoice(job) && ['tech','lead','office','office_admin','admin'].includes(String(currentUser?.role||''))) {
@@ -11197,17 +11262,17 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     root.append(card, controls, list); workspaceBody.innerHTML=''; workspaceBody.appendChild(root); currentView={ refresh }; refresh();
   }
 
-  async function renderAccountingRecords(section, host) {
+  async function renderAccountingRecords(section, host, recordId=null) {
     const kind = section === "stock" ? "receiving" : section;
     if(section==="statements")fetchJSON("/receipts/categories").then(d=>{window.__doorksAcctCategories=d.items||[];}).catch(()=>{});
     const titles = {receiving:"Inventory & Intake",statements:"Statements",receivables:"Accounts Receivable"};
     host.innerHTML="";
-    const h=document.createElement("h3");h.textContent=titles[kind];host.appendChild(h);
+    const h=document.createElement("h3");h.textContent=titles[kind];if(!document.getElementById("pdsAcctSectionTitle"))host.appendChild(h);
     const note=document.createElement("p");note.className="hint";
-    note.textContent=kind==="receiving"?"Record packing slips and partial deliveries. Stock is not automatically adjusted.":kind==="statements"?"Upload credit card statements, vendor bills, and other accounting documents. Review AI-extracted line items before saving; documents are not automatically matched to receipts.":"Track manually entered customer invoice balances. These are separate from the existing invoice builder until reconciled.";
+    note.textContent=kind==="receiving"?"Record packing slips and partial deliveries. Stock is not automatically adjusted.":kind==="statements"?"Upload credit card statements, vendor bills, and other accounting documents. Review AI-extracted line items before saving; documents are not automatically matched to receipts.":"Review issued invoices and track customer balances.";
     host.appendChild(note);
     const actions=document.createElement("div");actions.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0";host.appendChild(actions);
-    const exportLink=document.createElement("a");exportLink.className="btn";exportLink.textContent="Export CSV";exportLink.href=`/accounting/${kind}/export.csv`;actions.appendChild(exportLink);
+    const exportLink=document.createElement("a");exportLink.className="btn";exportLink.textContent="Export all records CSV";exportLink.classList.add("pds-export");exportLink.href=`/accounting/${kind}/export.csv`;actions.appendChild(exportLink);
     if(kind==="receivables") {
       const records=await fetchJSON("/accounting/receivables");const items=records.items||[];
       const balance=r=>Math.max(0,Number(r.invoice_total||0)-Number(r.paid_amount||0));
@@ -11296,11 +11361,16 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     searchWrap.appendChild(savedSearch);host.appendChild(searchWrap);
     const list=document.createElement("div");host.appendChild(list);
     let cachedItems=[];
+    let cashEntries = null;
+    if(kind==='receivables' && currentUser?.role==='office_admin'){
+      try{cashEntries=(await fetchJSON('/accounting-ledger/pds/payments')).items;}catch{}
+    }
     const drawSaved=()=>{list.innerHTML="";
       // The saved section heading sits above the search field.
       const q=savedSearch.value.trim().toLowerCase();
-      const matching=cachedItems.filter(item=>!q||JSON.stringify(item).toLowerCase().includes(q));
-      const count=document.createElement("p");count.className="hint";count.textContent=`Showing ${matching.length} of ${cachedItems.length} saved records`;
+      const periodRows=cachedItems.filter(item=>window.__doorksAcctInPeriod?.(kind==='receivables'?(item.invoice_date||item.due_date):kind==='statements'?(item.period_end||item.period_start):item.date));
+      const matching=periodRows.filter(item=>!q||JSON.stringify(item).toLowerCase().includes(q));
+      const count=document.createElement("p");count.className="hint";count.textContent=`Showing ${matching.length} of ${periodRows.length} records in this period`;
       list.appendChild(count);
       if(!matching.length){const empty=document.createElement("p");empty.className="hint";empty.textContent="No matching saved records.";list.appendChild(empty);}
       for(const item of matching){
@@ -11392,8 +11462,23 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           if(!txs.length){const p=document.createElement("p");p.className="hint";p.textContent="No transactions were saved for this statement. Select Edit to inspect the saved JSON.";wrap.appendChild(p);}
           wrap.appendChild(table);detail.appendChild(wrap);row.appendChild(detail);
         }
+        if(kind==='receivables' && Array.isArray(cashEntries)){
+          const key=v=>String(v??'').trim().toLowerCase();
+          const linked=cashEntries.filter(p=>p.direction==='received' && key(p.reference_id)===key(item.invoice_number) && key(p.party)===key(item.customer) && key(item.invoice_number) && key(item.customer));
+          if(linked.length){
+            const details=document.createElement('details');const label=document.createElement('summary');
+            label.textContent='Matching payment entries ('+linked.length+')';details.append(label);
+            for(const p of linked){
+              const line=document.createElement('p');line.textContent=[p.date,p.method,p.confirmation,'$'+Number(p.amount).toFixed(2)].filter(Boolean).join(' · ');details.append(line);
+            }
+            const reconcile=document.createElement('button');reconcile.className='btn';reconcile.textContent='Review tracked payment total';
+            reconcile.onclick=()=>{editRecord(item);inputs.paid_amount.focus();};details.append(reconcile);row.append(details);
+          }
+          const payment=document.createElement('button');payment.className='btn';payment.textContent='Record customer payment';
+          payment.onclick=()=>renderManualAccountingLedger('pds','received',{party:item.customer,reference_id:item.invoice_number});row.append(payment);
+        }
         const edit=document.createElement("button");edit.className="btn";edit.textContent="Edit";edit.style.marginLeft="12px";row.appendChild(edit);
-        edit.addEventListener("click",()=>{for(const [k,input] of Object.entries(inputs))input.value=item[k]??"";if(lines)lines.value=JSON.stringify(item[kind==="receiving"?"lines":"transactions"]||[],null,2);form.dataset.editId=item.id;save.textContent="Update Record";form.scrollIntoView({behavior:"smooth",block:"start"});});
+        edit.addEventListener("click",()=>editRecord(item));
         if(item.attachment){const a=document.createElement("a");a.href=`/accounting/${kind}/${encodeURIComponent(item.id)}/file`;a.textContent=" Open original";a.target="_blank";row.appendChild(a);}
         const del=document.createElement("button");del.type="button";del.className="btn";del.textContent="Delete";del.style.marginLeft="8px";row.appendChild(del);
         del.addEventListener("click",async()=>{if(!confirm(`Delete this ${kind.slice(0,-1)} record from Accounting? The original document will be retained for recovery.`))return;del.disabled=true;try{await fetchJSON(`/accounting/${kind}/${encodeURIComponent(item.id)}`,{method:"DELETE"});if(form.dataset.editId===item.id){form.reset();delete form.dataset.editId;save.textContent="Save Record";}await draw();}catch(e){alert(`Delete failed: ${e.message||e}`);del.disabled=false;}});
@@ -11401,16 +11486,23 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       }
     };
     const draw=async()=>{const res=await fetchJSON(`/accounting/${kind}`);cachedItems=Array.isArray(res.items)?res.items:[];drawSaved();};
+    function editRecord(item) {
+      for(const [key,input] of Object.entries(inputs))input.value=item[key]??"";
+      if(lines)lines.value=JSON.stringify(item[kind==="receiving"?"lines":"transactions"]||[],null,2);
+      delete form.dataset.fromIssuedInvoice;form.dataset.editId=item.id;save.textContent="Update Record";
+      newRecordPanel.open=true;form.scrollIntoView({behavior:"smooth",block:"start"});
+    }
     savedSearch.addEventListener("input",drawSaved);
     form.addEventListener("submit",async event=>{
       event.preventDefault();save.disabled=true;
       try{
         const payload=Object.fromEntries(Object.entries(inputs).map(([k,input])=>[k,input.value]));
+        if(form.dataset.fromIssuedInvoice && !form.dataset.editId)payload.from_issued_invoice=true;
         if(lines)payload[kind==="receiving"?"lines":"transactions"]=JSON.parse(lines.value||"[]");
         const id=form.dataset.editId;const url=id?`/accounting/${kind}/${encodeURIComponent(id)}`:`/accounting/${kind}`;
         const result=await fetchJSON(url,{method:id?"PATCH":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
         if(form._upload?.files?.length){const body=new FormData();body.append("file",form._upload.files[0]);const resp=await fetch(`/accounting/${kind}/${encodeURIComponent(result.item.id)}/file`,{method:"POST",credentials:"same-origin",body});if(!resp.ok)throw Error("Record saved, but original attachment upload failed");}
-        form.reset();if(lines)lines.value="[]";delete form.dataset.editId;save.textContent="Save Record";await draw();
+        form.reset();if(lines)lines.value="[]";delete form.dataset.editId;save.textContent="Save Record";await renderAccountingView(section);
       }catch(e){alert(`Could not save: ${e.message||e}`);}finally{save.disabled=false;}
     });
     // 2.0: saved records and search come first; new entry stays collapsed until requested.
@@ -11429,13 +11521,14 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     host.insertBefore(list,newRecordPanel);
     const openEditor=(uploadMode=false)=>{
       newRecordPanel.open=true;
+      delete form.dataset.fromIssuedInvoice;
       if(!form.dataset.editId){form.reset();if(lines)lines.value="[]";save.textContent="Save Record";}
       form._upload?.parentElement?.scrollIntoView?.({behavior:"smooth",block:"center"});
       if(uploadMode){form._upload?.focus();form._upload?.click();}
       else newRecordPanel.scrollIntoView({behavior:"smooth",block:"start"});
     };
-    newBtn.addEventListener("click",()=>openEditor(false));
-    uploadBtn.addEventListener("click",()=>openEditor(true));
+    newBtn.addEventListener("click",()=>{delete form.dataset.editId;openEditor(false);});
+    uploadBtn.addEventListener("click",()=>{delete form.dataset.editId;openEditor(true);});
     // Edit buttons in saved cards already use the existing form; reveal it first.
     list.addEventListener("click",event=>{if(event.target?.textContent==="Edit")newRecordPanel.open=true;},true);
     const summaries=document.createElement("details");summaries.style.cssText="margin:10px 0";
@@ -11443,9 +11536,38 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const toMove=[...host.children].filter(el=>el!==h&&el!==note&&el!==actions&&el!==savedTop&&el!==searchWrap&&el!==list&&el!==newRecordPanel);
     for(const el of toMove)summaries.appendChild(el);
     host.insertBefore(summaries,searchWrap);
+    btns.append(exportLink);actions.remove();
     host.insertBefore(btns,summaries);
     savedTop.remove();
     await draw();
+    if(recordId){
+      const item=cachedItems.find(row=>row.id===recordId);if(item)editRecord(item);
+    }
+    if(kind==='receivables'){
+      const panel=document.createElement('section');panel.className='pds-invoice-register';
+      host.insertBefore(panel,searchWrap);
+      const title=document.createElement('h4');title.textContent='Issued PDS invoices';panel.append(title);
+      try{
+        const {invoices}=await fetchJSON('/accounting/reports/invoices');
+        const issued=invoices.filter(r=>r.calculation_verified && r.resend_accepted && r.pdf_verified && Number(r.total)>0 && window.__doorksAcctInPeriod(r.date));
+        for(const r of issued){
+          const row=document.createElement('div');row.className='pds-register-entry';
+          const pdf=document.createElement('a');pdf.href='/documents/download/'+encodeURIComponent(r.number+'.pdf')+'?inline=1';pdf.target='_blank';pdf.rel='noopener';
+          pdf.textContent=[r.number,r.customer,r.date,'$'+r.total].filter(Boolean).join(' · ');row.append(pdf);
+          const normalize=v=>String(v||'').trim().toLowerCase();
+          const matches=cachedItems.filter(item=>normalize(item.invoice_number)===normalize(r.number));
+          if(matches.length){
+            const status=document.createElement('span');status.textContent=matches.length===1 && normalize(matches[0].customer)===normalize(r.customer)?'Tracked in receivables':'Review reference';row.append(status);
+          }else{
+            const add=document.createElement('button');add.className='btn';add.textContent='Track receivable';add.onclick=()=>{
+              delete form.dataset.editId;openEditor();form.dataset.fromIssuedInvoice='true';for(const [key,value] of Object.entries({customer:r.customer,job_number:r.job_number,invoice_date:r.date,invoice_number:r.number,invoice_total:r.total}))inputs[key].value=value||'';
+            };row.append(add);
+          }
+          panel.append(row);
+        }
+        if(!issued.length)panel.append(document.createTextNode('No verified issued invoices in this period.'));
+      }catch{panel.append(document.createTextNode('Issued invoice register unavailable for this session.'))}
+    }
   }
 
   // The PIN is verified on the server. Numeric keypad + password dots on mobile.
@@ -12295,7 +12417,40 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     await refresh(false);
   }
 
-  async function renderAccountingView(section = "hub") {
+  function pdsAccountingPeriod() {
+    const today=new Date();
+    return window.__doorksAcctPeriod ||= {
+      mode:'month',month:yyyyMmDd(today).slice(0,7),year:String(today.getFullYear()),start:'',end:''
+    };
+  }
+  function accountingDateInPeriod(value,period) {
+    const date=String(value||'').slice(0,10);
+    if(period.mode==='all')return true;
+    if(!date)return false;
+    if(period.mode==='year')return date.slice(0,4)===period.year;
+    if(period.mode==='month')return date.slice(0,7)===period.month;
+    return (!period.start||date>=period.start)&&(!period.end||date<=period.end);
+  }
+  const accountingSections = [
+    ['overview','Overview & tax report'], ['receipts','Receipts & statements'],
+    ['receivables','Receivables'], ['payables','Payables'], ['manual-ledger','Bills & payments'],
+    ['stock','Inventory & receiving'], ['vault','Documents']
+  ];
+  function accountingNav(active) {
+    const nav=document.createElement('nav');
+    nav.className='pds-accounting-nav';
+    nav.setAttribute('aria-label','Accounting sections');
+    for (const [id,label] of accountingSections) {
+      const button=document.createElement('button');
+      button.type='button';button.textContent=label;
+      if (active===id || (active==='statements' && id==='receipts')) button.setAttribute('aria-current','page');
+      button.onclick=()=>renderAccountingView(id);
+      nav.append(button);
+    }
+    workspaceBody.prepend(nav);
+  }
+
+  async function renderAccountingView(section = "hub", recordId=null) {
     try {
       const access = await fetchJSON("/accounting/access");
       if (!access.unlocked) {
@@ -12308,13 +12463,18 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     setActiveChip("Office Flow");
     setWorkspace("Accounting Hub");
     clearWorkspaceActions();
+    const back=()=>renderAccountingView('hub');
+    if(section==='manual-ledger') return renderManualAccountingLedger('pds');
+    if(section==='payables') return renderAccountsPayable('pds');
+    if(section==='stock') return renderPoReceiving('pds',back);
+    if(section==='vault') return renderDocumentVault('pds','',back);
     const isHub = section === "hub";
     const isOverview = section === "overview";
     workspaceBody.innerHTML = isHub
       ? '<div class="card pds-accounts-home"><div id="pdsAcctHubCards"></div><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px"><button type="button" class="btn" id="pdsAcctLock">Lock Accounting</button><button type="button" class="btn btn-orange" id="pdsAcctQuickNew">+ New Input</button></div><div id="pdsAcctQuickOptions"></div></div>'
       : '<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 id="pdsAcctSectionTitle" style="margin:0"></h3><p class="hint" style="margin:6px 0 0">PDS accounting records</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" id="pdsAcctBack">← Accounting Hub</button><button type="button" class="btn" id="pdsAcctLock">Lock Accounting</button></div></div><div id="acct_content" class="card">Loading accounting data…</div>';
     const sections=[
-      {id:'overview',icon:'📊',label:'Overview & Reports',description:'Spending by category, employee and receipt.'},
+      {id:'overview',icon:'📊',label:'Overview & Tax Report',description:'Issued sales, invoice tax, spending, cash activity and open balances.'},
       {id:'vault',icon:'📎',label:'Document Library',description:'Find and upload accounting documents.'},
       {id:'receivables',icon:'💳',label:'Accounts Receivable',description:'Customer payments and invoice balances.'},
       {id:'payables',icon:'💸',label:'Accounts Payable',description:'Review purchase orders and supplier payment status.'},
@@ -12322,13 +12482,14 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       {id:'stock',icon:'📦',label:'Inventory & Receiving',description:'Materials, receiving and supplier records.'},
       {id:'receipts',icon:'🧾',label:'Receipts & Statements',description:'Review receipts, packing slips and statements.'},
       {id:'employees',icon:'👷',label:'Employees',description:'Manage existing employee and user records.'},
-      {id:'settings',icon:'⚙️',label:'Accounting Settings',description:'Expense categories, receipt controls and inventory settings.'}
+      {id:'settings',icon:'⚙️',label:'Accounting Settings',description:'Expense categories and receipt controls.'}
     ];
     if(isHub){
-      makeHubCards(workspaceBody.querySelector('#pdsAcctHubCards'),sections.map(x=>({...x,open:()=>x.id==='settings'?renderPdsAccountingSettingsHub():x.id==='employees'?renderEmployeesView():x.id==='payables'?renderAccountsPayable('pds'):x.id==='manual-ledger'?renderManualAccountingLedger('pds','bills'):x.id==='stock'?renderPoReceiving('pds',()=>renderAccountingView('hub')):x.id==='vault'?renderDocumentVault('pds','',()=>renderAccountingView('hub')):renderAccountingView(x.id)})));
+      makeHubCards(workspaceBody.querySelector('#pdsAcctHubCards'),sections.map(x=>({...x,open:()=>x.id==='settings'?renderPdsAccountingSettingsHub():x.id==='employees'?renderEmployeesView(true):renderAccountingView(x.id)})));
       try{const alerts=await fetchJSON('/pds-van-stock');const qty=Number(alerts.alerts?.warehouse||0);if(qty){const target=[...workspaceBody.querySelectorAll('button')].find(b=>b.textContent.includes('Inventory & Receiving'));if(target){const flag=document.createElement('strong');flag.textContent=` ⚠ ${qty} to reorder`;flag.style.color='#a94d00';target.append(flag);}}}catch(_){}
     }else{
-      workspaceBody.querySelector('#pdsAcctSectionTitle').textContent=sections.find(x=>x.id===section)?.label||'Accounting';
+      accountingNav(section);
+      workspaceBody.querySelector('#pdsAcctSectionTitle').textContent=sections.find(x=>x.id===section)?.label||(section==='statements'?'Statements':'Accounting');
       workspaceBody.querySelector('#pdsAcctBack').onclick=()=>renderAccountingView('hub');
     }
     workspaceBody.querySelector('#pdsAcctLock').onclick=async()=>{
@@ -12359,11 +12520,11 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       };
       currentView={refresh:()=>renderAccountingView('hub')};return;
     }
-    const periodState = window.__doorksAcctPeriod || (window.__doorksAcctPeriod={mode:"month",month:new Date().toLocaleDateString("en-CA").slice(0,7),start:"",end:""});
-    const inPeriod = (date) => { const d=String(date||"").slice(0,10); if(periodState.mode==="all")return true; if(!d)return false; if(periodState.mode==="month")return d.startsWith(periodState.month); if(periodState.mode==="year")return d.startsWith(periodState.year); return (!periodState.start||d>=periodState.start)&&(!periodState.end||d<=periodState.end); };
+    const periodState = pdsAccountingPeriod();
+    const inPeriod = date => accountingDateInPeriod(date,periodState);
     window.__doorksAcctInPeriod=inPeriod;
-    const host=workspaceBody.querySelector('#acct_content');
-    if(isOverview || section==='receipts'){
+    const host=workspaceBody.querySelector('#acct_content');host.classList.add('pds-accounting-content');
+    if(isOverview || ['statements','receivables','receipts'].includes(section)){
       const periodBar=document.createElement('div');periodBar.className='card';periodBar.style.cssText='display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0';
       periodBar.classList.add('pds-report-period');
       periodBar.innerHTML='<strong>Reporting period</strong><select class="input" id="acct_period_mode"><option value="month">Month</option><option value="year">Year</option><option value="custom">Custom period</option><option value="all">All time</option></select><input class="input" id="acct_period_month" type="month"/><input class="input" id="acct_period_start" type="date"/><span>to</span><input class="input" id="acct_period_end" type="date"/>';
@@ -12381,7 +12542,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     }
     try {
       if (["stock","statements","receivables"].includes(section)) {
-        await renderAccountingRecords(section, host);
+        await renderAccountingRecords(section, host, recordId);
         currentView={refresh:()=>renderAccountingView(section)};
         return;
       }
@@ -12402,7 +12563,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
       const periodReceipts=items.filter(r=>inPeriod(r.date));
       const money = n => "$" + Number(n || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
-      const total = periodReceipts.filter(r=>r.authorization_status==="Authorized").reduce((sum, r) => sum + Number(r.amount || 0), 0);
+      const total = periodReceipts.filter(r=>(!r.document_type||r.document_type==='Receipt')&&r.authorization_status==="Authorized").reduce((sum, r) => sum + Number(r.amount || 0), 0);
       const make = (tag, text, parent=host) => { const node = document.createElement(tag); node.textContent = text; parent.appendChild(node); return node; };
       host.innerHTML = "";
       if (section === "overview") {
@@ -12415,7 +12576,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const metric=(label,value,where=metrics)=>{
           const box=make('div','',where);make('small',label,box);make('strong',value,box);
         };
-        metric('Authorized spending',money(spend/100));
+        // Receipt counts support the category and employee breakdown below.
         metric('Authorized receipts',String(authorized.length));
         metric('Pending authorization',String(receipts.length-authorized.length));
         const breakdown=make('section','');breakdown.className='pds-expense-section';
@@ -12458,32 +12619,13 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const people=make('details','');people.className='pds-expense-secondary';
         make('summary','Spending by employee',people);
         for(const group of groups('employee','Unassigned'))metric(group.name,money(group.cents/100),people);
-        const activity=make('details','');activity.className='pds-expense-secondary';
-        make('summary','Accounting records and outstanding balances',activity);
-        const balances=make('div','',activity);balances.className='pds-expense-metrics';
-        try{
-          const [recv,ar]=await Promise.all([fetchJSON('/accounting/receiving'),fetchJSON('/accounting/receivables')]);
-          const rows=ar.items||[];
-          metric('Receiving records · all time',String((recv.items||[]).length),balances);
-          metric('Statements · all time',statementResponse.load_error?'Unavailable':String(pdsStatements.length),balances);
-          metric('Tracked receivables',String(rows.length),balances);
-          metric('Outstanding A/R (manual)',money(rows.reduce((sum,r)=>sum+Math.max(0,Number(r.invoice_total||0)-Number(r.paid_amount||0)),0)),balances);
-        }catch(error){make('p','Account balances unavailable.',activity);}
-        const exportCsv=document.createElement('button');exportCsv.type='button';exportCsv.className='btn';exportCsv.textContent='⬇ Export CSV';exportCsv.title='Export expenditures report as CSV';exportCsv.style.marginTop='12px';
-        exportCsv.onclick=()=>{
-          const columns=['date','employee','vendor','category','amount','receipt_number','notes'];
-          const escapeCsv=value=>{let t=String(value??'');if(/^[\s]*[=+@\-\t\r]/.test(t))t=String.fromCharCode(39)+t;return '"'+t.replace(/"/g,'""')+'"'};
-          const lines=[columns.map(escapeCsv).join(',')];
-          for(const row of authorized)lines.push(columns.map(k=>escapeCsv(row[k])).join(','));
-          const file=new Blob(['\ufeff'+lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
-          const link=document.createElement('a');const objectURL=URL.createObjectURL(file);
-          link.href=objectURL;link.download='PDS_expenditures_'+(periodState.mode==='month'?periodState.month:periodState.mode==='year'?periodState.year:periodState.mode==='custom'?(periodState.start+'_to_'+periodState.end):'all')+'.csv';
-          document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(objectURL),1000);
-        };host.append(exportCsv);
+        const periodName = periodState.mode==='month' ? periodState.month : periodState.mode==='year' ? periodState.year
+          : periodState.mode==='custom' ? [periodState.start||'start',periodState.end||'today'].join('_to_') : 'all';
+        await window.PDSFinancialReport.render(host, items, fetchJSON, inPeriod, periodName);
       } else if (section === "receipts") {
         window.__pdsShowPendingOnly=false;
         const dashboard=document.createElement("div");dashboard.className="grid2";host.appendChild(dashboard);
-        const byCategory={};periodReceipts.filter(r=>r.authorization_status==="Authorized").forEach(r=>{const k=r.category||"Uncategorized";byCategory[k]=(byCategory[k]||0)+Number(r.amount||0);});
+        const byCategory={};periodReceipts.filter(r=>(!r.document_type||r.document_type==="Receipt")&&r.authorization_status==="Authorized").forEach(r=>{const k=r.category||"Uncategorized";byCategory[k]=(byCategory[k]||0)+Number(r.amount||0);});
         for(const [label,value] of [["Receipts in period",String(periodReceipts.length)],["Needs authorization",String(periodReceipts.filter(r=>r.document_type==='Receipt'&&r.authorization_status!=='Authorized').length)],["Expenses in period",money(total)],["Employees",String(new Set(periodReceipts.map(r=>r.employee).filter(Boolean)).size)],["Categories",String(Object.keys(byCategory).length)]]){const c=document.createElement("div");c.className="card";c.innerHTML=`<div class="hint">${escapeHtml(label)}</div><h2>${escapeHtml(value)}</h2>`;dashboard.appendChild(c);}
         const categoryTitle=make("h4","Spending by category");
         for(const [name,value] of Object.entries(byCategory).sort((a,b)=>b[1]-a[1]))make("div",`${name}: ${money(value)}`);
@@ -12524,13 +12666,13 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const bar = make("div", ""); bar.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px";
         const search = document.createElement("input"); search.className="input"; search.placeholder="Search job, PO, vendor, employee, reference #"; bar.appendChild(search);
         const selectedType=document.createElement('select');selectedType.className='input';selectedType.setAttribute('aria-label','Receipt document type');
-        for(const [name,value] of [['All documents','all'],['Receipts','Receipt'],['Packing Slips','Packing Slip']])selectedType.add(new Option(name,value));
+        for(const [name,value] of [['All documents','all'],['Receipts','Receipt'],['Packing Slips','Packing Slip'],['Statements','Statement']])selectedType.add(new Option(name,value));
         selectedType.value=window.__pdsReceiptViewType||'all';window.__pdsReceiptViewType=null;
         bar.appendChild(selectedType);selectedType.onchange=()=>draw();
-        const exportBtn = document.createElement("a"); exportBtn.className="btn"; exportBtn.href="/receipts/export.csv"; exportBtn.textContent="⬇ CSV"; exportBtn.title="Export receipt records as CSV";
+        const exportBtn = document.createElement("a"); exportBtn.className="btn"; exportBtn.href="/receipts/export.csv"; exportBtn.textContent="Export all receipts CSV";exportBtn.classList.add('pds-export'); exportBtn.title="Export receipt records as CSV";
         const showAllLabel=document.createElement('label');showAllLabel.style.cssText='display:flex;align-items:center;gap:8px;font-weight:600';
-        const showAllReceipts=document.createElement('input');showAllReceipts.type='checkbox';showAllReceipts.checked=true;
-        showAllLabel.append(showAllReceipts,document.createTextNode('Show all saved receipts and statements (regardless of reporting period)'));
+        const showAllReceipts=document.createElement('input');showAllReceipts.type='checkbox';showAllReceipts.checked=false;
+        showAllLabel.append(showAllReceipts,document.createTextNode('Include other dates'));
         bar.append(showAllLabel);
         const list = make("div", "");
         showAllReceipts.onchange=()=>draw();
@@ -12575,12 +12717,15 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             approval.textContent=r.authorization_status==='Authorized'?'✓ Authorized':'🔔 Authorization required';
             approval.style.cssText='font-size:12px;font-weight:700;color:'+(r.authorization_status==='Authorized'?'#166534':'#b45309');
             controls.append(approval);
-            {const authorize=document.createElement('button');authorize.className='btn';authorize.textContent=r.authorization_status==='Authorized'?'Unauthorize':'Authorize';authorize.onclick=async()=>{if(!confirm(authorize.textContent+' this receipt?'))return;try{await fetchJSON(`/receipts/${encodeURIComponent(r.id)}/${r.authorization_status==='Authorized'?'unauthorize':'authorize'}`,{method:'POST'});await renderAccountingView('receipts');}catch(e){alert(e.message||e);}};controls.append(authorize);}
+            const more=document.createElement('details');more.className='pds-receipt-more';
+            const moreLabel=document.createElement('summary');moreLabel.textContent='Manage';more.append(moreLabel);
+            {const authorize=document.createElement('button');authorize.className='btn';authorize.textContent=r.authorization_status==='Authorized'?'Unauthorize':'Authorize';authorize.onclick=async()=>{if(!confirm(authorize.textContent+' this receipt?'))return;try{await fetchJSON(`/receipts/${encodeURIComponent(r.id)}/${r.authorization_status==='Authorized'?'unauthorize':'authorize'}`,{method:'POST'});await renderAccountingView('receipts');}catch(e){alert(e.message||e);}};(r.authorization_status==='Authorized'?more:controls).append(authorize);}
             const detailButton=document.createElement('button');detailButton.type='button';detailButton.className='btn';detailButton.textContent='View Details';detailButton.onclick=()=>window.PDSOfficeTickets.show('receipt',r,items);controls.append(detailButton);
-            controls.append(edit,view,del);line.append(name,controls);list.appendChild(line);
+            view.className='btn';view.style.marginLeft='';
+            more.append(edit,del);controls.append(view,more);line.append(name,controls);list.appendChild(line);
           });
-          const statementRows=(showAllReceipts.checked?pdsStatements:pdsStatements.filter(r=>inPeriod(r.period_start||r.date||r.created_at)));
-          for(const r of statementRows){
+          const statementRows=(showAllReceipts.checked?pdsStatements:pdsStatements.filter(r=>inPeriod(r.period_end||r.period_start||r.date||r.created_at)));
+          for(const r of (['all','Statement'].includes(selectedType.value)&&!window.__pdsShowPendingOnly ? statementRows : [])){
             const name=String(r.issuer||r.document_type||'Statement');
             const searchable=[name,r.period_start,r.period_end,r.date,r.notes,r.original_filename,r.document_type].map(v=>String(v||'')).join(' ').toLowerCase();
             if(q&&!searchable.includes(q))continue;
@@ -12590,9 +12735,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:7px';
             const open=document.createElement('button');open.type='button';open.className='btn';open.textContent='View Statement';
             open.onclick=()=>window.PDSOfficeTickets.show('statement',r,items);
-            const edit=document.createElement('button');edit.type='button';edit.className='btn';edit.textContent='Open Statement Editor';edit.onclick=()=>renderAccountingView('statements');
+            const edit=document.createElement('button');edit.type='button';edit.className='btn';edit.textContent='Edit statement';edit.onclick=()=>renderAccountingView('statements',r.id);
             buttons.append(open,edit);line.append(title,info,buttons);list.append(line);
           }
+          if(!list.children.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No documents match this period and filter.';list.append(empty);}
           if(statementResponse.load_error){const note=document.createElement('p');note.className='hint';note.textContent='Statements could not be loaded: '+statementResponse.load_error;list.append(note);}
         }
         // Receipts: saved records first, compact action buttons, optional summaries.
@@ -14926,7 +15072,7 @@ function renderCustomersView() {
     renderCustomersView();
   }
 
-function renderEmployeesView() {
+function renderEmployeesView(fromAccounting=false) {
     setNavActive(navEmployees);
     setActiveChip("Office Flow");
     setWorkspace("Employees / Users");
@@ -15300,13 +15446,7 @@ function renderEmployeesView() {
 
     workspaceBody.innerHTML = "";
     workspaceBody.appendChild(root);
-    if(activePlatform==='pds'&&currentUser?.role==='office_admin'){
-      const staffEmails=document.createElement('details');staffEmails.className='card';staffEmails.style.marginTop='12px';
-      const summary=document.createElement('summary');summary.textContent='Employee email addresses · To / CC suggestions';summary.style.cssText='font-weight:700;cursor:pointer';
-      const staffEmailHost=document.createElement('div');staffEmails.append(summary,staffEmailHost);root.insertBefore(staffEmails,form);
-      let mounted=false;staffEmails.addEventListener('toggle',()=>{if(staffEmails.open&&!mounted&&window.PdsStaffEmail613){mounted=true;window.PdsStaffEmail613.mountSettings(staffEmailHost,{fetchJSON,onSaved:refresh});}});
-    }
-
+    if(fromAccounting===true)accountingNav('employees');
     currentView = { refresh };
     refresh();
   }
@@ -16389,6 +16529,7 @@ function serializeDocItems(items, laborOnly) {
       await applyHelperPrefill();
       if(ctx.standaloneEstimate && !job && !editDoc){
         dom.customer.value=ctx.standaloneEstimate.customer;
+        dom.address.value=ctx.standaloneEstimate.address || "";
         dom.work.value='Proposal Includes -\n'+ctx.standaloneEstimate.scope;
       }
       if(ctx.estimateSeries||ctx.queueDraft)dom.type.disabled=true;
@@ -17182,12 +17323,12 @@ function openEstimateDrawer(job, container = null, ctx = null) {
 
   function renderPdsAccountingSettingsHub(){
     setNavActive(navAccounting);setActiveChip('Office Flow');setWorkspace('Accounting Settings');clearWorkspaceActions();
-    workspaceBody.innerHTML='<section class="card" style="max-width:1050px;margin:auto"><h2>⚙️ PDS Accounting Settings</h2><p class="hint">Existing saved classifications and inventory policies. Settings do not create bank, tax or expense transactions.</p><div id="pdsAccountingSettingsCards"></div><button type="button" class="btn" id="pdsAccountingSettingsBack">← Accounting Hub</button></section>';
+    workspaceBody.innerHTML='<section class="card" style="max-width:1050px;margin:auto"><h2>⚙️ PDS Accounting Settings</h2><p class="hint">Manage receipt authorization and expense categories.</p><div id="pdsAccountingSettingsCards"></div><button type="button" class="btn" id="pdsAccountingSettingsBack">← Accounting Hub</button></section>';
     makeHubCards(el('pdsAccountingSettingsCards'),[
       {icon:'🏷️',label:'Expense Categories',description:'Manage the categories used in receipts and expenses.',open:()=>renderAccountingView('categories')},
-      {icon:'📦',label:'Inventory & Receiving',description:'Review stock minimums, movement history and outstanding receipts.',open:()=>renderPoReceiving('pds',renderPdsAccountingSettingsHub)},
       {icon:'🧾',label:'Receipt Controls',description:'Review office authorization and saved receipts.',open:()=>renderAccountingView('receipts')}
     ]);
+    accountingNav('settings');
     el('pdsAccountingSettingsBack').onclick=()=>renderAccountingView('hub');
   }
 
@@ -17372,6 +17513,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       <details open style="border:1px solid #d9dee7;border-radius:10px;padding:12px"><summary style="cursor:pointer;font-weight:700">✨ AI Import — Upload or Paste Text</summary><div style="display:grid;gap:10px;margin-top:12px"><label>Upload PDF or image<input class="input" name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp"></label><label>Or paste document text<textarea class="input" name="paste" rows="4" placeholder="Paste the packing slip, receipt, statement or bill text here…"></textarea></label><button class="btn" type="button" id="dvAnalyze">Analyze & Suggest Fields</button><p class="hint" id="dvAiStatus">AI results require review. File extraction needs the configured OpenAI API key.</p></div></details>
       <label>Notes / Extracted Text<textarea class="input" name="notes" rows="3" placeholder="Original text or review notes"></textarea></label><div style="display:flex;gap:8px"><button class="btn btn-orange" type="submit" id="dvSave">Save Document</button><button class="btn" type="button" id="dvCancel">Cancel</button></div><p id="dvStatus" role="status"></p></form></section>
     </div>`;
+    if(platform==='pds' && !mount && libraryScope==='accounting') accountingNav('vault');
     const q=id=>mount?vaultHost.querySelector('#'+id):el(id),form=q('dvForm');let records=[],sdcReceiptPreview604=null,sdcPreviewSource604=0;
     let receiptSuggestion=null;
     if(platform==='sdc'){
@@ -17434,6 +17576,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     if(platform!=='pds'&&activePlatform!==platform)return;
     clearWorkspaceActions();setWorkspace((platform==='pds'?'PDS':platform==='sdc'?'SDC':'Doorks')+' — Inventory & Receiving');
     workspaceBody.innerHTML='<div class="card" style="max-width:1200px;margin:auto"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h2>Inventory & Receiving</h2><p class="hint">Receive purchase orders, review receiving history and track received stock. Stock quantities combine the PDS Parts List, warehouse adjustments and assigned van balances; receiving and accounting values remain separate.</p></div><button class="btn" id="receiveBack">← Back</button></div><nav aria-label="Inventory and receiving views" style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0"><button class="btn btn-orange" id="receiveInventoryTab" type="button">📦 Inventory</button><button class="btn" id="receiveReceivingTab" type="button">🚚 Receiving</button></nav><div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><button class="btn" id="receivePacking">📎 Packing Slips</button><button class="btn" id="receiveReceipts">🧾 Receipts & Bills</button></div><section id="receiveInventoryPane"><h3>Stock by SKU / Location</h3><p class="hint">Search the Parts List, warehouse balances, assigned vans and reorder alerts.</p><div id="receiveStockTools"></div><div id="receiveStock" class="hint"></div><details style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Stock Movement History</summary><div id="receiveAdjustments" class="hint"></div></details></section><section id="receiveReceivingPane" hidden><h3>Purchase Order Receiving</h3><p class="hint">Pending deliveries are shown first. Completed purchase orders remain in the Received tab.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><input class="input" id="receiveSearch" placeholder="Search PO or supplier…" style="flex:1;min-width:210px"><select class="input" id="receiveFilter" aria-label="Receiving status"><option value="pending">Pending / Partial</option><option value="all">All</option><option value="received">Received</option><option value="rejected">Rejected / Cancelled</option></select></div><div id="receiveOrders">Loading…</div><h3>Receiving History</h3><div id="receiveHistory"></div></section></div>';
+    if(platform==='pds' && backAction) accountingNav('stock');
     el('receiveBack').onclick=()=>backAction?backAction():platform==='pds'?renderAccountingView('hub'):renderBusinessHub(platform);
     const showReceivingTab=(receiving)=>{el('receiveInventoryPane').hidden=receiving;el('receiveReceivingPane').hidden=!receiving;
       el('receiveInventoryTab').className='btn'+(!receiving?' btn-orange':'');el('receiveReceivingTab').className='btn'+(receiving?' btn-orange':'');};
@@ -20341,7 +20484,7 @@ function renderSaddlebackView() {
   if (navDataCenter)
   if (navDataCenter) navDataCenter.addEventListener("click", renderDataCenterView);
   if (navAccounting) {const label=navAccounting.querySelector('span');if(label)label.textContent='Accounting Hub';}
-  if (navAccounting) navAccounting.addEventListener("click", async () => { try { await fetchJSON("/accounting/lock", {method:"POST"}); } catch (e) { console.warn("Accounting lock",e); } await renderAccountingView(); });
+  if (navAccounting) navAccounting.addEventListener("click", async () => { try { await fetchJSON("/accounting/lock", {method:"POST"}); } catch (e) { console.warn("Accounting lock",e); } await renderAccountingView("overview"); });
   if (navQuickBooks) navQuickBooks.addEventListener("click", renderQuickBooksHub);
   if (navPayroll) navPayroll.addEventListener("click", () => renderPayrollView());
   if (navEmployees) navEmployees.addEventListener("click", renderEmployeesView);

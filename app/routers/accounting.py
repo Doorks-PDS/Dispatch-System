@@ -110,6 +110,13 @@ def lock(request:Request,x_api_key:Optional[str]=Header(None)):
     request.session.pop('accounting_pin_user',None)
     return {'ok':True}
 
+@router.get('/reports/invoices')
+def invoice_register(request: Request, x_api_key: Optional[str] = Header(None)):
+    require_office(request, x_api_key)
+    from app.services.pds_quickbooks_bridge import accounting_invoice_register
+    return {'invoices': accounting_invoice_register(request)}
+
+
 @router.get('/{kind}')
 def listing(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
     require_office(request,x_api_key)
@@ -119,10 +126,17 @@ def listing(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
 @router.post('/{kind}')
 async def create(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
     require_office(request,x_api_key)
-    item=sanitize(kind,await request.json());item.update(id=uuid.uuid4().hex,created_at=datetime.now(timezone.utc).isoformat())
+    submitted=await request.json()
+    item=sanitize(kind,submitted);item.update(id=uuid.uuid4().hex,created_at=datetime.now(timezone.utc).isoformat())
     with write_guard(request), _lock:
         validate_references(request,item)
-        base=paths(request);items=read(base,kind);items.append(item);write(base,kind,items)
+        base=paths(request);items=read(base,kind)
+        if kind == 'receivables' and submitted.get('from_issued_invoice') is True:
+            def identity(record):
+                return tuple(str(record.get(k) or '').strip().casefold() for k in ('customer','invoice_number'))
+            if any(not old.get('deleted_at') and identity(old) == identity(item) for old in items):
+                raise HTTPException(409, 'This invoice is already tracked. Refresh receivables to open its record.')
+        items.append(item);write(base,kind,items)
     return {'ok':True,'item':item}
 
 @router.patch('/{kind}/{item_id}')
