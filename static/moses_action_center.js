@@ -25,7 +25,8 @@
     const button = text('button', 'Action Center', 'btn');
     button.type = 'button';
     button.id = 'mosesActionCenterBtn';
-    button.setAttribute('aria-label', 'Moses outstanding actions from saved workspace records');
+    button.setAttribute('aria-controls','mosesActionCenterArea');
+    button.setAttribute('aria-expanded','false');
     // Match the clean Moses Job Flow surface without changing the chat or backend.
     if (!document.getElementById('mosesActionCenterStyle')) {
       const stylesheet = document.createElement('style');
@@ -76,11 +77,12 @@
     const search = document.createElement('input');search.className='moses-center-search';
     search.type='search';search.placeholder='Search customer, job # or action';
     search.setAttribute('aria-label','Search Moses actions');
-    status.style.cssText='display:block;min-height:15px;color:#687683;font-size:12px';
+    status.style.cssText='display:block;color:#687683;font-size:12px';
     const contents = document.createElement('div');contents.style.cssText='display:grid;gap:10px';
     area.append(toolbar,tabs,search,status,contents);
     const selectTab = (key) => {
       activeTab=key;search.value='';
+      for(const card of contents.querySelectorAll('.moses-center-card'))card.hidden=false;
       for(const group of contents.children) group.hidden=group.dataset.mosesTab!==activeTab;
       for(const tab of tabs.children){
         const selected=tab.dataset.mosesTab===activeTab;
@@ -149,7 +151,9 @@
           card.append(inspect);
         }
         if (actionType === 'work' && item.record_id && (document.body.dataset.platform || '') === 'pds') {
-          const secondary=document.createElement('div');secondary.className='moses-center-actions moses-center-secondary';
+          const extras=document.createElement('details');extras.className='moses-row-more';
+          const toggle=text('summary','More');toggle.setAttribute('aria-label','More actions for '+(item.customer||item.job_number));extras.append(toggle);
+          const secondary=document.createElement('div');extras.append(secondary);secondary.className='moses-center-actions moses-center-secondary';
           const inspect = text('button', 'Inspect', 'btn');
           inspect.type = 'button';
           inspect.onclick = async () => {
@@ -184,7 +188,7 @@
             const control=text('button',label,primary?'btn btn-orange':'btn');control.type='button';
             control.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-jobflow-action',
               {detail:{job_id:item.record_id,action}}));
-            buttons.append(control);
+            (primary ? buttons : secondary).append(control);
           };
           if(isQuote||needsParts)run('supplier','Request Supplier Quote');
           if(isQuote)run('estimate','Estimate',true);
@@ -193,8 +197,8 @@
           ask.onclick=()=>{
             const input=q('#mosesChatMessage',panel);if(!input){status.textContent='Moses chat unavailable.';return;}
             input.value='Review PDS job '+(item.job_number||item.record_id)+' and suggest the next authorized steps from its saved records. Do not save or send anything without approval.';
-            area.hidden=true;area.style.display='none';panel.classList.remove('moses-action-view');button.textContent='Action Center';input.focus();
-          };buttons.append(ask);
+            area.hidden=true;area.style.display='none';panel.classList.remove('moses-action-view');button.textContent='Action Center';button.setAttribute('aria-expanded','false');input.focus();
+          };secondary.append(ask);
           if (isQuote) {
             const split = text('button','Separate estimate scopes','btn');split.type='button';
             split.onclick=async()=>{
@@ -247,7 +251,7 @@
               finally{split.disabled=false;}
             };secondary.append(split);
           }
-          card.append(buttons,secondary);
+          buttons.append(extras);card.append(buttons);
         }
         if (actionType === 'approval') {
           const open = text('button', 'Review existing approvals', 'btn');
@@ -255,8 +259,7 @@
           open.onclick = () => {
             const prior = Array.from(panel.querySelectorAll('button')).find(b => b.textContent.trim() === 'Review pending Moses actions');
             if (prior) {
-              area.hidden=true;area.style.display='none';panel.classList.remove('moses-action-view');
-              button.textContent='Action Center';prior.click();
+              prior.click();prior.scrollIntoView({block:'nearest'});
             } else status.textContent = 'Approval interface unavailable. No record changed.';
           };
           card.append(open);
@@ -269,6 +272,8 @@
     const load = async () => {
       const workspace = document.body.dataset.platform || '';
       const sequence = ++count;
+      const keepTools=panel.querySelector('#mosesReviewTools');
+      if(keepTools){keepTools.hidden=true;panel.append(keepTools);}
       status.textContent = 'Reading saved business records…';
       refresh.disabled = true;
       try {
@@ -353,6 +358,9 @@
         renderCards(data.approvals, 'Approvals', 'approval');
         if (workspace === 'pds') renderCards(data.work, 'PDS jobs needing attention', 'work');
         renderCards(data.delivery, 'Delivery issues', 'delivery');
+        const tools=panel.querySelector('#mosesReviewTools');
+        const approvals=contents.querySelector('[data-moses-tab="approval"]');
+        if(tools && approvals){tools.hidden=false;approvals.prepend(tools);}
         const labels={work:'Jobs',review:'Ready for Review',draft:'Drafts',approval:'Approvals',delivery:'Delivery',sms:'Texts'};
         const counts={work:data.work?.count,review:contents.querySelector('[data-moses-tab="review"]')?.querySelectorAll('.moses-center-card').length,draft:data.drafts?.count,
           approval:data.approvals?.count,delivery:data.delivery?.count,
@@ -361,7 +369,7 @@
         if(counts.review!==undefined)kinds.splice(1,0,'review');
         tabs.replaceChildren();
         for(const kind of kinds){
-          const total=counts[kind];const tab=text('button',labels[kind]+' ('+(total==null?'—':total)+')','btn');
+          const total=counts[kind];const tab=text('button',labels[kind]+(Number(total)>0?' ('+total+')':''),'btn');
           tab.type='button';tab.dataset.mosesTab=kind;tab.onclick=()=>selectTab(kind);tabs.append(tab);
         }
         if(!kinds.includes(activeTab))activeTab=kinds[0];
@@ -378,6 +386,7 @@
       area.style.display = area.hidden ? 'none' : 'grid';
       panel.classList.toggle('moses-action-view', !area.hidden);
       button.textContent = area.hidden ? 'Action Center' : 'Back to chat';
+      button.setAttribute('aria-expanded',String(!area.hidden));
       if (!area.hidden) await load();
     };
     const headerActions=header.querySelector('.moses-header-actions');
@@ -388,7 +397,8 @@
     const onClick = (ev) => {
       if (ev.target?.id === 'workspaceMosesBubble' && lastWorkspace !== (document.body.dataset.platform || '')) {
         area.hidden = true; area.style.display = 'none'; panel.classList.remove('moses-action-view');
-        button.textContent='Action Center';contents.replaceChildren();tabs.replaceChildren();
+        const tools=panel.querySelector('#mosesReviewTools');if(tools){tools.hidden=true;panel.append(tools);}
+        button.textContent='Action Center';button.setAttribute('aria-expanded','false');contents.replaceChildren();tabs.replaceChildren();
         activeTab=(document.body.dataset.platform||'')==='pds'?'work':'approval';
       }
     };

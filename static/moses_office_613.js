@@ -71,8 +71,7 @@
     if (header && !header.querySelector('[data-moses-saved-work]')) {
       const saved = button('Saved work', () => openSavedWork());
       saved.dataset.mosesSavedWork = 'true';
-      const close = header.querySelector('[aria-label="Close Moses"]');
-      if (close) close.before(saved); else header.append(saved);
+      (header.querySelector('.moses-header-menu') || header).append(saved);
     }
     syncContext();
   }

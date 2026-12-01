@@ -98,9 +98,10 @@ def intent(message):
     ):
         return ""
     if re.search(r"\b(?:sick|ill|called out|calling out)\b", s) and not re.search(
-        r"\b(?:isn't|not|wasn't|if|was|were|who|why)\b", s
+        r"\b(?:isn't|not|wasn't|if|were|who|why)\b", s
     ):
-        return "sick"
+        if not re.match(r"^(?:was|is|are|did|has)\b", s):
+            return "sick"
     if re.search(r"\b(?:send|email)\b.*\b(?:proposal|estimate|quote|re\d{3,})\b", s):
         return "send"
     if re.search(r"\b(?:update|tell|notify|let|email|text|message)\b", s) and re.search(
@@ -140,13 +141,12 @@ def review(task, description):
 
 
 def employee(request, message, mine=False):
-    from app.routers.pds_scheduling import _current_employee_id, _people
+    from app.routers.pds_scheduling import _current_employee_id
 
     staff = directory(request)
     if mine:
         emp_id = _current_employee_id(request, request.state.auth_user)
-        row = next((e for e in _people(request) if e["id"] == emp_id), None)
-        return ({"id": row["id"], "name": row["name"]} if row else None), []
+        return next((e for e in staff if e["id"] == emp_id), None), []
 
     def found(name):
         return re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message, re.I)
@@ -277,11 +277,21 @@ def sick(request, t, m, commit):
     d = t["fields"]
     office = request.state.auth_role in OFFICE
     if not commit:
-        self_ref = bool(
-            re.search(
-                r"\b(?:i'm|i am|i feel|i called|i need|myself|me|my sick)\b", m, re.I
+        self_ref = (
+            bool(
+                re.search(
+                    r"\b(?:i'm|im|i am|i was|i feel|i called|i need|myself|my sick)\b",
+                    m,
+                    re.I,
+                )
             )
-        ) or m.lower() in ("i", "my", "mine")
+            or m.lower() in ("i", "my", "mine", "me", "myself", "for me", "yes, me")
+            or bool(
+                re.search(
+                    r"\b(?:mark|record|put) me (?:down |as )?(?:out|sick)\b", m, re.I
+                )
+            )
+        )
         person, names = (
             employee(request, m, self_ref) if office or self_ref else (None, [])
         )
@@ -293,6 +303,7 @@ def sick(request, t, m, commit):
             )
         if person:
             d.update(person=person, self_selected=self_ref)
+            d.pop("choices", None)
         if names and not person:
             d.pop("person", None)
             d["choices"] = names
@@ -307,9 +318,25 @@ def sick(request, t, m, commit):
             )
             or t.get("wait") == "dates"
         ):
-            a, b = date_range(m, not t.get("wait"))
+            a, b = date_range(
+                m, not t.get("wait") and not re.search(r"\bwas\b", m, re.I)
+            )
             d["dates"] = [a, b] if a else None
         if not d.get("person"):
+            if t.get("wait") == "who" and not names:
+                options = (
+                    sorted(e["name"] for e in directory(request)) if office else []
+                )
+                return ask(
+                    t,
+                    "who",
+                    "I couldn’t match that name to an active PDS employee. "
+                    + (
+                        "You can say “me” or choose " + ", ".join(options[:12]) + "."
+                        if options
+                        else "Say “me” to use your login."
+                    ),
+                )
             return ask(
                 t,
                 "who",

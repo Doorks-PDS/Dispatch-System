@@ -44,7 +44,8 @@
         (canRecord ? (clip ? 'Record more' : idleLabel) : 'Choose audio clip');
       button.setAttribute('aria-label', label); button.title = label;
       button.dataset.captureState = value;
-      button.textContent = label;
+      button.replaceChildren();
+      // The accessible label lives on the button. A text node creates a second grid track.
       clearInterval(clock);
       meter.hidden = value !== 'recording';
       if (!meter.hidden) {

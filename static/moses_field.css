@@ -21,12 +21,6 @@
   #workspaceMosesPanel .moses-chat-header { padding:6px 10px; flex-wrap:nowrap; align-items:flex-start!important }
   #workspaceMosesPanel .moses-chat-header>strong { padding-top:4px }
   #workspaceMosesPanel .moses-header-actions { flex:1; flex-wrap:wrap; justify-content:flex-end; gap:4px }
-  #workspaceMosesPanel .moses-more { display:inline-block }
-  #workspaceMosesPanel .moses-header-actions .btn { flex:none; white-space:nowrap }
-  #workspaceMosesPanel .moses-chat-header:not(.show-actions) .btn:not(.moses-more):not([data-moses-saved-work]):not([aria-label="Close Moses"]),
-  #workspaceMosesPanel .moses-expand-btn { display:none!important }
-  #workspaceMosesPanel [data-moses-saved-work] { order:-2 }
-  #workspaceMosesPanel .moses-more { order:-1 }
   #workspaceMosesPanel .moses-orb-row { padding:6px 14px!important; gap:12px!important }
   #workspaceMosesPanel .moses-orb { height:26px; width:26px }
   #workspaceMosesPanel .moses-orb-row small, #workspaceMosesPanel .moses-compose-label, #workspaceMosesPanel .moses-compose-note { display:none }
@@ -39,3 +33,102 @@
 body:has(.overlay[data-moses-chat-ticket]) #workspaceMosesBubble { display:none!important }
 .overlay[data-moses-chat-ticket], .overlay[data-moses-chat-ticket] ~ .overlay { z-index:11250 }
 body:has(.overlay[data-moses-chat-ticket]) #workspaceMosesPanel:not([hidden]) { z-index:11260!important }
+
+#workspaceMosesPanel .moses-chat-header {position:relative;flex-wrap:nowrap;align-items:center!important;gap:8px;padding:9px 13px;z-index:4}
+#workspaceMosesPanel .moses-header-actions {flex:0 1 auto;position:relative;display:flex;align-items:center;flex-wrap:nowrap;gap:3px}
+#workspaceMosesPanel .moses-header-actions>.btn {width:auto;min-width:32px;height:32px;min-height:32px;padding:0 7px;border:0;box-shadow:none;background:transparent;font-family:inherit;font-weight:600;font-size:13px;line-height:1.1;color:#294a43}
+#workspaceMosesPanel .moses-header-actions>.btn:hover {background:#edf3f0}
+#workspaceMosesPanel .moses-header-actions>.moses-more {display:inline-block;font-size:13px;letter-spacing:.06em}
+#workspaceMosesPanel .moses-header-actions>.moses-expand-btn {font-size:16px}
+#workspaceMosesPanel .moses-header-menu {position:absolute;right:60px;top:calc(100% + 4px);width:152px;padding:4px;display:grid;background:#fff;border:1px solid #cfddd7;border-radius:9px;box-shadow:0 5px 18px #233a3024;z-index:5}
+#workspaceMosesPanel .moses-header-menu button {width:100%;border:none;text-align:left;min-height:32px;padding:6px 9px;border-radius:5px;background:transparent;color:#28483f;font-size:13px}
+#workspaceMosesPanel .moses-header-menu button:hover {background:#edf3f0}
+#workspaceMosesPanel .moses-header-menu[hidden],#workspaceMosesPanel .moses-header-menu button[hidden],#mosesReviewTools[hidden] {display:none!important}
+#workspaceMosesPanel .moses-orb-row {margin:0!important;padding:8px 16px!important;gap:10px!important}
+#workspaceMosesPanel .moses-orb {width:21px;height:21px;box-shadow:0 0 0 2px #e3efea}
+#workspaceMosesPanel .moses-orb-row strong {font-size:13px}
+#workspaceMosesPanel .moses-orb-row small,.moses-capture-status:empty {display:none}
+#workspaceMosesPanel .moses-compose {display:grid;gap:6px;padding:10px 13px}
+#workspaceMosesPanel .moses-compose textarea {font-family:inherit;min-height:44px;max-height:20vh;padding:8px 10px!important;line-height:1.35;margin:0}
+#workspaceMosesPanel .moses-compose-row {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap}
+#workspaceMosesPanel .moses-voice-inline {margin:0!important;min-width:0;align-items:center;gap:5px!important}
+#workspaceMosesPanel .moses-compose-row .moses-send {flex:none;min-height:34px;padding:7px 12px;border-radius:9px;font-size:13px}
+button.btn.moses-mic-icon,#workspaceMosesPanel .moses-voice-inline button.moses-mic-icon {width:34px!important;min-width:34px!important;max-width:34px;height:34px!important;min-height:34px;padding:0!important;margin:0!important;flex:none;display:inline-grid;place-content:center;border-radius:50%;box-sizing:border-box}
+button.btn.moses-mic-icon::before {width:17px;height:17px}
+button.btn.moses-mic-icon[data-capture-state="recording"]::before {width:11px;height:11px}
+#workspaceMosesPanel #mosesReviewTools {margin:4px 0!important}
+#workspaceMosesPanel #mosesActionCenterArea {align-content:start}
+#workspaceMosesPanel.moses-action-view .moses-center-tabs {gap:3px;padding-bottom:6px;flex-wrap:nowrap;overflow-x:auto}
+#workspaceMosesPanel .moses-center-tabs .btn {font-size:12px;min-height:30px;padding:5px 8px;border-radius:7px}
+#workspaceMosesPanel .moses-center-search {min-height:34px;padding:6px 9px;font-size:14px}
+#workspaceMosesPanel .moses-center-card {gap:3px;padding:8px 10px;border-radius:8px;box-shadow:none}
+#workspaceMosesPanel .moses-center-actions {gap:5px}
+#workspaceMosesPanel .moses-center-actions .btn,.moses-row-more>summary {min-height:28px;font-size:12px;padding:4px 8px;font-weight:600}
+.moses-row-more>summary {cursor:pointer;line-height:20px;color:#37584b}
+#workspaceMosesPanel .moses-row-more[open] {flex-basis:100%}
+#workspaceMosesPanel .moses-center-group {gap:5px}
+.pds-address-options {gap:2px;max-height:8.6rem;overscroll-behavior:contain;scrollbar-width:thin;align-content:start}
+.pds-address-options button {font:400 12px/1.25 system-ui,sans-serif;padding:3px 6px;min-height:25px;border-radius:4px;overflow-wrap:anywhere}
+.pds-address-options small {font-size:11px;line-height:1.2}
+.pds-add-doc-line {padding:5px 6px;border-bottom:1px solid #dce3df}
+.pds-add-doc-line button {min-height:30px;padding:4px 9px}
+#upoEditor.pds-compact-po {box-sizing:border-box;padding:14px!important}
+.pds-compact-po #upoEditorTitle {margin:3px 0;font-size:18px}
+.pds-compact-po>.hint,.pds-compact-po .upo-letterhead,.pds-compact-po [hidden] {display:none!important}
+.pds-compact-po #upoForm {margin-top:10px}
+.pds-compact-po #upoForm>.card {padding:10px!important;margin:0 0 6px!important}
+.pds-compact-po #upoForm h3 {margin:6px 0!important;font-size:15px}
+.pds-compact-po #upoFields,.pds-compact-po .upo-shipping-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px!important;align-items:start}
+.pds-compact-po #upoFields .upo-supplier-choice {grid-column:1/-1;grid-template-columns:minmax(0,1fr) auto}
+.upo-supplier-choice input {grid-column:1;grid-row:2}
+.upo-supplier-choice button {grid-column:2;grid-row:2;align-self:center;margin:0!important}
+.pds-compact-po #upoForm .input {min-width:0!important;box-sizing:border-box;padding:5px 7px;height:32px;min-height:32px;font-size:13px;line-height:1.35}
+.pds-compact-po #upoForm textarea.input {height:44px;resize:vertical}
+.pds-compact-po #upoForm details {margin:5px 0!important;padding:5px 7px!important;border:1px solid #dce3df;border-radius:6px}
+.pds-compact-po #upoForm details summary {cursor:pointer;font-size:13px;font-weight:600}
+.upo-shipping-grid {margin-top:7px}
+.pds-compact-po .upo-shipping-grid label {grid-column:auto!important}
+.pds-compact-po .upo-line-scroll table {table-layout:fixed;min-width:500px!important}
+.pds-compact-po .upo-line-scroll th {font-size:12px;text-align:left}
+.pds-compact-po .upo-line-scroll th:nth-child(1) {width:24%}.pds-compact-po .upo-line-scroll th:nth-child(2) {width:30%}
+.pds-compact-po .upo-line-scroll th:nth-child(3) {width:9%}.pds-compact-po .upo-line-scroll th:last-child {width:32px}
+.pds-compact-po .upo-line-scroll td {padding:3px!important}
+.pds-compact-po #upoLines .input {width:100%!important}
+.pds-compact-po #upoLines textarea.input {height:34px}
+.pds-compact-po #upoForm>div:has(#upoTax) {flex-wrap:wrap;gap:8px!important;margin:8px 0!important}
+#pdsAcctHubCards {gap:6px!important}
+#pdsAcctHubCards button {min-height:60px!important;padding:9px 12px!important;gap:3px!important;border-radius:8px!important}
+#pdsAcctHubCards button>span:first-child {font-size:15px!important}
+#pdsAcctHubCards .hint {font-size:12px!important;line-height:1.3!important}
+.pds-report-period {padding:8px 12px!important;margin:5px 0!important}
+.pds-report-period .input {width:auto;max-width:100%;min-height:30px;padding:4px 6px}
+.pds-report-period [hidden]{display:none!important}
+.pds-expense-overview {display:grid;gap:12px}
+.pds-expense-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px}
+.pds-expense-metrics>div {display:grid;gap:3px;background:#f4f7f5;border-radius:6px;padding:8px 10px}
+.pds-expense-metrics small,.pds-expense-receipt small,.pds-expense-category small {color:#566961;font-size:12px}
+.pds-expense-metrics strong {font-size:19px}
+.pds-expense-section h3 {margin:0 0 6px}
+.pds-expense-category {border-bottom:1px solid #dfe7e2}
+.pds-expense-category>summary,.pds-expense-receipt,.pds-expense-secondary>div:not(.pds-expense-metrics) {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 4px}
+.pds-expense-category>summary {cursor:pointer;background:linear-gradient(to right,#d3e5dc var(--share,0%),transparent 0) left bottom/100% 2px no-repeat}
+.pds-expense-category>summary>span::before {content:'▸ ';color:#52675d}
+.pds-expense-category[open]>summary>span::before {content:'▾ '}
+.pds-expense-category small {margin-left:8px}
+.pds-expense-receipt {padding-left:20px;font-size:13px}
+.pds-expense-receipt small {display:block;margin:0}
+.pds-expense-secondary>summary {cursor:pointer;font-weight:600;padding:5px 0}
+.pds-expense-overview>.btn {justify-self:start;margin:0!important}
+@media(max-width:640px){.pds-expense-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.pds-compact-po #upoFields{gap:5px!important}#workspaceMosesPanel .moses-header-actions{flex:0 1 auto}.pds-address-options{max-height:9rem}.pds-address-options button{min-height:28px}}
+
+@media(max-width:640px) and (min-height:600px){
+  #workspaceMosesPanel.moses-chat-shell:not(.moses-chat-expanded):not(.moses-action-view){
+    --compact-height:min(590px,calc(var(--moses-visible-height,100dvh) * .82));
+    top:calc(var(--moses-visible-top,0px) + var(--moses-visible-height,100dvh) - var(--compact-height) - max(6px,env(safe-area-inset-bottom)))!important;
+    height:var(--compact-height)!important
+  }
+}
+
+#workspaceMosesPanel.moses-action-view .moses-agent-status{display:none!important}
+.pds-compact-po #upoForm textarea.input{font-family:inherit}
+.pds-expense-receipt button{border:0;padding:0;background:none;color:#24594c;font:inherit;font-weight:600;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:2px}

@@ -98,11 +98,15 @@
     const expandChat=document.createElement('button');expandChat.type='button';expandChat.className='btn moses-expand-btn';expandChat.textContent='⛶';expandChat.title='Expand Moses chat';expandChat.setAttribute('aria-label','Expand Moses chat');expandChat.setAttribute('aria-pressed','false');
     expandChat.onclick=()=>{const full=panel.classList.toggle('moses-chat-expanded');expandChat.textContent=full?'▣':'⛶';expandChat.title=full?'Restore compact chat':'Expand Moses chat';expandChat.setAttribute('aria-label',expandChat.title);expandChat.setAttribute('aria-pressed',String(full));};
     const more=document.createElement('button');more.type='button';more.className='btn moses-more';
-    more.textContent='More';more.setAttribute('aria-label','More Moses actions');
-    const menuOpen=value=>{header.classList.toggle('show-actions',value);more.setAttribute('aria-expanded',String(value));more.textContent=value?'Less':'More';};
-    menuOpen(false);more.onclick=()=>menuOpen(!header.classList.contains('show-actions'));
-    headerActions.addEventListener('click',e=>{if(e.target.closest('button')!==more)menuOpen(false);});
-    headerActions.append(expandChat,draftsButton,more,close);header.append(title,headerActions);
+    more.textContent='•••';more.title='More Moses actions';more.setAttribute('aria-label',more.title);
+    const menu=document.createElement('div');menu.className='moses-header-menu';menu.id='mosesHeaderMenu';
+    more.setAttribute('aria-controls',menu.id);
+    const menuOpen=value=>{menu.hidden=!value;more.setAttribute('aria-expanded',String(value));};
+    menuOpen(false);more.onclick=()=>{menuOpen(menu.hidden);if(!menu.hidden)menu.querySelector('button:not([hidden])')?.focus();};
+    menu.addEventListener('click',e=>{if(e.target.closest('button'))menuOpen(false);});
+    document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target)&&!more.contains(e.target))menuOpen(false);});
+    header.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();menuOpen(false);more.focus();}});
+    headerActions.append(more,expandChat,close,menu);menu.append(draftsButton);header.append(title,headerActions);
     // Lightweight Jarvis-inspired state orb: UI only, no hidden audio recording or claim of live AI.
     if(!document.getElementById('mosesOrbStyle')){
       const css=document.createElement('style');css.id='mosesOrbStyle';css.textContent=`
@@ -178,8 +182,7 @@
     const orb=document.createElement('div');orb.className='moses-orb';orb.dataset.mode='idle';orb.setAttribute('role','img');orb.setAttribute('aria-label','Moses ready');
     const orbText=document.createElement('div');orbText.style.cssText='display:grid;gap:3px';
     const orbTitle=document.createElement('strong');orbTitle.textContent='Moses is ready';
-    const orbCaption=document.createElement('small');orbCaption.textContent='Ready to help';
-    orbText.append(orbTitle,orbCaption);orbRow.append(orb,orbText);
+    orbText.append(orbTitle);orbRow.append(orb,orbText);
     const setMosesMode=(mode)=>{orb.dataset.mode=mode;const label={idle:'Moses is ready',thinking:'Moses is working…',listening:'Listening on this device…',speaking:'Moses is responding…'}[mode]||'Moses is ready';orbTitle.textContent=label;orb.setAttribute('aria-label',label)};
     const help=document.createElement('p');help.className='hint moses-help';help.textContent='';
     const agentStatus=document.createElement('small');agentStatus.className='moses-agent-status';
@@ -205,7 +208,7 @@
     const voiceControls=document.createElement('div');voiceControls.className='moses-voice-inline';
     voiceControls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0';
     const speakToggle=document.createElement('button');
-    speakToggle.type='button';speakToggle.className='btn';speakToggle.textContent='🔈 Voice replies: Off';
+    speakToggle.type='button';speakToggle.className='btn moses-speech-toggle';speakToggle.textContent='🔈 Voice replies: Off';
     speakToggle.setAttribute('aria-pressed','false');
     const micButton=document.createElement('button');
     micButton.type='button';micButton.className='btn';micButton.textContent='🎙 Talk to Moses';
@@ -216,7 +219,7 @@
     const synth=('speechSynthesis' in window)?window.speechSynthesis:null;
     let voiceReplies=false, utterance=null;
     const stopSpeaking=()=>{utterance=null;try{synth?.cancel()}catch(_e){} stopVoice.hidden=true;};
-    voiceControls.append(micButton,speakToggle,stopVoice);
+    voiceControls.append(micButton,stopVoice);menu.append(speakToggle);
     stopVoice.hidden=true;
     const chatVoice=voiceRecording({button:micButton, textarea:input, status:voiceStatus,
       controls:voiceControls, idleLabel:'Talk to Moses', readyLabel:'Dictation ready. Review and press Send to Moses.',
@@ -225,7 +228,7 @@
         if(state==='recording')setMosesMode('listening');
         else if(orb.dataset.mode==='listening')setMosesMode('idle');
       }});
-    voiceControls.append(voiceStatus);
+    voiceStatus.className="moses-capture-status";
     const stopListening=()=>{chatVoice.stop();chatVoice.pausePlayback();};
     const say=(message,manual=false)=>{
       if((!voiceReplies&&!manual)||!synth||!message||panel.hidden||chatVoice.busy)return;
@@ -465,7 +468,7 @@
       container.append(card)
     };
     const refreshPending=async()=>{
-      actionPanel.querySelectorAll('div').forEach(element=>element.remove());
+      [...actionPanel.children].filter(element=>element.tagName==='DIV' && element!==followPanel).forEach(element=>element.remove());
       const workspace=document.body.dataset.platform||'';
       if(!['sdc','doorks','pds'].includes(workspace)){
         actionNote.textContent='Approvals unavailable in this workspace.';return;
@@ -581,7 +584,7 @@
     followRefresh.onclick=followLoad;
     actionPanel.append(followButton,followPanel);
     pendingButton.onclick=refreshPending;
-    history.after(actionPanel);
+    actionPanel.id='mosesReviewTools';
     const taskId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
     let chatScope,thread=taskId(),version=0,pendingTurn;
     function resetTask(){thread=taskId();version=0;pendingTurn=null;}
@@ -645,10 +648,10 @@
       if(!pendingTurn||pendingTurn.text!==question||pendingTurn.job!==taskJob)pendingTurn={text:question,job:taskJob,id:taskId()};
       const currentThread=thread;
       input.value='';add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,job_id:taskJob}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;pendingTurn=null;if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);say(r.answer||'No response');for(const proposal of r.action_proposals||[]){
-          showAction(proposal);
+          showAction(proposal,reply);
           if(proposal?.butler_action && /^[a-f0-9]{32}$/.test(String(proposal.id||'')))
             mosesLastAction={kind:proposal.butler_action,proposal_id:proposal.id,workspace};
-        }for(const proposal of r.document_proposals||[])showPdsDocumentEmail(proposal);
+        }for(const proposal of r.document_proposals||[])showPdsDocumentEmail(proposal,reply);
         if(r.next_action?.approval_required && r.action_verified && workspace==='doorks'){
           const next=r.next_action;
           if(['estimate_draft','estimate_to_invoice'].includes(next.kind) && typeof next.record_id==='string'){
@@ -678,7 +681,7 @@
       }catch(e){if(requestScope===window.MosesOffice613?.scopeToken()){if(!input.value)input.value=question;add('Moses','Unable to answer: '+e.message)}}finally{send.disabled=false;setMosesMode('idle')}};
     // SDC command center: persistent approval queue. No automatic task execution.
     const commandBtn=document.createElement('button');commandBtn.type='button';commandBtn.className='btn';commandBtn.textContent='Command Center';
-    headerActions.insertBefore(commandBtn,close);
+    menu.append(commandBtn);
     const command=document.createElement('section');command.hidden=true;command.style.cssText='display:none;gap:10px;margin-top:12px;border-top:1px solid #e1e5e9;padding-top:12px';
     const commandTitle=document.createElement('strong');commandTitle.textContent='SDC · Moses Command Center';command.append(commandTitle);
     const commandHint=document.createElement('p');commandHint.className='hint';commandHint.textContent='Moses can use read-only SDC record summaries to prepare drafts. Approval records your decision; automatic execution is not enabled.';command.append(commandHint);
@@ -737,31 +740,21 @@
       if(opening)refreshTasks();
     };
     input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send.click()}});
-    // Voice controls are always visible. No second hidden menu or duplicate controls.
-    const suggestions=document.createElement('div');suggestions.className='moses-suggestions';
-    for(const [label,prompt] of [
-      ['Plan my week','Review this week’s PDS dispatch schedule and flag anything that needs scheduling or a follow-up.'],
-      ['Quotes to prepare','Review PDS jobs needing quotes and prepare draft reviews where records are sufficient.'],
-      ['Follow up','What PDS work needs office attention next?']]){
-      const b=document.createElement('button');b.type='button';b.textContent=label;
-      b.onclick=()=>{input.value=prompt;input.focus()};suggestions.append(b);
-    }
     const compose=document.createElement('div');compose.className='moses-compose';
-    const composeLabel=document.createElement('label');composeLabel.className='moses-compose-label';composeLabel.htmlFor=input.id;composeLabel.textContent='YOUR MESSAGE';
     const composeRow=document.createElement('div');composeRow.className='moses-compose-row';
-    const composeNote=document.createElement('span');composeNote.className='moses-compose-note';composeNote.textContent='Enter to send · Shift+Enter for a new line';
-    composeRow.append(composeNote,send);
+    composeRow.append(voiceControls,send);
     const newChat=document.createElement('button');newChat.type='button';newChat.className='btn';newChat.textContent='New chat';newChat.title='Start a fresh conversation without changing any records';
     newChat.onclick=()=>{if(send.disabled)return;if(chatVoice.busy)return;if(mosesTurns.length||history.childElementCount){if(!confirm('Start a new Moses conversation? Any unsent text stays in the message box.'))return;}
       resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();setMosesMode('idle');input.focus();};
-    headerActions.insertBefore(newChat,draftsButton);
+    menu.prepend(newChat);
     panel.append(header,orbRow,agentStatus,help,history,compose);
-    compose.append(suggestions,composeLabel,input,voiceControls,composeRow);
+    compose.append(input,composeRow,voiceStatus);
     // Keep the SDC command center accessible through its dedicated header control.
     panel.append(command);
-    const tools=document.createElement('details');tools.className='moses-extra';tools.setAttribute('aria-label','Moses approvals and follow-ups');const toolsSummary=document.createElement('summary');toolsSummary.textContent='Approvals & follow-ups';toolsSummary.style.cssText='cursor:pointer;font-size:12px;color:#52645a;font-weight:700;margin-top:12px';tools.append(toolsSummary,actionPanel);panel.append(tools);
+    actionPanel.hidden=true;panel.append(actionPanel);
     panel.setAttribute('aria-label','Moses AI assistant');
 
+    new MutationObserver(()=>{if(panel.hidden)menuOpen(false);}).observe(panel,{attributes:true,attributeFilter:['hidden']});
     panel.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){event.stopPropagation();close.click()}});
     launch.onclick=()=>{syncMosesWorkspace();panel.hidden=!panel.hidden;if(panel.hidden){stopSpeaking();stopListening()}else{checkAgentReadiness();if(!matchMedia('(pointer:coarse)').matches)input.focus()}};
     syncMosesWorkspace();document.body.append(launch,panel);
@@ -12203,16 +12196,16 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const isHub = section === "hub";
     const isOverview = section === "overview";
     workspaceBody.innerHTML = isHub
-      ? '<div class="card"><h3>Accounting Hub</h3><p class="hint">Financial overview and document management. Existing accounting permissions and approval controls remain in effect.</p><div id="pdsAcctHubCards"></div><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px"><button type="button" class="btn" id="pdsAcctLock">Lock Accounting</button><button type="button" class="btn btn-orange" id="pdsAcctQuickNew">+ New Input</button></div><div id="pdsAcctQuickOptions"></div></div>'
+      ? '<div class="card pds-accounts-home"><div id="pdsAcctHubCards"></div><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px"><button type="button" class="btn" id="pdsAcctLock">Lock Accounting</button><button type="button" class="btn btn-orange" id="pdsAcctQuickNew">+ New Input</button></div><div id="pdsAcctQuickOptions"></div></div>'
       : '<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 id="pdsAcctSectionTitle" style="margin:0"></h3><p class="hint" style="margin:6px 0 0">PDS accounting records</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" id="pdsAcctBack">← Accounting Hub</button><button type="button" class="btn" id="pdsAcctLock">Lock Accounting</button></div></div><div id="acct_content" class="card">Loading accounting data…</div>';
     const sections=[
-      {id:'overview',icon:'📊',label:'Overview & Reports',description:'Financial summary and reporting.'},
-      {id:'vault',icon:'📎',label:'Document Library',description:'Search and upload documents. Existing PDS receipts remain available in Receipts & Expenses.'},
+      {id:'overview',icon:'📊',label:'Overview & Reports',description:'Spending by category, employee and receipt.'},
+      {id:'vault',icon:'📎',label:'Document Library',description:'Find and upload accounting documents.'},
       {id:'receivables',icon:'💳',label:'Accounts Receivable',description:'Customer payments and invoice balances.'},
       {id:'payables',icon:'💸',label:'Accounts Payable',description:'Review purchase orders and supplier payment status.'},
-      {id:'manual-ledger',icon:'🧾',label:'Supplier Bills & Payments',description:'Record supplier bills, payments sent and customer payments received. Manual records; no bank settlement.'},
+      {id:'manual-ledger',icon:'🧾',label:'Supplier Bills & Payments',description:'Record bills and manual payments.'},
       {id:'stock',icon:'📦',label:'Inventory & Receiving',description:'Materials, receiving and supplier records.'},
-      {id:'receipts',icon:'🧾',label:'Receipts & Statements',description:'One view of existing PDS receipts and accounting statements, with original documents.'},
+      {id:'receipts',icon:'🧾',label:'Receipts & Statements',description:'Review receipts, packing slips and statements.'},
       {id:'employees',icon:'👷',label:'Employees',description:'Manage existing employee and user records.'},
       {id:'settings',icon:'⚙️',label:'Accounting Settings',description:'Expense categories, receipt controls and inventory settings.'}
     ];
@@ -12252,12 +12245,17 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       currentView={refresh:()=>renderAccountingView('hub')};return;
     }
     const periodState = window.__doorksAcctPeriod || (window.__doorksAcctPeriod={mode:"month",month:new Date().toLocaleDateString("en-CA").slice(0,7),start:"",end:""});
-    const inPeriod = (date) => { const d=String(date||"").slice(0,10); if(periodState.mode==="all")return true; if(!d)return false; if(periodState.mode==="month")return d.startsWith(periodState.month); return (!periodState.start||d>=periodState.start)&&(!periodState.end||d<=periodState.end); };
+    const inPeriod = (date) => { const d=String(date||"").slice(0,10); if(periodState.mode==="all")return true; if(!d)return false; if(periodState.mode==="month")return d.startsWith(periodState.month); if(periodState.mode==="year")return d.startsWith(periodState.year); return (!periodState.start||d>=periodState.start)&&(!periodState.end||d<=periodState.end); };
     window.__doorksAcctInPeriod=inPeriod;
     const host=workspaceBody.querySelector('#acct_content');
     if(isOverview || section==='receipts'){
       const periodBar=document.createElement('div');periodBar.className='card';periodBar.style.cssText='display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0';
-      periodBar.innerHTML='<strong>Reporting period</strong><select class="input" id="acct_period_mode"><option value="month">Month</option><option value="custom">Custom period</option><option value="all">All time</option></select><input class="input" id="acct_period_month" type="month"/><input class="input" id="acct_period_start" type="date"/><span>to</span><input class="input" id="acct_period_end" type="date"/>';
+      periodBar.classList.add('pds-report-period');
+      periodBar.innerHTML='<strong>Reporting period</strong><select class="input" id="acct_period_mode"><option value="month">Month</option><option value="year">Year</option><option value="custom">Custom period</option><option value="all">All time</option></select><input class="input" id="acct_period_month" type="month"/><input class="input" id="acct_period_start" type="date"/><span>to</span><input class="input" id="acct_period_end" type="date"/>';
+      const mode=periodBar.querySelector('#acct_period_mode');mode.setAttribute('aria-label','Reporting period');
+      const yy=document.createElement('input');yy.type='number';yy.className='input';yy.min='1900';yy.max='2100';yy.setAttribute('aria-label','Report year');
+      yy.value=periodState.year||String(new Date().getFullYear());periodState.year=yy.value;yy.hidden=periodState.mode!=='year';mode.after(yy);
+      yy.onchange=()=>{if(yy.checkValidity()&&yy.value.length===4){periodState.year=yy.value;renderAccountingView(section);}};
       workspaceBody.insertBefore(periodBar,host);
       const pm=periodBar.querySelector('#acct_period_mode'),mm=periodBar.querySelector('#acct_period_month'),ps=periodBar.querySelector('#acct_period_start'),pe=periodBar.querySelector('#acct_period_end');
       pm.value=periodState.mode;mm.value=periodState.month;ps.value=periodState.start;pe.value=periodState.end;
@@ -12290,39 +12288,72 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const periodReceipts=items.filter(r=>inPeriod(r.date));
       const money = n => "$" + Number(n || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
       const total = periodReceipts.filter(r=>r.authorization_status==="Authorized").reduce((sum, r) => sum + Number(r.amount || 0), 0);
-      const month = new Date().toISOString().slice(0,7);
-      const monthly = items.filter(r => String(r.date || "").startsWith(month));
-      const monthTotal = monthly.filter(r=>r.authorization_status==="Authorized").reduce((sum,r) => sum + Number(r.amount || 0),0);
       const make = (tag, text, parent=host) => { const node = document.createElement(tag); node.textContent = text; parent.appendChild(node); return node; };
       host.innerHTML = "";
       if (section === "overview") {
-        const stats = make("div", ""); stats.className="grid2";
-        for (const [label, value] of [["Expenses in period",money(total)],["Authorized receipts",String(periodReceipts.filter(r=>r.authorization_status==="Authorized").length)],["Pending authorization",String(periodReceipts.filter(r=>r.authorization_status!=="Authorized").length)],["This month",money(monthTotal)],["Receipts in period",String(periodReceipts.length)],["Employees in period",String(new Set(periodReceipts.map(r=>r.employee).filter(Boolean)).size)]]) {
-          const box = document.createElement("div"); box.className="card"; box.innerHTML=`<div class="hint">${escapeHtml(label)}</div><h2>${escapeHtml(value)}</h2>`; stats.appendChild(box);
-        }
-        try {
-          const [recv, ar, statements] = await Promise.all([fetchJSON("/accounting/receiving"),fetchJSON("/accounting/receivables"),fetchJSON("/accounting/statements")]);
-          const receivables=ar.items||[];
-          const outstanding=receivables.reduce((sum,r)=>sum+Math.max(0,Number(r.invoice_total||0)-Number(r.paid_amount||0)),0);
-          const extra=make("div", "");extra.className="grid2";
-          for(const [label,value] of [["Receiving records",String((recv.items||[]).length)],["Statements uploaded",String((statements.items||[]).length)],["Tracked receivables",String(receivables.length)],["Outstanding A/R (manual)",money(outstanding)]]){
-            const card=document.createElement("div");card.className="card";card.innerHTML=`<div class="hint">${escapeHtml(label)}</div><h2>${escapeHtml(value)}</h2>`;extra.appendChild(card);
+        host.classList.add('pds-expense-overview');
+        const receipts=periodReceipts.filter(r=>!r.document_type || r.document_type==='Receipt');
+        const authorized=receipts.filter(r=>r.authorization_status==='Authorized');
+        const cents=r=>Math.round(Number(r.amount || 0)*100);
+        const spend=authorized.reduce((sum,r)=>sum+cents(r),0);
+        const metrics=make('div','');metrics.className='pds-expense-metrics';
+        const metric=(label,value,where=metrics)=>{
+          const box=make('div','',where);make('small',label,box);make('strong',value,box);
+        };
+        metric('Authorized spending',money(spend/100));
+        metric('Authorized receipts',String(authorized.length));
+        metric('Pending authorization',String(receipts.length-authorized.length));
+        const breakdown=make('section','');breakdown.className='pds-expense-section';
+        make('h3','Spending by category',breakdown);
+        const groups=(key,fallback)=>{
+          const buckets=new Map();
+          for(const r of authorized){
+            const name=String(r[key]||'').trim()||fallback;
+            const id=name.toLocaleLowerCase();
+            if(!buckets.has(id))buckets.set(id,{name,cents:0,rows:[]});
+            const bucket=buckets.get(id);bucket.cents+=cents(r);bucket.rows.push(r);
           }
-        }catch(error){make("p",`Accounting summaries unavailable: ${error.message||error}`);}
-        // Read-only period breakdown; uses the same authorized receipts as the existing totals.
-        const authorized=periodReceipts.filter(r=>r.authorization_status==='Authorized');
-        const grouped={}; authorized.forEach(r=>{const k=r.category||'Other';grouped[k]=(grouped[k]||0)+Number(r.amount||0)});
-        const employees={}; authorized.forEach(r=>{const k=r.employee||'Unassigned';employees[k]=(employees[k]||0)+Number(r.amount||0)});
-        const breakdown=document.createElement('div');breakdown.className='grid2';host.append(breakdown);
-        for(const [title,records] of [['Spending by category',grouped],['Spending by employee',employees]]){
-          const card=document.createElement('section');card.className='card';
-          const heading=document.createElement('h3');heading.textContent=title;heading.style.marginTop='0';card.append(heading);
-          const entries=Object.entries(records).sort((a,b)=>b[1]-a[1]);
-          if(!entries.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No authorized expenses in period';card.append(empty)}
-          for(const [name,amount] of entries){const line=document.createElement('div');line.style.cssText='display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #e5e9ed';
-            const label=document.createElement('span');label.textContent=name;const value=document.createElement('strong');value.textContent=money(amount);line.append(label,value);card.append(line)}
-          breakdown.append(card);
+          return [...buckets.values()].sort((a,b)=>b.cents-a.cents||a.name.localeCompare(b.name));
+        };
+        const receiptRows=(list,where)=>{
+          for(const r of [...list].sort((a,b)=>String(b.date).localeCompare(String(a.date)))){
+            const row=make('div','',where);row.className='pds-expense-receipt';
+            const name=make('span','',row);
+            const source=make('button',r.vendor||'Receipt',name);
+            source.type='button';source.title='View receipt details';
+            source.onclick=()=>window.PDSOfficeTickets.show('receipt',r,items);
+            make('small',[r.date,r.employee,r.receipt_number].filter(Boolean).join(' · '),name);
+            make('span',money(cents(r)/100),row);
+          }
+        };
+        for(const group of groups('category','Other')){
+          const category=make('details','',breakdown);category.className='pds-expense-category';
+          const summary=make('summary','',category);
+          const label=make('span',group.name,summary);
+          make('small',group.rows.length+(group.rows.length===1?' receipt':' receipts'),label);
+          make('strong',money(group.cents/100),summary);
+          if(spend>0){
+            const share=100*group.cents/spend;
+            summary.style.setProperty('--share',Math.max(0,Math.min(100,share))+'%');
+            make('small',share.toFixed(1)+'%',summary.lastElementChild);
+          }
+          receiptRows(group.rows,category);
         }
+        if(!authorized.length)make('p','No authorized expenditures in this period.',breakdown);
+        const people=make('details','');people.className='pds-expense-secondary';
+        make('summary','Spending by employee',people);
+        for(const group of groups('employee','Unassigned'))metric(group.name,money(group.cents/100),people);
+        const activity=make('details','');activity.className='pds-expense-secondary';
+        make('summary','Accounting records and outstanding balances',activity);
+        const balances=make('div','',activity);balances.className='pds-expense-metrics';
+        try{
+          const [recv,ar]=await Promise.all([fetchJSON('/accounting/receiving'),fetchJSON('/accounting/receivables')]);
+          const rows=ar.items||[];
+          metric('Receiving records · all time',String((recv.items||[]).length),balances);
+          metric('Statements · all time',statementResponse.load_error?'Unavailable':String(pdsStatements.length),balances);
+          metric('Tracked receivables',String(rows.length),balances);
+          metric('Outstanding A/R (manual)',money(rows.reduce((sum,r)=>sum+Math.max(0,Number(r.invoice_total||0)-Number(r.paid_amount||0)),0)),balances);
+        }catch(error){make('p','Account balances unavailable.',activity);}
         const exportCsv=document.createElement('button');exportCsv.type='button';exportCsv.className='btn';exportCsv.textContent='⬇ Export CSV';exportCsv.title='Export expenditures report as CSV';exportCsv.style.marginTop='12px';
         exportCsv.onclick=()=>{
           const columns=['date','employee','vendor','category','amount','receipt_number','notes'];
@@ -12331,7 +12362,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           for(const row of authorized)lines.push(columns.map(k=>escapeCsv(row[k])).join(','));
           const file=new Blob(['\ufeff'+lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
           const link=document.createElement('a');const objectURL=URL.createObjectURL(file);
-          link.href=objectURL;link.download='PDS_expenditures_'+(periodState.mode==='month'?periodState.month:periodState.mode==='custom'?(periodState.start+'_to_'+periodState.end):'all')+'.csv';
+          link.href=objectURL;link.download='PDS_expenditures_'+(periodState.mode==='month'?periodState.month:periodState.mode==='year'?periodState.year:periodState.mode==='custom'?(periodState.start+'_to_'+periodState.end):'all')+'.csv';
           document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(objectURL),1000);
         };host.append(exportCsv);
       } else if (section === "receipts") {
@@ -15186,7 +15217,6 @@ function renderEmployeesView() {
     return [
       createDocLineItem({ code: "TRIP", description: "Trip Charge", qty: 1, rate: Number(pricing.trip ?? 190), kind: "trip", taxable: false }),
       createDocLineItem({ code: "FUEL", description: "Fuel Surcharge", qty: 1, rate: Number(pricing.fuel ?? 20), kind: "fuel", taxable: false }),
-      createDocLineItem({ code: "", description: "", qty: 1, rate: 0, kind: "other", taxable: false }),
     ];
   }
 
@@ -15824,7 +15854,7 @@ function serializeDocItems(items, laborOnly) {
           </div>
         </div>
         <div class="card pds-doc-item-tools" style="padding:12px; margin-top:12px;">
-          <div class="pds-doc-item-heading"><div><strong>Line Items</strong><div class="hint">Add saved parts, trip, fuel, labor or freight.</div></div><button class="btn" type="button" id="add_blank" title="Add another editable line item" aria-label="Add line item">＋ Line</button></div>
+          <div class="pds-doc-item-heading"><div><strong>Line Items</strong><div class="hint">Add saved parts, trip, fuel, labor or freight.</div></div></div>
           <div class="pds-doc-search-with-new" style="display:flex;gap:8px;align-items:center;min-width:0;">
             <input class="input" type="search" id="part_lookup" placeholder="🔎 Search parts or charges…" aria-label="Search saved parts and standard charges" autocomplete="off" style="min-width:0;flex:1;" />
             <button type="button" class="btn" id="part_lookup_new" aria-label="New part, service or supplier quote" style="flex:none;">＋ New</button>
@@ -15841,6 +15871,7 @@ function serializeDocItems(items, laborOnly) {
           <th style="text-align:left; padding:8px; border-bottom:1px solid #e5e7eb; width:110px;">Total</th>
           <th style="text-align:left; padding:8px; border-bottom:1px solid #e5e7eb; width:60px;"></th>
         </tr></thead><tbody id="doc_items"></tbody></table></div>
+        <div class="pds-add-doc-line"><button class="btn" type="button" id="add_blank" title="Add another editable line item" aria-label="Add line item">＋ Line</button></div>
         <div class="pds-doc-totals-grid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:12px; margin-top:12px;">
           <div class="card" style="padding:12px;"><div class="jobrow-top"><div class="jobrow-name">Cost Breakdown</div></div>
             <div class="jobrow-top" style="margin-top:8px;"><div>Trip Charges</div><div id="doc_trip_total">$0.00</div></div>
@@ -17448,7 +17479,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px"><h3 style="margin:0">Saved Purchase Orders</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoReceiving">Receiving & Inventory</button><button class="btn btn-orange" id="upoNew">+ New Purchase Order</button></div></div><input class="input" id="upoSearch" placeholder="Search PO number, supplier, job, item or status…" style="width:100%;box-sizing:border-box;margin:12px 0"><div id="upoList">Loading…</div></div>
       <section class="card" id="upoEditor" hidden><div style="display:flex;justify-content:space-between;align-items:center"><h3 id="upoEditorTitle">Purchase Order Generator</h3><button class="btn" id="upoClose">Close</button></div><p class="hint">Enter the supplier, delivery details and items. Additional references are optional.</p>
 
-      <form id="upoForm"><div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px"><div><h2 style="margin:0">${platform==='doorks'?(poDefaults.business_name||company):company}</h2><p class="hint" style="margin:4px 0">${address.replaceAll('\n',', ')} · Purchase Order</p></div><span class="hint">PO # assigned on save</span></div><div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 12px">Supplier, Shipping & Order Details</h3><div id="upoFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"></div></div><h3 style="margin-top:20px">Purchase Order Line Items</h3><div style="overflow-x:auto"><table style="width:100%;min-width:720px;border-collapse:collapse"><thead><tr><th>Part # / Search</th><th>Description</th><th>Qty</th><th>U/M</th><th>Supplier Cost</th><th>Amount</th><th></th></tr></thead><tbody id="upoLines"></tbody></table></div><button type="button" class="btn" id="upoAddLine" style="margin-top:10px">+ Add Line Item</button><div style="display:flex;justify-content:flex-end;gap:20px;margin:18px 0;font-weight:700"><span>Tax <input id="upoTax" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Shipping <input id="upoShipping" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Total: <span id="upoTotal">$0.00</span></span></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="submit" class="btn btn-orange" id="upoSave">Save Purchase Order</button><button type="button" class="btn" id="upoCancel">Cancel</button></div><p id="upoMessage" role="status" class="hint"></p></form></section>
+      <form id="upoForm"><div class="upo-letterhead" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px"><div><h2 style="margin:0">${platform==='doorks'?(poDefaults.business_name||company):company}</h2><p class="hint" style="margin:4px 0">${address.replaceAll('\n',', ')} · Purchase Order</p></div><span class="hint">PO # assigned on save</span></div><div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 12px">Supplier, Shipping & Order Details</h3><div id="upoFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"></div></div><h3 style="margin-top:20px">Purchase Order Line Items</h3><div class="upo-line-scroll" style="overflow-x:auto"><table style="width:100%;min-width:720px;border-collapse:collapse"><thead><tr><th>Part # / Search</th><th>Description</th><th>Qty</th>${isPds?'':'<th>U/M</th>'}<th>Supplier Cost</th><th>Amount</th><th></th></tr></thead><tbody id="upoLines"></tbody></table></div><button type="button" class="btn" id="upoAddLine" style="margin-top:10px">+ Add Line Item</button><div style="display:flex;justify-content:flex-end;gap:20px;margin:18px 0;font-weight:700"><span>Tax <input id="upoTax" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Shipping <input id="upoShipping" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Total: <span id="upoTotal">$0.00</span></span></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="submit" class="btn btn-orange" id="upoSave">Save Purchase Order</button><button type="button" class="btn" id="upoCancel">Cancel</button></div><p id="upoMessage" role="status" class="hint"></p></form></section>
       <section class="card" id="upoDetails" hidden><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3 id="upoDetailsTitle">Purchase Order</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoPrint">Print / Save PDF</button><button class="btn" id="upoEdit">Edit</button><button class="btn" id="upoDelete" style="color:#b42318">Delete PO</button><button class="btn" id="upoDetailsClose">Close</button></div></div><div id="upoPreview"></div></section></div>`;
     if(platform==='doorks'||platform==='sdc'||platform==='pds'){const editor=container.querySelector('#upoEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Purchase order editor');installDocumentEditorViewToggle(editor,editor.firstElementChild,documentEditorState||{expanded:false},{resetWhenHidden:true});}
     const q=id=>container.querySelector('#'+id),money=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -17461,17 +17492,33 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     let orders=[],suppliers=[],editing=null,viewing=null;
     const form=q('upoForm');
     const grid=q('upoFields');
-    grid.after(advanced);
+    const shipping=document.createElement('details');
+    const shippingTitle=document.createElement('summary');shippingTitle.textContent='Shipping & tracking';
+    const shippingFields=document.createElement('div');shippingFields.className='upo-shipping-grid';
+    shipping.append(shippingTitle,shippingFields);
+    if (isPds) {
+      q('upoEditor').classList.add('pds-compact-po');
+      advanced.querySelector('summary').textContent='References, payment & notes';
+      for(const key of ['vendor_address','ship_to','tracking_number','arrival_date'])mainKeys.delete(key);
+      grid.after(shipping,advanced);
+    } else grid.after(advanced);
     for(const [key,title] of fields){const label=document.createElement('label');label.style.cssText='display:grid;gap:5px;font-size:13px;font-weight:700';label.textContent=title;
       const input=['notes','vendor_address','ship_to'].includes(key)?document.createElement('textarea'):document.createElement(key==='status'?'select':'input');
       input.name=key;input.className='input';if(key==='date'||key==='expected_date'||key==='arrival_date')input.type='date';if(input.tagName==='TEXTAREA')input.rows=2;
       if(key==='status')for(const status of (isPds?['Draft','Ordered','Shipped','En Route','Delivered','Received','Cancelled']:['Draft','Submitted','Partially Received','Received','Billed','Paid','Cancelled'])){const option=document.createElement('option');option.value=status;option.textContent=status;input.append(option);}
       if(['vendor_address','ship_to','notes'].includes(key))label.style.gridColumn='1 / -1';
-      label.append(input);(mainKeys.has(key)?grid:advancedGrid).append(label);
+      label.append(input);
+      const target = isPds && ['vendor_address','ship_to','tracking_number','arrival_date'].includes(key)
+        ? shippingFields : mainKeys.has(key) ? grid : advancedGrid;
+      target.append(label);
     }
     const selectLabel=document.createElement('label');selectLabel.style.cssText='display:grid;gap:5px;font-size:13px;font-weight:700';selectLabel.textContent=platform==='doorks'?'Saved Supplier Profile':'Saved Supplier / Vendor Profile';
     const supplierSelect=document.createElement('select');supplierSelect.className='input';supplierSelect.innerHTML='<option value="">Manual entry / no profile</option>';selectLabel.append(supplierSelect);grid.insertBefore(selectLabel,grid.firstChild);
-    supplierSelect.onchange=()=>{const supplier=suppliers.find(x=>x.id===supplierSelect.value);if(supplier){form.elements.vendor.value=supplier.name||'';form.elements.vendor_address.value=supplier.address||supplier.business_address||supplier.mailing_address||supplier.street_address||[supplier.address_line1,supplier.address_line2,[supplier.city,supplier.state,supplier.zip||supplier.postal_code].filter(Boolean).join(', ')].filter(Boolean).join('\n')||'';}};
+    const supplierAddress=supplier=>supplier.address||supplier.business_address||supplier.mailing_address||supplier.street_address||[supplier.address_line1,supplier.address_line2,[supplier.city,supplier.state,supplier.zip||supplier.postal_code].filter(Boolean).join(', ')].filter(Boolean).join('\n')||'';
+    supplierSelect.onchange=()=>{
+      const supplier=suppliers.find(x=>x.id===supplierSelect.value);
+      if(supplier){form.elements.vendor.value=supplier.name||'';form.elements.vendor_address.value=supplierAddress(supplier);}
+    };
     if(platform==='doorks'){form.elements.ship_to.placeholder='Defaults to business address; select a customer to use their delivery address';}
     const supplierSearch=document.createElement('input');supplierSearch.type='search';supplierSearch.className='input';supplierSearch.placeholder='Type supplier name…';supplierSearch.setAttribute('list','upoSupplierOptions');
     const supplierOptions=document.createElement('datalist');supplierOptions.id='upoSupplierOptions';
@@ -17497,7 +17544,24 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         form.elements.vendor.value=added.name;form.elements.vendor_address.value=added.address||'';
       };
     }
-    supplierSearch.oninput=()=>{const name=supplierSearch.value.trim().toLowerCase();const supplier=suppliers.find(x=>String(x.name||'').toLowerCase()===name);supplierSelect.value=supplier?.id||'';if(supplier){form.elements.vendor.value=supplier.name||'';form.elements.vendor_address.value=supplier.address||supplier.business_address||supplier.mailing_address||supplier.street_address||[supplier.address_line1,supplier.address_line2,[supplier.city,supplier.state,supplier.zip||supplier.postal_code].filter(Boolean).join(', ')].filter(Boolean).join('\n')||'';}};
+    if(isPds){
+      selectLabel.firstChild.textContent='Supplier';
+      selectLabel.classList.add('upo-supplier-choice');
+      form.elements.vendor.closest('label').hidden=true;
+      supplierSearch.placeholder='Find or enter supplier';
+    }
+    supplierSearch.oninput=()=>{
+      const name=supplierSearch.value.trim();
+      const previous=suppliers.find(x=>x.id===supplierSelect.value);
+      const supplier=suppliers.find(x=>String(x.name||'').toLowerCase()===name.toLowerCase());
+      supplierSelect.value=supplier?.id||'';
+      if(supplier){
+        form.elements.vendor.value=supplier.name;form.elements.vendor_address.value=supplierAddress(supplier);
+      }else if(isPds){
+        form.elements.vendor.value=name;
+        if(previous && form.elements.vendor_address.value===supplierAddress(previous))form.elements.vendor_address.value='';
+      }
+    };
     form.elements.vendor.addEventListener('input',()=>{supplierSelect.value='';const supplier=suppliers.find(x=>String(x.name||'').toLowerCase()===form.elements.vendor.value.trim().toLowerCase());if(supplier)form.elements.vendor_address.value=supplier.address||supplier.business_address||supplier.mailing_address||supplier.street_address||[supplier.address_line1,supplier.address_line2,[supplier.city,supplier.state,supplier.zip||supplier.postal_code].filter(Boolean).join(', ')].filter(Boolean).join('\n')||'';});
     const customerSearch=document.createElement('input');customerSearch.type='search';customerSearch.className='input';customerSearch.placeholder='Type to find a saved customer…';customerSearch.setAttribute('list','upoCustomerOptions');
     const customerOptions=document.createElement('datalist');customerOptions.id='upoCustomerOptions';
@@ -17562,7 +17626,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       q('upoAddLine').before(hint);
     }
     const addLine=(item={})=>{const tr=document.createElement('tr');for(const [key,width] of [['item','140px'],['description','260px'],['quantity','75px'],...(isPds?[]:[['unit','65px']]),['rate','100px']]){
-      const td=document.createElement('td');td.style.padding='5px';const input=document.createElement(key==='description'?'textarea':'input');input.className='input';input.dataset.key=key;input.style.cssText='width:100%;min-width:'+width+';box-sizing:border-box';if(key==='quantity'||key==='rate'){input.type='number';input.step='any';input.min='0';}input.value=item[key]??(key==='quantity'?1:'');input.oninput=total;td.append(input);tr.append(td);}
+      const td=document.createElement('td');td.dataset.poField=key;td.style.padding='5px';const input=document.createElement(key==='description'?'textarea':'input');input.className='input';input.dataset.key=key;input.style.cssText='width:100%;min-width:'+width+';box-sizing:border-box';if(key==='quantity'||key==='rate'){input.type='number';input.step='any';input.min='0';}input.value=item[key]??(key==='quantity'?1:'');input.oninput=total;td.append(input);tr.append(td);}
       if(platform==='doorks'){
         const first=tr.querySelector('[data-key="item"]');
         first.setAttribute('list','upoDoorksParts');
@@ -17577,23 +17641,24 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       if(isPds){
         const first=tr.querySelector('[data-key="item"]');
         const description=tr.querySelector('[data-key="description"]');
-        const holder=first.parentElement;
         // Searchable catalog: suggestions narrow as the user types, not a 500-item dropdown.
-        const lookup=document.createElement('input');lookup.type='search';lookup.className='input';
+        const lookup=first;lookup.type='search';
         lookup.placeholder='Search part # or description…';lookup.autocomplete='off';
-        lookup.style.cssText='width:100%;min-width:140px;margin-bottom:5px';
+        lookup.setAttribute('aria-label','Part number or catalog search');
         const matches=document.createElement('div');matches.style.cssText='max-height:170px;overflow:auto;border:1px solid #d9dee7;border-radius:8px;background:white;display:none';
         const choose=part=>{
           first.value=part.Item||part.part_number||part.item||'';
           description.value=part.Description||part.description||'';
-          lookup.value=''; // Only show the selected part number and description once.
+          ++searchSeq;
           const verifiedCost=part.supplier_cost??part.supplier_rate??part.supplier_price??part.Cost??part.cost??null;
           if(verifiedCost!==null && verifiedCost!=='' && Number.isFinite(Number(verifiedCost)))
             tr.querySelector('[data-key="rate"]').value=String(Number(verifiedCost));
+          else tr.querySelector('[data-key="rate"]').value='';
           tr.dataset.partId=String(part.id||'');matches.replaceChildren();matches.style.display='none';total();
         };
         let searchSeq=0;
         lookup.oninput=async()=>{
+          delete tr.dataset.partId;
           const term=lookup.value.trim().toLowerCase(),seq=++searchSeq;matches.replaceChildren();matches.style.display='none';
           if(term.length<2)return;
           let filtered=[];try{filtered=(await apiListParts({q:term,limit:12})).slice(0,12);assertMosesPOScope();}catch(e){console.warn('Part search unavailable',e);return;}
@@ -17601,12 +17666,13 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           for(const part of filtered){const opt=document.createElement('button');opt.type='button';opt.className='btn';opt.style.cssText='display:block;width:100%;text-align:left;border:0;border-radius:0';opt.textContent=[part.Item||part.part_number||part.item,part.Description||part.description].filter(Boolean).join(' — ');opt.onclick=()=>choose(part);matches.append(opt);}
           if(filtered.length)matches.style.display='block';
         };
-        holder.insertBefore(matches,first);holder.insertBefore(lookup,matches);
+        lookup.after(matches);
         if(item.part_id)tr.dataset.partId=String(item.part_id);
+        if(item.unit)tr.dataset.unit=String(item.unit);
       }
       const amount=document.createElement('td');amount.style.cssText='padding:8px;text-align:right;white-space:nowrap';amount.className='upoAmount';tr.append(amount);
       const remove=document.createElement('td');const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent='×';btn.setAttribute('aria-label','Remove line');btn.onclick=()=>{tr.remove();total();};remove.append(btn);tr.append(remove);q('upoLines').append(tr);total();};
-    const getLines=()=>[...q('upoLines').children].map(tr=>{const o={};tr.querySelectorAll('[data-key]').forEach(input=>o[input.dataset.key]=input.value);return {item:String(o.item||''),description:String(o.description||''),quantity:Number(o.quantity||0),unit:String(o.unit||''),rate:Number(o.rate||0),...(tr.dataset.partId?{part_id:tr.dataset.partId}:{})};});
+    const getLines=()=>[...q('upoLines').children].map(tr=>{const o={};tr.querySelectorAll('[data-key]').forEach(input=>o[input.dataset.key]=input.value);return {item:String(o.item||''),description:String(o.description||''),quantity:Number(o.quantity||0),unit:String(o.unit||tr.dataset.unit||''),rate:Number(o.rate||0),...(tr.dataset.partId?{part_id:tr.dataset.partId}:{})};});
     if(platform==='doorks')attachDoorksMoses(form,'purchase_order',draft=>{
       for(const key of ['vendor','vendor_address','ship_to','customer','work_order_number','notes']){const field=form.elements.namedItem(key);if(field&&draft[key]&&!field.value.trim())field.value=String(draft[key]);}
       if(Array.isArray(draft.line_items))for(const line of draft.line_items.slice(0,30)){if(line&&(line.item||line.description))addLine({item:String(line.item||''),description:String(line.description||''),quantity:Math.max(0,Number(line.quantity)||1),unit:String(line.unit||''),rate:Math.max(0,Number(line.rate)||0)});}
@@ -17623,8 +17689,8 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     if(platform==='sdc'&&sdcTicket)q('upoBack').textContent='← Back to Order';
     q('upoBack').onclick=()=>backAction?backAction():isPds?renderEstimatePage():renderBusinessHub(platform);
     el('upoReceiving').onclick=()=>renderPoReceiving(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));
-    const edit=item=>{if(!canManagePO)return;mosesPurchaseDraft=null;editing=item;viewing=null;q('upoDetails').hidden=true;q('upoEditor').hidden=false;q('upoEditorTitle').textContent=item?'Edit '+item.po_number:'New Purchase Order';form.reset();q('upoLines').replaceChildren();
-      for(const [key] of fields){let value=item?.[key]??'';if(key==='work_order_number')value=item?.work_order_number||item?.work_order||'';if(key==='expected_date')value=item?.expected_date||item?.needed_by||'';form.elements[key].value=value;}
+    const edit=item=>{if(!canManagePO)return;mosesPurchaseDraft=null;editing=item;viewing=null;q('upoDetails').hidden=true;q('upoEditor').hidden=false;q('upoEditorTitle').textContent=item?'Edit '+item.po_number:'New Purchase Order';form.reset();if(isPds){shipping.open=false;advanced.open=false;}q('upoLines').replaceChildren();
+      for(const [key] of fields){let value=item?.[key]??'';if(key==='work_order_number')value=item?.work_order_number||item?.work_order||'';if(key==='expected_date')value=item?.expected_date||item?.needed_by||'';form.elements[key].value=isPds&&key==='status'&&!value?'Draft':value;}
       if(!item&&platform==='doorks'&&window.__doorksJobDraft){const job=window.__doorksJobDraft;form.elements.customer.value=job.customer;form.elements.work_order_number.value=job.job_number;form.elements.notes.value=job.description;customerSearch.value=job.customer;window.__doorksJobDraft=null;}
       if(!item){form.elements.ship_to.value=platform==='doorks'?(poDefaults.default_ship_to||poDefaults.business_address||company+'\n'+address):company+'\n'+address;form.elements.date.value=new Date().toLocaleDateString('en-CA');if(window.__doorksAiIntakeDraft?.platform===platform&&window.__doorksAiIntakeDraft?.type==='purchase_order'){form.elements.notes.value=window.__doorksAiIntakeDraft.text;window.__doorksAiIntakeDraft=null;}}
       if(platform==='sdc'){

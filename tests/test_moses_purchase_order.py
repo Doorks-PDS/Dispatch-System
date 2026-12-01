@@ -27,6 +27,11 @@ def test_create_draft_po_only_after_approval(tmp_path, monkeypatch, platform, fl
     base=seed(tmp_path, platform)
     r=req(tmp_path, platform)
     response=doorks_assistant._execute_purchase_order_tool(r,platform,'vendor-1','Commercial door closer',2,125)
+    if platform == 'doorks':
+        assert 'retired' in response['error'].lower() and not response['executed']
+        assert not (base/'moses_action_proposals.json').exists()
+        assert not (base/'purchase_orders.json').exists()
+        return
     assert response['approval_required'] and not response['executed']
     assert not (base/'purchase_orders.json').exists()
     proposal=response['proposal']

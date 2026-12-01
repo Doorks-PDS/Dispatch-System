@@ -371,3 +371,57 @@ def test_common_site_keeps_both_customer_owners(tmp_path, monkeypatch):
         == store.customer_sites("Customer B")
         == ["100 Plaza"]
     )
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "Jason is out sick today",
+        "I'm out sick today",
+        "I was out sick today",
+        "Im out sick today",
+    ],
+)
+def test_sick_call_with_office_login_only(ctx, wording):
+    r, _ = ctx
+    r.app.state.employees_store = SimpleNamespace(list=lambda: [])
+    user = {
+        "id": "u-j",
+        "role": "office_admin",
+        "name": "Jason Brewster",
+        "active": True,
+    }
+    r.state.auth_user = user
+    r.app.state.users_store = SimpleNamespace(list_users=lambda: [user])
+    c = Conversation(r)
+    assert "Jason Brewster" in c.send(wording)
+    assert "Approved sick leave" in c.send("yes")
+    [saved] = r.app.state.timeoff_store.list_items()
+    assert saved["employee_id"] == user["id"] and saved["employee_name"] == user["name"]
+
+
+def test_sick_call_name_answer_and_unmatched_recovery(ctx):
+    r, _ = ctx
+    r.app.state.employees_store = SimpleNamespace(list=lambda: [])
+    r.app.state.users_store = SimpleNamespace(
+        list_users=lambda: [
+            {
+                "id": "u-j",
+                "role": "office_admin",
+                "name": "Jason Brewster",
+                "active": True,
+            },
+            {"id": "old", "role": "tech", "name": "Gone Person", "active": False},
+        ]
+    )
+    c = Conversation(r)
+    assert "Which employee" in c.send("Someone called out sick tomorrow")
+    missing = c.send("Gone")
+    assert (
+        "couldn’t match" in missing
+        and "Jason Brewster" in missing
+        and "Gone Person" not in missing
+    )
+    review = c.send("Jason")
+    assert "Jason Brewster" in review and "2026-12-01" in review
+    assert "Approved sick leave" in c.send("yes")
