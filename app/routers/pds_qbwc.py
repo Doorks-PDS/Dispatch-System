@@ -160,6 +160,16 @@ def queue_posting(kind: DocumentKind, number: str, payload: PostingRequest, requ
     return JSONResponse(posting.enqueue(request,kind,number,payload), headers=PRIVATE)
 
 
+class RejectedXmlRetry(NumberSelection):
+    post_id: str = Field(min_length=32, max_length=32)
+    confirmed_parse_rejection: Literal[True]
+
+
+@router.post('/posting/{kind}/{number}/retry')
+def retry_posting(kind: DocumentKind, number: str, payload: RejectedXmlRetry, request: Request):
+    return JSONResponse(posting.retry_rejected_xml(request, kind, number, payload), headers=PRIVATE)
+
+
 @router.post('/posting/{kind}/{number}/cancel')
 def cancel_posting(kind: DocumentKind, number: str, payload: NumberSelection, request: Request):
     return JSONResponse(posting.cancel(request,kind,number,payload.check_id), headers=PRIVATE)

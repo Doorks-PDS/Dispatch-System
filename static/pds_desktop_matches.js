@@ -158,6 +158,16 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
           await refresh(false);
         }));
       }
+      if (receipt?.retry_check_id && row.matched_account) {
+        area.append(action('Retry corrected '+(kind === 'invoice' ? 'invoice' : 'PO'), async () => {
+          const question = 'Did QuickBooks report an XML parsing error for '+row.number+'?'+
+            '\n\nQueue this '+title+' for '+row.matched_account+' ($'+row.total+
+            ') using the same item mappings? The next Web Connector run will check for duplicates before creating it.\n\nClick Cancel if the earlier result was different.';
+          if (!window.confirm(question)) return;
+          await post(url+'/retry', {post_id:receipt.id, check_id:receipt.retry_check_id, confirmed_parse_rejection:true});
+          await refresh(false);
+        }));
+      }
       if (receipt?.state === 'queued') {
         area.append(action('Cancel queued request', async () => {
           await post(url+'/cancel', {check_id:receipt.id});

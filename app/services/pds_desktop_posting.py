@@ -9,6 +9,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from xml.etree import ElementTree as ET
 
 from fastapi import HTTPException
+from app.services import pds_qbxml
 from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
 from app.services import pds_quickbooks_bridge as qb
@@ -26,6 +27,10 @@ ITEM_TYPES = {
 USD = {"usd", "us dollar", "us dollars", "united states dollar"}
 
 
+LEGACY_CONNECTOR_ERROR = "Web Connector reported an error. Review the result in QuickBooks."
+XML_PARSE_ERROR = "0x80040400"
+
+
 def journal(request):
     return Path(request.app.state.data_dir) / "pds_desktop_posting.json"
 
@@ -34,16 +39,26 @@ def summary(request, record):
     if not record.get("verified_at"):
         return {}
     scope = directory.company_scope(record)
-    return {
-        key: {k: post.get(k, "") for k in ("state", "message", "reference", "id")}
-        for key, post in qb._load(journal(request))["items"].items()
-        if post["scope"] == scope
-    }
+    results = {}
+    for key, post in qb._load(journal(request))["items"].items():
+        if post["scope"] != scope:
+            continue
+        result = {k: post.get(k, "") for k in ("state", "message", "reference", "id")}
+        lookup = record.get("number_checks", {}).get(key, {})
+        if can_retry_rejected_xml(post, lookup):
+            result["retry_check_id"] = lookup["id"]
+            label = "invoice" if post["kind"] == "invoice" else "purchase order"
+            result["message"] = (
+                f"QuickBooks found no {label} for the matched account on the document date. "
+                "If the earlier error was an XML parsing error, you can retry with your saved items."
+            )
+        results[key] = result
+    return results
 
 
 def text_field(value, limit, label):
     value = str(value or "").strip()
-    if len(value) > limit or any(not c.isprintable() and c not in "\n\r\t" for c in value):
+    if len(value) > limit or any(not c.isprintable() and c not in "\n\r\t\u00a0\u202f" for c in value):
         raise HTTPException(422, f"Review {label} before posting.")
     return value
 
@@ -196,9 +211,74 @@ def enqueue(request, kind, number, payload):
             state="queued",
             message="Queued. Run Update Selected for Doorks on the server.",
         )
+        if prior and prior.get("attempts"):
+            post["attempts"] = [*prior["attempts"], {k: v for k, v in prior.items() if k != "attempts"}]
         ledger["items"][key] = post
         qb._save(journal(request), ledger)
         return {"state": post["state"]}
+
+
+def can_retry_rejected_xml(post, lookup):
+    if post.get("state") != "uncertain" or not post.get("submitted_at"):
+        return False
+    if any(post.get(k) for k in ("txn", "reference", "returned_txn", "returned_reference")):
+        return False
+    # Version 6.40 kept a generic callback error. The reviewer must confirm the parser
+    # rejection for those records as well as for responses carrying a specific code.
+    if "connector_error" in post:
+        if post["connector_error"] != XML_PARSE_ERROR:
+            return False
+    elif post.get("message") != LEGACY_CONNECTOR_ERROR:
+        return False
+    return (
+        bool(lookup.get("id"))
+        and lookup.get("state") == "review"
+        and lookup.get("reference") == ""
+        and not lookup.get("txn")
+        and lookup.get("scope") == post["scope"]
+        and lookup.get("kind") == post["kind"]
+        and lookup.get("post_attempt_id", post["id"]) == post["id"]
+        and lookup["id"] != post.get("used_check_id")
+        and lookup.get("no_rows", lookup.get("message") == numbers.NO_MATCH)
+        and all(lookup.get(k) == v for k, v in post["check"].items())
+    )
+
+
+def retry_rejected_xml(request, kind, number, payload):
+    key = kind + ":" + number
+    with directory.profile(request) as (_, record):
+        ledger = qb._load(journal(request))
+        post = ledger["items"].get(key, {})
+        lookup = record.get("number_checks", {}).get(key, {})
+        if (
+            not payload.confirmed_parse_rejection
+            or post.get("scope") != directory.company_scope(record)
+            or post.get("id") != payload.post_id
+            or lookup.get("id") != payload.check_id
+            or not can_retry_rejected_xml(post, lookup)
+        ):
+            raise HTTPException(409, "Refresh Activity and review the latest QuickBooks result.")
+        try:
+            current_source(request, record, post)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        # Retain the office-approved mappings but query every Desktop ID and duplicate again.
+        retry = {k: post[k] for k in ("kind", "number", "scope", "check", "values")}
+        history = list(post.get("attempts", []))
+        history.append({k: v for k, v in post.items() if k != "attempts"})
+        retry.update(
+            id=uuid4().hex,
+            state="queued",
+            queued_at=directory.now(),
+            actor=request.state.auth_user["id"],
+            attempts=history,
+            used_check_id=lookup["id"],
+            confirmed_parse_rejection=True,
+            message="Corrected request queued for the next Web Connector run.",
+        )
+        ledger["items"][key] = retry
+        qb._save(journal(request), ledger)
+        return {"state": "queued"}
 
 
 def cancel(request, kind, number, post_id):
@@ -259,7 +339,7 @@ def checks(post):
 def wrap(messages):
     root = ET.Element("QBXML")
     root.append(messages)
-    return '<?xml version="1.0"?><?qbxml version="13.0"?>' + ET.tostring(root, encoding="unicode")
+    return pds_qbxml.serialize(root)
 
 
 def check_xml(post, seq):
@@ -493,7 +573,10 @@ def consume(request, record, session, response, hresult):
         return "100"
     try:
         if hresult:
-            raise ValueError("Web Connector reported an error. Review the result in QuickBooks.")
+            post["connector_error"] = hresult.strip().lower()[:32]
+            if is_add and post["connector_error"] == XML_PARSE_ERROR:
+                raise ValueError("QuickBooks rejected the request while parsing XML. Check for an assigned number with the number field blank.")
+            raise ValueError(LEGACY_CONNECTOR_ERROR)
         root = desktop._parse_xml(response)
         body = root.find("QBXMLMsgsRs")
         if root.tag != "QBXML" or body is None:

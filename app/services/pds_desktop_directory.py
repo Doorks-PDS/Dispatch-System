@@ -11,6 +11,7 @@ from uuid import uuid4, UUID
 from xml.etree import ElementTree as ET
 
 from fastapi import HTTPException
+from app.services import pds_qbxml
 from app.services import pds_quickbooks_bridge as qb
 from app.services.file_transaction import file_transaction
 from app.services.pds_supplier_archive import is_archived, write_guard
@@ -71,7 +72,7 @@ def query(session):
     tags += ['FullName','Sublevel','ParentRef','BillAddress'] if entity == 'Customer' else ['VendorAddress']
     for tag in tags:
         ET.SubElement(rq, 'IncludeRetElement').text = tag
-    return '<?xml version="1.0"?><?qbxml version="13.0"?>' + ET.tostring(root, encoding='unicode')
+    return pds_qbxml.serialize(root)
 
 
 def _entry(ret, entity):

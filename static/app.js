@@ -12372,7 +12372,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const labels={created:'Created in QuickBooks',issued:'Awaiting QuickBooks receipt',uncertain:'Check in QuickBooks',
           blocked:'Posting needs review',queued:'Queued for QuickBooks',cancelled:'Prepared'};
         main.lastElementChild.textContent=row.quickbooks_number?'QuickBooks #'+row.quickbooks_number:
-          (labels[receipt.state] || status)+(receipt.reference?' #'+receipt.reference:'');
+          (receipt.retry_check_id?'Ready to review retry':labels[receipt.state] || status)+(receipt.reference?' #'+receipt.reference:'');
         if(receipt && row.handoff_status!=='prepared_for_review') wrap.append(node('small','qbh-muted',receipt.message));
       }
       if(activity)wrap.append(node('small','qbh-muted','Prepared '+(row.prepared_at?new Date(row.prepared_at).toLocaleString():'—')+(row.quickbooks_number?' · Number confirmed':receipt?'':' · Not synced')));

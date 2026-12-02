@@ -10,6 +10,7 @@ import json
 import os
 
 from fastapi import HTTPException
+from app.services import pds_qbxml
 from app.services import pds_desktop_directory as directory
 from app.services import pds_quickbooks_bridge as qb
 from app.services import pds_quickbooks_numbering as numbering
@@ -18,6 +19,9 @@ from app.services import pds_quickbooks_purchase_orders as po
 TYPES = {'invoice': ('Invoice', 'CustomerRef'), 'supplier_po': ('PurchaseOrder', 'VendorRef')}
 PO_FIELDS = ('id', 'po_number', 'vendor', 'supplier_id', 'vendor_address', 'work_order', 'job_id',
              'date', 'needed_by', 'ship_to', 'line_items', 'tax', 'shipping', 'total', 'description', 'notes')
+
+
+NO_MATCH = 'QuickBooks has no match for this account, date and number.'
 
 
 def digest(data):
@@ -91,7 +95,7 @@ def enqueue(request, kind, number, reference):
             return status(record)[key]
         # A replaced request has a new id. An in-flight reply can only complete its original request.
         checks[key] = dict(values, id=uuid4().hex, scope=directory.company_scope(record), kind=kind,
-                           reference=reference, state='queued', message='Run Update Selected on the server.')
+                           reference=reference, post_attempt_id=post.get('id', ''), state='queued', message='Run Update Selected on the server.')
         desktop._store(path, record)
         return status(record)[key]
 
@@ -124,7 +128,7 @@ def query(session):
     money_fields = ['Subtotal', 'SalesTaxTotal'] if entity == 'Invoice' else ['TotalAmount']
     for field in ['TxnID','RefNumber','TxnDate',party,'CurrencyRef',*money_fields]:
         ET.SubElement(rq, 'IncludeRetElement').text = field
-    return '<?xml version="1.0"?><?qbxml version="13.0"?>' + ET.tostring(root, encoding='unicode')
+    return pds_qbxml.serialize(root)
 
 
 def amount(value):
@@ -153,8 +157,8 @@ def consume(record, session, root):
         return '100'
     check.update(state='review', message='No unique matching transaction. Check the number, account, date and amount.')
     code = rs.get('statusCode')
-    if (code, rs.get('statusSeverity','').lower()) in {('1', 'info'), ('500', 'warn')} and not rs.findall(entity+'Ret'):
-        check['message'] = 'QuickBooks has no match for this account, date and number.'
+    if (code, rs.get('statusSeverity','').lower()) in {('0', 'info'), ('1', 'info'), ('500', 'warn')} and len(rs) == 0:
+        check.update(no_rows=True, message=NO_MATCH)
         return '100'
     if rs.get('statusCode') != '0':
         raise ValueError('Desktop transaction query failed')
