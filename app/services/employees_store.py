@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.pds_roles import ACCOUNT_ROLES
 import json
 import uuid
 from datetime import datetime, timezone
@@ -13,7 +14,7 @@ from app.services.file_transaction import (
 from app.services.storage import bootstrap_data_file
 
 
-ROLES = {"tech", "lead", "office", "office_admin"}
+ROLES = ACCOUNT_ROLES
 
 
 def _now_iso() -> str:

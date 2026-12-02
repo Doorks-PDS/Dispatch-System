@@ -83,8 +83,11 @@ def city_for(site):
 
 
 def report(request, period="month", month="", year="", start="", end=""):
-    from app.routers.accounting import require_office
-    require_office(request)
+    from app.routers.pds_office_reports import access
+    if request.session.get("active_platform")!="pds":
+        raise HTTPException(403,"PDS workspace required")
+    if not access(request)["unlocked"]:
+        raise HTTPException(403, "Sales Tax requires the office report PIN")
     lo, hi = bounds(period, month, year, start, end)
     docs = activity._records(activity._configured_path(request, "documents_store", "index_path", "documents_index.json"), "Documents", "items")
     jobs = activity._records(activity._configured_path(request, "calendar_store", "path", "calendar_jobs.json"), "Jobs", "jobs")
@@ -176,7 +179,8 @@ def report(request, period="month", month="", year="", start="", end=""):
                 row["saved_invoice_tax"] = info["tax"]
         add(row)
 
-    can_read_payments = request.state.auth_role == "office_admin"
+    can_read_payments = (request.state.auth_role == "office_admin" and
+                         request.session.get("accounting_pin_user") == request.state.auth_user["id"])
     if can_read_payments:
         payments = [p for p in records(request, "accounting_ledger/pds/payments.json") if p.get("direction") == "received"]
         previous = defaultdict(lambda: ZERO)

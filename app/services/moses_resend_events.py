@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.services.pds_roles import may_purchase
 from fastapi import HTTPException
 from app.routers.workspaces import load, save
 
@@ -130,9 +131,10 @@ def status(request, platform, kind, record_id):
         raise HTTPException(404, 'Unknown delivery history')
     if platform == 'sdc' and kind == 'dispatch' or platform == 'pds' and kind in ('estimate','invoice'):
         raise HTTPException(404, 'No such delivery history in this workspace')
-    if (not getattr(request.state, 'auth_user', None) or
-        getattr(request.state, 'auth_role', None) != 'office_admin' or
-        request.session.get('active_platform') != platform):
+    if not getattr(request.state, 'auth_user', None) or request.session.get('active_platform') != platform:
+        raise HTTPException(403, 'Sign in to the active workspace.')
+    purchasing = platform == "pds" and kind == "purchase_order" and may_purchase(request, platform)
+    if request.state.auth_role != "office_admin" and not purchasing:
         raise HTTPException(403, 'Active workspace office administrator required')
     actions_path = _action_file(request, platform, kind)
     actions = load(actions_path) if actions_path.exists() else []

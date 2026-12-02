@@ -8,7 +8,7 @@ from __future__ import annotations
 import hmac
 import os
 import time
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/pds-office-reports", tags=["pds-office-reports"])
@@ -61,7 +61,9 @@ def lock(request: Request):
 
 
 @router.get("/sales-tax")
-def sales_tax(request: Request, period: str = "month", month: str = "", year: str = "", start: str = "", end: str = ""):
+def sales_tax(request: Request, period: str = "month", month: str = "", year: str = "", start: str = "", end: str = "", response: Response = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
     from app.services.pds_tax_report import report
     return report(request, period, month, year, start, end)
 

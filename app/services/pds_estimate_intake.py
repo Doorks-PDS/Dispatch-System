@@ -9,9 +9,19 @@ from app.routers.documents import _ai_document_description, generate_description
 
 
 def company_key(name):
-    words = re.findall(r"[a-z0-9]+", str(name or "").casefold())
+    words = re.findall(r"[a-z0-9]+", str(name or "").casefold().replace("&"," and "))
     aliases = {"company":"co", "incorporated":"inc", "corporation":"corp"}
     return " ".join(aliases.get(w,w) for w in words if w != "the")
+
+
+def trading_name(name):
+    return re.sub(r"(?: (?:co|corp|inc|llc|ltd))+$","",company_key(name))
+
+
+def part_words(text):
+    skip={"the","and","for","new","furnish","install","replace","damaged","repair","existing",
+          "with","door","one","two","three","that","our","this","please","provide","installing"}
+    return {w.rstrip("s") for w in re.findall(r"[a-z]{3,}",text.casefold()) if w not in skip}
 
 
 def catalog_selections(scope, rows):
@@ -24,6 +34,11 @@ def catalog_selections(scope, rows):
     def choice(r):
         return {"id":str(r["id"]), "code":r["part_number"], "description":str(r.get("description") or "")[:250]}
     result = []
+    requested = part_words(scope)
+    supplying = bool(re.search(r"\b(?:furnish|install(?:ing)?|replace|supply|provide)\b",scope))
+    def corroborated(row, words):
+        return supplying and len(words)>=2 and words <= part_words(str(row.get("description") or ""))
+
     for token in models:
         exact = [r for r in parts if model(r) == token]
         similar = exact or [r for r in parts if re.search(r"(?:^|[- ])" + re.escape(token) + r"(?:[a-z]|[- ]|$)", model(r))]
@@ -33,14 +48,19 @@ def catalog_selections(scope, rows):
         amount = re.search(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:[x×]\s*|new\s+)?$", preceding)
         names = "zero one two three four five six seven eight nine ten".split()
         quantity = (int(amount[1]) if amount[1].isdigit() else names.index(amount[1])) if amount else 1
-        result.append({"term":token,"qty":quantity,"exact":len(exact)==1,"options":[choice(r) for r in similar[:8]]})
+        result.append({"term":token,"qty":quantity,"exact":len(exact)==1,
+                       "auto":len(similar)==1 and corroborated(similar[0],requested),"options":[choice(r) for r in similar[:8]]})
     if not result and not models:
         # Description matches are offered for review. Shared nouns alone are too broad.
-        terms = set(re.findall(r"[a-z]{3,}", scope)) - set("the and for new furnish install replace damaged repair existing with door one two three that our this".split())
-        if len(terms) >= 2:
-            matches = [r for r in parts if terms <= set(re.findall(r"[a-z]{3,}", str(r.get("description","")).casefold()))]
+        if len(requested)>=2:
+            matches = [r for r in parts if requested <= part_words(str(r.get("description") or ""))]
             if matches:
-                result.append({"term":"catalog description","qty":1,"exact":False,"options":[choice(r) for r in matches[:8]]})
+                qty = re.search(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:new\s+)?(?:overhead|concealed|surface|door|closer|hinge|pivot|operator|lock)",scope)
+                names = "zero one two three four five six seven eight nine ten".split()
+                count = (int(qty[1]) if qty[1].isdigit() else names.index(qty[1])) if qty else 1
+                result.append({"term":"catalog description","qty":count,"exact":False,
+                               "auto":len(matches)==1 and corroborated(matches[0],requested),
+                               "options":[choice(r) for r in matches[:8]]})
     return result
 
 
@@ -51,6 +71,11 @@ def review_details(request, card):
     accounts = crm.list_customers() if crm else []
     key = company_key(card["customer"])
     exact = [r for r in accounts if key and key == company_key(r.get("company_name"))]
+    if not exact and len(trading_name(card["customer"]).split())>=2:
+        base=trading_name(card["customer"])
+        close=[r for r in accounts if trading_name(r.get("company_name"))==base]
+        if len(close)==1:
+            exact=close
     possible = exact or [r for r in accounts if key and len(key) >= 3 and
                          (" "+key+" ") in (" "+company_key(r.get("company_name"))+" ")]
     candidates = [{"id":r["id"],"name":r["company_name"],"address":r.get("address") or ""}
@@ -90,7 +115,7 @@ def summary(card, details):
         message.append("Parts catalog unavailable. Review parts and prices in the estimate.")
     for group in details["parts"]:
         options = ", ".join(p["code"] for p in group["options"])
-        message.append(("Catalog match: " if group["exact"] else "Review catalog options: ") + options)
+        message.append(("Catalog match: " if group["exact"] or group.get("auto") else "Review catalog options: ") + options)
     if not card.get("address"):
         message.append("Add the jobsite address in the estimate for sales tax.")
     if details["terms"]:

@@ -71,11 +71,12 @@ def suggested_intent(message):
         "sick means reporting an actual sick absence, form means filing field completion paperwork, "
         "schedule means assigning named staff to a visit. estimate means creating an estimate, send means sending an existing proposal, update means sending a customer update, "
         "catalog means appending requested wording or search terms to the description of an existing master catalog part, not editing an estimate line. stock means receiving parts or loading a van. crew means an instruction to tell the whole team of assigned staff their daily itinerary or reminding the team of their schedule. Distinguish internal crew from a customer ETA. Use none for questions, negations, hypothetical, informational or unrelated requests. "
-        "invoice means drafting a job invoice for completed work, purchase_order means preparing a supplier order, move means moving an existing visit. business_email means drafting standalone correspondence or asking a supplier for pricing. Use send for issuing an existing customer document and update for a scheduled customer ETA. research is a question about a public product or manufacturer manual. accounting covers the general accounting hub. sales_tax summarizes saved jobsite tax or reviews missing jobsite information. tax_calculation calculates tax on a stated taxable amount. employee_activity shows monthly document and field activity by employee. supplier_quotes is a question about tickets needing supplier pricing. Recognize these from meaning, including indirect conversational requests. Use none when more than one independent action is requested. For a move provide site, source_day and destination_day as exact excerpts only when the caller identifies each unambiguously. For a customer update provide body as the exact message clause including any conditions, exclusions or uncertainty. Never choose an identity, date or recipient or infer approval.",
+        "invoice means drafting a job invoice for completed work, purchase_order means preparing a supplier order, move means moving an existing visit. business_email means drafting standalone correspondence or asking a supplier for pricing. Use send for issuing an existing customer document and update for a scheduled customer ETA. research is a question about a public product or manufacturer manual. accounting covers the general accounting hub. sales_tax summarizes saved jobsite tax or reviews missing jobsite information. tax_calculation calculates tax on a stated taxable amount. employee_activity shows monthly document and field activity by employee. supplier_quotes is a question about tickets needing supplier pricing. Recognize these from meaning, including indirect conversational requests. Use none when more than one independent action is requested. For a move provide site, source_day and destination_day as exact excerpts only when the caller identifies each unambiguously. For a customer update provide body as the exact message clause including any conditions, exclusions or uncertainty. ticket_detail edits a specific job status, job description, office notes, jobsite address or an existing estimate/invoice reference on a ticket. A request to prepare a new document uses its own task. ticket_po sets an incoming customer PO reference on a dispatch, ticket_contact replaces its saved site contact. Use update for messaging a contact. personal_timecard records a field employee shift, including office staff entering hours for a named technician, lead or hybrid employee, and personal_leave requests my own days off. Never choose an identity, date or recipient or infer approval.",
         message,
     )
     kind=proposed.get("kind")
     allowed={"sick","form","estimate","send","update","stock","crew","catalog","schedule","move","invoice","purchase_order","research","accounting","sales_tax","tax_calculation","employee_activity","supplier_quotes","business_email"}
+    allowed.update({"ticket_detail","ticket_po","ticket_contact","personal_timecard","personal_leave"})
     if kind not in allowed or (question and kind not in {"research","accounting","sales_tax","tax_calculation","employee_activity","supplier_quotes"}):
         return "", {}
     fields={key:value.strip() for key in ("site","source_day","destination_day","body") if
@@ -87,6 +88,10 @@ def intent(message):
     from app.services.moses_spoken_office import office_intent
     from app.services.moses_pds_intake import detect
     from app.services.moses_business_mail import matches as business_email_request, history_request
+    from app.services import moses_ticket_fields, moses_personal_time
+    edit = moses_ticket_fields.intent(message) or moses_personal_time.intent(message)
+    if edit:
+        return edit
     if history_request(message):
         return "mail_history"
     if business_email_request(message):
@@ -507,6 +512,10 @@ def handle(request, payload):
                 "task_version": 0,
             }
         t = state.get("task")
+        if t and t["kind"] == kind and kind in {"ticket_detail","ticket_po","ticket_contact"}:
+            t = None
+        if t and t["kind"]==kind=="form" and re.search(r"\b(?:completion|recommendation) (?:form|report)\b",m,re.I) and schedule.NUMBER.search(m):
+            t=None
         if t and t["kind"] == kind == "business_email":
             t = None
         if t and t["kind"]==kind=="delivery" and not upload and re.match(
@@ -575,7 +584,7 @@ def handle(request, payload):
             interpreted=True
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
-        schedule_answer = t and t["kind"] in {"schedule", "move", "return_visit", "skills"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
+        schedule_answer = t and t["kind"] in {"schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
         if lookup and not answering_email and not schedule_answer and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
             answer, memo = schedule.lookup(request, m, state.get("schedule"))
             state["schedule"] = memo
@@ -594,7 +603,7 @@ def handle(request, payload):
             return answer
         if not t and not kind and not interpreted and path.exists():
             kind,semantic_fields = suggested_intent(m)
-        resume = re.fullmatch(r"(?:resume|continue|go back to) (?:my |the |that )?(estimate|invoice|purchase_order|schedule|move|form|update|send|catalog|sick|crew|stock|return_visit|directory|skills|delivery|attachment|business_email)(?: task| draft)?[.!]?",m,re.I)
+        resume = re.fullmatch(r"(?:resume|continue|go back to) (?:my |the |that )?(estimate|invoice|purchase_order|schedule|move|form|update|send|catalog|sick|crew|stock|return_visit|directory|skills|delivery|attachment|business_email|ticket_po|ticket_contact|ticket_detail|personal_leave|personal_timecard|employee_activity)(?: task| draft)?[.!]?",m,re.I)
         dismiss=re.fullmatch(r"dismiss paused ([a-z_]+)[.!]?",m,re.I)
         if dismiss and dismiss[1] in state.get("paused",{}):
             old=state["paused"].pop(dismiss[1])
@@ -661,10 +670,14 @@ def handle(request, payload):
         sources = []
         navigation = []
         report_only = False
+        updated_job = None
+        paperwork_changed = False
         changed_part = None
         choices=[]
         evidence=""
-        confirm = bool(YES.fullmatch(original)) and t and t.get("review") and not upload
+        update_yes = t and t["kind"] in {"ticket_detail","ticket_contact","ticket_po"} and re.fullmatch(
+            r"yes[, ]+(?:please )?update (?:it|the ticket|the job)[.! ]*",original,re.I)
+        confirm = bool(YES.fullmatch(original) or update_yes) and t and t.get("review") and not upload
         if t and cancel:
             if t.get("proposal") and t["kind"] in ("update", "send"):
                 cancel_proposal(request, t)
@@ -706,7 +719,18 @@ def handle(request, payload):
                 t["inputs"] = (t["inputs"] + [m])[-12:]
             try:
                 from app.services import moses_pds_intake as intake_tasks
-                if t["kind"] == "mail_history":
+                if t["kind"] in {"ticket_detail","ticket_po","ticket_contact"}:
+                    from app.services.moses_ticket_fields import advance as edit_ticket
+                    answer=edit_ticket(request,t,m,confirm,ctx.job_id)
+                    updated_job=t.pop("updated_job",None)
+                elif t["kind"] in {"personal_timecard","personal_leave"}:
+                    from app.services.moses_personal_time import advance as file_time
+                    answer=file_time(request,t,m,confirm)
+                    if confirm or t.get("finished"):
+                        leave=t["kind"]=="personal_leave"
+                        navigation=[{"label":"Open Time Off" if leave else "Open Time Card",
+                                     "target":"time_off" if leave else "time_card"}]
+                elif t["kind"] == "mail_history":
                     from app.services.moses_business_mail import lookup as mail_lookup
                     answer, mail_matches = mail_lookup(request, m)
                     t["finished"] = True
@@ -749,9 +773,9 @@ def handle(request, payload):
                     answer=standalone(request,t,m)
                 elif t["kind"] in {"sales_tax", "tax_calculation", "employee_activity"}:
                     from app.services.moses_data_center import answer as data_center_answer
-                    answer, navigation = data_center_answer(request,t["kind"],m)
+                    answer, navigation = data_center_answer(request,t["kind"],m,t)
                     report_only=True
-                    t["finished"]=True
+                    t["finished"]=not t.get("wait")
                 elif t["kind"] == "accounting":
                     from app.services.moses_office_lookup import accounting
                     answer=accounting(request,m)
@@ -793,10 +817,14 @@ def handle(request, payload):
                         ),
                         confirm,
                     )
+                paperwork_changed=bool(confirm and t["kind"] in {"form","personal_timecard","personal_leave"})
                 if t.get("job"):
                     state["last_job"] = t["job"]
                 standalone_card = t.pop("standalone_card",None)
                 office_card=t.pop("office_card",None)
+                purchase_editor = t.pop("purchase_editor", None)
+                if purchase_editor:
+                    navigation = [{"target": "purchase_editor", "label": "Review purchase order", "editor": purchase_editor}]
                 sources=t.pop("sources",[])
                 t["last_question"]=answer
                 changed_part = t.pop("catalog_changed", None)
@@ -822,6 +850,8 @@ def handle(request, payload):
             response["business_email_matches"] = mail_matches
         if mail_draft_id:
             response["business_email_id"] = mail_draft_id
+        if paperwork_changed:
+            response["paperwork_changed"]=True
         if schedule_changed:
             response["schedule_changed"]=True
         if t:
@@ -845,6 +875,8 @@ def handle(request, payload):
             response["standalone_estimate"]=standalone_card
             response["estimate_review"]=intake.review_details(request,standalone_card)
             response["answer"]=intake.summary(standalone_card,response["estimate_review"]) + (f"\nSay “resume {previous_kind}” to return to your previous task." if switched else "")
+        if updated_job:
+            response["updated_dispatch"]=updated_job
         if changed_part:
             response["catalog_part_updated"] = changed_part
         if t and t.get("draft_card"):

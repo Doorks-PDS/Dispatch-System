@@ -15,7 +15,10 @@ def _store(request: Request):
 
 
 def _require(request: Request, x_api_key: Optional[str]):
-    return request.app.state.require_key(x_api_key)
+    role = request.app.state.require_key(x_api_key)
+    if role in {"tech", "lead", "hybrid"}:
+        raise HTTPException(403, "Sign in to access your own time off.")
+    return role
 
 
 def _auth_user(request: Request):
@@ -87,7 +90,8 @@ def list_timeoff(request: Request, x_api_key: Optional[str] = Header(default=Non
     if not employee_name and employee:
         employee_name = employee
     if role in {"tech", "lead"}:
-        employee_name = _self_name(request)
+        return {"ok": True, "items": _store(request).list_items(employee_name=_self_name(request), status=status,
+                                                                  limit=limit, exact_owner=True)}
     return {"ok": True, "items": _store(request).list_items(employee_name=employee_name, status=status, limit=limit)}
 
 
@@ -115,7 +119,7 @@ def update_timeoff(request: Request, item_id: str, payload: TimeOffUpdate, x_api
         _require(request, x_api_key)
     update = payload.dict(exclude_unset=True)
     if role in {"tech", "lead"}:
-        items = _store(request).list_items(employee_name=_self_name(request), limit=5000)
+        items = _store(request).list_items(employee_name=_self_name(request), limit=5000, exact_owner=True)
         target = next((x for x in items if str(x.get("id") or "") == str(item_id)), None)
         if not target:
             raise HTTPException(status_code=403, detail="You can only edit your own time off requests")
@@ -137,7 +141,7 @@ def delete_timeoff(request: Request, item_id: str, x_api_key: Optional[str] = He
     if not user:
         _require(request, x_api_key)
     if role in {"tech", "lead"}:
-        items = _store(request).list_items(employee_name=_self_name(request), limit=5000)
+        items = _store(request).list_items(employee_name=_self_name(request), limit=5000, exact_owner=True)
         target = next((x for x in items if str(x.get("id") or "") == str(item_id)), None)
         if not target:
             raise HTTPException(status_code=403, detail="You can only delete your own time off requests")

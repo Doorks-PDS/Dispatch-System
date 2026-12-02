@@ -1,4 +1,5 @@
 """Prepare reviewed working documents using the same evidence and builders as the office."""
+from app.services.pds_roles import may_purchase
 import re
 
 from fastapi import HTTPException
@@ -50,7 +51,7 @@ def order_fields(request, t, message):
     for model in dict.fromkeys(MODEL.findall(message)):
         if re.fullmatch(r"(?:RE|JS)\d{5,}|\d+(?:am|pm|hrs?)",model,re.I):
             continue
-        choices = sources.search_parts(request,model)["matches"]
+        choices = sources._search_parts(request,model)["matches"]
         exact = [r for r in choices if r["part_number"].casefold()==model.casefold()]
         if len(exact)>1:
             return f"More than one catalog part uses {model}. Choose its exact variant in the purchase order editor."
@@ -86,8 +87,14 @@ def order_fields(request, t, message):
 
 
 def advance(request,t,message,job,commit):
-    drafts._guard(request)
     kind = t["kind"]
+    handoff = kind == "purchase_order" and request.state.auth_role != "office_admin"
+    if handoff:
+        if (request.session.get("active_platform") != "pds" or not request.state.auth_user
+                or not may_purchase(request, "pds")):
+            raise HTTPException(403, "PDS purchasing access required.")
+    else:
+        drafts._guard(request)
     fields=t["fields"]
     location=f"{job['customer']} · #{job['job_number']}" if job else "Shop / van stock"
     if kind=="invoice":
@@ -97,6 +104,10 @@ def advance(request,t,message,job,commit):
             return f"Job #{job['job_number']} is {job.get('status') or 'open'}. Open its invoice draft when the ticket is ready for billing."
     request.state.moses_user_inputs = t["inputs"]
     if commit:
+        if handoff:
+            built = purchasing._build_order(request, job, fields, for_stock=job is None)
+            t["purchase_editor"] = built["editor"]
+            return f"Your PO is ready to review in Purchasing · {location}. Open the editor to finish and save it."
         if t.get("existing"):
             card=drafts.update_draft(request,t["existing"]["id"],t["existing"]["version"], fields)["draft"]
         else:
@@ -118,7 +129,10 @@ def advance(request,t,message,job,commit):
         fields.update(patch)
     if (t.get("existing") or t.get("review")) and fields==before:
         return ask(t,"revision","What should I change in this draft? You can give the hours, terms, completed work, or a purchase item and quantity.")
-    built=drafts._build(request,kind,job,fields,t["inputs"])
+    if handoff:
+        built = purchasing._build_order(request, job, fields, for_stock=job is None)
+    else:
+        built = drafts._build(request,kind,job,fields,t["inputs"])
     title="Supplier PO" if kind=="purchase_order" else "Invoice"
     editor=built["editor"]
     lines=[f"{title} draft · {location}"]

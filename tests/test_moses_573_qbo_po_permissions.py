@@ -69,7 +69,8 @@ def test_other_workspaces_enforce_current_po_access(tmp_path):
 
 def test_purchase_order_ui_has_view_only_staff_controls_and_pds_form_handoff():
     js=(Path(__file__).parents[1]/'static/app.js').read_text()
-    assert "const canManagePO=['office','office_admin'].includes" in js
+    assert "const canManagePO=canManagePurchases(platform)" in js
+    assert "isOfficeUser() || (platform === 'pds' && currentUser?.accountRole === 'hybrid')" in js
     assert "q('upoNew').hidden=!canManagePO" in js
     assert "poEmailButton.hidden=!canManagePO" in js
     assert "...(canManagePO?[['Edit',()=>edit(item)]]:[])" in js

@@ -23,6 +23,7 @@ def source(c, kind, number, issued=False):
         snap = c.sent(doc)["snapshot"]
         snap["pdf_sha256"] = sha256((c.folder/doc["filename"]).read_bytes()).hexdigest()
     c.save()
+    c.request.session["pds_office_report_user"]="user-jason"
     c.request.session["accounting_pin_user"]="user-jason"
     return doc,job
 
@@ -139,6 +140,6 @@ def test_named_employee_with_no_activity_and_chat_privacy(ctx):
     ctx.users.append({"id":"a","name":"Alfredo Lemus"});ctx.save()
     text,_=moses.answer(ctx.request,"employee_activity","How many invoices did Alfredo send in November 2026?")
     assert "Alfredo Lemus" in text and "0 invoices" in text and "Jason" not in text
-    ctx.request.session.pop("accounting_pin_user")
+    ctx.request.session.pop("pds_office_report_user")
     text,_=moses.answer(ctx.request,"sales_tax","Show sales tax by city for November 2026")
     assert "unlock" in text and "$" not in text

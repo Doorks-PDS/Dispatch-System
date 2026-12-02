@@ -249,12 +249,16 @@ def _part_summary(request, row):
 
 def search_parts(request, query):
     _guard(request)
+    return _search_parts(request, query)
+
+
+def _search_parts(request, query):
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 200:
         raise HTTPException(422, 'Search saved parts using 1–200 characters')
     terms = _search_key(query).split()
     if not terms:
         raise HTTPException(422, 'Enter a part number, manufacturer or description')
-    rows = read_catalog(request)
+    rows = _catalog_rows(request)
     identities = {}
     for row in rows:
         key = catalog_identity(row)

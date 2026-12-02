@@ -66,7 +66,7 @@ class TimeOffStore:
         self._save(data)
         return item, True
 
-    def list_items(self, employee_name: str = "", status: str = "", limit: int = 500) -> List[Dict[str, Any]]:
+    def list_items(self, employee_name: str = "", status: str = "", limit: int = 500, *, exact_owner: bool = False) -> List[Dict[str, Any]]:
         items = self._load().get("items", [])
         out: List[Dict[str, Any]] = []
         emp = employee_name.strip().lower()
@@ -74,7 +74,8 @@ class TimeOffStore:
         for item in items:
             if not isinstance(item, dict):
                 continue
-            if emp and emp not in str(item.get("employee_name") or "").lower():
+            name = str(item.get("employee_name") or "").strip().lower()
+            if (exact_owner and (not emp or emp != name)) or (emp and emp not in name):
                 continue
             if stat and stat != str(item.get("status") or "").lower():
                 continue
@@ -102,9 +103,20 @@ class TimeOffStore:
         }
 
     @transactional
-    def create_item(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def create_item(self, payload: Dict[str, Any], *, operation_id: str = "") -> Dict[str, Any]:
         data = self._load()
+        if operation_id:
+            for existing in data["items"]:
+                if existing.get("moses_operation")==operation_id:
+                    return existing
+                if (existing.get("employee_name","").casefold()==payload["employee_name"].casefold()
+                    and existing.get("status") in {"pending","approved"}
+                    and existing.get("start_date","")<=payload["end_date"]
+                    and (existing.get("end_date") or existing.get("start_date",""))>=payload["start_date"]):
+                    raise ValueError("You already have a request overlapping these dates. Review Time Off.")
         item = self._new_item(payload)
+        if operation_id:
+            item["moses_operation"]=operation_id
         data["items"].append(item)
         self._save(data)
         return item

@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import os
+from app.services.pds_roles import effective_role
 from pathlib import Path
 from typing import Optional, Tuple, List, Dict, Any
 
@@ -40,6 +41,7 @@ from app.routers.pds_purchase_orders import router as pds_purchase_orders_router
 from app.routers.pds_van_stock import router as pds_van_stock_router
 from app.routers.calendar import router as calendar_router
 from app.routers.pds_scheduling import router as pds_scheduling_router
+from app.routers import pds_personal_paperwork
 
 from app.services.notifications_store import NotificationsStore
 from app.routers.notifications import router as notifications_router
@@ -131,7 +133,7 @@ def require_key(x_api_key: Optional[str], request: Optional[Request] = None) -> 
                 if user_id:
                     raw = app.state.users_store.get_by_id(user_id)
                     if raw and raw.get("active", True):
-                        role = str(raw.get("role") or "tech")
+                        role = effective_role(raw.get("role") or "tech")
             except Exception:
                 role = None
     if not role:
@@ -194,6 +196,7 @@ app = FastAPI(title="Doorks", version="6.7.0")
 app.state.project_root = str(PROJECT_ROOT)
 app.state.repo_data_dir = str(REPO_DATA_DIR)
 app.state.data_dir = str(DATA_DIR)
+pds_personal_paperwork.initialize(DATA_DIR)
 app.state.require_key = require_key
 app.state.calendar_store = CalendarStore(PROJECT_ROOT)
 app.state.legacy_store = LegacyStore(PROJECT_ROOT)
@@ -232,6 +235,7 @@ app.include_router(document_vault_router)
 app.include_router(accounting_ledger_router)
 app.include_router(calendar_router)
 app.include_router(pds_scheduling_router)
+app.include_router(pds_personal_paperwork.router)
 app.include_router(data_router)
 app.include_router(pds_technical_library_router)
 from app.routers.pds_catalog_import import router as pds_catalog_import_router
@@ -319,8 +323,9 @@ class AuthContextMiddleware(BaseHTTPMiddleware):
                         "email": raw.get("email", ""),
                         "role": raw.get("role", "tech"),
                         "active": bool(raw.get("active", True)),
+                        "created_at": raw.get("created_at", ""),
                     }
-                    role = str(user.get("role") or "tech")
+                    role = effective_role(user.get("role") or "tech")
         except Exception:
             user = None
             role = None

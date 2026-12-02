@@ -2,7 +2,8 @@
 .moses-quick-dock[hidden],.moses-quick-dock [hidden] {display:none!important}
 .moses-quick-dock #workspaceMosesBubble {position:static!important;min-height:44px;box-sizing:border-box}
 body:has(.overlay[data-moses-chat-ticket]) .moses-quick-dock {z-index:11255}
-body[data-platform="pds"]:has(.overlay #part_lookup) .moses-quick-dock {z-index:11265}
+body[data-platform="pds"]:has(.overlay #part_lookup) .moses-quick-dock {z-index:11365}
+body[data-platform="pds"]:has(.overlay [data-moses-document-job]) #workspaceMosesPanel {z-index:11366!important}
 .moses-quick-orb {display:grid;place-items:center;padding:0;width:44px;height:44px;cursor:pointer;touch-action:manipulation;border-radius:50%;border:1px solid #aac8bb;background:#f5faf7;box-shadow:0 3px 12px #193f341f}
 .moses-quick-orb .moses-orb {width:26px;height:26px;pointer-events:none}
 .moses-quick-orb .moses-orb:after {inset:-3px;border-width:1px}

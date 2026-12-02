@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.pds_roles import ACCOUNT_ROLES
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -8,7 +9,7 @@ from app.services import login_guard
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-ROLES = ["office_admin", "office", "tech", "lead"]
+ROLES = ACCOUNT_ROLES
 
 
 class LoginRequest(BaseModel):

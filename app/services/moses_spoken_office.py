@@ -68,7 +68,8 @@ def decision(t):
         return None
     action = {"business_email":"send email", "update":"send text" if t["fields"].get("channel")=="sms" else "send email",
               "send":"send email","move":"move visit","schedule":"save schedule","estimate":"save estimate",
-              "invoice":"save draft","purchase_order":"save draft","crew":"send schedules"}.get(t["kind"], "confirm")
+              "invoice":"save draft","purchase_order":"save draft","crew":"send schedules","ticket_po":"update PO","ticket_contact":"update contact",
+              "ticket_detail":"update ticket","form":"file form","personal_timecard":"save timecard","personal_leave":"request time off"}.get(t["kind"], "confirm")
     return {"approve":"Yes, " + action, "decline":"No, cancel"}
 
 

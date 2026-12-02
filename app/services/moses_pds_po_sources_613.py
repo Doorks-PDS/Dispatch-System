@@ -221,16 +221,17 @@ def _catalog_cost(part, supplier):
 
 
 def build_purchase_order(request, job: dict, details: dict) -> dict:
+    _guard(request)
     return _build_order(request, job, details, for_stock=False)
 
 
 def build_stock_order(request, details: dict) -> dict:
+    _guard(request)
     return _build_order(request, None, details, for_stock=True)
 
 
 def _build_order(request, job, details, *, for_stock):
     """Build an unnumbered editable PO draft from verified PDS sources."""
-    _guard(request)
     if not isinstance(details, dict) or set(details) - DETAIL_FIELDS:
         raise HTTPException(422, "Unsupported purchase-order draft field")
     job = {} if for_stock else _verified_job(request, job)
@@ -261,12 +262,12 @@ def _build_order(request, job, details, *, for_stock):
     editor_lines = []
     parts_sources = []
     seen = set()
-    from app.services.moses_pds_document_sources_613 import resolve_catalog_part, catalog_identity
+    from app.services.moses_pds_document_sources_613 import _resolve_catalog_part, catalog_identity
     selected_anchors = []
     for line in lines:
         if not isinstance(line, dict):
             raise HTTPException(422, "Invalid purchase-order line")
-        selected = resolve_catalog_part(request, line["part_id"]) if line.get("part_id") else None
+        selected = _resolve_catalog_part(request, line["part_id"]) if line.get("part_id") else None
         selected_anchors.append(str(selected.get("part_number") or "") if selected else str(line.get("item") or line.get("part_number") or line.get("description") or ""))
     for index, line in enumerate(lines, 1):
         if not isinstance(line, dict) or set(line) - LINE_FIELDS:
@@ -277,7 +278,7 @@ def _build_order(request, job, details, *, for_stock):
         source = {"line": index, "part_id": part_id}
         part = None
         if part_id:
-            part = resolve_catalog_part(request, part_id)
+            part = _resolve_catalog_part(request, part_id)
             part_id = catalog_identity(part)
             if part_id in seen:
                 raise HTTPException(422, "Combine duplicate selected parts into one line")

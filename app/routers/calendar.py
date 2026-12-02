@@ -208,7 +208,8 @@ def update_job(request: Request, job_id: str, payload: JobUpdate, x_api_key: Opt
 
 @router.delete("/jobs/{job_id}")
 def delete_job(request: Request, job_id: str, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    if _require(request, x_api_key) not in {"office", "office_admin"}:
+        raise HTTPException(403, "Office access is required to delete a job.")
     try:
         _store(request).delete_job(job_id)
         return {"ok": True}

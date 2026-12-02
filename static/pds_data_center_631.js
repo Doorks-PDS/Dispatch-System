@@ -15,7 +15,7 @@ window.PdsSalesTax = (() => {
     const node = el('input');
     node.type=type;node.value=value;node.className='input';return node;
   }
-  function mount(host, api, month, unlock, initial = {}) {
+  function mount(host, api, month, unlock, initial = {}, unlockPayments, admin) {
     const section=el('section',undefined,'card pds-tax');
     const form=el('form');
     const period=el('select');
@@ -29,7 +29,16 @@ window.PdsSalesTax = (() => {
     const csv=el('a','Export CSV','btn');csv.hidden=true;
     form.append(csv);
     const content=el('div');
-    section.append(el('h3','Sales Tax'),form,content);host.replaceChildren(section);
+    const top=el('header'), lock=el('button','Lock','btn');
+    lock.type='button';lock.hidden=true;
+    lock.onclick=async()=>{
+      lock.disabled=true;
+      try {await api('/pds-office-reports/lock',{method:'POST'});await load();}
+      catch(error){content.prepend(el('p',String(error.message||error),'hint'));}
+      finally{lock.disabled=false;}
+    };
+    top.append(el('h3','Sales Tax'),lock);
+    section.append(top,form,content);host.replaceChildren(section);
     let serial=0;
     function render(data) {
       const summary=el('div',undefined,'pds-tax-metrics');
@@ -39,9 +48,15 @@ window.PdsSalesTax = (() => {
       for (const [name,key] of metrics) {
         const cell=el('div');cell.append(el('span',name),el('strong',money(data.totals[key])));summary.append(cell);
       }
-      content.replaceChildren(summary,el('p','Invoices and estimates use the document date and saved rate. Payments use the recorded payment date. The tax share allocates each matched payment proportionally, up to the invoice total.','hint'));
-      if (!data.payments_visible) content.append(el('p','Payment details are available to office administrators.','hint'));
-      for (const [message, count] of Object.entries(data.warnings||{})) content.append(el('p',message+' · '+count,'hint'));
+      const notes=el('details',undefined,'pds-report-notes');
+      notes.append(el('summary','Report details'),el('p','Issued tax uses the saved invoice date and rate. Quotes show forecast tax. Payments use the recorded payment date and allocate tax proportionally up to the invoice total.','hint'));
+      for (const [message,count] of Object.entries(data.warnings||{})) notes.append(el('p',message+' · '+count,'hint'));
+      if(!data.payments_visible && admin){
+        const payments=el('button','Unlock payment details','btn');
+        payments.type='button';payments.onclick=async()=>{if(await unlockPayments())load();};
+        notes.append(payments);
+      }
+      content.replaceChildren(summary,notes);
       if(data.review_count){
         const review=el('details');review.append(el('summary',data.review_count+' records need review'));
         for(const row of data.rows.filter(r=>r.status||r.city==='Jobsite needs review')){
@@ -62,16 +77,17 @@ window.PdsSalesTax = (() => {
         const details=el('details'), header=el('summary');
         const rows=groups.get(JSON.stringify([city.city,city.rate]))||[];
         header.append(el('strong',city.city+(city.rate!==''?' · '+city.rate+'%':'')),
-                      el('span',money(city.invoice_tax)+' invoiced tax · '+rows.length+' records'));
+                      el('span',money(city.invoice_tax)+' invoiced'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' forecast':'')+' · '+rows.length+(rows.length===1?' record':' records')));
         details.append(header);
         for (const row of rows) {
           const item=el('article'),title=el('strong',row.kind+' · '+(row.number||'No invoice reference'));
-          item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number,row.address].filter(Boolean).join(' · ')));
+          item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number].filter(Boolean).join(' · ')));
+          if(row.address)item.append(el('small',row.address));
           const amounts=[['Taxable',row.taxable],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
                          ['Forecast tax',row.estimate_tax],['Payment',row.payments],['Tax share',row.payment_tax_share]];
           item.append(el('span',amounts.filter(([,v])=>v!==undefined).map(([k,v])=>k+' '+money(v)).join(' · ')));
           if(row.status)item.append(el('small',row.status));
-          if(row.filename) {const link=el('a','View document');link.href='/documents/download/'+encodeURIComponent(row.filename)+'?inline=1';link.target='_blank';link.rel='noopener';item.append(link);}
+          if(row.filename) {const link=el('a','View document','btn pds-source-link');link.href='/documents/download/'+encodeURIComponent(row.filename)+'?inline=1';link.target='_blank';link.rel='noopener';item.append(link);}
           details.append(item);
         }
         content.append(details);
@@ -84,16 +100,16 @@ window.PdsSalesTax = (() => {
       if(period.value==='month')query.set('month',m.value);
       if(period.value==='year')query.set('year',y.value);
       if(period.value==='range'){query.set('start',from.value);query.set('end',through.value);}
-      csv.hidden=true;csv.removeAttribute('href');
+      lock.hidden=true;csv.hidden=true;csv.removeAttribute('href');
       content.replaceChildren(el('p','Loading tax records…','hint'));
       try {
         const data=await api('/pds-office-reports/sales-tax?'+query);
         if(!section.isConnected||serial!==token)return;
-        render(data);csv.href='/pds-office-reports/sales-tax.csv?'+query;csv.hidden=false;
+        render(data);lock.hidden=false;csv.href='/pds-office-reports/sales-tax.csv?'+query;csv.hidden=false;
       } catch(error) {
         if(!section.isConnected||serial!==token)return;
         content.replaceChildren(el('p',String(error.message||error),'hint'));
-        const retry=el('button',/PIN/i.test(String(error))?'Unlock accounting':'Retry','btn');
+        const retry=el('button',/PIN/i.test(String(error))?'Unlock Sales Tax':'Retry','btn');
         retry.type='button';retry.onclick=async()=>{if(!/PIN/i.test(String(error))||await unlock())load();};
         content.append(retry);
       }

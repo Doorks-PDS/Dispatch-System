@@ -6,6 +6,7 @@ are not yet verified. Never retry ambiguous SMTP delivery automatically.
 from __future__ import annotations
 import hashlib
 import io
+from app.services.pds_roles import may_purchase
 import json
 import os
 import re
@@ -33,7 +34,7 @@ def _now():
 def _guard(request, platform, *, require_send_enabled=True):
     if platform not in ('doorks', 'sdc', 'pds'):
         raise HTTPException(400, 'Unknown business platform')
-    if not getattr(request.state, 'auth_user', None) or getattr(request.state, 'auth_role', None) not in ('office_admin', 'office') or request.session.get('active_platform') != platform:
+    if not getattr(request.state, 'auth_user', None) or not may_purchase(request, platform) or request.session.get('active_platform') != platform:
         raise HTTPException(403, 'Active workspace Office or Office Admin required')
     if require_send_enabled and os.getenv('MOSES_PO_SEND_ENABLED', '').lower().strip() != 'true':
         raise HTTPException(503, 'Purchase-order email sending is disabled')

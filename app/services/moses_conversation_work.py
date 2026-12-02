@@ -130,8 +130,13 @@ def completion(request, t, m, job, commit):
             or wait == "date"
             or re.search(r"\b(?:today|yesterday|tomorrow)\b|\d{4}-\d\d-\d\d", m, re.I)
         ):
-            when, _ = date_range(m)
-            d["date"] = when or ""
+            reference=t.get("schedule_ref") or {}
+            if reference.get("selected"):
+                d["date"]=reference["day"]
+            else:
+                from app.services.moses_personal_time import dates
+                stated=dates(m)
+                d["date"]=stated[0] if len(stated)==1 else "" if stated else (date_range(m)[0] or "")
         if re.search(
             r"\b(?:job (?:is |was )?complete[d]?|mark (?:it |the job )?complete)\b",
             m,
@@ -185,9 +190,15 @@ def completion(request, t, m, job, commit):
         raise HTTPException(
             409, "The job changed. Review the form again before filing."
         )
-    row = request.app.state.calendar_store.add_completion_form(
-        job["id"], d, command_id=t["id"], editor=editor_fields(request)
-    )
+    from app.services.file_transaction import file_transaction
+    from app.services.moses_schedule_lookup import current_target
+    store=request.app.state.calendar_store
+    with file_transaction(store.path):
+        latest=store.get_job(job["id"])
+        if (not visible_job(request,latest) or latest.get("status")!=d["job_status"]
+                or latest.get("kind")!=d["kind"] or not current_target(request,t)):
+            raise HTTPException(409,"This visit or its crew changed. Review the form again before filing.")
+        row=store.add_completion_form(job["id"],d,command_id=t["id"],editor=editor_fields(request))
     return f"Filed the {'recommendation' if lead else 'completion'} form on job #{job['job_number']}. Form {row['id']}. Job status: {row['status_update']}."
 
 
@@ -775,7 +786,28 @@ def advance(request, t, m, pointer, commit):
                 ]
                 if len(docs) == 1:
                     pointer = docs[0].get("job_id")
-        job, question = find_job(request, t, m, pointer)
+        selector=m
+        if kind=="form" and not t.get("job"):
+            from app.services import moses_schedule_lookup as schedule
+            from app.services.moses_visit_moves import NAMED_DATE, parse_day
+            # Resolve the technician's stated day against assigned visits, including
+            # additional visit days. A spelled-out date may include a weekday.
+            def named_day(match):
+                return parse_day(match[0],"source") or match[0]
+            pattern=r"(?:(?:"+"|".join(schedule.WEEK)+r"),?\s+)?(?:"+NAMED_DATE.pattern+r")"
+            selector=re.sub(pattern,named_day,m,flags=re.I)
+            if pointer and schedule.DAY.search(selector) and re.search(r"\b(?:this|current|open) (?:job|ticket)\b",selector,re.I):
+                active=request.app.state.calendar_store.get_job(pointer)
+                if not visible_job(request,active):
+                    return ask(t,"job","Which assigned visit should I use? Give me its job number and date.")
+                if not schedule.NUMBER.search(selector):
+                    selector += " job #"+str(active.get("job_number") or "")
+                pointer=""
+            if NAMED_DATE.search(selector):
+                return ask(t,"job","Which visit date should I use? Give me the date as YYYY-MM-DD.")
+        job, question = find_job(request, t, selector, pointer)
+        if kind=="form" and job and t.get("schedule_ref",{}).get("selected"):
+            t["fields"]["date"]=t["schedule_ref"]["day"]
         if not job:
             return question + (" For inventory, say “shop stock”." if kind=="purchase_order" else "")
         if was_waiting:

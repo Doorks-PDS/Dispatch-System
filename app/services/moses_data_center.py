@@ -80,14 +80,16 @@ def calculate(request, text):
     return f"On a taxable subtotal of ${subtotal:,.2f}, {percent:g}% gives ${tax:,.2f} sales tax and ${subtotal+tax:,.2f} including tax. Based on {source}."
 
 
-def answer(request, kind, message):
+def answer(request, kind, message, task=None):
     target = "employee_activity" if kind=="employee_activity" else "sales_tax"
     link = {"target":target,"label":"Open "+("Employee Activity" if target=="employee_activity" else "Sales Tax")}
     number = re.search(r"\b(?:JS|RE)\d+\b", message, re.I) if kind == "sales_tax" else None
     if kind == "tax_calculation":
         return calculate(request,message), []
     try:
-        period = period_for(message)
+        fields = task["fields"] if task is not None else {}
+        followup = kind == "employee_activity" and task and task.get("wait") == "employee"
+        period = fields["period"] if followup else period_for(message)
         if number and not re.search(r"\b(?:month|year|from|between|20\d\d)\b",message,re.I):
             period = {"period":"all"}
         pds_tax_report.bounds(**period)
@@ -109,13 +111,34 @@ def answer(request, kind, message):
         names = sorted(n for n in known if n)
         def mentioned(name):
             return re.search(r"\b"+re.escape(name)+r"\b", message, re.I)
+        from app.services.moses_visit_tasks import crew_member
+        subject = re.search(r"\bdid\s+([\w’' -]+?)\s+(?:send|prepare|complete|upload)\b",message,re.I)
+        query = message.strip(" .!?") if followup else (subject[1] if subject else "")
         selected = [n for n in names if mentioned(n)]
-        if not selected:
+        if query and query.casefold() not in {"we", "they", "staff", "everyone"}:
+            selected = [p["name"] for p in crew_member(query, [{"name":n} for n in names])]
+            if len(selected) != 1:
+                if task is not None:
+                    fields.setdefault("question",message)
+                    fields["period"] = period
+                    task["wait"] = "employee"
+                return ("Which employee did you mean? "+", ".join(selected)+"." if selected else
+                        "Which saved employee should I look up?"), [link]
+        elif not selected:
             selected = [n for n in names if mentioned(n.split()[0])]
-            if len(selected)>1 and len({n.split()[0].casefold() for n in selected}) < len(selected):
-                return "Which employee did you mean? "+", ".join(selected)+".", [link]
-        if not selected and re.search(r"\bdid\s+(?!we\b|they\b|staff\b|everyone\b)\w+(?: \w+)? (?:send|prepare|complete|upload)\b",message,re.I):
-            return "Which saved employee should I look up?", [link]
+        question = fields.get("question",message) if followup else message
+        if task is not None:
+            task.pop("wait",None)
+        if re.search(r"\bapproved\b",question,re.I) and re.search(r"\bestimates?\b",question,re.I):
+            scope = [r for r in data["items"] if r["kind"]=="estimate" and
+                     (not selected or r["employee"] in selected)]
+            sent = [r for r in scope if r["sent"]]
+            approved = [r for r in sent if r["approved"] is True]
+            who = " and ".join(selected) or "PDS"
+            nums = ", ".join(row["number"] for row in approved[:12])
+            label = date.fromisoformat(period["month"]+"-01").strftime("%B %Y")
+            return (f"{who} sent {len(sent)} estimate(s) in {label}. "
+                    f"{len(approved)} of those are currently approved." + (" " + nums if nums else "")), [link]
         lines = [period["month"]+" · Employee Activity"]
         for name in sorted(selected or employees, key=lambda n:-(employees[n]["estimate"]+employees[n]["invoice"]))[:12]:
             c = employees[name]
@@ -125,7 +148,7 @@ def answer(request, kind, message):
         data = pds_tax_report.report(request, **period)
     except HTTPException as exc:
         if exc.status_code==403 and "pin" in str(exc.detail).lower():
-            return "Open Sales Tax and unlock accounting with your PIN to see the figures.", [link]
+            return "Open Sales Tax and unlock it with the office report PIN to see the figures.", [link]
         raise
     def money(value):
         return f"${Decimal(value):,.2f}"

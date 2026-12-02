@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib, json, os, re, uuid
 from copy import deepcopy
+from app.services.pds_roles import is_hybrid, may_purchase
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -36,13 +37,19 @@ def _actor(request: Request):
     if not identity or not name:
         raise HTTPException(401, 'Signed-in employee identity unavailable')
     return {'id': identity[:160], 'name': name[:160],
-            'role': str(getattr(request.state, 'auth_role', '') or '')[:50]}
+            'role': str(user.get('role') or getattr(request.state, 'auth_role', '') or '')[:50]}
 
 
 def _office_guard(request: Request):
     _guard(request)
     if getattr(request.state, 'auth_role', None) not in ('office', 'office_admin'):
         raise HTTPException(403, 'Only Office and Office Admin can manage purchase orders')
+
+
+def _purchasing_guard(request):
+    _guard(request)
+    if not may_purchase(request, "pds"):
+        raise HTTPException(403, "PDS purchasing access required")
 
 
 def _paths(request: Request, *, create=True):
@@ -125,6 +132,12 @@ def _order_data(request: Request, data: dict, *, existing=None, verified_job=Non
                'Submitted', 'Partially Received', 'Billed', 'Paid'}
     if state not in allowed and not (existing and state == str(existing.get('status') or '').strip()):
         raise HTTPException(422, 'Choose a valid purchase-order status')
+    if is_hybrid(request):
+        prior = existing or {}
+        if ((str(cleaned.get("payment_status") or "") != str(prior.get("payment_status") or ""))
+                or (state in {"Paid", "Billed"} and state != prior.get("status"))
+                or (prior.get("status") in {"Paid", "Billed"} and state != prior["status"])):
+            raise HTTPException(403, "Office access is required to change billing or payment status.")
     cleaned['status'] = state
     for field in ('arrival_date','expected_arrival_date'):
         value = str(cleaned.get(field) or '').strip()
@@ -313,9 +326,10 @@ def list_orders(request: Request):
 
 @router.post('')
 def create_order(payload: POInput, request: Request):
-    _office_guard(request)
+    _purchasing_guard(request)
     actor = _actor(request)  # fail before allocating a PO number or writing files
     if payload.moses_draft_id is not None or payload.moses_draft_version is not None:
+        _office_guard(request)
         return _create_moses_order(payload, request, actor)
     from app.services.doorks_po_lock import po_write_lock
     with po_write_lock(request, 'pds'), _lock:
@@ -348,7 +362,7 @@ def create_order(payload: POInput, request: Request):
 
 @router.patch('/{record_id}')
 def update_order(record_id: str, payload: POInput, request: Request):
-    _office_guard(request)
+    _purchasing_guard(request)
     if payload.moses_draft_id is not None or payload.moses_draft_version is not None:
         raise HTTPException(422, 'Moses issuance identifiers belong on the new purchase-order submission only')
     from app.services.doorks_po_lock import po_write_lock
@@ -485,7 +499,7 @@ class ReceiveInput(BaseModel):
 
 def _receive_context(request, platform):
     if platform == "pds":
-        _office_guard(request)
+        _purchasing_guard(request)
         orders_path, _ = _paths(request, create=False)
         return orders_path
     if platform not in ("doorks", "sdc"):
@@ -628,7 +642,7 @@ from typing import Optional
 @router.post('/ai-po/{platform}')
 async def ai_po_draft(platform:str,request:Request,file:Optional[UploadFile]=File(default=None),email_text:str=Form(default='')):
     if platform=='pds':
-        _office_guard(request)
+        _purchasing_guard(request)
     elif platform in ('doorks','sdc'):
         if not getattr(request.state,'auth_user',None):raise HTTPException(401,'Login required')
         if platform=='sdc' and getattr(request.state,'auth_role',None)!='office_admin':raise HTTPException(403,'SDC workspace requires Office Admin')

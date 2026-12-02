@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.services.pds_roles import ACCOUNT_ROLES
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -8,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 router = APIRouter(prefix="/employees", tags=["employees"])
 
 
-ROLES = {"tech", "lead", "office", "office_admin"}
+ROLES = ACCOUNT_ROLES
 
 
 def _store(request: Request):
@@ -17,6 +18,12 @@ def _store(request: Request):
 
 def _require(request: Request, x_api_key: Optional[str]):
     return request.app.state.require_key(x_api_key, request=request)
+
+
+def _require_directory_editor(request, key):
+    role = _require(request, key)
+    if role not in {"office", "office_admin"}:
+        raise HTTPException(403, "Office access is required to manage employee profiles.")
 
 
 class EmployeeCreate(BaseModel):
@@ -139,7 +146,7 @@ def list_employees(request: Request, x_api_key: Optional[str] = Header(default=N
 
 @router.post("")
 def create_employee(request: Request, payload: EmployeeCreate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    _require_directory_editor(request, x_api_key)
     try:
         item = _store(request).create(payload.model_dump())
     except ValueError as e:
@@ -149,7 +156,7 @@ def create_employee(request: Request, payload: EmployeeCreate, x_api_key: Option
 
 @router.put("/{emp_id}")
 def update_employee(request: Request, emp_id: str, payload: EmployeeUpdate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    _require_directory_editor(request, x_api_key)
     body = payload.model_dump(exclude_unset=True)
     if "role" in body:
         role = str(body.get("role") or "").strip().lower()
@@ -166,6 +173,6 @@ def update_employee(request: Request, emp_id: str, payload: EmployeeUpdate, x_ap
 
 @router.delete("/{emp_id}")
 def delete_employee(request: Request, emp_id: str, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    _require_directory_editor(request, x_api_key)
     _store(request).delete(emp_id)
     return {"ok": True}

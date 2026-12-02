@@ -5,6 +5,7 @@ No distance/travel-time estimates are made from unverified addresses.
 """
 from __future__ import annotations
 
+from app.services.pds_roles import ACCOUNT_ROLES, FIELD_ROLES
 from app.services.job_history import display_jobs, editor_fields
 from datetime import date
 from uuid import UUID
@@ -21,7 +22,7 @@ DOOR_TYPES = ('Automatic Door', 'Man Door', 'Storefront Door', 'Herculite Door',
 def _identity(request: Request):
     user = getattr(request.state, 'auth_user', None)
     role = str(getattr(request.state, 'auth_role', '') or '')
-    if not isinstance(user, dict) or role not in ('office_admin', 'office', 'lead', 'tech'):
+    if not isinstance(user, dict) or role not in ACCOUNT_ROLES:
         raise HTTPException(403, 'PDS sign-in required')
     if request.session.get('active_platform') != 'pds':
         raise HTTPException(403, 'Select the PDS workspace')
@@ -40,7 +41,7 @@ def _dispatcher(request: Request):
         raise HTTPException(403, 'PDS office access required for scheduling')
 
 
-def _people(request: Request):
+def _people(request: Request, *, include_unlinked=False):
     """Active staff from PDS employees and sign-in directory; no duplicate names.
 
     An office-only login without a separate employee row is still assignable.
@@ -64,7 +65,7 @@ def _people(request: Request):
                 if str(value or '').strip():inactive_identities.add(str(value).strip().casefold())
             continue
         role = str(item.get('role') or '').strip().lower()
-        if role not in ('office_admin', 'office', 'lead', 'tech'):
+        if role not in ACCOUNT_ROLES:
             continue
         row = {'id': str(item.get('id') or ''), 'name': str(item.get('name') or ''),
                'email': str(item.get('email') or ''), 'role': role,
@@ -75,7 +76,7 @@ def _people(request: Request):
         if not isinstance(user, dict) or user.get('active') is False:
             continue
         role = str(user.get('role') or '').strip().lower()
-        if role not in ('office_admin', 'office', 'lead', 'tech'):
+        if role not in ACCOUNT_ROLES:
             continue
         uid = str(user.get('id') or '').strip()
         mail = str(user.get('email') or '').strip()
@@ -99,7 +100,8 @@ def _people(request: Request):
     if users_store is not None:
         active_logins={str(u.get('id') or '') for u in users if isinstance(u,dict)
                        and u.get('active') is not False and u.get('id')}
-        roster=[entry for entry in roster if entry.get('login_user_id') in active_logins]
+        roster=[entry for entry in roster if entry.get('login_user_id') in active_logins
+                or (include_unlinked and not entry.get('login_user_id'))]
     return roster
 
 
@@ -112,8 +114,8 @@ def _person(request: Request, person_id: str):
 
 def _technician(request: Request, technician_id: str):
     person = _person(request, technician_id)
-    if person['role'] not in ('tech', 'lead'):
-        raise HTTPException(403, 'Skill ratings are only available for techs and leads')
+    if person['role'] not in FIELD_ROLES:
+        raise HTTPException(403, 'Skill ratings are only available for field staff')
     # Skill persistence requires the existing employee record, not a login-only row.
     record = next((e for e in request.app.state.employees_store.list()
                    if str(e.get('id') or '') == technician_id), None)
@@ -414,7 +416,7 @@ def office_week(request: Request, start: str):
 def my_jobs(request: Request, day: str = ''):
     """Only assigned tickets for the signed-in staff member, including sales leads."""
     user, role = _identity(request)
-    if role not in ('office_admin', 'office', 'tech', 'lead'):
+    if role not in ACCOUNT_ROLES:
         raise HTTPException(403, 'Staff access required')
     employee_id = _current_employee_id(request, user)
     if day:

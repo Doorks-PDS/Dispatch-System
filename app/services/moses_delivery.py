@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from email.utils import parseaddr
+from app.services.pds_roles import may_purchase
 from fastapi import HTTPException
 
 
@@ -101,7 +102,7 @@ def preview(request, platform: str, kind: str, record_id: str):
         raise HTTPException(401, 'Sign in required')
     if request.session.get('active_platform') != platform:
         raise HTTPException(403, 'Switch to the matching workspace')
-    if getattr(request.state, 'auth_role', None) not in (('office_admin', 'office') if kind == 'purchase_order' else ('office_admin',)):
+    if not (may_purchase(request, platform) if kind == 'purchase_order' else request.state.auth_role == 'office_admin'):
         raise HTTPException(403, 'Office authorization required for document delivery')
     item = _find_record(request, platform, kind, record_id)
     number = str(item.get('document_number') or item.get('po_number') or '').strip()

@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from app.services.file_transaction import transactional
+from app.services.pds_roles import ACCOUNT_ROLES
 from app.services.storage import bootstrap_data_file
 
 
@@ -51,7 +53,7 @@ def _write_json(path: Path, obj: Any) -> None:
 
     try:
         if path.exists():
-            backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+            _atomic_write_text(backup, path.read_text(encoding="utf-8"))
     except Exception:
         pass
 
@@ -59,7 +61,7 @@ def _write_json(path: Path, obj: Any) -> None:
 
 
 class UsersStore:
-    ROLES = ["office_admin", "office", "tech", "lead"]
+    ROLES = ACCOUNT_ROLES
 
     def __init__(self, project_root: Union[str, Path]):
         root = Path(project_root)
@@ -79,6 +81,7 @@ class UsersStore:
             data["items"] = []
         return data
 
+    @transactional
     def _recover_if_needed(self) -> Dict[str, Any]:
         current = _read_json(self.path, None)
         if isinstance(current, dict) and isinstance(current.get("items"), list):
@@ -87,7 +90,7 @@ class UsersStore:
         backup = _read_json(self.backup_path, None)
         if isinstance(backup, dict) and isinstance(backup.get("items"), list):
             normalized = self._normalize_payload(backup)
-            _write_json(self.path, normalized)
+            _atomic_write_text(self.path, json.dumps(normalized, indent=2, ensure_ascii=False))
             return normalized
 
         fresh = self._empty_payload()
@@ -95,15 +98,10 @@ class UsersStore:
         return fresh
 
     def _ensure(self) -> None:
-        data = self._recover_if_needed()
-        _write_json(self.path, self._normalize_payload(data))
+        self._recover_if_needed()
 
     def _load(self) -> Dict[str, Any]:
-        self._ensure()
-        data = _read_json(self.path, None)
-        if not isinstance(data, dict):
-            data = _read_json(self.backup_path, self._empty_payload())
-        return self._normalize_payload(data)
+        return self._recover_if_needed()
 
     def _save(self, data: Dict[str, Any]) -> None:
         _write_json(self.path, self._normalize_payload(data))
@@ -142,6 +140,7 @@ class UsersStore:
             and bool(item.get("active", True))
         )
 
+    @transactional
     def ensure_seed_user(
         self,
         *,
@@ -233,6 +232,7 @@ class UsersStore:
             self._save(data)
         return self._sanitize(item)
 
+    @transactional
     def create_user(
         self,
         *,
@@ -273,6 +273,7 @@ class UsersStore:
         self._save(data)
         return self._sanitize(item)
 
+    @transactional
     def update_user(
         self,
         user_id: str,
@@ -329,6 +330,7 @@ class UsersStore:
         self._save(data)
         return self._sanitize(item)
 
+    @transactional
     def set_password(self, user_id: str, password: str) -> Optional[Dict[str, Any]]:
         if not password:
             raise ValueError("Password is required")
@@ -343,6 +345,7 @@ class UsersStore:
         self._save(data)
         return self._sanitize(items[idx])
 
+    @transactional
     def set_pin(self, user_id: str, pin: str) -> Optional[Dict[str, Any]]:
         pin = "".join(ch for ch in str(pin or "") if ch.isdigit())[-4:]
         if len(pin) != 4:
@@ -361,6 +364,7 @@ class UsersStore:
     def set_active(self, user_id: str, active: bool) -> Optional[Dict[str, Any]]:
         return self.update_user(user_id, active=active)
 
+    @transactional
     def delete_user(self, user_id: str) -> bool:
         data = self._load()
         items = data.get("items", [])

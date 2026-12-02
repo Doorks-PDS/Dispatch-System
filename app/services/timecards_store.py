@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from app.services.file_transaction import transactional, atomic_write_text
 from app.services.storage import bootstrap_data_file
  
  
@@ -17,13 +18,13 @@ def _read_json(path: Path, default: Any) -> Any:
         return default
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return default
+    except (OSError, ValueError) as exc:
+        raise ValueError("Time cards could not be read") from exc
  
  
 def _write_json(path: Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(path,json.dumps(obj, indent=2, ensure_ascii=False))
  
  
 class TimeCardsStore:
@@ -36,23 +37,35 @@ class TimeCardsStore:
         self.path = bootstrap_data_file(self.project_root, "time_cards.json")
         self._ensure()
  
+    @transactional
     def _ensure(self) -> None:
-        base = {"version": 1, "items": []}
-        cur = _read_json(self.path, base)
-        if not isinstance(cur, dict):
-            cur = base
-        cur.setdefault("version", 1)
-        cur.setdefault("items", [])
-        _write_json(self.path, cur)
- 
-    def list(self, technician: Optional[str] = None, month: Optional[str] = None, limit: int = 500) -> List[Dict[str, Any]]:
+        if not self.path.exists():
+            _write_json(self.path, {"version":1, "items":[]})
+            return
+        data=_read_json(self.path,None)
+        if not isinstance(data,dict) or not isinstance(data.get("items"),list):
+            raise ValueError("Time cards could not be read")
+
+    @staticmethod
+    def belongs_to(card, person, login_name):
+        if card.get("employee_id"):
+            return card["employee_id"] == person["id"]
+        name = str(card.get("technician_name") or card.get("employee_name") or card.get("employee") or "").strip().casefold()
+        return bool(name) and name in {person["name"].casefold(), login_name.strip().casefold()}
+
+    def get(self, item_id):
+        self._ensure()
+        items = _read_json(self.path, {"items": []})["items"]
+        return next((row for row in items if row.get("id") == item_id), None)
+
+    def list(self, technician: Optional[str] = None, month: Optional[str] = None, limit: int = 500, *, owner=None, login_name="") -> List[Dict[str, Any]]:
         self._ensure()
         data = _read_json(self.path, {"items": []})
         items = data.get("items", [])
         if not isinstance(items, list):
             return []
  
-        out = items[:]
+        out = [r for r in items if self.belongs_to(r, owner, login_name)] if owner else items[:]
         if technician:
             t = technician.strip().lower()
             out = [x for x in out if t in str(x.get("technician_name", "")).lower()]
@@ -64,7 +77,8 @@ class TimeCardsStore:
         out.sort(key=lambda x: str(x.get("date", "")) + str(x.get("created_at", "")), reverse=True)
         return out[: max(1, min(int(limit), 2000))]
  
-    def create(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    @transactional
+    def create(self, payload: Dict[str, Any], *, operation_id: str = "") -> Dict[str, Any]:
         self._ensure()
         data = _read_json(self.path, {"items": []})
         items = data.get("items", [])
@@ -98,11 +112,23 @@ class TimeCardsStore:
             "supervisor_approved_at": str(payload.get("supervisor_approved_at") or "").strip(),
         }
  
+        for key in ("employee_id", "entered_by_user_id", "entered_by_name"):
+            if payload.get(key):
+                item[key] = payload[key]
+        if operation_id:
+            for existing in items:
+                if existing.get("moses_operation")==operation_id:
+                    return existing
+                person = {"id": item.get("employee_id"), "name": item["technician_name"]}
+                if existing.get("date") == item["date"] and self.belongs_to(existing, person, item["technician_name"]):
+                    raise ValueError(f"{item['technician_name']} already has a timecard on this date. Open Time Card to review it.")
+            item["moses_operation"]=operation_id
         items.append(item)
         data["items"] = items
         _write_json(self.path, data)
         return item
  
+    @transactional
     def update(self, item_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         self._ensure()
         data = _read_json(self.path, {"items": []})
@@ -133,11 +159,14 @@ class TimeCardsStore:
                     "supervisor_approved": bool(payload.get("supervisor_approved", existing.get("supervisor_approved", False))),
                     "supervisor_approved_at": str(payload.get("supervisor_approved_at") or existing.get("supervisor_approved_at") or "").strip(),
                 })
+                if payload.get("employee_id"):
+                    merged["employee_id"] = payload["employee_id"]
                 items[i] = merged
                 _write_json(self.path, data)
                 return merged
-        return self.create(payload)
+        raise ValueError("Timecard no longer exists.")
 
+    @transactional
     def delete(self, item_id: str) -> None:
         self._ensure()
         data = _read_json(self.path, {"items": []})

@@ -25,23 +25,29 @@
     if (!isAdmin() || scope !== scopeToken()) throw Error('Workspace changed. Reopen this work in PDS.');
     return response;
   }
+  const cleared=new WeakSet();
+  function foreground() {
+    if(!isPds())return null;
+    const visible=el=>el.getClientRects().length && !el.closest('[hidden]');
+    const overlays=[...document.querySelectorAll('.overlay')].filter(visible);
+    const root=overlays.at(-1)||document;
+    const cards=[...root.querySelectorAll('[data-moses-document-job],[data-moses-ticket-id]')].filter(visible);
+    if(cards.length!==1 || cleared.has(cards[0]) || cards[0].dataset.mosesScope!==scopeToken())return null;
+    return cards[0];
+  }
   function taskJobContext() {
-    if (!isPds() || !ticket?.host?.isConnected) return {};
-    if (ticket.host.closest('[hidden]')) return {};
-    return {job_id: ticket.id};
+    const card=foreground();
+    if(!card)return {};
+    const id=card.dataset.mosesDocumentJob || card.dataset.mosesTicketId;
+    const visit=card.querySelector('.pds-visit-head select')?.value || card.dataset.mosesVisitId;
+    if(!id || visit==='new')return {};
+    return {job_id:id,visit_id:visit||''};
   }
-  function quickJobContext() {
-    if (!isPds() || !ticket) return {};
-    const visible = el => el.getClientRects().length && !el.closest('[hidden]');
-    const front = [...document.querySelectorAll('.overlay')].filter(visible).at(-1);
-    const cards = [...(front || document).querySelectorAll('[data-moses-ticket-id]')].filter(visible);
-    if (cards.length !== 1) return {};
-    const card=cards[0], picker=card.querySelector('.pds-visit-head select');
-    const visit=picker ? picker.value : card.dataset.mosesVisitId;
-    if (visit==='new') return {};
-    return {job_id:card.dataset.mosesTicketId, visit_id:visit || ''};
+  function quickJobContext() { return taskJobContext(); }
+  function jobContext() {
+    const {job_id}=taskJobContext();
+    return isAdmin() && job_id ? {job_id} : {};
   }
-  function jobContext() { return isAdmin() ? taskJobContext() : {}; }
   function syncContext() {
     if (document.body.dataset.platform !== observedPlatform) {
       observedPlatform = document.body.dataset.platform;
@@ -51,7 +57,7 @@
     if (contextRow) {
       if (contextRow.hidden !== !available) contextRow.hidden = !available;
       const label = contextRow.querySelector('span');
-      const text = available ? 'Working on ' + ticket.label : '';
+      const text = available ? 'Working on ' + (foreground()?.dataset.mosesJobLabel||'saved job') : '';
       if (label && label.textContent !== text) label.textContent = text;
     }
     document.querySelectorAll('[data-moses-saved-work]').forEach(element => { if (element.hidden !== !isAdmin()) element.hidden = !isAdmin(); });
@@ -62,6 +68,7 @@
     host.dataset.mosesVisitId=visitId || '';
     observedPlatform = document.body.dataset.platform;
     ticket = {id:String(job.id), label:[job.job_number ? 'Job #' + job.job_number : 'Saved job', job.customer].filter(Boolean).join(' · '), host};
+    host.dataset.mosesScope=scopeToken();host.dataset.mosesJobLabel=ticket.label;
     syncContext();
   }
   function attach(options) {
@@ -70,7 +77,7 @@
     if (input && !contextRow) {
       contextRow = node('div', undefined, 'moses-office-context');
       contextRow.hidden = true;
-      contextRow.append(node('span'), button('Clear', () => { ticket = null; syncContext(); }));
+      contextRow.append(node('span'), button('Clear', () => { const card=foreground();if(card)cleared.add(card);ticket=null;syncContext(); }));
       input.before(contextRow);
     }
     const header = document.querySelector('#workspaceMosesPanel .moses-chat-header');

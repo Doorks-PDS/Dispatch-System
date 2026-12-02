@@ -331,7 +331,7 @@ def set_up_van(payload: VanSetup, request: Request):
     person = _people(request).get(payload.employee_id)
     if not person:
         raise HTTPException(404, 'Employee not found')
-    if str(person.get('role', 'tech')).lower() not in ('tech', 'lead', 'technician'):
+    if str(person.get('role', 'tech')).lower() not in ('tech', 'lead', 'hybrid', 'technician'):
         raise HTTPException(400, 'Van stock belongs to technicians and leads')
     with _locked(request):
         path = _path(request); data = _read(path)

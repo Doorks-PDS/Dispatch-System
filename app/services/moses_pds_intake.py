@@ -1,4 +1,5 @@
 """Chat intake for PDS directories, documents and technician recommendations."""
+from app.services.pds_roles import FIELD_ROLES
 import re
 from collections import Counter
 from fastapi import HTTPException
@@ -230,6 +231,6 @@ def ranked_crew(request,family,day):
             loads.update(visit["crew"])
         off=request.app.state.timeoff_store.list_items(status="Approved",limit=100000)
         away={row["employee_name"].casefold() for row in off if row.get("start_date","")<=day<=(row.get("end_date") or row.get("start_date",""))}
-    ranked=[p for p in sched._people(request) if p["role"] in {"lead","tech"} and ratings.get(p["id"]) and p["name"].casefold() not in away]
+    ranked=[p for p in sched._people(request) if p["role"] in FIELD_ROLES and ratings.get(p["id"]) and p["name"].casefold() not in away]
     ranked.sort(key=lambda p:(-ratings[p["id"]],loads[p["name"]],p["name"]))
     return ranked,loads

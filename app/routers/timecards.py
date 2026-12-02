@@ -4,6 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel
+from app.services import pds_timecard_staff as staff
 
 router = APIRouter(prefix="/timecards", tags=["timecards"])
 
@@ -13,7 +14,10 @@ def _store(request: Request):
 
 
 def _require(request: Request, x_api_key: Optional[str]):
-    return request.app.state.require_key(x_api_key)
+    role = request.app.state.require_key(x_api_key)
+    if role in {"tech", "lead", "hybrid"}:
+        raise HTTPException(403, "Sign in to access your own timecards.")
+    return role
 
 
 def _auth_user(request: Request):
@@ -30,6 +34,7 @@ def _self_name(request: Request) -> str:
 
 
 class TimeCardCreate(BaseModel):
+    employee_id: str = ""
     technician_name: str = ""
     date: str = ""
     start_time: str = ""
@@ -49,12 +54,27 @@ class TimeCardCreate(BaseModel):
     supervisor_approved_at: str = ""
 
 
+def _pds_staff_session(request):
+    return bool(_auth_user(request)) and request.session.get("active_platform", "pds") == "pds"
+
+
+@router.get("/staff")
+def timecard_staff(request: Request):
+    if not _pds_staff_session(request) or _auth_role(request) not in {"office", "office_admin"}:
+        raise HTTPException(403, "PDS office access required.")
+    return {"staff": [{"id": p["id"], "name": p["name"], "role": p["role"]} for p in staff.field_staff(request)]}
+
+
 @router.get("")
 def list_timecards(request: Request, x_api_key: Optional[str] = Header(default=None), technician: Optional[str] = None, month: Optional[str] = None, limit: int = 500):
     user = _auth_user(request)
     role = _auth_role(request)
     if not user:
         _require(request, x_api_key)
+    if role in {"tech", "lead"} and _pds_staff_session(request):
+        person = staff.resolve(request)
+        return {"ok": True, "items": _store(request).list(month=month, limit=limit, owner=person,
+                login_name=_self_name(request))}
     if role in {"tech", "lead"}:
         technician = _self_name(request)
     items = _store(request).list(technician=technician, month=month, limit=limit)
@@ -70,8 +90,13 @@ def create_timecard(request: Request, payload: TimeCardCreate, x_api_key: Option
     if not payload.date:
         raise HTTPException(status_code=400, detail="Missing date")
     data = payload.dict()
-    if role in {"tech", "lead"}:
+    if _pds_staff_session(request):
+        person = staff.resolve(request, payload.employee_id, payload.technician_name)
+        data.update(staff.entry_fields(request, person))
+    elif role in {"tech", "lead"}:
         data["technician_name"] = _self_name(request)
+    if role in {"tech", "lead"}:
+        data.update(supervisor_approved=False, supervisor_approved_at="")
     item = _store(request).create(data)
     return {"ok": True, "item": item}
 
@@ -83,16 +108,28 @@ def update_timecard(request: Request, item_id: str, payload: TimeCardCreate, x_a
     if not user:
         _require(request, x_api_key)
     data = payload.dict()
-    if role in {"tech", "lead"}:
-        own = _self_name(request).lower()
-        items = _store(request).list(limit=5000)
-        target = next((x for x in items if str(x.get("id") or "") == str(item_id)), None)
-        if not target or str(target.get("technician_name") or target.get("employee_name") or target.get("employee") or "").strip().lower() != own:
-            raise HTTPException(status_code=403, detail="You can only edit your own time cards")
+    target = _store(request).get(item_id)
+    if target is None:
+        raise HTTPException(404, "Timecard not found.")
+    owner_name = str(target.get("technician_name") or "").strip()
+    if _pds_staff_session(request) and role in {"tech", "lead"}:
+        person = staff.resolve(request)
+        if not _store(request).belongs_to(target, person, _self_name(request)):
+            raise HTTPException(403, "You can only edit your own time cards")
+        data.update(technician_name=person["name"], employee_id=person["id"])
+    elif _pds_staff_session(request) and (
+        (payload.technician_name and payload.technician_name.casefold() != owner_name.casefold())
+        or (payload.employee_id and payload.employee_id != target.get("employee_id"))
+    ):
+        # A historical owner can still be reviewed. A reassignment needs an eligible worker.
+        person = staff.resolve(request, payload.employee_id, payload.technician_name)
+        data.update(technician_name=person["name"], employee_id=person["id"])
+    elif role in {"tech", "lead"}:
+        if owner_name.casefold() != _self_name(request).casefold():
+            raise HTTPException(403, "You can only edit your own time cards")
         data["technician_name"] = _self_name(request)
-        # tech/lead cannot self-approve via payroll style action
-        data["supervisor_approved"] = False
-        data["supervisor_approved_at"] = ""
+    if role in {"tech", "lead"}:
+        data.update(supervisor_approved=False, supervisor_approved_at="")
     item = _store(request).update(item_id, data)
     return {"ok": True, "item": item}
 
@@ -103,10 +140,11 @@ def delete_timecard(request: Request, item_id: str, x_api_key: Optional[str] = H
     if not user:
         _require(request, x_api_key)
     if role in {"tech", "lead"}:
-        own = _self_name(request).lower()
-        items = _store(request).list(limit=5000)
-        target = next((x for x in items if str(x.get("id") or "") == str(item_id)), None)
-        if not target or str(target.get("technician_name") or target.get("employee_name") or target.get("employee") or "").strip().lower() != own:
+        target = _store(request).get(item_id)
+        own = _self_name(request)
+        valid = target and (_store(request).belongs_to(target, staff.resolve(request), own)
+                if _pds_staff_session(request) else str(target.get("technician_name") or "").casefold() == own.casefold())
+        if not valid:
             raise HTTPException(status_code=403, detail="You can only delete your own time cards")
     _store(request).delete(item_id)
     return {"ok": True}
