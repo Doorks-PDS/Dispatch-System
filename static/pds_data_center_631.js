@@ -1,0 +1,104 @@
+window.PdsSalesTax = (() => {
+  const el = (tag, text, cls) => {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  };
+  const money = value => Number(value).toLocaleString('en-US', {style:'currency',currency:'USD'});
+  const label = (name, control) => {
+    const node = el('label',name);
+    node.append(control);
+    return node;
+  };
+  function field(type, value) {
+    const node = el('input');
+    node.type=type;node.value=value;node.className='input';return node;
+  }
+  function mount(host, api, month, unlock, initial = {}) {
+    const section=el('section',undefined,'card pds-tax');
+    const form=el('form');
+    const period=el('select');
+    for (const [value, text] of [['month','Month'],['year','Year'],['all','All time'],['range','Date range']]) period.add(new Option(text,value));
+    period.value=initial.period||'month';
+    const m=field('month',initial.month||month),y=field('number',initial.year||month.slice(0,4));
+    y.min='1';y.max='9999';
+    const from=field('date',initial.start||month+'-01'), through=field('date',initial.end||month+'-01');
+    const fields={month:[label('Month',m)], year:[label('Year',y)],range:[label('From',from),label('Through',through)]};
+    form.append(label('Period',period),...Object.values(fields).flat());
+    const csv=el('a','Export CSV','btn');csv.hidden=true;
+    form.append(csv);
+    const content=el('div');
+    section.append(el('h3','Sales Tax'),form,content);host.replaceChildren(section);
+    let serial=0;
+    function render(data) {
+      const summary=el('div',undefined,'pds-tax-metrics');
+      const metrics=[['Issued invoice tax','invoice_tax'],['Taxable sales invoiced','taxable'],
+                     ['Saved invoice tax awaiting issue','saved_invoice_tax'],['Estimated tax on quotes','estimate_tax']];
+      if(data.payments_visible) metrics.push(['Payments recorded','payments'],['Estimated tax share of payments','payment_tax_share']);
+      for (const [name,key] of metrics) {
+        const cell=el('div');cell.append(el('span',name),el('strong',money(data.totals[key])));summary.append(cell);
+      }
+      content.replaceChildren(summary,el('p','Invoices and estimates use the document date and saved rate. Payments use the recorded payment date. The tax share allocates each matched payment proportionally, up to the invoice total.','hint'));
+      if (!data.payments_visible) content.append(el('p','Payment details are available to office administrators.','hint'));
+      for (const [message, count] of Object.entries(data.warnings||{})) content.append(el('p',message+' · '+count,'hint'));
+      if(data.review_count){
+        const review=el('details');review.append(el('summary',data.review_count+' records need review'));
+        for(const row of data.rows.filter(r=>r.status||r.city==='Jobsite needs review')){
+          const item=el('article');item.append(el('strong',row.kind+' · '+(row.number||row.reference)),
+            el('span',[row.date,row.customer,row.status||'Confirm jobsite city'].filter(Boolean).join(' · ')));review.append(item);
+        }
+        content.append(review);
+      }
+      content.append(el('h4','By jobsite city and rate'));
+      if (!data.rows.length) {content.append(el('p','No records in this period.','hint'));return;}
+      const groups=new Map();
+      for (const r of data.rows) {
+        const key=JSON.stringify([r.city,r.rate]);
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(r);
+      }
+      for(const city of data.cities) {
+        const details=el('details'), header=el('summary');
+        const rows=groups.get(JSON.stringify([city.city,city.rate]))||[];
+        header.append(el('strong',city.city+(city.rate!==''?' · '+city.rate+'%':'')),
+                      el('span',money(city.invoice_tax)+' invoiced tax · '+rows.length+' records'));
+        details.append(header);
+        for (const row of rows) {
+          const item=el('article'),title=el('strong',row.kind+' · '+(row.number||'No invoice reference'));
+          item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number,row.address].filter(Boolean).join(' · ')));
+          const amounts=[['Taxable',row.taxable],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
+                         ['Forecast tax',row.estimate_tax],['Payment',row.payments],['Tax share',row.payment_tax_share]];
+          item.append(el('span',amounts.filter(([,v])=>v!==undefined).map(([k,v])=>k+' '+money(v)).join(' · ')));
+          if(row.status)item.append(el('small',row.status));
+          if(row.filename) {const link=el('a','View document');link.href='/documents/download/'+encodeURIComponent(row.filename)+'?inline=1';link.target='_blank';link.rel='noopener';item.append(link);}
+          details.append(item);
+        }
+        content.append(details);
+      }
+    }
+    async function load() {
+      const token=++serial;
+      for(const [group,nodes] of Object.entries(fields))for(const node of nodes)node.hidden=group!==period.value;
+      const query=new URLSearchParams({period:period.value});
+      if(period.value==='month')query.set('month',m.value);
+      if(period.value==='year')query.set('year',y.value);
+      if(period.value==='range'){query.set('start',from.value);query.set('end',through.value);}
+      csv.hidden=true;csv.removeAttribute('href');
+      content.replaceChildren(el('p','Loading tax records…','hint'));
+      try {
+        const data=await api('/pds-office-reports/sales-tax?'+query);
+        if(!section.isConnected||serial!==token)return;
+        render(data);csv.href='/pds-office-reports/sales-tax.csv?'+query;csv.hidden=false;
+      } catch(error) {
+        if(!section.isConnected||serial!==token)return;
+        content.replaceChildren(el('p',String(error.message||error),'hint'));
+        const retry=el('button',/PIN/i.test(String(error))?'Unlock accounting':'Retry','btn');
+        retry.type='button';retry.onclick=async()=>{if(!/PIN/i.test(String(error))||await unlock())load();};
+        content.append(retry);
+      }
+    }
+    form.onchange=load;form.onsubmit=e=>{e.preventDefault();load();};load();
+  }
+  return {mount};
+})();

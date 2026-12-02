@@ -946,6 +946,7 @@ class CalendarStore:
             self._backfill_approved(j)
 
             form = {
+                "form_kind": "recommendation" if j.get("kind") == "sales_lead" else "completion",
                 "id": form_id,
                 "date": form_date,
                 "created_at": _now_iso(),

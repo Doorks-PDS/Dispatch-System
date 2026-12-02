@@ -21,6 +21,7 @@ class MosesJobContext(BaseModel):
 
 class MosesTaskContext(BaseModel):
     attachment_id: str = Field(default="",pattern=r"^(?:[a-f0-9]{32})?$")
+    visit_id: str = Field(default="",max_length=80,pattern=r"^[A-Za-z0-9_-]*$")
     part_id: str = Field(default="",max_length=160)
     thread: str = Field(pattern=r"^[a-fA-F0-9-]{32,36}$")
     turn: str = Field(pattern=r"^[a-fA-F0-9-]{32,36}$")

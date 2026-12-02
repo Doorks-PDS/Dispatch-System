@@ -220,6 +220,8 @@ app.include_router(pds_purchase_orders_router)
 app.include_router(pds_van_stock_router)
 from app.routers.pds_supplier_quotes import router as pds_supplier_quotes_router
 app.include_router(pds_supplier_quotes_router)
+from app.routers.pds_business_mail import router as pds_business_mail_router
+app.include_router(pds_business_mail_router)
 from app.routers.pds_office_reports import router as pds_office_reports_router
 app.include_router(pds_office_reports_router)
 from app.routers.pds_quickbooks_bridge import router as pds_quickbooks_bridge_router

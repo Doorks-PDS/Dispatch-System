@@ -5,7 +5,7 @@
   let owner = null;
   const formats = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
   const maxBytes = 24000000;
-  function mount({button, textarea, status, controls, transmit, scope, active, idleLabel, readyLabel, beforeStart, onState}) {
+  function mount({button, textarea, status, controls, transmit, scope, active, idleLabel, readyLabel, beforeStart, onState, onTranscript, explicitStopOnly=false, keepButton=false}) {
     const extra = document.createElement('span');
     extra.className = 'moses-clip-controls';
     const action = (label, fn) => {
@@ -58,8 +58,9 @@
       } catch (_) { stopMeter(); }
     }
     let clock;
-    button.classList.add('moses-mic-icon');
+    if (!keepButton) button.classList.add('moses-mic-icon');
     const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+    let explicitlyStopped = false;
     let state = 'idle', token = 0, sessionScope, clip = null, url = '', stream = null;
     let recorder = null, controller = null, limitTimer, observer;
     const current = () => button.isConnected && scope() === sessionScope;
@@ -71,7 +72,7 @@
         (canRecord ? (clip ? 'Record more' : idleLabel) : 'Choose audio clip');
       button.setAttribute('aria-label', label); button.title = label;
       button.dataset.captureState = value;
-      button.replaceChildren();
+      if (!keepButton) button.replaceChildren();
       // The accessible label lives on the button. A text node creates a second grid track.
       clearInterval(clock);
       meter.hidden = value !== 'recording';
@@ -128,6 +129,7 @@
         textarea.value = previous + (previous && !/\s$/.test(previous) ? ' ' : '') + result.text.trim();
         textarea.dispatchEvent(new Event('input', {bubbles:true}));
         setState('ready'); status.textContent = readyLabel;
+        onTranscript?.(result.text.trim());
       } catch (e) {
         if (generation !== token || !current()) return;
         setState('failed'); status.textContent = (e.message || 'Transcription failed.') + ' Your clip is available here.';
@@ -144,7 +146,13 @@
       dropClip(); clip = blob; url = URL.createObjectURL(blob); player.src = url;
       upload();
     }
-    function stop() {
+    function stop(explicit=false) {
+      if (explicitStopOnly && explicit !== true) {
+        reset();
+        status.textContent = 'Recording canceled.';
+        return;
+      }
+      explicitlyStopped = explicit === true;
       if (state === 'requesting') { ++token; release(); setState(clip ? 'ready' : 'idle'); status.textContent = 'Microphone stopped.'; }
       if (state === 'recording') {
         setState('stopping');
@@ -156,11 +164,11 @@
       player.pause(); beforeStart?.(); sessionScope = scope(); watch();
     }
     async function start() {
-      if (state === 'recording' || state === 'requesting') { stop(); return; }
+      if (state === 'recording' || state === 'requesting') { stop(true); return; }
       if (button.disabled) return;
       prepare();
       if (!canRecord) { file.click(); return; }
-      owner = stop;
+      explicitlyStopped = false; owner = stop;
       const generation = ++token;
       setState('requesting'); status.textContent = 'Waiting for microphone permission…';
       try {
@@ -183,12 +191,12 @@
         r.onstop = () => {
           if (generation !== token) return;
           release(); recorder = null;
-          if (!current()) { reset(); return; }
+          if (!current() || (explicitStopOnly && (!explicitlyStopped || failed))) { reset(); status.textContent='Recording interrupted. Tap the orb to try again.'; return; }
           if (failed && !chunks.length) { setState('idle'); status.textContent = 'Microphone interrupted. Tap record to try again.'; return; }
           accept(new Blob(chunks, {type:r.mimeType || chunks[0]?.type || mimeType}));
         };
         recorder = r; r.start(1000); setState('recording'); startMeter(media);
-        status.textContent = 'Recording. Tap Stop to transcribe.';
+        status.textContent = explicitStopOnly ? 'Listening… Tap the orb to send.' : 'Recording. Tap Stop to transcribe.';
         limitTimer = setTimeout(stop, 5 * 60 * 1000);
       } catch (e) {
         if (generation !== token) return;
@@ -201,7 +209,7 @@
     file.onchange = () => { const audio = file.files?.[0]; file.value = ''; if (audio && current()) accept(audio); };
     button.onclick = start;
     setState('idle');
-    return {stop, reset, pausePlayback:() => player.pause(),
+    return {start, stop, reset, pausePlayback:() => player.pause(),
       get busy() { return ['requesting','recording','stopping','uploading','failed'].includes(state); }};
   }
   window.MosesRecorder = {mount};

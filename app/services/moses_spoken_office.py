@@ -66,7 +66,7 @@ def refine_scope(message, previous):
 def decision(t):
     if not t or not t.get("review"):
         return None
-    action = {"update":"send text" if t["fields"].get("channel")=="sms" else "send email",
+    action = {"business_email":"send email", "update":"send text" if t["fields"].get("channel")=="sms" else "send email",
               "send":"send email","move":"move visit","schedule":"save schedule","estimate":"save estimate",
               "invoice":"save draft","purchase_order":"save draft","crew":"send schedules"}.get(t["kind"], "confirm")
     return {"approve":"Yes, " + action, "decline":"No, cancel"}

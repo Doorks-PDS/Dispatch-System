@@ -1,0 +1,174 @@
+"""Private PDS business correspondence. A saved revision is the unit of approval."""
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field
+from app.services import moses_chat_files as files, moses_email_transport as transport
+from app.services.file_transaction import atomic_write_text, file_transaction
+from app.services.moses_pds_document_email import _mailboxes
+from app.services.moses_pds_po_sources_613 import _suppliers
+from app.services.pds_account_recipients import directory as account_directory
+from app.routers.pds_supplier_quotes import MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, _file_type
+
+
+class Draft(BaseModel):
+    version: int = Field(default=0, ge=0)
+    to: str = Field(default='', max_length=3400)
+    cc: str = Field(default='', max_length=3400)
+    subject: str = Field(default='', max_length=180)
+    body: str = Field(default='', max_length=12000)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=MAX_FILES)
+
+
+def guard(request):
+    user = getattr(request.state, 'auth_user', None)
+    if not isinstance(user, dict) or not user.get('id'):
+        raise HTTPException(401, 'Sign in to use business email.')
+    if request.session.get('active_platform') != 'pds' or request.state.auth_role not in ('office_admin', 'office', 'lead'):
+        raise HTTPException(403, 'PDS office or lead access is required for business email.')
+    return str(user['id'])
+
+
+def settings(request):
+    guard(request)
+    return {'from': os.getenv('MOSES_DOCUMENTS_FROM', '').strip(),
+            'reply_to': os.getenv('PDS_GENERAL_REPLY_TO', 'reception@prioritydoors.com').strip()}
+
+
+def directory(request):
+    guard(request)
+    items = []
+    def add(kind, name, raw, company=''):
+        if not raw or not name:
+            return
+        try:
+            emails = _mailboxes(raw, field='Directory')
+        except HTTPException:
+            return
+        for address in emails:
+            items.append(dict(kind=kind, name=name, email=address, company=company or ''))
+    for row in _suppliers(request):
+        add('Supplier', row.get('name'), row.get('email'))
+    crm = getattr(request.app.state, 'crm_store', None)
+    if crm:
+        for row in crm.list_customers():
+            name = row.get('company_name')
+            add('Customer', name, row.get('email'))
+            if name and row.get('invoice_email') != row.get('email'):
+                add('Accounts payable', name + ' AP', row.get('invoice_email'), name)
+        for row in crm.list_contacts():
+            add('Contact', row.get('name'), row.get('email'), row.get('company_name'))
+    for row in account_directory(request)['items']:
+        add('Staff', row['name'], row['email'])
+    return sorted(items, key=lambda item: (item['name'].casefold(), item['kind']))
+
+
+def folder(request):
+    actor = guard(request)
+    return Path(request.app.state.data_dir) / 'pds_business_mail' / sha256(actor.encode()).hexdigest()
+
+
+def path_for(request, ident):
+    base = folder(request)
+    if not re.fullmatch(r'[a-f0-9]{32}', ident):
+        raise HTTPException(404, 'Email draft unavailable.')
+    return base / (ident + '.json')
+
+
+def load(request, ident):
+    path = path_for(request, ident)
+    if not path.is_file():
+        raise HTTPException(404, 'Email draft unavailable.')
+    return json.loads(path.read_text())
+
+
+def history(request, limit=200):
+    paths = sorted(folder(request).glob('*.json'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    return [{k: row[k] for k in ('id', 'subject', 'to', 'cc', 'status', 'updated_at')}
+            for path in paths[:limit] for row in [json.loads(path.read_text())]]
+
+
+def persist(path, row):
+    row['updated_at'] = datetime.now(timezone.utc).isoformat()
+    atomic_write_text(path, json.dumps(row, ensure_ascii=False))
+
+
+def attachments(request, keys, *, contents=False):
+    result = []
+    total = 0
+    for key in dict.fromkeys(keys):
+        meta, dest = files.read(request, key)
+        original = dest / 'original'
+        size = original.stat().st_size
+        total += size
+        if size > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
+            raise HTTPException(422, 'Choose files up to 4 MB each and 12 MB total.')
+        item = dict(id=key, filename=meta['name'], mime=meta['mime'], size=size, sha256=meta['sha256'])
+        if contents:
+            raw = original.read_bytes()
+            if sha256(raw).hexdigest() != item['sha256']:
+                raise HTTPException(409, 'The attachment changed. Review the file before sending.')
+            _file_type(item['filename'], raw)
+            item['content'] = raw
+        result.append(item)
+    return result
+
+
+def save(request, ident, draft):
+    path = path_for(request, ident)
+    to = _mailboxes(draft.to, field='To')
+    cc = [x for x in _mailboxes(draft.cc, field='CC') if x.casefold() not in {y.casefold() for y in to}]
+    if any(ord(c) < 32 or ord(c) == 127 for c in draft.subject) or '\x00' in draft.body:
+        raise HTTPException(422, 'Use a single-line subject and plain text message.')
+    fields = dict(to=to, cc=cc, subject=draft.subject.strip(), body=draft.body.strip(),
+                  attachments=attachments(request, draft.attachment_ids), **settings(request))
+    with file_transaction(path):
+        row = load(request, ident) if path.exists() else dict(id=ident, version=0, status='draft')
+        if row['status'] != 'draft':
+            raise HTTPException(409, 'This message has already been submitted or needs delivery review.')
+        if all(row.get(k) == v for k, v in fields.items()):
+            return row
+        if row['version'] != draft.version:
+            raise HTTPException(409, 'This draft changed. Reopen it before editing or sending.')
+        row.update(fields, version=draft.version + 1)
+        persist(path, row)
+        return row
+
+
+def submit(request, ident, version):
+    path = path_for(request, ident)
+    with file_transaction(path):
+        row = load(request, ident)
+        if row['version'] != version:
+            raise HTTPException(409, 'Review the latest draft before sending.')
+        if row['status'] == 'submitted':
+            return row
+        if row['status'] != 'draft':
+            raise HTTPException(409, 'A submission is awaiting provider review. Check Resend before sending again.')
+        if not (row['to'] and row['subject'] and row['body']):
+            raise HTTPException(422, 'Add a recipient, subject and message before sending.')
+        if any(row[k] != v for k, v in settings(request).items()):
+            raise HTTPException(409, 'The sending identity changed. Save and review the message again.')
+        transport.ready(row['from'])
+        if len(_mailboxes(row['reply_to'], field='Reply-To')) != 1:
+            raise HTTPException(422, 'Configure a valid PDS reply-to address.')
+        parts = attachments(request, [a['id'] for a in row['attachments']], contents=True)
+        if [a['sha256'] for a in parts] != [a['sha256'] for a in row['attachments']]:
+            raise HTTPException(409, 'Review the changed attachments before sending.')
+        outgoing = {k: row[k] for k in ('from','reply_to','to','cc','subject')}
+        outgoing.update(text=row['body'], attachments=parts)
+        row['status'] = 'needs_review'
+        persist(path, row)
+        try:
+            result = transport.send_resend(outgoing, idempotency_key=f'pds-business-{ident}-{version}')
+            receipt = transport.delivery_receipt(result)
+        except Exception as exc:
+            raise HTTPException(502, 'Provider acceptance is uncertain. Check Resend before retrying this message.') from exc
+        row.update(status='submitted', provider_id=receipt['provider_message_id'])
+        persist(path, row)
+        return row

@@ -43,6 +43,14 @@ DOC_NUMBER_PREFIXES = {"estimate": "RE", "invoice": "JS"}
 DOCUMENT_REFERENCE_MAX_LENGTH = 240
 
 
+def document_amounts(lines, tax_rate):
+    """Totals in the order and precision used by the customer PDF renderer."""
+    subtotal = sum(line["total"] for line in lines)
+    taxable = sum(line["total"] for line in lines if line["taxable"])
+    tax = taxable * (tax_rate / 100.0)
+    return subtotal, taxable, tax, subtotal + tax
+
+
 def normalize_document_reference(value: Any) -> str:
     """A display-only reference; it never changes the saved job association."""
     text = str(value or "")
@@ -460,11 +468,8 @@ class DocumentsStore:
             c.drawRightString(right - 6, y - 12, f"${item['total']:,.2f}")
             y -= needed_h
 
-        subtotal = sum(item["total"] for item in normalized_items)
-        taxable = sum(item["total"] for item in normalized_items if item["taxable"])
         tax_rate = _safe_float(payload.get("tax_rate"))
-        tax = taxable * (tax_rate / 100.0)
-        total = subtotal + tax
+        subtotal, taxable, tax, total = document_amounts(normalized_items, tax_rate)
 
         if y < 140:
             c.showPage()
@@ -515,6 +520,7 @@ class DocumentsStore:
             "customer": str(payload.get("customer") or ""),
             "customer_id": str(payload.get("customer_id") or ""),
             "address": str(payload.get("address") or ""),
+            "service_address": str(payload.get("service_address") or "").strip(),
             "ship_to": str(payload.get("ship_to") or ""),
             "po_number": str(payload.get("po_number") or ""),
             "job_number": str(payload.get("job_number") or ""),

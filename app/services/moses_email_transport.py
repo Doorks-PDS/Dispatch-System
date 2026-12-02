@@ -41,20 +41,22 @@ def ready(sender):
         raise HTTPException(503, 'SMTP sender does not match company sender')
 
 
-def send_resend(message, pdf_bytes=None):
+def send_resend(message, pdf_bytes=None, *, idempotency_key=None):
     """Raises on any unconfirmed API response; caller retains ambiguous-send hold."""
     ready(message['from'])
     def header(value):
         if not isinstance(value, str) or '\r' in value or '\n' in value:
             raise HTTPException(422, 'Invalid email header')
         return value.strip()
-    payload = {'from':header(message['from']), 'to':[header(message['to'])],
+    def addresses(value):
+        return [header(address) for address in value] if isinstance(value, list) else [header(value)]
+    payload = {'from':header(message['from']), 'to':addresses(message['to']),
                'subject':header(message['subject']), 'text':message['text'],
                'reply_to':header(message['reply_to'])}
     if message.get('html'):
         payload['html'] = message['html']
     if message.get('cc'):
-        payload['cc'] = [header(message['cc'])]
+        payload['cc'] = addresses(message['cc'])
     if pdf_bytes is not None:
         if not pdf_bytes.startswith(b'%PDF') or len(pdf_bytes)>2_000_000:
             raise HTTPException(422, 'Invalid PDF attachment')
@@ -98,6 +100,8 @@ def send_resend(message, pdf_bytes=None):
     req=Request('https://api.resend.com/emails', data=body, method='POST',
                 headers={'Authorization':'Bearer '+os.environ['RESEND_API_KEY'],
                          'Content-Type':'application/json', 'User-Agent':'Doorks-Moses/1.0'})
+    if idempotency_key:
+        req.add_header('Idempotency-Key', header(idempotency_key))
     try:
         with urlopen(req, timeout=15) as resp:
             response=json.loads(resp.read(16384))

@@ -70,6 +70,8 @@ def _clean(data: dict):
                'job_id','work_order_number','tracking_number','arrival_date','expected_arrival_date')
     if not isinstance(data, dict): raise HTTPException(400, 'Invalid PO')
     result = {}
+    if "service_address" in data:
+        allowed += ("service_address",)
     for key in allowed:
         value = data.get(key, '')
         if not isinstance(value, (str, int, float, type(None))): raise HTTPException(400, 'Invalid field')

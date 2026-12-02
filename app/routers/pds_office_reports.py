@@ -58,3 +58,25 @@ def lock(request: Request):
     _office(request)
     request.session.pop("pds_office_report_user", None)
     return {"unlocked": False}
+
+
+@router.get("/sales-tax")
+def sales_tax(request: Request, period: str = "month", month: str = "", year: str = "", start: str = "", end: str = ""):
+    from app.services.pds_tax_report import report
+    return report(request, period, month, year, start, end)
+
+
+@router.get("/sales-tax.csv")
+def sales_tax_csv(request: Request, period: str = "month", month: str = "", year: str = "", start: str = "", end: str = ""):
+    from fastapi.responses import Response
+    from app.services.pds_tax_report import export
+    data = sales_tax(request, period, month, year, start, end)
+    filename = "pds-sales-tax-" + (data["start"] + "-to-" + data["end"] if data["start"] else "all-time") + ".csv"
+    return Response(export(data), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                                                                "Cache-Control": "no-store"})
+
+
+@router.get("/employee-activity")
+def employee_activity(request: Request, month: str):
+    from app.services.pds_employee_work import report
+    return report(request, month)

@@ -65,7 +65,7 @@ def dates_only(text):
     return not re.sub(r"\b(?:actually|instead|on|please|schedule|move|reschedule|it|for|to|the|new|date|is)\b|['’]s|[\s,.?!]", "", rest, flags=re.I)
 
 
-def advance(request, task, message, commit):
+def advance(request, task, message, commit, open_job="", open_visit=""):
     from app.services.pds_conversation_tasks import YES, ask, review
 
     scheduler._dispatcher(request)
@@ -77,6 +77,7 @@ def advance(request, task, message, commit):
             raise HTTPException(409, "That visit changed. Start the move again with its current date.")
         scheduler.save_visit(task["job"], d["visit_id"],
                              scheduler.VisitChange(date=d["destination"], expected=d["expected"]), request)
+        task["schedule_changed"] = True
         task["finished"] = True
         return f"Moved {d['customer']} · #{d['number']} from {d['source']} to {d['destination']}."
 
@@ -94,6 +95,31 @@ def advance(request, task, message, commit):
         d["filter_number"] = number[1] if number else ""
         d["site"] = site_name(schedule.NUMBER.sub("", source).replace("#", ""))
         d.pop("selected", None)
+        d.pop("context_job", None)
+        referring_to_ticket = re.match(r"^(?:this|that|the open|the current) (?:job|visit|ticket|dispatch|appointment|stop)\b|^it\b", source, re.I)
+        if referring_to_ticket and d["site"].lower() not in {"", "it", "open", "current"}:
+            referring_to_ticket = False
+        if referring_to_ticket and not open_job and not d["filter_number"] and not d["source"]:
+            return ask(task, "target", "Which job should I move? Give me the customer or job number and its current day.")
+        if referring_to_ticket and open_job and not d["filter_number"]:
+            job = request.app.state.calendar_store.get_job(open_job)
+            if not job:
+                return ask(task, "visit", "The open ticket is unavailable. Which job should I move?")
+            d["context_job"] = open_job
+            d["site"] = ""
+            visits = [v for v in [primary_visit(job), *(job.get("schedule_visits") or [])] if v.get("date")]
+            if d["source"]:
+                visits = [v for v in visits if v["date"] == d["source"]]
+            elif open_visit:
+                visits = [v for v in visits if v["id"] == open_visit]
+            if len(visits)==1:
+                d["source"] = visits[0]["date"]
+                d["selected"] = [open_job, visits[0]["id"]]
+    elif wait == "target":
+        number = schedule.NUMBER.search(message)
+        d["filter_number"] = number[1] if number else ""
+        d["site"] = site_name(schedule.NUMBER.sub("", message).replace("#", ""))
+        d["source"] = parse_day(message, "source")
     elif wait == "source":
         d["source"] = parse_day(message, "source")
     elif wait == "destination" or (task.get("review") and dates_only(message)):
@@ -122,6 +148,8 @@ def advance(request, task, message, commit):
     if not d.get("source"):
         return ask(task, "source", "What day is the visit currently on?")
     rows = schedule.visits(request, d["source"], OFFICE)
+    if d.get("context_job"):
+        rows = [r for r in rows if r["id"] == d["context_job"]]
     if d.get("selected"):
         rows = [r for r in rows if [r["id"], r["visit_id"]] == d["selected"]]
     else:
@@ -135,7 +163,7 @@ def advance(request, task, message, commit):
         label = d.get("site") or d.get("filter_number") or "that visit"
         d["choices"] = []
         return ask(task, "visit", f"I couldn’t find {label} on {d['source']}. Give me the customer or job number and its current day.")
-    if len(rows) > 1 or not any(d.get(key) for key in ("selected", "site", "filter_number")):
+    if len(rows) > 1 or not any(d.get(key) for key in ("selected", "site", "filter_number", "context_job")):
         d["choices"] = [[r["id"], r["visit_id"]] for r in rows]
         return ask(task, "visit", f"Which visit on {d['source']}?\n" +
                    "\n".join(f"{n}. {schedule.line(r)}" for n, r in enumerate(rows, 1)))

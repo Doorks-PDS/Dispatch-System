@@ -104,11 +104,11 @@ def test_part_research_keeps_customer_data_local(ctx,monkeypatch):
 def test_read_accounting_from_same_pin_session(ctx,monkeypatch):
     r,_=ctx
     c=Conversation(r)
-    assert 'unlock' in turn(c,'Show me sales tax this month')['answer']
+    assert 'unlock' in turn(c,'Show me issued invoices this month')['answer']
     r.session['accounting_pin_user']=r.state.auth_user['id']
     monkeypatch.setattr('app.services.pds_quickbooks_bridge.accounting_invoice_register',lambda _: [
         dict(date=lookup.office_today().isoformat(),pdf_verified=True,resend_accepted=True,calculation_verified=True,needs_review=[],total='108',tax='8',taxable_sales='100')])
-    response=turn(c,'Show me sales tax this month')
+    response=turn(c,'Show me issued invoices this month')
     assert '$8.00' in response['answer'] and response['navigation'][0]['target']=='accounting'
     assert all('$8.00' not in p.read_text() for p in (r.app.state.data_dir/'moses_conversations').glob('*.json'))
 

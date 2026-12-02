@@ -94,7 +94,7 @@ def _content_fingerprint(snapshot):
         # Historical snapshots did not store the body. Never synthesize one and
         # present it as the copy that was previously approved or sent.
         return None
-    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients'}
+    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients', 'tax_record'}
     return _fingerprint({key: value for key, value in snapshot.items()
                          if key not in recipient_fields})
 
@@ -322,7 +322,10 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
             raise HTTPException(422,'Use a service update of 1–1200 characters.')
         content['service_note']=note
         content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
-    return {'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
+    from app.services.pds_tax_report import tax_details
+    tax_record = tax_details(doc, job)
+    return {**({'tax_record': tax_record} if tax_record else {}),
+            'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
             'filename': filename, 'job_id': str(job.get('id') or ''),
             'job_number': str(job.get('job_number') or ''), 'customer': customer,
             'to': to_list[0], 'to_recipients': to_list, 'cc_recipients': cc_list,
@@ -446,7 +449,9 @@ def propose(request, kind, number, recipients=None, *, service_note=""):
                and r.get('state') == 'sent' for r in rows):
             raise HTTPException(409, 'This saved document was already accepted by Resend; review delivery history before any new send')
         fp = _fingerprint(snap)
-        prior = next((r for r in rows if r.get('fingerprint') == fp and r.get('state') in ('pending', 'sent')), None)
+        legacy_fp = _fingerprint({k: v for k, v in snap.items() if k != 'tax_record'})
+        prior = next((r for r in rows if r.get('state') in ('pending', 'sent') and (
+            r.get('fingerprint') == fp or ('tax_record' not in r.get('snapshot', {}) and r.get('fingerprint') == legacy_fp))), None)
         if prior:
             if prior.get('state') == 'pending' and getattr(request.state, 'auth_role', None) in ('tech', 'lead') and prior.get('requested_by') != _actor(request):
                 raise HTTPException(409, 'Another employee has an active approval for this document')
@@ -587,6 +592,9 @@ def decide(request, proposal_id, approve):
             'to': snap.get('to_recipients') or [snap['to']],
             'cc': snap.get('cc_recipients') or [],
         }, **({'service_note':snap['service_note']} if snap.get('service_note') else {}))
+        # Older pending reviews predate the jobsite tax snapshot.
+        if 'tax_record' not in snap:
+            fresh.pop('tax_record', None)
         if _fingerprint(fresh) != row['fingerprint']:
             row.update(state='stale', decided_at=_now())
             _save(path, rows)

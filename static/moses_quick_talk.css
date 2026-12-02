@@ -1,0 +1,27 @@
+.moses-quick-dock {position:fixed;right:max(24px,env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));display:flex;gap:6px;align-items:center;z-index:11000}
+.moses-quick-dock[hidden],.moses-quick-dock [hidden] {display:none!important}
+.moses-quick-dock #workspaceMosesBubble {position:static!important;min-height:44px;box-sizing:border-box}
+body:has(.overlay[data-moses-chat-ticket]) .moses-quick-dock {z-index:11255}
+body[data-platform="pds"]:has(.overlay #part_lookup) .moses-quick-dock {z-index:11265}
+.moses-quick-orb {display:grid;place-items:center;padding:0;width:44px;height:44px;cursor:pointer;touch-action:manipulation;border-radius:50%;border:1px solid #aac8bb;background:#f5faf7;box-shadow:0 3px 12px #193f341f}
+.moses-quick-orb .moses-orb {width:26px;height:26px;pointer-events:none}
+.moses-quick-orb .moses-orb:after {inset:-3px;border-width:1px}
+.moses-quick-orb[data-capture-state=recording] {border-color:#17856e;background:#daf4e7}
+.moses-quick-orb[data-capture-state=recording] .moses-orb:before {content:"";position:absolute;inset:8px;border-radius:2px;background:white;z-index:1}
+.moses-quick-orb:disabled {cursor:wait}
+.moses-quick-dock :focus-visible {outline:3px solid #198d7e;outline-offset:3px}
+.moses-quick-card {position:absolute;right:0;bottom:calc(100% + 10px);width:min(325px,calc(100vw - 30px));max-height:60vh;max-height:60dvh;overflow-y:auto;box-sizing:border-box;padding:12px 15px;background:#fcfefd;border:1px solid #bdd0c3;border-radius:16px;box-shadow:0 8px 34px #173c3329;color:#183528;font:normal 14px/1.45 system-ui;text-align:left;overscroll-behavior:contain}
+.moses-quick-head,.moses-quick-actions,.moses-quick-decisions {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.moses-quick-head strong {margin-right:auto;font-size:15px}
+.moses-quick-link,.moses-quick-close {border:0;background:transparent;color:#325c4a;cursor:pointer;font:600 12px/1.25 system-ui;min-height:32px;padding:4px}
+.moses-quick-close {font-size:20px;min-width:32px}
+.moses-quick-text p {white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0}
+.moses-quick-text p:empty,.moses-quick-status:empty,.moses-quick-decisions:empty {display:none}
+.moses-quick-heard {font-size:12px;color:#52665b}
+.moses-quick-answer {font-weight:550}
+.moses-quick-status {display:block;font-size:12px;color:#405b4b;margin:5px 0}
+.moses-quick-actions {border-top:1px solid #dfebe2;margin-top:8px;padding-top:6px;justify-content:space-between}
+.moses-quick-actions>.moses-quick-link {margin-left:auto}
+.moses-quick-extras .moses-clip-controls {display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.moses-quick-extras button,.moses-quick-decisions .btn {font-size:12px;min-height:32px;padding:4px 9px}
+@media(max-width:640px){.moses-quick-dock{right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom))}.moses-quick-orb{height:48px;width:48px}}

@@ -43,6 +43,7 @@ class DocCreate(BaseModel):
     job_id: str = ""
     customer: str = ""
     address: str = ""
+    service_address: str = Field(default="", max_length=500)
     ship_to: str = ""
     work: str = ""
     labor: str = ""
@@ -536,6 +537,8 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
     _document_permission(request, x_api_key, existing.get('type') or '', 'edit')
     try:
         changes = payload.model_dump()
+        if "service_address" not in payload.model_fields_set and changes.get("address") == existing.get("address"):
+            changes.pop("service_address", None)
         if "customer_id" not in payload.model_fields_set:
             changes.pop("customer_id", None)
         # References belong to estimates only. Preserve a saved estimate's
