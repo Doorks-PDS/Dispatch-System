@@ -15,6 +15,10 @@ class Pairing(BaseModel):
     company_file: str = Field(min_length=1, max_length=512)
 
 
+class CompanyFileChange(Pairing):
+    previous_file: str = Field(min_length=1, max_length=512)
+
+
 class Confirmation(BaseModel):
     confirm: bool
 
@@ -22,6 +26,12 @@ class Confirmation(BaseModel):
 @router.post('/pair')
 def pair(payload: Pairing, request: Request):
     return JSONResponse(desktop.pair(request, payload.company_file), headers=PRIVATE)
+
+
+@router.post('/company-file')
+def update_company_file(payload: CompanyFileChange, request: Request):
+    result = desktop.update_company_file(request, payload.company_file, payload.previous_file)
+    return JSONResponse(result, headers=PRIVATE)
 
 
 @router.post('/reset-password')

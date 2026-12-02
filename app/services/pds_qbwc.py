@@ -6,6 +6,7 @@ import ntpath
 import os
 from pathlib import Path
 import secrets
+from string import ascii_letters
 import time
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4, uuid5
@@ -27,7 +28,7 @@ QUERY = ('<?xml version="1.0"?><?qbxml version="13.0"?>'
          '<IncludeRetElement>LegalCompanyName</IncludeRetElement>'
          '</CompanyQueryRq></QBXMLMsgsRq></QBXML>')
 EXPIRED = 'This verification session ended. Choose Update Selected again.'
-WRONG_FILE = 'Open the file specified in QuickBooks Hub using the same network path, then retry.'
+WRONG_FILE = 'In QuickBooks Hub, save the company file path shown by F2 on the Web Connector computer, then retry.'
 NO_ACCESS = 'QuickBooks could not open the registered file. Check its path and local app authorization.'
 BAD_RESPONSE = 'QuickBooks did not return a successful company-name response.'
 
@@ -79,11 +80,13 @@ def _guard(request):
 def _company_file(value):
     value = value.strip()
     drive, tail = ntpath.splitdrive(value)
-    if (not value.startswith('\\\\') or value.startswith(('\\\\?\\', '\\\\.\\'))
-            or drive.count('\\') != 3 or not tail.startswith('\\') or not tail.lower().endswith('.qbw')
-            or any(part in ('', '.', '..') for part in (drive[2:] + tail).split('\\'))
-            or any(ord(c) < 32 or c in '/:*?"<>|' for c in value)):
-        raise HTTPException(422, 'Paste the full network path ending in .QBW from the QuickBooks F2 screen.')
+    local_drive = len(drive) == 2 and drive[0] in ascii_letters and drive[1] == ':'
+    network_share = drive.startswith('\\\\') and drive.count('\\') == 3
+    path = tail[1:] if local_drive else value[2:]
+    if (not (local_drive or network_share) or not tail.startswith('\\') or not tail.lower().endswith('.qbw')
+            or any(part in ('', '.', '..') for part in path.split('\\'))
+            or any(ord(c) < 32 or c in '/:*?"<>|' for c in path)):
+        raise HTTPException(422, 'Enter the full drive or network path ending in .QBW shown by QuickBooks F2.')
     return value
 
 
@@ -120,6 +123,32 @@ def pair(request, company_file):
         return _issue_password(path, {'file': target, 'username': 'pds-' + uuid4().hex, 'origin': _origin()})
 
 
+def _profile_file_id(record):
+    # Older pairings derived the installed FileID from the original path.
+    return record.get('file_id') or '{' + str(uuid5(OWNER, ntpath.normcase(record['file']))) + '}'
+
+
+def update_company_file(request, company_file, previous_file):
+    _guard(request)
+    target = _company_file(company_file)
+    path = _path(request)
+    with qb._lock(path):
+        record = qb._load(path)['items']
+        if not record or record['origin'] != _origin():
+            raise HTTPException(409, 'Refresh QuickBooks Hub to see the current connector setup.')
+        current = ntpath.normcase(record['file'])
+        if current == ntpath.normcase(target):
+            return {'file': record['file']}
+        if current != ntpath.normcase(previous_file):
+            raise HTTPException(409, 'The saved path changed. Click Check result before saving again.')
+        record['file_id'] = _profile_file_id(record)
+        record['file'] = target
+        for key in ('session', 'company', 'verified_at', 'error'):
+            record.pop(key, None)
+        _store(path, record)
+    return {'file': target}
+
+
 def reset_password(request):
     _guard(request)
     path = _path(request)
@@ -147,13 +176,15 @@ def profile(request):
         raise HTTPException(409, 'Create the office connector first.')
     root = ET.Element('QBWCXML')
     origin = record['origin']
+    # Web Connector writes its FileID to the company file during registration.
+    # The Doorks SOAP exchange itself issues only the fixed CompanyQuery above.
     values = [('AppName', 'Doorks PDS Company Verification'), ('AppID', ''),
               ('AppURL', origin + '/pds-quickbooks/desktop/service'),
               ('AppDescription', 'Verify the PDS QuickBooks company name.'),
               ('AppSupport', origin + '/pds-quickbooks/desktop/help'), ('UserName', record['username']),
               ('OwnerID', '{' + str(OWNER) + '}'),
-              ('FileID', '{' + str(uuid5(OWNER, ntpath.normcase(record['file']))) + '}'),
-              ('QBType', 'QBFS'), ('IsReadOnly', 'true'), ('PersonalDataPref', 'pdpNotNeeded')]
+              ('FileID', _profile_file_id(record)),
+              ('QBType', 'QBFS'), ('IsReadOnly', 'false'), ('PersonalDataPref', 'pdpNotNeeded')]
     for name, value in values:
         ET.SubElement(root, name).text = value
     return ET.tostring(root, encoding='utf-8', xml_declaration=True)

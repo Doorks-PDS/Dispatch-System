@@ -11,6 +11,7 @@ from app.services import pds_qbwc as qbwc
 
 BASE = '/pds-quickbooks/desktop'
 FILE = r'\\office\Books Data\Contractor Inc.QBW'
+SERVER_FILE = r'D:\Books Data\Contractor Inc.QBW'
 
 
 @pytest.fixture
@@ -60,7 +61,8 @@ def setup(client):
     file = client.get(BASE+'/company.qwc')
     assert file.status_code == 200 and '.qwc' in file.headers['content-disposition']
     root = ET.fromstring(file.content)
-    assert root.tag == 'QBWCXML' and root.findtext('IsReadOnly') == 'true'
+    assert root.tag == 'QBWCXML'
+    assert root.findtext('IsReadOnly') == 'false'  # QBWC must register its FileID.
     assert root.findtext('PersonalDataPref') == 'pdpNotNeeded'
     assert root.findtext('AppURL') == 'https://office.example.test'+BASE+'/service'
     assert password not in file.text and FILE not in file.text
@@ -93,6 +95,48 @@ def test_registration_can_check_certificate_at_profile_url(client, tmp_path):
     head = client.head(path, headers=guest, follow_redirects=False)
     assert head.status_code == 200 and head.content == b''
     assert pairing.read_bytes() == saved
+
+
+def test_correct_existing_network_path_to_server_drive(client):
+    user = setup(client)
+    profile = client.get(BASE + '/company.qwc').content
+    old_ticket, _ = rpc(client, 'authenticate', **user)
+    assert rpc(client, 'sendRequestXML', ticket=old_ticket, strCompanyFileName=FILE) == qbwc.QUERY
+    assert rpc(client, 'receiveResponseXML', ticket=old_ticket, response=result_xml()) == '100'
+    assert desktop_status(client)['verified_at']
+
+    url = BASE + '/company-file'
+    change = {'previous_file': FILE, 'company_file': SERVER_FILE}
+    assert client.post(url, json=change).json() == {'file': SERVER_FILE}
+    assert client.get(BASE + '/company.qwc').content == profile
+    state = desktop_status(client)
+    assert state['file'] == SERVER_FILE and not any(state[k] for k in ('company', 'verified_at', 'error'))
+    assert rpc(client, 'receiveResponseXML', ticket=old_ticket, response=result_xml()) == '-1'
+    ticket, target = rpc(client, 'authenticate', **user)
+    assert target == SERVER_FILE
+    assert client.post(url, json=change).status_code == 200  # Retry preserves the new session.
+    assert rpc(client, 'sendRequestXML', ticket=ticket, strCompanyFileName=FILE) == ''
+    assert rpc(client, 'getLastError', ticket=ticket) == qbwc.WRONG_FILE
+    ticket, _ = rpc(client, 'authenticate', **user)
+    assert rpc(client, 'sendRequestXML', ticket=ticket, strCompanyFileName=SERVER_FILE) == qbwc.QUERY
+    assert rpc(client, 'receiveResponseXML', ticket=ticket, response=result_xml()) == '100'
+    assert desktop_status(client)['verified_at']
+    stale = dict(change, company_file=r'E:\QB\Different.QBW')
+    assert client.post(url, json=stale).status_code == 409
+    assert desktop_status(client)['file'] == SERVER_FILE
+    assert client.post(url, json={'previous_file': SERVER_FILE, 'company_file': FILE}).status_code == 200
+    assert client.get(BASE + '/company.qwc').content == profile
+
+
+def test_new_connector_can_use_server_drive_and_rejects_invalid_edits(client):
+    url = BASE + '/company-file'
+    change = {'previous_file': FILE, 'company_file': SERVER_FILE}
+    assert client.post(url, json=change).status_code == 409
+    assert client.post(BASE + '/pair', json={'company_file': SERVER_FILE}).status_code == 200
+    for value in ('Contractor.QBW', r'D:Contractor.QBW', r':\foo.QBW', r'D:\..\foo.QBW',
+                  r'\\.\D:\foo.QBW', r'\\?\D:\foo.QBW', r'D:\sub\file.QBB', r'\file.QBW'):
+        assert client.post(url, json={'previous_file': SERVER_FILE, 'company_file': value}).status_code == 422
+        assert desktop_status(client)['file'] == SERVER_FILE
 
 
 def test_reset_keeps_installed_profile_and_rotates_only_credentials(client, tmp_path):
@@ -194,9 +238,11 @@ def test_only_pds_admin_can_manage_profile(client, role, workspace):
     assert client.get(BASE+'/company.qwc',headers=headers).status_code == 403
     assert client.post(BASE+'/disconnect',json={'confirm':True},headers=headers).status_code == 403
     assert client.post(BASE+'/reset-password',json={'confirm':True},headers=headers).status_code == 403
+    assert client.post(BASE+'/company-file',json={'previous_file':FILE,'company_file':SERVER_FILE},
+                       headers=headers).status_code == 403
 
 
-def test_requires_network_path_https_and_production_session_secret(client, monkeypatch):
+def test_requires_absolute_path_https_and_production_session_secret(client, monkeypatch):
     assert client.post(BASE+'/pair',json={'company_file':'wrong.qbw'}).status_code == 422
     monkeypatch.setenv('PDS_QBWC_PUBLIC_URL','http://unsupported.example.test')
     assert client.post(BASE+'/pair',json={'company_file':FILE}).status_code == 503

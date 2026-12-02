@@ -12103,10 +12103,11 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           <div class="qbh-connection-note" id="qbhDesktop" hidden>
             <h4>Office Web Connector</h4>
             <p id="qbhDesktopStatus" role="status"></p>
-            <div id="qbhDesktopCreate">
-              <label for="qbhDesktopFile">Company file path from QuickBooks (F2)</label>
+            <div id="qbhDesktopLocation">
+              <label for="qbhDesktopFile">Company file path from F2 on the Web Connector computer</label>
               <input class="input" id="qbhDesktopFile" type="text" maxlength="512" spellcheck="false" autocomplete="off" />
               <button type="button" class="btn btn-orange" id="qbhDesktopPair">Create connector</button>
+              <button type="button" class="btn btn-orange" id="qbhDesktopSaveFile" hidden>Save file path</button>
             </div>
             <div id="qbhDesktopSecretBox" hidden>
               <label for="qbhDesktopSecret">Save this password now. It’s shown only once.</label>
@@ -12115,7 +12116,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               <button type="button" class="btn" id="qbhDesktopReveal">Show password</button>
             </div>
             <div id="qbhDesktopPaired" hidden>
-              <p>On the office PC, add the .qwc file in Web Connector, enter the connector password and choose Update Selected.</p>
+              <p>Add the .qwc file in Web Connector on the office PC. Approve read/write access so QuickBooks can register the FileID. Enter the connector password and choose Update Selected to verify the company name.</p>
               <a class="btn" href="/pds-quickbooks/desktop/company.qwc" download>Download .qwc</a>
               <button type="button" class="btn" id="qbhDesktopRefresh">Check result</button>
               <button type="button" class="btn" id="qbhDesktopReset">Reset connector password</button>
@@ -12482,6 +12483,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       finally{button.disabled=false;}
     };
     let verifiedWhenPasswordIssued = '';
+    let displayedDesktopFile = null;
     function drawDesktop(){
       const desktop = state?.desktop;
       const selected = selectedEdition === 'desktop';
@@ -12489,18 +12491,24 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       $('qbhOnlineTools').hidden = selected;
       if (!selected) { clearConnectorPassword(); return; }
       const paired = Boolean(desktop?.configured);
-      const message = !desktop ? 'Save the Desktop edition to continue.' : desktop.setup_issue ||
-        (paired ? desktop.file : 'Create a read-only connection to your office company file.');
+      const message = !desktop ? 'Save the Desktop edition to continue.' : desktop.setup_issue || '';
       const verified = desktop?.verified_at
         ? 'Last verified ' + new Date(desktop.verified_at).toLocaleString() + ' · ' + desktop.company : '';
       $('qbhDesktopStatus').textContent = [message, verified, desktop?.error].filter(Boolean).join(' · ');
-      $('qbhDesktopCreate').hidden = !desktop || Boolean(desktop.setup_issue) || paired;
+      const file = desktop?.file || '';
+      if (file !== displayedDesktopFile) {
+        $('qbhDesktopFile').value = file;
+        displayedDesktopFile = file;
+      }
+      $('qbhDesktopLocation').hidden = !desktop || Boolean(desktop.setup_issue);
+      $('qbhDesktopPair').hidden = paired;
+      $('qbhDesktopSaveFile').hidden = !paired;
       $('qbhDesktopPaired').hidden = !paired;
       $('qbhDesktopReset').hidden = Boolean(desktop?.setup_issue);
       if (!paired || (desktop.verified_at && desktop.verified_at !== verifiedWhenPasswordIssued)) clearConnectorPassword();
       if (state?.edition === 'desktop') {
         const summary = desktop?.error ? 'Verification needs attention' :
-          verified ? 'Company verified · read only' : paired ? 'Waiting for office PC' : 'Ready for setup';
+          verified ? 'Company name verified' : paired ? 'Waiting for office PC' : 'Ready for setup';
         $('qbhSyncSummary').textContent = summary;
         workspaceBody.querySelector('.qbh-connection').textContent = summary;
       }
@@ -12532,6 +12540,24 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const path = $('qbhDesktopFile').value.trim();
       if (!path) { $('qbhDesktopFile').focus(); return; }
       return issueConnectorPassword($('qbhDesktopPair'), 'pair', {company_file:path});
+    };
+    $('qbhDesktopSaveFile').onclick = async () => {
+      const field = $('qbhDesktopFile');
+      const path = field.value.trim();
+      if (!path) { field.focus(); return; }
+      const button = $('qbhDesktopSaveFile');
+      button.disabled = true;
+      try {
+        await fetchJSON('/pds-quickbooks/desktop/company-file', {method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({company_file:path, previous_file:state.desktop.file})});
+        if (!button.isConnected) return;
+        await refresh(false);
+        if (button.isConnected && state.desktop.file.toLowerCase() === path.toLowerCase()) {
+          $('qbhDesktopStatus').textContent = 'Path saved. Choose Update Selected in Web Connector, then Check result here.';
+        }
+      } catch (err) { if (button.isConnected) $('qbhDesktopStatus').textContent = err.message; }
+      finally { button.disabled = false; }
     };
     $('qbhDesktopReset').onclick = () => {
       if (window.confirm('Replace the password? Enter the new password in the existing Web Connector row.')) {
