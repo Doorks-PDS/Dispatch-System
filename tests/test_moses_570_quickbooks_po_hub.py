@@ -148,12 +148,12 @@ def test_quickbooks_hub_has_po_tab_and_no_auto_sync_buttons():
     app=(ROOT/'static/app.js').read_text()
     css=(ROOT/'static/pds_quickbooks_hub.css').read_text()
     router=(ROOT/'app/routers/pds_quickbooks_bridge.py').read_text()
-    assert 'Supplier POs' in app
+    assert 'Purchase Orders ready' in app
     for token in ['/pds-quickbooks/purchase-orders','/pds-quickbooks/prepare-po','/pds-quickbooks/po-review.csv',
                   'Handoff activity','Connection setup','Invoice handoff','Export review CSV']:
         assert token in app
     assert 'role !== \'office_admin\'' in app
-    assert 'class="qbh-workflow"' in app
+    assert 'data-qbh-setup' in app
     assert '@media(max-width:610px)' in css
     assert "@router.get('/purchase-orders')" in router
     assert 'transaction' in app.lower()

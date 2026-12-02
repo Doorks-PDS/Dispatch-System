@@ -33,7 +33,7 @@ def detect(text):
         return "directory"
     if DELIVERY.search(text) and not re.match(r"^(?:did|have we|was|has|when|why|where|is|what)\b",text,re.I):
         return "delivery"
-    if re.search(r"\b(?:upload|attach|file|save)\b.*\b(?:document|photo|pdf|attachment|file|picture)\b",text,re.I):
+    if re.search(r"\b(?:upload|attach|file|save)\b.*\b(?:document|image|photo|pdf|attachment|file|picture)\b",text,re.I):
         return "attachment"
     return ""
 

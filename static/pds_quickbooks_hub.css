@@ -133,3 +133,7 @@
 #qbhDesktop input { display: block; width: 100%; max-width: 42rem; margin: .35rem 0 .65rem; }
 #qbhDesktop .btn { display: inline-flex; align-items: center; min-height: 2.3rem; }
 #qbhDesktop [hidden], #qbhDesktop[hidden], #qbhOnlineTools[hidden] { display: none; }
+
+.qbh-hero {min-height:auto;padding:16px 20px;gap:12px}
+.qbh-hero .qbh-hero-copy h2 {font-size:1.3rem;margin:0}
+.qbh-hero-actions {display:flex;flex-wrap:wrap;gap:8px}

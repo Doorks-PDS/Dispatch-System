@@ -25,6 +25,7 @@ class CustomerCreate(BaseModel):
     phone_number: str = ""
     email: str = ""
     invoice_email: str = ""
+    billing_address: str = Field(default="", max_length=500)
     payment_terms: str = Field(default="", max_length=120)
     notes: str = ""
 

@@ -44,12 +44,21 @@ def report(request, month):
                 names.get(str(order.get("created_by_id"))) or order.get("created_by"), order.get("po_number", ""),
                 order.get("vendor", ""), job, status=order.get("status", ""), po_id=order.get("id", ""))
 
-    if unlocked or not office:
+    from app.routers.receipts import receipt_scope
+    from fastapi import HTTPException
+    try:
+        receipt_owner = receipt_scope(request)
+        may_read_receipts = True
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        may_read_receipts = False
+    if may_read_receipts:
         for receipt in records(request, "receipts/receipts.json"):
             if receipt.get("deleted_at") or not receipt.get("id"):
                 continue
             uid = str(receipt.get("uploaded_by_id") or "")
-            if not office and (not uid or uid != str(user.get("id"))):
+            if receipt_owner and uid != receipt_owner:
                 continue
             add("Packing slip" if receipt.get("document_type") == "Packing Slip" else "Receipt upload", receipt["id"],
                 receipt.get("created_at"), names.get(uid), receipt.get("receipt_number") or receipt.get("po_number") or receipt.get("filename", ""),

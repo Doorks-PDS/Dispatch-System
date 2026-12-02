@@ -79,6 +79,8 @@ def sales_tax_csv(request: Request, period: str = "month", month: str = "", year
 
 
 @router.get("/employee-activity")
-def employee_activity(request: Request, month: str):
+def employee_activity(request: Request, month: str, response: Response = None):
+    if response is not None:
+        response.headers['Cache-Control'] = 'private, no-store'
     from app.services.pds_employee_work import report
     return report(request, month)

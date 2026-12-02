@@ -2491,4 +2491,4 @@ async def upload_chat_file(request: Request, thread: str = Form(...), file: Uplo
 @router.get("/pds/chat-files/{file_id}")
 def download_chat_file(file_id: str, request: Request):
     meta, dest = chat_files.read(request, file_id, office_review=True)
-    return FileResponse(dest / "original", filename=meta["name"], media_type=meta["mime"])
+    return FileResponse(dest / "original", filename=meta["name"], media_type=meta["mime"], headers={"Cache-Control":"private, no-store"})

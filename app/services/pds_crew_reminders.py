@@ -342,9 +342,11 @@ def conversation(request, task, message, commit):
         elif re.search(r"\b(e-?mail|emailing)\b",message,re.I): fields["channels"]=["email"]
         if not fields.get("day"): return ask(task,"day","Which day’s schedule should I send?")
     result=run(request,fields["day"],fields.get("channels",["email"]),send=commit,
-               expected=fields.get("fingerprint","") if commit else "",
+               preview=not commit, expected=fields.get("fingerprint","") if commit else "",
                approved_deliveries=fields.get("approved_deliveries") if commit else None)
     rows=result["results"]
+    if not commit:
+        task["crew_previews"]=[{key:r[key] for key in ("employee","channel","status","text")} for r in rows]
     if not rows:
         task["finished"]=True
         return "There are no assigned stops or schedule changes to send for "+fields["day"]+"."

@@ -5,7 +5,7 @@
   let owner = null;
   const formats = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
   const maxBytes = 24000000;
-  function mount({button, textarea, status, controls, transmit, scope, active, idleLabel, readyLabel, beforeStart, onState, onTranscript, explicitStopOnly=false, keepButton=false}) {
+  function mount({button, textarea, status, controls, transmit, scope, active, idleLabel, readyLabel, beforeStart, onState, onTranscript, insertTranscript, explicitStopOnly=false, keepButton=false}) {
     const extra = document.createElement('span');
     extra.className = 'moses-clip-controls';
     const action = (label, fn) => {
@@ -125,8 +125,11 @@
         const result = await transmit(clip, controller.signal);
         if (generation !== token || !current()) return;
         if (!result?.text?.trim()) throw Error('No speech detected.');
-        const previous = textarea.value;
-        textarea.value = previous + (previous && !/\s$/.test(previous) ? ' ' : '') + result.text.trim();
+        if (insertTranscript) insertTranscript(result.text.trim());
+        else {
+          const previous = textarea.value;
+          textarea.value = previous + (previous && !/\s$/.test(previous) ? ' ' : '') + result.text.trim();
+        }
         textarea.dispatchEvent(new Event('input', {bubbles:true}));
         setState('ready'); status.textContent = readyLabel;
         onTranscript?.(result.text.trim());

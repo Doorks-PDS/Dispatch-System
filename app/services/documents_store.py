@@ -337,57 +337,34 @@ class DocumentsStore:
         top_box_y = page_h - 96
         left_box_w = 300
         right_box_w = 220
-        box_h = 86
-
+        customer_text = [payload.get("customer"), payload.get("address")]
+        if payload.get("ship_to"):
+            customer_text.append("Bill to: " + str(payload["ship_to"]))
+        customer_lines = _wrap_text("\n".join(str(v) for v in customer_text if v),
+                                    "Helvetica", 10, left_box_w - 20)
+        info = [("Date", payload.get("date")), ("Number", number), ("Prepared By", payload.get("completed_by")),
+                ("PO #", payload.get("po_number")), ("Terms", payload.get("terms")), ("Job #", payload.get("job_number"))]
+        if doc_type == "estimate" and payload.get("reference"):
+            info.append(("Reference", normalize_document_reference(payload["reference"])))
+        info_rows = []
+        for label, value in info:
+            lines = _reference_lines(str(value or ""), right_box_w - 86) or [""]
+            info_rows.extend((label if index == 0 else "", line) for index, line in enumerate(lines))
+        box_h = max(86, 33 + 12 * len(customer_lines), 34 + 11 * len(info_rows))
         self._write_box(c, left, top_box_y, left_box_w, box_h, "Customer")
         self._write_box(c, right - right_box_w, top_box_y, right_box_w, box_h, "Document Info")
-
-        c.setFont("Helvetica", 10)
         c.setFillColor(colors.HexColor("#111827"))
-        customer_lines = _wrap_text(f"{payload.get('customer') or ''}\n{payload.get('address') or ''}", "Helvetica", 10, left_box_w - 20)
-        cy = top_box_y - 30
-        for line in customer_lines[:4]:
-            c.drawString(left + 10, cy, line[:80])
-            cy -= 12
-
-        info_lines = [
-            ("Date", str(payload.get("date") or "")),
-            ("Number", number),
-            ("Prepared By", str(payload.get("completed_by") or "")),
-            ("PO #", str(payload.get("po_number") or "")),
-            ("Terms", str(payload.get("terms") or "")),
-            ("Job #", str(payload.get("job_number") or "")),
-        ]
-        iy = top_box_y - 30
-        c.setFont("Helvetica", 9)
-        for label, value in info_lines:
-            c.setFont("Helvetica-Bold", 9)
-            c.drawString(right - right_box_w + 10, iy, f"{label}:")
+        c.setFont("Helvetica", 10)
+        for index, line in enumerate(customer_lines):
+            c.drawString(left + 10, top_box_y - 30 - index * 12, line)
+        for index, (label, line) in enumerate(info_rows):
+            iy = top_box_y - 30 - index * 11
+            if label:
+                c.setFont("Helvetica-Bold", 9)
+                c.drawString(right - right_box_w + 10, iy, label + ":")
             c.setFont("Helvetica", 9)
-            c.drawString(right - right_box_w + 74, iy, value[:26])
-            iy -= 11
-            if iy < top_box_y - box_h + 14:
-                break
-
-        y = top_box_y - box_h - 16
-
-        # Keep the editable sales-lead/job/customer reference outside the small
-        # metadata box so it is fully visible, including longer customer IDs.
-        reference = normalize_document_reference(payload.get("reference")) if doc_type == "estimate" else ""
-        if reference:
-            reference_lines = _reference_lines(reference, content_w - 86)
-            reference_h = 18 + 12 * len(reference_lines)
-            c.setStrokeColor(colors.HexColor("#d1d5db"))
-            c.setLineWidth(1)
-            c.roundRect(left, y - reference_h, content_w, reference_h, 6, stroke=1, fill=0)
-            c.setFillColor(colors.HexColor("#111827"))
-            c.setFont("Helvetica-Bold", 9)
-            c.drawString(left + 10, y - 18, "Reference:")
-            c.setFont("Helvetica", 9)
-            for index, line in enumerate(reference_lines):
-                c.drawString(left + 76, y - 18 - 12 * index, line)
-            y -= reference_h + 20
-
+            c.drawString(right - right_box_w + 74, iy, line)
+        y = top_box_y - box_h - 25
         work_title = "Work Scope" if doc_type == "estimate" else "Work Performed"
         c.setFillColor(colors.HexColor("#111827"))
         c.setFont("Helvetica-Bold", 11)
@@ -481,9 +458,12 @@ class DocumentsStore:
         self._write_box(c, right - summary_w, y, summary_w, summary_h, "Totals")
 
         ty = y - 30
+        rate_label = format(tax_rate, ".3f").rstrip("0").rstrip(".")
+        exemption = {"tribal":"Tribal exempt","government":"Government exempt"}.get(payload.get("tax_exemption"))
+        tax_label = f"Sales Tax ({rate_label}%)" + (f" - {exemption}" if exemption else "")
         total_rows = [
             ("Subtotal", subtotal),
-            (f"Sales Tax ({format(tax_rate, '.3f').rstrip('0').rstrip('.')}%)", tax),
+            (tax_label, tax),
             ("Total", total),
         ]
         for idx, (label, value) in enumerate(total_rows):
@@ -521,6 +501,7 @@ class DocumentsStore:
             "customer_id": str(payload.get("customer_id") or ""),
             "address": str(payload.get("address") or ""),
             "service_address": str(payload.get("service_address") or "").strip(),
+            "tax_exemption": payload.get("tax_exemption") or "",
             "ship_to": str(payload.get("ship_to") or ""),
             "po_number": str(payload.get("po_number") or ""),
             "job_number": str(payload.get("job_number") or ""),

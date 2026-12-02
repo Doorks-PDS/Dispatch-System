@@ -60,6 +60,9 @@ def read(request, key, thread=None, office_review=False):
     own = meta.get("owner") == str(user.get("id")) and (thread is None or meta.get("thread") == thread)
     if not meta or not (own or (office_review and role == "office_admin" and (dest / "submitted").is_file())):
         raise HTTPException(404, "Attachment unavailable")
+    if (dest / "supplier_bill").is_file():
+        from app.routers.accounting_ledger import guard
+        guard(request, "pds")
     return meta, dest
 
 

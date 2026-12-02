@@ -500,7 +500,7 @@ class CalendarStore:
         return self._next_dispatch_job_number(data, date_yyyy_mm_dd)
 
     @transactional
-    def create_job(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def create_job(self, payload: Dict[str, Any], *, intake_id: str = '') -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -513,6 +513,10 @@ class CalendarStore:
         default_status = "Sales Lead" if kind == "sales_lead" else "Dispatch"
         status = _normalize_status(payload.get("status"), default_status)
 
+        if intake_id:
+            previous = next((job for job in jobs if job.get("reception_intake_id") == intake_id), None)
+            if previous:
+                return previous
         job_id = uuid.uuid4().hex
 
         manual_job_number = str(payload.get("job_number") or "").strip()
@@ -578,6 +582,8 @@ class CalendarStore:
             "updated_at": created_at,
         }
 
+        if intake_id:
+            job["reception_intake_id"] = intake_id
         jobs.append(job)
         self._save(data)
         return job
@@ -607,6 +613,33 @@ class CalendarStore:
                 f["rollup_adjusted_hours"] = base_hours if "time_onsite_hours" in f else f.get("rollup_adjusted_hours")
             normalized.append(f)
         return normalized
+
+    @transactional
+    def save_reminder_notes(self, plan, editor):
+        """Commit the reviewed dispatch notes together, including multi-day tickets."""
+        data = self._load()
+        jobs = {str(j["id"]): j for j in data["jobs"]}
+        changed = False
+        for row in plan:
+            job = jobs.get(row["job"])
+            if (not job or job.get("customer") != row["customer"] or
+                    str(job.get("status", "")).lower() in {"cancelled", "canceled"} or
+                    row["visit"] == "primary" and job.get("assignment_tentative") is True):
+                raise ValueError("The dispatch changed. Review the notes again.")
+            primary = row["visit"] == "primary"
+            visit = primary_visit(job) if primary else next(
+                (v for v in job.get("schedule_visits", []) if v["id"] == row["visit"]), None)
+            expected = row["expected"]
+            desired = {**expected, "technician_notes": row["notes"]}
+            if visit == desired:
+                continue
+            if not visit or visit != expected or not set(row["notes"]) <= set(visit["employee_ids"]):
+                raise ValueError("The crew, visit or instructions changed. Review the notes again.")
+            (job if primary else visit)["technician_notes"] = dict(row["notes"])
+            _touch_job(job, editor)
+            changed = True
+        if changed:
+            self._save(data)
 
     @transactional
     def save_visit(self, job_id, visit_id, fields, expected, actor):

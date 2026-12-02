@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from app.services.job_history import editor_fields
-from typing import Optional, Any, List, Dict
+from typing import Literal, Optional, Any, List, Dict
 import json
 import re
 
@@ -11,7 +11,7 @@ from app.services.documents_store import DOCUMENT_REFERENCE_MAX_LENGTH, normaliz
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -54,6 +54,14 @@ class DocCreate(BaseModel):
     job_number: str = ""
     reference: str = Field(default="", max_length=DOCUMENT_REFERENCE_MAX_LENGTH)
     tax_rate: float = 0.0
+    tax_exemption: Literal["", "tribal", "government"] = ""
+
+    @model_validator(mode="after")
+    def validate_exemption(self):
+        if self.tax_exemption and self.tax_rate != 0:
+            raise ValueError("An exempt document must use a zero tax rate.")
+        return self
+
     terms: str = ""
     completed_by: str = ""
     date: str = ""

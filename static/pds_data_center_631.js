@@ -44,12 +44,13 @@ window.PdsSalesTax = (() => {
       const summary=el('div',undefined,'pds-tax-metrics');
       const metrics=[['Issued invoice tax','invoice_tax'],['Taxable sales invoiced','taxable'],
                      ['Saved invoice tax awaiting issue','saved_invoice_tax'],['Estimated tax on quotes','estimate_tax']];
+      if(Number(data.totals.exempt_sales)) metrics.push(["Exempt sales invoiced","exempt_sales"]);
       if(data.payments_visible) metrics.push(['Payments recorded','payments'],['Estimated tax share of payments','payment_tax_share']);
       for (const [name,key] of metrics) {
         const cell=el('div');cell.append(el('span',name),el('strong',money(data.totals[key])));summary.append(cell);
       }
       const notes=el('details',undefined,'pds-report-notes');
-      notes.append(el('summary','Report details'),el('p','Issued tax uses the saved invoice date and rate. Quotes show forecast tax. Payments use the recorded payment date and allocate tax proportionally up to the invoice total.','hint'));
+      notes.append(el('summary','Report details'),el('p','Issued tax uses the saved invoice date and rate. Quotes show estimated tax. Payments use the recorded payment date and allocate tax proportionally up to the invoice total.','hint'));
       for (const [message,count] of Object.entries(data.warnings||{})) notes.append(el('p',message+' · '+count,'hint'));
       if(!data.payments_visible && admin){
         const payments=el('button','Unlock payment details','btn');
@@ -69,22 +70,22 @@ window.PdsSalesTax = (() => {
       if (!data.rows.length) {content.append(el('p','No records in this period.','hint'));return;}
       const groups=new Map();
       for (const r of data.rows) {
-        const key=JSON.stringify([r.city,r.rate]);
+        const key=JSON.stringify([r.city,r.rate,r.tax_exemption||""]);
         if(!groups.has(key))groups.set(key,[]);
         groups.get(key).push(r);
       }
       for(const city of data.cities) {
         const details=el('details'), header=el('summary');
-        const rows=groups.get(JSON.stringify([city.city,city.rate]))||[];
-        header.append(el('strong',city.city+(city.rate!==''?' · '+city.rate+'%':'')),
-                      el('span',money(city.invoice_tax)+' invoiced'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' forecast':'')+' · '+rows.length+(rows.length===1?' record':' records')));
+        const rows=groups.get(JSON.stringify([city.city,city.rate,city.tax_exemption||""]))||[];
+        header.append(el('strong',city.city+({tribal:" · Tribal exemption",government:" · Government exemption"}[city.tax_exemption]||"")+(city.rate!==''?' · '+city.rate+'%':'')),
+                      el('span',money(city.invoice_tax)+' invoiced'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' estimated':'')+' · '+rows.length+(rows.length===1?' record':' records')));
         details.append(header);
         for (const row of rows) {
           const item=el('article'),title=el('strong',row.kind+' · '+(row.number||'No invoice reference'));
           item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number].filter(Boolean).join(' · ')));
           if(row.address)item.append(el('small',row.address));
-          const amounts=[['Taxable',row.taxable],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
-                         ['Forecast tax',row.estimate_tax],['Payment',row.payments],['Tax share',row.payment_tax_share]];
+          const amounts=[['Taxable',row.taxable],['Exempt sales',row.exempt_sales],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
+                         ['Estimated tax',row.estimate_tax],['Payment',row.payments],['Tax share',row.payment_tax_share]];
           item.append(el('span',amounts.filter(([,v])=>v!==undefined).map(([k,v])=>k+' '+money(v)).join(' · ')));
           if(row.status)item.append(el('small',row.status));
           if(row.filename) {const link=el('a','View document','btn pds-source-link');link.href='/documents/download/'+encodeURIComponent(row.filename)+'?inline=1';link.target='_blank';link.rel='noopener';item.append(link);}

@@ -16,7 +16,7 @@ from app.services.documents_store import document_amounts
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
-MONEY_FIELDS = ("taxable", "invoice_tax", "saved_invoice_tax", "estimate_tax", "payments", "payment_tax_share")
+MONEY_FIELDS = ("taxable", "exempt_sales", "invoice_tax", "saved_invoice_tax", "estimate_tax", "payments", "payment_tax_share")
 
 
 def bounds(period, month="", year="", start="", end=""):
@@ -69,7 +69,7 @@ def tax_details(doc, job):
     # A historical job may have moved since issue. A conflicting address
     # requires review, even when the customer has only one site on file today.
     site = explicit or (linked if linked and (not legacy or legacy.casefold() == linked.casefold()) else "")
-    return dict(address=site, date=str(doc.get("date") or ""), rate=f"{rate:g}",
+    return dict(tax_exemption=doc.get("tax_exemption") or "", address=site, date=str(doc.get("date") or ""), rate=f"{rate:g}",
                 taxable=f"{taxable:.2f}", tax=f"{tax:.2f}", gross=f"{total:.2f}")
 
 
@@ -165,7 +165,7 @@ def report(request, period="month", month="", year="", start="", end=""):
         row = dict(number=number, customer=source.get("customer", ""), job_number=source.get("job_number", ""),
                    filename=pdf if hashed else "", date=(info or {}).get("date") or doc.get("date", ""),
                    address=(info or {}).get("address", ""), rate=(info or {}).get("rate", ""), reference="",
-                   status=issue, kind="Review" if issue else ("Estimate forecast" if kind == "estimate" else
+                   tax_exemption=(info or {}).get("tax_exemption", ""), status=issue, kind="Review" if issue else ("Estimate" if kind == "estimate" else
                        "Issued invoice" if snaps else "Saved invoice"))
         row["city"] = city_for(row["address"])
         if not issue:
@@ -174,6 +174,8 @@ def report(request, period="month", month="", year="", start="", end=""):
                 row["estimate_tax"] = info["tax"]
             elif snaps:
                 row.update(taxable=info["taxable"], invoice_tax=info["tax"])
+                if row["tax_exemption"]:
+                    row["exempt_sales"], row["taxable"] = row["taxable"], "0.00"
                 invoices[number] = row
             else:
                 row["saved_invoice_tax"] = info["tax"]
@@ -201,7 +203,7 @@ def report(request, period="month", month="", year="", start="", end=""):
                 continue
             row["payments"] = str(amount)
             if invoice and str(invoice["customer"]).strip().casefold() == str(row["customer"]).strip().casefold() and Decimal(invoice["gross"]) > 0 and activity._when(row["date"]):
-                for field in ("city", "rate", "address", "job_number", "filename"):
+                for field in ("city", "rate", "address", "job_number", "filename", "tax_exemption"):
                     row[field] = invoice[field]
                 gross, tax = Decimal(invoice["gross"]), Decimal(invoice["invoice_tax"])
                 before = previous[number]
@@ -219,13 +221,13 @@ def report(request, period="month", month="", year="", start="", end=""):
     grouped = defaultdict(lambda: {k: ZERO for k in MONEY_FIELDS})
     totals = {k: ZERO for k in MONEY_FIELDS}
     for row in rows:
-        group = grouped[row["city"], row["rate"]]
+        group = grouped[row["city"], row["rate"], row.get("tax_exemption", "")]
         for key in MONEY_FIELDS:
             value = Decimal(row.get(key, "0"))
             group[key] += value
             totals[key] += value
     return dict(period=period, start=lo, end=hi, totals={k: str(v) for k, v in totals.items()},
-                cities=[dict(city=city, rate=rate, **{k: str(v) for k, v in sums.items()}) for (city, rate), sums in sorted(grouped.items())],
+                cities=[dict(city=city, rate=rate, tax_exemption=exemption, **{k: str(v) for k, v in sums.items()}) for (city, rate, exemption), sums in sorted(grouped.items())],
                 rows=sorted(rows, key=lambda r: (r["date"], r["number"]), reverse=True),
                 review_count=sum(bool(r.get("status") or r["city"]=="Jobsite needs review") for r in rows),
                 payments_visible=can_read_payments, warnings=dict(warnings))
@@ -233,7 +235,7 @@ def report(request, period="month", month="", year="", start="", end=""):
 
 def export(data):
     stream = io.StringIO(newline="")
-    fields = ("date", "kind", "number", "customer", "job_number", "address", "city", "rate", "gross",
+    fields = ("date", "kind", "number", "customer", "job_number", "address", "city", "rate", "tax_exemption", "gross",
               *MONEY_FIELDS, "reference", "status")
     writer = csv.writer(stream)
     writer.writerow(fields)

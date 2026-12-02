@@ -41,22 +41,30 @@ def _load(path: Path):
     return data if isinstance(data, list) else []
 
 
+def receipt_scope(request):
+    user = getattr(request.state, "auth_user", None) or {}
+    role = getattr(request.state, "auth_role", "")
+    if not user.get("id") or request.session.get("active_platform") != "pds":
+        raise HTTPException(403, "PDS staff access required")
+    if role in {"office", "office_admin"}:
+        from app.routers.accounting import require_office
+        require_office(request)
+        return None
+    if role in {"tech", "lead", "hybrid"}:
+        return str(user["id"])
+    raise HTTPException(403, "Receipt access unavailable")
+
+
 @router.get("")
-def list_receipts(request: Request, x_api_key: Optional[str] = Header(default=None)):
+def list_receipts(request: Request, x_api_key: Optional[str] = Header(default=None), response: Response = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
     _require(request, x_api_key)
     _, index = _paths(request)
     items = _load(index)
-    role = str(getattr(request.state, "auth_role", "") or "")
-    user = getattr(request.state, "auth_user", None) or {}
-    if role in {"tech", "lead"}:
-        own = str(user.get("name") or user.get("username") or "").strip().casefold()
-        uid = str(user.get("id") or "").strip()
-        items = [i for i in items if
-                 (str(i.get('uploaded_by_id')) == uid if i.get('uploaded_by_id') else
-                  str(i.get('employee', '')).strip().casefold() == own)]
-    if role in {"office", "office_admin"}:
-        from app.routers.accounting import require_office
-        require_office(request, x_api_key)
+    owner = receipt_scope(request)
+    if owner:
+        items = [item for item in items if str(item.get("uploaded_by_id") or "") == owner]
     return {"ok": True, "items": list(reversed([i for i in items if not i.get("deleted_at")]))}
 
 
@@ -79,7 +87,7 @@ async def create_receipt(
         raise HTTPException(400, "Enter only the last four digits of the card")
     role = str(getattr(request.state, "auth_role", "") or "")
     user = getattr(request.state, "auth_user", None) or {}
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         employee = str(user.get("name") or user.get("username") or "")
     original = Path(file.filename or "receipt").name
     suffix = Path(original).suffix.lower()
@@ -291,28 +299,19 @@ def delete_receipt(request: Request, receipt_id: str, x_api_key: Optional[str] =
 @router.get("/{receipt_id}/file")
 def get_receipt_file(request: Request, receipt_id: str, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
+    owner = receipt_scope(request)
     base, index = _paths(request)
     item = next((r for r in _load(index) if r.get("id") == receipt_id), None)
     if not item:
         raise HTTPException(404, "Receipt not found")
-    role = str(getattr(request.state, "auth_role", "") or "")
-    user = getattr(request.state, "auth_user", None) or {}
-    if role in {"tech", "lead"}:
-        own = str(user.get("name") or user.get("username") or "").strip().casefold()
-        uid = str(user.get('id') or '').strip()
-        is_owner = (str(item.get('uploaded_by_id')) == uid if item.get('uploaded_by_id') else
-                    str(item.get('employee', '')).strip().casefold() == own)
-        if not is_owner:
-            raise HTTPException(403, "Receipt belongs to another employee")
-    if role in {"office", "office_admin"}:
-        from app.routers.accounting import require_office
-        require_office(request, x_api_key)
+    if owner and str(item.get("uploaded_by_id") or "") != owner:
+        raise HTTPException(403, "Receipt belongs to another employee")
     if item.get("deleted_at"):
         raise HTTPException(404, "Receipt deleted")
     target = base / Path(item["stored_file"]).name
     if not target.is_file():
         raise HTTPException(404, "Receipt file missing")
-    return FileResponse(target, media_type=mimetypes.guess_type(str(target))[0] or "application/octet-stream", filename=item["filename"],
+    return FileResponse(target, headers={"Cache-Control": "private, no-store"}, media_type=mimetypes.guess_type(str(target))[0] or "application/octet-stream", filename=item["filename"],
                         content_disposition_type="inline" if request.query_params.get("inline") == "1" and target.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} else "attachment")
 
 @router.post("/extract")

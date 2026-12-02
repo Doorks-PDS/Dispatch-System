@@ -78,7 +78,7 @@ def _change(data: dict, request: Request, employee_id: str, action: str, descrip
     return event
 
 
-def _movement_history(data: dict, parts: dict, people: dict, *, limit: int = 100, employee_id: str | None = None) -> list[dict]:
+def _movement_history(data: dict, parts: dict, people: dict, *, limit: int | None = 100, employee_id: str | None = None) -> list[dict]:
     """Render ledger IDs as comprehensible, reconciled movement descriptions."""
     balances: dict[tuple[str, str], int] = {}
     result = []
@@ -114,6 +114,8 @@ def _movement_history(data: dict, parts: dict, people: dict, *, limit: int = 100
                        'quantity_before': before, 'quantity_after': after,
                        'warehouse_effect': int(event.get('warehouse_delta', 0)),
                        'performed_by': str(event.get('actor') or 'Legacy record — staff not recorded')})
+    if limit is None:
+        return result[::-1]
     return result[-max(1, min(limit, 500)):][::-1]
 
 def _path(request: Request) -> Path:
@@ -750,3 +752,16 @@ def van_to_van(payload: VanTransfer, request: Request):
         destination['items'].setdefault(payload.part_id, {'minimum': None, 'target': None})
         _write(path, data)
     return {'ok': True, 'duplicate': False, 'event_id': out['id']}
+
+@router.get('/movements.csv')
+def movements_csv(request: Request, period: str="month", month: str="", year: str="", start: str="", end: str=""):
+    from app.services.moses_pds_accounts import csv_report
+    from app.routers.pds_scheduling import _current_employee_id
+    _guard(request)
+    owner = None
+    if request.state.auth_role in ("tech", "lead"):
+        owner = _current_employee_id(request,request.state.auth_user)
+    events = _movement_history(_read(_path(request)), _parts(request), _people(request), limit=None, employee_id=owner)
+    fields=("created_at","employee_name","part_number","part_description","movement","quantity","quantity_before",
+            "quantity_after","warehouse_effect","performed_by","reason","id")
+    return csv_report("van-movements",events,fields,dict(period=period,month=month,year=year,start=start,end=end),"created_at")

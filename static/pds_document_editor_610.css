@@ -103,3 +103,9 @@
   :is(#doc_items,#wedLines) td:not(:last-child)::before {content:attr(data-label);display:block;font-size:12px;font-weight:600;margin-bottom:3px;color:#48554e}
   #wedEditor #wedForm>div:has(#wedTotal) {flex-wrap:wrap}
 }
+
+.pds-scope-entry {position:relative}
+.pds-scope-entry textarea {min-height:150px;padding-bottom:48px;width:100%;box-sizing:border-box}
+.pds-scope-tools {position:absolute;left:8px;bottom:8px;display:flex;align-items:center;gap:5px}
+.pds-scope-tools .moses-mic-icon {width:36px;height:36px;min-width:36px;padding:5px}
+#doc_source_wrap[hidden], #doc_tax_rate_hint[hidden], #doc_save_billing[hidden] {display:none!important}

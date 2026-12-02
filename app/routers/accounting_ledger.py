@@ -2,7 +2,8 @@
 All payment records are manual/unverified; no bank settlement claims.
 """
 from __future__ import annotations
-import json, os, uuid
+import json, os, uuid, re, shutil
+from fastapi.responses import FileResponse
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -144,17 +145,35 @@ def listing(platform:str,kind:str,request:Request):
 
 @router.post('/{platform}/{kind}')
 def create(platform:str,kind:str,request:Request,payload:Payload):
+    return _create(platform, kind, request, payload.data)
+
+
+def _create(platform, kind, request, data, *, original=None):
     guard(request,platform)
     if kind not in KINDS:raise HTTPException(404,'Unknown collection')
-    record=normalize(kind,payload.data)
+    protected = {"id", "original_filename", "has_original", "created_at", "created_by","created_by_id"}
+    record=normalize(kind,{k:v for k,v in data.items() if k not in protected})
     with write_guard(request,platform), LOCK:
         if platform=='pds':validate_references(request,record,platform=platform)
         p=path(request,platform,kind);items=load(p)
         if kind == 'payments':
             validate_supplier_allocation(record, load(path(request, platform, 'bills')), items)
         if kind=='bills' and any(x.get('bill_number','').casefold()==str(record['bill_number']).casefold() and x.get('supplier','').casefold()==str(record['supplier']).casefold() for x in items):raise HTTPException(409,'Duplicate supplier bill number')
-        record.update(id=uuid.uuid4().hex,created_at=datetime.now(timezone.utc).isoformat(),created_by=str(request.state.auth_user))
-        items.append(record);write(p,items)
+        record.update(id=uuid.uuid4().hex,created_at=datetime.now(timezone.utc).isoformat(),created_by=str(request.state.auth_user.get('name') or request.state.auth_user.get('id') or ''),created_by_id=str(request.state.auth_user.get('id') or ''))
+        if original:
+            meta, source = original
+            # Server-owned bill ID determines the path. A reviewer can reopen it after the chat ends.
+            target = p.parent / 'originals' / record['id']
+            target.parent.mkdir(exist_ok=True)
+            try:
+                shutil.copyfile(source / 'original', target)
+                record.update(has_original=True, original_filename=meta['name'])
+                write(p, items + [record])
+            except Exception:
+                target.unlink(missing_ok=True)
+                raise
+        else:
+            write(p,items + [record])
     return {'item':record}
 
 @router.patch('/{platform}/bills/{record_id}')
@@ -164,7 +183,8 @@ def update_bill(platform:str,record_id:str,request:Request,payload:Payload):
         p=path(request,platform,'bills');items=load(p)
         for index,item in enumerate(items):
             if item['id']==record_id:
-                merged={**item,**payload.data};normalized=normalize('bills',merged)
+                merged={**item,**{k:v for k,v in payload.data.items() if k not in
+                                 {'id','original_filename','has_original','created_by','created_by_id','created_at'}}};normalized=normalize('bills',merged)
                 if platform=='pds':validate_references(request,normalized,platform=platform)
                 # Existing payments are immutable manual records. Do not let edits silently
                 # invalidate their supplier/bill allocation or duplicate another bill.
@@ -190,3 +210,25 @@ def update_bill(platform:str,record_id:str,request:Request,payload:Payload):
                 return {'item':normalized}
     raise HTTPException(404,'Bill not found')
 
+
+@router.get('/pds/bills/{record_id}/original')
+def bill_original(record_id: str, request: Request):
+    guard(request, 'pds')
+    if not re.fullmatch(r'[a-f0-9]{32}', record_id):
+        raise HTTPException(404, 'Original unavailable')
+    index = path(request, 'pds', 'bills')
+    with LOCK:
+        item = next((r for r in load(index) if r.get('id') == record_id and r.get('has_original')), None)
+    target = index.parent / 'originals' / record_id
+    if not item or not target.is_file():
+        raise HTTPException(404, 'Original unavailable')
+    return FileResponse(target, filename=item['original_filename'], headers={'Cache-Control':'private, no-store'})
+
+@router.get('/pds/bills/export.csv')
+def bills_csv(request: Request, period: str="month", month: str="", year: str="", start: str="", end: str=""):
+    from app.services.moses_pds_accounts import csv_report
+    guard(request, "pds")
+    with LOCK:
+        bills=bill_balances(load(path(request,"pds","bills")),load(path(request,"pds","payments")))
+    return csv_report("supplier-bills",bills,("supplier","bill_number","bill_date","due_date","po_number","status",
+                      "amount","balance","payment_status"),dict(period=period,month=month,year=year,start=start,end=end),"bill_date")

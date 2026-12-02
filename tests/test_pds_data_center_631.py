@@ -43,7 +43,7 @@ def test_issued_forecast_saved_receipts_and_customer_scope(ctx):
         dict(cash,id="1", date="2026-11-30"),dict(cash,id="2",date="2026-12-01"),
         dict(cash,id="3",date="2026-12-10", party="Someone else"),dict(cash,id="4",date="2026-12-11")])
     nov=tax.report(ctx.request,month="2026-11")
-    assert nov["totals"]==dict(taxable="100.00",invoice_tax="8.00",estimate_tax="8.00",saved_invoice_tax="8.00",payments="104.00",payment_tax_share="4.00")
+    assert nov["totals"]==dict(taxable="100.00",exempt_sales="0.00",invoice_tax="8.00",estimate_tax="8.00",saved_invoice_tax="8.00",payments="104.00",payment_tax_share="4.00")
     assert len(nov["cities"])==1 and nov["cities"][0]["city"]=="Palm Springs"
     dec=tax.report(ctx.request,period="range",start="2026-12-01",end="2026-12-31")
     assert dec["totals"]["invoice_tax"]=="0.00" and dec["totals"]["payment_tax_share"]=="4.00"

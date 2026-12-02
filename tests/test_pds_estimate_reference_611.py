@@ -67,7 +67,7 @@ def test_reference_is_saved_returned_and_printed_without_relinking(document_api,
     assert item["job_number"] == "1126-76"
     assert item["number"].startswith("RE")
     text = pdf_text(item)
-    assert "Reference:" in text and reference in text
+    assert "Reference:" in text and reference in " ".join(text.split())
     assert "$250.00" in text and "$19.38" in text and "$269.38" in text
     reloaded = DocumentsStore(root)
     assert reloaded.get_document(item["filename"])["reference"] == reference
@@ -159,7 +159,7 @@ def test_reference_whitespace_is_normalized_and_markup_remains_plain_text(docume
     assert response.status_code == 200
     item = response.json()["doc"]
     assert item["reference"] == "Sales Lead #100026 <customer & project>"
-    assert item["reference"] in pdf_text(item)
+    assert item["reference"] in " ".join(pdf_text(item).split())
 
 
 @pytest.mark.parametrize("reference", ["W" * 240, ("Building 2 west lobby customer project " * 8)[:240]])
@@ -182,7 +182,7 @@ def test_long_reference_is_fully_printed_inside_page_with_scope_below(document_a
     assert len(reference_rows) > 1
     assert "".join("".join(row[0].split()) for row in reference_rows) == "".join(item["reference"].split())
     for text, x, y, size in reference_rows:
-        assert x >= 42
+        assert x > 360  # Inside the right-hand Document Info box.
         assert x + stringWidth(text, "Helvetica", size) <= 570
         assert y > drawn[end][2] + 10
     assert "$269.38" in pdf_text(item)
