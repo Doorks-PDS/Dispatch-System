@@ -43,6 +43,8 @@ class CrewReminder(BaseModel):
     visit_id: str = Field(default="", max_length=100)
     fingerprint: str = Field(default="", max_length=64)
 
+    approved_deliveries: list[tuple[str, Literal["email", "sms"]]] | None = None
+
     def options(self):
         return self.model_dump(exclude={"day", "channels", "fingerprint"})
 

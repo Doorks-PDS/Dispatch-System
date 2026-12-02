@@ -8,7 +8,7 @@
     return el;
   }
   const post=(api,url,body)=>api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  let dispatchDay, selectedOn, crewChannel='both';
+  let dispatchDay, selectedOn, crewChannel='email';
   function officeDay() {
     return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
   }
@@ -25,14 +25,62 @@
     }
     return dispatchDay;
   }
-  function reminders(api, getDay, getVisit) {
+  const channelLabel = c => c === 'sms' ? 'Text' : 'Email';
+  function counts(rows) {
+    return ['email','sms'].map(c => {
+      const n = rows.filter(r => r.channel === c).length;
+      return n ? n + ' ' + channelLabel(c).toLowerCase() + (n === 1 ? '' : 's') : '';
+    }).filter(Boolean).join(' and ');
+  }
+  function deliveryReview(rows, receipt=false) {
+    const ready = rows.filter(r => r.status === 'Ready');
+    const submitted = rows.filter(r => r.status === 'Submitted');
+    const prior = rows.filter(r => r.status === 'Already submitted');
+    const optIn = rows.filter(r => r.status === 'Text opt-in required');
+    const issues = rows.filter(r => !['Ready','Submitted','Already submitted','Text opt-in required'].includes(r.status));
+    const main = receipt ? submitted : ready;
+    const reasons = [], recipients = [];
+    const mixed = new Set(main.map(r=>r.channel)).size > 1;
+    for (const channel of ['email','sms']) {
+      const names = main.filter(r=>r.channel===channel).map(r=>r.employee).sort();
+      if (names.length) recipients.push((mixed ? channelLabel(channel)+' · ' : '') + names.join(', '));
+    }
+    if (prior.length) reasons.push(counts(prior)+' previously submitted');
+    if (optIn.length) reasons.push(optIn.length+' '+(optIn.length === 1 ? 'text needs' : 'texts need')+' opt-in');
+    if (issues.length) reasons.push(counts(issues)+' to review');
+    const canSend = !receipt && ready.length>0;
+    let headline = 'Nothing ready to send', button = 'Nothing to send';
+    if (receipt) {
+      headline = main.length ? 'Submitted '+counts(main) : 'No new submissions confirmed';
+      if (main.length) button='Submitted';
+    } else if (canSend) {
+      headline = 'Ready to send '+counts(ready);
+      button = 'Send '+counts(ready);
+    }
+    return {ready, recipients, reasons, needsOptIn:optIn.length>0, headline, button, canSend};
+  }
+  function reminders(api, getDay, getVisit, setDay) {
     const bulk = !getVisit;
-    const host = node(bulk ? 'section' : 'details', '', 'pds-reminder-picker');
-    const active = () => bulk || host.open;
-    if(bulk) {host.classList.add('crew-day-send');host.setAttribute('aria-label','Scheduled crew reminders');}
-    else host.append(node('summary', 'Staff reminder', 'btn'));
+    const host = node(bulk ? 'div' : 'details', '', 'pds-reminder-picker');
+    const dialog = bulk ? node('dialog', '', 'crew-review-dialog') : null;
+    const active = () => bulk ? dialog.open : host.open;
+    const launch = bulk ? node('button', 'Review crew schedules', 'btn crew-review-launch') : null;
     const panel = node('div', '', 'pds-reminder-composer');
+    if (bulk) {
+      dialog.setAttribute('aria-label', 'Review crew schedules');
+      const head = node('header', '', 'crew-review-heading');
+      const close = node('button', 'Close', 'btn');
+      close.onclick = () => dialog.close();
+      head.append(node('h3', 'Review crew schedules'), close);
+      dialog.append(head, panel);
+      launch.setAttribute('aria-haspopup', 'dialog');
+      host.append(launch, dialog);
+    } else {
+      host.append(node('summary', 'Staff reminder', 'btn'), panel);
+    }
+
     const form = node('fieldset');
+    const options = node('div', '', 'reminder-options');
     const field = (name, control) => {
       const label = node('label', name, 'reminder-field');
       label.append(control);
@@ -40,185 +88,223 @@
     };
     const date = node('input');
     date.type = 'date';
-    date.value = reminderDay();
+    date.value = getDay ? getDay() : reminderDay();
     date.setAttribute('aria-label', 'Crew reminder date');
     const channels = node('select');
     channels.setAttribute('aria-label', 'Reminder delivery');
-    for (const [name,value] of [['Email + text','both'], ['Email','email'], ['Text','sms']])
-      channels.add(new Option(name,value));
-    if(bulk)channels.value=crewChannel;
-    const options = node('div', '', 'reminder-options');
-    if (!getDay) options.append(field('Dispatch date', date));
+    for (const [label, value] of [['Email','email'], ['Text','sms'], ['Email + text','both']])
+      channels.add(new Option(label, value));
+    channels.value = bulk ? crewChannel : 'both';
+    if (bulk) options.append(field('Schedule date', date));
     options.append(field('Send by', channels));
+
+    const summary = node('div', '', 'crew-review-summary');
+    summary.setAttribute('role','status');
+    const delivery = node('details', '', 'crew-review-delivery');
+    const deliveryList = node('div');
+    delivery.append(node('summary', 'Delivery details'), deliveryList);
+    const customize = node('details', '', 'reminder-customize');
+    const audienceLabel = node('summary', 'Recipients & quick note');
     const people = node('fieldset', '', 'reminder-people');
     const message = node('textarea');
     message.rows = 1;
     message.maxLength = 600;
     message.placeholder = 'Pick up the hinges at the shop before your first stop.';
-    const recipientNames=node('div','','hint reminder-recipient-names');
+    customize.append(audienceLabel, people, field('Quick note (optional)', message));
     const preview = node('details', '', 'reminder-preview');
-    const previewText = node('div');
-    preview.append(node('summary','Preview reminders'), previewText);
-    const send = node('button','Send reminders','btn');
-    const status = node('div','','hint');
-    status.setAttribute('role','status');
-    const optionsPanel = node('details', '', 'reminder-customize');
-    const audienceLabel = node('summary', 'Recipients and optional message');
-    optionsPanel.append(audienceLabel, people, field('Quick message (optional)',message));
-    if(bulk) {
-      send.classList.add('btn-orange');
-      options.append(send);
-      form.append(options,recipientNames,optionsPanel,preview);
-    } else form.append(options, optionsPanel, preview, send);
-    panel.append(form,status);
-    host.append(panel);
-    let revision = 0, timer, scopeKey, selected = null, lastPreview, sending = false, customAudience = false;
+    const examples = node('div');
+    preview.append(node('summary', 'Preview messages'), examples);
+    const actions = node('div', '', 'crew-review-actions');
+    const send = node('button', 'Checking…', 'btn btn-orange');
+    const refresh = node('button', 'Refresh', 'btn');
+    send.disabled = true;
+    actions.append(send, refresh);
+    form.append(options, summary, delivery, customize, preview, actions);
+    panel.append(form);
+
+    let revision=0, timer, scopeKey, selected=null, roster=[], draft=null, sending=false;
     function scope() {
       return {day:getDay ? getDay() : date.value, ...(getVisit ? getVisit() : {})};
     }
     function payload() {
-      const {day,job_id,visit_id} = scope();
-      return {day,job_id,visit_id,channels:channels.value === 'both' ? ['email','sms'] : [channels.value],
-        recipient_ids:selected === null || !customAudience && !job_id && !message.value.trim() ? null : [...selected], quick_message:message.value.trim()};
+      const {day, job_id, visit_id} = scope();
+      return {day, job_id, visit_id, channels:channels.value === 'both' ? ['email','sms'] : [channels.value],
+        recipient_ids:selected === null ? null : [...selected], quick_message:message.value.trim()};
+    }
+    function dayName(day) {
+      return new Date(day+'T12:00:00Z').toLocaleDateString('en-US', {timeZone:'UTC',weekday:'short',month:'short',day:'numeric'});
     }
     function showPeople(items) {
-      const previousFocus = document.activeElement?.dataset?.recipient;
-      audienceLabel.textContent = selected.size + (selected.size === 1 ? ' technician' : ' technicians') + ' · Customize';
-      if(bulk){
-        const names=items.filter(person=>selected.has(person.id)).map(person=>person.name);
-        recipientNames.textContent=names.length ? 'To '+names.join(', ') : '';
+      const focused = document.activeElement?.dataset?.recipient;
+      const chosen = selected === null ? new Set(items.map(p=>p.id)) : selected;
+      audienceLabel.textContent = 'Recipients (' + chosen.size + ') & quick note';
+      people.replaceChildren(node('legend', 'Technicians'));
+      if (items.length > 1) {
+        const all = items.every(p => chosen.has(p.id));
+        const toggle = node('button', all ? 'Clear selection' : 'Select all', 'btn');
+        toggle.onclick = () => { selected = all ? new Set() : null; showPeople(items); queuePreview(); };
+        people.append(toggle);
       }
-      people.replaceChildren(node('legend','Send to'));
-      if (items.length > 2) {
-        const all = selected.size === items.length;
-        const toggleAll=node('button',all ? 'Clear selection' : 'Select all','btn');
-        toggleAll.onclick=()=>{
-          customAudience=true;selected=new Set(all ? [] : items.map(p=>p.id));
-          showPeople(items);queuePreview();
-        };
-        people.append(toggleAll);
-      }
-      for (const person of items) {
-        const box = node('input'); box.type='checkbox'; box.checked=selected.has(person.id);
-        box.dataset.recipient=person.id;
-        const label=node('label');label.append(box,document.createTextNode(person.name));people.append(label);
+      for (const p of items) {
+        const box=node('input');
+        box.type='checkbox'; box.checked=chosen.has(p.id); box.dataset.recipient=p.id;
+        const label=node('label'); label.append(box, document.createTextNode(p.name)); people.append(label);
         box.onchange=()=>{
-          customAudience=true;
-          if (box.checked) selected.add(person.id); else selected.delete(person.id);
-          showPeople(items);
-          queuePreview();
+          selected = new Set(chosen);
+          if (box.checked) selected.add(p.id); else selected.delete(p.id);
+          showPeople(items); queuePreview();
         };
-        if (previousFocus===person.id) box.focus();
+        if (focused === p.id) box.focus();
       }
     }
-    const channelLabel = value => value === 'sms' ? 'Text' : 'Email';
-    function describe(row) { return [row.employee, channelLabel(row.channel), row.status].join(' · '); }
-    async function load(version) {
-      const current = scope();
-      const error = current.error || (!current.day && 'Choose a schedule date.');
-      if (error) { status.textContent=error; return; }
-      const dayLabel=new Date(current.day+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
-      if(bulk){
-        const today=officeDay();
-        const label=current.day===tomorrowAtOffice(today) ? 'Send tomorrow’s schedule'
-          : current.day===today ? 'Send today’s schedule' : 'Send schedule';
-        send.textContent=label+' · '+dayLabel;
+    function showResults(result, receipt) {
+      const rows = result.results;
+      const view = deliveryReview(rows, receipt);
+      const headline = !rows.length && !receipt
+        ? (selected?.size === 0 ? 'Select a technician' : 'No schedules to send for ' + dayName(result.day))
+        : view.headline;
+      summary.replaceChildren(node('strong', headline));
+      for (const names of view.recipients) summary.append(node('div', names, 'crew-ready-names'));
+      if (view.reasons.length) summary.append(node('div', view.reasons.join(' · '), 'crew-review-reasons'));
+      deliveryList.replaceChildren();
+      if (rows.some(r=>r.submitted_at)) {
+        deliveryList.append(node('p','Submission times show when the provider accepted a reminder. Inbox and handset delivery are unconfirmed.'));
       }
-      const data = payload();
+      if (view.needsOptIn) {
+        const number = result.opt_in_number || 'the PDS texting number';
+        deliveryList.append(node('p', 'For text reminders, technicians can text START to '+number+' and reply YES.'));
+      }
+      const groups = new Map();
+      for (const row of rows) {
+        const key = row.person_id || row.employee;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(row);
+      }
+      for (const group of [...groups.values()].sort((a,b)=>a[0].employee.localeCompare(b[0].employee))) {
+        const line = node('div', '', 'crew-delivery-line');
+        line.append(node('strong', group[0].employee));
+        for (const r of group) {
+          let text = channelLabel(r.channel) + ' · ' + r.status;
+          if (r.submitted_at) {
+            const stamp = new Date(r.submitted_at);
+            if (!Number.isNaN(stamp.getTime())) text += ' · ' + stamp.toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+          }
+          const item=node('div','','crew-channel-status');
+          item.append(node('span',text));
+          if (r.contact_label) item.append(node('small',r.contact_label));
+          if (r.provider_reference) {
+            const reference=node('details');
+            reference.append(node('summary','Provider reference'),node('code',r.provider_reference));
+            item.append(reference);
+          }
+          line.append(item);
+        }
+        deliveryList.append(line);
+      }
+      delivery.hidden = !rows.length;
+      examples.replaceChildren();
+      for (const row of view.ready) examples.append(node('strong',row.employee+' · '+channelLabel(row.channel)), node('pre',row.text));
+      preview.hidden = !view.canSend;
+      send.disabled = !view.canSend;
+      send.textContent = view.button;
+      return view.ready;
+    }
+    function invalidate(label) {
+      clearTimeout(timer); draft=null;
+      send.disabled=true; send.textContent='Nothing to send';
+      delivery.hidden=true; preview.hidden=true;
+      summary.textContent=label;
+      return ++revision;
+    }
+    function reportError(error) {
+      invalidate(error.message || String(error));
+    }
+    async function load(version) {
+      const current=scope();
+      if (current.error || !current.day) {summary.textContent=current.error || 'Choose a schedule date.'; return;}
+      const data=payload();
       try {
         const result = await post(api,'/pds-schedule-notifications/staff/reminder-preview',data);
-        if (version !== revision || !active()) return;
-        if (selected === null || !customAudience) selected=new Set(result.recipients.map(p=>p.id));
-        showPeople(result.recipients);
-        previewText.replaceChildren();
-        for (const row of result.results) {
-          previewText.append(node('strong',describe(row)),node('pre',row.text));
+        if (version!==revision || !active()) return;
+        roster=result.recipients;
+        showPeople(roster);
+        const ready=showResults(result,false);
+        if (ready.length) {
+          // Ticket and quick-note sends bind the exact staff shown in this review.
+          if (data.recipient_ids===null && (data.job_id || data.quick_message)) data.recipient_ids=roster.map(p=>p.id);
+          draft={...data,fingerprint:result.fingerprint,approved_deliveries:ready.map(r=>[r.person_id,r.channel])};
         }
-        preview.hidden = result.results.length===0;
-        lastPreview = {payload:{...data,recipient_ids:customAudience || data.job_id || data.quick_message ? [...selected] : null}, fingerprint:result.fingerprint};
-        const ready = result.results.filter(row=>row.status==='Ready').length;
-        send.disabled = !ready;
-        if (!result.recipients.length) status.textContent = 'No published crew assignments for '+dayLabel+'.';
-        else if (!selected.size) status.textContent = 'Select at least one technician.';
-        else if (!ready) status.textContent = result.results.map(describe).join('\n') || 'No reminders for this delivery method.';
-        else status.textContent=result.results.filter(row=>row.status!=='Ready').map(describe).join('\n');
-      } catch (error) {
-        if (version === revision) {
-          status.textContent=error.message || String(error);
-          retry.hidden=false;
-        }
-      }
+      } catch (error) {if (version===revision && active()) reportError(error);}
     }
     function queuePreview(delay=0) {
-      clearTimeout(timer);
-      const version=++revision;
-      lastPreview=null;send.disabled=true;preview.hidden=true;retry.hidden=true;
-      if (!active() || sending) return;
-      status.textContent='Checking reminders…';
-      timer=setTimeout(()=>load(version),delay);
+      const version=invalidate('Checking schedules…');
+      if (active() && !sending) timer=setTimeout(()=>load(version),delay);
     }
-    const retry=node('button','Refresh recipients','btn');
-    retry.hidden=true;panel.append(retry);
-    // Reload the roster without broadening a prior explicit selection after a change.
-    async function refreshRoster() {
-      clearTimeout(timer);
-      const version=++revision;
-      lastPreview=null;send.disabled=true;retry.hidden=true;preview.hidden=true;
+    // If the schedule changed, keep only the explicitly chosen people who are still assigned.
+    async function refreshView() {
+      if (selected===null || !active() || sending) {queuePreview(); return;}
+      const version=invalidate('Checking recipients…');
+      const current=scope();
+      if (current.error || !current.day) {summary.textContent=current.error || 'Choose a schedule date.';return;}
       try {
-        const current=scope();
-        if(current.error) {status.textContent=current.error;return;}
         const result=await post(api,'/pds-schedule-notifications/staff/reminder-preview',
           {...payload(),recipient_ids:null,quick_message:''});
-        if(version!==revision || !active())return;
-        const available=result.recipients.map(p=>p.id);
-        selected=new Set(available.filter(id=>selected===null || selected.has(id)));
-        showPeople(result.recipients);
+        if (version!==revision || !active()) return;
+        selected=new Set(result.recipients.filter(p=>selected.has(p.id)).map(p=>p.id));
         queuePreview();
-      } catch (error) {
-        if(version===revision){status.textContent=error.message || String(error);retry.hidden=false;}
-      }
+      } catch (error) {if (version===revision && active()) reportError(error);}
     }
-    retry.onclick=refreshRoster;
     host.syncScope=()=>{
-      const key=JSON.stringify(scope());
+      const current=scope(), key=JSON.stringify(current);
+      if (bulk) {
+        if (getDay) date.value=current.day || '';
+        const label=current.day===tomorrowAtOffice() ? 'Review tomorrow’s schedules' : 'Review crew schedules';
+        launch.textContent=current.day ? label+' · '+dayName(current.day) : label;
+      }
       if (key===scopeKey) return;
-      scopeKey=key;recipientNames.textContent='';selected=null;customAudience=false;optionsPanel.open=false;message.value='';people.replaceChildren();
-      queuePreview();
+      scopeKey=key;selected=null;roster=[];message.value='';customize.open=false;preview.open=false;delivery.open=false;
+      showPeople(roster);queuePreview();
     };
-    host.refreshSchedule=()=>{
-      if(scopeKey!==JSON.stringify(scope())) { host.syncScope(); return; }
-      if(!customAudience) selected=null;
-      if(customAudience && active()) refreshRoster(); else queuePreview();
-    };
-    if(!bulk)host.ontoggle=()=>{
-      const same=scopeKey===JSON.stringify(scope());
+    host.refreshSchedule=()=>{if (JSON.stringify(scope())!==scopeKey) host.syncScope(); else refreshView();};
+    function openReview() {
+      if (bulk && !getDay) date.value=reminderDay();
+      if (bulk) channels.value=crewChannel;
+      host.refreshSchedule();
+    }
+    if (bulk) {
+      launch.onclick=()=>{dialog.showModal();openReview();};
+      dialog.onclose=()=>{if (!dialog.open) invalidate('');};
       host.syncScope();
-      if(same)queuePreview();
+    } else {
+      host.ontoggle=()=>{if(host.open) openReview(); else invalidate('');};
+    }
+    date.onchange=()=>{
+      if (date.value) {
+        reminderDay(date.value);
+        if (setDay) setDay(date.value);
+      } else if (getDay) {
+        date.value=getDay();
+      }
+      host.syncScope();
     };
-    if(bulk)queueMicrotask(host.syncScope);
-    date.onchange=()=>{if(bulk && date.value)reminderDay(date.value);host.syncScope();};
-    channels.onchange=()=>{if(bulk)crewChannel=channels.value;queuePreview();};
+    channels.onchange=()=>{if (bulk) crewChannel=channels.value; refreshView();};
     message.oninput=()=>queuePreview(220);
-    send.disabled=true;
+    refresh.onclick=refreshView;
     send.onclick=async()=>{
-      if(sending || !lastPreview) return;
-      const key=JSON.stringify(scope());
-      if(key!==scopeKey){host.syncScope();return;}
-      const draft=lastPreview, version=++revision;
-      sending=true;form.disabled=true;send.disabled=true;lastPreview=null;
-      status.textContent='Sending…';
+      if (sending || !draft || send.disabled) return;
+      if (JSON.stringify(scope())!==scopeKey) {host.syncScope();return;}
+      const approved=draft, version=invalidate('Submitting reminders…');
+      sending=true;form.disabled=true;
       try {
-        const result=await post(api,'/pds-schedule-notifications/staff/remind',
-          {...draft.payload,fingerprint:draft.fingerprint});
-        if(version===revision) {
-          status.textContent=result.results.map(describe).join('\n');
-          preview.hidden=true;
+        const result=await post(api,'/pds-schedule-notifications/staff/remind',approved);
+        if (version===revision && active()) {
+          if (result.results.some(row=>row.status==='Submitted')) message.value='';
+          showResults(result,true);
         }
-      } catch (error) {
-        if(version===revision){status.textContent=error.message || String(error);retry.hidden=false;}
-      } finally {
+      } catch (error) {if (version===revision && active()) reportError(error);}
+      finally {
         sending=false;form.disabled=false;
-        if(version!==revision && active())queuePreview();
+        if (version!==revision && active()) refreshView();
       }
     };
     return host;
@@ -280,5 +366,5 @@
   function stopOrder(value){
     const input=node('input','','input');input.type='number';input.min='1';input.max='99';input.step='1';input.placeholder='Optional';input.value=value||'';input.setAttribute('aria-label','Stop order');return input;
   }
-  window.PdsWork617={reminders,reminderDay,timecard,scopes,stopOrder};
+  window.PdsWork617={reminders,deliveryReview,reminderDay,timecard,scopes,stopOrder};
 })();

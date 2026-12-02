@@ -49,12 +49,28 @@
 .pds-reminder-composer .reminder-customize {font-size:13px}
 .pds-reminder-composer .reminder-customize summary {cursor:pointer}
 .pds-reminder-composer .reminder-customize[open]>:not(summary) {margin-top:6px}
-.crew-day-send {min-width:0;max-width:100%}
-.crew-day-send .pds-reminder-composer {margin:0;padding:8px 10px}
-.crew-day-send fieldset {min-inline-size:0}
-.crew-day-send .reminder-options .btn {align-self:end}
-.crew-day-send [role=status]:empty {display:none}
-
 .pds-week-dispatch-date {display:grid;gap:3px;font-size:13px;font-weight:600}
-.crew-day-send .reminder-recipient-names {overflow-wrap:anywhere}
-.crew-day-send .reminder-recipient-names:empty {display:none}
+select.input.pds-week-view {width:auto;min-width:8rem}
+.crew-review-launch.btn {background:#fff;border:1px solid #c9d6cf;color:#284d38;white-space:normal}
+.crew-review-dialog {box-sizing:border-box;width:min(32rem,calc(100% - 24px));max-height:85vh;max-height:85dvh;overflow:auto;padding:0;border:1px solid #d8dfdb;border-radius:14px;background:#fff;color:#1e2c23;box-shadow:0 14px 60px #17251d33}
+.crew-review-dialog::backdrop {background:#15251c66}
+.crew-review-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 18px;border-bottom:1px solid #e1e7e3}
+.crew-review-heading h3 {margin:0;font:inherit;font-weight:700;line-height:1.25;font-size:18px}
+.crew-review-dialog .pds-reminder-composer {width:100%;padding:16px 18px;margin:0}
+.crew-review-dialog .pds-reminder-composer>fieldset {gap:12px}
+.pds-reminder-composer .reminder-options {align-items:end;gap:8px 12px}
+.pds-reminder-composer .reminder-field :is(select,input) {box-sizing:border-box;background:#fff;border:1px solid #cbd6cf;border-radius:7px;font-family:inherit;font-size:14px;color:#233329;height:36px}
+.pds-reminder-composer .crew-review-summary {min-width:0;overflow-wrap:anywhere;border-left:3px solid #678873;padding:9px 11px;background:#f2f6f3;font-size:14px;line-height:1.45}
+.crew-review-summary>strong {display:block}
+.crew-review-reasons,.crew-ready-names {margin-top:3px}
+.crew-review-reasons {color:#445349;font-size:13px}
+.pds-reminder-composer details summary {font-size:13px;font-weight:650;cursor:pointer}
+.crew-delivery-line {display:grid;grid-template-columns:minmax(8em,1fr) minmax(0,2fr);gap:3px 8px;padding:7px 0;border-bottom:1px solid #e6ebe8;font-size:13px;overflow-wrap:anywhere}
+.crew-channel-status {grid-column:2;min-width:0}
+.crew-channel-status small {display:block;color:#55645a}
+.pds-reminder-composer .crew-channel-status summary {font-size:12px;font-weight:500}
+.crew-channel-status code {font-size:11px;overflow-wrap:anywhere}
+.crew-review-delivery p {font-size:13px;line-height:1.4}
+.crew-review-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.crew-review-actions .btn:disabled {background:#edf0ee;color:#505b53;border:1px solid #d9dfdb;box-shadow:none;opacity:1;cursor:default}
+.crew-review-dialog :focus-visible {outline:2px solid #286d49;outline-offset:2px}

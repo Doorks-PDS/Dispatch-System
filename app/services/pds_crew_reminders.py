@@ -198,7 +198,7 @@ def submit(channel, destination, day, body):
 
 
 def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
-        quick_message="", job_id="", visit_id="", preview=False):
+        quick_message="", job_id="", visit_id="", preview=False, approved_deliveries=None):
     guard(request)
     day = date.fromisoformat(day).isoformat()
     if not channels or set(channels) - {"email", "sms"}:
@@ -211,6 +211,7 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
     if send and (quick_message or job_id) and recipient_ids is None:
         raise HTTPException(422, "Select the technicians who should receive this reminder.")
     roster, visits = contacts(request), daily_stops(request, day)
+    approved = None if approved_deliveries is None else {tuple(pair) for pair in approved_deliveries}
     results, plan = [], []
     with closing(database(request)) as db:
         if job_id:
@@ -218,7 +219,9 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
                         if stop.job_id == job_id and stop.visit_id == visit_id}
             eligible = set(on_visit)
         else:
-            previous = db.execute("SELECT DISTINCT person FROM reminders WHERE day=?", (day,))
+            placeholders = ",".join("?" for _ in channels)
+            previous = db.execute(f"SELECT DISTINCT person FROM reminders WHERE day=? AND channel IN ({placeholders})",
+                                  (day, *channels))
             eligible = set(visits) | {row[0] for row in previous}
         audience = [{"id": ident, "name": roster.get(ident, {}).get("name") or "Unmatched staff " + ident}
                     for ident in sorted(eligible, key=lambda i: (roster.get(i, {}).get("name", "").casefold(), i))]
@@ -268,37 +271,57 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
         token=hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
         if expected and token!=expected: raise HTTPException(409,"Schedule or contacts changed. Review the current reminders again.")
         for ident,name,channel,destination,signature,body,reason in plan:
+            submitted_at = None
+            provider_ref = None
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 last=db.execute("SELECT * FROM reminders WHERE day=? AND person=? AND channel=? ORDER BY id DESC LIMIT 1",(day,ident,channel)).fetchone()
                 state=reason or "Ready"
-                if last and last["status"]=="review": state="Check provider before resending"
+                if last and (last["status"]!="submitted" or not last["provider_id"]): state="Check provider before resending"
                 elif last and (last["signature"] == signature or last["signature"].split(":")[0] == signature):
                     state="Already submitted"
+                    submitted_at, provider_ref = last["created_at"], last["provider_id"]
                 elif last and last["signature"].split(":")[0] == signature.split(":")[0]:
                     # A delayed retry of an earlier note must not send it again after
                     # another note on the same itinerary. A changed itinerary starts a new run.
                     base = signature.split(":")[0]
-                    found = db.execute("""SELECT 1 FROM reminders WHERE day=? AND person=? AND channel=?
-                        AND signature=? AND status='submitted' AND id>COALESCE((SELECT MAX(id) FROM reminders
-                        WHERE day=? AND person=? AND channel=? AND substr(signature,1,64)<>?),0) LIMIT 1""",
+                    found = db.execute("""SELECT created_at,provider_id FROM reminders WHERE day=? AND person=? AND channel=?
+                        AND signature=? AND status='submitted' AND COALESCE(provider_id,'')<>'' AND id>COALESCE((SELECT MAX(id) FROM reminders
+                        WHERE day=? AND person=? AND channel=? AND substr(signature,1,64)<>?),0) ORDER BY id DESC LIMIT 1""",
                         (day,ident,channel,signature,day,ident,channel,base)).fetchone()
                     if found:
                         state="Already submitted"
+                        submitted_at, provider_ref = found["created_at"], found["provider_id"]
+                if send and state=="Ready" and approved is not None and (ident, channel) not in approved:
+                    state="Outside reviewed send"
                 if send and state=="Ready":
                     receipt=db.execute("INSERT INTO reminders(day,person,channel,signature,status,actor) VALUES(?,?,?,?,'review',?)",(day,ident,channel,signature,str(request.state.auth_user["id"]))).lastrowid
             if send and state=="Ready":
                 try:
                     provider_id=submit(channel,destination,day,body)
+                    if not isinstance(provider_id, str) or not provider_id.strip():
+                        raise ValueError("Missing provider receipt")
                 except Exception:
                     state="Check provider before resending"
                 else:
-                    with db: db.execute("UPDATE reminders SET provider_id=?,status='submitted' WHERE id=?",(provider_id,receipt))
+                    with db:
+                        db.execute("UPDATE reminders SET provider_id=?,status='submitted',created_at=CURRENT_TIMESTAMP WHERE id=?",
+                                   (provider_id,receipt))
+                        submitted_at=db.execute("SELECT created_at FROM reminders WHERE id=?",(receipt,)).fetchone()[0]
                     state="Submitted"
-            results.append({"employee":name,"channel":channel,"status":state})
+                    provider_ref=provider_id
+            results.append({"person_id":ident,"employee":name,"channel":channel,"status":state})
+            if destination:
+                results[-1]["contact_label"] = destination if channel=="email" else "••• " + destination[-4:]
+            if submitted_at:
+                results[-1]["provider_reference"] = provider_ref
+                results[-1]["submitted_at"] = submitted_at.replace(" ", "T") + "Z"
             if preview:
-                results[-1].update(person_id=ident, text=body["text"] if channel=="email" else body)
+                results[-1]["text"] = body["text"] if channel=="email" else body
     result = {"day":day,"results":results,"fingerprint":token}
+    number = os.environ.get("PDS_TWILIO_NUMBER", "").strip()
+    if re.fullmatch(r"\+[1-9]\d{7,14}", number) and any(r["status"]=="Text opt-in required" for r in results):
+        result["opt_in_number"] = number
     if preview:
         result["recipients"] = audience
     return result
@@ -318,12 +341,19 @@ def conversation(request, task, message, commit):
         elif re.search(r"\b(text|sms|texting)\b",message,re.I): fields["channels"]=["sms"]
         elif re.search(r"\b(e-?mail|emailing)\b",message,re.I): fields["channels"]=["email"]
         if not fields.get("day"): return ask(task,"day","Which day’s schedule should I send?")
-    result=run(request,fields["day"],fields.get("channels",["email","sms"]),send=commit,expected=fields.get("fingerprint","") if commit else "")
+    result=run(request,fields["day"],fields.get("channels",["email"]),send=commit,
+               expected=fields.get("fingerprint","") if commit else "",
+               approved_deliveries=fields.get("approved_deliveries") if commit else None)
     rows=result["results"]
     if not rows:
         task["finished"]=True
         return "There are no assigned stops or schedule changes to send for "+fields["day"]+"."
     summary="\n".join(f"{r['employee']} · {r['channel']} · {r['status']}" for r in rows)
     if commit: return "Schedule reminders for "+fields["day"]+"\n"+summary
+    ready = [r for r in rows if r["status"]=="Ready"]
+    if not ready:
+        task["finished"]=True
+        return "Nothing ready to send for "+fields["day"]+".\n"+summary
+    fields["approved_deliveries"]=[[r["person_id"],r["channel"]] for r in ready]
     fields["fingerprint"]=result["fingerprint"]
     return review(task,"Send the "+fields["day"]+" staff schedule?\n"+summary)
