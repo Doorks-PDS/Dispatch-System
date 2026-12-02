@@ -301,3 +301,35 @@ def reference_for(request, record, kind, local, name):
         if row:
             return {'list_id':remote,'name':json.loads(row['data'])['name']}
     return None
+
+
+def annotate_matches(request, rows, kind):
+    from app.services import pds_qbwc as desktop
+    prepared = [r for r in rows.values() if r.get('handoff_status') == 'prepared_for_review']
+    if not prepared or qb._mode(request) != 'desktop' or not database(request).exists():
+        return
+    with qb._lock(desktop._path(request)):
+        record = qb._load(desktop._path(request))['items']
+        run = summary(record)['run']
+        if not run or record.get('origin') != desktop._origin():
+            return
+        with connection(request) as db:
+            linked = {row['local']: json.loads(row['data'])['name'] for row in db.execute(
+                'SELECT links.local,names.data FROM links JOIN names ON names.id=links.remote '
+                'WHERE links.company=? AND links.kind=? AND names.run=? AND names.entity=?',
+                (company_scope(record),kind,run,TYPES[kind]))}
+        if not linked:
+            return
+        by_name = {}
+        by_id = set()
+        for acct in local_rows(request,kind):
+            by_name.setdefault(norm(local_name(acct,kind)),[]).append(acct['id'])
+            by_id.add(acct['id'])
+        customer = kind == 'customers'
+        ids = {doc.get('number'):doc.get('customer_id') for doc in request.app.state.documents_store.list_documents()
+               if doc.get('type') == 'invoice'} if customer else {}
+        for row in prepared:
+            local = ids.get(row['number']) if customer else row.get('supplier_id')
+            matches = [local] if local else by_name.get(norm(row.get('customer' if customer else 'vendor')),[])
+            if len(matches) == 1 and matches[0] in by_id and matches[0] in linked:
+                row['matched_account'] = linked[matches[0]]

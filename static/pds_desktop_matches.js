@@ -81,7 +81,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
         card.append(button(data.linked_id ? 'Change link to this account' : 'Link this account', async () => {
           if (data.linked_id && !window.confirm('Replace the QuickBooks account link for '+data.local_name+'?')) return;
           await post(path+'/link', {...target, name:data.local_name, previous:data.linked_id});
-          if (id === serial) await findRemote();
+          if (id === serial) {await findRemote(); await refresh(false);}
         }));
       } else {
         card.prepend(node('small', 'Linked QuickBooks account', 'qbh-muted'));
@@ -139,6 +139,71 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
       clearSelection(); kind.value=kindValue; local.value=name; host.scrollIntoView({block:'center'});
       if (catalog) {try { await findLocal(); } catch (err) { message.textContent=err.message; }}
       else {read.focus(); message.textContent='Read the QuickBooks lists to find a match.';}
+    },
+    postingControls(card, row, kind, receipt) {
+      const area = node('div', undefined, 'qbh-desktop-post');
+      const info = node('p', receipt?.message || '', 'qbh-muted');
+      info.setAttribute('role', 'status');
+      const url = 'posting/'+kind+'/'+encodeURIComponent(row.number);
+      const title = kind === 'invoice' ? 'invoice' : 'purchase order';
+      function action(text, fn) {
+        return button(text, async () => {
+          try { await fn(); }
+          catch (err) { info.textContent = err.message; }
+        });
+      }
+      if (receipt?.state === 'created') {
+        area.append(action('Confirm '+receipt.reference, async () => {
+          await post('numbers/'+kind+'/'+encodeURIComponent(row.number)+'/confirm',{check_id:receipt.id});
+          await refresh(false);
+        }));
+      }
+      if (receipt?.state === 'queued') {
+        area.append(action('Cancel queued request', async () => {
+          await post(url+'/cancel', {check_id:receipt.id});
+          await refresh(false);
+        }));
+      }
+      if (row.matched_account && (!receipt || ['blocked','cancelled'].includes(receipt.state))) {
+        const review = action('Review for QuickBooks', async () => {
+          const data = await fetchJSON(base+url);
+          const form = node('form', undefined, 'qbh-post-review');
+          form.append(node('strong', 'Create '+title+' in '+data.company), node('p',
+            row.number+' · '+data.party_name+' · $'+data.total+' · Job '+data.job));
+          function field(label, value, limit) {
+            const input = node('input', undefined, 'input');
+            input.value = value || ''; input.required = true; input.maxLength = limit;
+            const group = node('label', label);
+            group.append(input); form.append(group); return input;
+          }
+          const items = data.lines.map(line => field(
+            'QuickBooks item for '+(line.description || line.suggested)+' ('+line.quantity+' × $'+line.rate+')',
+            line.suggested, 159));
+          const taxable = kind === 'invoice' && data.lines.some(line => line.taxable);
+          const exempt = kind === 'invoice' && data.lines.some(line => !line.taxable);
+          const taxItem = taxable && field('QuickBooks sales tax item at '+data.tax_rate+'%', '', 31);
+          const taxCode = taxable && field('Taxable sales tax code', 'Tax', 3);
+          const exemptCode = exempt && field('Non-taxable sales tax code', 'Non', 3);
+          const terms = data.terms && field('QuickBooks terms matching '+data.terms, data.terms, 31);
+          form.append(node('p','Use the item names from your QuickBooks Item List. QuickBooks assigns the document number. Sending this request creates one accounting record when Web Connector runs. No email is sent.'));
+          const submit = node('button','Queue '+title+' for QuickBooks','btn btn-orange');
+          submit.type = 'submit';
+          form.append(submit, action('Cancel',async () => {form.remove(); review.hidden = false;}));
+          form.onsubmit = async event => {
+            event.preventDefault();
+            if(submit.disabled) return;
+            submit.disabled = true;
+            try {
+              await post(url,{confirm:true,token:data.token,items:items.map(input=>input.value.trim()),
+                terms:terms?.value || '',tax_item:taxItem?.value || '',taxable_code:taxCode?.value || '',exempt_code:exemptCode?.value || ''});
+              await refresh(false);
+            } catch(err) {info.textContent=err.message; submit.disabled=false;}
+          };
+          review.hidden=true; area.insertBefore(form,info); items[0]?.focus();
+        });
+        area.append(review);
+      }
+      area.append(info); card.append(area);
     },
     numberControls(card, row, kind, check) {
       const box = node('details');

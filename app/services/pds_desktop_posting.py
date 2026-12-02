@@ -1,0 +1,567 @@
+"""Office-approved Desktop transactions. Only an acknowledged Add may finalize a handoff."""
+
+from decimal import Decimal, ROUND_HALF_UP
+import json
+from pathlib import Path
+from textwrap import wrap as wrap_address
+from datetime import date
+from uuid import NAMESPACE_URL, uuid4, uuid5
+from xml.etree import ElementTree as ET
+
+from fastapi import HTTPException
+from app.services import pds_desktop_directory as directory
+from app.services import pds_desktop_numbers as numbers
+from app.services import pds_quickbooks_bridge as qb
+from app.services import pds_quickbooks_numbering as numbering
+
+CENT = Decimal("0.01")
+ITEM_TYPES = {
+    "ItemServiceRet",
+    "ItemNonInventoryRet",
+    "ItemInventoryRet",
+    "ItemInventoryAssemblyRet",
+    "ItemOtherChargeRet",
+    "ItemFixedAssetRet",
+}
+USD = {"usd", "us dollar", "us dollars", "united states dollar"}
+
+
+def journal(request):
+    return Path(request.app.state.data_dir) / "pds_desktop_posting.json"
+
+
+def summary(request, record):
+    if not record.get("verified_at"):
+        return {}
+    scope = directory.company_scope(record)
+    return {
+        key: {k: post.get(k, "") for k in ("state", "message", "reference", "id")}
+        for key, post in qb._load(journal(request))["items"].items()
+        if post["scope"] == scope
+    }
+
+
+def text_field(value, limit, label):
+    value = str(value or "").strip()
+    if len(value) > limit or any(not c.isprintable() and c not in "\n\r\t" for c in value):
+        raise HTTPException(422, f"Review {label} before posting.")
+    return value
+
+
+def layout(kind, source, check):
+    invoice = kind == "invoice"
+    raw = source.get("items" if invoice else "line_items") or []
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    lines = []
+    for item in raw:
+        qty = qb._money(item.get("qty" if invoice else "quantity"))
+        rate = qb._money(item.get("rate"))
+        if (
+            qty <= 0
+            or rate < 0
+            or qty != qty.quantize(Decimal(".00001"))
+            or rate != rate.quantize(Decimal(".00001"))
+        ):
+            raise HTTPException(409, "Review line quantity or price precision before posting.")
+        name = item.get("item") or item.get("name") or item.get("sku") or ""
+        description = text_field(item.get("description") or name, 4095, "line description")
+        lines.append(
+            dict(
+                description=description,
+                suggested=str(name),
+                quantity=format(qty, "f"),
+                rate=format(rate, "f"),
+                taxable=invoice and bool(item.get("taxable", True)),
+            )
+        )
+    if not invoice:
+        for field in ("tax", "shipping"):
+            value = qb._money(source.get(field))
+            if value:
+                lines.append(
+                    dict(
+                        description="Supplier " + field,
+                        suggested="",
+                        quantity="1",
+                        rate=format(value, "f"),
+                        taxable=False,
+                    )
+                )
+    subtotal = sum(
+        (Decimal(line["quantity"]) * Decimal(line["rate"])).quantize(CENT, rounding=ROUND_HALF_UP)
+        for line in lines
+    )
+    if subtotal != Decimal(check["subtotal" if invoice else "total"]):
+        raise HTTPException(
+            409, "Rounded line amounts differ from the prepared total. Review the document."
+        )
+    if not invoice and Decimal(check["total"]) != qb._money(source.get("total")):
+        raise HTTPException(409, "The purchase order total differs from the saved total.")
+    return dict(
+        lines=lines,
+        terms=text_field(source.get("terms"), 31, "payment terms") if invoice else "",
+        tax_rate=str(qb._money(source.get("tax_rate"))) if invoice else "0",
+        job=str(source.get("job_number") or source.get("work_order") or ""),
+        customer_po=text_field(source.get("po_number"), 25, "customer PO number") if invoice else "",
+        work=str(source.get("work") or source.get("description") or ""),
+        vendor_address=text_field(source.get("vendor_address"), 205, "vendor address")
+        if not invoice
+        else "",
+        site=text_field(source.get("service_address") or source.get("address"), 205, "jobsite address")
+        if invoice
+        else "",
+        expected=str(source.get("needed_by") or "") if not invoice else "",
+        ship_to=text_field(source.get("ship_to"), 205, "ship/bill to address"),
+    )
+
+
+def review_token(check):
+    return numbers.digest(json.dumps(check, sort_keys=True).encode())
+
+
+def review(request, kind, number):
+    with directory.profile(request) as (_, record):
+        if numbering._policies(request)[0][kind] != "quickbooks_assigns_number":
+            raise HTTPException(
+                409, "In Numbering, choose QuickBooks assigns the number for this document type."
+            )
+        source, check = numbers.source_and_check(request, record, kind, number)
+        with directory.connection(request) as db:
+            party = directory.reviewed_target(
+                db,
+                record,
+                "customers" if kind == "invoice" else "suppliers",
+                record["directory"]["run"],
+                check["party"],
+            )
+        return dict(
+            layout(kind, source, check),
+            token=review_token(check),
+            total=check["total"],
+            party_name=party["name"],
+            company=record["company"],
+            party=check["party"],
+        )
+
+
+def enqueue(request, kind, number, payload):
+    key = kind + ":" + number
+    with directory.profile(request) as (_, record):
+        scope = directory.company_scope(record)
+        ledger = qb._load(journal(request))
+        prior = ledger["items"].get(key)
+        if key in numbering._references(request):
+            raise HTTPException(409, "A QuickBooks transaction is already linked.")
+        if prior and (prior["state"] not in ("blocked", "cancelled") or prior["scope"] != scope):
+            raise HTTPException(409, "This document already has a posting request. Refresh Activity.")
+        lookup = record.get("number_checks", {}).get(key, {})
+        if lookup.get("scope") == scope and lookup.get("state") in ("queued", "matched", "confirmed"):
+            raise HTTPException(409, "Finish the existing QuickBooks number check before posting.")
+        if numbering._policies(request)[0][kind] != "quickbooks_assigns_number":
+            raise HTTPException(
+                409, "In Numbering, choose QuickBooks assigns the number for this document type."
+            )
+        source, check = numbers.source_and_check(request, record, kind, number)
+        if not payload.confirm or payload.token != review_token(check):
+            raise HTTPException(409, "Reopen the posting review for the current document and account.")
+        values = layout(kind, source, check)
+        if len(payload.items) != len(values["lines"]):
+            raise HTTPException(422, "Map every line to its QuickBooks item.")
+        for line, name in zip(values["lines"], payload.items):
+            line["item"] = text_field(name, 159, "QuickBooks item name")
+            if not line["item"]:
+                raise HTTPException(422, "Enter the QuickBooks item for each line.")
+        for field in ("tax_item", "taxable_code", "exempt_code"):
+            values[field] = text_field(getattr(payload, field), 31 if field == "tax_item" else 3, field)
+        if values["terms"]:
+            values["terms"] = text_field(payload.terms, 31, "QuickBooks payment terms")
+            if not values["terms"]:
+                raise HTTPException(422, "Choose matching QuickBooks terms.")
+        if kind == "invoice":
+            flags = {line["taxable"] for line in values["lines"]}
+            if True in flags and (not values["tax_item"] or not values["taxable_code"]):
+                raise HTTPException(422, "Enter the QuickBooks sales tax item and taxable code.")
+            if False in flags and not values["exempt_code"]:
+                raise HTTPException(422, "Enter the QuickBooks non-taxable code.")
+        post = dict(
+            id=uuid4().hex,
+            kind=kind,
+            number=number,
+            scope=scope,
+            check=check,
+            values=values,
+            actor=request.state.auth_user["id"],
+            queued_at=directory.now(),
+            state="queued",
+            message="Queued. Run Update Selected for Doorks on the server.",
+        )
+        ledger["items"][key] = post
+        qb._save(journal(request), ledger)
+        return {"state": post["state"]}
+
+
+def cancel(request, kind, number, post_id):
+    with directory.profile(request) as (_, record):
+        ledger = qb._load(journal(request))
+        post = ledger["items"].get(kind + ":" + number, {})
+        if (
+            post.get("scope") != directory.company_scope(record)
+            or post.get("id") != post_id
+            or post.get("state") != "queued"
+        ):
+            raise HTTPException(409, "Refresh Activity to see the current posting state.")
+        post.update(state="cancelled", message="Posting cancelled before submission.")
+        qb._save(journal(request), ledger)
+        return {"state": "cancelled"}
+
+
+def start(request, record, session):
+    for key, post in qb._load(journal(request))["items"].items():
+        if post["state"] == "queued" and post["scope"] == directory.company_scope(record):
+            session.update(
+                stage="post_check_ready",
+                post_key=key,
+                post_id=post["id"],
+                sequence=session.get("sequence", 1) + 1,
+            )
+            return True
+    return False
+
+
+def add_text(parent, key, value):
+    ET.SubElement(parent, key).text = str(value)
+
+
+def ref(parent, key, list_id):
+    add_text(ET.SubElement(parent, key), "ListID", list_id)
+
+
+def checks(post):
+    values = post["values"]
+    entity, party = numbers.TYPES[post["kind"]]
+    party_type = party.removesuffix("Ref")
+    yield "duplicates", entity, None, None
+    yield "party", party_type, "ListID", post["check"]["party"]
+    for name in dict.fromkeys(line["item"] for line in values["lines"]):
+        yield "item:" + name, "Item", "FullName", name
+    if post["kind"] == "invoice":
+        if values["terms"]:
+            yield "terms", "Terms", "FullName", values["terms"]
+        flags = {l["taxable"] for l in values["lines"]}
+        if True in flags:
+            yield "tax_item", "ItemSalesTax", "FullName", values["tax_item"]
+            yield "taxable_code", "SalesTaxCode", "FullName", values["taxable_code"]
+        if False in flags:
+            yield "exempt_code", "SalesTaxCode", "FullName", values["exempt_code"]
+
+
+def wrap(messages):
+    root = ET.Element("QBXML")
+    root.append(messages)
+    return '<?xml version="1.0"?><?qbxml version="13.0"?>' + ET.tostring(root, encoding="unicode")
+
+
+def check_xml(post, seq):
+    msgs = ET.Element("QBXMLMsgsRq", onError="stopOnError")
+    for i, (key, typ, tag, value) in enumerate(checks(post)):
+        rq = ET.SubElement(msgs, typ + "QueryRq", requestID=f"{seq}-{i}")
+        if key == "duplicates":
+            add_text(rq, "MaxReturned", 31)
+            dates = ET.SubElement(rq, "TxnDateRangeFilter")
+            for field in ("FromTxnDate", "ToTxnDate"):
+                add_text(dates, field, post["check"]["date"])
+            ref(rq, "EntityFilter", post["check"]["party"])
+            for field in (
+                "TxnID",
+                "RefNumber",
+                "Memo",
+                *(["Subtotal", "SalesTaxTotal"] if typ == "Invoice" else ["TotalAmount"]),
+            ):
+                add_text(rq, "IncludeRetElement", field)
+        else:
+            add_text(rq, tag, value)
+            for field in (
+                ["ListID", "IsActive", "CurrencyRef"]
+                if key == "party"
+                else ["ListID", "IsActive", "Name", "FullName"]
+                + (["TaxRate"] if key == "tax_item" else ["IsTaxable"] if typ == "SalesTaxCode" else [])
+            ):
+                add_text(rq, "IncludeRetElement", field)
+    return wrap(msgs)
+
+
+def validate_checks(post, session, body):
+    expected = list(checks(post))
+    if len(body) > len(expected):
+        raise ValueError("Unexpected QuickBooks response. Review the mapping.")
+    ids = {}
+    for i, (key, typ, tag, value) in enumerate(expected):
+        if i >= len(body):
+            raise ValueError("QuickBooks did not finish checking the mapped items.")
+        rs = body[i]
+        if rs.tag != typ + "QueryRs" or rs.get("requestID") != f"{session['sequence']}-{i}":
+            raise ValueError("Unexpected QuickBooks response. Review the mapping.")
+        rows = list(rs)
+        if key == "duplicates":
+            code = rs.get("statusCode")
+            severity = rs.get("statusSeverity", "").lower()
+            empty = not rows and (code, severity) in {("1", "info"), ("500", "warn")}
+            if not empty and (code != "0" or severity != "info"):
+                raise ValueError("QuickBooks could not check for duplicate transactions.")
+            if len(rows) >= 31:
+                raise ValueError("Too many transactions on the account that day. Review in QuickBooks.")
+            for row in rows:
+                if row.tag != typ + "Ret":
+                    raise ValueError("Unexpected duplicate-check result.")
+                amount = (
+                    numbers.amount(row.findtext("Subtotal"))
+                    + numbers.amount(row.findtext("SalesTaxTotal", "0"))
+                    if typ == "Invoice"
+                    else numbers.amount(row.findtext("TotalAmount"))
+                )
+                if amount == Decimal(
+                    post["check"]["total"]
+                ) or f"Doorks {post['number']}" in row.findtext("Memo", ""):
+                    raise ValueError(
+                        "Possible existing transaction. Use Find assigned QuickBooks number before posting."
+                    )
+            continue
+        if (
+            rs.get("statusCode") != "0"
+            or rs.get("statusSeverity", "").lower() != "info"
+            or len(rows) != 1
+            or not rows[0].findtext("ListID")
+        ):
+            raise ValueError(
+                f"QuickBooks could not verify {typ} {value}. Check its exact name and active status."
+            )
+        row = rows[0]
+        if row.findtext("IsActive", "true").lower() != "true":
+            raise ValueError(f"{typ} {value} is inactive in QuickBooks.")
+        if key == "party":
+            currency = row.findtext("CurrencyRef/FullName")
+            if (
+                row.tag != typ + "Ret"
+                or row.findtext("ListID") != value
+                or (row.find("CurrencyRef") is not None and (currency or "").casefold() not in USD)
+            ):
+                raise ValueError(
+                    "Review the linked QuickBooks account and its currency. USD is required."
+                )
+        else:
+            if (row.findtext("FullName") or row.findtext("Name") or "").casefold() != value.casefold():
+                raise ValueError(f"QuickBooks returned a different name for {value}.")
+            if key.startswith("item:") and row.tag not in ITEM_TYPES:
+                raise ValueError(f"{value} cannot be used as a priced item on this document.")
+            if key == "tax_item" and numbers.amount(row.findtext("TaxRate")) != Decimal(
+                post["values"]["tax_rate"]
+            ):
+                raise ValueError("The QuickBooks sales tax rate differs from the invoice rate.")
+            if typ == "SalesTaxCode" and row.findtext("IsTaxable", "").lower() != (
+                "true" if key == "taxable_code" else "false"
+            ):
+                raise ValueError(f"The taxable setting on {value} differs from the invoice.")
+        ids[key] = row.findtext("ListID")
+    return ids
+
+
+def add_xml(post, seq):
+    entity, party = numbers.TYPES[post["kind"]]
+    msgs = ET.Element("QBXMLMsgsRq", onError="stopOnError")
+    rq = ET.SubElement(msgs, entity + "AddRq", requestID=str(seq))
+    doc = ET.SubElement(rq, entity + "Add")
+    ids, values = post["ids"], post["values"]
+    invoice = post["kind"] == "invoice"
+    ref(doc, party, ids["party"])
+    add_text(doc, "TxnDate", post["check"]["date"])
+    addresses = (
+        [("BillAddress", values["ship_to"]), ("ShipAddress", values["site"])]
+        if invoice
+        else [("VendorAddress", values["vendor_address"]), ("ShipAddress", values["ship_to"])]
+    )
+    for tag, value in addresses:
+        if not value:
+            continue
+        address = ET.SubElement(doc, tag)
+        lines = [part for line in value.splitlines() for part in wrap_address(line, 41)]
+        if len(lines) > 5:
+            raise ValueError(
+                "The address needs more than five lines in QuickBooks. Shorten it before posting."
+            )
+        for i, line in enumerate(lines, 1):
+            add_text(address, "Addr" + str(i), line)
+    if values["customer_po"]:
+        add_text(doc, "PONumber", values["customer_po"])
+    if "terms" in ids:
+        ref(doc, "TermsRef", ids["terms"])
+    if "tax_item" in ids:
+        ref(doc, "ItemSalesTaxRef", ids["tax_item"])
+    if values["expected"]:
+        add_text(doc, "ExpectedDate", date.fromisoformat(values["expected"]).isoformat())
+    memo = "Doorks " + post["number"] + (" | Job " + values["job"] if values["job"] else "")
+    if values["work"]:
+        memo += "\n" + values["work"]
+    add_text(doc, "Memo", text_field(memo, 4095, "memo"))
+    add_text(doc, "IsToBePrinted", "false")
+    add_text(doc, "IsToBeEmailed", "false")
+    if invoice:
+        ref(doc, "CustomerSalesTaxCodeRef", ids.get("taxable_code") or ids["exempt_code"])
+    identity = uuid5(
+        NAMESPACE_URL, "doorks:" + post["scope"] + ":" + post["kind"] + ":" + post["number"]
+    )
+    add_text(doc, "ExternalGUID", "{" + str(identity) + "}")
+    for line in values["lines"]:
+        item = ET.SubElement(doc, entity + "LineAdd")
+        ref(item, "ItemRef", ids["item:" + line["item"]])
+        add_text(item, "Desc", line["description"])
+        add_text(item, "Quantity", line["quantity"])
+        rate = Decimal(line["rate"])
+        add_text(item, "Rate", format(rate, ".2f") if rate == rate.quantize(CENT) else line["rate"])
+        if invoice:
+            ref(item, "SalesTaxCodeRef", ids["taxable_code" if line["taxable"] else "exempt_code"])
+    for field in [
+        "TxnID",
+        "RefNumber",
+        "TxnDate",
+        party,
+        "CurrencyRef",
+        *(["Subtotal", "SalesTaxTotal"] if invoice else ["TotalAmount"]),
+    ]:
+        add_text(rq, "IncludeRetElement", field)
+    return wrap(msgs)
+
+
+def current_source(request, record, post):
+    if numbering._policies(request)[0][post["kind"]] != "quickbooks_assigns_number":
+        raise ValueError("The numbering policy changed. Review it before posting.")
+    key = post["kind"] + ":" + post["number"]
+    if key in numbering._references(request):
+        raise ValueError("This document already has a confirmed QuickBooks number.")
+    source, check = numbers.source_and_check(request, record, post["kind"], post["number"])
+    if check != post["check"]:
+        raise ValueError("The document or linked account changed. Review it again.")
+    return source
+
+
+def transmit(request, record, session):
+    ledger = qb._load(journal(request))
+    post = ledger["items"].get(session["post_key"], {})
+    if (
+        post.get("id") != session["post_id"]
+        or post.get("scope") != directory.company_scope(record)
+        or post.get("state") != "queued"
+    ):
+        session["stage"] = "verified"
+        return ""
+    try:
+        current_source(request, record, post)
+        if session["stage"] in ("post_check_ready", "post_check_requested"):
+            session["stage"] = "post_check_requested"
+            return check_xml(post, session["sequence"])
+        if session["stage"] != "post_add_ready":
+            return ""
+        xml = add_xml(post, session["sequence"])
+    except (HTTPException, ValueError) as exc:
+        post.update(state="blocked", message=str(getattr(exc, "detail", exc)))
+        session["stage"] = "verified"
+        qb._save(journal(request), ledger)
+        return ""
+    # Fence retries durably BEFORE releasing even one financial write to Desktop.
+    post.update(
+        state="issued",
+        submitted_at=directory.now(),
+        message="Submitted to Desktop. If no receipt arrives, check QuickBooks before taking further action.",
+    )
+    qb._save(journal(request), ledger)
+    session["stage"] = "post_add_requested"
+    return xml
+
+
+def consume(request, record, session, response, hresult):
+    from app.services import pds_qbwc as desktop
+
+    ledger = qb._load(journal(request))
+    post = ledger["items"].get(session["post_key"], {})
+    is_add = session["stage"] == "post_add_requested"
+    session["stage"] = "verified"
+    if (
+        post.get("id") != session["post_id"]
+        or post.get("scope") != directory.company_scope(record)
+        or post.get("state") != ("issued" if is_add else "queued")
+    ):
+        return "100"
+    try:
+        if hresult:
+            raise ValueError("Web Connector reported an error. Review the result in QuickBooks.")
+        root = desktop._parse_xml(response)
+        body = root.find("QBXMLMsgsRs")
+        if root.tag != "QBXML" or body is None:
+            raise ValueError("Incomplete QuickBooks reply.")
+        if not is_add:
+            post["ids"] = validate_checks(post, session, body)
+            qb._save(journal(request), ledger)
+            session.update(stage="post_add_ready", sequence=session["sequence"] + 1)
+            return "95"
+        entity, party = numbers.TYPES[post["kind"]]
+        if (
+            len(body) != 1
+            or body[0].tag != entity + "AddRs"
+            or body[0].get("requestID") != str(session["sequence"])
+        ):
+            raise ValueError("Unexpected QuickBooks receipt. Check the transaction before continuing.")
+        rs = body[0]
+        if (
+            rs.get("statusSeverity", "").lower() == "error"
+            and rs.get("statusCode") not in (None, "", "0")
+            and not len(rs)
+        ):
+            post.update(
+                state="blocked",
+                message="QuickBooks rejected this document: "
+                + rs.get("statusMessage", "Check the Web Connector log.")[:350],
+            )
+        else:
+            rows = rs.findall(entity + "Ret")
+            if len(rows) == 1:
+                post["returned_txn"] = (rows[0].findtext("TxnID") or "")[:128]
+                post["returned_reference"] = (rows[0].findtext("RefNumber") or "")[:11]
+            if (
+                len(rows) != 1
+                or rs.get("statusCode") != "0"
+                or not numbers.transaction_matches(
+                    rows[0], dict(post["check"], reference=""), entity, party
+                )
+            ):
+                raise ValueError(
+                    "Check the transaction in Desktop. Its returned number, account, date or amount needs review."
+                )
+            post.update(
+                state="created",
+                reference=rows[0].findtext("RefNumber"),
+                txn=rows[0].findtext("TxnID"),
+                received_at=directory.now(),
+                message="Created in QuickBooks. Confirm the returned number for the saved document.",
+            )
+            # The receipt survives browser refreshes, connector restarts and interrupted local acknowledgment.
+    except (ValueError, ET.ParseError, HTTPException) as exc:
+        post.update(
+            state="uncertain" if is_add else "blocked", message=str(getattr(exc, "detail", exc))[:500]
+        )
+    qb._save(journal(request), ledger)
+    if post["state"] == "created":
+        attach_check(record, post)
+    return "100"
+
+
+def attach_check(record, post):
+    record.setdefault("number_checks", {})[post["kind"] + ":" + post["number"]] = dict(
+        post["check"],
+        id=post["id"],
+        state="matched",
+        kind=post["kind"],
+        scope=post["scope"],
+        reference=post["reference"],
+        txn=post["txn"],
+        message="QuickBooks returned this number. Confirm it for the saved document.",
+    )

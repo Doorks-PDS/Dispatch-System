@@ -313,6 +313,8 @@ def preview(request):
         if link:
             row['quickbooks_number'] = link['quickbooks_number']
         row['prepared_at'] = (item.get('prepared_at') if isinstance(item, dict) else None)
+    from app.services import pds_desktop_directory as directory
+    directory.annotate_matches(request,rows,'customers')
     return {'invoices': sorted(rows.values(), key=lambda r:r['number'], reverse=True),
             'ready_count': sum(bool(r['ready']) for r in rows.values()), 'edition': _mode(request)}
 

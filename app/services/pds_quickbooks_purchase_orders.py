@@ -162,6 +162,8 @@ def preview(request):
             row['ready'] = False
         row['handoff_status'] = state or 'not_prepared'
         row['prepared_at'] = item.get('prepared_at') if isinstance(item, dict) else None
+    from app.services import pds_desktop_directory as directory
+    directory.annotate_matches(request,rows,'suppliers')
     return {'purchase_orders': sorted(rows.values(), key=lambda r: r['number'], reverse=True),
             'ready_count': sum(r['ready'] and r['handoff_status'] == 'not_prepared' for r in rows.values()),
             'prepared_count': sum(r['handoff_status'] == 'prepared_for_review' for r in rows.values()),

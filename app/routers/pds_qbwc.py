@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from app.services import pds_qbwc as desktop
 from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
+from app.services import pds_desktop_posting as posting
 
 router = APIRouter(prefix='/desktop')
 PRIVATE = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
@@ -136,3 +137,29 @@ def check_number(kind: DocumentKind, number: str, payload: NumberCheck, request:
 @router.post('/numbers/{kind}/{number}/confirm')
 def confirm_number(kind: DocumentKind, number: str, payload: NumberSelection, request: Request):
     return JSONResponse(numbers.confirm(request, kind, number, payload.check_id), headers=PRIVATE)
+
+
+
+class PostingRequest(BaseModel):
+    confirm: bool
+    token: str = Field(min_length=64, max_length=64)
+    items: list[str] = Field(min_length=1, max_length=152)
+    terms: str = Field(default='', max_length=31)
+    tax_item: str = Field(default='', max_length=31)
+    taxable_code: str = Field(default='', max_length=3)
+    exempt_code: str = Field(default='', max_length=3)
+
+
+@router.get('/posting/{kind}/{number}')
+def review_posting(kind: DocumentKind, number: str, request: Request):
+    return JSONResponse(posting.review(request,kind,number), headers=PRIVATE)
+
+
+@router.post('/posting/{kind}/{number}')
+def queue_posting(kind: DocumentKind, number: str, payload: PostingRequest, request: Request):
+    return JSONResponse(posting.enqueue(request,kind,number,payload), headers=PRIVATE)
+
+
+@router.post('/posting/{kind}/{number}/cancel')
+def cancel_posting(kind: DocumentKind, number: str, payload: NumberSelection, request: Request):
+    return JSONResponse(posting.cancel(request,kind,number,payload.check_id), headers=PRIVATE)

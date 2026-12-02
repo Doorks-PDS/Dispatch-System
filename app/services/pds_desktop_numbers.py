@@ -80,6 +80,10 @@ def enqueue(request, kind, number, reference):
         key = kind + ':' + number
         if key in numbering._references(request):
             raise HTTPException(409, 'This document already has a confirmed QuickBooks transaction.')
+        from app.services import pds_desktop_posting as posting
+        post = qb._load(posting.journal(request))['items'].get(key, {})
+        if post.get('state') in ('queued','created'):
+            raise HTTPException(409, 'Refresh Activity to see the pending request or returned number.')
         _, values = source_and_check(request, record, kind, number)
         checks = record.setdefault('number_checks', {})
         prior = checks.get(key, {})
@@ -228,6 +232,12 @@ def confirm(request, kind, number, check_id):
     with directory.profile(request) as (path, record):
         checks = record.get('number_checks', {})
         check = checks.get(key, {})
+        from app.services import pds_desktop_posting as posting
+        receipt = qb._load(posting.journal(request))['items'].get(key, {})
+        if (receipt.get('id') == check_id and receipt.get('state') == 'created'
+                and receipt.get('scope') == directory.company_scope(record)):
+            posting.attach_check(record, receipt)
+            check = record['number_checks'][key]
         scope = directory.company_scope(record)
         if (check.get('id') != check_id or check.get('state') not in ('matched','confirmed')
                 or check.get('scope') != scope):

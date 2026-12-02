@@ -12110,7 +12110,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         <div class="qbh-metrics" aria-label="QuickBooks overview">
           <div class="qbh-metric"><span>Invoices ready</span><strong id="qbhReady">—</strong><small>Issued and verified</small></div>
           <div class="qbh-metric"><span>Purchase Orders ready</span><strong id="qbhPOReady">—</strong><small>Ordered and verified</small></div>
-          <div class="qbh-metric"><span>Prepared handoffs</span><strong id="qbhPrepared">—</strong><small>Review only · not synced</small></div>
+          <div class="qbh-metric"><span>Prepared handoffs</span><strong id="qbhPrepared">—</strong><small>See Activity for posting status</small></div>
           <div class="qbh-metric qbh-metric-alert"><span>Needs attention</span><strong id="qbhNeedsReview">—</strong><small>Requires record review</small></div>
         </div>
         <nav class="qbh-tabs" aria-label="QuickBooks Hub sections">
@@ -12352,14 +12352,30 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         end.append(btn);
       }
       wrap.append(main,end);
-      if (state?.desktop?.verified_at && !row.quickbooks_number && row.handoff_status==='prepared_for_review') {
-        const docKind=kind==='po'?'supplier_po':'invoice';
-        const match=node('button','btn',kind==='po'?'Match supplier':'Match customer');
-        match.type='button';match.onclick=()=>{tab('setup');return desktopTools.open(kind==='po'?'suppliers':'customers',kind==='po'?row.vendor:row.customer);};
-        end.append(match);
-        desktopTools.numberControls(wrap,row,docKind,state.desktop.number_checks?.[docKind+':'+row.number]);
+      const docKind=kind==='po'?'supplier_po':'invoice';
+      const key=docKind+':'+row.number;
+      const receipt=state?.desktop?.postings?.[key];
+      if(state?.desktop?.verified_at && row.handoff_status==='prepared_for_review') {
+        if(row.matched_account) details.append(node('strong','qbh-matched',(kind==='po'?'Supplier matched':'Customer matched')+' · '+row.matched_account));
+        if(!row.quickbooks_number) {
+          if(!row.matched_account) {
+            const match=node('button','btn',kind==='po'?'Match supplier':'Match customer');
+            match.type='button';match.onclick=()=>{tab('setup');return desktopTools.open(kind==='po'?'suppliers':'customers',kind==='po'?row.vendor:row.customer);};
+            end.append(match);
+          }
+          const check=state.desktop.number_checks?.[key];
+          if(!['queued','matched'].includes(check?.state) || receipt) desktopTools.postingControls(wrap,row,docKind,receipt);
+          if(!['queued','created'].includes(receipt?.state)) desktopTools.numberControls(wrap,row,docKind,check);
+        }
       }
-      if(activity)wrap.append(node('small','qbh-muted','Prepared '+(row.prepared_at?new Date(row.prepared_at).toLocaleString():'—')+(row.quickbooks_number?' · Number confirmed':' · Not synced')));
+      if(receipt || row.quickbooks_number) {
+        const labels={created:'Created in QuickBooks',issued:'Awaiting QuickBooks receipt',uncertain:'Check in QuickBooks',
+          blocked:'Posting needs review',queued:'Queued for QuickBooks',cancelled:'Prepared'};
+        main.lastElementChild.textContent=row.quickbooks_number?'QuickBooks #'+row.quickbooks_number:
+          (labels[receipt.state] || status)+(receipt.reference?' #'+receipt.reference:'');
+        if(receipt && row.handoff_status!=='prepared_for_review') wrap.append(node('small','qbh-muted',receipt.message));
+      }
+      if(activity)wrap.append(node('small','qbh-muted','Prepared '+(row.prepared_at?new Date(row.prepared_at).toLocaleString():'—')+(row.quickbooks_number?' · Number confirmed':receipt?'':' · Not synced')));
       else if(row.needs_review?.length)wrap.append(node('small','qbh-reasons',row.needs_review.join(' · ')));
       return wrap;
     }
@@ -12382,8 +12398,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const pos=filteredRows(purchaseOrders,String($('qbhPOSearch').value||'').trim().toLowerCase(),$('qbhPOFilter').value);
       paintList($('qbhInvoiceRows'),inv,'invoice');paintList($('qbhPORows'),pos,'po');
       const activity=[];
-      invoices.filter(r=>r.handoff_status==='prepared_for_review').forEach(r=>activity.push({r,kind:'invoice'}));
-      purchaseOrders.filter(r=>r.handoff_status==='prepared_for_review').forEach(r=>activity.push({r,kind:'po'}));
+      invoices.filter(r=>r.handoff_status==='prepared_for_review'||state.desktop?.postings?.['invoice:'+r.number]).forEach(r=>activity.push({r,kind:'invoice'}));
+      purchaseOrders.filter(r=>r.handoff_status==='prepared_for_review'||state.desktop?.postings?.['supplier_po:'+r.number]).forEach(r=>activity.push({r,kind:'po'}));
       activity.sort((a,b)=>String(b.r.prepared_at||'').localeCompare(String(a.r.prepared_at||'')));
       const host=$('qbhActivityRows');host.replaceChildren();
       if(!activity.length)host.append(node('p','qbh-empty','No invoice or supplier PO handoffs prepared yet.'));
@@ -12693,7 +12709,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         button.classList.toggle('qbh-selected',selected);button.setAttribute('aria-pressed',String(selected));
       });
       const steps={online:'Online: authorize the PDS company with Intuit OAuth, verify its purchase-order plan, then test one vendor and one customer mapping.',
-        desktop:'Verify the company name with the office Web Connector. Transaction posting is off.'};
+        desktop:'Verify the company, match the account, then review an individual prepared document in Activity.'};
       $('qbhNextStep').textContent=steps[selectedEdition]||'Select the QuickBooks edition to see its connection requirements.';
       drawDesktop();
       $('qbhSaveEdition').disabled=selectedEdition==='not_selected'||selectedEdition===state?.edition;
@@ -12707,7 +12723,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         $('qbhEditionSummary').textContent=state.edition==='online'?'QuickBooks Online':state.edition==='desktop'?'QuickBooks Desktop':'Edition not selected';
         $('qbhSyncSummary').textContent='Not connected · auto sync off';
         $('qbhSetupStatus').textContent=state.edition==='not_selected'?'Select an edition to continue.':'Edition saved.';
-        draw();drawNumbering();drawFeePlan();drawConnection();drawEdition();if(showFeedback)feedback('PDS invoice and supplier PO records refreshed. No transactions were posted.');
+        draw();drawNumbering();drawFeePlan();drawConnection();drawEdition();if(showFeedback)feedback('Invoice and purchase order status refreshed.');
       }catch(err){feedback('Unable to load QuickBooks Hub: '+(err.message||err),true);$('qbhInvoiceRows').textContent='Unable to load invoices.';$('qbhPORows').textContent='Unable to load supplier POs.';}
     }
     workspaceBody.querySelector('[data-qbh-setup]').onclick=()=>tab('setup');

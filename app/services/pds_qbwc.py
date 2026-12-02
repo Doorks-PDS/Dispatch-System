@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from app.services import pds_quickbooks_bridge as qb
 from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
+from app.services import pds_desktop_posting as posting
 from app.services.pds_qbo_connection import DEFAULT_SESSION_SECRET, _durable_path
 
 OWNER = UUID('ab8d1fc2-97b4-4f6a-8828-afd08c3d7550')
@@ -105,7 +106,7 @@ def status(request):
         issue = 'The service address changed. Disconnect and create a new connector profile.'
     return {'configured': bool(record), 'setup_issue': issue,
             'file': record.get('file', ''), 'company': record.get('company', ''),
-            'directory': directory.summary(record), 'number_checks': numbers.status(record),
+            'postings': posting.summary(request, record), 'directory': directory.summary(record), 'number_checks': numbers.status(record),
             'verified_at': record.get('verified_at', ''), 'error': record.get('error', '')}
 
 
@@ -181,7 +182,7 @@ def profile(request):
     root = ET.Element('QBWCXML')
     origin = record['origin']
     # Web Connector writes its FileID to the company file during registration.
-    # All Doorks SOAP operations are read-only queries.
+    # Desktop only receives a transaction after the office queues an individual handoff.
     values = [('AppName', 'Doorks PDS Company Verification'), ('AppID', ''),
               ('AppURL', origin + '/pds-quickbooks/desktop/service'),
               ('AppDescription', 'Verify the PDS QuickBooks company name.'),
@@ -235,7 +236,8 @@ def _rpc(request, method, args):
             if not (hmac.compare_digest(_digest(args.get('strPassword', '')), record['password_hash'])
                     and hmac.compare_digest(args.get('strUserName', '').encode(), record['username'].encode())):
                 return unauthorized[method]
-            if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested'):
+            if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
+                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested'):
                 return ['', 'none']
             ticket = str(uuid4())
             record['session'] = {'token': _digest(ticket), 'expires': now + SESSION_SECONDS, 'stage': 'new'}
@@ -256,7 +258,8 @@ def _rpc(request, method, args):
             _store(path, record)
             return 'done'
         if method == 'sendRequestXML':
-            if session['stage'] not in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested'):
+            if session['stage'] not in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
+                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested'):
                 return ''
             if ntpath.normcase(args.get('strCompanyFileName', '')) != ntpath.normcase(record['file']):
                 record['error'] = WRONG_FILE
@@ -264,6 +267,13 @@ def _rpc(request, method, args):
                 _store(path, record)
                 return ''
             session['expires'] = now + SESSION_SECONDS
+            if session['stage'].startswith('post_'):
+                if session['stage'] == 'post_add_requested':
+                    # The Add has already left Doorks. A duplicate poll cannot repeat it.
+                    return ''
+                xml = posting.transmit(request, record, session)
+                _store(path, record)
+                return xml
             if session['stage'].startswith(('page_', 'lookup_')):
                 is_lookup = session['stage'].startswith('lookup_')
                 session['stage'] = 'lookup_requested' if is_lookup else 'page_requested'
@@ -278,6 +288,13 @@ def _rpc(request, method, args):
         digest = _digest(response)
         if session.get('last_response') == digest and not args.get('hresult') and session.get('stage') != 'failed':
             return session['last_progress']
+        if session['stage'] in ('post_check_requested','post_add_requested'):
+            progress = posting.consume(request, record, session, response, args.get('hresult'))
+            if progress == '100' and posting.start(request, record, session):
+                progress = '90'
+            session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)
+            _store(path, record)
+            return progress
         if session['stage'] in ('page_requested', 'lookup_requested'):
             try:
                 if args.get('hresult'):
@@ -287,7 +304,7 @@ def _rpc(request, method, args):
                     progress = numbers.consume(record, session, root)
                 else:
                     progress = directory.consume(request, record, session, root)
-                if progress == '100' and numbers.start(record, session):
+                if progress == '100' and (numbers.start(record, session) or posting.start(request, record, session)):
                     progress = '90'
                 session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)
             except (ET.ParseError, ValueError, sqlite3.DatabaseError):
@@ -309,7 +326,7 @@ def _rpc(request, method, args):
                 session.update(last_response=digest, last_progress='1')
                 _store(path, record)
                 return '1'
-            if numbers.start(record, session):
+            if numbers.start(record, session) or posting.start(request, record, session):
                 session.update(last_response=digest, last_progress='90')
                 _store(path, record)
                 return '90'
