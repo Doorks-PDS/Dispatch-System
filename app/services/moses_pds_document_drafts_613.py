@@ -151,6 +151,12 @@ def _evidence(request):
     return [value[:3000] for value in inputs[-12:] if isinstance(value, str)] if isinstance(inputs, list) else []
 
 
+def _draft_job(request,kind,job_id):
+    if kind=="purchase_order" and job_id=="":
+        return None
+    return _job(request,job_id)
+
+
 def _build(request, document_type, job, details, evidence, human_details=None):
     previous = getattr(request.state, "moses_user_inputs", [])
     previous_human = getattr(request.state, "moses_document_human_details", {})
@@ -158,8 +164,8 @@ def _build(request, document_type, job, details, evidence, human_details=None):
     request.state.moses_document_human_details = human_details or {}
     try:
         if document_type == "purchase_order":
-            from app.services.moses_pds_po_sources_613 import build_purchase_order
-            result = build_purchase_order(request, job, details)
+            from app.services.moses_pds_po_sources_613 import build_purchase_order, build_stock_order
+            result = build_stock_order(request, details) if job is None else build_purchase_order(request, job, details)
         else:
             from app.services.moses_pds_document_sources_613 import build_document
             result = build_document(request, job, document_type, details)
@@ -231,7 +237,7 @@ def prepare(request, document_type, job_id, details):
     path = _path(request)
     with _lock(path):
         rows = _read(path)
-        job = _job(request, job_id)
+        job = _draft_job(request,document_type,job_id)
         built = _build(request, document_type, job, details, evidence, human_details)
         fingerprint = _hash({"type": document_type, "job": job_id, "details": details,
                              "built": built, "actor": actor})
@@ -292,7 +298,7 @@ def update_draft(request, draft_id, version, details):
         evidence = (row.get("evidence", []) + _evidence(request))[-24:]
         human_details = {key: value for key, value in row.get("human_details", {}).items() if key not in patch}
         human_details.update(_details(getattr(request.state, "moses_document_human_details", {}) or {}))
-        job = _job(request, row["job_id"])
+        job = _draft_job(request,row["document_type"],row["job_id"])
         built = _build(request, row["document_type"], job, merged, evidence, human_details)
         row.update(details=merged, built=built, evidence=evidence, version=row["version"] + 1,
                    human_details=human_details, updated_at=_now(), updated_by=_actor(request), source_digest=_hash(built["sources"]))
@@ -310,7 +316,7 @@ def handoff(request, draft_id):
     with _lock(path):
         row = _find(_read(path), draft_id)
         _version(row, row["version"])
-        job = _job(request, row["job_id"])
+        job = _draft_job(request,row["document_type"],row["job_id"])
         from app.services.pds_document_queue import active_draft
         if not active_draft(job,row):
             raise HTTPException(409,"Job Flow has already advanced this work. Open the current ticket.")
@@ -403,7 +409,7 @@ def issue_chat_estimate(request, draft_id, version, command_id):
         if row["state"] == "filed" and row.get("issue_command") == command_id:
             return _saved_document(request, row, row["saved_document"]["id"])
         _version(row, version)
-        job = _job(request, row["job_id"])
+        job = _draft_job(request,row["document_type"],row["job_id"])
         from app.services.pds_document_queue import active_draft
         if not active_draft(job,row):
             raise HTTPException(409,"Job Flow has already advanced this work. Open the current ticket.")

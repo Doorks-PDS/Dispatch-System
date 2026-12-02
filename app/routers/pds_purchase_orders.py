@@ -268,12 +268,12 @@ def _create_moses_order(payload, request, actor):
             _file_moses_po(request, drafts, path, rows, row, record, payload.moses_draft_version)
             return {**deepcopy(record), 'moses_replayed': True}
         drafts._version(row, payload.moses_draft_version)
-        job = drafts._job(request, row['job_id'])
+        job = drafts._draft_job(request, row['document_type'],row['job_id'])
         current = drafts._build(request, 'purchase_order', job, row['details'], row.get('evidence', []), row.get('human_details', {}))
         if (drafts._hash(current['sources']) != row['source_digest']
                 or drafts._hash(current['editor']) != drafts._hash(row['built']['editor'])):
             raise HTTPException(409, 'Job, parts or supplier information changed; refresh the Moses draft before saving')
-        cleaned = _moses_issue_validate(request, payload.data, job)
+        cleaned = _moses_issue_validate(request, payload.data, job or {})
         try:
             sequence_value = _read(sequence, {'last': 0})
             last = sequence_value.get('last') if isinstance(sequence_value, dict) else None
@@ -509,7 +509,17 @@ def _receive_events(request, platform):
     if not isinstance(events,list):raise HTTPException(500,"Invalid receiving journal")
     return events
 
-def _receive_qty(po):
+def _receive_qty(po, *, line_quantities=True):
+    if line_quantities and po.get("line_items"):
+        try:
+            rows=json.loads(po["line_items"]) if isinstance(po["line_items"],str) else po["line_items"]
+            values=[float(r["quantity"]) for r in rows]
+            if values:
+                if any(not isfinite(n) or n<=0 for n in values):
+                    raise ValueError()
+                return sum(values)
+        except (KeyError,ValueError,TypeError):
+            raise HTTPException(409,"Check the quantities on the saved PO lines before receiving")
     try: quantity=float(po.get("quantity") or 0)
     except (ValueError,TypeError):raise HTTPException(409,"PO quantity must be numeric before receiving")
     if not isfinite(quantity) or quantity<=0:
@@ -528,7 +538,7 @@ def list_receiving(platform:str,request:Request):
             totals[key]=totals.get(key,0)+float(event["quantity"])
         result=[]
         for po in orders:
-            try:ordered=_receive_qty(po)
+            try:ordered=_receive_qty(po,line_quantities=platform=="pds")
             except HTTPException:ordered=0
             received=round(totals.get(str(po.get("id")),0),4)
             po_status = str(po.get('status') or '').strip().lower()
@@ -566,7 +576,7 @@ def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
         if not po:raise HTTPException(404,"Purchase order not found")
         if str(po.get("status","")).strip().lower() in ("cancelled","canceled","archived","rejected"):
             raise HTTPException(409,"Cannot receive a cancelled or rejected PO")
-        ordered=_receive_qty(po)
+        ordered=_receive_qty(po,line_quantities=platform=="pds")
         events=_receive_events(request,platform)
         # Rev95: Doorks' legacy receiving endpoint writes received_quantity
         # instead of journal events. Do not silently ignore those receipts.

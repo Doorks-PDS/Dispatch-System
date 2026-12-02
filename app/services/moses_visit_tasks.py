@@ -207,12 +207,49 @@ def schedule_crew(request, task, message, commit):
     return review(task,f"{row['customer']} · #{row['job_number']} · {day}\nCrew: {d['names']}\n{slot}{details}")
 
 
+WORK = r"(?:re[- ]?secure|furnish|install|replace|repair|adjust|provide|remove|supply|inspect|service)"
+
+
+def estimate_request(text):
+    text = re.sub(r"\bfurniture (?:and )?install\b", "furnish and install", text, flags=re.I)
+    return re.sub(r"[,;.]?\s+(?:with |on |using )?(?:payment terms(?: of)? |terms(?: of)? )?(?:net[- ]?\d{1,3}\s*(?:days)?|100% (?:up ?front|in advance))[.!?]*$", "", text, flags=re.I)
+
+
+def named_scope_estimate(message, request=None):
+    # Only split a trailing "for" when its object explicitly identifies a business.
+    # "Install a closer for a fire door" is all scope.
+    if schedule.NUMBER.search(message) or re.search(r"\b(?:ticket|job number|this job)\b", message, re.I):
+        return None
+    message = re.split(r"\s+at\s+(?=\d)|[.;]\s*(?:the )?(?:site )?address\b", estimate_request(message), maxsplit=1, flags=re.I)[0]
+    match = re.search(r"\b(?:estimate|quote|proposal) (?:to|for) (?P<scope>" + WORK
+                      + r"\b.+) for (?:(?:the )?(?:customer|client) )?(?P<customer>[^,;!?]+?)\s*[.!?]*$", message, re.I)
+    if not match:
+        return None
+    customer = match["customer"]
+    if re.search(r"\b(?:company|co|properties|inc|llc|corp|corporation|group|center|centre)\.?$", customer, re.I):
+        return match
+    if re.search(r"\bfor (?:the )?(?:customer|client)\s+", message[match.end("scope"):], re.I):
+        return match
+    crm = getattr(request.app.state, "crm_store", None) if request else None
+    if crm:
+        from app.services.pds_estimate_intake import company_key
+        if any(company_key(row.get("company_name")) == company_key(customer) for row in crm.list_customers()):
+            return match
+    return None
+
+
 def standalone(request, task, message):
     if request.state.auth_role not in {"office","office_admin"}:
         raise HTTPException(403,"Office access is required to start a standalone estimate.")
     d=task['fields']
-    original = task["inputs"][0]
-    action = r"(?:re[- ]?secure|furnish|install|replace|repair|adjust|provide|remove|supply|inspect|service)"
+    raw = task["inputs"][0]
+    original = estimate_request(raw)
+    terms = re.search(r"\bnet[- ]?(\d{1,3})\b",raw,re.I)
+    if terms:
+        d.setdefault("terms", "Net " + terms[1])
+    elif re.search(r"100% (?:up ?front|in advance)\b", raw, re.I):
+        d.setdefault("terms", "100% upfront")
+    action = WORK
     scope = re.search(r"\b(?:to|for)\s+(" + action + r"\b.+?)(?=\s+for (?:the )?(?:customer|client)\b|$)", original, re.I)
     customer = re.search(r"\b(?:estimate|quote|proposal)\s+for\s+(?:(?:the\s+)?(?:customer|custer|client)\s+)?(.+?)(?=[,.]?\s+(?:the\s+)?(?:site\s+)?address\b|\s+at\s+\d|[,;]?\s+to\s+"+action+r"\b|[.!?]?$)", original, re.I)
     address = re.search(r"(?:\b(?:site\s+)?address\s*(?:is\b|:)\s*|\bat\s+(?=\d))(.+?)(?=\s*[,;.]?\s+to\s+" + action + r"\b|[.!?]?$)", original, re.I)
@@ -220,8 +257,14 @@ def standalone(request, task, message):
         d.setdefault("customer", customer[1].strip(" .,;:"))
     if address:
         d.setdefault("address", address[1].strip(" .,;:"))
-    if scope:
+    named = named_scope_estimate(original, request)
+    if named:
+        d.setdefault("customer", named["customer"].strip())
+        d.setdefault("scope", named["scope"].strip(" .,"))
+    elif scope:
         d.setdefault("scope", scope[1].strip(" .,"))
+    if d.get("address") and d.get("scope"):
+        d["scope"] = re.split(r"\s+at\s+(?=\d)|[.;]\s*(?:the )?(?:site )?address\b", d["scope"], maxsplit=1, flags=re.I)[0]
     if task.get("wait") == "standalone_customer":
         d["customer"] = message.strip().rstrip("!?").strip()
     elif task.get("wait") == "standalone_scope":
@@ -240,6 +283,6 @@ def standalone(request, task, message):
             return ask(task, "closer_term", "Which part should appear on the estimate: door closer or drawer?")
     if not d.get("term_checked") and re.search(r"\bclothes drawer\b",d["scope"],re.I) and re.search(r"\bdoor\b",d["scope"],re.I):
         return ask(task, "closer_term", "I heard “clothes drawer” on the door. Did you mean a door closer or a drawer?")
-    task["standalone_card"] = {k: d[k] for k in ("customer", "address", "scope") if d.get(k)}
+    task["standalone_card"] = {k: d[k] for k in ("customer", "address", "scope", "terms") if d.get(k)}
     task['finished']=True
     return "\n".join(filter(None, [f"Estimate for {d['customer']}", d.get("address"), d["scope"], "Open the estimate to review parts and pricing."]))

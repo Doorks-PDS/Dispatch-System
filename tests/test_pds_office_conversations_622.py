@@ -103,7 +103,7 @@ def test_term_clarification_and_scope_revision(dispatch):
     c=Conversation(req)
     result=c.send('Create a new estimate for Atlas at 7 Fir Lane to re-secure a clothes drawer ripped out of a wood door.')
     assert 'door closer or a drawer' in result
-    assert 're-secure a door closer' in c.send('door closer')
+    assert 're-secure a door closer' in c.send('door closer').lower()
     assert '7 Fir Lane' in c.send('Change the scope to furnish and install two closers')
     card=chat.chat(c.payload('Open estimate'),req)['standalone_estimate']
     assert card=={'customer':'Atlas','address':'7 Fir Lane','scope':'furnish and install two closers'}

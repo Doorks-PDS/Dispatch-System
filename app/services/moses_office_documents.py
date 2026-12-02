@@ -1,0 +1,136 @@
+"""Prepare reviewed working documents using the same evidence and builders as the office."""
+import re
+
+from fastapi import HTTPException
+from app.services import moses_pds_document_drafts_613 as drafts
+from app.services import moses_pds_document_sources_613 as sources
+from app.services import moses_pds_po_sources_613 as purchasing
+from app.services.pds_conversation_tasks import ask, review, digits, language_fields
+
+MODEL = re.compile(r"(?<![#\w-])(?=[\w-]*[a-z])(?=[\w-]*\d)[a-z\d]+(?:[-.][a-z\d]+)*(?![\w-])", re.I)
+COUNT = r"(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)"
+
+
+def exact_words(message, instructions):
+    result = language_fields(instructions + " Return JSON. Each value must be a verbatim contiguous excerpt of the staff request. Omit uncertain fields. No tools or approvals.", message)
+    return {key:value.strip() for key,value in result.items() if isinstance(value,str) and value.strip() and value in message}
+
+
+def invoice_fields(m):
+    patch = {}
+    hours = re.search(COUNT + r"\s*(?:hours?|hrs?)\b",m,re.I)
+    if hours:
+        patch["labor_hours"] = float(digits(hours[1]))
+    terms = re.search(r"\b(net\s*\d+|due on receipt)\b",m,re.I)
+    if terms:
+        patch["terms"] = terms[1]
+    labor = re.search(r"\b(crew|single)(?:\s+(?:labor|technician))?\b",m,re.I)
+    if labor:
+        patch["labor_type"] = labor[1].lower()
+    scope = re.search(r"\b(?:completed work\s*[:,-]\s*|we (?=(?:installed|replaced|repaired|adjusted|inspected|secured)\b))(.+)",m,re.I)
+    if scope:
+        patch["completed_work"] = scope[1].strip()
+    return patch
+
+
+def order_fields(request, t, message):
+    fields = t["fields"]
+    # Exact saved supplier identities resolve a spoken name. Ambiguous records stay open.
+    saved = purchasing._suppliers(request)
+    hits = [s for s in saved if s.get("name") and re.search(r"(?<!\w)"+re.escape(s["name"])+r"(?!\w)",message,re.I)]
+    if len(hits)>1:
+        return "Which saved supplier should I use? " + ", ".join(s["name"] for s in hits[:8])
+    if hits:
+        fields["supplier_id"] = hits[0]["id"]
+    elif re.search(r"\b(?:from|supplier|vendor)\s+(?!the (?:job|ticket))",message,re.I) and not fields.get('supplier_id'):
+        t["supplier_unmatched"] = True
+    if hits:
+        t.pop("supplier_unmatched",None)
+    lines = list(fields.get("line_items", []))
+    for model in dict.fromkeys(MODEL.findall(message)):
+        if re.fullmatch(r"(?:RE|JS)\d{5,}|\d+(?:am|pm|hrs?)",model,re.I):
+            continue
+        choices = sources.search_parts(request,model)["matches"]
+        exact = [r for r in choices if r["part_number"].casefold()==model.casefold()]
+        if len(exact)>1:
+            return f"More than one catalog part uses {model}. Choose its exact variant in the purchase order editor."
+        line = {"part_id":exact[0]["id"]} if exact else {"item":model}
+        before = re.search(COUNT+r"\s*(?:units? of |pieces? of |x\s*)?"+re.escape(model)+r"\b",message,re.I)
+        after = re.search(re.escape(model)+r"\s*[,;:]?\s*(?:qty|quantity|x)\s*"+COUNT,message,re.I)
+        qty = before or after
+        if qty:
+            line["quantity"]=float(digits(qty[1]))
+        matching = next((i for i,old in enumerate(lines) if old.get("part_id",old.get("item")) == line.get("part_id",line.get("item"))),None)
+        if matching is None:
+            lines.append(line)
+        else:
+            lines[matching] = {**lines[matching], **line}
+    if not MODEL.search(message) or not any(k for k in MODEL.findall(message) if k.casefold() not in {"net30"}):
+        plain=re.search(r"\b(?:for|order|add|include|need)\s+"+COUNT+r"\s+(?:x\s+)?([a-z][\w -]{1,80}?)(?=\s+(?:from|at|for (?:this|job|ticket)|and (?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d)|with)\b|[,.!?;]|$)",message,re.I)
+        if plain:
+            label=plain[2].strip()
+            if label not in {"hours","trips","jobs"} and not any(str(r.get("item","")).casefold()==label.casefold() for r in lines):
+                lines.append({"item":label,"quantity":float(digits(plain[1]))})
+    if len(lines)==1:
+        correction = re.fullmatch(r"(?:(?:actually|please)[, ]+)?(?:make (?:that|it)|change (?:the )?quantity to|quantity)\s+"+COUNT+r"(?: units?)?[.!]?",message,re.I)
+        if correction:
+            lines[0]={**lines[0],"quantity":float(digits(correction[1]))}
+        cost = re.search(r"(?:at\s*\$|unit cost\s*\$?)(\d+(?:\.\d{1,2})?)\b",message,re.I)
+        if cost:
+            lines[0]={**lines[0],"unit_cost":float(cost[1])}
+    if lines:
+        fields["line_items"]=lines
+    if t.get("supplier_unmatched"):
+        return "Which saved supplier should be on the PO? Give its name as it appears in Purchasing."
+    return ""
+
+
+def advance(request,t,message,job,commit):
+    drafts._guard(request)
+    kind = t["kind"]
+    fields=t["fields"]
+    location=f"{job['customer']} · #{job['job_number']}" if job else "Shop / van stock"
+    if kind=="invoice":
+        from app.services.pds_document_queue import eligible
+        if not eligible(job,kind):
+            t["finished"]=True
+            return f"Job #{job['job_number']} is {job.get('status') or 'open'}. Open its invoice draft when the ticket is ready for billing."
+    request.state.moses_user_inputs = t["inputs"]
+    if commit:
+        if t.get("existing"):
+            card=drafts.update_draft(request,t["existing"]["id"],t["existing"]["version"], fields)["draft"]
+        else:
+            card=drafts.prepare(request,kind,job["id"] if job else "",fields)["draft"]
+        t["office_card"]={key:card[key] for key in ("id","version","document_type","job_id","job_number","customer","summary","missing_fields","state")}
+        return "Saved the editable " + ("supplier PO" if kind=="purchase_order" else "invoice") + " draft · " + location + "."
+    import copy
+    before=copy.deepcopy(fields)
+    if kind=="purchase_order":
+        question=order_fields(request,t,message)
+        if question:
+            return ask(t,"supplier",question)
+    else:
+        patch=invoice_fields(message)
+        if not patch and not t.get("existing") and not fields:
+            spoken=exact_words(message,"Extract only an explicit report of completed work as completed_work, including limitations. Exclude instructions to Moses. Do not convert proposed work to completed work.")
+            if spoken.get("completed_work"):
+                patch["completed_work"]=spoken["completed_work"]
+        fields.update(patch)
+    if (t.get("existing") or t.get("review")) and fields==before:
+        return ask(t,"revision","What should I change in this draft? You can give the hours, terms, completed work, or a purchase item and quantity.")
+    built=drafts._build(request,kind,job,fields,t["inputs"])
+    title="Supplier PO" if kind=="purchase_order" else "Invoice"
+    editor=built["editor"]
+    lines=[f"{title} draft · {location}"]
+    if kind=="purchase_order":
+        if editor.get("vendor"):
+            lines.append("Supplier: " + editor["vendor"])
+        for row in editor.get("line_items") or editor.get("items") or editor.get("lines") or []:
+            lines.append(f"{row.get('item') or row.get('description')} · Qty {row.get('quantity') if row.get('quantity') is not None else 'open'} · Unit cost " + (f"${row['rate']:.2f}" if row.get('rate') is not None else "open"))
+    else:
+        lines.extend(str(v) for v in [fields.get("completed_work") or editor.get('description') or editor.get('work'),fields.get("terms")] if v)
+        if "labor_hours" in fields:
+            lines.append(f"Labor: {fields['labor_hours']:g} hours")
+    if built["missing_fields"]:
+        lines.append("Still to fill in: "+", ".join(built["missing_fields"]))
+    return review(t,"\n".join(lines))

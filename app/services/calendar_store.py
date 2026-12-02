@@ -637,7 +637,17 @@ class CalendarStore:
         editing_notes = (existing and fields.keys() <= {"date", "crew_note", "technician_notes"}
                          and bool(fields.keys() & {"crew_note", "technician_notes"})
                          and requested["date"] == existing["date"])
-        if visit_id == "primary" and editing_notes:
+        moving_date = existing is not None and fields.keys() == {"date"}
+        if moving_date and str(job.get("status", "")).lower() in {"canceled", "cancelled"}:
+            raise ValueError("This ticket was canceled. Reopen the schedule.")
+        if visit_id == "primary" and moving_date:
+            # Preserve crew roles, tentative status and any separate unpublished plan.
+            updates = {"date": requested["date"], "assigned_employee_ids": job.get("assigned_employee_ids", []),
+                       "published_visit_time": primary["time"],
+                       "published_stop_order": primary["order"]}
+            if not job.get("scheduled_date") or job["scheduled_date"] == existing["date"]:
+                updates["scheduled_date"] = requested["date"]
+        elif visit_id == "primary" and editing_notes:
             updates = {"crew_note": requested.get("crew_note", ""),
                        "technician_notes": requested.get("technician_notes", {})}
         elif visit_id == "primary":
@@ -660,7 +670,7 @@ class CalendarStore:
             else:
                 extras.append(requested)
             updates = {"schedule_visits": extras}
-        if not editing_notes and requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
+        if not (moving_date or editing_notes) and requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
             updates["status"] = "Scheduled"
         if all(job.get(key) == value for key, value in updates.items()):
             return job

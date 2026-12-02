@@ -133,6 +133,7 @@
         .moses-header-actions{display:flex;align-items:center;gap:7px}
         .moses-chat-shell .moses-orb-row{padding:4px 18px 0;margin:8px 0 3px!important}
         .moses-chat-shell .moses-agent-status{margin:2px 18px 4px!important;padding:7px 10px;background:#ecf5f2;border-radius:9px;line-height:1.4}
+        .moses-file-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.moses-file-tools[hidden],.moses-file-tools button[hidden]{display:none}.moses-file-tools .btn{min-width:0;max-width:100%;font-size:12px;overflow-wrap:anywhere;padding:5px 9px}
         .moses-chat-shell .moses-help{margin:4px 18px 6px;font-size:12px;color:#586b69}
         .moses-chat-history{flex:1 1 0;min-height:0!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden;-webkit-overflow-scrolling:touch;
           align-content:start;overscroll-behavior:contain;padding:14px 18px!important;margin:0!important;background:#fafcfc}
@@ -588,7 +589,9 @@
     actionPanel.id='mosesReviewTools';
     const taskId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
     let chatScope,thread=taskId(),version=0,pendingTurn;
-    function resetTask(){thread=taskId();version=0;pendingTurn=null;}
+    let pickedFile=null, fileLabel=null;
+    function clearChatFile(){pickedFile=null;if(fileLabel){fileLabel.hidden=true;fileLabel.textContent='';}}
+    function resetTask(){clearChatFile();thread=taskId();version=0;pendingTurn=null;}
     let mosesTurns=[],mosesWorkspace=document.body.dataset.platform||'',mosesLastAction=null;
     const mosesJobCards=(groups, fallback=[])=>{
       const cardScope=window.MosesOffice613.scopeToken();
@@ -642,20 +645,65 @@
       }else for(const row of fallback)addCard(row,'');
       history.append(results);history.scrollTop=history.scrollHeight;
     };
-    send.onclick=async()=>{if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
-      const question=input.value.trim();if(!question||send.disabled)return;
+    send.onclick=()=>submitMosesTurn();
+    async function submitMosesTurn(decision){if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
+      const fileChoice=decision?null:pickedFile;
+      const question=decision||input.value.trim()||(fileChoice?'Attach this document':'');if(!question||send.disabled)return;
       if(question.length>1500){voiceStatus.textContent='Send up to 1,500 characters at a time.';return;}
       stopSpeaking();chatVoice.reset();const workspace=document.body.dataset.platform||'';const requestScope=window.MosesOffice613?.scopeToken();if(workspace!==mosesWorkspace||chatScope!==requestScope){chatScope=requestScope;resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();mosesWorkspace=workspace;}const taskJob=window.MosesOffice613?.taskJobContext()?.job_id||'';
       const partId = [...document.querySelectorAll('#part_lookup')].filter(el=>el.getClientRects().length).at(-1)?.dataset.catalogPartId || '';
-      if(!pendingTurn||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.partId!==partId)pendingTurn={text:question,job:taskJob,partId,id:taskId()};
+      if(fileChoice&&(fileChoice.scope!==requestScope||workspace!=='pds')){clearChatFile();voiceStatus.textContent='Choose the file again in this workspace.';return;}
+      if(!pendingTurn||pendingTurn.file!==fileChoice||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.partId!==partId)pendingTurn={text:question,job:taskJob,partId,file:fileChoice,id:taskId()};
       const currentThread=thread;
-      input.value='';input.dispatchEvent(new Event('input'));add('You',question);send.disabled=true;setMosesMode('thinking');try{const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,job_id:taskJob,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;pendingTurn=null;if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');
+      if(!decision){input.value='';input.dispatchEvent(new Event('input'))}add('You',question+(fileChoice?' · '+fileChoice.raw.name:''));send.disabled=true;setMosesMode('thinking');try{
+        if(fileChoice&&!fileChoice.id){
+          const form=new FormData();form.append('thread',thread);form.append('file',fileChoice.raw);
+          const upload=await fetchJSON('/doorks-assistant/pds/chat-files',{method:'POST',body:form});
+          if(currentThread!==thread||requestScope!==window.MosesOffice613?.scopeToken()||document.body.dataset.platform!=='pds')return;
+          fileChoice.id=upload.id;fileChoice.thread=thread;
+        }
+        if(fileChoice&&fileChoice.thread!==thread){clearChatFile();throw Error('Choose the attachment again in this conversation.');}
+        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,attachment_id:fileChoice?.id||'',job_id:taskJob,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:window.MosesOffice613?.jobContext()||{}})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response');
+        if(r.chat_evidence && /^[a-f0-9]{32}$/.test(r.chat_evidence)){
+          const link=document.createElement('a');link.href='/doorks-assistant/pds/chat-files/'+r.chat_evidence;
+          link.textContent='View packing slip';link.target='_blank';link.rel='noopener';reply.append(document.createElement('br'),link);
+        }
+        const taskChoices=Array.isArray(r.task_choices)?[...r.task_choices]:[];
+        if(r.active_task&&!r.task_decision)taskChoices.push({text:'cancel this task',label:'Cancel this task'});
+        if((r.task_decision||taskChoices.length) && workspace==='pds'){
+          const controls=document.createElement('div');controls.className='moses-review-actions';
+          const offeredVersion=version;
+          const options=r.task_decision?[['yes',r.task_decision.approve],['no',r.task_decision.decline]]:[];
+          for(const choice of taskChoices)options.push([choice.text,choice.label]);
+          for(const [answer,label] of options){
+            const button=document.createElement('button');button.type='button';
+            button.className=answer==='yes'?'btn btn-orange':'btn';button.textContent=label;
+            button.onclick=async()=>{
+              if(send.disabled||chatVoice.busy)return;
+              if(currentThread!==thread||offeredVersion!==version||requestScope!==window.MosesOffice613?.scopeToken()||workspace!==document.body.dataset.platform){
+                controls.replaceChildren(document.createTextNode('Use the latest review.'));return;
+              }
+              for(const el of controls.children)el.disabled=true;
+              await submitMosesTurn(answer);
+              if(version===offeredVersion)for(const el of controls.children)el.disabled=false;
+            };
+            controls.append(button);
+          }
+          reply.append(controls);
+        }
+        for(const ref of r.research_sources||[]){
+          try{
+            const u=new URL(ref.url);if(u.protocol!=='https:')continue;
+            const link=document.createElement('a');link.href=u.href;link.textContent=ref.title||u.hostname;link.target='_blank';link.rel='noopener noreferrer';
+            const line=document.createElement('div');line.append(link);reply.append(line);
+          }catch{}
+        }
         if(r.standalone_estimate && workspace==='pds'){
           const open=document.createElement('button');
           open.type='button';open.className='btn btn-orange';open.textContent='Open estimate';
           open.onclick=async()=>{
             if(requestScope!==window.MosesOffice613?.scopeToken() || workspace!==document.body.dataset.platform)return;
-            await openEstimateInvoiceDrawer(null,'estimate',null,{skipHelper:true,standaloneEstimate:r.standalone_estimate});
+            await openEstimateInvoiceDrawer(null,'estimate',null,{skipHelper:true,standaloneEstimate:r.standalone_estimate,estimateReview:r.estimate_review});
           };
           reply.append(open);
           if(r.reopen_estimate) await open.onclick();
@@ -705,9 +753,9 @@
         for(const proposal of r.job_proposals||[])window.MosesOffice613?.appendJobProposal?.(history,proposal);
         for(const plan of r.work_plans||[])window.MosesOffice613?.appendWorkPlan?.(history,plan);
         if(!r.schedule_title && ((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length)))mosesJobCards(r.queue_cards,r.matches||[]);
-        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{panel.hidden=true;const actions={all_jobs:()=>renderAllJobsView(),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{panel.hidden=true;const actions={all_jobs:()=>renderAllJobsView(),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
-      }catch(e){if(requestScope===window.MosesOffice613?.scopeToken()){if(!input.value)input.value=question;add('Moses','Unable to answer: '+e.message)}}finally{send.disabled=false;setMosesMode('idle')}};
+      }catch(e){if(requestScope===window.MosesOffice613?.scopeToken()){if(!input.value&&!decision)input.value=question;add('Moses','Unable to answer: '+e.message)}}finally{send.disabled=false;setMosesMode('idle')}};
     // SDC command center: persistent approval queue. No automatic task execution.
     const commandBtn=document.createElement('button');commandBtn.type='button';commandBtn.className='btn';commandBtn.textContent='Command Center';
     menu.append(commandBtn);
@@ -779,6 +827,25 @@
     panel.append(header,orbRow,agentStatus,help,history,compose);
     const bar=document.createElement('div');bar.className='moses-composer-bar';
     bar.append(input,composeRow);compose.append(bar,voiceStatus);
+    const chooser=document.createElement('input');chooser.type='file';chooser.accept='.pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp,application/pdf';chooser.hidden=true;
+    const attachButton=document.createElement('button');attachButton.type='button';attachButton.className='btn';attachButton.textContent='Attach file';attachButton.setAttribute('aria-label','Attach a photo or PDF to Moses');
+    attachButton.onclick=()=>{if(!send.disabled)chooser.click()};
+    fileLabel=document.createElement('button');fileLabel.type='button';fileLabel.className='btn';fileLabel.hidden=true;fileLabel.title='Remove selected file';fileLabel.onclick=()=>{if(!send.disabled)clearChatFile()};
+    const toolsRow=document.createElement('div');toolsRow.className='moses-file-tools';toolsRow.append(attachButton,fileLabel,chooser);compose.append(toolsRow);
+    const showFiles=()=>{toolsRow.hidden=document.body.dataset.platform!=='pds';if(toolsRow.hidden)clearChatFile()};
+    showFiles();new MutationObserver(showFiles).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
+    function pickFile(file){
+      if(!file||send.disabled||document.body.dataset.platform!=='pds')return;
+      if(!file.size||file.size>12*1024*1024){voiceStatus.textContent='Choose a file up to 12 MB.';return;}
+      const scope=window.MosesOffice613?.scopeToken();
+      if(chatScope!==scope||mosesWorkspace!=='pds'){resetTask();chatScope=scope;mosesWorkspace='pds';mosesTurns=[];mosesLastAction=null;history.replaceChildren();}
+      pickedFile={raw:file,scope,id:null};fileLabel.textContent=file.name+' ×';fileLabel.hidden=false;input.focus();
+    }
+    chooser.onchange=()=>{pickFile(chooser.files[0]);chooser.value=''};
+    for(const eventName of ['dragover','drop'])panel.addEventListener(eventName,e=>{
+      if(document.body.dataset.platform!=='pds'||!Array.from(e.dataTransfer?.types||[]).includes('Files'))return;
+      e.preventDefault();if(eventName==='drop'){if(e.dataTransfer.files.length===1)pickFile(e.dataTransfer.files[0]);else voiceStatus.textContent='Choose one document at a time.';}
+    });
     const resizeMessage=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight,120)+'px';};
     input.addEventListener('input',resizeMessage);
 
@@ -2139,7 +2206,7 @@
           <label>Sales Tax %<input class="input" name="tax_rate" type="number" step=".01" min="0" value="7.75"></label>
         </div>
         <div id="wedServiceTools" style="border:1px solid #d7e1d5;border-radius:12px;padding:14px;background:#f7faf6" hidden><h3 style="margin:0 0 8px">Service Charges & Labor</h3><p class="hint">Add saved business rates as editable line items. Charges are inserted only when selected; existing lines are not duplicated.</p><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="wedTrip"> Trip charge</label><label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="wedFuel"> Fuel surcharge</label><label style="display:flex;align-items:center;gap:5px">Labor type <select class="input" id="wedLaborType" style="width:auto"><option value="">None</option><option value="single_tech_labor">Single technician</option><option value="crew_labor">Crew</option></select></label><label style="display:flex;align-items:center;gap:5px">Hours <input class="input" id="wedLaborHours" type="number" min="0" step=".25" value="1" style="width:80px"></label><button class="btn" type="button" id="wedInsertCharges">+ Insert Selected Charges</button></div><p id="wedChargeStatus" class="hint"></p></div>
-        <div style="border-top:1px solid #e2e8f0;padding-top:16px"><h3>Items, Labor & Pricing</h3><div id="wedCatalogHint" class="hint"></div><div style="overflow-x:auto"><table style="width:100%;min-width:760px;border-collapse:separate;border-spacing:6px"><thead><tr><th>Item / SKU</th><th>Description</th><th>Qty</th><th>Rate</th><th>Taxable</th><th>Amount</th><th></th></tr></thead><tbody id="wedLines"></tbody></table></div><button class="btn" id="wedAdd" type="button">+ Add Line Item</button></div>
+        <div style="border-top:1px solid #e2e8f0;padding-top:16px"><h3>Items, Labor & Pricing</h3><div id="wedCatalogHint" class="hint"></div><div class="billing-workspace-lines" style="overflow-x:auto"><table style="width:100%;min-width:760px;border-collapse:separate;border-spacing:6px"><thead><tr><th>Item / SKU</th><th>Description</th><th>Qty</th><th>Rate</th><th>Taxable</th><th>Amount</th><th></th></tr></thead><tbody id="wedLines"></tbody></table></div><button class="btn" id="wedAdd" type="button">+ Add Line Item</button></div>
         <label>Scope of Work / Notes<textarea class="input" name="notes" rows="3"></textarea></label>
         <div style="display:flex;justify-content:flex-end;gap:15px"><strong id="wedTotal">Total: $0.00</strong><button class="btn btn-orange" type="submit">Save Document</button></div>
         <p id="wedMessage" role="status"></p>
@@ -2214,6 +2281,10 @@
     function addLine(item={}){
       const tr=document.createElement('tr');
       tr.innerHTML=`<td><input class="input" data-k="item" list="wedCatalog" style="width:140px" autocomplete="off"></td><td><textarea class="input" data-k="description" rows="2" style="min-width:210px"></textarea></td><td><input class="input" data-k="quantity" type="number" min="0" step=".01" style="width:75px"></td><td><input class="input" data-k="rate" type="number" min="0" step=".01" style="width:100px"></td><td><input data-k="taxable" type="checkbox"></td><td data-k="amount"></td><td><button type="button" class="btn">×</button></td>`;
+      for(const [index,label] of ['Item / SKU','Description','Qty','Rate','Taxable','Amount','Remove'].entries()){
+        const cell=tr.cells[index];cell.dataset.label=label;
+        cell.querySelector('input,textarea,button')?.setAttribute('aria-label',label);
+      }
       for(const key of ['item','description','quantity','rate'])tr.querySelector(`[data-k="${key}"]`).value=item[key]??(key==='quantity'?1:'');
       tr.querySelector('[data-k="taxable"]').checked=item.taxable!==false;
       tr.querySelector('button').onclick=()=>{tr.remove();calculate();};
@@ -3829,6 +3900,7 @@
   ];
   const DEFAULT_BILLING_TERMS = [
     "Due on Receipt",
+    "100% upfront",
     "100% Materials Deposit/Remainder Upon Complete",
     "Net 5",
     "Net 10",
@@ -9526,7 +9598,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const officeList=document.createElement('div');officeList.style.cssText='display:grid;gap:10px';
       const scheduleActions=document.createElement('div');scheduleActions.className='pds-day-reminders';scheduleActions.append(scheduler);
       if(['office','office_admin'].includes(currentUser?.role))scheduleActions.append(window.PdsWork617.reminders(fetchJSON));
-      personalHead.after(scheduleActions);officeTasks.append(officeHeader,officeList);root.append(officeTasks);
+      heading.after(scheduleActions);officeTasks.append(officeHeader,officeList);root.append(officeTasks);
       officeTasks._refresh=async()=>{
         officeList.replaceChildren();
         try{
@@ -9691,7 +9763,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const scope=document.createElement('select');scope.className='input';scope.setAttribute('aria-label','Schedule view');
     for(const [name,value] of [['Week view','week'],['Single day','day']])scope.add(new Option(name,value));
     const dayField=document.createElement('input');dayField.className='input';dayField.type='date';dayField.setAttribute('aria-label','Choose schedule day');
-    controls.append(prev,today,next,scope,dayField);head.append(title,controls);root.append(head);
+    const dayLabel=document.createElement('label');dayLabel.className='pds-week-dispatch-date';dayLabel.textContent='Dispatch date';dayLabel.append(dayField);
+    controls.append(prev,today,next,scope,dayLabel);head.append(title,controls);root.append(head);
     // Five-column workweek by default. Weekends remain available when needed.
     const weekendToggle=document.createElement('label');weekendToggle.style.cssText='display:inline-flex;align-items:center;gap:6px;font-size:12px';
     const weekends=document.createElement('input');weekends.type='checkbox';weekends.setAttribute('aria-label','Show Saturday and Sunday');
@@ -9700,7 +9773,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const board=document.createElement('div');root.append(board);
     const toMonday=(value)=>{const d=new Date(value+'T12:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));return d.toISOString().slice(0,10)};
     const isoDate=(d)=>{const local=new Date(d.getTime()-d.getTimezoneOffset()*60000);return local.toISOString().slice(0,10)};
-    let start=toMonday(isoDate(new Date())), selectedDay=isoDate(new Date());dayField.value=selectedDay;
+    let selectedDay=window.PdsWork617.reminderDay(), start=toMonday(selectedDay);dayField.value=selectedDay;
+    if([0,6].includes(new Date(selectedDay+'T12:00:00').getDay()))weekends.checked=true;
     const staffReminders=window.PdsWork617.reminders(fetchJSON,()=>dayField.value);
     controls.append(staffReminders);
     const move=(n)=>{const d=new Date(start+'T12:00:00');d.setDate(d.getDate()+n*7);start=isoDate(d);const pick=new Date(selectedDay+'T12:00:00');pick.setDate(pick.getDate()+n*7);selectedDay=isoDate(pick);dayField.value=selectedDay;refresh()};
@@ -9727,29 +9801,46 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const employeeBox=document.createElement('div');employeeBox.style.cssText='display:grid;gap:5px';
       const employeeRows=document.createElement('div');employeeRows.style.cssText='display:grid;gap:6px';employeeBox.append(employeeRows);
       const addEmployee=(id='')=>{const line=document.createElement('div');line.style.cssText='display:flex;gap:6px';const select=document.createElement('select');select.className='input';select.style.flex='1';select.add(new Option('Select employee',''));for(const p of staff)select.add(new Option(p.name,p.id));select.value=id;const remove=document.createElement('button');remove.className='btn';remove.type='button';remove.textContent='−';remove.setAttribute('aria-label','Remove technician');remove.onclick=()=>{line.remove();if(!employeeRows.children.length)addEmployee()};line.append(select,remove);employeeRows.append(line)};
-      const ids=(job.planned_employee_ids?.length?job.planned_employee_ids:job.assigned_employee_ids?.length?job.assigned_employee_ids:[job.planned_employee_id||'']);for(const id of ids)addEmployee(id);
+      const ids = job.planned_employee_ids?.length ? job.planned_employee_ids : job.planned_employee_id ? [job.planned_employee_id] : job.visit_snapshot?.employee_ids?.length ? job.visit_snapshot.employee_ids : [''];for(const id of ids)addEmployee(id);
       const add=document.createElement('button');add.type='button';add.className='btn';add.textContent='+ Technician';add.onclick=()=>{if(employeeRows.children.length<30)addEmployee()};employeeBox.append(add);
       const selectedIds=()=>[...employeeRows.querySelectorAll('select')].map(x=>x.value).filter(Boolean);
       const date=document.createElement('input');date.className='input';date.type='date';date.required=true;date.value=chosenDate||job.scheduled_date||job.date||'';
-      const time=document.createElement('input');time.className='input';time.type='time';time.value=job.scheduled_time||'';
-      const order=window.PdsWork617.stopOrder(job.stop_order);
-      for(const [name,control] of [['Technicians',employeeBox],['Scheduled date',date],['Time (optional)',time],['Stop order',order]]){const label=document.createElement('label');label.textContent=name;label.style.cssText='display:grid;gap:4px';label.append(control);form.append(label)}
+      const time=document.createElement('input');time.className='input';time.type='time';time.value=job.scheduled_time||job.visit_snapshot?.time||'';
+      const order=window.PdsWork617.stopOrder(job.stop_order||job.visit_snapshot?.order);
+      const crewNote=document.createElement('textarea');
+      crewNote.className='input';crewNote.rows=2;crewNote.maxLength=600;
+      crewNote.placeholder='e.g. Richard, pick up the hinges. Alfredo, go straight to the site.';
+      crewNote.value=job.visit_snapshot?.crew_note||'';
+      for(const [name,control] of [['Technicians',employeeBox],['Scheduled date',date],['Time (optional)',time],['Stop order',order],['Crew note for reminders',crewNote]]){const label=document.createElement('label');label.textContent=name;label.style.cssText='display:grid;gap:4px';label.append(control);form.append(label)}
       const status=document.createElement('small');status.setAttribute('role','status');form.append(status);
       const actions=document.createElement('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
       const cancel=document.createElement('button');cancel.type='button';cancel.className='btn';cancel.textContent='Cancel';cancel.onclick=()=>popup.remove();
       const save=document.createElement('button');save.type='submit';save.className='btn btn-orange';save.textContent='Update to Schedule';actions.append(cancel,save);form.append(actions);popup.append(form);document.body.append(popup);
-      form.onsubmit=async(e)=>{e.preventDefault();const ids=selectedIds();if(!ids.length||!date.value){status.textContent='Choose a technician and date.';return;}if(new Set(ids).size!==ids.length){status.textContent='Remove duplicate technicians.';return;}
-        if(!confirm('Schedule '+(job.job_number||job.customer)+' for '+date.value+(time.value?' at '+time.value:'')+(order.value?' · stop '+order.value:'')+' with '+ids.length+' technician(s)?'))return;
-        save.disabled=true;status.textContent='Saving verified schedule…';
+      const scheduleFields=()=>({employee_ids:selectedIds(),date:date.value,time:time.value,order:Number(order.value)||null});
+      const originalSchedule=JSON.stringify(scheduleFields());
+      const noteOnly=()=>crewNote.value!==(job.visit_snapshot.crew_note||'') && JSON.stringify(scheduleFields())===originalSchedule;
+      form.addEventListener('input',()=>{save.textContent=noteOnly()?'Save note':'Update to Schedule';});
+      form.onsubmit=async(e)=>{
+        e.preventDefault();
+        if(save.disabled)return;
+        const fields=scheduleFields(),ids=fields.employee_ids,onlyNote=noteOnly();
+        if(!onlyNote){
+          if(!ids.length||!date.value){status.textContent='Choose a technician and date.';return;}
+          if(new Set(ids).size!==ids.length){status.textContent='Remove duplicate technicians.';return;}
+          if(!confirm('Schedule '+(job.job_number||job.customer)+' for '+date.value+(time.value?' at '+time.value:'')+(order.value?' · stop '+order.value:'')+' with '+ids.length+' technician(s)?'))return;
+        }
+        const changes=onlyNote?{date:job.visit_snapshot.date,crew_note:crewNote.value}:{...fields,crew_note:crewNote.value};
+        save.disabled=true;status.textContent='Saving…';
         try{
-          await window.PdsDispatchVisits.write(fetchJSON,job.id,job.visit_id,{employee_ids:ids,date:date.value,time:time.value,order:Number(order.value)||null},job.visit_snapshot);
-          popup.remove();notice.textContent='Schedule confirmed for '+(job.job_number||job.customer)+'.';await afterSave();
+          await window.PdsDispatchVisits.write(fetchJSON,job.id,job.visit_id,changes,job.visit_snapshot);
+          popup.remove();await afterSave();notice.textContent=(onlyNote?'Note saved for ':'Schedule confirmed for ')+(job.job_number||job.customer)+'.';
         }catch(err){status.textContent='Not saved: '+(err.message||err);save.disabled=false}
       };
     };
     let generation=0;
     async function refresh(){
-      staffReminders.syncScope();
+      if(dayField.value)window.PdsWork617.reminderDay(dayField.value);
+      staffReminders.refreshSchedule();
       const version=++generation;notice.textContent='Loading current PDS dispatches…';board.replaceChildren();
       try{const [result,people,absences]=await Promise.all([fetchJSON('/pds-scheduling/week?start='+encodeURIComponent(start)),fetchJSON('/pds-scheduling/assignable-staff'),
           apiListTimeOff({status:'approved',limit:5000}).catch(()=>null)]);
@@ -9785,7 +9876,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             const actions=document.createElement('div');actions.style.cssText='display:flex;gap:4px;flex-wrap:wrap';
             const open=document.createElement('button');open.type='button';open.className='btn';open.textContent='View Job';open.style.cssText='font-size:11px;padding:4px 6px';open.onclick=()=>openTicket(job);
             const edit=document.createElement('button');edit.type='button';edit.className='btn';edit.textContent='Edit';edit.style.cssText='font-size:11px;padding:4px 6px';edit.onclick=()=>editVisit(job,day,staff,refresh);
-            actions.append(open,edit);card.append(name,detail,person,actions);column.append(card)}
+            actions.append(open,edit);card.append(name,detail,person);
+            if(job.visit_snapshot?.crew_note){
+              const note=document.createElement('small');note.className='pds-week-crew-note';
+              note.textContent=job.visit_snapshot.crew_note;note.title=job.visit_snapshot.crew_note;card.append(note);
+            }
+            card.append(actions);column.append(card)}
           if(column.children.length===1){const empty=document.createElement('small');empty.className='hint';empty.textContent='No dispatches scheduled';column.append(empty)}grid.append(column)}scroll.append(grid);board.append(scroll);
         currentView={refresh};
       }catch(error){if(version!==generation)return;notice.textContent='Scheduling board unavailable: '+(error.message||error)}
@@ -10374,7 +10470,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       { name: "Dispatch", status: "Dispatch" },
       { name: "Quote", status: "Quote" },
       ...(['office','office_admin'].includes(String(currentUser?.role||''))
-        ? [{ name: 'Ready for Review', status: '__REVIEW__' }] : []),
+        ? [{ name: 'Ready for Review', status: '__REVIEW__' }, ...(activePlatform==='pds'?[{name:'Supplier quote needed',status:'__SUPPLIER__'}]:[])] : []),
       { name: "Quote Sent", status: "Quote Sent" },
       { name: "Parts on Order", status: "Parts on Order" },
       { name: "Complete/Quote", status: "Complete/Quote" },
@@ -10474,7 +10570,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       badge.textContent = "0";
 
       b.appendChild(left);
-      b.appendChild(pill);
+      if(def.status!=="__SUPPLIER__")b.appendChild(pill);
       b.appendChild(badge);
 
       b.addEventListener("click", async () => {
@@ -10520,9 +10616,15 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     let flowRevision = 0;
     async function refresh() {
       const revision=++flowRevision;
+      let pricingQueue,pricingError;
       tabEls.forEach(x => x.btn.classList.toggle("navbtn-active", x.def.status === active));
       for (const t of tabEls) {
         if (t.def.status === "Done" || t.def.status === "Quote Sent") continue;
+        if(t.def.status==='__SUPPLIER__'){
+          try{pricingQueue=await fetchJSON('/doorks-assistant/pds/supplier-quote-needs');t.badge.textContent=String(pricingQueue.count)}
+          catch(e){pricingError=e;t.badge.textContent='—'}
+          continue;
+        }
         if (t.def.status === '__REVIEW__') {
           try{const r=await fetchJSON('/moses-pds-email/review-queue');t.badge.textContent=String(r.count||0)}
           catch(e){t.badge.textContent='—'}
@@ -10548,6 +10650,34 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         return;
       }
 
+      if(active==='__SUPPLIER__'){
+        if(revision!==flowRevision)return;
+        list.replaceChildren();
+        if(pricingError){list.textContent='Could not load supplier pricing. '+pricingError.message;return;}
+        const labels={needed:'Needs pricing',draft:'Request drafted',awaiting_supplier:'Waiting on supplier',quote_received:'Quote received',ready_for_estimate:'Ready for estimate',send_uncertain:'Check send history'};
+        for(const job of pricingQueue.items){
+          const box=document.createElement('section');box.className='jobrow';
+          const title=document.createElement('button');title.className='btn';title.textContent=job.customer+' · #'+job.job_number;title.onclick=()=>openAnyJobCard(job);box.append(title);
+          for(const need of job.needs){
+            const name=document.createElement('h4');name.textContent=need.assembly+' · '+labels[need.status];
+            const evidence=document.createElement('p');evidence.textContent=need.reason;
+            box.append(name,evidence);
+            if(/Storefront|Hollow metal/.test(need.assembly)){
+              const sheets=document.createElement('button');sheets.className='btn';sheets.textContent='Open takeoff sheets';sheets.onclick=renderTakeoffsView;box.append(sheets);
+            }
+            if(need.status==='needed'){
+              const rfq=document.createElement('button');rfq.className='btn btn-orange';rfq.textContent='Prepare supplier request';
+              rfq.onclick=()=>pdsQuickSupplierQuoteRequest(job.job_number,{description:need.reason});box.append(rfq);
+            }
+            const handled=document.createElement('button');handled.className='btn';handled.textContent='Mark handled';
+            handled.onclick=async()=>{handled.disabled=true;try{await fetchJSON('/doorks-assistant/pds/supplier-quote-needs/'+encodeURIComponent(job.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'handled',signature:need.key})});await refresh()}catch(e){alert(e.message);handled.disabled=false}};
+            box.append(handled);
+          }
+          list.append(box);
+        }
+        if(!pricingQueue.items.length)list.textContent='No current supplier quote needs.';
+        const reload=document.createElement('button');reload.className='btn';reload.textContent='Refresh';reload.onclick=refresh;list.append(reload);return;
+      }
       if(active==='__REVIEW__'){
         list.replaceChildren();
         try{
@@ -10634,6 +10764,13 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           row.append(tools);
         }
 
+        if(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) && ['Sales Lead','Quote','Complete/Quote','To Be Quoted'].includes(j.status)){
+          const flag=document.createElement('button');flag.type='button';flag.className='btn';flag.textContent='Flag specialty item';
+          flag.onclick=async(e)=>{e.stopPropagation();const reason=window.prompt('Which item needs supplier pricing?');if(!reason?.trim())return;
+            try{await fetchJSON('/doorks-assistant/pds/supplier-quote-needs/'+encodeURIComponent(j.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'flag',reason:reason.trim()})});await refresh()}
+            catch(err){alert(err.message)}};
+          row.append(flag);
+        }
         const techSummary = collectJobTechSummary(j);
         if (techSummary.length && ["Complete/Quote", "Complete", "Done"].includes(j.status)) {
           const meta = document.createElement("div");
@@ -14724,8 +14861,11 @@ function renderCustomersView() {
       const email = (prompt("Email:", item.email || "") || "").trim();
       const invoice_email = (prompt("Invoice Email (AP / Accounting, optional):", item.invoice_email || "") || "").trim();
       const notes = (prompt("Notes:", item.notes || "") || "").trim();
+      const paymentTerms=prompt('Default payment terms (for example Net 30 or 100% upfront):',item.payment_terms||'');
+      if(paymentTerms===null)return;
       await apiUpdateCustomer(item.id, {
         company_name,
+        payment_terms: paymentTerms.trim(),
         address,
         city: item.city || "",
         state: item.state || "",
@@ -14804,7 +14944,7 @@ function renderCustomersView() {
           const title=document.createElement('strong');title.textContent=company||'Unnamed customer';
           const edit=document.createElement('button');edit.type='button';edit.className='btn';edit.textContent='Edit Customer';edit.onclick=()=>editCustomer(customer,renderGroupedCustomersTab);
           top.append(title,edit);card.append(top);
-          const meta=document.createElement('div');meta.className='hint';meta.textContent=[customer.address,customer.phone_number,customer.email].filter(Boolean).join(' · ');card.append(meta);
+          const meta=document.createElement('div');meta.className='hint';meta.textContent=[customer.address,customer.phone_number,customer.email,customer.payment_terms].filter(Boolean).join(' · ');card.append(meta);
           const heading=document.createElement('div');heading.className='label';heading.style.marginTop='12px';heading.textContent='Contacts ('+related.length+')';card.append(heading);
           const visible=q&&filteredContacts.length?filteredContacts:related;
           for(const contact of visible){
@@ -14829,8 +14969,7 @@ function renderCustomersView() {
       }
       search.oninput=draw;
       panel.querySelector('#pdsGroupedNewCustomer').onclick=async()=>{
-        const name=(prompt('Customer name:')||'').trim();if(!name)return;
-        try{await apiCreateCustomer({company_name:name});await renderGroupedCustomersTab();}catch(error){alert(error.message||String(error));}
+        try{if(await pdsQuickCustomerEditor(customers))await renderGroupedCustomersTab();}catch(error){alert(error.message||String(error));}
       };
       panel.querySelector('#pdsGroupedNewContact').onclick=()=>enter('contacts');
       draw();
@@ -14891,7 +15030,9 @@ function renderCustomersView() {
         const phone = (prompt("Phone (optional):") || "").trim();
         const email = (prompt("Email (optional):") || "").trim();
         const invoice_email = (prompt("Invoice Email — AP / Accounting (optional):") || "").trim();
-        await apiCreateCustomer({ company_name: name, address, phone_number: phone, email, invoice_email });
+        const terms=prompt('Default payment terms (optional):','');
+        if(terms===null)return;
+        await apiCreateCustomer({ company_name: name, address, phone_number: phone, email, invoice_email, payment_terms:terms.trim() });
         await renderCustomersTab();
       });
 
@@ -15471,6 +15612,7 @@ function renderEmployeesView(fromAccounting=false) {
   function createDocLineItem(item = {}) {
     const kind = item.kind || "part";
     return {
+      ...(item.catalog_part_id ? {catalog_part_id:item.catalog_part_id} : {}),
       code: item.code || "",
       description: item.description || "",
       qty: Number(item.qty ?? 1),
@@ -15535,7 +15677,7 @@ function renderEmployeesView(fromAccounting=false) {
     return pdsQuickRecordEditor('＋ New Customer / Contact',[
       ['company_name','Company / Customer Name','text',true],['address','Street Address','text'],
       ['city','City','text'],['state','State','text'],['zip_code','ZIP','text'],
-      ['phone_number','Company Phone','text'],['email','Company Email','email'],
+      ['phone_number','Company Phone','text'],['email','Company Email','email'],['payment_terms','Default payment terms (optional)','text'],
       ['contact_name','Primary Contact (optional)','text'],['contact_phone','Contact Phone','text'],
       ['contact_email','Contact Email','email']
     ],async data=>{
@@ -16072,35 +16214,23 @@ function serializeDocItems(items, laborOnly) {
       let currentPartResults = [];
       drawerBody.innerHTML = "";
       const card = document.createElement("div");
-      card.className = "card";
+      card.className = "card billing-editor";
+      drawerBody.closest('.drawer')?.classList.add('billing-drawer');
       card.innerHTML = `
-        <div style="display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; align-items:flex-start;">
-          <div>
-            <div style="font-size:28px; font-weight:1000; letter-spacing:.04em;">PRIORITY DOOR SYSTEMS</div>
-            <div class="hint">836 W. Washington Ave. - Escondido, CA 92025 - 760-233-5037 - www.prioritydoors.com</div>
-          </div>
-          <div class="card" style="min-width:260px; padding:12px;">
-            <div class="label">Document Type</div>
-            <select class="input" id="doc_type"><option value="estimate">Estimate</option><option value="invoice">Invoice</option>${canCreatePdsPO ? '<option value="purchase_order">Purchase Order</option>' : ''}</select>
-            <div class="label" style="margin-top:8px;">Date</div>
-            <input class="input" id="doc_date" type="date" />
-            <div class="label" style="margin-top:8px;">Sales Tax % <span style="color:#b91c1c;">*</span></div>
-            <select class="input" id="doc_tax_rate_select">
-              <option value="">-- Select city / rate --</option>
-            </select>
-            <input class="input" id="doc_tax_rate_custom" type="number" min="0" step="0.01" placeholder="Enter custom tax %" style="margin-top:8px; display:none;" />
-            <div class="hint" id="doc_tax_rate_hint" style="margin-top:6px;">Required: choose a city tax rate, No Sales Tax, or Custom.</div>
-            <div class="label" style="margin-top:8px;">Terms <span style="color:#b91c1c;">*</span></div>
-            <select class="input" id="doc_terms"></select>
-            <div class="label" style="margin-top:8px;">Prepared By</div>
-            <select class="input" id="doc_completed_by"><option value="">-- Select employee --</option></select>
-          </div>
+        <div class="billing-fields">
+          <label>Document type<select class="input" id="doc_type"><option value="estimate">Estimate</option><option value="invoice">Invoice</option>${canCreatePdsPO ? '<option value="purchase_order">Purchase Order</option>' : ''}</select></label>
+          <label>Date<input class="input" id="doc_date" type="date"></label>
+          <label>Prepared by<select class="input" id="doc_completed_by"><option value="">-- Select employee --</option></select></label>
+          <div><label for="doc_tax_rate_select">Sales tax % *</label><select class="input" id="doc_tax_rate_select"><option value="">-- Select city / rate --</option></select>
+            <input class="input" aria-label="Custom sales tax percent" id="doc_tax_rate_custom" type="number" min="0" step="0.001" placeholder="Enter custom tax %" style="margin-top:6px;display:none">
+            <div class="hint" id="doc_tax_rate_hint" aria-live="polite">Choose a rate or enter a jobsite address.</div></div>
+          <label>Terms *<select class="input" id="doc_terms"></select></label>
         </div>
-        <div class="grid2" style="margin-top:12px; align-items:start;">
+        <div class="grid2 billing-parties" style="margin-top:12px; align-items:start;">
           <div class="card" style="padding:12px;">
             <div class="label">Name / Address</div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><input class="input" id="doc_customer" list="doc_customer_list" placeholder="Find saved customer" style="flex:1 1 185px;min-width:0" /><button type="button" class="btn" id="doc_new_customer" title="Create customer and optionally a contact without leaving this document">＋ Customer</button></div>
-            <input class="input" id="doc_address" name="doc_address" placeholder="Address" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" style="margin-top:8px;" />
+            <input class="input" id="doc_address" name="doc_address" placeholder="Jobsite street, city, state and ZIP" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" style="margin-top:8px;" />
           </div>
           <div class="card" style="padding:12px;">
             <div class="label">Ship To / Bill To</div>
@@ -16155,7 +16285,7 @@ function serializeDocItems(items, laborOnly) {
             <div class="jobrow-top" style="font-weight:1000; margin-top:6px;"><div>Total</div><div id="doc_total">$0.00</div></div>
           </div>
         </div>
-        <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;"><button class="btn btn-orange" id="doc_generate">Save PDF</button><button class="btn" id="doc_save_email">Save &amp; Email</button><button class="btn" id="doc_cancel">Cancel</button></div>`;
+        <div class="billing-actions"><button class="btn btn-orange" id="doc_generate">Save PDF</button><button class="btn" id="doc_save_email">Save &amp; Email</button><button class="btn" id="doc_cancel">Cancel</button></div>`;
       drawerBody.appendChild(card);
       card.appendChild(buildCustomerDatalist("doc_customer_list", customers));
       card.querySelector('#doc_new_customer').onclick=async()=>{
@@ -16165,8 +16295,10 @@ function serializeDocItems(items, laborOnly) {
         const list=card.querySelector('#doc_customer_list');
         if(list){const option=document.createElement('option');option.value=created.company_name||'';list.append(option);}
         const name=card.querySelector('#doc_customer');name.value=created.company_name||'';
-        const address=card.querySelector('#doc_address');if(address&&!address.value.trim())address.value=[created.address,[created.city,created.state,created.zip_code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-        const ship=card.querySelector('#doc_ship');if(ship&&!ship.value.trim())ship.value=address.value||name.value;
+        const address=card.querySelector('#doc_address');
+        const billingAddress=[created.address,[created.city,created.state,created.zip_code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+        name.dispatchEvent(new Event('change'));address.dispatchEvent(new Event('change'));
+        const ship=card.querySelector('#doc_ship');if(ship&&!ship.value.trim())ship.value=billingAddress||name.value;
       };
       const completedSel = card.querySelector("#doc_completed_by");
       employees.forEach(e => { const opt=document.createElement("option"); opt.value=e.name||""; opt.textContent=e.name||""; completedSel.appendChild(opt); });
@@ -16250,9 +16382,9 @@ function serializeDocItems(items, laborOnly) {
         if (known) { dom.taxRateSelect.value = normalized; dom.taxRateCustom.value = normalized; dom.taxRateCustom.style.display = "none"; dom.taxRateHint.textContent = city ? `${city} selected.` : "City tax rate selected."; return; }
         if (normalized) { dom.taxRateSelect.value = "__custom__"; dom.taxRateCustom.value = normalized; dom.taxRateCustom.style.display = "block"; dom.taxRateHint.textContent = "Custom sales tax entered."; return; }
         dom.taxRateSelect.value = ""; dom.taxRateCustom.value = ""; dom.taxRateCustom.style.display = "none"; dom.taxRateHint.textContent = "Choose a city tax rate or select Custom."; }
-      function getCurrentTaxRateValue() { return dom.taxRateSelect.value === "__custom__" ? String(dom.taxRateCustom.value || "").trim() : String(dom.taxRateSelect.value || "").trim(); }
+      function getCurrentTaxRateValue() { if(dom.taxRateSelect.value==="__cdtfa__")return dom.taxRateSelect.selectedOptions[0].dataset.rate; return dom.taxRateSelect.value === "__custom__" ? String(dom.taxRateCustom.value || "").trim() : String(dom.taxRateSelect.value || "").trim(); }
       dom.type.value = docType; if (editDoc) { dom.type.disabled = true; dom.type.title = 'Document type cannot be changed on an existing numbered document'; } dom.date.value = (editDoc && editDoc.date) || yyyyMmDd(new Date()); wireKnownAddressAutofill({ input: dom.address, customerInput: dom.customer, knownAddresses, customerRecords: customers, extraAddresses: customers.map(c => c.address).filter(Boolean) }); if (editDoc && editDoc.tax_rate != null) setTaxRateValue(editDoc.tax_rate); else setTaxRateValue("");
-      if (dom.terms) dom.terms.value = (editDoc && editDoc.terms) || "";
+      if (dom.terms) window.PdsEstimateDefaults.setTerms(dom.terms,editDoc?.terms);
       if (job) { dom.customer.value = (editDoc && editDoc.customer) || job.customer || ""; dom.address.value = (editDoc && editDoc.address) || job.address || ""; dom.ship.value = (editDoc && editDoc.ship_to) || job.address || job.customer || ""; dom.po.value = (editDoc && editDoc.po_number) || pdsCustomerPO(job) || "";
         if(/^PO-\d{5,}$/i.test(dom.po.value))dom.po.value=''; // legacy supplier PO copied into customer document
         dom.job.value = (editDoc && editDoc.job_number) || job.job_number || "";
@@ -16308,7 +16440,7 @@ function serializeDocItems(items, laborOnly) {
           const code=document.createElement('strong'); code.textContent=(charge?item.icon+' ': (item.item_type==='service'?'🛠️ ':'📦 '))+(charge?item.code:item.Item||item.part_number||'PART');
           const desc=document.createElement('span');desc.textContent=(charge?item.description:item.Description||'')+' · $'+money(charge?item.rate:item.Price);
           row.append(code,desc);
-          row.onclick=()=>{dom.partLookup.dataset.catalogPartId=charge?'':item.id;insertItem(charge?item:{code:item.Item||item.part_number||'',description:item.Description||item.description||'',qty:1,rate:Number(item.Price??item.price??0),kind:item.item_type==='service'?'service':'part',taxable:item.item_type!=='service'});};
+          row.onclick=()=>{dom.partLookup.dataset.catalogPartId=charge?'':item.id;insertItem(charge?item:{catalog_part_id:item.id,code:item.Item||item.part_number||'',description:item.Description||item.description||'',qty:1,rate:Number(item.Price??item.price??0),kind:item.item_type==='service'?'service':'part',taxable:item.item_type!=='service'});};
           dom.partResults.append(row);
         }
       }
@@ -16319,7 +16451,7 @@ function serializeDocItems(items, laborOnly) {
         // Built-in charges can always be selected; catalog results come from the saved PDS Parts List.
         try{const parts=await apiListParts({q:q||'',limit:q?25:10});if(generation!==lookupGeneration || dom.partLookup.value.trim()!==q)return;renderPartLookupResults(parts,q);}catch{if(generation===lookupGeneration && dom.partLookup.value.trim()===q)renderPartLookupResults([],q);}
       }
-      function addPartToItems(part){if(part)dom.partLookup.dataset.catalogPartId=part.id||'';if(part)insertItem({code:part.Item||part.part_number||'',description:part.Description||part.description||'',qty:1,rate:Number(part.Price??part.price??0),kind:part.item_type==='service'?'service':'part',taxable:part.item_type!=='service'});}
+      function addPartToItems(part){if(part)dom.partLookup.dataset.catalogPartId=part.id||'';if(part)insertItem({catalog_part_id:part.id,code:part.Item||part.part_number||'',description:part.Description||part.description||'',qty:1,rate:Number(part.Price??part.price??0),kind:part.item_type==='service'?'service':'part',taxable:part.item_type!=='service'});}
       function findPartMatch(q){const n=String(q||'').trim().toLowerCase();if(!n)return null;return currentPartResults.find(p=>String(p.Item||'').trim().toLowerCase()===n)||currentPartResults.find(p=>String(p.Description||'').trim().toLowerCase()===n)||currentPartResults.find(p=>`${p.Item||''} ${p.Description||''}`.toLowerCase().includes(n))||null;}
       function suggestForDescription(tr,line,value){
         const cell=tr.querySelector('[data-k="description"]')?.closest('td');if(!cell)return;
@@ -16338,7 +16470,7 @@ function serializeDocItems(items, laborOnly) {
           for(const choice of [...filterCharges(q).map(item=>({item,charge:true})),...catalog.slice(0,6).map(item=>({item,charge:false}))].slice(0,7)){
             const btn=document.createElement('button');btn.type='button';btn.className='pds-doc-suggestion';btn.setAttribute('role','option');
             btn.textContent=choice.charge?choice.item.description+' · $'+money(choice.item.rate):(choice.item.Item||'Part')+' — '+(choice.item.Description||'')+' · $'+money(choice.item.Price);
-            btn.onclick=()=>{const p=choice.item;Object.assign(line,choice.charge?createDocLineItem(p):createDocLineItem({code:p.Item||'',description:p.Description||'',qty:line.qty||1,rate:Number(p.Price||0),kind:p.item_type==='service'?'service':'part',taxable:p.item_type!=='service'}));renderItems();};
+            btn.onclick=()=>{const p=choice.item;Object.assign(line,choice.charge?createDocLineItem(p):createDocLineItem({catalog_part_id:p.id,code:p.Item||'',description:p.Description||'',qty:line.qty||1,rate:Number(p.Price||0),kind:p.item_type==='service'?'service':'part',taxable:p.item_type!=='service'}));renderItems();};
             results.append(btn);
           }
         },200);
@@ -16350,11 +16482,18 @@ function serializeDocItems(items, laborOnly) {
           tr.querySelector('[data-k="line_total"]').textContent='$'+money(Number(item.qty||0)*Number(item.rate||0));updateTotals();
         },onFieldChange:async (line,key,value)=>{
           if(key==='description'){suggestForDescription(tr,line,value);return;}
-          if(key!=='code'||!String(line.code||'').trim())return;
+          if(key!=='code')return;
+          delete line.catalog_part_id;
+          const requested=String(line.code||'').trim();if(!requested)return;
           const hit=await apiListParts({q:line.code,limit:10}).catch(()=>[]);
           const part=hit.find(p=>String(p.Item||'').trim().toLowerCase()===String(line.code||'').trim().toLowerCase());
-          if(part){line.code=part.Item||line.code;line.description=part.Description||line.description;line.rate=Number(part.Price||line.rate||0);line.kind=part.item_type==='service'?'service':'part';line.taxable=part.item_type!=='service';renderItems()}
+          if(line.code!==requested)return;
+          if(part){line.catalog_part_id=part.id;line.code=part.Item||line.code;line.description=part.Description||line.description;line.rate=Number(part.Price||line.rate||0);line.kind=part.item_type==='service'?'service':'part';line.taxable=part.item_type!=='service';renderItems()}
         }});
+        for(const [index,label] of ['Item','Description','Qty','Price','Taxable','Total','Remove'].entries()){
+          const cell=tr.cells[index];cell.dataset.label=label;
+          cell.querySelector('input')?.setAttribute('aria-label',label);
+        }
         if(ctx?.mosesOfficeDraft){
           const showLineTotal=()=>{tr.querySelector('[data-k="line_total"]').textContent=item.qty===null||item.rate===null?'Needs review':'$'+money(Number(item.qty)*Number(item.rate));};
           for(const key of ['qty','rate'])tr.querySelector('[data-k="'+key+'"]').addEventListener('input',event=>{item[key]=event.target.value===''?null:Number(event.target.value);showLineTotal();updateTotals();});
@@ -16367,7 +16506,7 @@ function serializeDocItems(items, laborOnly) {
         const saved=await pdsQuickCatalogEditor('part',{jobNumber:job?.job_number||''});
         if(!saved)return;
         if(saved.__supplierQuoteRequest){dom.partLookupHint.textContent='Supplier quote saved as Draft. Record verified supplier pricing before using it in the estimate.';return;}
-        insertItem({code:saved.part_number||'',description:saved.description||'',qty:1,rate:Number(saved.price||0),kind:saved.item_type==='service'?'service':'part',taxable:saved.item_type!=='service'});
+        insertItem({catalog_part_id:saved.id,code:saved.part_number||'',description:saved.description||'',qty:1,rate:Number(saved.price||0),kind:saved.item_type==='service'?'service':'part',taxable:saved.item_type!=='service'});
       };
       dom.partLookup.addEventListener('pds-catalog-updated',()=>{if(dom.partLookup.value.trim())searchParts(dom.partLookup.value.trim());});
       dom.partLookup.addEventListener('focus',()=>searchParts(dom.partLookup.value.trim()));
@@ -16404,13 +16543,6 @@ function serializeDocItems(items, laborOnly) {
         updateTotals();
       });
       dom.taxRateCustom.addEventListener("input", updateTotals);
-      dom.address.addEventListener("blur", ()=>{
-        if (getCurrentTaxRateValue()) return;
-        const inferred = inferTaxCityFromAddress(dom.address.value);
-        dom.taxRateHint.textContent = inferred
-          ? `${inferred.city} may apply. Please select the sales tax rate before saving.`
-          : "Please select the correct sales tax rate before saving.";
-      });
       const _docOpenPricingBtn = card.querySelector("#doc_open_pricing"); if (_docOpenPricingBtn) _docOpenPricingBtn.addEventListener("click", ()=> renderPricingSettingsView());
       const _docPromptBtn = card.querySelector("#doc_prompt_builder"); if (_docPromptBtn) _docPromptBtn.addEventListener("click", ()=> {
         const extra = prompt("Add extra wording or scope to the document description:", "");
@@ -16542,7 +16674,7 @@ function serializeDocItems(items, laborOnly) {
       if(ctx.standaloneEstimate && !job && !editDoc){
         dom.customer.value=ctx.standaloneEstimate.customer;
         dom.address.value=ctx.standaloneEstimate.address || "";
-        dom.work.value='Proposal Includes -\n'+ctx.standaloneEstimate.scope;
+        dom.work.value=ctx.estimateReview?.proposal || 'Proposal Includes -\n'+ctx.standaloneEstimate.scope;
       }
       if(ctx.estimateSeries||ctx.queueDraft)dom.type.disabled=true;
       if(ctx.helperPrefill?.scopeText)dom.work.value=(docType==='estimate'?'Proposal Includes -':'Invoice Includes -')+'\n'+ctx.helperPrefill.scopeText;
@@ -16562,7 +16694,7 @@ function serializeDocItems(items, laborOnly) {
         dom.work.value=pdsCompletedInvoiceText(invoiceSource.work);
         if(invoiceSource.po_number&&!/^PO-\d{5,}$/i.test(invoiceSource.po_number))dom.po.value=invoiceSource.po_number;
         dom.ship.value=invoiceSource.ship_to||dom.ship.value;
-        if(invoiceSource.terms)dom.terms.value=invoiceSource.terms;
+        if(invoiceSource.terms)window.PdsEstimateDefaults.setTerms(dom.terms,invoiceSource.terms);
         if(invoiceSource.tax_rate!=null)setTaxRateValue(invoiceSource.tax_rate);
         const note=document.createElement('p');note.className='hint';
         note.textContent='Source: saved estimate '+invoiceSource.number+'. Verify completed scope, quantities, rates and tax. No extra trip/fuel/parts were added; nothing has been sent.';
@@ -16590,12 +16722,46 @@ function serializeDocItems(items, laborOnly) {
         items=(reviewed.items||[]).map(line=>({...createDocLineItem(line),qty:line.qty??null,rate:line.rate??null}));
         dom.work.value=String(reviewed.work||reviewed.work_description||'');
         dom.customer.value=reviewed.customer||dom.customer.value;dom.address.value=reviewed.address||dom.address.value;
-        if(reviewed.terms)dom.terms.value=reviewed.terms;
+        if(reviewed.terms)window.PdsEstimateDefaults.setTerms(dom.terms,reviewed.terms);
         setTaxRateValue(reviewed.tax_rate??'');
         if(docType==='estimate'&&dom.reference)dom.reference.value=reviewed.reference??'';
         const note=document.createElement('div');note.className='moses-office-review';
         note.textContent='Moses working draft — review the scope, parts, quantities, labor, freight, tax and terms before saving. '+(packet.missing_fields||[]).join(' · ');
         card.insertBefore(note,card.querySelector('#doc_generate').parentElement);
+      }
+      const review=ctx.estimateReview||{};
+      const matchedCustomer=customers.find(c=>c.id===review.customer_id);
+      if(matchedCustomer && ctx.standaloneEstimate)dom.customer.value=matchedCustomer.company_name;
+      const account=window.PdsEstimateDefaults.customerTerms(dom,customers,editDoc?.customer_id||matchedCustomer?.id,Boolean(editDoc||invoiceSource||ctx.mosesOfficeDraft?.editor?.terms||ctx.standaloneEstimate?.terms));
+      if(ctx.standaloneEstimate?.terms)window.PdsEstimateDefaults.setTerms(dom.terms,ctx.standaloneEstimate.terms);
+      window.PdsEstimateDefaults.addressTax(dom,fetchJSON,setTaxRateValue,updateTotals,Boolean(getCurrentTaxRateValue()));
+      if(ctx.standaloneEstimate && !matchedCustomer && review.customers?.length){
+        const select=document.createElement('select');select.className='input';select.setAttribute('aria-label','Match saved customer');
+        select.add(new Option('Match saved customer…',''));
+        for(const option of review.customers)select.add(new Option([option.name,option.address].filter(Boolean).join(' · '),option.id));
+        select.onchange=()=>{if(select.value){account.select(select.value);select.remove();}};dom.customer.parentElement.after(select);
+      }
+      for(const group of review.parts||[]){
+        const panel=document.createElement('div');panel.className='hint';
+        dom.partLookup.parentElement.after(panel);
+        async function add(option){
+          const available=await apiListParts({q:option.code,limit:100});
+          const hit=available.find(p=>p.id===option.id && String(p.Item||p.part_number).toLowerCase()===option.code.toLowerCase());
+          if(!hit)throw Error('Catalog part changed. Search the Parts List to select it.');
+          items.push(createDocLineItem({catalog_part_id:hit.id,code:option.code,description:hit.Description||hit.description,
+            qty:group.qty,rate:hit.Price??hit.price,kind:'part',taxable:true}));
+          renderItems();panel.remove();
+        }
+        if(group.exact){
+          try{await add(group.options[0]);}catch(error){panel.textContent=error.message;}
+        }else{
+          const select=document.createElement('select');select.className='input';select.setAttribute('aria-label','Catalog match for '+group.term);
+          select.add(new Option('Choose a catalog match for '+group.term+'…',''));
+          for(const option of group.options)select.add(new Option(option.code+' · '+option.description,option.id));
+          select.onchange=async()=>{const option=group.options.find(p=>p.id===select.value);if(!option)return;
+            select.disabled=true;try{await add(option);}catch(error){panel.textContent=error.message;}};
+          panel.append(select);
+        }
       }
       renderItems();
 
@@ -16605,6 +16771,7 @@ function serializeDocItems(items, laborOnly) {
         return {
           job_id: job ? job.id : ((editDoc && editDoc.job_id) || ""),
           customer: dom.customer.value.trim(),
+          customer_id: account.id(),
           email: job ? (job.email || "") : "",
           address: dom.address.value.trim(),
           work: dom.work.value.trim(),
@@ -16671,7 +16838,7 @@ function serializeDocItems(items, laborOnly) {
             !items.some(it => String(it.code || '').toUpperCase() === 'FREIGHT' && Number(it.qty || 0) > 0 && Number(it.rate || 0) > 0)) {
           alert('Freight is required. Add and price the freight surcharge before generating this estimate.');return;
         }
-        if (ctx?.mosesDraft && items.some(it => it.kind === 'part' && Number(it.qty || 0) > 0 && Number(it.rate || 0) <= 0)) {
+        if ((ctx?.mosesDraft || ctx.standaloneEstimate) && items.some(it => it.kind === 'part' && Number(it.qty || 0) > 0 && Number(it.rate || 0) <= 0)) {
           alert('One or more Moses catalog parts have no verified selling price. Review and price each part before generating the estimate.');return;
         }
          if (!String(dom.completedBy.value || "").trim()) { alert("Please select who prepared this document before saving."); dom.completedBy.focus(); return; } if (!String(getCurrentTaxRateValue() || "").trim()) { alert("Please select the correct sales tax before saving."); if (dom.taxRateSelect.value === "__custom__") dom.taxRateCustom.focus(); else dom.taxRateSelect.focus(); return; } if (dom.terms && !String(dom.terms.value || "").trim()) { alert("Please select payment terms before saving."); dom.terms.focus(); return; } const lineCheck = window.DoorksSharedTicket?.validateDocumentLines?.(enteredDocItems());

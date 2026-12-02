@@ -112,7 +112,11 @@ def completion(request, t, m, job, commit):
             d["technician_name"] = (employee(request, "", True)[0] or {}).get(
                 "name", ""
             )
-        for door in DOOR_TYPES:
+        from app.services.pds_trade_terms import families
+        explicit=families(m)
+        if len(explicit)==1:
+            d["door_type"]=explicit[0]
+        for door in (() if explicit else DOOR_TYPES):
             if re.search(r"\b" + re.escape(door.replace(" Door", "")) + r"\b", m, re.I):
                 d["door_type"] = door
                 break
@@ -330,10 +334,15 @@ def correspondence(request, t, m, job, commit):
         pds_schedule_notifications as notify,
     )
 
+    from app.services import moses_customer_eta as eta_tools, moses_pds_twilio as sms
     kind = t["kind"]
+    m = re.sub(r" \(regarding [^()]+\)$","",m)
     d = t["fields"]
+    if commit and t.get("delivery_service")=="sms":
+        receipt=sms.decide(request,t["proposal"],True)
+        return f"Twilio accepted the text for {d['to']}. Provider receipt {receipt['provider_sid']}."
     if commit:
-        if kind == "send":
+        if kind == "send" or t.get("delivery_service")=="pdf":
             r = mail.decide(request, t["proposal"], True)
             if not r.get("sent"):
                 return (
@@ -349,22 +358,27 @@ def correspondence(request, t, m, job, commit):
         cancel_proposal(request, t)
         t.pop("proposal", None)
         t["review"] = False
-    if re.search(r"\b(?:text(?: message)?|sms)\b", m, re.I):
-        return ask(
-            t,
-            "channel",
-            "This chat action sends email. You can use the scheduler for SMS, or reply email to prepare an email.",
-        )
-    if t.get("wait") == "channel" and not re.search(r"\bemail\b", m, re.I):
-        return ask(t, "channel", "Reply email to prepare this as an email, or cancel.")
+    d["channel"] = eta_tools.channel(m,d.get("channel"))
+    attached = eta_tools.ATTACH.search(m)
+    if re.search(r"\b(?:without (?:the |an? )?attachment|remove (?:the |that )?attachment)\b",m,re.I):
+        d.pop("attachment",None)
+    elif attached:
+        d["attachment"]=attached[2] or attached[1]
+        m=(m[:attached.start()]+m[attached.end():]).rstrip(" ,.")
+    elif re.search(r"\b(?:attach|enclose)(?:ing|ed)?\b",m,re.I):
+        return ask(t,"attachment","Which saved invoice or estimate PDF should I attach? You can also say “without the attachment”.")
+    if d["channel"]=="sms" and (kind=="send" or d.get("attachment") or d.get("cc") or re.search(r"\bcc\b",m,re.I)):
+        return ask(t,"channel","Text supports the service message only. Say email to include the attachment or CC.")
     if kind == "send":
+        doc_type = "invoice" if re.search(r"\b(?:invoice|JS\d{5,})\b",m+" "+d.get("attachment",""),re.I) else d.get("doc_type","estimate")
+        d["doc_type"]=doc_type
         docs = [
             r
             for r in request.app.state.documents_store.list_documents(job_id=job["id"])
-            if r.get("type") == "estimate" and r.get("job_id") == job["id"]
+            if r.get("type") == doc_type and r.get("job_id") == job["id"]
         ]
         numbers = list(dict.fromkeys(r["number"] for r in docs if r.get("number")))
-        ref = re.search(r"\bRE\d{5,}\b", m, re.I)
+        ref = re.search(r"\b(?:RE|JS)\d{5,}\b", m+" "+d.get("attachment",""), re.I)
         number = (
             ref[0].upper()
             if ref
@@ -374,11 +388,11 @@ def correspondence(request, t, m, job, commit):
             return ask(
                 t,
                 "number",
-                "Which saved estimate should I send? "
+                f"Which saved {doc_type} should I send? "
                 + (
                     ", ".join(numbers)
                     if numbers
-                    else "This job has no saved estimate yet."
+                    else f"This job has no saved {doc_type} yet."
                 ),
             )
         recipients = re.findall(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", m, re.I)
@@ -392,7 +406,7 @@ def correspondence(request, t, m, job, commit):
             d["recipient"] = recipients[0]
         p = mail.propose(
             request,
-            "estimate",
+            doc_type,
             number,
             {"to": [d["recipient"]]} if d.get("recipient") else None,
         )["proposal"]
@@ -427,6 +441,18 @@ def correspondence(request, t, m, job, commit):
         ),
         None,
     )
+    if d["channel"]=="sms":
+        phones=list(dict.fromkeys(job[k] for k in ("mobile","contact_phone","phone","customer_phone") if job.get(k)))
+        if not phones:
+            raise HTTPException(409,"Save a contact phone number on the ticket first.")
+        from app.services.pds_sms_consent import normalize_number
+        try:
+            numbers={normalize_number(phone) for phone in phones}
+        except ValueError:
+            return ask(t,"recipient","Check the saved phone numbers on the ticket before texting.")
+        if len(numbers)>1 or re.search(r"(?:\d[ .()-]*){10}",m):
+            return ask(t,"recipient","Confirm the single intended mobile number on the ticket before texting.")
+        recipient=phones[0]
     if not recipient:
         raise HTTPException(409, "Save a contact email on the ticket first.")
     from app.services import moses_schedule_lookup as schedule
@@ -457,13 +483,28 @@ def correspondence(request, t, m, job, commit):
         body = clause[1] if clause else ""
     if not body and t.get("wait") == "body" and not envelope_only:
         body = m
+    previous_body=d.get("body","")
+    if not envelope_only:
+        body=eta_tools.wording(m,body,previous_body)
+        if not body and not previous_body:
+            from app.services.moses_spoken_office import extract_update
+            excerpt=t.get("spoken_fields",{}).get("body") or extract_update(m)
+            if excerpt and excerpt in m:
+                body=eta_tools.wording(m,excerpt,"")
+    requested_stop=eta_tools.STOP.search(body)
+    if day and requested_stop and (requested_stop[1] or requested_stop[2]).lower() not in {"first","one","1"}:
+        num=eta_tools.ORDERS[(requested_stop[1] or requested_stop[2]).lower()]
+        visit=next((r for r in schedule.visits(request,day,ref["scope"]) if [r["id"],r["visit_id"]]==ref.get("selected")),{})
+        if visit.get("visit_order")!=num or visit.get("tentative"):
+            d.pop("body",None)
+            return ask(t,"body",f"The calendar shows {job['customer']} as {visit.get('visit_label') or 'unassigned'}. What timing should the customer receive?")
     if body and day and re.search(r"\bfirst (?:job|stop)\b", body, re.I):
         visit = next((r for r in schedule.visits(request, day, ref["scope"])
                       if [r["id"], r["visit_id"]] == ref.get("selected")), {})
         if visit.get("visit_order") != 1 or visit.get("tentative"):
             d.pop("body", None)
             return ask(t, "body", f"The calendar shows {job['customer']} (#{job['job_number']}) on {date_label} as {visit.get('visit_label') or 'unassigned'}{' (tentative)' if visit.get('tentative') else ''}. What timing should the customer receive?")
-        if re.fullmatch(r"\s*(?:they['’]re|they are|you are|we are|it['’]s)\s+(?:scheduled|on the schedule)\s+for\s+(?:(?:tomorrow|today)\s+(?:morning\s+)?)?(?:the |our )?first (?:job|stop)[.?!]*", body, re.I):
+        if re.fullmatch(r"\s*(?:they['’]re|they are|you are|we are|it['’]s|your service visit is)\s+(?:scheduled|on the schedule)\s+for\s+(?:(?:tomorrow|today)\s+(?:morning\s+)?)?(?:the |our )?first (?:job|stop)[.?!]*", body, re.I):
             body = f"Your service visit is scheduled for {date_label}. You’re our first stop of the day."
     if body:
         body = re.sub(r"^(?:it['’]s|it is|we['’]re) scheduled\b", "Your service visit is scheduled", body.strip(), flags=re.I)
@@ -487,6 +528,28 @@ def correspondence(request, t, m, job, commit):
             d["body"] = f"Your service visit is scheduled for {date_label}{when}."
     if not d.get("body"):
         return ask(t, "body", "What would you like me to tell the customer?")
+    if d.get("attachment"):
+        doc_type="invoice" if re.search(r"invoice|^JS",d["attachment"],re.I) else "estimate"
+        candidates=[r["number"] for r in request.app.state.documents_store.list_documents(job_id=job["id"]) if r.get("job_id")==job["id"] and r.get("type")==doc_type and r.get("number")]
+        specified_number=re.search(r"\b(?:RE|JS)\d{5,}\b",m+" "+d["attachment"],re.I)
+        number=specified_number[0].upper() if specified_number else candidates[0] if len(candidates)==1 else ""
+        if number not in candidates:
+            return ask(t,"number","Choose one saved "+doc_type+" on this job: "+(", ".join(candidates) or "none available")+". Or say “without the attachment”.")
+        recipients={"to":[recipient]}
+        if d.get("cc"):
+            recipients["cc"]=[d["cc"]]
+        p=mail.propose(request,doc_type,number,recipients,service_note=d["body"])["proposal"]
+        t.update(proposal=p["id"],delivery_service="pdf")
+        d.update(number=number,to=p["to"])
+        eligible=job.get("status") in ({"Quote","Complete/Quote","To Be Quoted"} if doc_type=="estimate" else {"Complete","Complete/Quote","To Be Invoiced"})
+        effect=("On provider acceptance, Job Flow moves to "+("Quote Sent." if doc_type=="estimate" else "Done.")) if eligible else ""
+        return review(t,"Email "+p["to"]+"\nCC: "+str(p.get("cc") or "none")+"\nAttachment: "+p["filename"]+"\n"+p["subject"]+"\n"+p["text"]+"\n"+effect)
+    if d["channel"]=="sms":
+        p=sms.propose(request,job["id"],recipient,"Priority Door Systems: "+d["body"])["proposal"]
+        t.update(proposal=p["id"],delivery_service="sms")
+        d["to"]=p["phone"]
+        return review(t,"Text "+p["phone"]+" · "+job["customer"]+"\n"+p["message"])
+    t["delivery_service"]="email"
     p = notify.propose(
         request,
         job["id"],
@@ -680,6 +743,12 @@ def estimate(request, t, m, job, commit):
 
 def advance(request, t, m, pointer, commit):
     kind = t["kind"]
+    if kind=="purchase_order":
+        stock_request = re.search(r"\b(?:for (?:the |our )?(?:shop stock|van stock|warehouse stock|stockroom|stock)|(?:shop|van|warehouse) stock|(?:no|without (?:a )?) job(?: ticket)?|stock order)\b", m, re.I)
+        if not t.get("job") and (t.get("stock_order") or stock_request and not re.search(r"\b\d{4}-\d+\b",m)):
+            from app.services.moses_office_documents import advance as document
+            t["stock_order"]=True
+            return document(request,t,m if t.get("wait")!="job" else " ".join(t["inputs"]),None,commit)
     if kind == "stock":
         return stock(request, t, m, commit)
     was_waiting = t.get("wait") == "job"
@@ -696,22 +765,25 @@ def advance(request, t, m, pointer, commit):
             raise HTTPException(403, "You no longer have access to this job.")
     else:
         if kind == "send" and not t.get("job") and not pointer:
-            reference = re.search(r"\bRE\d{5,}\b", m, re.I)
+            reference = re.search(r"\b(?:RE|JS)\d{5,}\b", m, re.I)
             if reference:
                 docs = [
                     r
                     for r in request.app.state.documents_store.list_documents()
                     if str(r.get("number")).upper() == reference[0].upper()
-                    and r.get("type") == "estimate"
+                    and r.get("type") in {"estimate","invoice"}
                 ]
                 if len(docs) == 1:
                     pointer = docs[0].get("job_id")
         job, question = find_job(request, t, m, pointer)
         if not job:
-            return question
+            return question + (" For inventory, say “shop stock”." if kind=="purchase_order" else "")
         if was_waiting:
             # Disambiguation replies identify the visit; they are not customer-facing prose.
             m = t["inputs"][0] if kind == "update" else " ".join(t["inputs"])
+    if kind in {"invoice","purchase_order"}:
+        from app.services.moses_office_documents import advance as document
+        return document(request,t,m,job,commit)
     if kind == "form":
         return completion(request, t, m, job, commit)
     if kind == "estimate":

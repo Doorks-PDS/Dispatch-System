@@ -238,7 +238,7 @@ def _staff_contact_choices(request):
     return directory(request)['items']
 
 
-def _snapshot(request, kind, number, recipients=None):
+def _snapshot(request, kind, number, recipients=None, *, service_note=""):
     _guard(request, kind)
     prefix = KINDS.get(kind)
     if not prefix or not re.fullmatch(prefix + r'[0-9]{5,}', number or '', re.I):
@@ -316,6 +316,12 @@ def _snapshot(request, kind, number, recipients=None):
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
     content = _email_content(kind, str(doc['number']), customer, job)
+    if service_note:
+        note=_message_value(service_note,'service message')
+        if not note or len(note)>1200:
+            raise HTTPException(422,'Use a service update of 1–1200 characters.')
+        content['service_note']=note
+        content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
     return {'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
             'filename': filename, 'job_id': str(job.get('id') or ''),
             'job_number': str(job.get('job_number') or ''), 'customer': customer,
@@ -428,8 +434,8 @@ def review_queue(request):
             'approval_required': True}
 
 
-def propose(request, kind, number, recipients=None):
-    snap = _snapshot(request, kind, number, recipients)
+def propose(request, kind, number, recipients=None, *, service_note=""):
+    snap = _snapshot(request, kind, number, recipients, **({"service_note":service_note} if service_note else {}))
     path = _file(request)
     with _locked(path):
         rows = _load(path)
@@ -580,7 +586,7 @@ def decide(request, proposal_id, approve):
         fresh = _snapshot(request, snap['kind'], snap['number'], {
             'to': snap.get('to_recipients') or [snap['to']],
             'cc': snap.get('cc_recipients') or [],
-        })
+        }, **({'service_note':snap['service_note']} if snap.get('service_note') else {}))
         if _fingerprint(fresh) != row['fingerprint']:
             row.update(state='stale', decided_at=_now())
             _save(path, rows)

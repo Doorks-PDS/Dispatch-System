@@ -232,7 +232,7 @@ def test_notification_confirm_only(ctx, monkeypatch):
     assert "fake-provider-id" in chat.chat(confirm, r)["answer"]
     chat.chat(confirm, r)
     assert len(calls) == 1
-    assert "scheduler for SMS" in Conversation(r, job["id"]).send(
+    assert "phone number" in Conversation(r, job["id"]).send(
         "Text this customer we're heading over"
     )
 

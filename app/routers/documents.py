@@ -39,6 +39,7 @@ def _document_permission(request: Request, x_api_key: Optional[str], kind: str, 
 
 
 class DocCreate(BaseModel):
+    customer_id: str = Field(default="", max_length=100)
     job_id: str = ""
     customer: str = ""
     address: str = ""
@@ -535,6 +536,8 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
     _document_permission(request, x_api_key, existing.get('type') or '', 'edit')
     try:
         changes = payload.model_dump()
+        if "customer_id" not in payload.model_fields_set:
+            changes.pop("customer_id", None)
         # References belong to estimates only. Preserve a saved estimate's
         # reference for old clients; an explicit blank still clears it.
         kind = payload.type or existing.get("type") or "estimate"

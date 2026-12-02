@@ -27,6 +27,8 @@ def settled(job, kind):
 
 
 def active_draft(job, row):
+    if row.get("document_type")=="purchase_order" and row.get("job_id")=="":
+        return True
     if not job:
         return False
     kind = row.get("document_type", "estimate")

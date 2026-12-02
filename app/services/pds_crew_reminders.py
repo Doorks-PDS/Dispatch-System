@@ -87,6 +87,34 @@ def itineraries(request, day):
     return {ident: [stop.text_line() for stop in stops] for ident, stops in daily_stops(request, day).items()}
 
 
+def notes_html(lines):
+    if not lines:
+        return ""
+    content = "<br>".join(escape(line).replace("\n", "<br>") for line in lines)
+    return ('<div style="margin:7px 0 0;padding:7px 10px;background-color:#fff3da;'
+            'border-left:3px solid #d98125;color:#402b15">'
+            '<strong>Notes</strong><br>' + content + '</div>')
+
+
+def stop_notes(stop):
+    return [line.removeprefix("Crew: ") for line in stop.instructions if line.strip()]
+
+
+def schedule_sms(day, stops, day_message):
+    sections = ["Priority Door Systems · " + day]
+    if day_message:
+        sections.append("Notes: " + day_message)
+    for stop in stops:
+        text = " · ".join(x for x in (stop.slot, stop.customer, stop.address, stop.number) if x)
+        notes = stop_notes(stop)
+        if notes:
+            text += "\nNotes: " + "\n".join(notes)
+        sections.append(text)
+    if not stops:
+        sections.append("No assigned stops. Your previous schedule has changed.")
+    return "\n\n".join(sections)
+
+
 def schedule_email(day, name, stops, quick_message=""):
     when = date.fromisoformat(day)
     heading = f"{when:%A, %B} {when.day}, {when.year}"
@@ -94,15 +122,16 @@ def schedule_email(day, name, stops, quick_message=""):
     text = [f"{name} — {heading}"]
     sections = []
     if quick_message:
-        text.append(quick_message)
-        sections.append('<tr><td style="padding:8px 2px 14px;white-space:pre-line">'
-                        + escape(quick_message) + '</td></tr>')
+        text.append("Notes: " + quick_message)
+        sections.append('<tr><td style="padding-bottom:8px">' + notes_html([quick_message]) + '</td></tr>')
     for stop in stops:
+        notes = stop_notes(stop)
+        note_text = "Notes: " + "\n".join(notes) if notes else ""
         text.append("\n".join(x for x in (stop.slot, stop.customer, stop.address,
-                                          f"Job {stop.number}" if stop.number else "", *stop.instructions) if x))
+                                          f"Job {stop.number}" if stop.number else "", note_text) if x))
         address = f'<div>{escape(stop.address)}</div>' if stop.address else ''
         number = f'<div style="color:#56616a;font-size:13px">Job {escape(stop.number)}</div>' if stop.number else ''
-        instructions = "".join(f'<div style="white-space:pre-line">{escape(line)}</div>' for line in stop.instructions)
+        instructions = notes_html(notes)
         sections.append('<tr><td style="padding:12px 2px;border-top:1px solid #d8dfe2">'
                         f'<strong style="color:#884100">{escape(stop.slot)}</strong>'
                         f'<div style="font-size:16px;font-weight:bold">{escape(stop.customer)}</div>'
@@ -202,9 +231,14 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
             person = roster.get(ident, {})
             stops = visits.get(ident, [])
             lines = [stop.text_line() for stop in stops]
+            display_stops = stops
+            day_message = quick_message if not job_id else ""
             note = quick_message
             if note and job_id:
                 stop = on_visit[ident]
+                display_stops = [s._replace(instructions=(quick_message, *s.instructions)) if s is stop else s
+                                 for s in stops]
+                # Keep the original delivery key for messages sent with 6.24.
                 note = " · ".join(filter(None, (stop.customer, stop.number))) + "\n" + note
             for channel in sorted(set(channels)):
                 last = db.execute("SELECT 1 FROM reminders WHERE day=? AND person=? AND channel=? LIMIT 1",
@@ -222,9 +256,10 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
                 signature = hashlib.sha256(json.dumps([ident, destination, lines, body], ensure_ascii=False).encode()).hexdigest()
                 if note:
                     signature += ":" + hashlib.sha256(note.encode()).hexdigest()
-                    body = f"{header}\n{note}\n\n{itinerary}"
                 if channel == "email":
-                    body = schedule_email(day, person.get("name") or "Crew schedule", stops, note)
+                    body = schedule_email(day, person.get("name") or "Crew schedule", display_stops, day_message)
+                else:
+                    body = schedule_sms(day, display_stops, day_message)
                 reason = channel_ready(request, channel, destination)
                 if destination and sum(p.get(channel) == destination for p in roster.values()) > 1:
                     reason = "Shared staff contact — review"

@@ -20,6 +20,7 @@ class MosesJobContext(BaseModel):
 
 
 class MosesTaskContext(BaseModel):
+    attachment_id: str = Field(default="",pattern=r"^(?:[a-f0-9]{32})?$")
     part_id: str = Field(default="",max_length=160)
     thread: str = Field(pattern=r"^[a-fA-F0-9-]{32,36}$")
     turn: str = Field(pattern=r"^[a-fA-F0-9-]{32,36}$")
@@ -1505,12 +1506,38 @@ def link_pds_document_draft(draft_id: str, payload: MosesDocumentDraftLink, requ
     return link_saved_document(request, draft_id, payload.version, payload.document_id)
 
 
+class SupplierPricingFlag(BaseModel):
+    action: Literal["flag","handled"]
+    reason: str = Field(default="",max_length=450)
+    signature: str = Field(default="",max_length=64)
+
+
+@router.get('/pds/supplier-quote-needs')
+def supplier_quote_needs(request:Request):
+    from app.services.pds_supplier_quote_needs import queue
+    return queue(request)
+
+
+@router.post('/pds/supplier-quote-needs/{job_id}')
+def update_supplier_flag(job_id:str,payload:SupplierPricingFlag,request:Request):
+    from app.services.pds_supplier_quote_needs import disposition
+    return disposition(request,job_id,payload.action,payload.reason,payload.signature)
+
+
 @router.post('/chat')
 def chat(payload: Message, request: Request):
     platform = allowed(request)
     if platform == 'pds' and payload.task_context:
         from app.services.pds_conversation_tasks import handle
         response = handle(request,payload)
+        if response and response.get("side_question"):
+            # Resolve a new inquiry without carrying forward an old approval or a quoted instruction.
+            if response["side_question"]!=" ".join(payload.message.strip().replace("’","'").split()):
+                return {k:v for k,v in response.items() if k!="side_question"}
+            query=payload.model_copy(update={"action_context":{},"history":[]})
+            request.state.moses_ticket_candidates={}
+            result=_chat_answer(query,request,platform)
+            return {**result,"task_version":response["task_version"],"task_choices":response["task_choices"]}
         if response is not None:
             return response
     if platform == 'pds' and not payload.task_context and request.state.auth_role in {'office', 'office_admin'}:
@@ -2445,3 +2472,22 @@ def resend_delivery_status(platform: Literal['pds', 'doorks', 'sdc'],
                            record_id: str, request: Request):
     from app.services.moses_resend_events import status
     return status(request, platform, kind, record_id)
+
+
+from fastapi import File, Form, UploadFile
+from fastapi.responses import FileResponse
+from app.services import moses_chat_files as chat_files
+
+
+@router.post("/pds/chat-files")
+async def upload_chat_file(request: Request, thread: str = Form(...), file: UploadFile = File(...)):
+    chat_files._identity(request)
+    raw = await file.read(chat_files.MAX_BYTES + 1)
+    meta = chat_files.save(request, thread, file.filename, raw)
+    return {"id": meta["id"], "name": meta["name"]}
+
+
+@router.get("/pds/chat-files/{file_id}")
+def download_chat_file(file_id: str, request: Request):
+    meta, dest = chat_files.read(request, file_id, office_review=True)
+    return FileResponse(dest / "original", filename=meta["name"], media_type=meta["mime"])

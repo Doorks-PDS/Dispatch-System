@@ -52,7 +52,7 @@ def review(request, po_identifier: str, packing_slip_quantity: float | None = No
                 raise HTTPException(409, 'Legacy receiving quantity exists; manual reconciliation required before Moses receiving')
         if str(order.get('status', '')).strip().casefold() in ('cancelled', 'canceled'):
             raise HTTPException(409, 'Cancelled purchase order cannot be received')
-        ordered = _qty(order.get('quantity') or 0)
+        ordered = _qty(po_store._receive_qty(order)) if platform=='pds' and order.get('line_items') else _qty(order.get('quantity') or 0)
         if ordered <= 0:
             raise HTTPException(409, 'PO does not have a valid ordered quantity')
         events = po_store._receive_events(request, platform)

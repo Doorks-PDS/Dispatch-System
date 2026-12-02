@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import HTTPException
-from app.services import moses_dispatch_request as dispatch_request
+from app.services import moses_dispatch_request as dispatch_request, moses_visit_moves as moves
 from app.services import moses_schedule_lookup as schedule
 from app.services.file_transaction import file_transaction, atomic_write_text
 from app.services.pds_sick_leave import directory, office_today
@@ -63,30 +63,35 @@ def language_fields(instructions, message):
 
 def suggested_intent(message):
     # The language interpreter has no write tools. General inquiries use the existing agent.
-    if (
-        len(message.split()) < 4
-        or re.match(
-            r"^(who|what|how|why|when|list|show|check|is|are|did|does)\b", message, re.I
-        )
-    ):
-        return ""
+    if len(message.split()) < 4:
+        return "", {}
+    question = bool(re.match(r"^(who|what|how|why|when|list|show|check|is|are|did|does)\b",message,re.I))
     proposed = language_fields(
         "Return JSON with kind. Identify a direct request to perform exactly one PDS task. "
         "sick means reporting an actual sick absence, form means filing field completion paperwork, "
         "schedule means assigning named staff to a visit. estimate means creating an estimate, send means sending an existing proposal, update means sending a customer update, "
         "catalog means appending requested wording or search terms to the description of an existing master catalog part, not editing an estimate line. stock means receiving parts or loading a van. crew means an instruction to tell the whole team of assigned staff their daily itinerary or reminding the team of their schedule. Distinguish internal crew from a customer ETA. Use none for questions, negations, hypothetical, informational or unrelated requests. "
-        "Never act, infer approval or choose a person, date, quantity or document.",
+        "invoice means drafting a job invoice for completed work, purchase_order means preparing a supplier order, move means moving an existing visit. research is a question about a public product or manufacturer manual. accounting is a question about PDS invoice or tax reports. supplier_quotes is a question about tickets needing supplier pricing. Recognize these from meaning, including indirect conversational requests. Use none when more than one independent action is requested. For a move provide site, source_day and destination_day as exact excerpts only when the caller identifies each unambiguously. For a customer update provide body as the exact message clause including any conditions, exclusions or uncertainty. Never choose an identity, date or recipient or infer approval.",
         message,
-    ).get("kind")
-    return (
-        proposed
-        if proposed in ("sick", "form", "estimate", "send", "update", "stock", "crew", "catalog","schedule")
-        else ""
     )
+    kind=proposed.get("kind")
+    allowed={"sick","form","estimate","send","update","stock","crew","catalog","schedule","move","invoice","purchase_order","research","accounting","supplier_quotes"}
+    if kind not in allowed or (question and kind not in {"research","accounting","supplier_quotes"}):
+        return "", {}
+    fields={key:value.strip() for key in ("site","source_day","destination_day","body") if
+            isinstance(value:=proposed.get(key),str) and 0<len(value.strip())<=500 and value in message}
+    return kind,fields
 
 
 def intent(message):
+    from app.services.moses_spoken_office import office_intent
+    from app.services.moses_pds_intake import detect
+    direct = detect(message) or office_intent(message)
+    if direct:
+        return direct
     s = re.sub(r"^(?:hey[, ]+)?moses[, ]+", "", message.lower())
+    if moves.is_move(s):
+        return "move"
     if dispatch_request.is_assignment(s) or dispatch_request.NOTE_COMMAND.match(s):
         return "schedule"
     if re.search(
@@ -124,7 +129,7 @@ def intent(message):
     ) and re.search(r"\b(?:completion|recommendation) (?:form|report)\b", s):
         return "form"
     if re.search(
-        r"\b(?:prepare|draft|make|build|put together|create|write|generate|need|work up)\b",
+        r"\b(?:prepare|draft|make|build|put together|create|write|generate|need|help me with|work up)\b",
         s,
     ) and re.search(r"\b(?:estimate|quote|proposal)\b", s):
         return "estimate"
@@ -419,10 +424,14 @@ def sick(request, t, m, commit):
     ) + f" {label}. {row['status'].capitalize()} sick leave · request {row['id']}."
 
 
-def standalone_requested(task, message, open_job):
+def standalone_requested(task, message, open_job, request=None):
     if task.get("standalone"):
         return True
     if re.search(r"\b(?:standalone|(?:no|without) (?:a )?job(?: number| ticket)?|don.t have a job number)\b",message,re.I):
+        return True
+    from app.services.moses_visit_tasks import named_scope_estimate, WORK
+    customer_first = re.search(r"\b(?:estimate|quote|proposal) for (?!this |that |the job |job |ticket )(.+?)\s+to\s+" + WORK + r"\b", message, re.I)
+    if not open_job and not task.get("job") and not schedule.NUMBER.search(message) and (named_scope_estimate(message, request) or customer_first):
         return True
     explicit_customer = re.search(r"\bnew (?:estimate|quote|proposal) for (?!this |the current |the open |the job |job |ticket )", message, re.I)
     return bool(re.search(r"\bnew (?:estimate|quote|proposal)\b",message,re.I) and not (task.get("job") or (open_job and not explicit_customer)
@@ -443,11 +452,27 @@ def handle(request, payload):
         raise HTTPException(403, "Sign in with your PDS staff account")
     key = hashlib.sha256((str(actor) + "\0" + ctx.thread).encode()).hexdigest()
     path = Path(request.app.state.data_dir) / "moses_conversations" / (key + ".json")
-    kind = intent(m)
+    from app.services import moses_spoken_office as spoken
+    upload = getattr(ctx,"attachment_id","")
+    original = m
+    fingerprint = original + ("\0"+upload if upload else "")
+    m = spoken.own_words(m)
+    if not m or spoken.quoted_only(m):
+        return {"answer":"What would you like me to do with that message? For example, ask me to draft an estimate or update the contact.", "workspace":"pds"}
+    if upload:
+        from app.services.moses_chat_files import read
+        read(request,upload,ctx.thread)
+    kind = intent(m) or ("attachment" if upload else "")
+    semantic_fields = {}
+    interpreted = False
     dated_lookup = not kind and schedule.lookup_intent(m)
+    possible_change = dated_lookup and re.search(r"\b(?:let's|can we|could we|would you|instead|isn't going to work)\b",m,re.I)
+    if not path.exists() and not kind and (not dated_lookup or possible_change):
+        kind,semantic_fields = suggested_intent(m)
+        interpreted = True
     if not path.exists() and not kind and not dated_lookup:
-        kind = suggested_intent(m)
-    if not path.exists() and not kind and not dated_lookup:
+        if not ctx.version and YES.fullmatch(original) and not payload.action_context:
+            return {"answer":"There’s no chat task waiting for approval.","task_version":0}
         if ctx.version:
             return {
                 "answer": "This task is unavailable for the signed-in account. Start a new chat.",
@@ -462,7 +487,7 @@ def handle(request, payload):
         )
         previous = state["receipts"].get(ctx.turn)
         if previous:
-            if previous["input"] != m:
+            if previous["input"] != fingerprint:
                 raise HTTPException(409, "This message ID was already used")
             return (
                 previous["response"]
@@ -475,51 +500,105 @@ def handle(request, payload):
                 "task_version": 0,
             }
         t = state.get("task")
+        if t and t["kind"]==kind=="delivery" and not upload and re.match(
+                r"^(?:hey[, ]+)?(?:i |we |a new |another |the new )",m,re.I):
+            from app.services.moses_pds_intake import DELIVERY
+            if DELIVERY.search(m) and not re.search(r"\b(?:actually|correction|same|this slip)\b",m,re.I):
+                t=None
+        if t and t["kind"]=="delivery" and upload and kind=="attachment":
+            kind="delivery"
         reopen = re.fullmatch(r"(?:please )?(?:open|show|review)(?: me)? (?:the |that |my )?(?:estimate|quote)(?: draft)?[.!?]?", m, re.I)
         last_card = state.get("last", {}).get("standalone_estimate")
-        revision = re.fullmatch(r"(?:please )?(?:change|set|update|correct) (?:the )?(customer(?: name)?|(?:site )?address|scope)(?: (?:to|is)|:)\s+(.+)", m, re.I)
-        if not t and last_card and (reopen or revision) and request.state.auth_role in OFFICE:
+        revision = re.fullmatch(r"(?:please )?(?:change|set|update|correct) (?:the )?(customer(?: name)?|(?:site )?address|terms|scope)(?: (?:to|is)|:)\s+(.+)", m, re.I)
+        revision = revision or re.fullmatch(r"(?:the |jobsite |site )?(address|terms)(?: is| are|:)\s+(.+)",m,re.I)
+        augmented = spoken.refine_scope(m,last_card["scope"]) if last_card and not kind else None
+        if not t and last_card and (reopen or revision or augmented) and request.state.auth_role in OFFICE:
             card = dict(last_card)
+            if augmented:
+                card["scope"]=augmented
             if revision:
                 field = revision[1].lower()
-                key = "customer" if field.startswith("customer") else "address" if "address" in field else "scope"
+                key = "customer" if field.startswith("customer") else "address" if "address" in field else "terms" if field == "terms" else "scope"
                 card[key] = revision[2].strip()
             answer = {"answer": "\n".join(filter(None, [f"Estimate for {card['customer']}", card.get("address"), card["scope"]])),
                       "standalone_estimate": card, "reopen_estimate": bool(reopen),
                       "workspace": "pds", "task_version": state["version"]+1, "navigation": [], "matches": []}
+            from app.services import pds_estimate_intake as intake
+            details = state["last"].get("estimate_review") if reopen else None
+            answer["estimate_review"] = details or intake.review_details(request, card)
+            answer["answer"] = intake.summary(card, answer["estimate_review"])
             state.update(last=answer, version=answer["task_version"])
-            state["receipts"][ctx.turn] = {"input": m, "response": answer}
+            state["receipts"][ctx.turn] = {"input": fingerprint, "response": answer}
             state["receipts"] = dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path, json.dumps(state, ensure_ascii=False))
             return answer
+        recent = state.get("last",{}).get("document_drafts") or []
+        if not t and recent and recent[0].get("document_type") in {"invoice","purchase_order"} and re.match(
+            r"^(?:actually[, ]+|(?:please )?(?:change|set|make that|make it|use|add|correct)\b)", m, re.I
+        ) and (not kind or kind == recent[0]["document_type"]):
+            from app.services import moses_pds_document_drafts_613 as drafts
+            saved=drafts.get_draft(request,recent[0]["id"])["draft"]
+            if saved["version"] != recent[0]["version"] or saved["state"]!="draft":
+                return {"answer":"This draft changed. Open its latest version before editing it.", "workspace":"pds"}
+            t={"kind":saved["document_type"],"id":uuid.uuid4().hex,"inputs":[],
+               "fields":dict(saved["details"]),"job":saved["job_id"],"existing":recent[0],
+               "stock_order":saved["document_type"]=="purchase_order" and not saved["job_id"]}
+            kind=t["kind"]
         if t and t["kind"] == kind == "update" and schedule.notification_site(m):
             # A newly addressed message starts a fresh envelope, even in the same thread.
             if t.get("proposal"):
                 cancel_proposal(request, t)
             t = None
             state.pop("schedule", None)
+        move_correction = (t and t["kind"] == "move" and re.fullmatch(
+            r"(?:please )?(?:schedule|move|reschedule) (?:it|that visit) (?:for|to) (.+)", m, re.I))
+        if move_correction:
+            kind = ""
+        if t and t["kind"] == kind == "move":
+            t = None
         if t and t["kind"] == kind == "schedule" and (dispatch_request.is_assignment(m) or dispatch_request.NOTE_COMMAND.match(m)):
             # A complete new command supersedes the prior crew, order and shortlist.
             t = None
+        if not t and not kind and not interpreted and possible_change:
+            kind,semantic_fields=suggested_intent(m)
+            interpreted=True
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
-        schedule_answer = t and t["kind"] == "schedule" and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
+        schedule_answer = t and t["kind"] in {"schedule", "move", "return_visit", "skills"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
         if lookup and not answering_email and not schedule_answer and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
             answer, memo = schedule.lookup(request, m, state.get("schedule"))
             state["schedule"] = memo
             state["last_job"] = (memo.get("selected") or [""])[0]
             if t:
+                state.setdefault("paused",{})[t["kind"]]=t
+                state["task"]=None
                 answer["answer"] += "\nYour pending task is still open."
+                answer["task_choices"]=[{"text":"resume "+t["kind"],"label":"Resume "+t["kind"].replace("_"," ")},{"text":"dismiss paused "+t["kind"],"label":"Cancel paused task"}]
             state["version"] += 1
             answer.update(task_version=state["version"], workspace="pds", navigation=[], read_only=True)
             state["last"] = answer
-            state["receipts"][ctx.turn] = {"input": m, "response": answer}
+            state["receipts"][ctx.turn] = {"input": fingerprint, "response": answer}
             state["receipts"] = dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path, json.dumps(state, ensure_ascii=False))
             return answer
-        if not t and not kind and path.exists():
-            kind = suggested_intent(m)
-        resume = re.fullmatch(r"(?:resume|continue|go back to) (?:my |the |that )?(estimate|schedule|form|update|send|catalog|sick|crew|stock)(?: task| draft)?[.!]?",m,re.I)
+        if not t and not kind and not interpreted and path.exists():
+            kind,semantic_fields = suggested_intent(m)
+        resume = re.fullmatch(r"(?:resume|continue|go back to) (?:my |the |that )?(estimate|invoice|purchase_order|schedule|move|form|update|send|catalog|sick|crew|stock|return_visit|directory|skills|delivery|attachment)(?: task| draft)?[.!]?",m,re.I)
+        dismiss=re.fullmatch(r"dismiss paused ([a-z_]+)[.!]?",m,re.I)
+        if dismiss and dismiss[1] in state.get("paused",{}):
+            old=state["paused"].pop(dismiss[1])
+            if old.get("proposal") and old["kind"] in {"send","update"}:
+                cancel_proposal(request,old)
+            answer={"answer":"Canceled the paused "+dismiss[1].replace("_"," ")+" task.","workspace":"pds","task_version":state["version"]+1}
+            if t:
+                answer.update(active_task=True)
+                if spoken.decision(t):
+                    answer["task_decision"]=spoken.decision(t)
+            state.update(last=answer,version=answer["task_version"])
+            state["receipts"][ctx.turn]={"input":fingerprint,"response":answer}
+            state["receipts"]=dict(list(state["receipts"].items())[-12:])
+            atomic_write_text(path,json.dumps(state,ensure_ascii=False))
+            return answer
         resuming = bool(resume and resume[1].lower() in state.get("paused", {}))
         repeat = bool(t and re.fullmatch(r"(?:answer|repeat|show)(?: me)? (?:the |your )?last question[.!?]?",m,re.I))
         if resuming or repeat:
@@ -533,8 +612,11 @@ def handle(request, payload):
                 t=state["paused"].pop(resume[1].lower())
                 state["task"]=t
             answer={"answer":t.get("last_question") or "What would you like to change?", "workspace":"pds","task_version":state["version"]+1,"matches":[],"navigation":[]}
+            answer["active_task"]=True
+            if spoken.decision(t):
+                answer["task_decision"]=spoken.decision(t)
             state.update(last=answer,version=answer["task_version"])
-            state["receipts"][ctx.turn]={"input":m,"response":answer}
+            state["receipts"][ctx.turn]={"input":fingerprint,"response":answer}
             state["receipts"]=dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path,json.dumps(state,ensure_ascii=False))
             return answer
@@ -559,11 +641,17 @@ def handle(request, payload):
             "don't send it",
             "do not send it",
             "do not save it",
-            "stop that",
+            "stop that", "reset", "reset current task", "reset this task", "cancel this task", "drop that", "cancel current task",
         )
         standalone_card = None
+        office_card = None
+        sources = []
+        navigation = []
+        report_only = False
         changed_part = None
-        confirm = bool(YES.fullmatch(m)) and t and t.get("review")
+        choices=[]
+        evidence=""
+        confirm = bool(YES.fullmatch(original)) and t and t.get("review") and not upload
         if t and cancel:
             if t.get("proposal") and t["kind"] in ("update", "send"):
                 cancel_proposal(request, t)
@@ -579,30 +667,82 @@ def handle(request, payload):
                         }
                     return None
                 t = {"kind": kind, "id": uuid.uuid4().hex, "fields": {}, "inputs": []}
-                if kind in {"form","estimate","send","update"} and state.get("schedule") and (
+                if semantic_fields:
+                    t["spoken_fields"]=semantic_fields
+                if kind in {"form","estimate","send","update","purchase_order","invoice"} and state.get("schedule") and (
                     schedule.DAY.search(m) or re.search(r"\b(?:this|that|it|first|second|third|those|the (?:job|visit|stop))\b", m, re.I)
                     and not ctx.job_id
                 ):
                     t["schedule_ref"] = dict(state["schedule"])
-            elif not confirm and t.get("wait") != "job" and (
-                re.match(
-                    r"^(?:what is|who is|show me|list |how do|what jobs|how many)",
-                    m,
-                    re.I,
-                )
+            elif not confirm and not kind and not repeat and re.match(
+                r"^(?:what (?:is|are|time)|what.s|who is|show me|list |how (?:do|many|is)|what jobs|can you (?:tell|show) me|where is)\b",
+                m,re.I
             ):
-                return None
+                state.setdefault("paused",{})[t["kind"]]=t
+                answer={"side_question":original,"answer":"Your previous task is paused.","task_version":state["version"]+1,
+                        "task_choices":[{"text":"resume "+t["kind"],"label":"Resume "+t["kind"].replace("_"," ")},{"text":"dismiss paused "+t["kind"],"label":"Cancel paused task"}]}
+                state.update(task=None,last=answer,version=answer["task_version"])
+                state["receipts"][ctx.turn]={"input":fingerprint,"response":answer}
+                state["receipts"]=dict(list(state["receipts"].items())[-12:])
+                atomic_write_text(path,json.dumps(state,ensure_ascii=False))
+                return answer
+            t["thread"]=ctx.thread
+            if upload:
+                t["file"]=upload
             if not confirm:
                 t["inputs"] = (t["inputs"] + [m])[-12:]
             try:
-                if t["kind"] == "schedule":
+                from app.services import moses_pds_intake as intake_tasks
+                if t["kind"] in {"delivery","deliveries"}:
+                    from app.services.moses_delivery_intake import advance as receive_delivery
+                    answer=receive_delivery(request,t,m,confirm)
+                elif t["kind"]=="return_visit":
+                    answer=intake_tasks.return_visit(request,t,m,confirm)
+                elif t["kind"]=="directory":
+                    answer=intake_tasks.directory(request,t,m,confirm)
+                elif t["kind"]=="skills":
+                    answer=intake_tasks.skills(request,t,m,ctx.job_id)
+                elif t["kind"]=="terminology":
+                    answer=intake_tasks.terms.glossary_question(m)
+                    t["finished"]=True
+                elif t["kind"]=="attachment":
+                    answer=intake_tasks.attachment(request,t,m,ctx.job_id,confirm)
+                elif t["kind"] == "move":
+                    if not confirm and not kind and re.match(r"^(?:can you (?:tell|show)|how|what|show|list|who|where)\b", m, re.I):
+                        return None
+                    words=move_correction[1] if move_correction else m
+                    slots=t.pop("spoken_fields",{})
+                    if all(slots.get(key) for key in ("site","source_day","destination_day")) and (
+                        moves.parse_day(slots["source_day"],"source") and moves.parse_day(slots["destination_day"],"destination")
+                    ):
+                        words=f"Move the {slots['site']} job from {slots['source_day']} to {slots['destination_day']}"
+                    answer=moves.advance(request,t,words,confirm)
+                elif t["kind"] == "schedule":
                     from app.services.moses_visit_tasks import schedule_crew
                     answer=schedule_crew(request,t,m,confirm)
-                elif t["kind"] == "estimate" and standalone_requested(t,m,ctx.job_id):
+                elif t["kind"] == "estimate" and standalone_requested(t,m,ctx.job_id,request):
                     from app.services.moses_visit_tasks import standalone
                     t["standalone"]=True
                     t.pop("job",None)
                     answer=standalone(request,t,m)
+                elif t["kind"] == "accounting":
+                    from app.services.moses_office_lookup import accounting
+                    answer=accounting(request,m)
+                    report_only=True
+                    navigation=[{"target":"accounting","label":"Open Accounting Hub"}]
+                    t["finished"]=True
+                elif t["kind"] == "supplier_quotes":
+                    from app.services.pds_supplier_quote_needs import queue
+                    data=queue(request)
+                    rows=[j for j in data["items"] if any(n["status"]=="needed" for n in j["needs"])]
+                    answer=f"{len(rows)} job(s) need supplier pricing." + "".join(
+                        "\n"+j["customer"]+" · #"+j["job_number"]+" · "+", ".join(n["assembly"] for n in j["needs"] if n["status"]=="needed") for j in rows[:12])
+                    navigation=[{"target":"supplier_quotes","label":"Open supplier quote list"}]
+                    report_only=True
+                    t["finished"]=True
+                elif t["kind"] == "research":
+                    from app.services.moses_office_lookup import research
+                    answer=research(request,t,m)
                 elif t["kind"] == "catalog":
                     from app.services.pds_catalog_wording import conversation
                     answer = conversation(request,t,m,confirm,getattr(ctx,'part_id',''))
@@ -629,14 +769,19 @@ def handle(request, payload):
                 if t.get("job"):
                     state["last_job"] = t["job"]
                 standalone_card = t.pop("standalone_card",None)
+                office_card=t.pop("office_card",None)
+                sources=t.pop("sources",[])
                 t["last_question"]=answer
                 changed_part = t.pop("catalog_changed", None)
+                choices=t.pop("choices",[])
+                if t.get("schedule_number"):
+                    choices.append({"label":"Schedule visit","text":"Plan return visit for job #"+t["schedule_number"]})
+                evidence=t.pop("evidence","")
                 if confirm or t.pop("finished", False):
                     t = None
             except (HTTPException, ValueError) as exc:
                 answer = str(exc.detail if isinstance(exc, HTTPException) else exc)
-                if confirm:
-                    t["review"] = False
+                t["review"] = False
                 answer += " You can correct the details or cancel."
         state["version"] += 1
         response = {
@@ -646,23 +791,43 @@ def handle(request, payload):
             "matches": [],
             "navigation": [],
         }
+        if t:
+            response["active_task"]=True
+        if choices:
+            response["task_choices"]=choices
+        if evidence:
+            response["chat_evidence"]=evidence
+        if office_card:
+            response["document_drafts"]=[office_card]
+        if sources:
+            response["research_sources"]=sources
+        if navigation:
+            response["navigation"]=navigation
+        if spoken.decision(t):
+            response["task_decision"]=spoken.decision(t)
         if switched:
             response["answer"] += f"\nSay “resume {previous_kind}” to return to your previous task."
         if standalone_card:
+            from app.services import pds_estimate_intake as intake
             response["standalone_estimate"]=standalone_card
+            response["estimate_review"]=intake.review_details(request,standalone_card)
+            response["answer"]=intake.summary(standalone_card,response["estimate_review"]) + (f"\nSay “resume {previous_kind}” to return to your previous task." if switched else "")
         if changed_part:
             response["catalog_part_updated"] = changed_part
         if t and t.get("draft_card"):
             response["document_drafts"] = [t["draft_card"]]
-        state.update(task=t, last=response)
-        state["receipts"][ctx.turn] = {"input": m, "response": response}
+        stored = response if not report_only else {**response,"answer":"Open the office report for current figures."}
+        state.update(task=t, last=stored)
+        state["receipts"][ctx.turn] = {"input": fingerprint, "response": stored}
         state["receipts"] = dict(list(state["receipts"].items())[-12:])
         atomic_write_text(path, json.dumps(state, ensure_ascii=False))
         return response
 
 
 def cancel_proposal(request, t):
-    if t["kind"] == "send":
+    if t.get("delivery_service")=="sms":
+        from app.services.moses_pds_twilio import decide
+    elif t["kind"] == "send" or t.get("delivery_service")=="pdf":
         from app.services.moses_pds_document_email import decide
     else:
         from app.services.pds_schedule_notifications import decide

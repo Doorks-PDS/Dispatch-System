@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/addresses", tags=["addresses"])
 
@@ -85,3 +85,16 @@ def pds_suggestions(request: Request, customer: str = Query(default="", max_leng
                      if _normalize_key(job.get("customer")) == company
                      and isinstance(job.get("address"),str) and job["address"].strip())
     return {"saved": list(dict.fromkeys(saved))}
+
+
+class ServiceTaxLookup(BaseModel):
+    address: str = Field(min_length=1, max_length=400)
+
+
+@router.post("/pds/service-tax")
+def pds_service_tax(payload: ServiceTaxLookup, request: Request):
+    if (not getattr(request.state, "auth_user", None) or request.session.get("active_platform") != "pds"
+            or request.state.auth_role not in {"office_admin","office","lead"}):
+        raise HTTPException(403, "PDS estimator access required")
+    from app.services.pds_address_tax import lookup
+    return lookup(payload.address)

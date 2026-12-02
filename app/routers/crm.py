@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/crm", tags=["crm"])
 
@@ -25,6 +25,7 @@ class CustomerCreate(BaseModel):
     phone_number: str = ""
     email: str = ""
     invoice_email: str = ""
+    payment_terms: str = Field(default="", max_length=120)
     notes: str = ""
 
 
@@ -59,7 +60,7 @@ def create_customer(request: Request, payload: CustomerCreate, x_api_key: Option
 def update_customer(request: Request, item_id: str, payload: CustomerCreate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     try:
-        item = _store(request).update_customer(item_id, payload.dict())
+        item = _store(request).update_customer(item_id, payload.model_dump(exclude_unset=True))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return {"ok": True, "item": item}

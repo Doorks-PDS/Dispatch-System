@@ -54,12 +54,12 @@
     clock.append(field('Time',timeInput), field('Stop order',orderInput));
     const note = make('small','visit-note'); note.setAttribute('role','status');
     const instructions = make('details', 'visit-instructions');
-    const instructionsTitle = make('summary', '', 'Saved visit instructions');
+    const instructionsTitle = make('summary', '', 'Visit note');
     const recipient = make('select');
     const instruction = make('textarea');
     instruction.rows = 1; instruction.maxLength = 600;
     instruction.placeholder = 'Instructions for this visit';
-    instructions.append(instructionsTitle, field('Applies to', recipient), field('Instruction', instruction));
+    instructions.append(instructionsTitle, field('Crew or technician', recipient), field('Note for reminders', instruction));
     let crewNote = '', personalNotes = {};
     function showInstructions() {
       const previous = recipient.value;
@@ -87,7 +87,7 @@
     });
     plan.addEventListener('input', () => staffReminder.syncScope());
     plan.addEventListener('change', () => staffReminder.syncScope());
-    plan.append(head,row,roster,clock,staffReminder,instructions,note);
+    plan.append(head,row,roster,clock,instructions,staffReminder,note);
     const fold = (btn, panel, open) => {panel.hidden = !open;btn.setAttribute('aria-expanded', String(open));};
     const formatDay = iso => iso ? new Date(iso+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : 'Undated';
     function options() {

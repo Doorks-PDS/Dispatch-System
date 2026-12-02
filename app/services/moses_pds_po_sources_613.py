@@ -221,11 +221,19 @@ def _catalog_cost(part, supplier):
 
 
 def build_purchase_order(request, job: dict, details: dict) -> dict:
+    return _build_order(request, job, details, for_stock=False)
+
+
+def build_stock_order(request, details: dict) -> dict:
+    return _build_order(request, None, details, for_stock=True)
+
+
+def _build_order(request, job, details, *, for_stock):
     """Build an unnumbered editable PO draft from verified PDS sources."""
     _guard(request)
     if not isinstance(details, dict) or set(details) - DETAIL_FIELDS:
         raise HTTPException(422, "Unsupported purchase-order draft field")
-    job = _verified_job(request, job)
+    job = {} if for_stock else _verified_job(request, job)
     supplier_id = _text(details.get("supplier_id"), 160, "supplier ID")
     supplier = None
     if supplier_id:
@@ -318,16 +326,16 @@ def build_purchase_order(request, job: dict, details: dict) -> dict:
                        + tax + shipping).quantize(Decimal("0.01")))
     editor = {"supplier_id": supplier_id, "vendor": str(supplier.get("name") or "") if supplier else "",
               "vendor_address": str(supplier.get("address") or "")[:2000] if supplier else "",
-              "job_id": str(job["id"]), "work_order": str(job.get("job_number") or ""),
+              "job_id": str(job.get("id") or ""), "work_order": str(job.get("job_number") or ""),
               "work_order_number": str(job.get("job_number") or ""), "customer": str(job.get("customer") or ""),
               "status": "Draft", "ship_to": "", "notes": notes or scope,
               "line_items": editor_lines, "description": "; ".join(line["description"] for line in editor_lines)[:3900],
               "item_type": editor_lines[0]["item"] if editor_lines else "", "total": total,
               "tax": float(tax) if tax is not None else None, "shipping": float(shipping) if shipping is not None else None}
     summary = "Purchase-order draft for " + (editor["vendor"] or "supplier to select")
-    summary += " · Job " + (editor["work_order_number"] or editor["job_id"])
+    summary += " · Stock order" if for_stock else " · Job " + (editor["work_order_number"] or editor["job_id"])
     summary += ". " + ("Review missing details before saving." if missing else "Ready for office review.")
     return {"editor": editor, "summary": summary, "missing_fields": missing,
-            "sources": {"job": {"id": str(job["id"]), "fingerprint": _fingerprint(job)},
+            "sources": {"job": None if for_stock else {"id": str(job.get("id") or ""), "fingerprint": _fingerprint(job)},
                         "supplier": {"id": supplier_id, "fingerprint": _fingerprint(supplier)} if supplier else None,
                         "parts": parts_sources}, "draft_only": True, "sent": False, "number_allocated": False}

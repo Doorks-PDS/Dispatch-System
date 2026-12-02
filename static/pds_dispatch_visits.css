@@ -44,3 +44,17 @@
 .pds-reminder-composer .reminder-preview {font-size:13px}
 .pds-reminder-composer [hidden] {display:none!important}
 .pds-visit-editor>.pds-reminder-picker {margin:6px 0}
+
+.pds-week-crew-note {border-left:2px solid #efa957;padding-left:5px;color:#68400d;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.pds-reminder-composer .reminder-customize {font-size:13px}
+.pds-reminder-composer .reminder-customize summary {cursor:pointer}
+.pds-reminder-composer .reminder-customize[open]>:not(summary) {margin-top:6px}
+.crew-day-send {min-width:0;max-width:100%}
+.crew-day-send .pds-reminder-composer {margin:0;padding:8px 10px}
+.crew-day-send fieldset {min-inline-size:0}
+.crew-day-send .reminder-options .btn {align-self:end}
+.crew-day-send [role=status]:empty {display:none}
+
+.pds-week-dispatch-date {display:grid;gap:3px;font-size:13px;font-weight:600}
+.crew-day-send .reminder-recipient-names {overflow-wrap:anywhere}
+.crew-day-send .reminder-recipient-names:empty {display:none}

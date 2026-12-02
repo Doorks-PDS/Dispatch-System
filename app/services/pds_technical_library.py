@@ -777,6 +777,12 @@ def search_for_moses(request, manufacturer="", part_number="", query=""):
     # identity, metadata discovery does not infer a part fit from document text.
     result = listing(request, q="" if part_number else query, manufacturer=manufacturer, part_number=part_number,
                      verified_only=True, limit=12)
+    if not part_number and query and not result["items"]:
+        from app.services.pds_trade_terms import expand
+        alternate=expand(query)
+        if alternate.casefold()!=query.casefold():
+            result=listing(request,q=alternate,manufacturer=manufacturer,part_number="",
+                           verified_only=True,limit=12)
     for item in result["items"]:
         item["total_links"] = len(item["links"])
         item["links_truncated"] = not bool(part_number) and len(item["links"]) > 20

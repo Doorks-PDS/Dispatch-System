@@ -478,7 +478,7 @@ class DocumentsStore:
         ty = y - 30
         total_rows = [
             ("Subtotal", subtotal),
-            (f"Sales Tax ({tax_rate:.2f}%)", tax),
+            (f"Sales Tax ({format(tax_rate, '.3f').rstrip('0').rstrip('.')}%)", tax),
             ("Total", total),
         ]
         for idx, (label, value) in enumerate(total_rows):
@@ -513,6 +513,7 @@ class DocumentsStore:
             "path": str(path),
             "job_id": str(payload.get("job_id") or ""),
             "customer": str(payload.get("customer") or ""),
+            "customer_id": str(payload.get("customer_id") or ""),
             "address": str(payload.get("address") or ""),
             "ship_to": str(payload.get("ship_to") or ""),
             "po_number": str(payload.get("po_number") or ""),
@@ -587,6 +588,9 @@ class DocumentsStore:
         new_filename = f"{number}.pdf"
         new_path = self.dir / new_filename
         merged = dict(existing)
+        if ("customer_id" not in payload and "customer" in payload
+                and str(payload["customer"]).strip().casefold() != str(existing.get("customer", "")).strip().casefold()):
+            merged.pop("customer_id", None)
         merged.update(payload)
         if doc_type != "estimate":
             merged.pop("reference", None)
