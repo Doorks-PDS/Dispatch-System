@@ -6503,6 +6503,17 @@ function renderAttachmentSection(titleText, items, options = {}) {
     return row;
   }
 
+  function pdsEmailRecipientsMatch(submitted, proposal, archiveEmail) {
+    const addresses = value => [...new Set(String(value || '').split(/[;,\n]/)
+      .map(address => address.trim().toLowerCase()).filter(Boolean))].sort();
+    const to = addresses(submitted.to);
+    // The archive is displayed separately from Additional CC and is copied once.
+    const cc = addresses([submitted.cc, archiveEmail].join(';')).filter(address => !to.includes(address));
+    const proposedTo = addresses((proposal.to_recipients || [proposal.to]).join(';'));
+    const proposedCc = addresses((proposal.cc_recipients || []).join(';'));
+    return to.join(';') === proposedTo.join(';') && cc.join(';') === proposedCc.join(';');
+  }
+
   function pdsEmailHasMessagePreview(item) {
     return typeof item?.text==='string' && Boolean(item.text.trim()) &&
       typeof item?.subject==='string' && Boolean(item.subject.trim()) &&
@@ -6547,6 +6558,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
     if(labels[observed])return labels[observed];
     if(state==='sent')return 'Accepted by provider · delivery not confirmed';
     if(state==='uncertain'||state==='sending')return 'Outcome uncertain · check provider before retrying';
+    if(state==='pending' && item.requested_role==='office_admin' && ['estimate','invoice'].includes(item.kind))
+      return 'Ready to send · not sent';
     if(state==='pending')return 'Awaiting approval · not sent';
     if(state==='rejected')return 'Rejected · not sent';
     if(state==='stale')return 'Changed · not sent';
@@ -6630,6 +6643,44 @@ function renderAttachmentSection(titleText, items, options = {}) {
     return toggle;
   }
 
+  function purchaseOrderBelongsToJob(po, job) {
+    const linkedId = String(po.job_id||'').trim();
+    if (linkedId) return linkedId === String(job.id || '');
+    const number = String(job.job_number || '').trim().toLowerCase();
+    return !!number && String(po.work_order || po.work_order_number || '').trim().toLowerCase() === number;
+  }
+
+  async function reviewPurchaseOrderEmail(platform, po, button) {
+    if (!po?.id || button.disabled || activePlatform !== platform || !canManagePurchases(platform)) return;
+    const scope = window.MosesOffice613?.scopeToken();
+    const stillOpen = () => button.isConnected && activePlatform === platform && canManagePurchases(platform)
+      && scope === window.MosesOffice613?.scopeToken();
+    const base = '/doorks-assistant/' + encodeURIComponent(platform) + '/purchase-orders';
+    button.disabled = true;
+    try {
+      const {proposal} = await fetchJSON(base + '/' + encodeURIComponent(po.id) + '/email-proposal', {method:'POST'});
+      if (!stillOpen()) return;
+      if (!proposal?.id || proposal.platform !== platform || proposal.record_id !== po.id || proposal.number !== po.po_number)
+        throw Error('The saved purchase order changed. Reopen it before sending.');
+      const review = ['Send ' + proposal.number + ' to the supplier?', 'To: ' + proposal.to,
+        proposal.cc && 'CC: ' + proposal.cc, 'Reply-To: ' + proposal.reply_to, 'Subject: ' + proposal.subject,
+        'Attachment: ' + proposal.attachment_filename, 'PO total: ' + proposal.total].filter(Boolean).join('\n');
+      const approve = window.confirm(review);
+      if (!stillOpen()) return;
+      const result = await fetchJSON(base + '/email-proposal/' + encodeURIComponent(proposal.id) + '/decision', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({approve})
+      });
+      if (stillOpen() && approve) {
+        alert(result.sent ? 'Email provider accepted ' + proposal.number + ' for ' + result.recipient + '.'
+          : 'Email status: ' + result.state + '. Check Email History before retrying.');
+      }
+    } catch (error) {
+      if (stillOpen()) alert('PO email could not be confirmed. ' + (error.message || error));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function renderDocumentsSection(job) {
     const wrap = document.createElement("div");
     wrap.style.marginTop = "10px";
@@ -6645,7 +6696,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
     loading.textContent = "Loading documents...";
     wrap.appendChild(loading);
 
-    const jobsPO = job.kind === 'dispatch' && String(job.job_number || '').trim();
+    const jobsPO = activePlatform === 'pds' && job.kind === 'dispatch' && (job.id || job.job_number);
     const poRequest = jobsPO ? fetchJSON('/pds-purchase-orders') : Promise.resolve({items: []});
     Promise.allSettled([apiListDocuments({ job_id: job.id }), poRequest,
       job.job_number ? pdsExternalReferences({jobNumber:String(job.job_number)}) : Promise.resolve([])]).then(results => {
@@ -6654,11 +6705,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       const externalOK = results[2].status === 'fulfilled';
       const external = externalOK ? (results[2].value||[]) : [];
       const items = documentsOK ? (results[0].value || []) : [];
-      const jobNumber = String(job.job_number || '').trim().toLowerCase();
-      const pos = purchaseOrdersOK && jobsPO ? (results[1].value.items || []).filter(po =>
-        (String(po.job_id||'') && String(po.job_id)===String(job.id||'')) ||
-        String(po.work_order || po.work_order_number || '').trim().toLowerCase() === jobNumber
-      ) : [];
+      const pos = purchaseOrdersOK && jobsPO ? (results[1].value.items || []).filter(po => purchaseOrderBelongsToJob(po, job)) : [];
       wrap.replaceChildren(title);
       if (!items.length && !pos.length && !external.length) {
         const empty = document.createElement('div');
@@ -6739,13 +6786,37 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const meta = document.createElement('div');
         meta.className = 'jobrow-addr';
         meta.textContent = [po.vendor, po.status].filter(Boolean).join(' · ');
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';
+        const manage = canManagePurchases('pds');
         const open = document.createElement('button');
-        open.type = 'button'; open.className = 'btn'; open.textContent = 'View PO';
-        open.onclick = () => {
-          window.__pdsPOFocusJob = job.job_number;
-          renderUnifiedPurchaseOrders('pds', false, () => renderAllJobsView());
-        };
-        row.append(name, meta, open);
+        open.type = 'button';
+        open.className = 'btn';
+        open.textContent = manage ? 'View/Edit' : 'View PO';
+        open.disabled = !po.id;
+        open.onclick = () => openDrawer('Purchase Order ' + po.po_number, (body, overlay) => {
+          let section = wrap;
+          const ticket = {
+            job, close: () => overlay.remove(),
+            refresh: () => {
+              if (!section.isConnected) return;
+              const updated = renderDocumentsSection(job);
+              section.replaceWith(updated);
+              section = updated;
+            }
+          };
+          return renderUnifiedPurchaseOrders('pds', false, null, body, null, null, po.id, ticket);
+        }, {stack:true, documentEditorState:{}});
+        actions.append(open);
+        if (manage && po.id) {
+          const email = document.createElement('button');
+          email.type = 'button';
+          email.textContent = 'Email';
+          styleActionButton(email, 'green', true);
+          email.onclick = () => reviewPurchaseOrderEmail('pds', po, email);
+          actions.append(email);
+        }
+        row.append(name, meta, actions);
         if(po.id)row.append(pdsEmailHistoryDisclosure('/doorks-assistant/pds/purchase-orders/'+encodeURIComponent(po.id)+'/email-history'));
         box.append(row);
       });
@@ -12051,7 +12122,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         </nav>
         <section class="qbh-section" data-qbh-panel="invoices">
           <div class="qbh-section-head"><div><div class="qbh-kicker">CUSTOMER BILLING</div><h3>Invoice handoff</h3>
-              <p>Only invoices whose exact saved PDF was accepted by Resend can be prepared. A handoff is not a QuickBooks transaction.</p></div>
+              <p>Prepare an emailed invoice or review its saved PDF and prepare it without email.</p></div>
             <button class="btn qbh-export" type="button" id="qbhExport">↓ Export review CSV</button></div>
           <div class="qbh-toolbar"><input id="qbhSearch" class="input" type="search" placeholder="Search invoice, customer or job #" aria-label="Search QuickBooks invoices" />
             <select id="qbhFilter" class="input" aria-label="Filter invoice review status"><option value="all">All statuses</option><option value="ready">Ready</option><option value="prepared">Prepared</option><option value="needs_review">Needs review</option></select></div>
@@ -12246,19 +12317,29 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const wrap=node('article','qbh-invoice');
       const main=node('div','qbh-invoice-main'),details=node('div','qbh-invoice-details');
       details.append(node('strong','qbh-number',row.number),node('span','qbh-customer',kind==='po'?(row.vendor||'Supplier missing'):(row.customer||'Customer missing')));
-      const meta=[kind==='po'?('Supplier PO · '+(row.order_status||'Draft')):'Issued invoice',row.job_number?'Job '+row.job_number:'No linked job',row.date].filter(Boolean).join(' · ');
+      const invoiceLabel=row.prepared_without_email?'Prepared without email confirmation':row.resend_accepted?'Emailed invoice':'Saved invoice';
+      const meta=[kind==='po'?('Supplier PO · '+(row.order_status||'Draft')):invoiceLabel,row.job_number?'Job '+row.job_number:'No linked job',row.date].filter(Boolean).join(' · ');
       details.append(node('small','qbh-muted',meta));
       const [status,style]=badge(row);main.append(details,node('span','qbh-tag qbh-tag-'+style,status));
       const end=node('div','qbh-invoice-end');
       end.append(node('strong','qbh-amount',money(row.total)));
-      if(!activity&&row.ready&&row.handoff_status==='not_prepared'){
-        const btn=node('button','btn btn-orange qbh-prepare','Prepare handoff');btn.type='button';
+      const withoutEmail=kind==='invoice'&&row.can_prepare_without_email===true;
+      if(!activity&&(row.ready||withoutEmail)&&row.handoff_status==='not_prepared'){
+        if(withoutEmail){
+          const pdf=node('a','btn','Review PDF');
+          pdf.href='/documents/download/'+encodeURIComponent(row.number+'.pdf')+'?inline=1';
+          pdf.target='_blank';pdf.rel='noopener noreferrer';end.append(pdf);
+        }
+        const btn=node('button','btn btn-orange qbh-prepare',withoutEmail?'Prepare without email':'Prepare handoff');btn.type='button';
         btn.onclick=async()=>{
           const label=kind==='po'?'supplier PO':'invoice';
-          if(!window.confirm('Prepare '+row.number+' ('+label+') for QuickBooks review? Nothing will be sent or posted.'))return;
+          const question=withoutEmail?'Prepare '+row.number+' for '+row.customer+' ('+money(row.total)+') without emailing the customer? This records your review in Doorks.':
+            'Prepare '+row.number+' ('+label+') for QuickBooks review? Nothing will be sent or posted.';
+          if(!window.confirm(question))return;
           btn.disabled=true;feedback('Preparing '+row.number+'…');
           const url=kind==='po'?'/pds-quickbooks/prepare-po':'/pds-quickbooks/prepare-invoice';
-          const payload=kind==='po'?{po_number:row.number,fingerprint:row.fingerprint,confirm:true}:{invoice_number:row.number,fingerprint:row.fingerprint,confirm:true};
+          const payload=kind==='po'?{po_number:row.number,fingerprint:row.fingerprint,confirm:true}:
+            {invoice_number:row.number,fingerprint:withoutEmail?row.document_version:row.fingerprint,confirm:true,without_email:withoutEmail};
           try{const result=await fetchJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
             feedback(result.duplicate?'Already prepared; no duplicate created.':row.number+' prepared locally. Nothing was synced to QuickBooks.');
             await refresh(false);
@@ -16237,7 +16318,7 @@ function renderEmployeesView(fromAccounting=false) {
     close.onclick = () => overlay.remove();
     const send = document.createElement("button");
     send.type = "button"; send.className = "btn btn-orange";
-    send.textContent = "Approve & Send via Resend"; send.disabled = true;
+    send.textContent = "Send email"; send.disabled = true;
     let maySend = false;
     let submitting = false;
     actions.append(refreshHistory, close, send);
@@ -16350,21 +16431,23 @@ function renderEmployeesView(fromAccounting=false) {
         await showHistory();return;
       }
       const technicianReview = preview.requires_office_review === true;
+      const directAdminSend = !technicianReview && currentUser?.role === 'office_admin';
       status.textContent = technicianReview
         ? "Saved PDF verified. Submit for Office review; technicians cannot send customer documents."
-        : "Review the complete message, To/CC recipients and attached PDF before approving.";
-      send.textContent = technicianReview ? "Submit for Office Review" : "Approve & Send via Resend";
+        : "Review the recipients, message, and attached PDF before sending.";
+      send.textContent = technicianReview ? "Submit for Office Review" : directAdminSend ? "Send email" : "Approve & Send via Resend";
       maySend = true;
       await showHistory();
       send.onclick = async () => {
-        if (!confirm(technicianReview
+        if (submitting || !maySend) return;
+        if (!directAdminSend && !confirm(technicianReview
           ? "Submit " + kind + " " + preview.number + " with the entered To/CC recipients to Office? No customer email will be sent."
           : "Send " + kind + " " + preview.number + " and its PDF to " + toInput.value +
             (ccInput.value.trim()?"\nCC: "+ccInput.value:"") + " through Resend?")) return;
         submitting = true;
         send.disabled = true;
         close.disabled = true;
-        status.textContent = "Preparing approved email…";
+        status.textContent = technicianReview ? "Submitting for office review…" : "Preparing email…";
         try {
           const submittedRecipients={to:toInput.value,cc:ccInput.value};
           const proposed = await request(base + "/proposal", { method: "POST",
@@ -16379,12 +16462,7 @@ function renderEmployeesView(fromAccounting=false) {
             maySend=false;
             return;
           }
-          const normalize=value=>String(value||'').split(/[;,\n]/).map(v=>v.trim().toLowerCase()).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).sort();
-          const actualTo=normalize((proposal.to_recipients||[proposal.to]).join(';'));
-          const actualCc=normalize((proposal.cc_recipients||[]).join(';'));
-          if (proposal.number !== preview.number ||
-              actualTo.join(';') !== normalize(submittedRecipients.to).join(';') ||
-              actualCc.join(';') !== normalize(submittedRecipients.cc).filter(x=>!actualTo.includes(x)).join(';')) {
+          if (proposal.number !== preview.number || !pdsEmailRecipientsMatch(submittedRecipients, proposal, archiveEmail)) {
             status.textContent = "Email recipients changed. Close and review the proposal before sending.";
             maySend = false;
             return;
@@ -18393,12 +18471,13 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     return renderUnifiedPurchaseOrders('pds',false,()=>renderEstimatePage(),host);
   }
 
-  async function renderUnifiedPurchaseOrders(platform,openNew=false,backAction=null,container=null,sdcTicket=null,documentEditorState=null,focusOrderId=""){
+  async function renderUnifiedPurchaseOrders(platform,openNew=false,backAction=null,container=null,sdcTicket=null,documentEditorState=null,focusOrderId="",ticket=null){
     if(platform!=='pds'&&activePlatform!==platform)return;
     const canManagePO=canManagePurchases(platform);
     let mosesPurchaseDraft=null, purchaseEditor=null;
-    const mosesPurchaseScope=platform==='pds'&&window.__pdsJobPODraft?.mosesOfficeDraft?(window.__pdsJobPODraft.mosesOfficeScope??window.MosesOffice613?.scopeToken()):null;
-    const mosesPOScopeValid=()=>mosesPurchaseScope===null||(activePlatform==='pds'&&currentUser?.role==='office_admin'&&mosesPurchaseScope===window.MosesOffice613?.scopeToken());
+    const ticketScope=ticket ? window.MosesOffice613?.scopeToken() : null;
+    const mosesPurchaseScope=!ticket&&platform==='pds'&&window.__pdsJobPODraft?.mosesOfficeDraft?(window.__pdsJobPODraft.mosesOfficeScope??window.MosesOffice613?.scopeToken()):null;
+    const mosesPOScopeValid=()=>ticket ? container.isConnected && activePlatform==='pds' && ticketScope===window.MosesOffice613?.scopeToken() : mosesPurchaseScope===null||(activePlatform==='pds'&&currentUser?.role==='office_admin'&&mosesPurchaseScope===window.MosesOffice613?.scopeToken());
     const assertMosesPOScope=()=>{if(!mosesPOScopeValid())throw Error('Workspace or account changed. Reopen this draft in PDS.');};
     const mosesPOFetch=async(...args)=>{assertMosesPOScope();const result=await fetchJSON(...args);assertMosesPOScope();return result;};
     assertMosesPOScope();
@@ -18414,8 +18493,12 @@ function openEstimateDrawer(job, container = null, ctx = null) {
 
       <form id="upoForm"><div class="upo-letterhead" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px"><div><h2 style="margin:0">${platform==='doorks'?(poDefaults.business_name||company):company}</h2><p class="hint" style="margin:4px 0">${address.replaceAll('\n',', ')} · Purchase Order</p></div><span class="hint">PO # assigned on save</span></div><div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 12px">Supplier, Shipping & Order Details</h3><div id="upoFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"></div></div><h3 style="margin-top:20px">Purchase Order Line Items</h3><div class="upo-line-scroll" style="overflow-x:auto"><table style="width:100%;min-width:720px;border-collapse:collapse"><thead><tr><th>Part # / Search</th><th>Description</th><th>Qty</th>${isPds?'':'<th>U/M</th>'}<th>Supplier Cost</th><th>Amount</th><th></th></tr></thead><tbody id="upoLines"></tbody></table></div><button type="button" class="btn" id="upoAddLine" style="margin-top:10px">+ Add Line Item</button><div style="display:flex;justify-content:flex-end;gap:20px;margin:18px 0;font-weight:700"><span>Tax <input id="upoTax" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Shipping <input id="upoShipping" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Total: <span id="upoTotal">$0.00</span></span></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="submit" class="btn btn-orange" id="upoSave">Save Purchase Order</button><button type="button" class="btn" id="upoCancel">Cancel</button></div><p id="upoMessage" role="status" class="hint"></p></form></section>
       <section class="card" id="upoDetails" hidden><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3 id="upoDetailsTitle">Purchase Order</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoPrint">Print / Save PDF</button><button class="btn" id="upoEdit">Edit</button><button class="btn" id="upoDelete" style="color:#b42318">Delete PO</button><button class="btn" id="upoDetailsClose">Close</button></div></div><div id="upoPreview"></div></section></div>`;
-    if(platform==='doorks'||platform==='sdc'||platform==='pds'){const editor=container.querySelector('#upoEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Purchase order editor');installDocumentEditorViewToggle(editor,editor.firstElementChild,documentEditorState||{expanded:false},{resetWhenHidden:true});}
+    if(!ticket && (platform==='doorks'||platform==='sdc'||platform==='pds')){const editor=container.querySelector('#upoEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Purchase order editor');installDocumentEditorViewToggle(editor,editor.firstElementChild,documentEditorState||{expanded:false},{resetWhenHidden:true});}
     const q=id=>container.querySelector('#'+id),money=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    if(ticket){
+      q('upoBack').closest('.card').style.display='none';
+      q('upoList').closest('.card').hidden=true;
+    }
     const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const fields=[['vendor','Supplier'],['vendor_address','Supplier Address'],['ship_to','Ship To Address'],['customer','Customer / Project'],['work_order_number',platform==='sdc'?'Order #':'Job Number'],['sro_number','SRO #'],['salesperson','Salesperson'],['date','PO Date'],['expected_date','Needed By'],['status','Order Status'],['tracking_number','Tracking Number'],['arrival_date','Expected Arrival'],['payment_status','Payment Status'],['notes','Notes']];
     if(isPds)fields.splice(4,0,['service_address','Jobsite address']);
@@ -18630,10 +18713,10 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const list=document.createElement('datalist');list.id='upoDoorksParts';for(const part of doorksParts){const opt=document.createElement('option');opt.value=part.sku||part.part_number||part.name||'';opt.label=part.description||'';list.append(opt);}q('upoLines').after(list);
     }
     q('upoTax').oninput=total;q('upoShipping').oninput=total;q('upoAddLine').onclick=()=>addLine();
-    const close=()=>{q('upoEditor').hidden=true;q('upoDetails').hidden=true;if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};q('upoClose').onclick=close;q('upoCancel').onclick=close;q('upoDetailsClose').onclick=close;
+    const close=()=>{if(ticket){ticket.close();return;}q('upoEditor').hidden=true;q('upoDetails').hidden=true;if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};q('upoClose').onclick=close;q('upoCancel').onclick=close;q('upoDetailsClose').onclick=close;
     if(platform==='sdc'&&sdcTicket)q('upoBack').textContent='← Back to Order';
     q('upoBack').onclick=()=>backAction?backAction():isPds?renderEstimatePage():renderBusinessHub(platform);
-    el('upoReceiving').onclick=()=>renderPoReceiving(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));
+    q('upoReceiving').onclick=()=>renderPoReceiving(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));
     const edit=item=>{if(!canManagePO)return;mosesPurchaseDraft=null;purchaseEditor=null;editing=item;viewing=null;q('upoDetails').hidden=true;q('upoEditor').hidden=false;q('upoEditorTitle').textContent=item?'Edit '+item.po_number:'New Purchase Order';form.reset();if(isPds){shipping.open=false;advanced.open=false;}q('upoLines').replaceChildren();
       for(const [key] of fields){let value=item?.[key]??'';if(key==='work_order_number')value=item?.work_order_number||item?.work_order||'';if(key==='expected_date')value=item?.expected_date||item?.needed_by||'';form.elements[key].value=isPds&&key==='status'&&!value?'Draft':value;}
       if(!item&&platform==='doorks'&&window.__doorksJobDraft){const job=window.__doorksJobDraft;form.elements.customer.value=job.customer;form.elements.work_order_number.value=job.job_number;form.elements.notes.value=job.description;customerSearch.value=job.customer;window.__doorksJobDraft=null;}
@@ -18666,7 +18749,9 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     q('upoNew').hidden=!canManagePO;
     q('upoReceiving').hidden=!canManagePO;
     q('upoNew').onclick=()=>{if(canManagePO)edit(null);};
-    if(canManagePO && ((isPds&&window.__pdsJobPODraft)||openNew))edit(null);
+    if(!ticket){
+      if(canManagePO && ((isPds&&window.__pdsJobPODraft)||openNew))edit(null);
+    }
     if(!isPds && canManagePO){const ai=document.createElement('button');ai.className='btn';ai.textContent='✨ AI Intake';ai.onclick=()=>renderBusinessAiIntake(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));q('upoNew').before(ai);}
     const docHtml=item=>{const lines=parseLines(item),sub=lines.reduce((a,x)=>a+Number(x.quantity||0)*Number(x.rate||0),0),tax=Number(item.tax||0),shipping=Number(item.shipping||0),sum=sub+tax+shipping;
       const vendorAddress=item.vendor_address||suppliers.find(x=>x.id===(item.supplier_id||item.vendor_id))?.address||'';
@@ -18707,6 +18792,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
             });
             const saved=response.item||response;
             if(String(saved.id)!==String(item.id))throw Error('PO update could not be verified');
+            ticket?.refresh();
             await reload();
             show(orders.find(x=>String(x.id)===String(item.id))||saved);
           }catch(error){note.textContent='Not saved: '+(error.message||error);status.disabled=false;saveTracking.disabled=false;}
@@ -18729,6 +18815,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       if(!confirm('Permanently delete '+(item.po_number||'this purchase order')+'? This cannot be undone. Purchase orders with receiving history cannot be deleted.'))return;
       try{
         await mosesPOFetch('/pds-purchase-orders/manage/'+platform+'/'+encodeURIComponent(item.id),{method:'DELETE'});
+        if(ticket){ticket.refresh();ticket.close();return;}
         close();await reload();
       }catch(e){alert('Unable to delete purchase order: '+(e.message||e));}
     };
@@ -18738,23 +18825,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const poEmailButton=document.createElement('button');poEmailButton.type='button';poEmailButton.className='btn';poEmailButton.textContent='Email PO to Vendor';
     q('upoPrint').before(poEmailButton);
     poEmailButton.hidden=!canManagePO;
-    poEmailButton.onclick=async()=>{
-      if(!canManagePO||!viewing?.id)return;
-      poEmailButton.disabled=true;
-      const base='/doorks-assistant/'+encodeURIComponent(platform)+'/purchase-orders';
-      try{
-        const prepared=await mosesPOFetch(base+'/'+encodeURIComponent(viewing.id)+'/email-proposal',{method:'POST'});
-        const proposal=prepared.proposal;
-        if(!proposal?.id)throw Error('Could not save approval request');
-        const message='SEND PURCHASE ORDER EMAIL?\n\nVendor: '+(viewing.vendor||'')+'\nTo: '+proposal.to+'\nReply-To: '+proposal.reply_to+(proposal.cc?'\nCC: '+proposal.cc:'')+'\nSubject: '+proposal.subject+'\nAttachment: '+proposal.attachment_filename+'\nPO Total: '+proposal.total+'\nLine items: '+proposal.line_count+'\n\nThis sends a real vendor email.';
-        const approved=confirm(message);
-        const result=await mosesPOFetch(base+'/email-proposal/'+encodeURIComponent(proposal.id)+'/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approve:approved})});
-        if(!approved)alert('PO email proposal rejected; no email sent.');
-        else if(result.sent)alert('Email provider accepted the purchase order for '+result.recipient+'. Check delivery history for final delivery.');
-        else alert('Email status: '+result.state+'. Check delivery history before retrying.');
-      }catch(err){alert('PO email not confirmed: '+(err.message||err)+'. Check delivery history before retrying.');}
-      finally{poEmailButton.disabled=false;}
-    };
+    poEmailButton.onclick=()=>reviewPurchaseOrderEmail(platform, viewing, poEmailButton);
     q('upoPrint').onclick=()=>{if(!viewing)return;const w=window.open('','_blank');if(!w){alert('Allow pop-ups to print the PO.');return;}w.document.open();w.document.write('<!doctype html><html><head><title>'+esc(viewing.po_number||'Purchase Order')+'</title><style>@page{size:letter;margin:0.45in}body{margin:0}td{border:1px solid #aaa;padding:6px;vertical-align:top}table{page-break-inside:auto}tr{break-inside:avoid}</style></head><body>'+docHtml(viewing)+'</body></html>');w.document.close();w.focus();w.print();};
     let externalPOs=[];
     const draw=()=>{const qtext=q('upoSearch').value.trim().toLowerCase(),list=q('upoList');list.replaceChildren();const shown=orders.filter(x=>!qtext||[x.po_number,x.vendor,x.customer,x.work_order_number,x.work_order,x.description,x.line_items,x.status].some(v=>String(v||'').toLowerCase().includes(qtext)));
@@ -18764,10 +18835,9 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       if(isPds)outside.forEach(ref=>list.append(pdsExternalReferenceRow(ref)));
       if(!shown.length && !outside.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No matching purchase orders.';list.append(empty);}};
     const reload=async()=>{try{const [response,references]=await Promise.all([
-      mosesPOFetch(endpoint),isPds?pdsExternalReferences({type:'purchase_order'}).catch(()=>[]):Promise.resolve([])
-    ]);assertMosesPOScope();orders=response.items||[];externalPOs=references;draw();}catch(e){if(!mosesPOScopeValid())return;q('upoList').textContent='Unable to load POs: '+(e.message||e);}};
+      mosesPOFetch(endpoint),isPds&&!ticket?pdsExternalReferences({type:'purchase_order'}).catch(()=>[]):Promise.resolve([])
+    ]);assertMosesPOScope();orders=response.items||[];externalPOs=references;if(!ticket)draw();}catch(e){if(!mosesPOScopeValid())return;if(ticket)throw e;q('upoList').textContent='Unable to load POs: '+(e.message||e);}};
     q('upoSearch').oninput=draw;
-    if(isPds&&window.__pdsPOFocusJob){q('upoSearch').value=String(window.__pdsPOFocusJob);window.__pdsPOFocusJob=null;}
     form.onsubmit=async event=>{event.preventDefault();if(!canManagePO)return;const button=q('upoSave');if(button.disabled)return;button.disabled=true;let mosesSaveSubmitted=false;const msg=q('upoMessage');msg.textContent='Saving…';try{assertMosesPOScope();
       if(mosesPurchaseDraft){
         const current=await mosesPOFetch('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(mosesPurchaseDraft.draft_id)+'/handoff');
@@ -18817,6 +18887,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       if(isPds&&data.work_order&&(!saved.job_id||String(saved.work_order||saved.work_order_number||'')!==String(data.work_order||'')))
         throw Error('PO saved but verified ticket linkage is missing. Do not create a duplicate; review '+(saved.po_number||'the PO')+'.');
       if(mosesPurchaseDraft){try{await mosesPOFetch('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(mosesPurchaseDraft.draft_id)+'/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:mosesPurchaseDraft.version,document_id:saved.id})});}catch(linkError){console.warn('PO saved; working draft linkage needs review',linkError);}mosesPurchaseDraft=null;}
+      if(ticket){ticket.refresh();if(!purchaseOrderBelongsToJob(saved,ticket.job)){ticket.close();return;}}
       await reload();if(platform==='sdc'&&sdcTicket?.reopen){await sdcTicket.reopen();return;}const found=orders.find(x=>x.id===saved.id)||saved;show(found);
     }catch(e){msg.textContent=mosesSaveSubmitted?'Save outcome needs review: '+(e.message||e)+'. Check Saved Purchase Orders or Moses Saved work before retrying; this draft cannot issue a second PO.':'Could not save PO: '+(e.message||e);}finally{button.disabled=false;}};
     try{const result=await mosesPOFetch(supplierEndpoint);suppliers=(result.items||[]).filter(x=>platform!=='doorks'||!String(x.vendor_type||x.type||x.category||'').trim()||/supplier|distributor|material|manufacturer/i.test(String(x.vendor_type||x.type||x.category||'')));for(const supplier of suppliers){const option=document.createElement('option');option.value=supplier.id;option.textContent=supplier.name||'Unnamed';supplierSelect.append(option);const suggestion=document.createElement('option');suggestion.value=supplier.name||'';supplierOptions.append(suggestion);}}catch(e){console.warn('Supplier lookup unavailable',e);}
@@ -18826,7 +18897,11 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     if(mosesPurchaseDraft || purchaseEditor){const draft=mosesPurchaseDraft?.editor||purchaseEditor;supplierSelect.value=draft.supplier_id||'';supplierSearch.value=draft.vendor||'';}
     if(!mosesPOScopeValid())return;
     await reload();
-    if(focusOrderId && mosesPOScopeValid()){const item=orders.find(r=>r.id===focusOrderId);if(item)show(item);}
+    if(focusOrderId && mosesPOScopeValid()){
+      const item=orders.find(r=>r.id===focusOrderId);
+      if(ticket && (!item || !purchaseOrderBelongsToJob(item,ticket.job)))throw Error('This purchase order is no longer linked to this job.');
+      if(item)show(item);
+    }
     // editor opened once above; do not clear ticket prefill.
     if(!mosesPOScopeValid())return;
     if(platform==='sdc'&&sdcTicket?.recordId){const target=orders.find(row=>row.id===sdcTicket.recordId);if(target)show(target);else q('upoList').textContent='The linked purchase order is no longer available.';}

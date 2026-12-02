@@ -12,8 +12,9 @@ def test_purchase_orders_share_existing_documents_section():
     assert 'Estimates, Invoices & Purchase Orders' in section
     assert "fetchJSON('/pds-purchase-orders')" in section
     assert "apiListDocuments({ job_id: job.id })" in section
-    assert "po.work_order || po.work_order_number" in section
-    assert "open.textContent = 'View PO'" in section
+    assert "purchaseOrderBelongsToJob(po, job)" in section
+    assert "manage ? 'View/Edit' : 'View PO'" in section
+    assert "reviewPurchaseOrderEmail('pds', po, email)" in section
     assert "heading.textContent='Linked Purchase Orders'" not in APP
 
 def test_schedule_uses_five_compact_weekday_columns_and_view_job_drawer():

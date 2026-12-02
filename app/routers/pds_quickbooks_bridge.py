@@ -1,7 +1,7 @@
 """Safe PDS invoice handoff preview; does not connect to or mutate QuickBooks."""
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from typing import Literal
 from app.services import pds_quickbooks_bridge as qb
 from app.routers.pds_qbwc import router as desktop_router
@@ -12,6 +12,7 @@ class PrepareRequest(BaseModel):
     invoice_number: str = Field(min_length=7, max_length=20)
     fingerprint: str = Field(min_length=64, max_length=64)
     confirm: bool = False
+    without_email: StrictBool = False
 
 class EditionSettings(BaseModel):
     edition: Literal['online', 'desktop', 'not_selected']
@@ -37,7 +38,8 @@ def prepare_invoice(payload: PrepareRequest, request: Request):
     if payload.confirm is not True:
         from fastapi import HTTPException
         raise HTTPException(422, 'Explicit confirmation required')
-    return qb.prepare(request, payload.invoice_number, payload.fingerprint)
+    return qb.prepare(request, payload.invoice_number, payload.fingerprint,
+                      without_email=payload.without_email)
 
 @router.get('/review.csv')
 def review_csv(request: Request):

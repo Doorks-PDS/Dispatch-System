@@ -151,3 +151,53 @@ def test_changed_pdf_not_counted_as_sent(tmp_path):
     revised=qb.preview(req)['invoices'][0]
     assert revised['ready'] is False
     assert 'Current PDF not confirmed accepted by Resend' in revised['needs_review']
+
+
+def test_admin_prepares_saved_invoice_without_claiming_it_was_emailed(tmp_path):
+    req, doc = setup_request(tmp_path)
+    row = qb.preview(req)['invoices'][0]
+    assert row['can_prepare_without_email'] and not row['ready']
+    with pytest.raises(HTTPException):
+        qb.prepare(req, row['number'], row['fingerprint'])
+    payload = route.PrepareRequest(invoice_number=row['number'], fingerprint=row['document_version'],
+                                   confirm=True, without_email=True)
+    assert route.prepare_invoice(payload, req)['pushed_to_quickbooks'] is False
+    assert route.prepare_invoice(payload, req)['duplicate']
+    ledger = qb._load(qb._ledger_path(req))['items'][row['number']]
+    assert ledger['prepared_by'] == 'admin' and ledger['basis'] == 'office_review_without_email'
+    assert ledger['prepared_at']
+    prepared = qb.preview(req)['invoices'][0]
+    assert prepared['prepared_without_email'] and prepared['ready'] and not prepared['resend_accepted']
+    assert 'JS00021' in qb.export_review_csv(req)
+    from app.services.pds_quickbooks_sync_preview import preview_invoice
+    assert preview_invoice(req, row['number'])['can_post'] is False
+    assert not qb.accounting_invoice_register(req)[0]['resend_accepted']
+    assert not (tmp_path / 'moses_pds_document_delivery_actions.json').exists()
+    mark_sent(req)
+    assert qb.preview(req)['invoices'][0]['handoff_status'] == 'prepared_for_review'
+    doc['terms'] = 'Net 45'
+    assert qb.preview(req)['invoices'][0]['handoff_status'] == 'changed_since_preparation'
+    assert 'JS00021' not in qb.export_review_csv(req)
+
+
+def test_manual_preparation_rechecks_file_fields_and_auth(tmp_path):
+    req, doc = setup_request(tmp_path)
+    row = qb.preview(req)['invoices'][0]
+    def prepare():
+        qb.prepare(req, row['number'], row['document_version'], without_email=True)
+    req.state.auth_role = 'office'
+    with pytest.raises(HTTPException) as error:
+        prepare()
+    assert error.value.status_code == 403
+    req.state.auth_role = 'office_admin'
+    (req.app.state.documents_store.dir / 'JS00021.pdf').write_bytes(b'%PDF-1.5 revised copy')
+    with pytest.raises(HTTPException) as error:
+        prepare()
+    assert error.value.status_code == 409
+    for key, value in [('items', []), ('job_id', 'unlinked'), ('tax_rate', None), ('filename', '')]:
+        prior = doc[key]
+        doc[key] = value
+        assert not qb.preview(req)['invoices'][0]['can_prepare_without_email']
+        with pytest.raises(HTTPException):
+            prepare()
+        doc[key] = prior

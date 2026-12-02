@@ -1,8 +1,9 @@
 """PDS QuickBooks invoice handoff -- read-only preview and explicit staging.
 
 This is NOT a QuickBooks connector, invoice creation, or payment posting. It is
-an edition-neutral, idempotent queue for a later QBO or Desktop adapter. Only
-confirmed *issued* PDS invoices enter the queue; saved PDFs alone do not qualify.
+an edition-neutral, idempotent queue for a later QBO or Desktop adapter.
+Resend-accepted invoices qualify, or an office admin can explicitly prepare
+a verified invoice without email. This exception is local to the handoff.
 No estimates, customer PO numbers, supplier POs, payments or stock are changed.
 """
 from __future__ import annotations
@@ -238,10 +239,18 @@ def _row(request, doc, jobs, issued, *, reporting=False):
         json.dumps(doc, sort_keys=True, default=str).encode('utf-8')).hexdigest()
     fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     payload['fingerprint'] = fingerprint
+    # A manual review must bind the exact PDF as well as the saved line items.
+    # Keep the existing fingerprint for previously prepared emailed invoices.
+    payload['document_version'] = hashlib.sha256(
+        (pdf_hash + payload['source_sha256']).encode('ascii')).hexdigest()
+    payload['can_prepare_without_email'] = bool(
+        not issued_exact and valid_pdf and valid_job and not error
+        and str(doc.get('customer') or '').strip() and doc.get('tax_rate') not in (None, '')
+        and all(line.get('rate') not in (None, '') for line in lines))
     return payload
 
 
-def _rows(request, *, reporting=False):
+def _rows(request, *, reporting=False, handoffs=None):
     docs = request.app.state.documents_store.list_documents()
     jobs = request.app.state.calendar_store.list_jobs()
     if not isinstance(docs, list) or not isinstance(jobs, list):
@@ -251,7 +260,18 @@ def _rows(request, *, reporting=False):
     numbers = [r['number'] for r in rows if r is not None]
     if len(numbers) != len(set(numbers)):
         raise HTTPException(409, 'Duplicate PDS invoice numbers require office reconciliation')
-    return {r['number']: r for r in rows if r is not None}
+    result = {r['number']: r for r in rows if r is not None}
+    if not reporting:
+        if handoffs is None:
+            handoffs = _load(_ledger_path(request))['items']
+        for number, row in result.items():
+            entry = handoffs.get(number) or {}
+            if (isinstance(entry, dict) and entry.get('basis') == 'office_review_without_email'
+                    and entry.get('fingerprint') == row['document_version']
+                    and (row['can_prepare_without_email'] or row['ready'])):
+                row.update(ready=True, needs_review=[], can_prepare_without_email=False,
+                           prepared_without_email=True, fingerprint=row['document_version'])
+    return result
 
 
 def status(request):
@@ -273,8 +293,8 @@ def status(request):
 
 def preview(request):
     _admin(request)
-    rows = _rows(request)
     ledger = _load(_ledger_path(request))['items']
+    rows = _rows(request, handoffs=ledger)
     for number, row in rows.items():
         item = ledger.get(number)
         state = (item.get('state') if isinstance(item, dict) else 'not_prepared')
@@ -288,21 +308,22 @@ def preview(request):
             'ready_count': sum(bool(r['ready']) for r in rows.values()), 'edition': _mode(request)}
 
 
-def prepare(request, number, fingerprint):
+def prepare(request, number, fingerprint, *, without_email=False):
     _admin(request, mutation=True)
     if not INVOICE_RE.fullmatch(number or '') or len(fingerprint or '') != 64:
         raise HTTPException(422, 'Exact saved invoice and review fingerprint required')
-    rows = _rows(request)
-    current = rows.get(number.upper())
-    if not current:
-        raise HTTPException(404, 'Saved PDS invoice not found')
-    if not current['ready']:
-        raise HTTPException(409, '; '.join(current['needs_review']))
-    if current['fingerprint'] != fingerprint:
-        raise HTTPException(409, 'Invoice changed since preview; refresh before preparing')
     path = _ledger_path(request)
     with _lock(path):
         ledger = _load(path)
+        current = _rows(request, handoffs=ledger['items']).get(number.upper())
+        if not current:
+            raise HTTPException(404, 'Saved PDS invoice not found')
+        manual = without_email and current['can_prepare_without_email']
+        if not current['ready'] and not manual:
+            raise HTTPException(409, '; '.join(current['needs_review']))
+        expected = current['document_version'] if manual else current['fingerprint']
+        if expected != fingerprint:
+            raise HTTPException(409, 'Invoice changed since preview; refresh before preparing')
         existing = ledger['items'].get(current['number'])
         if existing:
             if existing.get('fingerprint') != fingerprint:
@@ -313,6 +334,8 @@ def prepare(request, number, fingerprint):
         who = getattr(request.state, 'auth_user', {}) or {}
         ledger['items'][current['number']] = {'state': 'prepared_for_review', 'fingerprint': fingerprint,
                                                'prepared_at': now, 'prepared_by': str(who.get('id') or '')[:120]}
+        if manual:
+            ledger['items'][current['number']]['basis'] = 'office_review_without_email'
         _save(path, ledger)
     return {'number': current['number'], 'state': 'prepared_for_review', 'duplicate': False,
             'pushed_to_quickbooks': False}
@@ -326,8 +349,8 @@ def _excel_safe(value):
 
 def export_review_csv(request):
     _admin(request)
-    rows = _rows(request)
     ledger = _load(_ledger_path(request))['items']
+    rows = _rows(request, handoffs=ledger)
     out = io.StringIO(newline='')
     writer = csv.writer(out)
     writer.writerow(['PDS Invoice', 'Customer', 'Job #', 'Date', 'Subtotal', 'Tax',
