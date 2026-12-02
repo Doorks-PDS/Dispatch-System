@@ -26,3 +26,8 @@ body[data-platform="pds"]:has(.overlay [data-moses-document-job]) #workspaceMose
 .moses-quick-extras .moses-clip-controls {display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .moses-quick-extras button,.moses-quick-decisions .btn {font-size:12px;min-height:32px;padding:4px 9px}
 @media(max-width:640px){.moses-quick-dock{right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom))}.moses-quick-orb{height:48px;width:48px}}
+
+.moses-wake-switch,.moses-wake-indicator {appearance:none;min-height:32px;padding:4px 9px;border:1px solid #b9cfc6;border-radius:16px;background:white;color:#254d42;font:600 12px/1.25 system-ui;cursor:pointer}
+.moses-wake-switch[aria-checked=true],.moses-wake-indicator {background:#e6f5ee;border-color:#59977f}
+.moses-wake-hint {display:block;max-width:36em;color:#3d5b51;font:12px/1.4 system-ui}
+.moses-wake-hint:empty,.moses-wake-hint[hidden],.moses-wake-switch[hidden] {display:none}

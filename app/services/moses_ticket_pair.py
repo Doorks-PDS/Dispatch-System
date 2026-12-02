@@ -5,7 +5,7 @@ from app.services import moses_chat_files, moses_schedule_lookup as schedule, mo
 from app.services.pds_conversation_tasks import ask, review, visible_job
 
 BOUNDARY = re.compile(
-    r"(?:\s*,?\s+(?:and(?:\s+(?:then|also))?|as well as|then)\s+|[.;]\s*)"
+    r"(?:\s*,?\s+(?:and(?:\s+(?:then|also|separately))?|as well as|then|separately,?)\s+|[.;]\s*)"
     r"(?=(?:please\s+)?(?:upload|attach|add|change|set|replace|update|edit|revise)\b)", re.I)
 FILE = re.compile(r"\b(?:attach|upload|add)\b.*?\b(?:image|photo|picture|PDF|file|document)\b", re.I)
 

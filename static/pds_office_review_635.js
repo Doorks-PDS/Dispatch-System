@@ -1,0 +1,182 @@
+/* PDS field and office reviews. Draft choices stay local until the existing Save action. */
+(() => {
+  'use strict';
+  function el(tag, text, cls) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function button(text, action) {
+    const b = el('button', text, 'btn'); b.type = 'button'; b.onclick = action; return b;
+  }
+  async function request(path, options) {
+    const r = await fetch(path, {credentials:'same-origin', ...options});
+    const body = await r.json();
+    if (!r.ok) throw Error(body.detail || 'Record unavailable.');
+    return body;
+  }
+  async function charge(id,index,expected,changes) {
+    const url = '/accounting/statements/'+encodeURIComponent(id)+'/charges/'+index;
+    return (await request(url,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected,changes})})).charge;
+  }
+  function receiptEditor(form, original={}) {
+    const category = form.elements.category, box = el('details',null,'pds635-details');
+    const summary = el('summary','Receipt items'), rows = el('div'), balance = el('p','','hint');
+    const hidden = el('input'); hidden.type='hidden'; hidden.name='expense_lines';
+    const submit=form.querySelector('[type="submit"]') || form.querySelector('button:not([type])');
+    if(submit) (submit.closest('div')?.parentNode===form ? submit.closest('div') : submit).before(box); else form.append(box);
+    let manuallyCategorized=false, edited=false;
+    category.addEventListener('change',()=>{manuallyCategorized=true;sync();});
+    function sync(){
+      const lines = [...rows.children].map(row=>({description:row.children[0].value,amount:row.children[1].value,category:row.children[2].value}));
+      const remaining = Math.round(Number(form.elements.amount?.value||0)*100)-lines.reduce((sum,l)=>sum+Math.round(Number(l.amount||0)*100),0);
+      hidden.value=JSON.stringify(lines);
+      summary.textContent='Receipt items'+(lines.length?' ('+lines.length+')':'');
+      balance.textContent=lines.length?'Remaining in '+(category.value||'main category')+' · $'+(remaining/100).toFixed(2):'';
+    }
+    function add(item={}){
+      const row=el('div',null,'pds635-item');
+      const label=el('input');label.className='input';label.placeholder='Item';label.setAttribute('aria-label','Item description');label.value=item.description||'';label.required=true;
+      const price=el('input');price.className='input';price.type='number';price.step='0.01';price.placeholder='Amount';price.setAttribute('aria-label','Item amount');price.value=item.amount??'';price.required=true;
+      const pick=el('select');pick.className='input';pick.setAttribute('aria-label','Item category');
+      pick.add(new Option('Main category',''));
+      for(const name of new Set([...category.options].map(o=>o.value).concat(item.category||[]).filter(Boolean)))pick.add(new Option(name,name));
+      pick.value=item.category||'';
+      const remove=button('Remove',()=>{edited=true;row.remove();sync();});
+      row.append(label,price,pick,remove);rows.append(row);
+    }
+    function display(items){rows.replaceChildren();for(const item of items||[])add(item);sync();}
+    const addButton=button('Add item',()=>{edited=true;box.open=true;add();sync();rows.lastChild.firstChild.focus();});
+    box.append(summary,rows,addButton,balance,hidden);
+    box.oninput=()=>{edited=true;sync();};
+    form.elements.amount?.addEventListener('input',sync);
+    const type=form.elements.document_type||form.elements.display_type;
+    function toggle(){box.hidden=type?.value==='Packing Slip';box.querySelectorAll('input,select').forEach(n=>n.disabled=box.hidden);}
+    type?.addEventListener('change',toggle);
+    form.reviewExpenses=fields=>{
+      if(fields.category&&!manuallyCategorized){
+        if(![...category.options].some(opt=>opt.value===fields.category))category.add(new Option(fields.category,fields.category));
+        category.value=fields.category;
+      }
+      if(Array.isArray(fields.expense_lines)&&!edited)display(fields.expense_lines);
+      toggle();sync();
+    };
+    function reset(){edited=false;manuallyCategorized=false;display([]);box.open=false;}
+    form.elements.file?.addEventListener('change',()=>{reset();category.value='Other';});
+    form.addEventListener('reset',()=>queueMicrotask(()=>{reset();category.value='Other';toggle();}));
+    display(original.expense_lines);toggle();
+    request('/receipts/categories').then(({items})=>{
+      for(const name of items)if(![...category.options].some(o=>o.value===name))category.add(new Option(name,name));
+      for(const pick of rows.querySelectorAll('select'))for(const name of items)if(![...pick.options].some(o=>o.value===name))pick.add(new Option(name,name));
+    }).catch(()=>{});
+    return box;
+  }
+  function estimateChecks(lines,catalog) {
+    const rows=lines.filter(l=>Number(l.qty)>0), suggestions=[], notes=[];
+    const code=l=>String(l.code||'').trim().toUpperCase();
+    const freight=l=>code(l)==='FREIGHT'||/\b(?:freight|shipping)(?: surcharge| charge)?$/i.test(l.description||'');
+    const hrs=rows.filter(l=>l.kind==='labor'||['LABOR','CREW'].includes(code(l))).reduce((s,l)=>s+Number(l.qty),0);
+    const days=Math.ceil(hrs/8);
+    if(days>1){
+      for(const type of ['TRIP','FUEL']){
+        const existing=rows.filter(l=>code(l)===type||l.kind===type.toLowerCase()).reduce((s,l)=>s+Number(l.qty),0);
+        if(existing<days)suggestions.push({code:type,qty:days-existing,label:'Add '+(days-existing)+' '+(type==='TRIP'?'trip charge':'fuel surcharge')+(days-existing===1?'':'s')+' for '+hrs+' labor hours'});
+      }
+    }
+    const needed=new Map();
+    for(const line of rows){
+      if(line.kind!=='part'||freight(line)||['TRIP','FUEL','LABOR','CREW'].includes(code(line)))continue;
+      const matches=catalog.filter(p=>line.catalog_part_id?p.id===line.catalog_part_id:code(line)&&String(p.Item||p.part_number||'').toUpperCase()===code(line));
+      const part=matches.length===1?matches[0]:null;
+      if(part?.item_type==='service')continue;
+      const key=part?.id||code(line)||line.description;
+      const entry=needed.get(key)||{part,description:line.description||line.code,qty:0};
+      entry.qty+=Number(line.qty);needed.set(key,entry);
+    }
+    let rate=0;const reasons=[];
+    for(const {part,description,qty} of needed.values()){
+      if(part?.stock_on_hand!=null && Number(part.stock_on_hand)>=qty)continue;
+      const text=String(part?.description||description||'');
+      const hardware=/\b(?:closer|arm|roller|hinge|strike|lever|lock|motor|sensor|switch|bracket|pivot|spring|operator|seal|handle|kit|bearing)\b/i.test(text);
+      const custom=!hardware&&/\b(?:storefront|hollow metal|rolling steel|security grill|security grille|roll.?up|glass (?:panel|lite)|glass replacement|tempered glass|door slab|new door|door frame|swing gate|sliding gate)\b/i.test(text);
+      if(custom){
+        if(!part?.supplier_quote_number&&!part?.supplier_quote_id)notes.push('Check supplier pricing and freight for '+description+'.');
+        continue;
+      }
+      const oversize=Number(part?.ship_weight_lb)>=20 || Math.max(...["ship_length_in","ship_width_in","ship_height_in"].map(k=>Number(part?.[k])||0))>=36;
+      const medium=oversize || /\b(?:operator|heavy|large|oversize|commercial closer|automatic door drive)\b/i.test(text);
+      rate=Math.max(rate,medium?50:35);
+      reasons.push(description+(part?.stock_on_hand==null?' (stock unverified)':' (short on stock)'));
+    }
+    if(rate && !rows.some(l=>freight(l)&&Number(l.rate)>0))suggestions.push({code:'FREIGHT',qty:1,rate,label:'Add $'+rate+' estimated freight · '+reasons.join(', ')});
+    return {suggestions,notes};
+  }
+  async function reviewEstimate(lines,lookup) {
+    const parts=lines.filter(l=>l.kind==='part'&&Number(l.qty)>0);
+    const terms=[...new Set(parts.map(l=>l.code||l.description).filter(Boolean))];
+    const catalog=new Map();
+    await Promise.all(terms.map(async q=>{
+      try{for(const p of await lookup({q,limit:150}))catalog.set(p.id,p);}catch{/* Missing evidence is shown as stock unverified. */}
+    }));
+    const {suggestions,notes}=estimateChecks(lines,[...catalog.values()]);
+    if(!suggestions.length&&!notes.length)return [];
+    return new Promise(resolve=>{
+      const d=el('dialog',null,'pds635-review');const title=el('h3','Review estimate');d.setAttribute('aria-label','Review estimate');
+      d.append(title);const picks=[];
+      for(const s of suggestions){
+        const label=el('label',null,'pds635-choice'), cb=el('input');cb.type='checkbox';cb.checked=true;
+        label.append(cb,document.createTextNode(s.label));d.append(label);picks.push([cb,s]);
+      }
+      for(const n of notes)d.append(el('p',n));
+      function close(value){d.close();d.remove();resolve(value);}
+      const controls=el('div',null,'pds635-actions');
+      if(picks.length)controls.append(button('Apply selected and save',()=>close(picks.filter(([cb])=>cb.checked).map(([,s])=>s))));
+      controls.append(button('Save as entered',()=>close([])),button('Back to estimate',()=>close(null)));
+      d.oncancel=event=>{event.preventDefault();close(null);};d.append(controls);document.body.append(d);d.showModal();
+    });
+  }
+  async function teamPanel(card){
+    const box=el('details',null,'pds635-details');box.append(el('summary','Pending team To-Dos'));
+    const body=el('div');box.append(body);card.append(box);
+    let sequence=0;
+    box.addEventListener('toggle',async()=>{
+      const ticket=++sequence;if(!box.open)return;
+      body.textContent='Loading current To-Dos…';
+      try{
+        const result=await request('/pds-scheduling/paperwork/team');if(ticket!==sequence)return;
+        body.replaceChildren();body.append(el('p','As of '+result.date,'hint'));
+        const groups=result.groups.map(g=>({...g,short:g.name.replace(/^(\S+).* (\S)\S*$/,'$1 $2.')}));
+        if(result.shared.length)groups.push({short:'Unassigned office work',tasks:result.shared});
+        if(!groups.length)body.append(el('p','Everyone is caught up.'));
+        for(const g of groups){
+          const group=el('details',null,'pds635-details');const counts={};
+          const kind=t=>t.form_kind||t.kind;
+          for(const t of g.tasks)counts[kind(t)]=(counts[kind(t)]||0)+1;
+          group.append(el('summary',g.short+' · '+Object.entries(counts).map(([k,n])=>n+' '+k+(k==='completion'||k==='recommendation'?' form':'')+(n===1?'':'s')).join(' · ')));
+          for(const t of g.tasks){
+            const label=[t.date,t.customer,t.number&&'#'+t.number,kind(t)].filter(Boolean).join(' · ');
+            group.append(t.job_id?button(label,event=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:t.job_id,trigger:event.currentTarget}}))):el('p',label));
+          }
+          body.append(group);
+        }
+      }catch(e){if(ticket===sequence)body.textContent=e.message;}
+    });
+  }
+  function allocations(receipts){
+    const totals=new Map();
+    const add=(key,cents)=>totals.set(key,(totals.get(key)||0)+cents);
+    for(const receipt of receipts){
+      const main=receipt.category||'Other';
+      let remaining=Math.round(Number(receipt.amount||0)*100);
+      for(const line of receipt.expense_lines||[]){
+        const amount=Math.round(Number(line.amount)*100);add(line.category||main,amount);remaining-=amount;
+      }
+      add(main,remaining);
+    }
+    return [...totals].sort((a,b)=>b[1]-a[1]);
+  }
+  const api={charge,allocations,receiptEditor,estimateChecks,reviewEstimate,teamPanel};
+  if(typeof window!=='undefined')window.PDSReview635=api;
+  if(typeof module!=='undefined')module.exports=api;
+})();

@@ -82,7 +82,7 @@
       }});
   }
 
-  let quickTalk;
+  let quickTalk, handsFree;
   function installWorkspaceMoses(){
     if(document.getElementById('workspaceMosesBubble'))return;
     const launch=document.createElement('button');launch.id='workspaceMosesBubble';launch.type='button';launch.textContent='Moses';launch.setAttribute('aria-label','Open Moses assistant');launch.style.cssText='position:fixed;right:24px;bottom:22px;z-index:11000;background:#395c3e;color:white;border:0;border-radius:28px;padding:14px 18px;box-shadow:0 5px 24px #0004;font-weight:800;cursor:pointer';
@@ -663,7 +663,7 @@
     async function submitMosesTurn(decision,compact=false){if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
       const fileChoice=decision?null:pickedFile;
       const question=decision||input.value.trim()||(fileChoice?'Attach this document':'');if(!question||send.disabled)return;
-      if(question.length>1500){voiceStatus.textContent='Send up to 1,500 characters at a time.';return;}
+      if(question.length>6000){voiceStatus.textContent='Send up to 6,000 characters at a time.';return;}
       stopSpeaking();if(!compact)chatVoice.reset();syncThread();
       const workspace=mosesWorkspace,requestScope=chatScope;
       const context=compact?window.MosesOffice613.quickJobContext():window.MosesOffice613.taskJobContext();
@@ -706,7 +706,7 @@
           if(r.upload_prompt){
             const upload=document.createElement('button');upload.type='button';upload.className='btn';
             upload.textContent='📎 Upload photo or PDF';upload.onclick=()=>{
-              if(!send.disabled && currentThread===thread && offeredVersion===version && requestScope===window.MosesOffice613?.scopeToken())chooser.click();
+              if(!send.disabled && currentThread===thread && offeredVersion===version && requestScope===window.MosesOffice613?.scopeToken()){if(r.upload_message&&!input.value.trim())input.value=r.upload_message;chooser.click();}
             };controls.append(upload);
           }
           const options=r.task_decision?[['yes',r.task_decision.approve],['no',r.task_decision.decline]]:[];
@@ -800,7 +800,7 @@
         for(const proposal of r.job_proposals||[])window.MosesOffice613?.appendJobProposal?.(history,proposal);
         for(const plan of r.work_plans||[])window.MosesOffice613?.appendWorkPlan?.(history,plan);
         if(!r.schedule_title && ((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length)))mosesJobCards(r.queue_cards,r.matches||[]);
-        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{panel.hidden=true;const actions={job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{if(document.body.dataset.platform!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
         if(r.paperwork_changed){
           document.querySelector('[data-personal-paperwork]')?.dispatchEvent(new Event('refresh-paperwork'));
@@ -938,7 +938,7 @@
     const quickView=()=>JSON.stringify([window.MosesOffice613.quickJobContext(),visiblePartId(),workspaceTitle?.textContent]);
     quickTalk=window.MosesQuickTalk.mount({
       launch,panel,record:voiceRecording,available:()=>!launch.hidden && !!currentUser,
-      canTalk:()=>document.body.dataset.platform==='pds' ? ['office_admin','office','lead','tech'].includes(currentUser?.role)
+      canTalk:()=>document.body.dataset.platform==='pds' ? ['office_admin','office','hybrid','lead','tech'].includes(currentUser?.role)
         : document.body.dataset.platform==='sdc' && currentUser?.role==='office_admin',
       scope:()=>window.MosesOffice613.scopeToken(),syncThread,busy:()=>send.disabled || chatVoice.busy,
       view:quickView,context:()=>JSON.stringify([window.MosesOffice613.scopeToken(),thread,version,quickView()]),
@@ -949,6 +949,18 @@
         history.scrollTop=history.scrollHeight;
       }
     });
+    handsFree=window.MosesWakeVoice.mount({
+      host:orbText,dock:quickTalk.dock,
+      allowed:()=>!!currentUser && !launch.hidden && document.body.dataset.platform==='pds',
+      scope:()=>window.MosesOffice613.scopeToken(),
+      context:()=>JSON.stringify([thread,version,quickView(),panel.hidden]),
+      busy:()=>send.disabled || chatVoice.busy || quickTalk.recording() || !!pickedFile || !!input.value.trim() ||
+        (!panel.hidden && panel.classList.contains('moses-action-view')),
+      submit:message=>panel.hidden?quickTalk.spokenTurn(message):submitMosesTurn(message)
+    });
+    new MutationObserver(handsFree.sync).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
+    new MutationObserver(handsFree.sync).observe(launch,{attributes:true,attributeFilter:['hidden']});
+    handsFree.sync();
     window.MosesOffice613?.attach({fetchJSON,role:()=>currentUser?.role,userId:()=>currentUser?.id||currentUser?.username||'',
       openDocument:async packet=>{
         if(activePlatform!=='pds'||currentUser?.role!=='office_admin')throw Error('PDS office-admin access required');
@@ -5199,7 +5211,7 @@ async function apiListForms() {
     const mosesPanel=document.getElementById('workspaceMosesPanel');
     if(mosesLauncher){mosesLauncher.hidden=!loggedIn;mosesLauncher.style.display=loggedIn?'':'none';}
     if(!loggedIn && mosesPanel)mosesPanel.hidden=true;
-    quickTalk?.sync();
+    quickTalk?.sync();handsFree?.sync();
     document.body.classList.toggle("doorks-logged-out",!loggedIn);
     if(loggedIn){const aside=document.querySelector("main.layout > aside.sidebar");if(aside)for(const panel of aside.querySelectorAll(".panel"))panel.style.removeProperty("display");}
     const awaitingPin = !loggedIn && !!pendingPinUser;
@@ -7059,7 +7071,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
   });
   // Moses draft review links to existing PDS ticket/estimator, not a duplicate editor.
   document.addEventListener('moses-open-pds-job', async event => {
-    if (activePlatform !== 'pds' || !(['office_admin','office','lead'].includes(currentUser?.role) || (currentUser?.role==='tech' && event.detail?.fromSchedule))) return;
+    if (activePlatform !== 'pds' || !(['office_admin','office','lead'].includes(currentUser?.role) || (currentUser?.role==='tech' && (event.detail?.fromSchedule || event.detail?.historyTicket)))) return;
     const jobId = String(event.detail?.job_id || '');
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(jobId)) return;
     const scope = window.MosesOffice613.scopeToken();
@@ -7074,7 +7086,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const roster=await fetchJSON('/pds-scheduling/my-jobs?day='+encodeURIComponent(event.detail.day));
         if (!roster.jobs.some(v=>v.id===jobId && v.visit_id===event.detail.visit_id)) throw Error('This visit is no longer on your schedule.');
       }
-      const job = await apiGetJob(jobId);
+      const job = event.detail?.historyTicket ? await fetchJSON("/data/service-history/"+encodeURIComponent(jobId)) : await apiGetJob(jobId);
       if(scope!==window.MosesOffice613.scopeToken() || (fromChat && (panel?.hidden || !trigger?.isConnected)))return;
       if (String(job?.id) !== jobId) throw Error('Saved PDS job could not be verified');
       const previous = new Set(document.querySelectorAll('.overlay'));
@@ -7189,6 +7201,12 @@ function renderAttachmentSection(titleText, items, options = {}) {
       </div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button class="btn" type="button" data-ai-read>✨ Read with Moses</button><small class="hint">Choose an image or PDF, then review the suggested fields.</small></div>
       <label>Notes<textarea class="input" name="notes" rows="3" placeholder="Purpose, shipment, parts or other details"></textarea></label>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn btn-orange" type="submit">Save ${type}</button><button class="btn" type="button" data-cancel>Cancel</button></div><p class="hint" role="status" data-status></p>`;
+    if(type==='Receipt'){
+      const label=document.createElement('label');label.textContent='Main category';
+      const select=document.createElement('select');select.name='category';select.className='input';select.add(new Option('Other','Other'));label.append(select);
+      form.querySelector('.grid2').append(label);
+      PDSReview635.receiptEditor(form);
+    }
     form.elements.display_type.value=type;form.elements.job_display.value=String(job.job_number||'');
     form.elements.customer.value=String(job.customer||'');
     const today=new Date();form.elements.date.value=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
@@ -7208,10 +7226,12 @@ function renderAttachmentSection(titleText, items, options = {}) {
         if(!response.ok)throw Error(data.detail||'AI receipt reading unavailable');
         if(form.elements.file.files?.[0]!==file)return;
         const found=data.fields||{};
+        form.reviewExpenses?.(found);
         for(const key of ['vendor','receipt_number','amount','po_number']){
           if(found[key]&&!String(form.elements[key]?.value||'').trim())form.elements[key].value=String(found[key]);
         }
         if(found.date&&form.elements.date.value===today.toISOString().slice(0,10))form.elements.date.value=found.date;
+        form.reviewExpenses?.({});
         status.textContent=Object.keys(found).length?'AI suggestions loaded. Check the original before saving.':(data.message||'No fields extracted. Enter them manually.');
       }catch(error){status.textContent='AI reader unavailable: '+(error.message||error)+'. Enter details manually.';}
     };
@@ -7224,7 +7244,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const fd=new FormData(form);fd.delete('display_type');fd.delete('job_display');
         fd.set('document_type',type);fd.set('job_number',String(job.job_number||''));
         fd.set('customer',String(job.customer||''));fd.set('employee',String(currentUser?.name||currentUser?.username||''));
-        fd.set('category',type==='Packing Slip'?'Stock / Inventory':'Other');
+        fd.set('category',type==='Packing Slip'?'Stock / Inventory':form.elements.category.value);
         fd.set('amount',type==='Packing Slip'?'0':form.elements.amount.value);
         const response=await fetch('/receipts',{method:'POST',credentials:'same-origin',body:fd});
         const result=await response.json().catch(()=>({}));
@@ -8502,12 +8522,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               <div class="label">Existing Door</div>
               <input class="input" type="search" id="cf_existing_door_search" placeholder="Search door ID, location, customer or address…" autocomplete="off" aria-label="Search existing door records" />
               <div id="cf_existing_door_results" role="listbox" style="display:none;max-height:210px;overflow:auto;border:1px solid #d8e1eb;border-radius:10px;background:white;margin-top:5px"></div>
-              <select class="input" id="cf_existing_door" hidden aria-label="Selected existing door"><option value="">-- Select Door --</option></select>
+              <input type="hidden" id="cf_existing_door">
             </div>
           </div>
           <div id="cf_new_door_wrap" style="display:none; margin-top:10px;">
             <div class="grid2">
-              <div><div class="label">Door ID</div><input class="input" id="cf_new_door_id" placeholder="Required, e.g. AMB-AUTO-01" /></div>
+              <div><div class="label">Door label (optional)</div><input class="input" id="cf_new_door_id" placeholder="Existing site label or opening number" /></div>
               <div><div class="label">Manufacturer</div><input class="input" id="cf_new_manufacturer" /></div>
               <div><div class="label">Model</div><input class="input" id="cf_new_model" /></div>
               <div><div class="label">Serial Number</div><input class="input" id="cf_new_serial" /></div>
@@ -8525,7 +8545,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const existingDoorSelect = doorRecordPanel.querySelector("#cf_existing_door");
       const doorSearch = doorRecordPanel.querySelector("#cf_existing_door_search");
       const doorResults = doorRecordPanel.querySelector("#cf_existing_door_results");
-      const doorText = item => [item.door_id,item.door_location,item.door_type,item.customer,item.address,item.manufacturer].filter(Boolean).join(" — ") || "Door Record";
+      const doorText = item => [item.door_id,item.door_location,item.door_type,item.customer,item.address,item.manufacturer,item.model,item.serial_number].filter(Boolean).join(" — ") || "Door Record";
       const renderDoorChoices = () => {
         const customer = normalizeText(job.customer || "");
         const address = normalizeText(job.address || "");
@@ -8534,7 +8554,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           const score = x => (customer && normalizeText(x.customer||"")===customer?2:0)+(address && normalizeText(x.address||"")===address?2:0);
           return score(b)-score(a);
         });
-        const found = sorted.filter(item => !query || normalizeText(doorText(item)).includes(query)).slice(0,50);
+        const found = sorted.filter(item => !query || query.split(/\s+/).every(word=>normalizeText(doorText(item)).includes(word))).slice(0,50);
         doorResults.replaceChildren();
         for(const item of found){
           const option=document.createElement('button');option.type='button';option.setAttribute('role','option');option.className='btn';
@@ -8542,16 +8562,23 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           option.textContent=doorText(item);
           option.onmousedown=e=>e.preventDefault();
           option.onclick=()=>{
-            existingDoorSelect.replaceChildren(new Option(doorText(item),String(item.id||'')));
+            doorSearch.setAttribute("aria-expanded","false");
             existingDoorSelect.value=String(item.id||'');doorSearch.value=doorText(item);doorResults.style.display='none';
             existingDoorSelect.dispatchEvent(new Event('change'));
           };
           doorResults.append(option);
         }
         if(!found.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No matching door records.';doorResults.append(empty);}
-        doorResults.style.display='block';
+        doorResults.style.display='block';doorSearch.setAttribute('aria-expanded','true');
       };
-      const loadDoors=async()=>{if(!doorRecordLogs.length)doorRecordLogs=await apiListDoorLogs().catch(()=>[]);renderDoorChoices();};
+      doorSearch.setAttribute('role','combobox');doorSearch.setAttribute('aria-controls',doorResults.id);
+      doorSearch.setAttribute('aria-autocomplete','list');
+      doorResults.addEventListener('keydown',e=>{
+        const options=[...doorResults.querySelectorAll('button')],idx=options.indexOf(document.activeElement);
+        if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();options[Math.max(0,Math.min(options.length-1,idx+(e.key==='ArrowDown'?1:-1)))]?.focus();}
+        if(e.key==='Escape'){doorSearch.focus();doorResults.style.display='none';doorSearch.setAttribute('aria-expanded','false');}
+      });
+      const loadDoors=async()=>{try{if(!doorRecordLogs.length)doorRecordLogs=await apiListDoorLogs();if(doorMode.value==='existing')renderDoorChoices();}catch(e){doorResults.textContent='Could not load openings. Focus the search field to retry.';doorResults.style.display='block';}};
       doorRecordPanel.addEventListener('toggle',()=>{if(doorRecordPanel.open)loadDoors();});
       doorMode.addEventListener("change",()=>{
         existingDoorWrap.style.display=doorMode.value==='existing'?'block':'none';
@@ -8560,13 +8587,13 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       });
       doorSearch.addEventListener('focus',loadDoors);
       doorSearch.addEventListener('input',()=>{existingDoorSelect.value='';renderDoorChoices();});
-      doorSearch.addEventListener('keydown',e=>{if(e.key==='Escape')doorResults.style.display='none';});
-      doorSearch.addEventListener('blur',()=>setTimeout(()=>doorResults.style.display='none',170));
+      doorSearch.addEventListener('keydown',e=>{if(e.key==='Escape'){doorResults.style.display='none';doorSearch.setAttribute('aria-expanded','false');}if(e.key==='ArrowDown'){e.preventDefault();doorResults.querySelector('button')?.focus();}});
+      existingDoorWrap.addEventListener('focusout',e=>{if(!existingDoorWrap.contains(e.relatedTarget)){doorResults.style.display='none';doorSearch.setAttribute('aria-expanded','false');}});
       existingDoorSelect.addEventListener("change",()=>{
         const selected=doorRecordLogs.find(item=>String(item.id||'')===String(existingDoorSelect.value||''));
         if(!selected)return;
-        if(selected.door_type&&DOOR_TYPES.includes(selected.door_type)){doorSel.value=selected.door_type;updateRollupLunchVisibility();}
-        if(selected.door_location)locRow.querySelector('#cf_door_loc').value=selected.door_location;
+        if(!doorSel.value&&selected.door_type&&DOOR_TYPES.includes(selected.door_type)){doorSel.value=selected.door_type;updateRollupLunchVisibility();}
+        if(selected.door_location&&!locRow.querySelector('#cf_door_loc').value.trim())locRow.querySelector('#cf_door_loc').value=selected.door_location;
       });
 
       // Moses: one transcript, then OpenAI proposes structured form fields for review.
@@ -8731,6 +8758,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           if (!card.querySelector("#cf_confirm_review").checked || !card.querySelector("#cf_confirm_signoff").checked || !card.querySelector("#cf_confirm_checkin").checked) {
             alert("Please complete the save confirmation checklist."); return;
           }
+          if(doorMode.value==='existing'&&!existingDoorSelect.value){alert('Choose the opening to link, or select Do Not Add.');doorRecordPanel.open=true;doorSearch.focus();return;}
+          if(doorMode.value==='new'&&!doorRecordPanel.querySelector('#cf_new_door_id').value.trim()&&!payload.door_location){alert('Enter an opening location or door label first.');return;}
           // Validate structured inventory rows before committing the completion.
           const vanUsage=card._vanStockUsage?card._vanStockUsage._collect():{items:[],manualItems:[],labels:new Map()};
           // Keep exact existing backend verification format. No stock movement is
@@ -8810,21 +8839,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
                   const recordId = doorRecordPanel.querySelector("#cf_existing_door")?.value || "";
                   if (!recordId) throw new Error("Select an existing Door Record or choose Create New Door Record.");
                   await apiAppendDoorLogHistory(recordId, historyEntry);
-                  await apiUpdateDoorLog(recordId, {
-                    job_number: job.job_number || "",
-                    door_location: payload.door_location || "",
-                    door_type: payload.door_type || "",
-                    work_performed: summary,
-                    repairs: summary,
-                    additional_recommendations: recommendations,
-                    has_recommendations: !!recommendations,
-                    needs_follow_up: !!(recommendations || payload.ready_to_quote),
-                    last_service_date: historyEntry.date,
-                    last_technician: historyEntry.technician,
-                  });
                 } else if (mode === "new") {
                   const doorId = doorRecordPanel.querySelector("#cf_new_door_id")?.value.trim() || "";
-                  if (!doorId) throw new Error("Door ID is required when creating a new Door Record.");
+
                   await apiCreateDoorLog({
                     customer: job.customer || "",
                     address: job.address || "",
@@ -11059,7 +11076,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     refresh();
   }
 
-  function renderAllJobsView(searchTerm = "") {
+  function renderAllJobsView(searchTerm = "", archiveId = "") {
 
     setNavActive(navAllJobs);
     setActiveChip("Work Flow");
@@ -11072,7 +11089,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     searchWrap.style.gap = "8px";
     searchWrap.style.marginBottom = "10px";
     searchWrap.style.alignItems = "center";
-    searchWrap.innerHTML = `<input class="input" id="all_jobs_search" placeholder="Search by customer, contact, address, job #, estimate #, invoice #, or PO #" /><button class="btn" id="all_jobs_refresh">Search</button>`;
+    searchWrap.innerHTML = `<input class="input" id="all_jobs_search" placeholder="Search customer, address, work keywords or document number" /><button class="btn" id="all_jobs_refresh">Search</button>`;
 
     const list = document.createElement("div");
     let allJobsQuery = String(searchTerm || "").trim();
@@ -11080,7 +11097,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     function openAnyJobCard(job) {
       if (!job) return;
       const sourceLabel = String(job.source || "").toUpperCase();
-      if (sourceLabel.startsWith("LEGACY") || !job.id) {
+      if (sourceLabel !== "CURRENT" || !job.id) {
         openDrawer(`Legacy Job ${job.job_number || "Details"}`, async (drawerBody) => {
           const card = document.createElement("div");
           card.className = "card";
@@ -11151,6 +11168,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const row = document.createElement("div");
         row.className = "jobrow";
         row.style.cursor = "pointer";
+        row.tabIndex = 0;
+        row.setAttribute("role","button");
+        row.onkeydown = e => { if(e.key==="Enter" || e.key===" "){ e.preventDefault(); openAnyJobCard(j); } };
         const customer = j.customer || j.customer_name || "Job";
         const estimate = cleanDocRef(j.estimate_number || j.estimate_no || "");
         const invoice = cleanDocRef(j.invoice_number || j.invoice_no || "");
@@ -11161,6 +11181,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             <div style="display:flex; gap:8px; align-items:center;"><span class="badge">${escapeHtml(sourceLabel)}</span></div>
           </div>
           <div class="jobrow-addr">${escapeHtml(j.date || j.date_display || "")} - ${escapeHtml(j.address || "")}</div>
+          <div class="pds635-callout">${escapeHtml(j.description || j.job_notes || j.work_performed || j.tech_notes || (j.completion_forms||[]).slice().reverse().find(f=>f?.tech_notes)?.tech_notes || "")}</div>
           <div class="hint" style="margin-top:6px; font-weight:900;">Estimate: ${formatDocRefDisplay(estimate)} | Invoice: ${formatDocRefDisplay(invoice)} | PO: ${formatDocRefDisplay(j.po_number || j.po_no || "")}</div>
         `;
         row.addEventListener("click", () => openAnyJobCard(j));
@@ -11168,10 +11189,22 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       });
     }
 
+    let sequence = 0;
     async function refresh() {
-      const jobs = await apiListAllJobs({ q: allJobsQuery, limit: 5000 }).catch(() => []);
-      renderRows(jobs);
-      refreshBadges();
+      const search = ++sequence;
+      try {
+        const jobs = await apiListAllJobs({q:allJobsQuery,limit:5000});
+        if(search!==sequence || !root.isConnected)return;
+        renderRows(jobs);
+        if(archiveId){
+          const record=jobs.find(j=>String(j.id)===archiveId && j.source!=="CURRENT");
+          archiveId="";
+          if(record)openAnyJobCard(record);
+        }
+        refreshBadges();
+      } catch(error) {
+        if(search===sequence)list.textContent="Could not load job history. "+error.message;
+      }
     }
 
     root.appendChild(searchWrap);
@@ -11180,6 +11213,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     workspaceBody.appendChild(root);
 
     const allJobsInput = searchWrap.querySelector("#all_jobs_search");
+    allJobsInput.value = allJobsQuery;
     const allJobsBtn = searchWrap.querySelector("#all_jobs_refresh");
     allJobsInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -11832,10 +11866,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             const catCell=document.createElement("td");const dropdown=document.createElement("select");dropdown.className="input";dropdown.setAttribute("aria-label","Change transaction category");
             const options=[...new Set([tx.category||"",...(window.__doorksAcctCategories||[]),"Parts & Materials","Tools & Equipment","Fuel","Vehicle Maintenance","Office Supplies","Shipping & Freight","Meals","Travel","Stock / Inventory","Business & Licensing Fees","Other","Card Payment / Transfer","Refund / Credit","Personal / Nonbusiness","Uncategorized"])];
             for(const c of options){const o=document.createElement("option");o.value=c;o.textContent=c||"Uncategorized";dropdown.appendChild(o);}dropdown.value=tx.category||"";
-            dropdown.addEventListener("change",async()=>{dropdown.disabled=true;const previous=tx.category;try{const updated=txs.map((t,i)=>i===txIndex?{...t,category:dropdown.value}:t);await fetchJSON(`/accounting/statements/${encodeURIComponent(item.id)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({...item,transactions:updated})});tx.category=dropdown.value;txs[txIndex]={...txs[txIndex],category:dropdown.value};tr.children[5].textContent=dropdown.value;dropdown.title="Saved";}catch(e){dropdown.value=previous||"";alert(`Category update failed: ${e.message||e}`);}finally{dropdown.disabled=false;}});
+            dropdown.addEventListener("change",async()=>{dropdown.disabled=true;const previous=tx.category;try{await PDSReview635.charge(item.id,txIndex,tx,{category:dropdown.value});tx.category=dropdown.value;txs[txIndex]={...txs[txIndex],category:dropdown.value};tr.children[5].textContent=dropdown.value;dropdown.title="Saved";}catch(e){dropdown.value=previous||"";alert(`Category update failed: ${e.message||e}`);}finally{dropdown.disabled=false;}});
             catCell.appendChild(dropdown);tr.appendChild(catCell);
             const excludeCell=document.createElement("td");excludeCell.style.padding="6px";const exclude=document.createElement("input");exclude.type="checkbox";exclude.checked=!!tx.exclude_from_expenses;exclude.setAttribute("aria-label","Exclude this transaction from totals");
-            exclude.addEventListener("change",async()=>{exclude.disabled=true;const previous=!!tx.exclude_from_expenses;try{const updated=txs.map((t,i)=>i===txIndex?{...t,exclude_from_expenses:exclude.checked}:t);await fetchJSON(`/accounting/statements/${encodeURIComponent(item.id)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({...item,transactions:updated})});tx.exclude_from_expenses=exclude.checked;txs[txIndex]={...txs[txIndex],exclude_from_expenses:exclude.checked};tr.style.opacity=exclude.checked?"0.5":"1";toggle.textContent=`View ${txs.length} transactions — included net $${txs.filter(t=>!t.exclude_from_expenses).reduce((sum,t)=>sum+Number(t.amount||0),0).toFixed(2)}`;}catch(e){exclude.checked=previous;alert(`Could not save exclusion: ${e.message||e}`);}finally{exclude.disabled=false;}});
+            exclude.addEventListener("change",async()=>{exclude.disabled=true;const previous=!!tx.exclude_from_expenses;try{await PDSReview635.charge(item.id,txIndex,tx,{exclude_from_expenses:exclude.checked});tx.exclude_from_expenses=exclude.checked;txs[txIndex]={...txs[txIndex],exclude_from_expenses:exclude.checked};tr.style.opacity=exclude.checked?"0.5":"1";toggle.textContent=`View ${txs.length} transactions — included net $${txs.filter(t=>!t.exclude_from_expenses).reduce((sum,t)=>sum+Number(t.amount||0),0).toFixed(2)}`;}catch(e){exclude.checked=previous;alert(`Could not save exclusion: ${e.message||e}`);}finally{exclude.disabled=false;}});
             excludeCell.appendChild(exclude);tr.appendChild(excludeCell);if(exclude.checked)tr.style.opacity="0.5";table.appendChild(tr);}
           if(!txs.length){const p=document.createElement("p");p.className="hint";p.textContent="No transactions were saved for this statement. Select Edit to inspect the saved JSON.";wrap.appendChild(p);}
           wrap.appendChild(table);detail.appendChild(wrap);row.appendChild(detail);
@@ -11865,6 +11899,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     };
     const draw=async()=>{const res=await fetchJSON(`/accounting/${kind}`);cachedItems=Array.isArray(res.items)?res.items:[];drawSaved();};
     function editRecord(item) {
+      if(kind==='statements')form._originalTransactions=structuredClone(item.transactions||[]);
       for(const [key,input] of Object.entries(inputs))input.value=item[key]??"";
       if(lines)lines.value=JSON.stringify(item[kind==="receiving"?"lines":"transactions"]||[],null,2);
       delete form.dataset.fromIssuedInvoice;form.dataset.editId=item.id;save.textContent="Update Record";
@@ -11877,6 +11912,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const payload=Object.fromEntries(Object.entries(inputs).map(([k,input])=>[k,input.value]));
         if(form.dataset.fromIssuedInvoice && !form.dataset.editId)payload.from_issued_invoice=true;
         if(lines)payload[kind==="receiving"?"lines":"transactions"]=JSON.parse(lines.value||"[]");
+        if(kind==='statements'&&form.dataset.editId)payload.expected_transactions=form._originalTransactions;
         const id=form.dataset.editId;const url=id?`/accounting/${kind}/${encodeURIComponent(id)}`:`/accounting/${kind}`;
         const result=await fetchJSON(url,{method:id?"PATCH":"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
         if(form._upload?.files?.length){const body=new FormData();body.append("file",form._upload.files[0]);const resp=await fetch(`/accounting/${kind}/${encodeURIComponent(result.item.id)}/file`,{method:"POST",credentials:"same-origin",body});if(!resp.ok)throw Error("Record saved, but original attachment upload failed");}
@@ -12986,6 +13022,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           }
           receiptRows(group.rows,category);
         }
+        const itemBreakdown=make('details','');itemBreakdown.className='pds635-details';
+        make('summary','Spending by purchased item category',itemBreakdown);
+        for(const [name,value] of PDSReview635.allocations(authorized))metric(name,money(value/100),itemBreakdown);
         if(!authorized.length)make('p','No authorized expenditures in this period.',breakdown);
         const people=make('details','');people.className='pds-expense-secondary';
         make('summary','Spending by employee',people);
@@ -13006,6 +13045,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const uploadForm=document.createElement("form");uploadForm.style.marginTop="12px";
         uploadForm.innerHTML=`<div class="grid2"><label>Type<select class="input" name="document_type"><option value="Receipt">Receipt</option><option value="Packing Slip">Packing Slip</option></select></label><label>Related Job #<input class="input" name="job_number"></label><label>Related PO #<input class="input" name="po_number"></label><label>Date<input class="input" type="date" name="date" required></label><label>Employee<input class="input" name="employee" required></label><label>Vendor<input class="input" name="vendor" required></label><label>Amount ($)<input class="input" type="number" min="0" step="0.01" name="amount" required></label><label>Card last 4<input class="input" name="card_last4" maxlength="4" pattern="[0-9]{4}"></label><label>Receipt / Slip #<input class="input" name="receipt_number"></label><label>Category<select class="input" name="category"></select></label></div><label>Notes<textarea class="input" name="notes" rows="2"></textarea></label><label>Photo / PDF<input class="input" type="file" name="file" accept="image/*,application/pdf" required></label><p class="hint" data-receipt-status>Select a file for AI reading. Review before saving. No receiving or accounting posting is automatic.</p><button class="btn btn-orange" type="submit">Save Receipt</button>`;
         uploadBox.appendChild(uploadForm);host.appendChild(uploadBox);
+        PDSReview635.receiptEditor(uploadForm);
         const receiptStatus=uploadForm.querySelector('[data-receipt-status]');
         uploadForm.elements.document_type.onchange=()=>{
           const isSlip=uploadForm.elements.document_type.value==='Packing Slip';
@@ -13022,8 +13062,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           try{const fd=new FormData();fd.append("file",file);const response=await fetch("/receipts/extract",{method:"POST",credentials:"same-origin",body:fd});const data=await response.json();if(!response.ok)throw Error(data.detail||"Could not read receipt");
             if(uploadForm.elements.file.files?.[0]!==file)return;
             const fields=data.fields||{};
+            uploadForm.reviewExpenses(fields);
             for(const k of ["vendor","amount","receipt_number","card_last4"]){if(fields[k]&&!uploadForm.elements[k].value)uploadForm.elements[k].value=String(fields[k]);}
             if(fields.date&&uploadForm.elements.date.value===new Date().toISOString().slice(0,10))uploadForm.elements.date.value=fields.date;
+            uploadForm.elements.amount.dispatchEvent(new Event('input'));
             receiptStatus.textContent=Object.keys(fields).length
               ? "AI extraction complete. Check all fields against the receipt before saving."
               : (data.message||"AI did not return fields. Check model setup or enter manually.");
@@ -13074,7 +13116,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               }
               const save=document.createElement("button");save.className="btn btn-orange";save.textContent="Save Changes";editor.appendChild(save);
               const cancel=document.createElement("button");cancel.type="button";cancel.className="btn";cancel.textContent="Cancel";cancel.addEventListener("click",()=>editor.remove());editor.appendChild(cancel);
-              editor.addEventListener("submit",async e=>{e.preventDefault();save.disabled=true;try{const values=Object.fromEntries(new FormData(editor).entries());await fetchJSON(`/receipts/${encodeURIComponent(r.id)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(values)});await renderAccountingView("receipts");}catch(err){alert(`Could not save: ${err.message||err}`);save.disabled=false;}});
+              if(r.document_type!=="Packing Slip") PDSReview635.receiptEditor(editor,r);
+              editor.addEventListener("submit",async e=>{e.preventDefault();save.disabled=true;try{const values=Object.fromEntries(new FormData(editor).entries());values.expected_version=r.updated_at||r.created_at||"";await fetchJSON(`/receipts/${encodeURIComponent(r.id)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(values)});await renderAccountingView("receipts");}catch(err){alert(`Could not save: ${err.message||err}`);save.disabled=false;}});
               line.appendChild(editor);
             });
             const view=document.createElement("a");view.href=`/receipts/${encodeURIComponent(r.id)}/file`;view.target="_blank";view.rel="noopener";view.textContent="Open original";view.style.marginLeft="12px";
@@ -13219,6 +13262,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       if(fileLabel&&fileLabel.classList.contains('label'))readerPanel.insertBefore(fileLabel,fileInput);
       form.insertBefore(readerPanel,formGrid);
     }
+    PDSReview635.receiptEditor(form);
     const receiptFileInput = form.elements.file;
     card.querySelector("#receipt_ai_read").addEventListener("click", async () => {
       const file = receiptFileInput.files?.[0];
@@ -13234,6 +13278,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         if (receiptFileInput.files?.[0] !== selectedFile) return;
         if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
         const fields = result.fields || {};
+        form.reviewExpenses(fields);
         const populated = [];
         if (['Receipt','Packing Slip'].includes(fields.document_type)) {
           form.elements.document_type.value=fields.document_type;
@@ -13250,6 +13295,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           form.elements.date.value = fields.date;
           if (!populated.includes("date")) populated.push("date");
         }
+        form.reviewExpenses({});
         status.textContent = populated.length
           ? `Read ${populated.join(", ")}. Please verify against the receipt before saving.`
           : (result.message || "Could not identify fields automatically. Please enter them manually.");
@@ -14902,6 +14948,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           information.append(warning);
         }
         card.append(heading, summary, information);
+        if(isOfficeUser()) PDSReview635.teamPanel(card);
         const groups = new Map();
         for (const item of report.items) {
           const employee = typeof item.employee === "string" && item.employee ? item.employee : "Unassigned";
@@ -17228,6 +17275,15 @@ function serializeDocItems(items, laborOnly) {
       if(!draftCheck){alert('Shared document draft validation is unavailable. Please reload.');return;}
       if(!draftCheck.valid){alert(draftCheck.errors.join("\n"));return;}
       assertMosesDocumentScope();
+      if(docType==='estimate' && activePlatform==='pds'){
+        const decision=await PDSReview635.reviewEstimate(enteredDocItems(),apiListParts);
+        if(decision===null)return;
+        for(const change of decision){
+          const def=commonCharges.find(option=>option.code===change.code);
+          if(def)insertItem({...def,qty:change.qty,rate:change.rate??def.rate});
+        }
+        assertMosesDocumentScope();
+      }
       const payload = buildCurrentDocPayloadForExport(); const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || {...payload,type:docType}; assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
 if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(ctx.mosesOfficeDraft.draft_id)+'/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:ctx.mosesOfficeDraft.version,document_id:resp.doc?.filename||''})});}catch(linkError){console.warn('Document saved; working draft linkage needs review',linkError);}}
         const changes={};
@@ -18841,7 +18897,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     })();
   }
 
-  function renderDoorLogsView() {
+  function renderDoorLogsView(initialSearch="", intake=false, sourceText="", sourceFile=null) {
     setNavActive(navDoorLogs);
     setActiveChip("Job Flow");
     setWorkspace("Door Records");
@@ -18851,29 +18907,36 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     card.className = "card";
     card.innerHTML = `
       <h3>Door Records</h3>
-      <div class="hint">Track specific openings by customer, address, project, and job number.</div>
+      <div><input type="search" class="input" id="dl_search" aria-label="Search openings" placeholder="Customer, site, opening, serial number or service history"></div>
+      <details class="pds635-details" id="dl_editor"><summary>Add an opening</summary>
       <div class="grid2" style="margin-top:12px;">
         <div style="position:relative;"><div class="label">Customer</div><input class="input" id="dl_customer" list="dl_customer_list" autocomplete="off" /><datalist id="dl_customer_list"></datalist><div id="dl_customer_results" style="display:none; position:absolute; left:0; right:0; top:100%; z-index:20; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:6px;"></div></div>
         <div><div class="label">Address</div><input class="input" id="dl_address" /></div>
         <div><div class="label">Project</div><input class="input" id="dl_project" /></div>
         <div><div class="label">Job #</div><input class="input" id="dl_job_number" /></div>
         <div><div class="label">Door Location</div><input class="input" id="dl_location" /></div>
-        <div><div class="label">Door ID</div><input class="input" id="dl_door_id" placeholder="Required searchable door identifier" /></div>
+        <div><div class="label">Door label (optional)</div><input class="input" id="dl_door_id" placeholder="Site label or opening number" /></div>
         <div><div class="label">Door Type</div><select class="input" id="dl_door_type"><option value="">Select Door Type --</option><option>Automatic Door</option><option>Man Door</option><option>Storefront Door</option><option>Herculite Door</option><option>Roll Up</option><option>Glass</option><option>Roll/Swing Gate</option><option>Other</option></select></div>
 
         <div><div class="label">Manufacturer</div><input class="input" id="dl_manufacturer" /></div>
         <div><div class="label">Model</div><input class="input" id="dl_model" /></div>
+        <label>Documented weight (optional)<input class="input" id="dl_weight" placeholder="Value and units"></label>
+        <label>Opening photos<input id="dl_photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
         <div><div class="label">Serial Number</div><input class="input" id="dl_serial" /></div>
       </div>
       <div style="margin-top:10px;"><div class="label">Notes</div><textarea id="dl_notes"></textarea></div>
       <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn btn-orange" id="dl_save" style="width:auto;max-width:max-content;min-height:42px;padding:10px 18px">Save Door Record</button>
         <button class="btn" id="dl_clear">Clear</button>
-        <button class="btn" id="dl_print">Print Results</button>
+
       </div>
-      <div style="margin-top:12px;"><input class="input" id="dl_search" placeholder="Search customer, address, door location, door ID, notes..." /></div>
+      </details><button class="btn" id="dl_print">Print results</button>
       <div id="dl_list" style="display:grid; gap:8px; margin-top:12px;"></div>
     `;
+    card.classList.add('pds635-door');
+    const editor=card.querySelector('#dl_editor'),photoInput=card.querySelector('#dl_photos');
+    card.querySelector('#dl_search').value=typeof initialSearch==='string'?initialSearch:'';
+    editor.open=intake===true;
     // Moses-assisted door record intake is draft-only; no door is saved until Save Door Record.
     const doorAi=document.createElement('details');doorAi.className='card';doorAi.style.cssText='padding:12px;margin:14px 0';
     const doorAiTitle=document.createElement('summary');doorAiTitle.style.cssText='cursor:pointer;font-weight:750';doorAiTitle.textContent='✨ Moses Door Intake · Notes, voice, photo or PDF';doorAi.append(doorAiTitle);
@@ -18897,13 +18960,18 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         suggested=result.fields||{};review.textContent=Object.entries(suggested).filter(([k,v])=>v).map(([k,v])=>k.replaceAll('_',' ')+': '+v).join('\n')||'No reliable fields found.';
         review.hidden=false;apply.disabled=false;aiStatus.textContent='Review the suggestions before applying. Missing fields remain blank. Nothing has been saved.';
       }catch(err){aiStatus.textContent='Moses preview unavailable: '+(err.message||err)+'. Continue manually.';}finally{preview.disabled=false;}};
-    apply.onclick=()=>{if(!suggested)return;const fields={customer:'dl_customer',address:'dl_address',project:'dl_project',job_number:'dl_job_number',door_location:'dl_location',door_id:'dl_door_id',door_type:'dl_door_type',manufacturer:'dl_manufacturer',model:'dl_model',serial_number:'dl_serial',notes:'dl_notes'};
+    apply.onclick=()=>{if(!suggested)return;const fields={customer:'dl_customer',address:'dl_address',project:'dl_project',job_number:'dl_job_number',door_location:'dl_location',door_id:'dl_door_id',door_type:'dl_door_type',manufacturer:'dl_manufacturer',model:'dl_model',serial_number:'dl_serial',door_weight:'dl_weight',notes:'dl_notes'};
       for(const [name,id] of Object.entries(fields)){const value=String(suggested[name]||'').trim(),input=card.querySelector('#'+id);if(!value||!input)continue;
         if(input.tagName==='SELECT'&&![...input.options].some(o=>o.value===value))continue;
         if(input.value.trim()&&!confirm('Replace existing '+name.replaceAll('_',' ')+' with the reviewed Moses suggestion?'))continue;
         input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}
       aiStatus.textContent='Suggestions applied locally. Review and select Save Door Record when ready.';};
-    aiActions.append(voice,preview,apply);doorAiForm.append(aiNotes,aiFile,aiActions,aiStatus,review);doorAi.append(doorAiForm);
+    aiNotes.value=sourceText||'';doorAi.open=intake===true;
+    const keep=elDoorKeep();
+    function elDoorKeep(){const label=document.createElement('label'),checkbox=document.createElement('input');checkbox.type='checkbox';label.append(checkbox,' Save source photo with opening');return label;}
+    aiFile.onchange=()=>{keep.firstChild.checked=!!aiFile.files?.[0]?.type.startsWith('image/');suggested=null;apply.disabled=true;review.hidden=true;};
+    if(sourceFile){const transfer=new DataTransfer();transfer.items.add(sourceFile);aiFile.files=transfer.files;aiFile.dispatchEvent(new Event('change'));}
+    aiActions.append(voice,preview,apply);doorAiForm.append(aiNotes,aiFile,keep,aiActions,aiStatus,review);doorAi.append(doorAiForm);
     card.querySelector('#dl_save').parentElement.before(doorAi);
     root.appendChild(card);
     workspaceBody.innerHTML = "";
@@ -18926,11 +18994,15 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         manufacturer: card.querySelector("#dl_manufacturer").value.trim(),
         model: card.querySelector("#dl_model").value.trim(),
         serial_number: card.querySelector("#dl_serial").value.trim(),
+        door_weight: card.querySelector("#dl_weight").value.trim(),
         notes: card.querySelector("#dl_notes").value.trim(),
       };
     }
     function fillForm(item) {
       editId = item && item.id ? item.id : "";
+      editor.querySelector("summary").textContent=editId?"Edit opening":"Add an opening";
+      card.querySelector("#dl_weight").value=item?.door_weight||"";
+      photoInput.value=aiFile.value=aiNotes.value="";suggested=null;apply.disabled=true;review.hidden=true;aiStatus.textContent="";keep.firstChild.checked=false;
       card.querySelector("#dl_customer").value = item?.customer || "";
       card.querySelector("#dl_address").value = item?.address || "";
       card.querySelector("#dl_project").value = item?.project || "";
@@ -18948,7 +19020,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const history = Array.isArray(item.history) ? item.history : [];
       const historyText = history.map(entry => [entry.job_number, entry.technician, entry.date, entry.summary, entry.parts_used, entry.recommendations, entry.door_location, entry.door_type].join(" ")).join(" ");
       const hay = [item.customer, item.address, item.project, item.job_number, item.door_location, item.door_id, item.door_type, item.manufacturer, item.model, item.serial_number, item.notes, historyText].join(" ").toLowerCase();
-      return !q || hay.includes(q);
+      return !q || q.split(/\s+/).every(token=>hay.includes(token));
     }
     async function openDoorHistoryJob(entry) {
       if (!entry || !entry.job_id) return;
@@ -18980,14 +19052,15 @@ function openEstimateDrawer(job, container = null, ctx = null) {
             ${entry.summary ? `<div style="margin-top:5px;">${escapeHtml(entry.summary)}</div>` : ""}
             ${entry.parts_used ? `<div class="hint" style="margin-top:4px;"><strong>Parts:</strong> ${escapeHtml(entry.parts_used)}</div>` : ""}
             ${entry.recommendations ? `<div class="hint" style="margin-top:4px;"><strong>Recommendations:</strong> ${escapeHtml(entry.recommendations)}</div>` : ""}
-            ${entry.job_id ? `<button class="btn" data-door-history-index="${index}" style="margin-top:7px;">Open Job / Completion Form</button>` : ""}
+            ${entry.job_id ? `<button class="btn" data-door-history-index="${index}" style="margin-top:7px;">Open source job</button>` : ""}
           </div>`).join("") : `<div class="hint" style="margin-top:8px;">No linked completion-form history yet.</div>`;
         row.innerHTML = `
-          <div class="jobrow-top"><div class="jobrow-name">${escapeHtml(item.customer || "Door Record")}</div><div class="badge">Active</div></div>
+          <div class="jobrow-top"><div class="jobrow-name">${escapeHtml(item.customer || "Door Record")}</div><strong>${escapeHtml(item.door_location || item.door_id || "Opening")}</strong></div>
           <div class="jobrow-addr">${escapeHtml(item.address || "")}</div>
           <div class="hint">Door: ${escapeHtml(item.door_id || "—")} | ${escapeHtml(item.door_location || "—")} | ${escapeHtml(item.door_type || "—")}</div>
           <div class="hint">Manufacturer: ${escapeHtml(item.manufacturer || "—")} | Model: ${escapeHtml(item.model || "—")} | Serial: ${escapeHtml(item.serial_number || "—")}</div>
-          <div class="hint">Latest Job #: ${escapeHtml(item.job_number || "—")} | History Entries: ${history.length}</div>
+          <div class="hint">${escapeHtml([item.door_weight,item.last_service_date&&"Last serviced "+item.last_service_date,item.last_technician].filter(Boolean).join(" · "))}</div>
+          ${item.notes?`<p>${escapeHtml(item.notes)}</p>`:""}
           <details style="margin-top:8px;"><summary style="cursor:pointer; font-weight:800;">Service History (${history.length})</summary>${historyHtml}</details>`;
         row.querySelectorAll("button[data-door-history-index]").forEach(btn => {
           btn.addEventListener("click", () => openDoorHistoryJob(history[Number(btn.dataset.doorHistoryIndex)]));
@@ -18996,7 +19069,13 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         actions.style.display = "flex"; actions.style.gap = "8px"; actions.style.marginTop = "8px";
         const edit = document.createElement("button"); edit.className = "btn"; edit.textContent = "Edit"; edit.addEventListener("click", ()=> fillForm(item));
         const del = document.createElement("button"); del.className = "btn"; del.textContent = "Delete"; del.addEventListener("click", async ()=> { if (!confirm("Delete this door record and its linked history?")) return; await apiDeleteDoorLog(item.id); await load(); });
-        actions.append(edit, del); row.appendChild(actions); list.appendChild(row);
+        edit.onclick=()=>{editor.open=true;editor.scrollIntoView({block:'start'});};
+        const photos=document.createElement('div');photos.className='pds635-photos';
+        for(const photo of item.photos||[]){
+          const a=document.createElement('a');a.href='/door-logs/'+encodeURIComponent(item.id)+'/photos/'+encodeURIComponent(photo.id);a.target='_blank';a.rel='noopener';
+          const image=document.createElement('img');image.src=a.href;image.alt=photo.name||'Opening photo';image.loading='lazy';a.append(image);photos.append(a);
+        }
+        row.append(photos);actions.append(edit, del); row.appendChild(actions); list.appendChild(row);
       });
     }
     let customers = [];
@@ -19051,7 +19130,9 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       if (addr && !card.querySelector("#dl_address").value.trim()) card.querySelector("#dl_address").value = addr;
     }
     async function load() {
-      const data = await apiListDoorLogs().catch(() => []);
+      let data;
+      try { data = await apiListDoorLogs(); }
+      catch(error){ list.textContent="Could not load door records. "+error.message; return; }
       allLogs = Array.isArray(data) ? data : [];
       customers = await apiListCustomers().catch(() => []);
       knownAddresses = await apiListAddresses({ limit: 1500 }).catch(() => []);
@@ -19064,11 +19145,22 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     card.querySelector("#dl_customer").addEventListener("blur", ()=> setTimeout(() => { autofillCustomerAddress(); hideCustomerResults(); }, 150));
     card.querySelector("#dl_save").addEventListener("click", async ()=> {
       const payload = readForm();
-      if (!payload.door_id) { alert("Door ID is required so each individual door can be tracked and searched."); return; }
+      if (!payload.door_id && !payload.door_location) { alert("Enter an opening location or site label."); return; }
       if (!payload.customer && !payload.address && !payload.project && !payload.job_number && !payload.door_location) { alert("Enter at least customer, address, project, job number, or door location."); return; }
-      if (editId) await apiUpdateDoorLog(editId, payload); else await apiCreateDoorLog(payload);
-      clearForm();
-      await load();
+      const save=card.querySelector('#dl_save');if(save.disabled)return;save.disabled=true;
+      let saved=false;
+      try{
+        const result=editId?await apiUpdateDoorLog(editId,payload):await apiCreateDoorLog(payload);
+        editId=result.id;saved=true;
+        const files=Array.from(photoInput.files);
+        if(keep.firstChild.checked && aiFile.files?.[0])files.push(aiFile.files[0]);
+        for(const file of files){
+          const data=new FormData();data.append('file',file);
+          await fetchJSON('/door-logs/'+encodeURIComponent(editId)+'/photos',{method:'POST',body:data});
+        }
+        clearForm();editor.open=false;await load();
+      }catch(error){alert((saved?'Opening saved. Photo upload needs attention. Retry Save to finish. ':'Could not save opening. ')+error.message);}
+      finally{save.disabled=false;}
     });
     card.querySelector("#dl_clear").addEventListener("click", clearForm);
     card.querySelector("#dl_search").addEventListener("input", renderList);
@@ -20070,7 +20162,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
   if (navContacts) navContacts.addEventListener("click", renderContactsView);
   if (navPartsList) navPartsList.addEventListener("click", renderPartsListView);
   document.getElementById('navTechnicalLibrary')?.addEventListener('click',()=>window.open('/pds/technical-documents','_blank','noopener'));
-  if (navDoorLogs) navDoorLogs.addEventListener("click", renderDoorLogsView);
+  if (navDoorLogs) navDoorLogs.addEventListener("click", () => renderDoorLogsView());
 
 
 

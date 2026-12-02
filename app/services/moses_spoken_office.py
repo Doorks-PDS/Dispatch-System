@@ -7,6 +7,11 @@ INBOX = re.compile(r"\b(?:got|received|forwarded|read) (?:an? |this |the )?(?:em
 REQUEST = re.compile(r"(?:^|[,;.!?]\s*|\s+(?:so|and)\s+)(?:(?:hey|okay|ok|moses)[, ]+)*(?:(?:can|could|would|will) (?:you|we)|please|I (?:need|want) you to|let's)\s+", re.I)
 
 
+def leading_hesitations(message):
+    # Strip vocal pauses only at the beginning, preserving the actual request and quoted text.
+    return re.sub(r"^(?:(?:um+|uh+|erm+|you know)\b[, ]*)+", "", message, flags=re.I)
+
+
 def own_words(message):
     """Forwarded words can supply context. Only an instruction outside a quotation can start work."""
     intro = INBOX.search(message)
@@ -66,10 +71,12 @@ def refine_scope(message, previous):
 def decision(t):
     if not t or not t.get("review"):
         return None
-    action = {"reception_intake":"create ticket", "business_email":"send email", "update":"send text" if t["fields"].get("channel")=="sms" else "send email",
+    action = {"warranty_callback":"save warranty return", "reception_intake":"create ticket", "business_email":"send email", "update":"send text" if t["fields"].get("channel")=="sms" else "send email",
               "send":"send email","move":"move visit","schedule":"save schedule","estimate":"save estimate",
               "invoice":"save draft","purchase_order":"save draft","crew":"send schedules","ticket_po":"update PO","ticket_contact":"update contact",
               "ticket_detail":"update ticket","form":"file form","personal_timecard":"save timecard","personal_leave":"request time off"}.get(t["kind"], "confirm")
+    if t["kind"] == "dispatch_board":
+        action = "send schedules" if t["fields"].get("phase") == "send" else "save schedule"
     if t["kind"] == "reminder_notes":
         action = "send schedules" if t["fields"].get("phase") == "send" else "save notes"
     return {"approve":"Yes, " + action, "decline":"No, cancel"}

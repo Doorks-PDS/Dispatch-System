@@ -85,11 +85,17 @@ def suggested_intent(message):
 
 
 def intent(message):
-    from app.services import moses_ticket_pair, moses_pds_accounts
+    from app.services import pds_service_history, moses_ticket_pair, moses_pds_accounts
+    history_kind = pds_service_history.kind(message)
+    if history_kind:
+        return history_kind
     from app.services import moses_reminder_notes
     from app.services.moses_reception_intake import COMMAND
     if COMMAND.match(message):
         return "reception_intake"
+    from app.services import moses_dispatch_board
+    if moses_dispatch_board.matches(message):
+        return 'dispatch_board'
     if moses_reminder_notes.matches(message):
         return 'reminder_notes'
     if moses_ticket_pair.commands(message):
@@ -196,12 +202,12 @@ def employee(request, message, mine=False):
     return (rows[0] if len(rows) == 1 else None), [e["name"] for e in rows]
 
 
-def visible_job(request, job):
+def visible_job(request, job, person=None):
     if not job or request.state.auth_role not in ROLES:
         return False
     if request.state.auth_role in OFFICE:
         return True
-    emp, _ = employee(request, "", True)
+    emp = person if person is not None else employee(request, "", True)[0]
     ids = [job.get("assigned_lead_id")]
     for field in ("assigned_employee_ids", "assigned_technician_ids"):
         ids.extend(job.get(field) or [])
@@ -481,20 +487,31 @@ def handle(request, payload):
     original = m
     fingerprint = original + ("\0"+upload if upload else "")
     m = spoken.own_words(m)
+    m = spoken.leading_hesitations(m)
     if not m or spoken.quoted_only(m):
         return {"answer":"What would you like me to do with that message? For example, ask me to draft an estimate or update the contact.", "workspace":"pds"}
     if upload:
         from app.services.moses_chat_files import read
         read(request,upload,ctx.thread)
-    kind = intent(m) or ("attachment" if upload else "")
+    from app.services import pds_office_review, moses_work_list as work_list
+    steps=work_list.split(m,intent) if not upload else []
+    next_step=bool(work_list.NEXT.fullmatch(m))
+    clear_queue=bool(work_list.CLEAR.fullmatch(m))
+    if steps:
+        m=steps[0][1]
+    office_reply = pds_office_review.answer(request, m, upload)
+    from app.services import pds_service_history as service_history
+    kind = "office_lookup" if office_reply else intent(m) or ("attachment" if upload else "")
     semantic_fields = {}
     interpreted = False
     dated_lookup = not kind and schedule.lookup_intent(m)
     possible_change = dated_lookup and re.search(r"\b(?:let's|can we|could we|would you|instead|isn't going to work)\b",m,re.I)
-    if not path.exists() and not kind and (not dated_lookup or possible_change):
+    if not path.exists() and not kind and not (next_step or clear_queue) and (not dated_lookup or possible_change):
         kind,semantic_fields = suggested_intent(m)
         interpreted = True
     if not path.exists() and not kind and not dated_lookup:
+        if next_step or clear_queue:
+            return {"answer":"There are no queued requests in this chat.","task_version":0}
         if not ctx.version and YES.fullmatch(original) and not payload.action_context:
             return {"answer":"There’s no chat task waiting for approval.","task_version":0}
         if ctx.version:
@@ -514,7 +531,7 @@ def handle(request, payload):
             if saved.get("private_accounting"):
                 from app.routers.accounting_ledger import guard
                 guard(request, "pds")
-            if saved.get("crew_previews"):
+            if saved.get("crew_previews") or saved.get("dispatch_office"):
                 from app.services.pds_crew_reminders import guard
                 guard(request)
             return saved
@@ -534,6 +551,68 @@ def handle(request, payload):
                 "task_version": 0,
             }
         t = state.get("task")
+        queue=state.setdefault("work_list",[])
+        def queue_reply(text):
+            state["version"]+=1
+            response={"answer":text,"task_version":state["version"],"workspace":"pds"}
+            if t:
+                response["active_task"]=True
+                if spoken.decision(t):
+                    response["task_decision"]=spoken.decision(t)
+            elif queue:
+                response["task_choices"]=[{"label":"Start "+work_list.label(queue[0]["kind"]), "text":"next task"}]
+            state["last"]=response
+            state["receipts"][ctx.turn]={"input":fingerprint,"response":response}
+            state["receipts"]=dict(list(state["receipts"].items())[-12:])
+            atomic_write_text(path,json.dumps(state,ensure_ascii=False))
+            return response
+        if clear_queue:
+            count=len(queue)
+            queue.clear()
+            return queue_reply(f"Cleared {count} queued request(s).")
+        if next_step:
+            if t:
+                return queue_reply("Finish or cancel the current request first. Your other requests are still queued.")
+            if not queue:
+                return queue_reply("There are no queued requests in this chat.")
+            step=queue.pop(0)
+            if step["day"]!=office_today().isoformat() and re.search(r"\b(?:today|tomorrow|yesterday|next|this week)\b",step["text"],re.I):
+                return queue_reply("The dispatch day changed. Please restate this request with its intended date: "+step["text"])
+            kind,m=step["kind"],step["text"]
+            ctx=ctx.model_copy(update=step["context"])
+        if steps:
+            if len(queue)+len(steps)-1>12:
+                return queue_reply("Finish or clear the queued requests before adding this group.")
+            pointer={key:getattr(ctx,key,"") for key in ("job_id","visit_id","part_id")}
+            queue.extend({"kind":k,"text":text,"day":office_today().isoformat(),"context":pointer} for k,text in steps[1:])
+        prior_history = state.get("service_history") or {}
+        if prior_history and not kind and re.search(r"\b(?:how many|what|when|how much)\b",m,re.I) and (
+                service_history.FOLLOW.search(m) or re.fullmatch(r"(?:and )?(?:(?:what|how much) was the (?:estimate|quote|price)(?: for that)?|how many (?:doors|openings)(?: did we (?:test|service))?)[?.! ]*",m,re.I)):
+            kind = "service_history"
+            if not service_history.FOLLOW.search(m):
+                m += " for that job"
+        if kind in {"office_lookup","service_history"}:
+            if kind=="service_history":
+                answer, memo=service_history.lookup(request,m,prior_history,ctx.job_id)
+                state["service_history"]=memo
+            else:
+                answer=office_reply
+            if t:
+                state.setdefault("paused",{})[t["kind"]]=t
+                state["task"]=None
+                answer["task_choices"]=[{"label":"Resume "+t["kind"].replace("_"," "),"text":"resume "+t["kind"]},
+                                        {"label":"Cancel previous task","text":"dismiss paused "+t["kind"]}]
+            state["version"]+=1
+            answer.update(task_version=state["version"],workspace="pds",read_only=True)
+            # Subsequent retries must recheck access before displaying current business records.
+            saved={"answer":"Repeat the lookup to refresh the records.","workspace":"pds","task_version":state["version"]}
+            state["last"]=saved
+            state["receipts"][ctx.turn]={"input":fingerprint,"response":saved}
+            state["receipts"]=dict(list(state["receipts"].items())[-12:])
+            atomic_write_text(path,json.dumps(state,ensure_ascii=False))
+            return answer
+        if t and t["kind"]=="dispatch_board" and (not kind or kind in {"schedule","reminder_notes","crew"}):
+            kind="dispatch_board"
         if t and t["kind"] in {"crew","reminder_notes"}:
             from app.services import moses_reminder_notes as notes
             if t["kind"]=="crew" and (kind=="reminder_notes" or (not kind or kind in {"stock","schedule"}) and
@@ -542,6 +621,7 @@ def handle(request, payload):
                 t.update(review=False,wait="")
                 kind="reminder_notes"
             elif t["kind"]=="reminder_notes" and (not kind or kind in {"crew","schedule","stock"} or
+                    t.get("wait")=="board_names" and (not kind or re.search(r"\btech(?:nician)?s?\s+(?:\d|one|two|three|four|five|six|seven|eight)\b",m,re.I)) or
                     t.get("wait") in {"visit","name"} and re.fullmatch(r"[\w #.-]{1,64}",m)):
                 kind="reminder_notes"
         if t and t["kind"] == kind and kind in {"ticket_detail","ticket_po","ticket_contact"}:
@@ -620,7 +700,7 @@ def handle(request, payload):
             interpreted=True
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
-        schedule_answer = t and t["kind"] in {"schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
+        schedule_answer = t and t["kind"] in {"warranty_callback", "schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
         if lookup and not answering_email and not schedule_answer and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
             answer, memo = schedule.lookup(request, m, state.get("schedule"))
             state["schedule"] = memo
@@ -639,7 +719,7 @@ def handle(request, payload):
             return answer
         if not t and not kind and not interpreted and path.exists():
             kind,semantic_fields = suggested_intent(m)
-        resume = re.fullmatch(r"(?:resume|continue|go back to) (?:my |the |that )?(estimate|invoice|purchase_order|schedule|move|form|update|send|catalog|sick|crew|stock|return_visit|directory|skills|delivery|attachment|business_email|ticket_pair|supplier_bill|reception_intake|reminder_notes|report_csv|ticket_po|ticket_contact|ticket_detail|personal_leave|personal_timecard|employee_activity)(?: task| draft)?[.!]?",m,re.I)
+        resume = re.fullmatch(r"(?:resume|continue|go back to) (?:my |the |that )?(estimate|invoice|purchase_order|schedule|move|form|update|send|catalog|sick|crew|stock|return_visit|directory|skills|delivery|attachment|business_email|ticket_pair|supplier_bill|reception_intake|reminder_notes|report_csv|ticket_po|ticket_contact|ticket_detail|personal_leave|personal_timecard|employee_activity|warranty_callback|dispatch_board)(?: task| draft)?[.!]?",m,re.I)
         dismiss=re.fullmatch(r"dismiss paused ([a-z_]+)[.!]?",m,re.I)
         if dismiss and dismiss[1] in state.get("paused",{}):
             old=state["paused"].pop(dismiss[1])
@@ -658,6 +738,10 @@ def handle(request, payload):
         resuming = bool(resume and resume[1].lower() in state.get("paused", {}))
         repeat = bool(t and re.fullmatch(r"(?:answer|repeat|show)(?: me)? (?:the |your )?last question[.!?]?",m,re.I))
         if resuming or repeat:
+            target=state["paused"][resume[1].lower()] if resuming else t
+            if target and target["kind"]=="dispatch_board":
+                from app.routers.pds_scheduling import _dispatcher
+                _dispatcher(request)
             if resuming:
                 if t and t.get("proposal") and t["kind"] in {"update","send"}:
                     cancel_proposal(request,t)
@@ -716,7 +800,7 @@ def handle(request, payload):
         evidence=""
         update_yes = t and t["kind"] in {"ticket_detail","ticket_contact","ticket_po"} and re.fullmatch(
             r"yes[, ]+(?:please )?update (?:it|the ticket|the job)[.! ]*",original,re.I)
-        confirm = bool(YES.fullmatch(original) or update_yes) and t and t.get("review") and not upload
+        confirm = bool(YES.fullmatch(spoken.leading_hesitations(original)) or update_yes) and t and t.get("review") and not upload
         if t and cancel:
             if t.get("proposal") and t["kind"] in ("update", "send"):
                 cancel_proposal(request, t)
@@ -758,7 +842,15 @@ def handle(request, payload):
                 t["inputs"] = (t["inputs"] + [m])[-12:]
             try:
                 from app.services import moses_pds_intake as intake_tasks
-                if t["kind"] == "reception_intake":
+                if t["kind"] == "dispatch_board":
+                    from app.services.moses_dispatch_board import advance as build_board
+                    answer=build_board(request,t,m,confirm)
+                    schedule_changed=t.pop("board_saved",False)
+                elif t["kind"] == "warranty_callback":
+                    answer=service_history.callback(request,t,m,confirm,ctx.job_id,state.get("service_history"))
+                    updated_job=t.pop("updated_job",None)
+                    schedule_changed=bool(updated_job)
+                elif t["kind"] == "reception_intake":
                     from app.services.moses_reception_intake import advance as reception
                     answer=reception(request,t,m,confirm)
                     if confirm:
@@ -845,8 +937,8 @@ def handle(request, payload):
                     navigation=[{"target":"accounting","label":"Open Accounting Hub"}]
                     t["finished"]=True
                 elif t["kind"] == "supplier_quotes":
-                    from app.services.pds_supplier_quote_needs import queue
-                    data=queue(request)
+                    from app.services.pds_supplier_quote_needs import queue as supplier_queue
+                    data=supplier_queue(request)
                     rows=[j for j in data["items"] if any(n["status"]=="needed" for n in j["needs"])]
                     answer=f"{len(rows)} job(s) need supplier pricing." + "".join(
                         "\n"+j["customer"]+" · #"+j["job_number"]+" · "+", ".join(n["assembly"] for n in j["needs"] if n["status"]=="needed") for j in rows[:12])
@@ -895,7 +987,7 @@ def handle(request, payload):
                     choices.append({"label":"Schedule visit","text":"Plan return visit for job #"+t["schedule_number"]})
                 evidence=t.pop("evidence","")
                 preview_rows=t.pop("crew_previews",[])
-                if (confirm and t["kind"] not in {"ticket_pair","reminder_notes"}) or t.pop("finished", False):
+                if (confirm and t["kind"] not in {"ticket_pair","reminder_notes","dispatch_board"}) or t.pop("finished", False):
                     t = None
             except (HTTPException, ValueError) as exc:
                 answer = str(exc.detail if isinstance(exc, HTTPException) else exc)
@@ -923,6 +1015,8 @@ def handle(request, payload):
             response["business_email_id"] = mail_draft_id
         if paperwork_changed:
             response["paperwork_changed"]=True
+        if kind=="dispatch_board" or t and t.get("kind")=="dispatch_board":
+            response["dispatch_office"]=True
         if schedule_changed:
             response["schedule_changed"]=True
         if t:
@@ -952,6 +1046,13 @@ def handle(request, payload):
             response["catalog_part_updated"] = changed_part
         if t and t.get("draft_card"):
             response["document_drafts"] = [t["draft_card"]]
+        if queue and (steps or not t):
+            response["answer"]+="\nStill queued: "+" · ".join(work_list.label(step["kind"]) for step in queue)+"."
+            if not t:
+                response["answer"]+=" Say “next task” when ready."
+                response.setdefault("task_choices",[]).extend([
+                    {"label":"Start "+work_list.label(queue[0]["kind"]),"text":"next task"},
+                    {"label":"Clear remaining requests","text":"clear queued tasks"}])
         stored = response if not report_only else {**response,"answer":"Open the office report for current figures."}
         state.update(task=t, last=stored)
         state["receipts"][ctx.turn] = {"input": fingerprint, "response": stored}

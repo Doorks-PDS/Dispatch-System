@@ -31,7 +31,7 @@ class MosesTaskContext(BaseModel):
 
 class Message(BaseModel):
     task_context: MosesTaskContext | None = None
-    message: str=Field(min_length=1,max_length=1500)
+    message: str=Field(min_length=1,max_length=6000)
     history: list[dict[str, str]] = Field(default_factory=list, max_length=12)
     action_context: dict[str, str] = Field(default_factory=dict)
     job_context: MosesJobContext | None = None

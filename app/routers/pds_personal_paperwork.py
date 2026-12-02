@@ -48,7 +48,13 @@ def saved_form_kind(job, form):
     return "recommendation" if job.get("kind") == "sales_lead" else "completion"
 
 
-def pending(request, user, person, ledger, today):
+def pending(request, user, person, ledger, today, snapshot=None):
+    def records(name, path, label, key):
+        if snapshot is None:
+            return _records(path,label,key)
+        if name not in snapshot:
+            snapshot[name] = _records(path,label,key)
+        return snapshot[name]
     if today.weekday() >= 5:
         return []
     start = date.fromisoformat(ledger["start"])
@@ -56,7 +62,7 @@ def pending(request, user, person, ledger, today):
     if joined:
         start = max(start, joined.date())
     stores = request.app.state
-    jobs = _records(stores.calendar_store.path,"PDS dispatches","jobs")
+    jobs = records("jobs",stores.calendar_store.path,"PDS dispatches","jobs")
     completed = {}
     for job in jobs:
         if job.get("id"):
@@ -84,15 +90,15 @@ def pending(request, user, person, ledger, today):
         tasks.append(dict(kind="form",form_kind=form_kind,date=day,job_id=key[0],visit_id=key[1],number=visit.get("job_number",""),
                           customer=visit.get("customer",""),slot=slot["visit_label"],
                           order=slot.get("visit_order") or 0))
-    if request.state.auth_role not in FIELD_ROLES:
+    if (user.get("role") or person.get("role") or request.state.auth_role) not in FIELD_ROLES:
         return sorted(tasks, key=lambda t: (t["date"], t["order"], t["customer"]))
     # Older timecards and leave files identify the worker by name.
     names={str(n).casefold() for n in (person["name"],user.get("name")) if n}
-    cards = {r.get("date") for r in _records(stores.timecards_store.path,"Timecards","items")
+    cards = {r.get("date") for r in records("cards",stores.timecards_store.path,"Timecards","items")
              if (r.get("employee_id") == person["id"] if r.get("employee_id")
                  else str(r.get("technician_name") or "").casefold() in names)}
     leave=[(r["start_date"],r.get("end_date") or r["start_date"])
-          for r in _records(stores.timeoff_store.path,"Time off","items")
+          for r in records("leave",stores.timeoff_store.path,"Time off","items")
           if r.get("start_date") and (r.get("employee_id")==person["id"] if r.get("employee_id")
              else str(r.get("employee_name") or "").casefold() in names)
           and (r.get("status")=="approved" or (r.get("reason")=="sick" and r.get("status")=="pending"))]
@@ -110,6 +116,38 @@ def reminders(request: Request):
     user, person=employee(request)
     path=initialize(request.app.state.data_dir)
     return {"items":pending(request,user,person,state(path),office_today())}
+
+
+@router.get("/team")
+def team(request: Request):
+    from app.routers.pds_scheduling import _dispatcher, _people
+    _dispatcher(request)
+    stores = request.app.state
+    people = _people(request)
+    roster = stores.users_store.list_users() if getattr(stores,"users_store",None) else []
+    users = {str(user["id"]):user for user in roster}
+    ledger = state(initialize(stores.data_dir))
+    today = office_today()
+    jobs = _records(stores.calendar_store.path,"PDS dispatches","jobs")
+    snapshot = {"jobs":jobs}
+    tasks = {p["id"]: pending(request, users.get(p.get("login_user_id"),{}), p, ledger, today, snapshot)
+             for p in people}
+    shared = []
+    for job in jobs:
+        status = job.get("status")
+        assignments = []
+        if status in {"Quote", "Complete/Quote"}:
+            assignments.append(("estimate", job.get("quote_assigned_to")))
+        if status in {"To Be Invoiced","Complete","Complete/Quote"} and not job.get("invoice_number") and job.get("kind") != "sales_lead":
+            assignments.append(("invoice", job.get("invoice_assigned_to") or job.get("invoice_assignee") or job.get("office_assigned_to")))
+        for kind, assignee in assignments:
+            key = str(assignee or "").strip().casefold()
+            matches = [p for p in people if key and key in {p["id"].casefold(), p["name"].casefold(),
+                       p["name"].split()[0].casefold(), "".join(w[0] for w in p["name"].split()).casefold()}]
+            task = {"kind":kind,"job_id":job.get("id"),"number":job.get("job_number"),"customer":job.get("customer")}
+            (tasks[matches[0]["id"]] if len(matches)==1 else shared).append(task)
+    groups = [{"name":p["name"],"tasks":tasks[p["id"]]} for p in people if tasks[p["id"]]]
+    return {"date":today.isoformat(),"groups":sorted(groups,key=lambda row:row["name"]),"shared":shared}
 
 
 class Resolution(BaseModel):

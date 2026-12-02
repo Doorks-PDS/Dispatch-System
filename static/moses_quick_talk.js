@@ -104,8 +104,8 @@
         requireChat('The ticket or conversation changed. Review the current request in chat.');
         return;
       }
-      if (message.length>1500) {
-        answer.textContent='That recording exceeds the 1,500-character message limit. Tap the orb for a shorter request.';
+      if (message.length>6000) {
+        answer.textContent='That recording exceeds the 6,000-character message limit. Tap the orb for a shorter request.';
         status.textContent='';
         return;
       }
@@ -171,7 +171,12 @@
     document.addEventListener('visibilitychange',()=>{if (document.hidden) background();});
     window.addEventListener('pagehide',background);
     dock.hidden=launch.hidden;
-    return {sync, active, playbackFailed(){if (active() && spokenReply && voiceOn) replay.hidden=false;}};
+    return {sync, active, dock, recording:()=>capture.busy, async spokenTurn(message){
+      if (!available() || !canTalk() || !panel.hidden || working || busy()) return;
+      syncThread();show();
+      if (handoff) {full();return;}
+      await turn(message);
+    }, playbackFailed(){if (active() && spokenReply && voiceOn) replay.hidden=false;}};
   }
   window.MosesQuickTalk={mount};
 })();

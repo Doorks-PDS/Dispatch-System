@@ -48,6 +48,29 @@ def write(base,kind,items):
 
 def clean_text(v,n=150):return str(v or '').strip()[:n]
 
+from app.services import pds_receipt_lines as expenses
+
+
+def validate_links(request, statements, candidate, old=None):
+    from app.routers.receipts import _paths, _load
+    used = {charge["matched_receipt_id"] for st, _, charge in expenses.links(statements)
+            if st.get("id") != candidate.get("id")}
+    receipts = None
+    for line in candidate.get("transactions", []):
+        rid = line.get("matched_receipt_id")
+        if not rid:
+            continue
+        if rid in used:
+            raise HTTPException(409, "This receipt is already linked to another charge.")
+        used.add(rid)
+        if old and line in old.get("transactions", []):
+            continue
+        if receipts is None:
+            receipts = {r["id"]: r for r in _load(_paths(request)[1])}
+        if not expenses.matchable(line, receipts.get(rid, {})):
+            raise HTTPException(409, "Check the amount, posting date and card, or unlink this receipt.")
+
+
 def sanitize(kind, data):
     if not isinstance(data,dict):raise HTTPException(400,'Invalid record')
     if kind=='receiving':
@@ -83,6 +106,7 @@ def sanitize(kind, data):
             if not isinstance(line,dict):continue
             try:amount=round(float(line.get('amount') or 0),2)
             except (ValueError,TypeError):raise HTTPException(400,'Invalid transaction amount')
+            expenses.cents(amount)
             if abs(amount)>100000000:raise HTTPException(400,'Invalid transaction amount')
             result['transactions'].append({'date':clean_text(line.get('date'),20),'vendor':clean_text(line.get('vendor')),'employee':clean_text(line.get('employee')),'card_last4':clean_text(line.get('card_last4'),4),'receipt_number':clean_text(line.get('receipt_number')),'category':clean_text(line.get('category')),'amount':amount,'notes':clean_text(line.get('notes'),300),'exclude_from_expenses':line.get('exclude_from_expenses') is True,'matched_receipt_id':clean_text(line.get('matched_receipt_id'),64)})
         return result
@@ -136,6 +160,8 @@ async def create(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
                 return tuple(str(record.get(k) or '').strip().casefold() for k in ('customer','invoice_number'))
             if any(not old.get('deleted_at') and identity(old) == identity(item) for old in items):
                 raise HTTPException(409, 'This invoice is already tracked. Refresh receivables to open its record.')
+        if kind == "statements":
+            validate_links(request,items,item)
         items.append(item);write(base,kind,items)
     return {'ok':True,'item':item}
 
@@ -148,9 +174,49 @@ async def update(kind:str,item_id:str,request:Request,x_api_key:Optional[str]=He
         item=next((i for i in items if i.get('id')==item_id),None)
         if item is None:raise HTTPException(404,'Record not found')
         combined={**item,**changes};clean=sanitize(kind,combined)
+        if kind == "statements":
+            if "transactions" in changes and "expected_transactions" in changes and changes["expected_transactions"] != item.get("transactions",[]):
+                raise HTTPException(409, "Statement changed. Reopen it before editing.")
+            validate_links(request, items, {**clean, "id": item_id}, item)
         validate_references(request,clean)
         item.update(clean);item['updated_at']=datetime.now(timezone.utc).isoformat();write(base,kind,items)
     return {'ok':True,'item':item}
+
+@router.get("/review/receipt-links")
+def receipt_links(request: Request):
+    require_office(request)
+    return {"links":[{"statement_id":s["id"],"issuer":s.get("issuer"),"date":t.get("date"),"index":i,
+                      "amount":t.get("amount"),"receipt_id":t["matched_receipt_id"]}
+                     for s,i,t in expenses.links(read(paths(request),"statements"))]}
+
+
+@router.patch("/statements/{item_id}/charges/{index}")
+async def change_charge(item_id: str, index: int, request: Request):
+    require_office(request)
+    body = await request.json()
+    if not isinstance(body,dict):
+        raise HTTPException(400, "Invalid charge edit")
+    edits = body.get("changes")
+    if not isinstance(edits,dict) or not edits or set(edits) - {"category","exclude_from_expenses","matched_receipt_id"}:
+        raise HTTPException(400, "Invalid charge edit")
+    with write_guard(request), _lock:
+        base = paths(request)
+        statements = read(base, "statements")
+        item = next((s for s in statements if s.get("id") == item_id and not s.get("deleted_at")), None)
+        if item is None:
+            raise HTTPException(404, "Statement unavailable")
+        rows = item["transactions"]
+        if not 0 <= index < len(rows) or rows[index] != body.get("expected"):
+            raise HTTPException(409, "Charge changed. Reopen the statement.")
+        charge = sanitize("statements", {"transactions":[{**rows[index], **edits}]})["transactions"][0]
+        updated = [*rows]
+        updated[index] = charge
+        validate_links(request, statements, {**item, "transactions":updated}, item)
+        item["transactions"] = updated
+        item["updated_at"] = datetime.now(timezone.utc).isoformat()
+        write(base, "statements", statements)
+    return {"charge": charge}
+
 
 @router.delete('/{kind}/{item_id}')
 def delete_record(kind:str,item_id:str,request:Request,x_api_key:Optional[str]=Header(None)):

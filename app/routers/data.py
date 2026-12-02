@@ -1,5 +1,6 @@
 from __future__ import annotations
 from app.services.job_history import display_jobs
+from app.services import pds_service_history
 from decimal import Decimal, InvalidOperation
 
 from collections import defaultdict
@@ -143,7 +144,7 @@ def _filter_jobs(jobs: List[Dict[str, Any]], q: str = "", date: Optional[str] = 
                 _norm(j.get("po_no") or j.get("po_number")).lower(),
                 _norm(j.get("address")).lower(),
             ]
-            if not any(q in f for f in fields):
+            if not any(q in f for f in fields) and not pds_service_history.matches(j, q):
                 continue
         out.append(j)
     return out
@@ -231,6 +232,17 @@ def list_all_jobs(
 
     deduped.sort(key=sort_key)
     return {"ok": True, "jobs": display_jobs(request, deduped[: max(1, min(int(limit), 5000))])}
+
+
+@router.get("/service-history/{job_id}")
+def history_ticket(job_id: str, request: Request):
+    from app.routers.pds_scheduling import _identity
+    from app.services.pds_conversation_tasks import visible_job
+    _identity(request)
+    job = _calendar(request).get_job(job_id)
+    if not visible_job(request, job):
+        raise HTTPException(404, "Ticket unavailable")
+    return display_jobs(request, [job])[0]
 
 
 @router.post("/legacy/{record_id}/promote")

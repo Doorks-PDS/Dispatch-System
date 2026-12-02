@@ -9,11 +9,20 @@ from app.services.moses_visit_tasks import crew_member
 from app.services.pds_conversation_tasks import ask, review
 from app.services.pds_visit_slot import primary_visit
 
-VERB = r"(?:meet(?:s)?|pick(?:s)?\s+up|grab(?:s)?|collect(?:s)?|stop(?:s)?|head(?:s)?|go(?:es)?|come(?:s)?|start(?:s)?|bring(?:s)?|arrive(?:s)?|report(?:s)?|be|check(?:s)?\s+in|call(?:s)?|load(?:s)?|take(?:s)?|deliver(?:s)?|drive(?:s)?|wait(?:s)?|park(?:s)?|needs?\s+to|should|will|can|is\s+(?:going|meeting|picking)|you're)"
+VERB = r"(?:meet(?:s)?|pick(?:s)?\s+up|grab(?:s)?|collect(?:s)?|stop(?:s)?|head(?:s)?|go(?:es)?|come(?:s)?|start(?:s)?|bring(?:s)?|arrive(?:s)?|report(?:s)?|be|check(?:s)?\s+in|call(?:s)?|load(?:s)?|take(?:s)?|deliver(?:s)?|drive(?:s)?|wait(?:s)?|park(?:s)?|needs?\s+to|should|will|can|is\s+(?:going|gonna|meeting|picking|at|to)|(?:is|are)\s+supposed\s+to|gets?|you're)"
 SCOPE = re.compile(r"\b(?:reminders?|crew (?:notes|instructions)|(?:technician|dispatch|schedule|quick) (?:notes|instructions)|(?:staff|crew|team|tomorrow['’]s) schedules?)\b", re.I)
 
 
+NUMBER_WORDS = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+NUM = r"(?:" + "|".join(NUMBER_WORDS) + r"|[1-9]\d?)"
+TECH = r"tech(?:nician)?s?\s+"
+ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) (?:job|stop)"
+BOARD = re.compile(r"\b(?:schedul(?:e|ing)|dispatch board|crew itinerary)\s+(?:for\s+)?(?:today|tomorrow|next \w+|monday|tuesday|wednesday|thursday|friday)\b", re.I)
+
+
 def matches(text):
+    if BOARD.search(text) and re.search(r"\b(?:put together|prepare|ready|remind|instructions?|notes?|emails?|texts?)\b", text, re.I) and re.search(r"\b(?:shop|job ?site|supplier|reminders?|emails?|texts?|meet|pick up|be there)\b",text,re.I) and not re.search(r"\b(?:customer|client|contact)\b",text,re.I):
+        return True
     return bool(SCOPE.search(text) and re.search(r"\b(?:" + VERB + r"|prepar(?:e|ing)|getting ready|quick notes|add (?:some |the )?notes)\b", text, re.I)
                 and not re.search(r"\b(?:customer|client) reminder\b", text, re.I))
 
@@ -24,19 +33,40 @@ def name_pattern(people):
         full = person["name"].strip().rstrip(".")
         names.update((full, full.split()[0]))
     aliases = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-    return r"(?:" + aliases + r"|(?:tech(?:nician)?\s+(?:one|two|three|four|five|six|seven|eight|\d+)))"
+    return r"(?:" + aliases + r"|" + TECH + NUM + r")"
 
 
 def clauses(text, people):
     name = name_pattern(people)
     subject = name + r"(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)" + name + ")*"
-    lead = re.compile(r"(?<![\w'-])(?P<names>" + subject + r")\s*[,]?\s+(?:(?:both|please|each|to)\s+)*(?P<action>" + VERB + r")\b", re.I)
+    # Spoken crews often shorten “tech three and tech four” to “tech three and four”.
+    group = re.compile(r"\b" + TECH + NUM + r"(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+)(?:" + TECH + r")?" + NUM + r"\b)+", re.I)
+    text = group.sub(lambda m: " and ".join("Tech "+n for n in re.findall(r"\b"+NUM+r"\b",m[0],re.I)),text)
+    text = re.sub(r"(?<![\w'-])"+subject+r"\s*,?\s+(?:get|have) (?:their|the) (?:emails?|messages?) ready(?: together)?(?=[.;]|$)", "", text, flags=re.I)
     text = re.sub(r"\b([ap])\.\s*m\.", r"\1m", text, flags=re.I)
+    text = re.sub(r"(?:,\s*)?\byou know\b(?:,\s*)?", " ", text, flags=re.I)
+    text = re.sub(r"\b(?:(?:and\s+)?then\s+|and\s+)?for\s+(?="+subject+r"\s*,)", "", text, flags=re.I)
+    cue = (r"(?:(?:please\s+)?(?:make sure|let)\s+(?:(?:he|she|they)\s+(?:knows?|understand)\s+(?:that\s+)?|(?:him|her|them)\s+know\s+(?:that\s+)?)?"
+           r"(?:(?:he|she|they)\s+)?(?:have\s+(?:got\s+)?to\s+|(?:has\s+)?got\s+to\s+)?)?")
+    lead = re.compile(r"(?<![\w'-])(?P<names>"+subject+r")\s*,?\s+(?:(?:both|please|each|to)\s+)*"
+                      r"(?:(?:(?:on|for)\s+)?(?:their|his|her|the)\s+(?P<stop>"+ORDINAL+r")\s*[,;:]\s*)?"
+                      +cue+r"(?P<action>"+VERB+r")\b", re.I)
     # Each match begins with an explicit subject, so "meet Alfredo at the shop"
     # keeps Alfredo in the instruction to the person who was actually addressed.
     found = list(lead.finditer(text))
     if not found:
         return [], ""
+    # Catch an addressed person whose unusual phrasing the normal matcher missed.
+    # Otherwise their entire sentence could be appended to the previous person's email.
+    starts={m.start("names") for m in found}
+    for recipient in re.finditer(r"(?:^|[.;!?]\s*|,\s*(?:and\s+)?|\band\s+(?:then\s+)?)(?:for\s+)?(?P<who>"+subject+r")(?=\s*[,;:]|\s+\w+)",text,re.I):
+        pos=recipient.start("who")
+        if pos in starts or any(m.start("names")<pos<m.end("names") for m in found):
+            continue
+        # Another worker mentioned as an object stays inside a direction such as “meet Richard and Alfredo at the shop”.
+        if not re.match(r"(?:\s*[,;:]|\s+(?:is|will|should|needs?|gets?|must|has|can|their|he|she|they)\b)",text[recipient.end("who"):],re.I):
+            continue
+        return [],re.split(r"[.;!?]",text[pos:],maxsplit=1)[0]
     raw_prefix = text[:found[0].start()].strip(" .,:;")
     # If a name or directive preceding the first recognized subject was missed,
     # do not silently drop it when a later subject can be resolved.
@@ -48,13 +78,15 @@ def clauses(text, people):
     target = re.search(r"(?:^|\b(?:notes?|instructions?)\s+)(?:for|on)\s+(?:the\s+)?(.+?)(?:\s+job)?\s*[,]*$", prefix, re.I)
     target = target[1] if target and not calendar.DAY.search(target[1]) else ""
     # Unknown numbered techs are resolved by name. Never infer a technician from roster order.
-    if re.search(r"\b(?:" + VERB + r")\b", raw_prefix, re.I) and not SCOPE.search(raw_prefix):
+    if re.search(r"\b(?:" + VERB + r")\b", raw_prefix, re.I) and not (SCOPE.search(raw_prefix) or BOARD.search(raw_prefix)):
         return [], raw_prefix
     items = []
     for i, hit in enumerate(found):
         end = found[i+1].start() if i+1 < len(found) else len(text)
         note = text[hit.start("action"):end].strip(" .,:;")
         note = re.sub(r"(?:[,;.]\s*)?\b(?:and\s+then|then|and|also)\s*$", "", note, flags=re.I).strip(" .,:;")
+        note = re.sub(r"^is going to\s+", "", note, flags=re.I)
+        note = re.sub(r"\s+", " ", note).strip()
         following = re.search(r"[.;]\s*(?:for|on)\s+(?:the\s+)?(.+?)\s*,?$",note,re.I)
         next_target = following[1] if following else ""
         if following:
@@ -65,7 +97,7 @@ def clauses(text, people):
         if ambiguous and not re.match(r"^(?:then|please|you|they|we|also)\b",ambiguous[1],re.I):
             return [], ambiguous.group(0).strip(" .,:;")
         for entry in re.split(r"\s*(?:,\s*(?:and\s+)?|\band\b|&)\s*",hit["names"],flags=re.I):
-            items.append({"name":entry,"note":note, "target":target})
+            items.append({"name":entry,"note":note, "target":hit["stop"] or target})
         if next_target:
             target=next_target
     return items, ""
@@ -118,11 +150,67 @@ def find_stops(stops, text, explicit=False):
     return named if named or explicit else stops
 
 
+def board_label(name):
+    match = re.fullmatch(TECH + "(" + NUM + ")",name.strip(),re.I)
+    if not match:
+        return ""
+    n=match[1].lower()
+    return "Tech " + (n if n.isdigit() else str(NUMBER_WORDS.index(n)+1))
+
+
+def identify_board_crew(task, people, roster, reply):
+    """Resolve only the labels the dispatcher names. They never refer to roster position."""
+    fields=task["fields"]
+    items=fields["items"]
+    unresolved=list(dict.fromkeys(label for item in items if (label:=board_label(item["name"]))))
+    if not unresolved:
+        return ""
+    scheduled=[p for p in people if p["id"] in roster]
+    mapping={}
+    if reply:
+        markers=list(re.finditer(r"\b("+TECH+NUM+r")\b",reply,re.I))
+        if not markers and len(unresolved)==1:
+            mapping[unresolved[0]]=reply.strip(" .")
+        if not markers and len(unresolved)>1 and re.search(r"\b(?:respectively|in that order)[. !]*$",reply,re.I):
+            ordered=re.sub(r"[, ]*(?:respectively|in that order)[. !]*$","",reply,flags=re.I)
+            names=re.split(r"\s*(?:,\s*(?:and\s+)?|\band\b)\s*",ordered)
+            if len(names)==len(unresolved):
+                mapping.update(zip(unresolved,names))
+        for i,marker in enumerate(markers):
+            label=board_label(marker[1])
+            end=markers[i+1].start() if i+1<len(markers) else len(reply)
+            name=reply[marker.end():end].strip(" ,;:=.-")
+            name=re.sub(r"^(?:is|will be|means|equals)\s+|\s+(?:and|then)$","",name,flags=re.I).strip(" ,;:=.-")
+            if label in unresolved:
+                mapping[label]=name if label not in mapping or mapping[label].casefold()==name.casefold() else ""
+    for label,name in mapping.items():
+        persons=crew_member(name,scheduled)
+        if len(persons)==1:
+            for item in items:
+                if board_label(item["name"])==label:
+                    item["name"]=persons[0]["name"]
+    missing=[label for label in unresolved if any(board_label(i["name"])==label for i in items)]
+    if not missing:
+        return ""
+    if len(missing)==1:
+        task["choices"]=[{"label":p["name"],"text":p["name"]} for p in scheduled]
+    instructions=" ".join(f"{label} — {next(i['note'] for i in items if board_label(i['name'])==label)}." for label in missing)
+    return ask(task,"board_names","Who is assigned to "+", ".join(missing)+"? "+instructions+
+               "\nYou can give the names together, like “"+missing[0]+" is "+(scheduled[0]["name"] if scheduled else "the technician’s name")+"”. Scheduled: "+", ".join(p["name"] for p in scheduled)+".")
+
+
 def prepare(request, task, message):
     fields=task["fields"]
     people=_people(request)
     roster=reminders.daily_stops(request,fields["day"])
     items=fields["items"]
+    if not roster:
+        fields["retain_items_for_day"]=True
+        fields.pop("day",None)
+        return ask(task,"day","There are no scheduled technicians on that date. Which dispatch date should I check?")
+    name_question=identify_board_crew(task,people,roster,message if task.get("wait")=="board_names" else "")
+    if name_question:
+        return name_question
     pending=next((item for item in items if item.get("waiting")),None)
     if pending:
         wait=pending.pop("waiting")
@@ -209,7 +297,7 @@ def advance(request, task, message, confirm):
         if not re.search(r"\b(?:whole team|everyone|all scheduled)\b",message,re.I):
             return ask(task,"audience","Send to the whole scheduled team, or cancel?")
         message=fields.pop("audience_pending")
-    if task.get("wait") in {"visit","name"} and fields.get("items"):
+    if task.get("wait") in {"visit","name","board_names"} and fields.get("items"):
         return prepare(request,task,message)
     words=message
     if calendar.DAY.search(message):
@@ -226,12 +314,37 @@ def advance(request, task, message, confirm):
     if not fields.get("day"):
         fields["undated"]=message
         return ask(task,"day","Which day are the technicians scheduled?")
+    if fields.pop("retain_items_for_day",False):
+        return prepare(request,task,"")
     if fields.get("undated"):
         words=fields.pop("undated")+"; "+message
     people=_people(request)
     items, unclear=clauses(words,people)
+    if task.get("wait")=="clarify_note" and fields.get("unresolved"):
+        corrected=items if items and not unclear else spoken_directions(words)
+        if not corrected:
+            return ask(task,"clarify_note","Which technician and stop is this for, and what should they do? “"+fields["unresolved"][0]+"”")
+        fields["items"].extend(corrected)
+        fields["unresolved"].pop(0)
+        if fields["unresolved"]:
+            return ask(task,"clarify_note","I kept the other instructions. Please clarify this one: “"+fields["unresolved"][0]+"”")
+        return prepare(request,task,"")
     if unclear:
-        return ask(task,"instructions","I couldn’t assign every instruction. Please give the instructions again with the scheduled names. I got stuck at “"+unclear+"”.")
+        recognized=[]
+        unresolved=[]
+        sentences=re.split(r"(?<=[.;!?])\s+",re.sub(r"\b([ap])\.\s*m\.",r"\1m",words,flags=re.I))
+        for i,sentence in enumerate(sentences):
+            parsed,problem=clauses(sentence,people)
+            if parsed and not problem:
+                recognized.extend(parsed)
+            elif (i or not (SCOPE.search(sentence) or BOARD.search(sentence)) or
+                    re.search(r"\b"+name_pattern(people)+r"\b",sentence,re.I)):
+                unresolved.append(sentence)
+        if not unresolved:
+            unresolved=[unclear]
+        fields["items"]=recognized
+        fields["unresolved"]=unresolved
+        return ask(task,"clarify_note","I kept "+str(len(recognized))+" assigned instruction(s). Who should do this, and what should their note say? “"+unresolved[0]+"”")
     if not items and fields.get("phase") != "send" and (not fields.get("items") or task.get("wait") == "instructions"):
         items=spoken_directions(words)
     if items:

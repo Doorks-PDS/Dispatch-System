@@ -556,6 +556,7 @@ class CalendarStore:
             "source_job_id": str(payload.get("source_job_id") or "").strip(),
             "source_job_number": str(payload.get("source_job_number") or "").strip(),
             "job_notes": str(payload.get("job_notes") or "").strip(),
+            **({"description": str(payload["description"] or "").strip()} if "description" in payload else {}),
             "office_notes": str(payload.get("office_notes") or "").strip(),
             "created_by": created_by,
             "created_by_name": str(payload.get("created_by_name") or "").strip(),
@@ -647,6 +648,14 @@ class CalendarStore:
         job = self.get_job(job_id)
         if not job:
             raise KeyError("Job not found")
+        updates = self._visit_updates(job, visit_id, fields, expected)
+        if not updates:
+            return job
+        editor = actor if isinstance(actor, dict) else {"last_modified_by": actor}
+        return self.update_job(job_id, {**updates, **editor})
+
+    @staticmethod
+    def _visit_updates(job, visit_id, fields, expected):
         extras = list(job.get("schedule_visits", []))
         primary = primary_visit(job)
         existing = next((v for v in [primary, *extras] if v["id"] == visit_id), None)
@@ -697,7 +706,7 @@ class CalendarStore:
             }
         else:
             if existing == requested:
-                return job
+                return {}
             if existing:
                 extras[extras.index(existing)] = requested
             else:
@@ -706,14 +715,18 @@ class CalendarStore:
         if not (moving_date or editing_notes) and requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
             updates["status"] = "Scheduled"
         if all(job.get(key) == value for key, value in updates.items()):
-            return job
-        editor = actor if isinstance(actor, dict) else {"last_modified_by": actor}
-        return self.update_job(job_id, {**updates, **editor})
+            return {}
+        return updates
 
     @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
+        updated = self._apply_job_update(data, job_id, payload)
+        self._save(data)
+        return updated
+
+    def _apply_job_update(self, data, job_id, payload):
         jobs = data["jobs"]
 
         idx = None
@@ -824,8 +837,32 @@ class CalendarStore:
 
         _touch_job(j, payload)
         jobs[idx] = j
-        self._save(data)
         return j
+
+    @transactional
+    def save_dispatch_board(self, plan, day, reviewed_conflicts, operation, editor):
+        """Apply a reviewed set of visits to one calendar snapshot and save it once."""
+        from app.services.moses_dispatch_board import conflicts, job_signature
+        data = self._load()
+        jobs = {job["id"]: job for job in data["jobs"]}
+        receipts = data.setdefault("board_operations", [])
+        if operation in receipts:
+            return
+        if conflicts(data["jobs"], day, plan) != reviewed_conflicts:
+            raise ValueError("The other jobs on this route changed. Review the board again.")
+        for row in plan:
+            job = jobs.get(row["job"])
+            if not job or job_signature(job) != row["signature"]:
+                raise ValueError("A ticket or crew changed after review. Review the board again.")
+            visit = next((v for v in [primary_visit(job), *job.get("schedule_visits", [])]
+                          if v["id"] == row["visit"]), None)
+            if not visit or visit != row["expected"]:
+                raise ValueError("A visit changed after review. Review the board again.")
+            updates = self._visit_updates(job, visit["id"], row["fields"], row["expected"])
+            if updates:
+                self._apply_job_update(data, job["id"], {**updates, **editor})
+        data["board_operations"] = [*receipts[-255:], operation]
+        self._save(data)
 
     @transactional
     def delete_job(self, job_id: str) -> None:
