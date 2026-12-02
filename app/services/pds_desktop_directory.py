@@ -1,0 +1,303 @@
+"""Read-only Desktop name lists and office-reviewed local identity links."""
+from contextlib import closing, contextmanager, nullcontext
+from datetime import datetime, timezone
+import hashlib
+import json
+import ntpath
+from pathlib import Path
+import re
+import sqlite3
+from uuid import uuid4, UUID
+from xml.etree import ElementTree as ET
+
+from fastapi import HTTPException
+from app.services import pds_quickbooks_bridge as qb
+from app.services.file_transaction import file_transaction
+from app.services.pds_supplier_archive import is_archived, write_guard
+
+TYPES = {'customers': 'Customer', 'suppliers': 'Vendor', 'vendors': 'Vendor'}
+PAGE = 75
+FIELDS = {'customers': {'email': 'email', 'phone': 'phone_number', 'address': 'billing_address'},
+          'vendors': {'email': 'email', 'phone': 'phone', 'address': 'address', 'contact': 'contact'},
+          'suppliers': {'email': 'email', 'phone': 'phone', 'address': 'address', 'contact': 'contact'}}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def norm(s):
+    return ' '.join(re.findall(r'[^\W_]+', str(s or '').casefold()))
+
+
+def company_scope(record):
+    return hashlib.sha256(json.dumps([record['username'], ntpath.normcase(record['file']),
+                                      record.get('company', '').casefold()]).encode()).hexdigest()
+
+
+def database(request):
+    return Path(request.app.state.data_dir) / 'pds_desktop_directory.sqlite3'
+
+
+@contextmanager
+def connection(request):
+    with closing(sqlite3.connect(database(request), timeout=10)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute('CREATE TABLE IF NOT EXISTS names (run TEXT, entity TEXT, id TEXT, search TEXT, data TEXT, PRIMARY KEY(run,entity,id))')
+        db.execute('CREATE TABLE IF NOT EXISTS links (company TEXT, kind TEXT, local TEXT, remote TEXT, actor TEXT, approved TEXT, PRIMARY KEY(company,kind,local), UNIQUE(company,kind,remote))')
+        yield db
+
+
+def start(request, record, session):
+    live = record.get('directory', {}).get('run', '')
+    with connection(request) as db:
+        db.execute('DELETE FROM names WHERE run != ?', (live,))
+    session.update(stage='page_ready', entity='Customer', run=uuid4().hex,
+                   sequence=2, cursor='', counts={'Customer': 0, 'Vendor': 0})
+
+
+def query(session):
+    entity = session['entity']
+    root = ET.Element('QBXML')
+    msg = ET.SubElement(root, 'QBXMLMsgsRq', onError='stopOnError')
+    rq = ET.SubElement(msg, entity+'QueryRq', requestID=str(session['sequence']),
+                       iterator='Continue' if session['cursor'] else 'Start')
+    if session['cursor']:
+        rq.set('iteratorID', session['cursor'])
+    ET.SubElement(rq, 'MaxReturned').text = str(PAGE)
+    if not session['cursor']:
+        ET.SubElement(rq, 'ActiveStatus').text = 'ActiveOnly'
+    tags = ['ListID','Name','IsActive','CompanyName','Contact','Phone','Email']
+    tags += ['FullName','Sublevel','ParentRef','BillAddress'] if entity == 'Customer' else ['VendorAddress']
+    for tag in tags:
+        ET.SubElement(rq, 'IncludeRetElement').text = tag
+    return '<?xml version="1.0"?><?qbxml version="13.0"?>' + ET.tostring(root, encoding='unicode')
+
+
+def _entry(ret, entity):
+    def value(field):
+        return (ret.findtext(field) or '').strip()
+    if value('IsActive').lower() in ('false','0'):
+        return None
+    if entity == 'Customer' and (value('ParentRef/ListID') or value('Sublevel') not in ('','0') or ':' in value('FullName')):
+        return None  # A customer job/site is not the parent billing account.
+    identifier, name = value('ListID'), value('FullName') or value('Name')
+    if not identifier or len(identifier) > 64 or not name:
+        raise ValueError('Missing list identity')
+    addr = 'BillAddress/' if entity == 'Customer' else 'VendorAddress/'
+    lines = [value(addr+'Addr'+str(i)) for i in range(1,6)]
+    lines += [', '.join(filter(None,[value(addr+'City'), ' '.join(filter(None,[value(addr+'State'),value(addr+'PostalCode')]))])),
+              value(addr+'Country')]
+    return {'id':identifier,'name':name,'company':value('CompanyName'),'contact':value('Contact'),
+            'email':value('Email'),'phone':value('Phone'),'address':'\n'.join(filter(None,lines))}
+
+
+def consume(request, record, session, root):
+    entity = session['entity']
+    body = root.find('QBXMLMsgsRs')
+    if root.tag != 'QBXML' or body is None or len(body) != 1:
+        raise ValueError('Invalid list response')
+    rs = body[0]
+    if rs.tag != entity+'QueryRs' or rs.get('requestID') != str(session['sequence']):
+        raise ValueError('Unrelated list response')
+    code = rs.get('statusCode')
+    rows = rs.findall(entity+'Ret')
+    if code not in ('0','1') or (code == '1' and (rows or rs.get('statusSeverity','').casefold() != 'info')):
+        raise ValueError('Unsuccessful list response')
+    remaining = int(rs.get('iteratorRemainingCount', '0' if code == '1' else '-1'))
+    if remaining < 0 or len(rows) > PAGE or (remaining and not rows):
+        raise ValueError('Incomplete page')
+    if session['cursor'] and remaining >= session['remaining']:
+        raise ValueError('Desktop iterator did not advance')
+    session['remaining'] = remaining
+    cursor = rs.get('iteratorID','')
+    if remaining:
+        UUID(cursor.strip('{}'))
+        if session['cursor'] and cursor != session['cursor']:
+            raise ValueError('Iterator changed')
+    entries = [entry for row in rows if (entry := _entry(row, entity)) is not None]
+    with connection(request) as db:
+        for entry in entries:
+            db.execute('INSERT OR REPLACE INTO names VALUES (?,?,?,?,?)', (
+                session['run'],entity,entry['id'],norm(entry['name']+' '+entry['company']),json.dumps(entry)))
+        session['counts'][entity] = db.execute('SELECT COUNT(*) FROM names WHERE run=? AND entity=?',
+                                                (session['run'],entity)).fetchone()[0]
+    session.update(stage='page_ready', sequence=session['sequence']+1, cursor=cursor if remaining else '')
+    if remaining:
+        return '25' if entity == 'Customer' else '75'
+    if entity == 'Customer':
+        session['entity'] = 'Vendor'
+        return '50'
+    record['directory'] = {'run':session['run'],'company':company_scope(record),
+                           'updated_at':now(), 'counts':session['counts']}
+    record.pop('directory_requested',None)
+    session['stage'] = 'verified'
+    return '100'
+
+
+def summary(record):
+    catalog = record.get('directory', {})
+    if not record.get('company') or catalog.get('company') != company_scope(record):
+        catalog = {}
+    return {'run':catalog.get('run',''),'updated_at':catalog.get('updated_at',''),
+            'counts':catalog.get('counts',{}), 'requested':bool(record.get('directory_requested'))}
+
+
+@contextmanager
+def profile(request, *, require_catalog=True):
+    from app.services import pds_qbwc as desktop
+    desktop._guard(request)
+    path = desktop._path(request)
+    with qb._lock(path):
+        record = qb._load(path)['items']
+        if not record.get('verified_at') or record.get('origin') != desktop._origin():
+            raise HTTPException(409, 'Verify the Desktop company first.')
+        if require_catalog and not summary(record)['run']:
+            raise HTTPException(409, 'Read the Desktop lists first.')
+        yield path, record
+
+
+def queue(request):
+    from app.services import pds_qbwc as desktop
+    with profile(request, require_catalog=False) as (path, record):
+        record['directory_requested'] = company_scope(record)
+        desktop._store(path,record)
+        return summary(record)
+
+
+def local_rows(request, kind):
+    from app.routers import pds_purchase_orders as po
+    if kind == 'customers':
+        return request.app.state.crm_store.list_customers()
+    path = po._supplier_path(request) if kind == 'suppliers' else po._service_vendor_path(request)
+    return [r for r in po._read(path,[]) if not is_archived(r) and r.get('active') is not False]
+
+
+def local_name(row,kind):
+    return row.get('company_name' if kind == 'customers' else 'name','')
+
+
+def source_row(request, kind, local):
+    matches = [r for r in local_rows(request,kind) if r.get('id') == local]
+    if len(matches) != 1:
+        raise HTTPException(409, 'The Doorks record changed. Select it again.')
+    return matches[0]
+
+
+def link_row(db, scope, kind, local):
+    row = db.execute('SELECT remote FROM links WHERE company=? AND kind=? AND local=?',
+                     (scope,kind,local)).fetchone()
+    return row['remote'] if row else ''
+
+
+def browse(request, kind, local, term):
+    with profile(request) as (_,record), connection(request) as db:
+        run = record['directory']['run']
+        if not local:
+            words = norm(term).split()
+            matches = [dict(id=r['id'],name=local_name(r,kind), address=r.get('billing_address') or r.get('address',''))
+                       for r in local_rows(request,kind) if r.get('id') and local_name(r,kind)
+                       and all(w in norm(local_name(r,kind)) for w in words)]
+            matches.sort(key=lambda r:(norm(r['name']) != norm(term),r['name'].casefold()))
+            return {'items':matches[:40], 'more':len(matches)>40}
+        source = source_row(request,kind,local)
+        name = local_name(source,kind)
+        linked = link_row(db,company_scope(record),kind,local)
+        # Use the most distinctive first word for suggestions; the office can search a different name.
+        words = norm(term).split() if term.strip() else [next((w for w in norm(name).split() if w not in ('the','a','an')),norm(name))]
+        filters = ' AND '.join('instr(search, ?) > 0' for _ in words) or '1'
+        rows = db.execute('SELECT id,data FROM names WHERE run=? AND entity=? AND (id=? OR ('+filters+
+                          ')) ORDER BY (id=?) DESC,(search=?) DESC,(search LIKE ?) DESC,search LIMIT 41',
+                          (run,TYPES[kind],linked,*words,linked,norm(name),norm(name)+'%')).fetchall()
+        data = [json.loads(r['data']) for r in rows[:40]]
+        return {'run':run,'local_name':name,'fields':{k:source.get(v,'') or '' for k,v in FIELDS[kind].items()},
+                'linked_id':linked,'items':data,'more':len(rows)>40}
+
+
+def reviewed_target(db, record, kind, run, remote):
+    if run != record['directory']['run']:
+        raise HTTPException(409,'The Desktop lists were refreshed. Review the match again.')
+    row = db.execute('SELECT data FROM names WHERE run=? AND entity=? AND id=?',(run,TYPES[kind],remote)).fetchone()
+    if not row:
+        raise HTTPException(409,'That active QuickBooks record is no longer available.')
+    return json.loads(row['data'])
+
+
+def approve(request, kind, local, run, remote, previous, name):
+    with profile(request) as (_,record), connection(request) as db:
+        if local_name(source_row(request,kind,local),kind) != name:
+            raise HTTPException(409,'The Doorks account name changed. Review it again.')
+        target = reviewed_target(db,record,kind,run,remote)
+        scope = company_scope(record)
+        existing = link_row(db,scope,kind,local)
+        if existing == remote:
+            return {'name':target['name']}
+        if existing != previous:
+            raise HTTPException(409,'Another user changed this match. Review it again.')
+        try:
+            db.execute('INSERT INTO links VALUES (?,?,?,?,?,?) ON CONFLICT(company,kind,local) DO UPDATE SET remote=excluded.remote, actor=excluded.actor, approved=excluded.approved',
+                       (scope,kind,local,remote,str(request.state.auth_user['id']),now()))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409,'That QuickBooks entry is already linked to another Doorks record of this type.') from exc
+        return {'name':target['name']}
+
+
+def copy_fields(request, kind, local, run, remote, previous):
+    from app.routers import pds_purchase_orders as po
+    if not previous or not previous.keys() <= FIELDS[kind].keys():
+        raise HTTPException(422,'Select contact fields to update.')
+    with profile(request) as (_,record), connection(request) as db:
+        target = reviewed_target(db,record,kind,run,remote)
+        if link_row(db,company_scope(record),kind,local) != remote:
+            raise HTTPException(409,'Review the current account link first.')
+        store = request.app.state.crm_store if kind == 'customers' else None
+        lock = file_transaction(store.customers_path) if kind == 'customers' else po._lock
+        # Use the same lock order as ordinary supplier edits.
+        with (write_guard(request) if kind == 'suppliers' else nullcontext()), lock:
+            row = source_row(request,kind,local)
+            updates = {}
+            for key, old in previous.items():
+                field = FIELDS[kind][key]
+                value = target[key]
+                if not value or len(value) > (500 if kind == 'customers' and key == 'address' else 250):
+                    raise HTTPException(422,'Review the selected value in the customer or vendor profile.')
+                if (row.get(field) or '') not in (old,value):
+                    raise HTTPException(409,'Contact information changed in Doorks. Review the current values first.')
+                updates[field] = value
+            if kind == 'customers':
+                store.update_customer(local,updates)
+            else:
+                path = po._supplier_path(request) if kind == 'suppliers' else po._service_vendor_path(request)
+                rows = po._read(path,[])
+                for item in rows:
+                    if item['id'] == local:
+                        item.update(updates,updated_at=now())
+                po._write(path,rows)
+        return {'updated':list(previous)}
+
+
+def reference(request, kind, local, name):
+    from app.services import pds_qbwc as desktop
+    if qb._mode(request) != 'desktop' or not database(request).exists():
+        return None
+    path = desktop._path(request)
+    with qb._lock(path):
+        record = qb._load(path)['items']
+        run = summary(record)['run']
+        if not run or record.get('origin') != desktop._origin():
+            return None
+        return reference_for(request, record, kind, local, name)
+
+
+def reference_for(request, record, kind, local, name):
+    choices = [r for r in local_rows(request,kind) if
+               (r.get('id') == local if local else norm(local_name(r,kind)) == norm(name))]
+    if len(choices) != 1 or not choices[0].get('id'):
+        return None
+    with connection(request) as db:
+        remote = link_row(db, company_scope(record), kind, choices[0]['id'])
+        row = db.execute('SELECT data FROM names WHERE run=? AND entity=? AND id=?',
+                         (summary(record)['run'], TYPES[kind], remote)).fetchone()
+        if row:
+            return {'list_id':remote,'name':json.loads(row['data'])['name']}
+    return None

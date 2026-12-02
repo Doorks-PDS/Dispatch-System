@@ -32,6 +32,9 @@ def _links_path(request):
 
 
 def _policies(request):
+    if qb._mode(request) == 'desktop':
+        return {'estimate': 'doorks_only', 'invoice': 'quickbooks_assigns_number',
+                'supplier_po': 'quickbooks_assigns_number'}, True
     path = _path(request)
     if not path.exists():
         return {kind: 'request_doorks_number' for kind in KINDS}, False
@@ -72,7 +75,8 @@ def get_plan(request):
         'changes_local_numbers': False, 'writes_external_transactions': False,
         'quickbooks_numbering_preferences_verified': False,
         'requires_collision_check': True,
-        'note': ('Keep PDS estimate, invoice and supplier PO numbers. QuickBooks Online '
+        'note': ('Desktop assigns invoice and purchase order numbers. Estimates use their Doorks RE number.'
+                 if edition == 'desktop' else 'Keep PDS estimate, invoice and supplier PO numbers. QuickBooks Online '
                  'custom transaction numbering must be checked during connection before requesting '
                  'these numbers. Otherwise let QuickBooks assign its number and keep a verified mapping.'),
     }
@@ -80,6 +84,8 @@ def get_plan(request):
 
 def save_plan(request, policies):
     qb._admin(request, mutation=True)
+    if qb._mode(request) == 'desktop':
+        raise HTTPException(409, 'Desktop assigns invoice and PO numbers. Estimates stay in Doorks.')
     if (not isinstance(policies, dict) or set(policies) != set(KINDS)
             or any(not isinstance(v, str) or v not in POLICIES for v in policies.values())):
         raise HTTPException(422, 'Choose a numbering policy for each PDS document type')
@@ -93,7 +99,7 @@ def save_plan(request, policies):
 
 
 def verified_reference(request, *, kind, doorks_number, company_id, quickbooks_id,
-                       quickbooks_number, checked_against_provider=False):
+                       quickbooks_number, checked_against_provider=False, source_details=None):
     """Future adapter hook: record an actual provider-verified object, never a guess.
 
     Not routed to the browser. Caller must have compared the returned QuickBooks
@@ -129,6 +135,8 @@ def verified_reference(request, *, kind, doorks_number, company_id, quickbooks_i
                   'quickbooks_company_id': company_id, 'quickbooks_record_id': quickbooks_id,
                   'quickbooks_number': quickbooks_number, 'status': 'provider_verified',
                   'verified_at': datetime.now(timezone.utc).isoformat()}
+        if source_details:
+            record.update(source_details)
         old = items.get(key)
         if old:
             if (old.get('quickbooks_company_id'), old.get('kind'), old.get('quickbooks_record_id'),

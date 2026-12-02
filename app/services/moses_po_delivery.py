@@ -119,6 +119,18 @@ def _snapshot(request, platform, record_id):
     number = data.get('document_number', '')
     if not re.fullmatch(r'PO-[0-9]{1,10}', number):
         raise HTTPException(409, 'Verified official PO number is required')
+    pending_number = False
+    qb_number = ''
+    if platform == 'pds':
+        from app.services import pds_desktop_numbers as desktop
+        ref = desktop.scoped_refs(request).get('supplier_po:'+number)
+        if ref:
+            if ref['source_hash'] != desktop.source_hash('supplier_po', item):
+                raise HTTPException(409, 'The PO changed after QuickBooks verification. Reconcile it before emailing.')
+            data['subject'] = data['subject'].replace(number, ref['quickbooks_number'])
+            qb_number = ref['quickbooks_number']
+        else:
+            pending_number = desktop.uses_desktop_numbers(request.app.state.data_dir)
     recipient = _supplier_email(request, platform, item) or data.get('to', '')
     if not recipient:
         raise HTTPException(409, 'Verified vendor email is required')
@@ -149,10 +161,12 @@ def _snapshot(request, platform, record_id):
         raise HTTPException(409, 'Vendor name is required')
     from app.services.moses_mail_identity import identity, general_inquiry_footer
     pds_footer = general_inquiry_footer(platform, identity(platform, 'purchase_order'))
-    return {'platform':platform, 'record_id':record_id, 'number':number, 'vendor':vendor[:200],
+    return {**({'desktop_number_pending':True} if pending_number else {}),
+            **({'quickbooks_number':qb_number} if qb_number else {}),
+            'platform':platform, 'record_id':record_id, 'number':number, 'vendor':vendor[:200],
             'business_name':{'pds':'Priority Door Systems','doorks':'Doorks','sdc':'Saddleback Design Co.'}[platform],
             'to':recipient, 'from':data['from'], 'reply_to':data['reply_to'], 'cc':data.get('cc') or '',
-            'subject':data['subject'], 'text': 'Please find attached purchase order '+number+'.\n\nPlease reply if you have questions.' + pds_footer,
+            'subject':data['subject'], 'text': 'Please find attached purchase order '+(qb_number or number)+'.\n\nPlease reply if you have questions.' + pds_footer,
             'date':str(item.get('date') or '')[:30], 'ship_to':str(item.get('ship_to') or '')[:300],
             'notes':str(item.get('notes') or '')[:1000], 'lines':rows, 'total':total}
 
@@ -161,7 +175,8 @@ def _fingerprint(snapshot):
 
 def _public(row):
     msg=row['snapshot']
-    return {'id':row['id'], 'platform':row['platform'], 'record_id':row['record_id'],
+    return {**({'quickbooks_number':msg['quickbooks_number']} if msg.get('quickbooks_number') else {}),
+            'id':row['id'], 'platform':row['platform'], 'record_id':row['record_id'],
             'state':row['state'], 'to':msg['to'], 'subject':msg['subject'],
             'reply_to':msg['reply_to'], 'cc':msg['cc'], 'number':msg['number'],
             'total':msg['total'], 'line_count':len(msg['lines']),
@@ -196,8 +211,9 @@ def _pdf(snap):
     doc=SimpleDocTemplate(stream, pagesize=letter, leftMargin=42,rightMargin=42, topMargin=40,bottomMargin=40)
     styles=getSampleStyleSheet()
     def para(s): return Paragraph(escape(str(s)).replace('\n','<br/>'),styles['Normal'])
+    heading = ('PURCHASE ORDER · Doorks ref. ' if snap.get('desktop_number_pending') else 'PURCHASE ORDER ')+(snap.get('quickbooks_number') or snap['number'])
     story=[Paragraph(escape(snap['business_name']),styles['Heading2']),
-           Paragraph('PURCHASE ORDER '+escape(snap['number']),styles['Title']),Spacer(1,15),
+           Paragraph(escape(heading),styles['Title']),Spacer(1,15),
            para('Vendor: '+snap['vendor']),para('Date: '+snap['date']),
            para('Ship To: '+snap['ship_to']),Spacer(1,12)]
     rows=[[para('Description'),para('Qty'),para('Unit Cost')]]+[[para(a),para(b),para(c)] for a,b,c in snap['lines']]

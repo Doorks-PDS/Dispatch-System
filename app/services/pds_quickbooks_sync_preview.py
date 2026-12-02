@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from app.services import pds_quickbooks_bridge as qb
 from app.services import pds_quickbooks_purchase_orders as po
 from app.services import pds_quickbooks_numbering as numbers
+from app.services import pds_desktop_directory as directory
 
 CENT = Decimal('0.01')
 
@@ -64,6 +65,7 @@ def preview_invoice(request, number):
                       'amount':_money_str(quantity*rate),
                       'taxable_in_pds':bool(line.get('taxable', True)),
                       'qb_item_reference':None, 'qb_tax_code_reference':None})
+    match = directory.reference(request, 'customers', source.get('customer_id'), current['customer'])
     policies,_ = numbers._policies(request)
     return {'kind':'invoice', 'pds_number':number, 'job_number':current['job_number'],
             'pds_customer':current['customer'], 'date':current['date'],
@@ -72,7 +74,7 @@ def preview_invoice(request, number):
             'source_fingerprint':current['fingerprint'],
             'idempotency_reference':'PDS:invoice:'+number,
             'number_policy':policies['invoice'],
-            'mapping_pending':['QuickBooks company','customer','income items','tax codes','terms'],
+            'party_ref':match, 'mapping_pending':([] if match else ['QuickBooks company','customer']) + ['income items','tax codes','terms'],
             'can_post':False, 'sync_state':'prepared_not_synced',
             'external_payment_link':None, 'payment_posted':False}
 
@@ -105,6 +107,7 @@ def preview_supplier_po(request, number):
         normalized.append({'position':pos,'description':str(line.get('description') or line.get('item') or '')[:2000],
                            'quantity':str(qty), 'unit_cost':_money_str(rate),
                            'amount':_money_str(qty*rate), 'qb_purchase_item_reference':None})
+    match = directory.reference(request, 'suppliers', current['supplier_id'], current['vendor'])
     policies,_=numbers._policies(request)
     return {'kind':'supplier_po', 'pds_number':number, 'pds_source_id':current['source_id'],
             'pds_supplier':current['vendor'], 'job_number':current['job_number'],
@@ -114,6 +117,6 @@ def preview_supplier_po(request, number):
             'lines':normalized,'currency':'USD', 'source_fingerprint':current['fingerprint'],
             'idempotency_reference':'PDS:supplier_po:'+number,
             'number_policy':policies['supplier_po'],
-            'mapping_pending':['QuickBooks company','vendor','expense/items','tax/shipping'],
+            'party_ref':match, 'mapping_pending':([] if match else ['QuickBooks company','vendor']) + ['expense/items','tax/shipping'],
             'can_post':False, 'sync_state':'prepared_not_synced',
             'supplier_bill_created':False, 'payment_posted':False}

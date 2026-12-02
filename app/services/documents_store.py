@@ -310,7 +310,7 @@ class DocumentsStore:
         c.setFont("Helvetica-Bold", 9)
         c.drawString(x + 10, y_top - 15, title)
 
-    def _write_pdf(self, path: Path, doc_type: str, payload: Dict[str, Any], number: str) -> None:
+    def _write_pdf(self, path: Path, doc_type: str, payload: Dict[str, Any], number: str, *, desktop_confirmed=False) -> None:
         c = canvas.Canvas(str(path), pagesize=letter)
         page_w, page_h = letter
         left = 42
@@ -342,8 +342,19 @@ class DocumentsStore:
             customer_text.append("Bill to: " + str(payload["ship_to"]))
         customer_lines = _wrap_text("\n".join(str(v) for v in customer_text if v),
                                     "Helvetica", 10, left_box_w - 20)
-        info = [("Date", payload.get("date")), ("Number", number), ("Prepared By", payload.get("completed_by")),
+        number_label = "Number"
+        if doc_type == "invoice":
+            from app.services.pds_desktop_numbers import uses_desktop_numbers
+            if desktop_confirmed:
+                number_label = "Invoice #"
+            elif uses_desktop_numbers(self.index_path.parent):
+                number_label = "Doorks ref."
+        info = [("Date", payload.get("date")), (number_label, number), ("Prepared By", payload.get("completed_by")),
                 ("PO #", payload.get("po_number")), ("Terms", payload.get("terms")), ("Job #", payload.get("job_number"))]
+        if desktop_confirmed:
+            info.append(("Doorks ref.", payload.get("number")))
+        elif number_label == "Doorks ref.":
+            info.append(("QuickBooks #", "Pending"))
         if doc_type == "estimate" and payload.get("reference"):
             info.append(("Reference", normalize_document_reference(payload["reference"])))
         info_rows = []

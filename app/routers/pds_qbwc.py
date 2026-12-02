@@ -1,3 +1,4 @@
+from typing import Literal
 from xml.etree.ElementTree import ParseError
 
 from fastapi import APIRouter, HTTPException, Request
@@ -6,6 +7,8 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.services import pds_qbwc as desktop
+from app.services import pds_desktop_directory as directory
+from app.services import pds_desktop_numbers as numbers
 
 router = APIRouter(prefix='/desktop')
 PRIVATE = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
@@ -73,3 +76,63 @@ async def service(request: Request):
     except (ParseError, ValueError):
         raise HTTPException(400, 'Invalid Web Connector request') from None
     return Response(xml, media_type='text/xml', headers=PRIVATE)
+
+DirectoryKind = Literal['customers', 'suppliers', 'vendors']
+DocumentKind = Literal['invoice', 'supplier_po']
+
+
+class SelectedEntry(BaseModel):
+    local: str = Field(min_length=1, max_length=160)
+    run: str = Field(min_length=1, max_length=64)
+    remote: str = Field(min_length=1, max_length=64)
+
+
+class Link(SelectedEntry):
+    previous: str = Field(max_length=64)
+    name: str = Field(min_length=1, max_length=512)
+
+
+class ContactFields(SelectedEntry):
+    previous: dict[str, str]
+
+
+@router.post('/directory/read')
+def read_directory(payload: Confirmation, request: Request):
+    if not payload.confirm:
+        raise HTTPException(422, 'Confirm the directory refresh.')
+    return JSONResponse(directory.queue(request), headers=PRIVATE)
+
+
+@router.get('/directory/{kind}')
+def search_directory(kind: DirectoryKind, request: Request, local: str = '', term: str = ''):
+    if len(local) > 160 or len(term) > 200:
+        raise HTTPException(422, 'Search is too long.')
+    return JSONResponse(directory.browse(request, kind, local, term), headers=PRIVATE)
+
+
+@router.post('/directory/{kind}/link')
+def link_entry(kind: DirectoryKind, payload: Link, request: Request):
+    return JSONResponse(directory.approve(request, kind, **payload.model_dump()), headers=PRIVATE)
+
+
+@router.post('/directory/{kind}/contacts')
+def update_contacts(kind: DirectoryKind, payload: ContactFields, request: Request):
+    return JSONResponse(directory.copy_fields(request, kind, **payload.model_dump()), headers=PRIVATE)
+
+
+class NumberCheck(BaseModel):
+    reference: str = Field(default='', max_length=11)
+
+
+class NumberSelection(BaseModel):
+    check_id: str = Field(min_length=32, max_length=32)
+
+
+@router.post('/numbers/{kind}/{number}/check')
+def check_number(kind: DocumentKind, number: str, payload: NumberCheck, request: Request):
+    return JSONResponse(numbers.enqueue(request, kind, number, payload.reference), headers=PRIVATE)
+
+
+@router.post('/numbers/{kind}/{number}/confirm')
+def confirm_number(kind: DocumentKind, number: str, payload: NumberSelection, request: Request):
+    return JSONResponse(numbers.confirm(request, kind, number, payload.check_id), headers=PRIVATE)

@@ -142,8 +142,8 @@ def report(request, period="month", month="", year="", start="", end=""):
                         hashed = sha256(raw).hexdigest()
             except OSError as exc:
                 raise HTTPException(503, "Saved document unavailable during report") from exc
-        evidence = {(s.get("pdf_sha256"), s.get("customer"), s.get("job_id"), s.get("job_number")) for s in snaps}
-        current = bool(hashed and any(s.get("pdf_sha256") == hashed and activity._same_identity(doc, s) for s in snaps))
+        evidence = {(s.get("source_pdf_sha256") or s.get("pdf_sha256"), s.get("customer"), s.get("job_id"), s.get("job_number")) for s in snaps}
+        current = bool(hashed and any((s.get("source_pdf_sha256") or s.get("pdf_sha256")) == hashed and activity._same_identity(doc, s) for s in snaps))
         info = tax_details(doc, job) if hashed else None
         source = doc
         issue = ""

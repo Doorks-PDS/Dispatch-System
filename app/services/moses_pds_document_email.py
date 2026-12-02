@@ -262,7 +262,9 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
         raise HTTPException(409, 'Saved PDS PDF is missing')
     if pdf_path.stat().st_size > 10 * 1024 * 1024:
         raise HTTPException(409, 'PDF exceeds permitted email attachment size')
-    raw = pdf_path.read_bytes()
+    from app.services import pds_desktop_numbers as desktop
+    issued_path, qb_number = desktop.invoice_attachment(request, filename)
+    raw = issued_path.read_bytes()
     if not raw.startswith(b'%PDF') or not raw:
         raise HTTPException(409, 'Saved PDF is invalid')
     jobs = request.app.state.calendar_store.list_jobs()
@@ -315,7 +317,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
         if any(x.casefold() not in known for x in to_list) or any(x.casefold() not in known | {archive} for x in cc_list):
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
-    content = _email_content(kind, str(doc['number']), customer, job)
+    content = _email_content(kind, qb_number or str(doc['number']), customer, job)
     if service_note:
         note=_message_value(service_note,'service message')
         if not note or len(note)>1200:
@@ -324,7 +326,8 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
         content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
     from app.services.pds_tax_report import tax_details
     tax_record = tax_details(doc, job)
-    return {**({'tax_record': tax_record} if tax_record else {}),
+    return {**({'quickbooks_number': qb_number, 'source_pdf_sha256': hashlib.sha256(pdf_path.read_bytes()).hexdigest()} if qb_number else {}),
+            **({'tax_record': tax_record} if tax_record else {}),
             'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
             'filename': filename, 'job_id': str(job.get('id') or ''),
             'job_number': str(job.get('job_number') or ''), 'customer': customer,
@@ -606,7 +609,9 @@ def decide(request, proposal_id, approve):
         # Verify the final attachment before recording any provider send intent.
         # A local file error is known not to have reached Resend.
         try:
-            content = (request.app.state.documents_store.dir / snap['filename']).read_bytes()
+            from app.services import pds_desktop_numbers as desktop
+            issued_path, _ = desktop.invoice_attachment(request, snap['filename'])
+            content = issued_path.read_bytes()
         except OSError:
             row.update(state='not_sent', completed_at=_now(),
                        delivery_status='not_sent', failure_stage='before_provider_request',

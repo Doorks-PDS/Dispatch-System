@@ -1,4 +1,4 @@
-"""QuickBooks Desktop company verification. The only qbXML request is CompanyQuery."""
+"""QuickBooks Desktop company verification. Read-only company, directory and transaction verification."""
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -6,6 +6,7 @@ import ntpath
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 from string import ascii_letters
 import time
 from urllib.parse import urlsplit
@@ -15,6 +16,8 @@ from xml.etree import ElementTree as ET
 from fastapi import HTTPException
 
 from app.services import pds_quickbooks_bridge as qb
+from app.services import pds_desktop_directory as directory
+from app.services import pds_desktop_numbers as numbers
 from app.services.pds_qbo_connection import DEFAULT_SESSION_SECRET, _durable_path
 
 OWNER = UUID('ab8d1fc2-97b4-4f6a-8828-afd08c3d7550')
@@ -102,6 +105,7 @@ def status(request):
         issue = 'The service address changed. Disconnect and create a new connector profile.'
     return {'configured': bool(record), 'setup_issue': issue,
             'file': record.get('file', ''), 'company': record.get('company', ''),
+            'directory': directory.summary(record), 'number_checks': numbers.status(record),
             'verified_at': record.get('verified_at', ''), 'error': record.get('error', '')}
 
 
@@ -143,7 +147,7 @@ def update_company_file(request, company_file, previous_file):
             raise HTTPException(409, 'The saved path changed. Click Check result before saving again.')
         record['file_id'] = _profile_file_id(record)
         record['file'] = target
-        for key in ('session', 'company', 'verified_at', 'error'):
+        for key in ('session', 'company', 'verified_at', 'error', 'directory', 'directory_requested', 'number_checks'):
             record.pop(key, None)
         _store(path, record)
     return {'file': target}
@@ -177,7 +181,7 @@ def profile(request):
     root = ET.Element('QBWCXML')
     origin = record['origin']
     # Web Connector writes its FileID to the company file during registration.
-    # The Doorks SOAP exchange itself issues only the fixed CompanyQuery above.
+    # All Doorks SOAP operations are read-only queries.
     values = [('AppName', 'Doorks PDS Company Verification'), ('AppID', ''),
               ('AppURL', origin + '/pds-quickbooks/desktop/service'),
               ('AppDescription', 'Verify the PDS QuickBooks company name.'),
@@ -231,7 +235,7 @@ def _rpc(request, method, args):
             if not (hmac.compare_digest(_digest(args.get('strPassword', '')), record['password_hash'])
                     and hmac.compare_digest(args.get('strUserName', '').encode(), record['username'].encode())):
                 return unauthorized[method]
-            if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested'):
+            if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested'):
                 return ['', 'none']
             ticket = str(uuid4())
             record['session'] = {'token': _digest(ticket), 'expires': now + SESSION_SECONDS, 'stage': 'new'}
@@ -252,18 +256,46 @@ def _rpc(request, method, args):
             _store(path, record)
             return 'done'
         if method == 'sendRequestXML':
-            if session['stage'] not in ('new', 'requested'):
+            if session['stage'] not in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested'):
                 return ''
             if ntpath.normcase(args.get('strCompanyFileName', '')) != ntpath.normcase(record['file']):
                 record['error'] = WRONG_FILE
                 session['stage'] = 'failed'
                 _store(path, record)
                 return ''
+            session['expires'] = now + SESSION_SECONDS
+            if session['stage'].startswith(('page_', 'lookup_')):
+                is_lookup = session['stage'].startswith('lookup_')
+                session['stage'] = 'lookup_requested' if is_lookup else 'page_requested'
+                _store(path, record)
+                return numbers.query(session) if is_lookup else directory.query(session)
             session['stage'] = 'requested'
             _store(path, record)
             return QUERY
         if session['stage'] == 'verified':
             return '100'
+        response = args.get('response', '')
+        digest = _digest(response)
+        if session.get('last_response') == digest and not args.get('hresult') and session.get('stage') != 'failed':
+            return session['last_progress']
+        if session['stage'] in ('page_requested', 'lookup_requested'):
+            try:
+                if args.get('hresult'):
+                    raise ValueError('Desktop query failed')
+                root = _parse_xml(response)
+                if session['stage'] == 'lookup_requested':
+                    progress = numbers.consume(record, session, root)
+                else:
+                    progress = directory.consume(request, record, session, root)
+                if progress == '100' and numbers.start(record, session):
+                    progress = '90'
+                session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)
+            except (ET.ParseError, ValueError, sqlite3.DatabaseError):
+                record['error'] = 'Desktop lookup did not complete. Check the Web Connector log and retry Update Selected.'
+                session['stage'] = 'failed'
+                progress = '-1'
+            _store(path, record)
+            return progress
         if session['stage'] != 'requested':
             return '-1'
         try:
@@ -272,6 +304,15 @@ def _rpc(request, method, args):
             name = ''
         if name:
             record.update(company=name, verified_at=datetime.now(timezone.utc).isoformat(), error='')
+            if record.get('directory_requested') == directory.company_scope(record):
+                directory.start(request, record, session)
+                session.update(last_response=digest, last_progress='1')
+                _store(path, record)
+                return '1'
+            if numbers.start(record, session):
+                session.update(last_response=digest, last_progress='90')
+                _store(path, record)
+                return '90'
             session['stage'] = 'verified'
         else:
             record['error'] = BAD_RESPONSE

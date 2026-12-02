@@ -322,7 +322,12 @@ def list_orders(request: Request):
     _guard(request)
     with _lock:
         records, _ = _paths(request, create=False)
-        return {'items': _read(records, [])}
+        from app.services import pds_desktop_numbers as desktop
+        items = desktop.annotate(_read(records, []), 'supplier_po', request)
+        if desktop.uses_desktop_numbers(request.app.state.data_dir):
+            for item in items:
+                item['desktop_number_pending'] = not bool(item.get('quickbooks_number'))
+        return {'items': items}
 
 @router.post('')
 def create_order(payload: POInput, request: Request):

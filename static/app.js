@@ -2641,7 +2641,7 @@
       finally{button.disabled=false;}
     };
     q('wedDetailClose').onclick=()=>{q('wedDetails').hidden=true;viewing=null;if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};
-    q('wedPrint').onclick=()=>{if(!viewing)return;const w=window.open('','_blank');if(!w){alert('Allow pop-ups to print.');return;}w.document.write('<!doctype html><html><head><title>'+escapeHtml(viewing.document_number)+'</title><style>@page{size:letter;margin:.5in}body{margin:0}tr{break-inside:avoid}</style></head><body>'+previewHtml(viewing)+'</body></html>');w.document.close();w.focus();w.print();};
+    q('wedPrint').onclick=()=>{if(!viewing)return;if(viewing.quickbooks_revision_changed){alert('The PO changed after QuickBooks verification. Reconcile it before printing.');return;}const w=window.open('','_blank');if(!w){alert('Allow pop-ups to print.');return;}w.document.write('<!doctype html><html><head><title>'+escapeHtml(viewing.document_number)+'</title><style>@page{size:letter;margin:.5in}body{margin:0}tr{break-inside:avoid}</style></head><body>'+previewHtml(viewing)+'</body></html>');w.document.close();w.focus();w.print();};
     function draw(){const search=q('wedSearch').value.toLowerCase(),filter=q('wedFilter').value;const host=q('wedList');host.replaceChildren();const matching=records.filter(r=>{const date=String(r.date||r.created_at||'').slice(0,10);return (!filter||String(r.document_type||'').toLowerCase()===filter.toLowerCase())&&(!search||[r.customer,r.document_number,r.work_order_number,r.po_number,r.address,r.status].some(v=>String(v||'').toLowerCase().includes(search)));}).sort((a,b)=>String(b.created_at||b.date||'').localeCompare(String(a.created_at||a.date||''))||String(b.document_number||'').localeCompare(String(a.document_number||''),undefined,{numeric:true}));const count=document.createElement('p');count.className='hint';count.textContent=`Showing ${matching.length} ${filter?filter.toLowerCase()+'s':'documents'}`;host.append(count);for(const item of matching){const card=document.createElement('div');card.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:15px;margin-top:10px';const heading=document.createElement('strong');heading.textContent=`${item.document_type||'Document'} ${item.document_number||''} · ${item.customer||''}`;const meta=document.createElement('p');meta.className='hint';meta.textContent=`${item.date||''} · ${fmt(item.amount)} · ${item.status||''}${item.document_type==='Invoice'?' · Balance '+fmt(Math.max(0,(Number(item.amount)||0)-(Number(item.paid)||0))):''}`;const button=document.createElement('button');button.className='btn';button.textContent='View Document';button.onclick=()=>view(item);const edit=document.createElement('button');edit.className='btn';edit.style.marginLeft='8px';edit.textContent='Edit';edit.onclick=()=>open(item);card.append(heading,meta,button,edit);if(item.document_type==='Estimate'){const select=document.createElement('select');select.className='input';select.style.cssText='max-width:170px;display:inline-block;margin-left:8px';for(const status of ['Draft','Sent','Approved','Not Approved']){const opt=document.createElement('option');opt.value=status;opt.textContent=status;select.append(opt);}select.value=item.status||'Draft';select.onchange=async()=>{select.disabled=true;try{await fetchJSON(endpoint+'/'+encodeURIComponent(item.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:{status:select.value}})});await refresh();}catch(e){alert('Status update failed: '+(e.message||e));select.value=item.status||'Draft';}finally{select.disabled=false;}};card.append(select);}host.append(card);}}
     q('wedFilter').onchange=draw;q('wedSearch').oninput=draw;
     async function refresh(){const result=await fetchJSON(endpoint);records=result.items||[];draw();}
@@ -6726,6 +6726,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const name = document.createElement("div");
         name.className = "jobrow-name";
         name.textContent = `${doc.type === "invoice" ? "Invoice" : "Estimate"} ${doc.number || ""}`.trim();
+        if(doc.quickbooks_number)name.append(' · QB #'+doc.quickbooks_number);
         top.appendChild(name);
         if (doc.type) {
           const marker=document.createElement('span');marker.className='badge';marker.textContent='Saved PDF';
@@ -6782,7 +6783,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         row.className = 'jobrow';
         const name = document.createElement('div');
         name.className = 'jobrow-name';
-        name.textContent = ['Purchase Order', po.po_number].filter(Boolean).join(' ');
+        name.textContent = ['Purchase Order', po.po_number, po.quickbooks_number && '· QB #'+po.quickbooks_number].filter(Boolean).join(' ');
         const meta = document.createElement('div');
         meta.className = 'jobrow-addr';
         meta.textContent = [po.vendor, po.status].filter(Boolean).join(' · ');
@@ -12139,7 +12140,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         </section>
         <section class="qbh-section" data-qbh-panel="activity" hidden>
           <div class="qbh-section-head"><div><div class="qbh-kicker">AUDIT TRAIL</div><h3>Handoff activity</h3>
-            <p>Prepared items are local review records. None have been posted to QuickBooks.</p></div></div>
+            <p>Review prepared invoices, purchase orders and confirmed QuickBooks numbers.</p></div></div>
           <div id="qbhActivityRows" class="qbh-invoices" aria-live="polite"></div>
         </section>
         <section class="qbh-section" data-qbh-panel="numbering" hidden>
@@ -12193,6 +12194,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               <button type="button" class="btn" id="qbhDesktopReset">Reset connector password</button>
               <button type="button" class="btn" id="qbhDesktopDisconnect">Disconnect</button>
             </div>
+            <div id="qbhDesktopDirectory" class="qbh-connection-note" hidden></div>
           </div>
           <div id="qbhOnlineTools">
           <div class="qbh-connection-note"><strong>QuickBooks Online connection checks</strong>
@@ -12309,6 +12311,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     }
     function badge(row) {
       if(row.handoff_status==='changed_since_preparation')return ['Changed','review'];
+      if(row.quickbooks_number)return ['Number confirmed','ready'];
       if(row.handoff_status==='prepared_for_review')return ['Prepared','prepared'];
       if(row.ready)return ['Ready','ready'];
       return ['Needs review','review'];
@@ -12320,6 +12323,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const invoiceLabel=row.prepared_without_email?'Prepared without email confirmation':row.resend_accepted?'Emailed invoice':'Saved invoice';
       const meta=[kind==='po'?('Supplier PO · '+(row.order_status||'Draft')):invoiceLabel,row.job_number?'Job '+row.job_number:'No linked job',row.date].filter(Boolean).join(' · ');
       details.append(node('small','qbh-muted',meta));
+      if(row.quickbooks_number)details.append(node('strong','','QuickBooks #'+row.quickbooks_number));
       const [status,style]=badge(row);main.append(details,node('span','qbh-tag qbh-tag-'+style,status));
       const end=node('div','qbh-invoice-end');
       end.append(node('strong','qbh-amount',money(row.total)));
@@ -12348,7 +12352,14 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         end.append(btn);
       }
       wrap.append(main,end);
-      if(activity)wrap.append(node('small','qbh-muted','Prepared '+(row.prepared_at?new Date(row.prepared_at).toLocaleString():'—')+' · Not synced'));
+      if (state?.desktop?.verified_at && !row.quickbooks_number && row.handoff_status==='prepared_for_review') {
+        const docKind=kind==='po'?'supplier_po':'invoice';
+        const match=node('button','btn',kind==='po'?'Match supplier':'Match customer');
+        match.type='button';match.onclick=()=>{tab('setup');return desktopTools.open(kind==='po'?'suppliers':'customers',kind==='po'?row.vendor:row.customer);};
+        end.append(match);
+        desktopTools.numberControls(wrap,row,docKind,state.desktop.number_checks?.[docKind+':'+row.number]);
+      }
+      if(activity)wrap.append(node('small','qbh-muted','Prepared '+(row.prepared_at?new Date(row.prepared_at).toLocaleString():'—')+(row.quickbooks_number?' · Number confirmed':' · Not synced')));
       else if(row.needs_review?.length)wrap.append(node('small','qbh-reasons',row.needs_review.join(' · ')));
       return wrap;
     }
@@ -12358,7 +12369,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         if(filter==='prepared'&&!prepared)return false;
         if(filter==='ready'&&(!r.ready||prepared))return false;
         if(filter==='needs_review'&&r.ready&&r.handoff_status!=='changed_since_preparation')return false;
-        return [r.number,r.customer,r.vendor,r.job_number,r.order_status].join(' ').toLowerCase().includes(search);
+        return [r.number,r.quickbooks_number,r.customer,r.vendor,r.job_number,r.order_status].join(' ').toLowerCase().includes(search);
       });
     }
     function paintList(host,rows,kind,activity=false){
@@ -12379,15 +12390,21 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       else activity.forEach(x=>host.append(recordCard(x.r,x.kind,true)));
       $('qbhReady').textContent=String(invoices.filter(r=>r.ready&&r.handoff_status!=='prepared_for_review').length);
       $('qbhPOReady').textContent=String(purchaseOrders.filter(r=>r.ready&&r.handoff_status==='not_prepared').length);
-      $('qbhPrepared').textContent=String(activity.length);
+      const confirmed=activity.filter(({r})=>r.quickbooks_number).length;
+      $('qbhPrepared').textContent=String(activity.length-confirmed);
+      $('qbhPrepared').nextElementSibling.textContent=confirmed ? confirmed+' with a confirmed QuickBooks number' : 'Awaiting QuickBooks number';
       $('qbhNeedsReview').textContent=String(invoices.filter(r=>!r.ready).length+purchaseOrders.filter(r=>!r.ready).length);
       $('qbhInvoiceTabCount').textContent=String(invoices.length);
       $('qbhPOTabCount').textContent=String(purchaseOrders.length);
     }
+    const desktopTools=window.pdsDesktopMatches($('qbhDesktopDirectory'),fetchJSON,refresh);
     const numberingLabels={estimate:'Estimates',invoice:'Invoices',supplier_po:'Supplier purchase orders'};
     function drawNumbering(){
       const host=$('qbhNumberRows');host.replaceChildren();
       if(!numbering){host.append(node('p','qbh-empty','Numbering plan unavailable.'));return;}
+      const isDesktop=numbering.edition==='desktop';
+      const panel=host.closest('section');
+      for(const el of panel.querySelectorAll('.qbh-number-banner,.qbh-number-actions,.qbh-number-steps,.qbh-footnote,.qbh-section-head p'))el.hidden=isDesktop;
       const rows=Array.isArray(numbering.examples)?numbering.examples:[];
       rows.forEach(info=>{
         const card=node('div','qbh-number-row');
@@ -12396,6 +12413,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         left.append(node('strong','',numberingLabels[info.kind]||info.kind),
                     node('small','qbh-muted','Example Doorks #: '+info.doorks_example+' · Always retained'));
         heading.append(left,node('span','qbh-number-saved',info.verified_reference_count+' QB references verified'));
+        if(isDesktop){
+          card.append(heading,node('span','',info.kind==='estimate'?'Doorks RE number':'QuickBooks assigns the number. Confirm it on the prepared handoff.'));
+          host.append(card);return;
+        }
         const controls=node('div','qbh-number-row-controls');
         const select=node('select','input qbh-number-select');select.setAttribute('aria-label','QuickBooks numbering plan for '+(numberingLabels[info.kind]||info.kind));
         for(const [value,label] of [['request_doorks_number','Request same Doorks number'],['quickbooks_assigns_number','Let QuickBooks assign number']]){
@@ -12569,6 +12590,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const desktop = state?.desktop;
       const selected = selectedEdition === 'desktop';
       $('qbhDesktop').hidden = !selected;
+      desktopTools.update(selected ? desktop : null);
       $('qbhOnlineTools').hidden = selected;
       if (!selected) { clearConnectorPassword(); return; }
       const paired = Boolean(desktop?.configured);
@@ -18755,7 +18777,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     if(!isPds && canManagePO){const ai=document.createElement('button');ai.className='btn';ai.textContent='✨ AI Intake';ai.onclick=()=>renderBusinessAiIntake(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));q('upoNew').before(ai);}
     const docHtml=item=>{const lines=parseLines(item),sub=lines.reduce((a,x)=>a+Number(x.quantity||0)*Number(x.rate||0),0),tax=Number(item.tax||0),shipping=Number(item.shipping||0),sum=sub+tax+shipping;
       const vendorAddress=item.vendor_address||suppliers.find(x=>x.id===(item.supplier_id||item.vendor_id))?.address||'';
-      const header=`<div style="display:flex;justify-content:space-between;gap:30px;align-items:flex-start"><div><h2 style="margin:0 0 8px">${esc(platform==='doorks'?(poDefaults.business_name||company):company)}</h2><div style="white-space:pre-line">${esc(address)}</div>${platform==='doorks'?`<div>${esc([poDefaults.business_phone,poDefaults.business_email,poDefaults.website].filter(Boolean).join(' · '))}</div>`:''}${isPds?'<div>760-233-5037 · www.prioritydoors.com</div>':''}</div><div style="text-align:right"><h1 style="margin:0 0 12px">Purchase Order</h1><b>Date:</b> ${esc(item.date||'')}<br><b>P.O. No.:</b> ${esc(item.po_number||'Draft')}<br><b>Created by:</b> ${esc(item.created_by||'Legacy / not recorded')}<br><b>Created:</b> ${esc(item.created_at||'—')}</div></div>`;
+      const header=`<div style="display:flex;justify-content:space-between;gap:30px;align-items:flex-start"><div><h2 style="margin:0 0 8px">${esc(platform==='doorks'?(poDefaults.business_name||company):company)}</h2><div style="white-space:pre-line">${esc(address)}</div>${platform==='doorks'?`<div>${esc([poDefaults.business_phone,poDefaults.business_email,poDefaults.website].filter(Boolean).join(' · '))}</div>`:''}${isPds?'<div>760-233-5037 · www.prioritydoors.com</div>':''}</div><div style="text-align:right"><h1 style="margin:0 0 12px">Purchase Order</h1><b>Date:</b> ${esc(item.date||'')}<br><b>${item.desktop_number_pending?'Doorks ref.':'P.O. No.'}:</b> ${esc(item.quickbooks_number||item.po_number||'Draft')}<br><b>Created by:</b> ${esc(item.created_by||'Legacy / not recorded')}<br><b>Created:</b> ${esc(item.created_at||'—')}</div></div>`;
       const blocks=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:28px 0"><div style="border:1px solid #9ca3af;min-height:110px;padding:12px"><b>Vendor</b><hr>${esc(item.vendor||'')}<div style="white-space:pre-line">${esc(vendorAddress)}</div></div><div style="border:1px solid #9ca3af;min-height:110px;padding:12px"><b>Ship To</b><hr><div style="white-space:pre-line">${esc(item.ship_to||company+'\n'+address)}</div></div></div>`;
       const refs=`<div style="display:flex;justify-content:flex-end;margin:10px 0 18px"><table style="border-collapse:collapse"><tr>${['Salesperson','Job Number','SRO #'].map(x=>'<th style="border:1px solid #9ca3af;padding:7px">'+x+'</th>').join('')}</tr><tr>${[item.salesperson,item.work_order_number||item.work_order,item.sro_number].map(x=>'<td style="border:1px solid #9ca3af;padding:7px">'+esc(x)+'</td>').join('')}</tr></table></div>`;
       const rows=lines.map((x,i)=>`<tr style="background:${i%2?'#f2f2f2':'white'}"><td>${esc(x.item)}</td><td>${esc(x.description)}</td><td style="text-align:right">${esc(x.quantity)}</td><td>${esc(x.unit)}</td><td style="text-align:right">${money(x.rate)}</td><td style="text-align:right">${money(Number(x.quantity)*Number(x.rate))}</td></tr>`).join('');
@@ -18828,7 +18850,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     poEmailButton.onclick=()=>reviewPurchaseOrderEmail(platform, viewing, poEmailButton);
     q('upoPrint').onclick=()=>{if(!viewing)return;const w=window.open('','_blank');if(!w){alert('Allow pop-ups to print the PO.');return;}w.document.open();w.document.write('<!doctype html><html><head><title>'+esc(viewing.po_number||'Purchase Order')+'</title><style>@page{size:letter;margin:0.45in}body{margin:0}td{border:1px solid #aaa;padding:6px;vertical-align:top}table{page-break-inside:auto}tr{break-inside:avoid}</style></head><body>'+docHtml(viewing)+'</body></html>');w.document.close();w.focus();w.print();};
     let externalPOs=[];
-    const draw=()=>{const qtext=q('upoSearch').value.trim().toLowerCase(),list=q('upoList');list.replaceChildren();const shown=orders.filter(x=>!qtext||[x.po_number,x.vendor,x.customer,x.work_order_number,x.work_order,x.description,x.line_items,x.status].some(v=>String(v||'').toLowerCase().includes(qtext)));
+    const draw=()=>{const qtext=q('upoSearch').value.trim().toLowerCase(),list=q('upoList');list.replaceChildren();const shown=orders.filter(x=>!qtext||[x.po_number,x.quickbooks_number,x.vendor,x.customer,x.work_order_number,x.work_order,x.description,x.line_items,x.status].some(v=>String(v||'').toLowerCase().includes(qtext)));
       const outside=externalPOs.filter(ref=>[ref.document_number,ref.po_number,ref.vendor,ref.job_number,ref.created_by].some(x=>String(x||'').toLowerCase().includes(qtext)));
       const count=document.createElement('p');count.className='hint';count.textContent=`Showing ${shown.length} PDS orders and ${outside.length} external references`;list.append(count);
       for(const item of shown.slice().reverse()){const card=document.createElement('div');card.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:16px;margin:10px 0';const heading=document.createElement('h3');heading.style.margin='0';heading.textContent=(item.po_number||'PO')+' · '+(item.vendor||'Supplier not specified');const info=document.createElement('p');info.className='hint';info.textContent=[item.date,item.status||'Draft',item.tracking_number?'Tracking '+item.tracking_number:'',item.arrival_date?'ETA '+item.arrival_date:'',item.customer,item.work_order_number||item.work_order,item.created_by?'Created by '+item.created_by:'Creator not recorded (legacy PO)'].filter(Boolean).join(' · ');const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap';for(const [label,fn] of [['View PO',()=>show(item)],...(canManagePO?[['Edit',()=>edit(item)]]:[]),...(String(currentUser?.role||'')==='office_admin'?[['Delete',()=>deletePO(item)]]:[])]){const btn=document.createElement('button');btn.className='btn';btn.textContent=label;btn.onclick=fn;buttons.append(btn);}card.append(heading,info,buttons);list.append(card);}

@@ -1,0 +1,165 @@
+/* Office tools for the verified Desktop company. */
+window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
+  const base = '/pds-quickbooks/desktop/';
+  function node(tag, text, className) {
+    const el = document.createElement(tag);
+    if (text !== undefined) el.textContent = text;
+    if (className) el.className = className;
+    return el;
+  }
+  function post(path, data) {
+    return fetchJSON(base + path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+  }
+  function button(text, fn) {
+    const el = node('button', text, 'btn');
+    el.type = 'button';
+    el.onclick = async () => {
+      el.disabled = true;
+      try { await fn(); }
+      catch (error) { message.textContent = error.message; }
+      finally { el.disabled = false; }
+    };
+    return el;
+  }
+  function search(label) {
+    const el = node('input', undefined, 'input');
+    el.type = 'search';
+    el.placeholder = label;
+    el.setAttribute('aria-label', label);
+    el.maxLength = 160;
+    return el;
+  }
+  const kind = node('select', undefined, 'input');
+  kind.setAttribute('aria-label', 'Doorks record type');
+  for (const [value, title] of Object.entries({customers:'Customers', suppliers:'PO suppliers', vendors:'Service vendors'})) {
+    const opt = node('option', title); opt.value = value; kind.append(opt);
+  }
+  const local = search('Find a Doorks account');
+  const remote = search('Find a QuickBooks name');
+  const message = node('p', '', 'qbh-muted'); message.setAttribute('role', 'status');
+  const results = node('div', undefined, 'qbh-invoices');
+  const counterparts = node('div', undefined, 'qbh-invoices');
+  const localForm = node('div', undefined, 'qbh-toolbar');
+  localForm.append(kind, local, button('Find account', findLocal));
+  const remoteForm = node('div', undefined, 'qbh-toolbar');
+  remoteForm.append(remote, button('Find QuickBooks name', findRemote));
+  const searchBox = node('div');
+  const selectedLabel = node('strong');
+  searchBox.append(localForm, results, selectedLabel, remoteForm, counterparts);
+  let localId = '', serial = 0, catalog = '', company = '';
+  async function findLocal() {
+    const id = ++serial;
+    localId = '';
+    selectedLabel.textContent = '';
+    remoteForm.hidden = true; counterparts.replaceChildren(); results.replaceChildren();
+    const data = await fetchJSON(base+'directory/'+kind.value+'?term='+encodeURIComponent(local.value));
+    if (id !== serial || !host.isConnected) return;
+    for (const item of data.items) {
+      results.append(button([item.name, item.address].filter(Boolean).join(' · '), async () => {
+        localId = item.id; remote.value = ''; results.replaceChildren();
+        selectedLabel.textContent = 'Doorks · '+item.name;
+        remoteForm.hidden = false;
+        await findRemote();
+      }));
+    }
+    message.textContent = data.more ? 'Narrow the search to see more accounts.' : data.items.length ? '' : 'No matching Doorks accounts.';
+  }
+  async function findRemote() {
+    if (!localId) return;
+    const id = ++serial;
+    counterparts.replaceChildren();
+    const path = 'directory/'+kind.value;
+    const data = await fetchJSON(base+path+'?'+new URLSearchParams({local:localId, term:remote.value}));
+    if (id !== serial || !host.isConnected) return;
+    message.textContent = data.items.length ? (data.more ? 'Narrow the QuickBooks search to see more results.' : '') : 'No matching QuickBooks names.';
+    for (const item of data.items) {
+      const card = node('div', undefined, 'qbh-invoice');
+      const isLinked = data.linked_id === item.id;
+      card.append(node('strong', item.name), node('small', [item.company !== item.name && item.company, item.address, item.phone, item.email].filter(Boolean).join(' · '), 'qbh-muted'));
+      const target = {local:localId, run:data.run, remote:item.id};
+      if (!isLinked) {
+        card.append(button(data.linked_id ? 'Change link to this account' : 'Link this account', async () => {
+          if (data.linked_id && !window.confirm('Replace the QuickBooks account link for '+data.local_name+'?')) return;
+          await post(path+'/link', {...target, name:data.local_name, previous:data.linked_id});
+          if (id === serial) await findRemote();
+        }));
+      } else {
+        card.prepend(node('small', 'Linked QuickBooks account', 'qbh-muted'));
+        const fields = node('details'), previous = {};
+        fields.append(node('summary', 'Review contact details'));
+        const labels = {email:'Email', phone:'Phone', address:kind.value === 'customers' ? 'Billing address' : 'Address', contact:'Contact'};
+        for (const [k, old] of Object.entries(data.fields)) {
+          if (!item[k] || item[k] === old) continue;
+          const box = node('input'); box.type = 'checkbox';
+          box.onchange = () => { if (box.checked) previous[k] = old; else delete previous[k]; save.disabled = !Object.keys(previous).length; };
+          const line = node('label'); line.style.display = 'block';
+          line.append(box, document.createTextNode(' '+labels[k]+' · '+(old || '(empty)')+' → '+item[k]));
+          fields.append(line);
+        }
+        const save = button('Update selected Doorks fields', async () => {
+          await post(path+'/contacts', {...target, previous});
+          if (id === serial) { await findRemote(); message.textContent='Contact details updated.'; }
+        });
+        if (fields.childElementCount > 1) {save.disabled=true; fields.append(save); card.append(fields);}
+      }
+      counterparts.append(card);
+    }
+  }
+  function clearSelection() {
+    ++serial; localId = ''; remote.value = ''; selectedLabel.textContent = '';
+    results.replaceChildren(); counterparts.replaceChildren(); remoteForm.hidden = true;
+  }
+  kind.onchange = () => {clearSelection(); local.value = ''; message.textContent = '';};
+  local.oninput = clearSelection;
+  remote.oninput = () => {++serial; counterparts.replaceChildren();};
+  function enter(input, fn) {
+    input.onkeydown = e => {if(e.key === 'Enter') { e.preventDefault(); fn().catch(err=>{message.textContent=err.message;}); }};
+  }
+  enter(local, findLocal); enter(remote, findRemote);
+  const stats = node('p', '', 'qbh-muted');
+  const read = button('Read customer and vendor lists', async () => {
+    await post('directory/read', {confirm:true}); await refresh(false);
+  });
+  host.append(node('h4','Customer and vendor matches'), stats, read, searchBox, message);
+  return {
+    update(state) {
+      const directory = state?.directory || {};
+      host.hidden = !state?.verified_at || Boolean(state.setup_issue);
+      const scope = state?.company+'|'+state?.file;
+      if (catalog !== directory.run || company !== scope || host.hidden) {
+        clearSelection(); local.value=''; catalog = directory.run; company = scope; message.textContent='';
+      }
+      read.disabled = !!directory.requested;
+      searchBox.hidden = !catalog;
+      const counts = directory.counts || {};
+      stats.textContent = [catalog && (counts.Customer+(counts.Customer===1?' customer · ':' customers · ')+counts.Vendor+(counts.Vendor===1?' vendor · ':' vendors · ')+new Date(directory.updated_at).toLocaleString()),
+        directory.requested && 'Queued. On the server choose Doorks → Update Selected, then click Check result here.'].filter(Boolean).join(' · ');
+    },
+    async open(kindValue, name) {
+      clearSelection(); kind.value=kindValue; local.value=name; host.scrollIntoView({block:'center'});
+      if (catalog) {try { await findLocal(); } catch (err) { message.textContent=err.message; }}
+      else {read.focus(); message.textContent='Read the QuickBooks lists to find a match.';}
+    },
+    numberControls(card, row, kind, check) {
+      const box = node('details');
+      box.append(node('summary', 'Find assigned QuickBooks number'));
+      const label = kind==='invoice' ? 'QuickBooks invoice number' : 'QuickBooks PO number';
+      const input = search(label+' (optional)'); input.maxLength=11; input.value=check?.reference || '';
+      const info = node('small', check?.message || '', 'qbh-muted'); info.setAttribute('role','status');
+      const url = 'numbers/'+kind+'/'+encodeURIComponent(row.number);
+      const action = (text, fn) => button(text, async () => {
+        try {await fn(); await refresh(false);} catch (err) {info.textContent=err.message;}
+      });
+      box.append(input, action('Check in QuickBooks', async () => {
+        await post(url+'/check', {reference:input.value.trim()});
+      }), info);
+      if (check?.state === 'matched') {
+        box.append(action('Confirm '+check.reference, async () => {
+          await post(url+'/confirm', {check_id:check.id});
+        }));
+      }
+      if (check) box.open=true;
+      card.append(box);
+    }
+  };
+};

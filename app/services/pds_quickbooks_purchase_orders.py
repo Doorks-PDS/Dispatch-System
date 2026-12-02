@@ -147,7 +147,12 @@ def preview(request):
     qb._admin(request)
     rows = _rows(request)
     ledger = qb._load(_path(request))['items']
+    from app.services import pds_desktop_numbers as desktop
+    refs = desktop.scoped_refs(request)
     for number, row in rows.items():
+        link = refs.get('supplier_po:'+number)
+        if link:
+            row['quickbooks_number'] = link['quickbooks_number']
         item = ledger.get(number)
         state = item.get('state') if isinstance(item, dict) else None
         if item and item.get('fingerprint') != row['fingerprint']:

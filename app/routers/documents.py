@@ -520,7 +520,8 @@ def list_documents(
         items = [item for item in items if item.get('type') in ('estimate', 'invoice')]
     if type:
         items = [item for item in items if str(item.get("type") or "") == str(type)]
-    items = [_doc_response(item) for item in items]
+    from app.services import pds_desktop_numbers as desktop
+    items = [_doc_response(item) for item in desktop.annotate(items, 'invoice', request)]
     return {"ok": True, "items": items}
 
 
@@ -617,6 +618,8 @@ def download_document(request: Request, filename: str, x_api_key: Optional[str] 
     path = request.app.state.documents_store.dir / filename
     if not path.exists():
         raise HTTPException(status_code=404, detail="Document not found")
+    from app.services import pds_desktop_numbers as desktop
+    path, _ = desktop.invoice_attachment(request, filename)
     headers = {"Content-Disposition": f"inline; filename=\"{filename}\""} if inline else None
     return FileResponse(path=str(path), media_type="application/pdf", filename=None if inline else filename, headers=headers)
 

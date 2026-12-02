@@ -42,11 +42,15 @@ def _settings_path(request):
 
 
 def _mode(request):
+    return mode_for_directory(Path(request.app.state.data_dir))
+
+
+def mode_for_directory(directory):
     # The environment setting, if present, takes priority over the saved choice.
     value = os.getenv('PDS_QUICKBOOKS_EDITION', '').strip().lower()
     if value in ('online', 'desktop'):
         return value
-    path = _settings_path(request)
+    path = directory / 'pds_quickbooks_settings.json'
     if not path.exists():
         return 'not_selected'
     try:
@@ -169,7 +173,7 @@ def _row(request, doc, jobs, issued, *, reporting=False):
     # Only the exact previously accepted PDF, not an older version of this
     # invoice number, can be queued for accounting. Check the linked job too.
     issued_exact = bool(valid_pdf and any(
-        str(snap.get('pdf_sha256') or '') == pdf_hash
+        str(snap.get('source_pdf_sha256') or snap.get('pdf_sha256') or '') == pdf_hash
         and str(snap.get('job_id') or '') == job_id
         and str(snap.get('job_number') or '').casefold() == job_number.casefold()
         for snap in issued.get(number, ())))
@@ -287,7 +291,7 @@ def status(request):
         from app.services import pds_qbwc
         desktop = pds_qbwc.status(request)
         result.update(desktop=desktop, connected_to_quickbooks=bool(desktop['verified_at']),
-                      note='Desktop verification reads the company name. Transaction posting is off.')
+                      note='Desktop can verify the company, read name lists and match existing invoice and purchase order numbers.')
     return result
 
 
@@ -295,6 +299,8 @@ def preview(request):
     _admin(request)
     ledger = _load(_ledger_path(request))['items']
     rows = _rows(request, handoffs=ledger)
+    from app.services import pds_desktop_numbers as desktop
+    refs = desktop.scoped_refs(request)
     for number, row in rows.items():
         item = ledger.get(number)
         state = (item.get('state') if isinstance(item, dict) else 'not_prepared')
@@ -303,6 +309,9 @@ def preview(request):
             row['ready'] = False
             row['needs_review'].append('Previously prepared invoice changed; reconcile the handoff')
         row['handoff_status'] = state
+        link = refs.get('invoice:'+number)
+        if link:
+            row['quickbooks_number'] = link['quickbooks_number']
         row['prepared_at'] = (item.get('prepared_at') if isinstance(item, dict) else None)
     return {'invoices': sorted(rows.values(), key=lambda r:r['number'], reverse=True),
             'ready_count': sum(bool(r['ready']) for r in rows.values()), 'edition': _mode(request)}
