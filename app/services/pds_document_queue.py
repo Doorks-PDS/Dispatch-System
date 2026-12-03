@@ -201,3 +201,15 @@ def save_scope(request, kind, job_id, digest, previous, scope):
         if changed.rowcount != 1:
             raise HTTPException(409, "The draft changed. Refresh before saving.")
     return {"scope": scope}
+
+
+def ready_to_schedule(request):
+    """New dispatch tickets with no assigned crew or committed visit slot."""
+    _guard(request)
+    from app.services.pds_visit_slot import awaits_crew
+    rows = []
+    for job in request.app.state.calendar_store.list_jobs():
+        if not awaits_crew(job):
+            continue
+        rows.append({k:job.get(k, "") for k in ("id","customer","address","job_number","date")})
+    return sorted(rows, key=lambda r:(r["date"],r["job_number"],r["id"]))

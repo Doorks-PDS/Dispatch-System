@@ -380,3 +380,14 @@ def export_review_csv(request):
 
 def accounting_invoice_register(request):
     return sorted(_rows(request, reporting=True).values(), key=lambda row: row['number'], reverse=True)
+
+
+def handoff_counts(request):
+    """Read the same eligible invoice and PO rows shown in the QuickBooks Hub."""
+    from app.services import pds_quickbooks_purchase_orders as po
+    invoices = preview(request)["invoices"]
+    orders = po.preview(request)["purchase_orders"]
+    return {
+        "invoices": sum(bool(r.get("ready")) and r.get("handoff_status") != "prepared_for_review" for r in invoices),
+        "purchase_orders": sum(bool(r.get("ready")) and r.get("handoff_status") == "not_prepared" for r in orders),
+    }

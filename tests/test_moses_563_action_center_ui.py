@@ -23,7 +23,7 @@ def test_action_center_is_clean_tabs_and_visible_cards_not_dropdown_sections():
     assert "moses-queue-layout" in CENTER
     assert "Open Full Job Flow" in CENTER
     assert "search.addEventListener('input',filterCards)" in CENTER
-    assert '/static/moses_action_center.js?v=619' in UI
+    assert '/static/moses_action_center.js?v=648' in UI
     assert 'max-height:calc(100dvh - 28px)' in CENTER
 
 

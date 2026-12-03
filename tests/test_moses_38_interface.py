@@ -28,7 +28,7 @@ def test_quote_parts_review_does_not_send_or_save():
 
 def test_ui_assets_versioned():
     assert '/static/app.js?v=__APP_ASSET_VERSION__' in UI
-    assert '/static/moses_action_center.js?v=619' in UI
+    assert '/static/moses_action_center.js?v=648' in UI
 
 
 def test_approved_time_off_is_shown_above_jobs_without_mutations():

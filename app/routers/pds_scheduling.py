@@ -278,6 +278,7 @@ class VisitSnapshot(VisitNotes):
 
 
 class VisitChange(VisitNotes):
+    intake_identity: list[str] | None = Field(default=None,min_length=2,max_length=2)
     date: date
     employee_ids: list[str] | None = Field(default=None, max_length=30)
     time: str | None = Field(default=None, pattern=r"^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$")
@@ -328,7 +329,8 @@ def save_visit(job_id: str, visit_id: str, payload: VisitChange, request: Reques
         for key in note_keys:
             expected.setdefault(key, {} if key == "technician_notes" else "")
     try:
-        saved = store.save_visit(job_id, visit_id, fields, expected, editor_fields(request))
+        saved = store.save_visit(job_id, visit_id, fields, expected, editor_fields(request),
+                                 **({"intake_identity":payload.intake_identity} if payload.intake_identity is not None else {}))
     except KeyError as exc:
         raise HTTPException(404, 'Job not found') from exc
     except ValueError as exc:

@@ -85,16 +85,6 @@
   }
 
   let quickTalk, handsFree;
-  let shortcutWorkspaceReady = false;
-  function openMosesShortcut() {
-    if (!shortcutWorkspaceReady || !currentUser || window.location.hash !== '#moses') return;
-    const launcher = el('workspaceMosesBubble');
-    const panel = el('workspaceMosesPanel');
-    if (!launcher || launcher.hidden || !panel) return;
-    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-    if (currentUser.role === 'office_admin' && panel.hidden) launcher.click();
-  }
-  window.addEventListener('hashchange', openMosesShortcut);
   function installWorkspaceMoses(){
     if(document.getElementById('workspaceMosesBubble'))return;
     const launch=document.createElement('button');launch.id='workspaceMosesBubble';launch.type='button';launch.textContent='Moses';launch.setAttribute('aria-label','Open Moses assistant');launch.style.cssText='position:fixed;right:24px;bottom:22px;z-index:11000;background:#395c3e;color:white;border:0;border-radius:28px;padding:14px 18px;box-shadow:0 5px 24px #0004;font-weight:800;cursor:pointer';
@@ -115,33 +105,7 @@
     const menu=document.createElement('div');menu.className='moses-header-menu';menu.id='mosesHeaderMenu';
     more.setAttribute('aria-controls',menu.id);
     const menuOpen=value=>{menu.hidden=!value;more.setAttribute('aria-expanded',String(value));};
-    const setupPhone = document.createElement('button');
-    setupPhone.type = 'button';
-    setupPhone.className = 'btn';
-    setupPhone.textContent = 'iPhone shortcut';
-    setupPhone.hidden = true;
-    menu.append(setupPhone);
-    const phoneDialog = el('mosesPhoneSetup');
-    const phoneLink = el('mosesPhoneUrl');
-    const phoneStatus = el('mosesPhoneStatus');
-    setupPhone.onclick = () => {
-      if (currentUser?.role !== 'office_admin') return;
-      phoneLink.value = new URL('/ui#moses', window.location.origin).href;
-      phoneStatus.textContent = '';
-      phoneDialog.showModal();
-    };
-    phoneDialog.addEventListener('close', () => more.focus());
-    el('mosesPhoneCopy').onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(phoneLink.value);
-        phoneStatus.textContent = 'Link copied.';
-      } catch {
-        phoneLink.focus();
-        phoneLink.select();
-        phoneStatus.textContent = 'Link selected. Use Copy on your phone.';
-      }
-    };
-    menuOpen(false);more.onclick=()=>{setupPhone.hidden=currentUser?.role!=='office_admin';menuOpen(menu.hidden);if(!menu.hidden)menu.querySelector('button:not([hidden])')?.focus();};
+    menuOpen(false);more.onclick=()=>{menuOpen(menu.hidden);if(!menu.hidden)menu.querySelector('button:not([hidden])')?.focus();};
     menu.addEventListener('click',e=>{if(e.target.closest('button'))menuOpen(false);});
     document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target)&&!more.contains(e.target))menuOpen(false);});
     header.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();menuOpen(false);more.focus();}});
@@ -267,6 +231,7 @@
       box.append(select);menu.append(box);return select;
     }
     const replyMode=voiceOption('Voice replies','replies',[['auto','When I speak'],['on','Every reply'],['off','Off']],'auto');
+    const style=voiceOption('Internal chat tone','tone',[['standard','Professional'],['casual','Casual'],['explicit','Casual · mild swearing']],'standard');
     const pace=voiceOption('Speaking pace','pace',[['1','Relaxed'],['1.15','Conversational'],['1.3','Brisk']],'1.15');
     const jobReading=voiceOption('Job numbers','jobs',[['pairs','Twelve twenty-six'],['digits','One two two six']],'pairs');
     const stopSpeaking=()=>{utterance=null;try{synth?.cancel()}catch(_e){} stopVoice.hidden=true;};
@@ -759,7 +724,11 @@
           fileChoice.id=upload.id;fileChoice.thread=thread;
         }
         if(fileChoice&&fileChoice.thread!==thread){clearChatFile();throw Error('Choose the attachment again in this conversation.');}
-        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,attachment_id:fileChoice?.id||'',job_id:taskJob,visit_id:visitId,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:compact?{job_id:taskJob}:(window.MosesOffice613?.jobContext()||{})})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response',r);
+        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,attachment_id:fileChoice?.id||'',job_id:taskJob,visit_id:visitId,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:compact?{job_id:taskJob}:(window.MosesOffice613?.jobContext()||{})})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;
+        if ((r.updated_dispatch || r.schedule_changed) && !r.task_decision && /^(Updated |Scheduled |Created )/.test(r.answer || '') && style.value !== 'standard') {
+          r.answer = (style.value === 'explicit' ? 'Hell yeah. ' : 'All set. ') + r.answer;
+        }
+        if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response',r);
         if(r.updated_dispatch){
           document.querySelectorAll('[data-moses-document-job],[data-moses-ticket-id]').forEach(card=>{
             if(card.dataset.mosesScope===requestScope && (card.dataset.mosesDocumentJob||card.dataset.mosesTicketId)===r.updated_dispatch.id)
@@ -880,7 +849,7 @@
         for(const proposal of r.job_proposals||[])window.MosesOffice613?.appendJobProposal?.(history,proposal);
         for(const plan of r.work_plans||[])window.MosesOffice613?.appendWorkPlan?.(history,plan);
         if(!r.schedule_title && ((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length)))mosesJobCards(r.queue_cards,r.matches||[]);
-        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{if(document.body.dataset.platform!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{if(document.body.dataset.platform!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
         if(r.paperwork_changed){
           document.querySelector('[data-personal-paperwork]')?.dispatchEvent(new Event('refresh-paperwork'));
@@ -1050,7 +1019,6 @@
     new MutationObserver(handsFree.sync).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
     new MutationObserver(handsFree.sync).observe(launch,{attributes:true,attributeFilter:['hidden']});
     handsFree.sync();
-    openMosesShortcut();
     window.MosesOffice613?.attach({fetchJSON,role:()=>currentUser?.role,userId:()=>currentUser?.id||currentUser?.username||'',
       openDocument:async packet=>{
         if(activePlatform!=='pds'||currentUser?.role!=='office_admin')throw Error('PDS office-admin access required');
@@ -1289,8 +1257,8 @@
   let currentUser = null;
   let pendingPinUser = null;
 
-  const STATUSES = ["Sales Lead", "Dispatch", "Scheduled", "Quote", "Quote Sent", "Parts on Order", "Complete/Quote", "Complete", "Done"];
-  const JOB_STATUS_OPTIONS = ["Dispatch", "Scheduled", "Quote", "Parts on Order", "Complete/Quote", "Complete"];
+  const STATUSES = ["Sales Lead", "Dispatch", "Scheduled", "Quote", "Quote Sent", "Parts on Order", "Complete/Quote", "Complete", "Done", "Cancelled"];
+  const JOB_STATUS_OPTIONS = ["Dispatch", "Scheduled", "Quote", "Parts on Order", "Complete/Quote", "Complete", "Cancelled"];
   const STATUS_META = {
     "Sales Lead": { cls: "s-blue", dot: "#2563eb" },
     "Dispatch": { cls: "s-purple", dot: "#7c3aed" },
@@ -3982,7 +3950,6 @@
     document.querySelector('main.layout')?.before(notice);
   }
   async function initializePlatform() {
-    shortcutWorkspaceReady = false;
     if (!currentUser) {
       if (platformSwitchWrap) platformSwitchWrap.style.display = "none";
       activePlatform = "pds";
@@ -4000,16 +3967,12 @@
       try { const state=await fetchJSON('/platforms/current');showWorkspaceNotice(state.notice); }
       catch(err) { console.warn('PDS workspace initialization unavailable',err); }
       showPlatformShell('pds');
-      shortcutWorkspaceReady = true;
-      openMosesShortcut();
       return;
     }
     try {
       const state = await fetchJSON("/platforms/current");
       showPlatformShell(['pds','sdc'].includes(state.platform)?state.platform:'pds');
       showWorkspaceNotice(state.notice);
-      shortcutWorkspaceReady = true;
-      openMosesShortcut();
     } catch (err) { console.warn("Platform selection unavailable", err); showPlatformShell("pds"); }
   }
   if(platformSelect)for(const option of [...platformSelect.options])if(!['pds','sdc'].includes(option.value))option.remove();
@@ -9235,6 +9198,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     top.appendChild(left);
     top.appendChild(btnNew);
     const taskOffice=activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role);
+    if(taskOffice)top.append(window.PDSCalendarTasks.btn('Ready to schedule',()=>document.dispatchEvent(new Event('moses-ready-dispatch'))));
     if(taskOffice)top.append(window.PDSCalendarTasks.btn('New task',()=>window.PDSCalendarTasks.edit(null,true,refresh)));
 
     const grid = document.createElement("div");
@@ -12317,6 +12281,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     } catch(err) { alert('Office report access denied: '+(err.message||err));return false; }
   }
 
+  document.addEventListener('moses-open-quickbooks', async event => {
+    const section = event.detail;
+    if (activePlatform !== 'pds' || currentUser?.role !== 'office_admin' || !['invoices','purchase-orders','activity'].includes(section)) return;
+    await renderQuickBooksHub();
+    if (activePlatform === 'pds') workspaceBody.querySelector('[data-qbh-tab="'+section+'"]')?.click();
+  });
   async function renderQuickBooksHub() {
     if (activePlatform !== 'pds' || currentUser?.role !== 'office_admin') return;
     setNavActive(navQuickBooks);

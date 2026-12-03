@@ -42,7 +42,7 @@ def schedule_crew(request, task, message, commit):
     if commit:
         change = scheduler.VisitChange(**d['change'])
         current_rows = schedule.visits(request, d["day"], {"person": "", "label": "PDS"})
-        if not any(r["id"] == task["job"] and r["visit_id"] == d["visit_id"]
+        if not change.intake_identity and not any(r["id"] == task["job"] and r["visit_id"] == d["visit_id"]
                    and r["customer"] == d["customer"] and (not d.get("number") or r["job_number"] == d["number"])
                    for r in current_rows):
             raise HTTPException(409, "That visit moved or was canceled. Check the schedule again.")
@@ -166,6 +166,14 @@ def schedule_crew(request, task, message, commit):
         rows = [r for r in rows if r["job_number"] == d["number"]]
     if d.get("site"):
         rows = dispatch_request.site_candidates(rows, d["site"])
+    intake = None
+    if not rows and d.get("number") and not d.get("notes_only") and d.get("crew"):
+        from app.services.pds_visit_slot import awaits_crew
+        candidates = [job for job in request.app.state.calendar_store.list_jobs()
+                      if job.get("job_number") == d["number"]]
+        if len(candidates) == 1 and awaits_crew(candidates[0]):
+            intake = candidates[0]
+            rows = [{**intake,"visit_id":"primary"}]
     if not rows:
         site = d.get("site") or d.get("number") or "that request"
         return ask(task, "job", f"No matching visit for {site} on {day}. Which date or customer did you mean?")
@@ -178,7 +186,7 @@ def schedule_crew(request, task, message, commit):
     task["job"] = row["id"]
     job=request.app.state.calendar_store.get_job(row['id'])
     visit=next((v for v in [primary_visit(job),*job.get('schedule_visits',[])] if v['id']==row['visit_id']),None) if job else None
-    if not visit or visit['date']!=day:
+    if not visit or (not intake and visit['date']!=day):
         return ask(task,'job','The visit moved. Which visit should I schedule?')
     people = scheduler._people(request)
     if d.get("notes_only"):
@@ -194,6 +202,8 @@ def schedule_crew(request, task, message, commit):
     if not d.get("crew"):
         return ask(task, "names", "Who should be on the crew?")
     change = dict(date=day, expected={k:visit[k] for k in ('date','employee_ids','time','order')})
+    if intake:
+        change["intake_identity"] = [intake["job_number"],intake["customer"]]
     if not d.get("notes_only"):
         change["employee_ids"] = d["crew"]
     note_summary = []

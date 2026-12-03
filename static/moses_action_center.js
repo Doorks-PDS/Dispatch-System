@@ -67,8 +67,8 @@
     area.style.cssText = 'display:none;gap:10px;padding:12px 18px;margin:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid #e1e5e9';
     const status = text('small', '');
     status.setAttribute('role', 'status');
-    let activeTab = 'estimate';
-    let jobVersion='', checking=false;
+    let activeTab = 'dispatch';
+    let jobVersion='', dispatchVersion='', checking=false;
     const toolbar = document.createElement('div');toolbar.className='moses-center-toolbar';
     const heading = text('strong', 'Action Center');
     const refresh = text('button', 'Refresh', 'btn');refresh.type = 'button';
@@ -82,7 +82,23 @@
     const contents = document.createElement('div');contents.style.cssText='display:grid;gap:10px';
     const layout=text('div','','moses-queue-layout'),main=text('div','','moses-queue-main');
     contents.className='moses-queue-results';main.append(search,status,contents);layout.append(tabs,main);area.append(toolbar,layout);
+    const picker = document.createElement('select');
+    picker.className='input moses-queue-picker';
+    picker.setAttribute('aria-label','Action Center queue');
+    layout.prepend(picker);
+    picker.onchange=()=>selectTab(picker.value);
     const selectTab = (key) => {
+      picker.value=key;
+      search.hidden=key==='quickbooks';
+      if(key==='quickbooks'){
+        const summary=contents.querySelector('[data-qb-summary]');
+        if(summary){
+          summary.textContent='Checking saved handoffs…';
+          request('/moses-action-center/pds/quickbooks-handoff').then(counts=>{
+            if(summary.isConnected)summary.textContent=counts.invoices+' invoices and '+counts.purchase_orders+' purchase orders ready for review.';
+          }).catch(()=>{summary.textContent='Handoff counts unavailable. Open the Hub to retry.';});
+        }
+      }
       activeTab=key;search.value='';
       for(const card of contents.querySelectorAll('.moses-center-card'))card.hidden=false;
       for(const group of contents.children) group.hidden=group.dataset.mosesTab!==activeTab;
@@ -418,6 +434,33 @@
             office=await request('/moses-action-center/pds/document-work');
             if(sequence!==count || document.body.dataset.platform!==workspace)return;
             jobVersion=JSON.stringify(office);
+            const dispatch=text('section','','moses-center-group');
+            dispatch.dataset.mosesTab='dispatch';
+            dispatch.append(text('h3','Ready to schedule'));
+            try {
+              const pending=await request('/moses-action-center/pds/ready-to-schedule');
+              if(sequence!==count || document.body.dataset.platform!==workspace)return;
+              dispatchVersion=JSON.stringify(pending.items);
+              for(const job of pending.items){
+                const row=text('article','','moses-center-card');
+                const title=text('strong',job.customer||'Dispatch ticket');
+                row.append(title,text('small',[job.job_number,job.address].filter(Boolean).join(' · ')));
+                row.dataset.mosesSearch=[job.customer,job.job_number,job.address].join(' ').toLowerCase();
+                linkTicket(row,title,job.id);dispatch.append(row);
+              }
+              if(!pending.items.length)dispatch.append(text('p','No dispatch tickets waiting for a crew.'));
+            } catch(error){dispatch.append(text('p','Dispatch queue unavailable. Refresh to retry.'));}
+            contents.append(dispatch);
+            if(window.MosesOffice613?.isAdmin()){
+              const books=text('section','','moses-center-group');books.dataset.mosesTab='quickbooks';
+              const summary=text('p');summary.dataset.qbSummary='';books.append(text('h3','QuickBooks'),summary);
+              for(const [key,label,detail] of [['invoices','Review invoices','Prepare and queue invoices using saved item matches.'],['purchase-orders','Review purchase orders','Match suppliers and queue approved purchase orders.'],['activity','Posting activity','Check Web Connector receipts and returned numbers.']]){
+                const row=text('article','','moses-center-card'),open=text('button',label,'btn');
+                open.type='button';open.onclick=()=>{button.click();panel.hidden=true;sendAction('moses-open-quickbooks',key);};
+                row.append(open,text('small',detail));books.append(row);
+              }
+              contents.append(books);
+            }
             queueSection('estimate',office);queueSection('invoice',office);
             const inv=text('section','','moses-center-group');inv.dataset.mosesTab='inventory';inv.append(text('strong','Inventory'));
             const stock=await request('/pds-van-stock').catch(()=>null);
@@ -447,16 +490,19 @@
         const tools=panel.querySelector('#mosesReviewTools');
         const approvals=contents.querySelector('[data-moses-tab="approval"]');
         if(tools && approvals){tools.hidden=false;approvals.prepend(tools);}
-        const labels={estimate:'Estimates',invoice:'Invoices',inventory:'Inventory',work:'Job Flow',review:'Ready for Review',draft:'Drafts',approval:'Approvals',delivery:'Delivery',sms:'Texts'};
+        const labels={dispatch:'Ready to schedule',quickbooks:'QuickBooks',estimate:'Estimates',invoice:'Invoices',inventory:'Inventory',work:'Job Flow',review:'Ready for Review',draft:'Drafts',approval:'Approvals',delivery:'Delivery',sms:'Texts'};
         const counts={estimate:office?.rows.filter(r=>r.kind==='estimate').length,invoice:office?.rows.filter(r=>r.kind==='invoice').length,work:data.work?.count,review:contents.querySelector('[data-moses-tab="review"]')?.querySelectorAll('.moses-center-card').length,draft:data.drafts?.count,
           approval:data.approvals?.count,delivery:data.delivery?.count,
           sms:contents.querySelector('[data-moses-tab="sms"]')?.querySelectorAll('.moses-center-card').length||0};
         const kinds=workspace==='pds'?['work','draft','approval','delivery','sms']:['approval','delivery'];
         if(counts.review!==undefined)kinds.splice(1,0,'review');
-        if(office)kinds.unshift('estimate','invoice','inventory');
+        if(office)kinds.unshift('dispatch','estimate','invoice','inventory');
+        if(contents.querySelector('[data-moses-tab=quickbooks]'))kinds.push('quickbooks');
+        picker.replaceChildren();
         tabs.replaceChildren();
         for(const kind of kinds){
           const total=counts[kind];const tab=text('button',labels[kind]+(Number(total)>0?' ('+total+')':''),'btn');
+          picker.add(new Option(tab.textContent,kind));
           tab.type='button';tab.dataset.mosesTab=kind;tab.onclick=()=>selectTab(kind);tabs.append(tab);
         }
         if(!kinds.includes(activeTab))activeTab=kinds[0];
@@ -472,7 +518,9 @@
       checking=true;
       try{
         const board=await request('/moses-action-center/pds/document-work');
-        if(jobVersion!==JSON.stringify(board)&&!area.hidden&&!panel.hidden){
+        const pending=activeTab==='dispatch' ? await request('/moses-action-center/pds/ready-to-schedule') : null;
+        const changed=jobVersion!==JSON.stringify(board) || (pending && dispatchVersion!==JSON.stringify(pending.items));
+        if(changed&&!area.hidden&&!panel.hidden){
           const editing=contents.querySelector('.moses-center-group:not([hidden]) :is(.moses-inline-draft,.moses-packet-review)');
           if(editing){
             const card=editing.closest('.moses-center-card');
@@ -494,6 +542,12 @@
       button.setAttribute('aria-expanded',String(!area.hidden));
       if (!area.hidden) await load();
     };
+    document.addEventListener('moses-ready-dispatch',async()=>{
+      if(document.body.dataset.platform!=='pds')return;
+      if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();
+      activeTab='dispatch';
+      if(area.hidden)await button.onclick();else await load();
+    });
     document.addEventListener('moses-center-drafts',async event=>{
       if(!panel.isConnected||document.body.dataset.platform!=='pds')return;
       if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();

@@ -13,10 +13,3 @@
   .pds-calendar-task-dialog form{grid-template-columns:repeat(2,minmax(0,1fr))}
   .pds-calendar-task-dialog :is(h3,p,.pds635-actions,[data-field=title],[data-field=notes]){grid-column:1/-1}
 }
-
-#mosesPhoneSetup{width:min(28rem,calc(100vw - 24px));box-sizing:border-box;max-height:85dvh;overflow:auto}
-#mosesPhoneSetup h3{margin:0}
-#mosesPhoneSetup ol{padding-left:1.4rem;line-height:1.5}
-#mosesPhoneSetup li+li{margin-top:.6rem}
-#mosesPhoneSetup label{display:grid;gap:4px}
-#mosesPhoneSetup .pds635-actions{justify-content:flex-end}

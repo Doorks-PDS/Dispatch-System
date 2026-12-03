@@ -22,7 +22,7 @@ from app.services.storage import (
 
 
 from app.services.file_transaction import transactional
-from app.services.pds_visit_slot import primary_visit, scheduled_visits
+from app.services.pds_visit_slot import awaits_crew, primary_visit, scheduled_visits
 
 
 class FieldFormConflict(ValueError):
@@ -136,6 +136,7 @@ STATUSES = [
     "Complete/Quote",
     "Complete",
     "Done",
+    "Cancelled",
     "Additional Work",
     "Complete/Additional Work",
 ]
@@ -145,6 +146,8 @@ def _normalize_status(status: Any, default: str = "Dispatch") -> str:
     s = str(status or "").strip()
     if not s:
         return default
+    if s.lower() in {"cancelled", "canceled"}:
+        return "Cancelled"
     aliases = {
         "Additional Work": "Dispatch",
         "Complete/Additional Work": "Dispatch",
@@ -658,11 +661,14 @@ class CalendarStore:
             self._save(data)
 
     @transactional
-    def save_visit(self, job_id, visit_id, fields, expected, actor):
+    def save_visit(self, job_id, visit_id, fields, expected, actor, *, intake_identity=None):
         """Compare and write a single visit while holding the ticket store lock."""
         job = self.get_job(job_id)
         if not job:
             raise KeyError("Job not found")
+        if intake_identity is not None and (not awaits_crew(job) or
+                [job.get("job_number"), job.get("customer")] != intake_identity):
+            raise ValueError("That ticket changed or left Ready to schedule. Review the assignment again.")
         updates = self._visit_updates(job, visit_id, fields, expected)
         if not updates:
             return job

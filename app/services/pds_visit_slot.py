@@ -56,3 +56,14 @@ def primary_visit(job):
             'employee_ids': list(dict.fromkeys(ids)), 'time': slot['visit_time'],
             'order': str(slot['visit_order'] or ''),
             **{key: job[key] for key in ('crew_note', 'technician_notes') if job.get(key)}}
+
+
+def awaits_crew(job):
+    if str(job.get("source") or "").upper().startswith("LEGACY"):
+        return False
+    if job.get("kind","dispatch") != "dispatch" or str(job.get("status","")).strip().lower() not in {"dispatch","new"}:
+        return False
+    visit = primary_visit(job)
+    return not any((visit["employee_ids"],visit["time"],visit["order"], job.get("schedule_visits"),
+                    job.get("scheduled_time"),job.get("stop_order"),job.get("planned_employee_id"),
+                    job.get("planned_employee_ids")))

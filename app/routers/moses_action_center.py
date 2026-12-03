@@ -81,3 +81,14 @@ class ScopeEdit(BaseModel):
 def save_packet_scope(kind: str, job_id: str, payload: ScopeEdit, request: Request):
     from app.services.pds_document_queue import save_scope
     return save_scope(request, kind, job_id, payload.digest, payload.previous, payload.scope)
+
+
+@router.get('/pds/ready-to-schedule')
+def ready_to_schedule(request: Request):
+    return {"items": pds_document_queue.ready_to_schedule(request)}
+
+
+@router.get('/pds/quickbooks-handoff')
+def quickbooks_handoff(request: Request):
+    from app.services.pds_quickbooks_bridge import handoff_counts
+    return handoff_counts(request)

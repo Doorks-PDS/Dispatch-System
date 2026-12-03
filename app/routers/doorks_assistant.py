@@ -1544,6 +1544,27 @@ def chat(payload: Message, request: Request):
                     raise
                 answer = "I couldn't find that saved Saddleback order. Open Orders & Production and select the current ticket."
             return {'workspace': platform, 'read_only': True, 'answer': answer, 'matches': [], 'navigation': []}
+    if platform == "pds" and re.fullmatch(
+        r"(?:what(?:'s| is) ready (?:for|to (?:send|post) to) quickbooks|(?:show|open)(?: me)? (?:the )?quickbooks (?:queue|handoff))(?: please)?[?.!]*",
+        payload.message.strip(), re.I
+    ):
+        from app.services.pds_quickbooks_bridge import handoff_counts
+        counts = handoff_counts(request)
+        return {"answer": f"Ready for QuickBooks review: {counts['invoices']} invoices and {counts['purchase_orders']} purchase orders.",
+                "read_only":True, "workspace":"pds", "matches":[],
+                "navigation":[{"target":"quickbooks","label":"Open QuickBooks Hub"}]}
+    if platform == 'pds' and re.fullmatch(
+        r"(?:please )?(?:(?:show|list|open)(?: me)? (?:the |our )?|what(?:'s| is) (?:in (?:the |our )?)?)?"
+        r"(?:ready[- ]to[- ]schedule(?: bin| queue| jobs)?|unscheduled (?:dispatch|jobs|tickets))(?: please)?[?.!]*",
+        payload.message.strip(), re.I
+    ):
+        from app.services.pds_document_queue import ready_to_schedule
+        rows = ready_to_schedule(request)
+        lines = [f"{len(rows)} dispatch ticket{'s' if len(rows) != 1 else ''} ready to schedule."]
+        lines.extend(f"{row['customer']} · #{row['job_number']}" for row in rows[:12])
+        if len(rows) > 12:
+            lines.append("Open Ready to schedule in the Action Center for the complete list.")
+        return {"answer":"\n".join(lines), "workspace":"pds", "matches":rows[:12], "read_only":True}
     if platform == 'pds' and payload.task_context:
         from app.services.pds_conversation_tasks import handle
         response = handle(request,payload)

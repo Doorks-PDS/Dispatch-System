@@ -72,3 +72,15 @@ main.layout {
   body:not(.doorks-logged-out) #workspaceMenuBack{display:inline-flex;align-items:center;min-height:40px}
   main.layout .workspace-hd,main.layout>.sidebar{scroll-margin-top:5rem}
 }
+
+#mosesActionCenterArea .moses-queue-picker{display:none}
+#workspaceMosesPanel.moses-action-view #mosesActionCenterArea{background:linear-gradient(145deg,#edf6f4,#f8fafc 58%)!important}
+#mosesActionCenterArea>.moses-center-toolbar{background:#163d41;color:#f3fffd;border-radius:12px;padding:10px 14px}
+#mosesActionCenterArea .moses-center-card{border-color:#ccdbdd;box-shadow:0 2px 7px #153b400a}
+#mosesActionCenterArea h3{margin:.4rem 0}
+.workspace-hd{border-bottom:1px solid #cedcde;background:linear-gradient(105deg,#fff 55%,#eef5f5)}
+.drawer .drawer-hd{border-bottom:1px solid #cbdcdb;background:linear-gradient(105deg,#fff,#edf5f4)}
+@media(max-width:700px){
+ #mosesActionCenterArea .moses-queue-picker{display:block;width:100%;min-height:44px;font:inherit}
+ #workspaceMosesPanel.moses-action-view #mosesActionCenterArea .moses-center-tabs{display:none}
+}
