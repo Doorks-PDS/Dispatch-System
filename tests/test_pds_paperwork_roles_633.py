@@ -215,7 +215,7 @@ def test_hybrid_supplier_email_needs_confirmation_and_role(tmp_path, monkeypatch
     from app.services import moses_po_delivery as delivery
     from test_moses_po_delivery import setup
     req, _, _ = setup(tmp_path, monkeypatch, "pds")
-    req.state.auth_user = {"id": "d", "name": "Taylor Field", "role": "hybrid"}
+    req.state.auth_user = {"id": "d", "name": "Taylor Field", "role": "hybrid", "email": "field@example.test"}
     req.state.auth_role = "lead"
     transmissions = []
     def transmit(snapshot, pdf):

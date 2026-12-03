@@ -25,7 +25,7 @@ def setup(tmp_path, monkeypatch, platform='doorks'):
         (folder/'purchase_orders.json').write_text(json.dumps([record]))
         (folder/'vendors.json').write_text(json.dumps([{'id':'vendor1','name':'Vendor Co','email':'ap@vendor.example'}]))
         path=folder/'purchase_orders.json'
-    req=SimpleNamespace(state=SimpleNamespace(auth_user='admin',auth_role='office_admin'),
+    req=SimpleNamespace(state=SimpleNamespace(auth_user={'id':'admin','email':'sender@example.com'},auth_role='office_admin'),
                         session={'active_platform':platform},
                         app=SimpleNamespace(state=SimpleNamespace(data_dir=tmp_path)))
     return req,path,record

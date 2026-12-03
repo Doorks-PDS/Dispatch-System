@@ -353,8 +353,8 @@ def get_job_attachment(
     _require(request, x_api_key)
     path = _safe_job_attachment_path(request, job_id, filename)
     media_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
-    headers = {"Content-Disposition": f"inline; filename=\"{path.name}\""} if inline else None
-    return FileResponse(path=str(path), media_type=media_type, filename=None if inline else path.name, headers=headers)
+    return FileResponse(path=str(path), media_type=media_type, filename=path.name,
+                        content_disposition_type="inline" if inline else "attachment")
 
 
 @router.post("/jobs/{job_id}/completion/{form_id}/attachments")
@@ -394,8 +394,8 @@ def get_completion_attachment(
     _require(request, x_api_key)
     path = _safe_completion_attachment_path(request, job_id, form_id, filename)
     media_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
-    headers = {"Content-Disposition": f"inline; filename=\"{path.name}\""} if inline else None
-    return FileResponse(path=str(path), media_type=media_type, filename=None if inline else path.name, headers=headers)
+    return FileResponse(path=str(path), media_type=media_type, filename=path.name,
+                        content_disposition_type="inline" if inline else "attachment")
 
 
 @router.get("/jobs/{job_id}/quick-read")

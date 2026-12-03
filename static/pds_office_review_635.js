@@ -136,37 +136,73 @@
       d.oncancel=event=>{event.preventDefault();close(null);};d.append(controls);document.body.append(d);d.showModal();
     });
   }
-  async function teamPanel(card){
-    const trigger=button('☷ Pending team To-Dos',show);
-    card.append(trigger);
+  async function teamPanel(card, editors){
+    const trigger=button('☷ Pending team To-Dos',show);card.append(trigger);
+    const endpoint='/pds-scheduling/paperwork';
+    const post=body=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const kind=t=>({form:t.form_kind==='recommendation'?'Recommendation form':'Completion form',timecard:'Time card',estimate:'Estimate',invoice:'Invoice',task:'Task'}[t.kind] || 'To-do');
     async function read(){
-      const data=await request('/pds-scheduling/paperwork/team');
-      const groups=data.groups.map(group=>({name:group.name,tasks:group.tasks}));
-      if(data.shared.length)groups.push({name:'Unassigned',tasks:data.shared});
+      const data=await request(endpoint+'/team');
+      const groups=[...data.groups];
+      if(data.shared.length)groups.push({employee_id:'',name:'Unassigned',tasks:data.shared});
       const count=groups.reduce((n,group)=>n+group.tasks.length,0);
       trigger.textContent='☷ Pending team To-Dos · '+count;
       return groups;
     }
     function show(){
       window.PDSOfficePanels('Pending team To-Dos',async host=>{
-        const groups=await read();
-        if(!groups.length)host.textContent='Everyone is caught up.';
-        for(const group of groups){
-          const short=group.name.replace(/^(\S+).* (\S)\S*$/,'$1 $2.');
-          host.append(button(short+' · '+group.tasks.length,()=>window.PDSOfficePanels(group.name+' · Pending To-Dos',async panel=>{
+        const search=el('input',null,'input');search.type='search';search.placeholder='Search employees';search.setAttribute('aria-label','Search pending employees');
+        const list=el('div',null,'pds654-list');host.append(search,list);
+        let groups=await read();
+        function draw(){
+          list.replaceChildren();
+          for(const group of groups.filter(g=>g.name.toLowerCase().includes(search.value.trim().toLowerCase()))){
+            const counts=new Map();
+            for(const t of group.tasks)counts.set(kind(t),(counts.get(kind(t))||0)+1);
+            const open=button('',()=>person(group));open.classList.add('pds654-person');
+            open.append(el('strong',group.name),el('span',group.tasks.length+' pending '+(group.tasks.length===1?'item':'items')),
+              el('small',[...counts].map(([label,n])=>label+' · '+n).join('   /   ')));
+            list.append(open);
+          }
+          if(!list.children.length)list.append(el('p',groups.length?'No matching employees.':'Everyone is caught up.','hint'));
+        }
+        search.oninput=draw;draw();
+        function person(group){
+          window.PDSOfficePanels(group.name+' · Pending To-Dos',async panel=>{
             async function refresh(){
-              const current=(await read()).find(row=>row.name===group.name);
-              panel.replaceChildren();
-              if(!current?.tasks.length){panel.textContent='No pending To-Dos.';return;}
+              groups=await read();draw();panel.replaceChildren();
+              const current=groups.find(row=>row.employee_id===group.employee_id);
+              if(!current){panel.append(el('p','No pending items.','hint'));return;}
               for(const task of current.tasks){
-                const caption=[task.date,task.customer||task.title,task.number&&'#'+task.number,task.form_kind||task.kind].filter(Boolean).join(' · ');
-                if(task.kind==='task')panel.append(button(caption,()=>window.PDSCalendarTasks.edit(task,true,refresh)));
-                else if(task.job_id) panel.append(button(caption,event=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:task.job_id,trigger:event.currentTarget}}))));
-                else panel.append(el('p',caption));
+                const row=el('article',null,'pds654-item'),actions=el('div',null,'pds649-actions'),feedback=el('small','','hint');
+                feedback.setAttribute('role','status');
+                row.append(el('strong',task.customer||task.title||kind(task)),el('span',[kind(task),task.date,task.number&&'#'+task.number,task.slot].filter(Boolean).join(' · ')),actions,feedback);
+                function add(label,fn){const btn=button(label,async event=>{
+                  if(btn.disabled)return;btn.disabled=true;feedback.textContent='';
+                  try{await fn(event);}catch(error){feedback.textContent=error.message||String(error);}finally{btn.disabled=false;}
+                });actions.append(btn);}
+                if(task.job_id)actions.append(button('Open job',e=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:task.job_id,trigger:e.currentTarget}}))));
+                if(task.kind==='task'){
+                  add('Edit task',()=>window.PDSCalendarTasks.edit(task,true,refresh));
+                  add('Mark complete',async()=>{
+                    if(!confirm('Mark '+task.title+' complete for '+group.name+' on '+task.date+'?'))return;
+                    await request(endpoint+'/tasks/'+encodeURIComponent(task.id)+'/complete?'+new URLSearchParams({revision:task.revision,on:task.date}),post({}));await refresh();
+                  });
+                }
+                if(group.employee_id && ['timecard','form'].includes(task.kind)){
+                  const visit=task.kind==='form',label=visit?'Didn’t visit':'Out sick';
+                  add(visit?'Fill '+kind(task).toLowerCase():'Fill time card',()=>editors[visit?'form':'timecard'](task,group,refresh));
+                  add(label,async()=>{
+                    if(!confirm(label+' · '+group.name+' · '+task.date+'?'))return;
+                    await request(endpoint+'/'+(visit?'did-not-visit':'out-sick'),post({employee_id:group.employee_id,date:task.date,job_id:task.job_id||'',visit_id:task.visit_id||''}));
+                    await refresh();
+                  });
+                }
+                panel.append(row);
               }
             }
             await refresh();
-          })));
+          });
         }
       });
     }

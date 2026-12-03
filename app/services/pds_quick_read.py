@@ -46,13 +46,18 @@ def field_details(job, *, photo_links=False):
     visits = []
     technicians = []
     used, required = [], []
-    pictures = []
+    pictures, documents = [], []
+    seen = set()
     def images(attachments, form=None):
         for entry in attachments or []:
             if not isinstance(entry, (str, dict)):
                 continue
             filename = entry if isinstance(entry, str) else entry.get("filename") or entry.get("name") or ""
-            if not isinstance(filename,str) or PurePath(filename).suffix.lower() not in {".png",".jpeg",".jpg",".webp",".gif",".heic",".heif",".avif"}:
+            if not isinstance(filename,str) or not filename.strip():
+                continue
+            extension = PurePath(filename).suffix.lower()
+            picture = extension in {".png",".jpeg",".jpg",".webp",".gif",".heic",".heif",".avif",".bmp"}
+            if not picture and extension not in {".pdf",".doc",".docx",".xls",".xlsx",".csv",".txt"}:
                 continue
             name = filename.replace("\\","/").rsplit("/",1)[-1]
             image={"name":name}
@@ -61,8 +66,10 @@ def field_details(job, *, photo_links=False):
                 if form is not None:
                     url += "/completion/" + quote(str(form["id"]),safe="")
                 image["url"] = url + "/attachments/" + quote(name,safe="") + "?inline=true"
-            if image not in pictures:
-                pictures.append(image)
+            identity = (image.get("url"), name, str(form.get("id") or "") if form else "")
+            if identity not in seen:
+                seen.add(identity)
+                (pictures if picture else documents).append(image)
     images(job.get("attachments") or job.get("photos"))
     for form in forms or [job]:
         tech = form.get("technician_name") or form.get("tech_name") or job.get("tech_name") or job.get("technician_name")
@@ -84,7 +91,9 @@ def field_details(job, *, photo_links=False):
     add("Parts recommended or required", [*required,job.get("parts_required") or job.get("parts_needed")])
     if pictures:
         sections.append({"label":"Photos on file","text":f"{len(pictures)} saved image" + ("s" if len(pictures)!=1 else ""),
-                         "images":pictures[:12]})
+                         "images":pictures})
+    if documents:
+        sections.append({"label":"Documents on file", "text":f"{len(documents)} saved document" + ("s" if len(documents)!=1 else ""), "documents":documents})
     return sections
 
 

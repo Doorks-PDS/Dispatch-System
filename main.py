@@ -206,6 +206,8 @@ app.state.notifications_store = NotificationsStore(PROJECT_ROOT)
 app.state.timecards_store = TimeCardsStore(PROJECT_ROOT)
 app.state.employees_store = EmployeesStore(PROJECT_ROOT)
 app.state.documents_store = DocumentsStore(PROJECT_ROOT)
+from app.services.pds_original_invoice import retire as retire_original_pds_invoice
+app.router.add_event_handler("startup", lambda: retire_original_pds_invoice(app.state.documents_store, app.state.calendar_store))
 app.state.crm_store = CRMStore(PROJECT_ROOT)
 app.state.timeoff_store = TimeOffStore(PROJECT_ROOT)
 app.state.users_store = UsersStore(PROJECT_ROOT)

@@ -72,7 +72,7 @@
     };
     return {close};
   }
-  function mount(host,fetchJSON,back,requestedId){
+  function mount(host,fetchJSON,back,requestedId,voiceRecording){
     const root=element('div','','pds-mail');
     host.replaceChildren(root);
     root.innerHTML=`<header><h2>Business email</h2><div class="mail-actions"><button type="button" class="btn mail-mobile" data-jump>View activity</button><button type="button" class="btn" data-back>← Business Hub</button></div></header>
@@ -90,6 +90,7 @@
       </div>
       <section class="mail-assist" aria-label="Moses draft assistant">
         <label>Draft with Moses<textarea class="input" data-instruction rows="2" maxlength="2000" placeholder="Ask for a loading dock access code before Friday’s repair."></textarea></label>
+        <div class="mail-actions" data-voice><button type="button" class="btn" data-mic>Dictate instructions</button><span class="hint" role="status" data-mic-status></span></div>
         <button class="btn" type="button" data-assist>Preview suggestion</button>
         <div data-suggestion class="mail-suggestion" hidden><h4>Suggested email</h4><strong data-suggest-subject></strong><p class="mail-body" data-suggest-body></p>
         <div class="mail-actions"><button type="button" class="btn btn-orange" data-apply>Use in draft</button><button type="button" class="btn" data-discard>Dismiss</button></div></div>
@@ -117,6 +118,10 @@
     const q=k=>root.querySelector('[data-'+k+']');
     let id='',version=0,files=[],settings={},dirty=false,busy=false,review=null;
     let suggestion=null,activityRequest=0;
+    const voice=voiceRecording?.({button:q('mic'),textarea:q('instruction'),controls:q('voice'),status:q('mic-status'),
+      allowWake:false,idleLabel:'Dictate instructions',readyLabel:'Review the instructions, then preview the suggestion.',
+      active:()=>root.isConnected && !q('fields').hidden});
+    if(!voice)q('voice').hidden=true;
     const status=s=>{q('status').textContent=s;};
     q('jump').onclick=()=>q('activity-title').focus();q('return').onclick=()=>q('new').focus();
     const option=(value,label)=>new Option(label,value);
@@ -175,6 +180,7 @@
     q('instruction').oninput=clearSuggestion;
     q('discard').onclick=clearSuggestion;
     q('assist').onclick=()=>run(async()=>{
+      if(voice?.busy){q('assist-status').textContent='Finish dictating before requesting a draft.';return;}
       clearSuggestion();
       const instruction=q('instruction').value.trim();
       if(!instruction){q('assist-status').textContent='Describe the email you want to write.';return;}
@@ -202,7 +208,7 @@
     }
     function render(row){
       if(!row||id!==row.id){
-        customerPicker.close(); q('customer').value='';q('instruction').value='';updateCustomer(null);
+        voice?.reset();customerPicker.close(); q('customer').value='';q('instruction').value='';updateCustomer(null);
       }
       id=row?.id||crypto.randomUUID().replaceAll('-','');version=row?.version||0;files=row?.attachments||[];
       q('to').value=(row?.to||[]).join('; ');q('cc').value=(row?.cc||[]).join('; ');
@@ -214,7 +220,7 @@
       status('');
     }
     function showPreview(row,canSend){
-      review=row;q('fields').hidden=true;const p=q('preview');p.hidden=false;p.replaceChildren();
+      voice?.reset();review=row;q('fields').hidden=true;const p=q('preview');p.hidden=false;p.replaceChildren();
       q('title').textContent=canSend?'Review email':'Email details';q('state').hidden=canSend;q('state').textContent=states[row.status]||row.status;
       for(const [name,value] of [['To',row.to.join('; ')],['CC',row.cc.join('; ')],['Subject',row.subject],['Attachments',row.attachments.map(f=>f.filename).join(', ')]]){
         if(!value)continue;const line=element('div','','mail-meta');line.append(element('strong',name),element('span',value));p.append(line);

@@ -106,7 +106,7 @@ def index_rows(rows, current):
             continue
         seen.add(identity)
         order = (not bool(identity[2]), *sort_date(_date_key(row)), identity[0].casefold(), str(row.get("id") or ""))
-        fields = tuple(v.casefold() for v in identity[:7])
+        fields = tuple(v.casefold() for v in identity[:7]) + tuple(str(row.get(key) or "").casefold() for key in ("sent_quote_number", "sent_estimate_number", "sent_estimate_no", "sent_quote_no"))
         normalized = " " + " ".join(history.tokens(history.ticket_text(row))) + " "
         entries.append((order, row, fields, normalized))
     return sorted(entries, key=lambda entry: entry[0])
@@ -139,6 +139,32 @@ def matches_reference(ref, query):
     return any(query in v.casefold() for v in values)
 
 
+def issued_estimates(request):
+    from pathlib import Path
+    from app.services.pds_document_activity import _read
+    root = getattr(request.app.state, "data_dir", None)
+    if not root:
+        return {}
+    path = Path(root) / "moses_pds_document_delivery_actions.json"
+    with _lock:
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return {}
+        revision = (info.st_ino, info.st_size, info.st_mtime_ns)
+        cached = getattr(request.app.state, "issued_estimate_index", None)
+        if cached and cached[0] == revision:
+            return cached[1]
+        by_job = defaultdict(set)
+        for row in _read(path, "Document send history", []):
+            snap = row.get("snapshot") or {}
+            if (row.get("state") == "sent" and snap.get("workspace") in (None, "", "pds")
+                    and snap.get("kind") == "estimate" and snap.get("job_id") and snap.get("number")):
+                by_job[str(snap["job_id"])].add(str(snap["number"]))
+        request.app.state.issued_estimate_index = revision, by_job
+        return by_job
+
+
 def history_page(request, query, page):
     from app.services import pds_desktop_references as refs
     index = history_index(request)
@@ -146,11 +172,13 @@ def history_page(request, query, page):
     if query:
         terms = history.tokens(query)
         references = refs.job_reference_map(request)
+        estimates = issued_estimates(request)
         matched = []
         for _, job, fields, words in index:
             linked = references.get(str(job.get("id")), []) if job["source"] == "CURRENT" else []
             if (any(query in s for s in fields) or (terms and all(" " + term + " " in words for term in terms)) or
-                any(matches_reference(ref, query) for ref in linked)):
+                any(matches_reference(ref, query) for ref in linked) or
+                (job["source"] == "CURRENT" and any(query in n.casefold() for n in estimates.get(str(job.get("id")), ())))):
                 matched.append(job)
         rows, info = page_of(matched, page)
     else:

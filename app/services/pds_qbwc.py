@@ -75,6 +75,10 @@ def _setup_issue(request):
 
 def _guard(request):
     qb._admin(request)
+    _check_configuration(request)
+
+
+def _check_configuration(request):
     if qb._mode(request) != 'desktop':
         raise HTTPException(409, 'Select and save QuickBooks Desktop first.')
     issue = _setup_issue(request)

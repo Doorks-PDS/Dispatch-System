@@ -135,7 +135,15 @@ def _rows(request):
     jobs = request.app.state.calendar_store.list_jobs()
     if not isinstance(jobs, list):
         raise HTTPException(503, 'Saved PDS jobs unavailable')
-    rows = [_row(po, jobs) for po in _source(request)]
+    from app.services import pds_sent_orders as sent
+    accepted = sent.receipt_index(request)
+    rows = []
+    for po in _source(request):
+        # Previously sent POs may still be marked Draft by the old email workflow.
+        if (str(po.get("status") or "draft").casefold() in sent.OPEN_PO and
+                any(sent.accepted(po, receipt) for receipt in accepted.get(po.get("id"), []))):
+            po = dict(po, status="Ordered")
+        rows.append(_row(po, jobs))
     # Duplicate supplier PO number is always an exception, not an arbitrary pick.
     numbers = [r['number'] for r in rows if r]
     if len(numbers) != len(set(numbers)):

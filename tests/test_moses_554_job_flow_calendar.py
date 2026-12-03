@@ -82,7 +82,7 @@ def test_recommendation_photos_use_saved_attachment_ids_and_fullsize_viewer():
     assert 'Math.floor(index/3)*3' in viewer
     assert "previous.setAttribute('aria-label','Previous photo')" in viewer
     assert "next.setAttribute('aria-label','Next photo')" in viewer
-    assert 'image.src=item.url' in viewer
+    assert 'image.src=inlineAttachmentUrl(item.url)' in viewer
 
 
 def test_timeoff_single_clickable_pill_and_side_request_details():

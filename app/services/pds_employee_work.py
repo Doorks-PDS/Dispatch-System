@@ -1,6 +1,22 @@
 """Supporting activity for the PDS employee report, separate from document bonus counts."""
+import re
 from app.services import pds_document_activity as activity
 from app.services.pds_tax_report import records
+
+
+def signoff_employee(row, roster):
+    raw = str(row.get("primary_technician") or row.get("completed_by") or row.get("techs") or "").strip()
+    # The sign-off checkbox stores a literal crew suffix inside completed_by.
+    name = re.split(r"\s*\+\s*|;|\s+/\s+|\s+&\s+|\s+and\s+|\n", raw, maxsplit=1, flags=re.I)[0].strip()
+    known = {str(n).casefold(): n for n in roster if n}
+    if name.casefold() in known:
+        return known[name.casefold()]
+    if re.fullmatch(r"additional tech(?:nician)?s? on\s?site",name,re.I):
+        return ""
+    first, sep, others = name.partition(",")
+    if sep and (first.strip().casefold() in known or (len(first.split())>1 and len(others.split())>1)):
+        return known.get(first.strip().casefold(), first.strip())
+    return name
 
 
 def report(request, month):
@@ -36,7 +52,17 @@ def report(request, month):
                 "Form " + str(index + 1), job.get("customer", ""), job, status=form.get("status_update", ""))
 
     if office:
-        for order in records(request, "pds_purchase_orders/records.json"):
+        orders = records(request, "pds_purchase_orders/records.json")
+        by_id = {o["id"]:o for o in orders if o.get("id")}
+        for receipt in records(request, "moses_pds/moses_po_delivery_actions.json"):
+            if receipt.get("state") != "sent" or receipt.get("platform") != "pds":
+                continue
+            order = by_id.get(receipt.get("record_id"), {})
+            snap = receipt.get("snapshot") or {}
+            actor = str(receipt.get("decided_by") or receipt.get("requested_by") or "")
+            add("Purchase order sent", receipt.get("id"), receipt.get("completed_at"), names.get(actor),
+                snap.get("number"), snap.get("vendor"), activity._linked_job(order, jobs), po_id=order.get("id"))
+        for order in orders:
             if order.get("deleted_at"):
                 continue
             job = activity._linked_job(dict(job_id=order.get("job_id"), job_number=order.get("work_order_number") or order.get("work_order"), customer=order.get("customer")), jobs)
@@ -65,7 +91,7 @@ def report(request, month):
         for row in documents:
             if row.get("type") == "signoff":
                 add("Sign-off", row.get("filename") or row.get("id"), row.get("created_at") or row.get("date"),
-                    row.get("completed_by"), row.get("number"), row.get("customer", ""), activity._linked_job(row, jobs))
+                    signoff_employee(row, names.values()), row.get("number"), row.get("customer", ""), activity._linked_job(row, jobs))
         for door in records(request, "door_logs.json"):
             add("Door record", door.get("id"), door.get("created_at"), door.get("created_by_name"),
                 door.get("door_location") or "Opening", door.get("customer", ""))

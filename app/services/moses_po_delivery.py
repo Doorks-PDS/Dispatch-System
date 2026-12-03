@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import io
 from app.services.pds_roles import may_purchase
+from app.services.file_transaction import file_transaction
 import json
 import os
 import re
@@ -112,7 +113,18 @@ def _line_items(item):
         raise HTTPException(409, 'PO must have reviewed line items before emailing')
     return [(desc[:500], qty[:30], price[:30])]
 
-def _snapshot(request, platform, record_id):
+def recipients(request, platform, record_id):
+    from app.services.pds_po_recipients import envelope
+    _guard(request, platform)
+    item = _find_record(request, platform, 'purchase_order', record_id)
+    data = preview(request, platform, 'purchase_order', record_id)
+    to = _supplier_email(request, platform, item) or data.get('to', '')
+    if not to:
+        raise HTTPException(409, 'Add a verified vendor email before sending.')
+    return envelope(request, platform, item, to, data.get('cc'), include_choices=True)
+
+
+def _snapshot(request, platform, record_id, selected=()):
     _guard(request, platform)
     item = _find_record(request, platform, 'purchase_order', record_id)
     data = preview(request, platform, 'purchase_order', record_id)
@@ -138,6 +150,8 @@ def _snapshot(request, platform, record_id):
         raise HTTPException(409, 'Cancelled POs cannot be sent')
     if not all(data.get(k) for k in ('from', 'reply_to')):
         raise HTTPException(409, 'Company sender and purchasing Reply-To must be configured')
+    from app.services.pds_po_recipients import envelope
+    cc = envelope(request, platform, item, recipient, data.get('cc'), selected)['cc']
     rows = _line_items(item)
     total = str(item.get('total') if item.get('total') not in (None, '') else item.get('amount') or '').strip()
     if not total:
@@ -163,15 +177,20 @@ def _snapshot(request, platform, record_id):
     pds_footer = general_inquiry_footer(platform, identity(platform, 'purchase_order'))
     return {**({'desktop_number_pending':True} if pending_number else {}),
             **({'quickbooks_number':qb_number} if qb_number else {}),
+            **({'source_hash':desktop.source_hash('supplier_po', item)} if platform == 'pds' else {}),
             'platform':platform, 'record_id':record_id, 'number':number, 'vendor':vendor[:200],
             'business_name':{'pds':'Priority Door Systems','doorks':'Doorks','sdc':'Saddleback Design Co.'}[platform],
-            'to':recipient, 'from':data['from'], 'reply_to':data['reply_to'], 'cc':data.get('cc') or '',
+            'to':recipient, 'from':data['from'], 'reply_to':data['reply_to'], 'cc':', '.join(cc),
             'subject':data['subject'], 'text': 'Please find attached purchase order '+(qb_number or number)+'.\n\nPlease reply if you have questions.' + pds_footer,
             'date':str(item.get('date') or '')[:30], 'ship_to':str(item.get('ship_to') or '')[:300],
             'notes':str(item.get('notes') or '')[:1000], 'lines':rows, 'total':total}
 
 def _fingerprint(snapshot):
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+
+def same_document(a, b):
+    skip = {'cc'} if a.get('source_hash') else {'cc','source_hash'}
+    return {k:v for k,v in a.items() if k not in skip} == json.loads(json.dumps({k:v for k,v in b.items() if k not in skip}))
 
 def _public(row):
     msg=row['snapshot']
@@ -185,21 +204,24 @@ def _public(row):
             'transport':row.get('transport'),'delivery_status':row.get('delivery_status'),
             'provider_message_id':row.get('provider_message_id')}
 
-def propose(request, platform, record_id):
-    snap = _snapshot(request, platform, record_id)
+def propose(request, platform, record_id, selected=()):
+    snap = _snapshot(request, platform, record_id, selected)
     fp = _fingerprint(snap)
-    with _LOCK:
-        path = _path(request, platform)
+    path = _path(request, platform)
+    with _LOCK, file_transaction(path):
         rows = _read(path)
         if any(r.get('record_id') == record_id and r.get('state') in ('sending', 'uncertain') for r in rows):
             raise HTTPException(409, 'A previous PO delivery is unconfirmed; reconcile it before preparing another send')
-        existing = next((r for r in rows if r.get('fingerprint') == fp and r.get('state') in ('pending','sending','sent','uncertain')), None)
+        if any(r.get('record_id') == record_id and r.get('state') == 'sent'
+               and same_document(r.get('snapshot', {}), snap) for r in rows):
+            raise HTTPException(409, 'This PO was already sent. Review its email history.')
+        existing = next((r for r in rows if r.get('requested_by') == _actor(request) and r.get('fingerprint') == fp and r.get('state') in ('pending','sending','sent','uncertain')), None)
         if existing:
             if existing['state'] == 'pending':
                 return {'proposal':_public(existing), 'approval_required':True, 'sent':False}
             raise HTTPException(409, 'Identical PO email already sent or may have been sent; review history')
         row={'id':uuid.uuid4().hex, 'platform':platform, 'record_id':record_id,
-             'fingerprint':fp, 'snapshot':snap, 'state':'pending',
+             'selected_cc':list(selected), 'fingerprint':fp, 'snapshot':snap, 'state':'pending',
              'requested_at':_now(), 'requested_by':_actor(request)}
         rows.append(row)
         _write(path, rows)
@@ -231,7 +253,10 @@ def _pdf(snap):
 def _transmit(snapshot, pdf_bytes):
     from app.services.moses_email_transport import provider, send_resend
     if provider() == 'resend':
-        return send_resend(snapshot, pdf_bytes)
+        message = snapshot
+        if ',' in (snapshot.get('cc') or ''):
+            message = {**snapshot, 'cc': [a.strip() for a in snapshot['cc'].split(',')]}
+        return send_resend(message, pdf_bytes)
     host=os.getenv('DOORKS_SMTP_HOST','').strip()
     username=os.getenv('DOORKS_SMTP_USERNAME','').strip()
     password=os.getenv('DOORKS_SMTP_PASSWORD','')
@@ -260,18 +285,20 @@ def _transmit(snapshot, pdf_bytes):
 
 def decide(request, platform, proposal_id, approve):
     _guard(request,platform)
-    with _LOCK:
-        path=_path(request,platform)
+    path = _path(request,platform)
+    with _LOCK, file_transaction(path):
         rows=_read(path)
         row=next((r for r in rows if r.get('id')==proposal_id and r.get('platform')==platform),None)
         if row is None: raise HTTPException(404,'PO email proposal not found')
+        if row.get('requested_by') != _actor(request):
+            raise HTTPException(403, 'Prepare a PO email from your own account.')
         if row['state']!='pending': raise HTTPException(409,'Proposal already processed')
         if not approve:
             row.update(state='rejected',decided_at=_now(),decided_by=_actor(request))
             _write(path,rows)
             return {'state':'rejected','sent':False,'proposal_id':proposal_id}
         try:
-            snap=_snapshot(request,platform,row['record_id'])
+            snap=_snapshot(request,platform,row['record_id'],row.get('selected_cc', []))
         except HTTPException as exc:
             if exc.status_code in (404, 409):
                 row.update(state='stale',decided_at=_now())
@@ -280,6 +307,10 @@ def decide(request, platform, proposal_id, approve):
         if _fingerprint(snap)!=row['fingerprint']:
             row.update(state='stale',decided_at=_now());_write(path,rows)
             raise HTTPException(409,'PO details or recipient changed; prepare a new proposal')
+        if any(other is not row and other.get('record_id') == row['record_id']
+               and (other.get('state') in ('sending', 'uncertain') or
+                    (other.get('state') == 'sent' and same_document(other.get('snapshot', {}), snap))) for other in rows):
+            raise HTTPException(409, 'Another send was submitted for this PO. Review its email history.')
         # Validate connection setup and create PDF before moving to 'sending'.
         from app.services.moses_email_transport import ready
         ready(snap['from'])
@@ -295,7 +326,14 @@ def decide(request, platform, proposal_id, approve):
             return {'state':'uncertain','sent':False,'proposal_id':proposal_id,
                     'message':'SMTP acceptance not confirmed. Verify with provider before retrying.'}
         row.update(state='sent',completed_at=_now(),**receipt);_write(path,rows)
-        return {'state':'sent','sent':True,'proposal_id':proposal_id,'recipient':snap['to']}
+        followup = ''
+        if platform == 'pds':
+            from app.services import pds_sent_orders
+            try:
+                followup = pds_sent_orders.apply(request, row)
+            except (OSError, ValueError, HTTPException):
+                followup = 'The email was accepted. Review the PO and its linked dispatch before retrying the status update.'
+        return {'state':'sent','sent':True,'proposal_id':proposal_id,'recipient':snap['to'], 'followup':followup}
 
 def history(request, platform, record_id):
     # Past delivery records remain viewable when outbound sending is disabled.

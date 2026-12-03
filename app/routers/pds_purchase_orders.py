@@ -401,7 +401,7 @@ def update_order(record_id: str, payload: POInput, request: Request):
         raise HTTPException(404, 'Purchase order not found')
 
 # Phase 2R-E: independent supplier profiles; existing PO records are never migrated.
-SUPPLIER_FIELDS=("name","contact","email","phone","address","payment_terms",
+SUPPLIER_FIELDS=("name","contact","email","contact_emails","phone","address","payment_terms",
                  "tax_id_last4","insurance_expiration","license_number","notes")
 def _supplier_path(request):
     path=Path(request.app.state.data_dir)/"pds_suppliers"
@@ -414,7 +414,11 @@ def _supplier_clean(data):
     for field in SUPPLIER_FIELDS:
         value=data.get(field,"")
         if not isinstance(value,(str,type(None))):raise HTTPException(400,"Invalid supplier field")
-        result[field]=(value or "").strip()[:2000 if field=="notes" else 250]
+        if field == "contact_emails":
+            from app.services.moses_pds_document_email import _mailboxes
+            result[field] = "; ".join(_mailboxes(value, field="Vendor contact emails", maximum=35))
+        else:
+            result[field]=(value or "").strip()[:2000 if field=="notes" else 250]
     if not result["name"]:raise HTTPException(400,"Supplier name required")
     return result
 
@@ -451,6 +455,8 @@ def update_supplier(supplier_id:str,payload:POInput,request:Request):
         for item in items:
             if item.get("id")==supplier_id:
                 if supplier_is_archived(item):raise HTTPException(409,'Restore this supplier through Import history before editing it')
+                if "contact_emails" not in payload.data:
+                    data.pop("contact_emails", None)
                 item.update(data)
                 item["updated_at"]=datetime.now(timezone.utc).isoformat()
                 _write(path,items)

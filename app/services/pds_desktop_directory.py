@@ -162,9 +162,14 @@ def summary(record):
 
 
 @contextmanager
-def profile(request, *, require_catalog=True):
+def profile(request, *, require_catalog=True, ticket_setup=False):
     from app.services import pds_qbwc as desktop
-    desktop._guard(request)
+    if ticket_setup:
+        from app.routers.pds_scheduling import _dispatcher
+        _dispatcher(request)
+        desktop._check_configuration(request)
+    else:
+        desktop._guard(request)
     path = desktop._path(request)
     with qb._lock(path):
         record = qb._load(path)['items']

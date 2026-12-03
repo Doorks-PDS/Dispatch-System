@@ -153,7 +153,7 @@ def team(request: Request):
     for row in errands.listing(request)["items"]:
         group=tasks.get(row["employee_id"],shared)
         group.append({**row,"kind":"task","customer":row["title"]})
-    groups = [{"name":p["name"],"tasks":tasks[p["id"]]} for p in people if tasks[p["id"]]]
+    groups = [{"employee_id":p["id"],"name":p["name"],"tasks":tasks[p["id"]]} for p in people if tasks[p["id"]]]
     return {"date":today.isoformat(),"groups":sorted(groups,key=lambda row:row["name"]),"shared":shared}
 
 
@@ -161,11 +161,26 @@ class Resolution(BaseModel):
     date: date
     job_id: str = ""
     visit_id: str = ""
+    employee_id: str = ""
+
+
+def participants(data, request):
+    if not data.employee_id:
+        user, person = employee(request)
+        return user, user, person
+    from app.routers.pds_scheduling import _dispatcher
+    _dispatcher(request)
+    actor, _ = _identity(request)
+    person = _person(request, data.employee_id)
+    roster = getattr(request.app.state, "users_store", None)
+    account = next((u for u in (roster.list_users() if roster else [])
+                    if u.get("id") == person.get("login_user_id")), {})
+    return actor, account, person
 
 
 @router.post("/did-not-visit")
 def did_not_visit(data: Resolution, request: Request):
-    user, person=employee(request)
+    actor, user, person = participants(data, request)
     path=initialize(request.app.state.data_dir)
     today=office_today()
     with file_transaction(path):
@@ -176,15 +191,15 @@ def did_not_visit(data: Resolution, request: Request):
         if not any(t["kind"]=="form" and all(t[k]==row[k] for k in ("job_id","visit_id","date"))
                    for t in pending(request,user,person,ledger,today)):
             raise HTTPException(409,"This visit no longer needs a form.")
-        ledger["skipped"].append({**row,"recorded_on":today.isoformat(),"recorded_by":user["id"]})
+        ledger["skipped"].append({**row,"recorded_on":today.isoformat(),"recorded_by":actor["id"]})
         atomic_write_text(path,json.dumps(ledger))
     return {"ok":True}
 
 
 @router.post("/out-sick")
 def out_sick(data: Resolution, request: Request):
-    user, person=employee(request)
-    if request.state.auth_role not in FIELD_ROLES:
+    actor, user, person = participants(data, request)
+    if (user.get("role") or person.get("role") or request.state.auth_role) not in FIELD_ROLES:
         raise HTTPException(403, "Only field staff can resolve missing timecards.")
     stores=request.app.state
     path=initialize(stores.data_dir)
@@ -197,7 +212,7 @@ def out_sick(data: Resolution, request: Request):
         if not any(t["kind"]=="timecard" and t["date"]==day for t in pending(request,user,person,state(path),office_today())):
             raise HTTPException(409,"There is no missing timecard for that date.")
         try:
-            stores.timeoff_store.record_sick(person["id"],person["name"],day,day,user["id"],approved=False)
+            stores.timeoff_store.record_sick(person["id"],person["name"],day,day,actor["id"],approved=False)
         except ValueError as exc:
             raise HTTPException(409,str(exc)) from exc
     return {"ok":True}

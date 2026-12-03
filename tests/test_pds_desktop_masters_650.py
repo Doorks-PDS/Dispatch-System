@@ -447,6 +447,9 @@ def test_sales_lead_to_desktop_customer_without_reentering_or_converting_ticket(
         )
     )
     url = BASE + "/lead-customer/" + lead["id"]
+    assert client.get(url, headers={"office-role":"office"}).status_code == 200
+    for role in ("tech", "lead", "hybrid"):
+        assert client.get(url, headers={"office-role":role}).status_code == 403
     before = client.get(url).json()
     assert (
         before["company"] == "Prospect & Co"

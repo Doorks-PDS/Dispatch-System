@@ -1,0 +1,13 @@
+.pds654-list,.pds654-item,.pds654-details{display:grid;gap:.65rem;margin:.75rem 0}
+.pds654-item,.pds654-person.btn,.pds654-details>div{border:1px solid #dce2e7;border-radius:.7rem;background:white;padding:.85rem 1rem;color:#192d3a}
+.pds654-person.btn{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;text-align:left;gap:.35rem .75rem;white-space:normal}
+.pds654-person>small{grid-column:1/-1;color:#485969}
+.pds654-item>span,.pds654-details dd{color:#465764;overflow-wrap:anywhere}
+.pds654-details>div{display:grid;grid-template-columns:minmax(6.25rem,1fr) minmax(0,2fr);gap:.75rem}
+.pds654-details dt{font-weight:700}.pds654-details dd{margin:0;white-space:pre-line}
+.pds-po-mail{width:min(34rem,90vw);max-height:85dvh;overflow:auto}
+.pds-po-mail fieldset{border:1px solid #dce2e7;border-radius:.7rem}.pds-po-mail label{display:flex;align-items:center;gap:.55rem;padding:.4rem;overflow-wrap:anywhere}
+.pds-po-mail input[type=checkbox]{width:1rem;height:1rem;flex:none}
+.pds654-quick-read.btn,.pds654-billing.btn{width:auto;white-space:nowrap;line-height:1.25}
+.document-activity-employee[hidden]{display:none}
+.pds-record-file{display:block;overflow-wrap:anywhere;padding:.3rem 0}

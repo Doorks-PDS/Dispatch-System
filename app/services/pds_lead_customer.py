@@ -77,7 +77,7 @@ def preview(request, record, db, job):
 
 
 def view(request, job_id):
-    with directory.profile(request, require_catalog=False) as (_, record), directory.connection(
+    with directory.profile(request, require_catalog=False, ticket_setup=True) as (_, record), directory.connection(
         request
     ) as db:
         return preview(request, record, db, ticket(request, job_id))
@@ -86,7 +86,7 @@ def view(request, job_id):
 def promote(request, job_id, payload):
     crm = request.app.state.crm_store
     calendar = request.app.state.calendar_store
-    with directory.profile(request, require_catalog=False) as (path, record), directory.connection(
+    with directory.profile(request, require_catalog=False, ticket_setup=True) as (path, record), directory.connection(
         request
     ) as db, file_transaction(calendar.path), file_transaction(crm.customers_path):
         job = ticket(request, job_id)
