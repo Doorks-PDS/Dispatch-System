@@ -138,7 +138,7 @@
       const focused = document.activeElement?.dataset?.recipient;
       const chosen = selected === null ? new Set(items.map(p=>p.id)) : selected;
       audienceLabel.textContent = 'Recipients (' + chosen.size + ') & quick note';
-      people.replaceChildren(node('legend', 'Technicians'));
+      people.replaceChildren(node('legend', 'Assigned staff'));
       if (items.length > 1) {
         const all = items.every(p => chosen.has(p.id));
         const toggle = node('button', all ? 'Clear selection' : 'Select all', 'btn');

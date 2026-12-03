@@ -562,6 +562,7 @@ class CalendarStore:
             "contact": str(payload.get("contact") or "").strip(),
             "phone": str(payload.get("phone") or "").strip(),
             "email": str(payload.get("email") or "").strip(),
+            **({"invoice_email": str(payload["invoice_email"]).strip()} if payload.get("invoice_email") else {}),
             "address": str(payload.get("address") or "").strip(),
             "estimate_number": str(payload.get("estimate_number") or "").strip(),
             "invoice_number": str(payload.get("invoice_number") or "").strip(),
@@ -781,10 +782,15 @@ class CalendarStore:
                 raise ValueError("Job # is required when converting a sales lead to dispatch")
             payload["job_number"] = incoming_job_number
 
+        identity_changed = (j.get("customer_id") and "customer_id" in payload and payload["customer_id"] != j["customer_id"]) or ("customer" in payload and payload["customer"] != j.get("customer"))
+        if identity_changed and payload.get("invoice_email") in (None, j.get("invoice_email")):
+            j.pop("invoice_email", None)
+            if "invoice_email" in payload:
+                payload = {**payload, "invoice_email": ""}
         if "customer" in payload and payload["customer"] != j.get("customer") and "customer_id" not in payload:
             j.pop("customer_id",None)
         for k in [
-            "date", "status", "customer", "customer_id", "contact", "phone", "email", "address",
+            "date", "status", "customer", "customer_id", "contact", "phone", "email", "invoice_email", "address",
             "estimate_number", "invoice_number", "po_number", "customer_po_confirmed", "quote_assigned_to", "invoice_assigned_to", "sent_quote_number",
             "followup_job_id", "followup_job_number", "source_job_id", "source_job_number", "approved", "approved_at",
             "job_notes", "description", "office_notes", "job_number", "kind", "completion_forms", "parts_order",

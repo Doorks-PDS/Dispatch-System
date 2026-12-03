@@ -76,6 +76,13 @@ class Stop(NamedTuple):
 
 def daily_stops(request, day):
     people = {}
+    directory = _people(request, include_unlinked=True)
+    by_login = {}
+    for person in directory:
+        if person.get("login_user_id"):
+            by_login.setdefault(person["login_user_id"], []).append(person["id"])
+    aliases = {key: ids[0] for key, ids in by_login.items() if len(ids) == 1}
+
     for j in scheduled_visits(request.app.state.calendar_store.list_jobs()):
         if str(j.get("date") or "") != day or j.get("assignment_tentative") is True or str(j.get("source") or "").upper().startswith("LEGACY"):
             continue
@@ -86,13 +93,20 @@ def daily_stops(request, day):
         clock,label=slot["visit_sort"],slot["visit_label"]
         stop = Stop(label, str(j.get("customer") or ""), str(j.get("address") or ""),
                     "#" + str(j["job_number"]) if j.get("job_number") else "")
-        for ident in ids - {None, ""}:
-            personal = stop._replace(instructions=tuple(instruction_lines(j, ident)),
+        recipients = {}
+        for original in sorted(ids - {None, ""}):
+            ident = aliases.get(original, original)
+            notes = recipients.setdefault(ident, [])
+            for line in instruction_lines(j, original):
+                if line not in notes:
+                    notes.append(line)
+        for ident, notes in recipients.items():
+            personal = stop._replace(instructions=tuple(notes),
                                      job_id=str(j.get("id") or ""), visit_id=j["visit_id"])
             people.setdefault(str(ident), []).append((clock, personal.text_line(), personal))
     when = date.fromisoformat(day)
     for task in errands.read(errands.path_for(request)).values():
-        ident = task.get("employee_id")
+        ident = aliases.get(task.get("employee_id"), task.get("employee_id"))
         if not ident or task.get("done") or day not in errands.open_dates(task, when, when):
             continue
         order = task.get("stop_order")

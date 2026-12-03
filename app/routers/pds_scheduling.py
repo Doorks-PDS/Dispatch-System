@@ -65,6 +65,7 @@ def _people(request: Request, *, include_unlinked=False):
                 if str(value or '').strip():inactive_identities.add(str(value).strip().casefold())
             continue
         role = str(item.get('role') or '').strip().lower()
+        role = {'technician':'tech','lead technician':'lead','lead tech':'lead','office admin':'office_admin'}.get(role, role)
         if role not in ACCOUNT_ROLES:
             continue
         row = {'id': str(item.get('id') or ''), 'name': str(item.get('name') or ''),
@@ -85,9 +86,14 @@ def _people(request: Request, *, include_unlinked=False):
             continue
         if any(value.casefold() in inactive_identities for value in (uid, name, mail) if value):
             continue
-        linked = [e for e in roster if e['login_user_id'] == uid or
-                  (mail and e['email'].casefold() == mail.casefold()) or
-                  (e['name'].casefold() == name.casefold())]
+        linked = [e for e in roster if uid in {e['id'], e.get('login_user_id')}]
+        if not linked:
+            unlinked = [e for e in roster if not e.get('login_user_id')]
+            by_name = [e for e in unlinked if e['name'].casefold() == name.casefold()]
+            by_email = [e for e in unlinked if mail and e['email'].casefold() == mail.casefold()]
+            same_mail = [u for u in users if u.get('active') is not False and str(u.get('email') or '').strip().casefold()==mail.casefold()] if mail else []
+            same_name = [u for u in users if u.get('active') is not False and str(u.get('name') or u.get('username') or '').strip().casefold()==name.casefold()]
+            linked = by_name if len(by_name) == len(same_name) == 1 else by_email if len(same_mail) == 1 else []
         if len(linked) == 1:
             linked[0]['login_user_id'] = uid
             linked[0]['role'] = role
@@ -106,7 +112,7 @@ def _people(request: Request, *, include_unlinked=False):
 
 
 def _person(request: Request, person_id: str):
-    matches = [e for e in _people(request) if e['id'] == person_id]
+    matches = [e for e in _people(request, include_unlinked=True) if e['id'] == person_id]
     if len(matches) != 1:
         raise HTTPException(404, 'Active staff profile not found')
     return matches[0]
@@ -144,7 +150,7 @@ def _current_employee_id(request: Request, user: dict):
 def assignable_staff(request: Request):
     _dispatcher(request)
     return {'ok': True, 'staff': [{'id': e['id'], 'name': e['name'], 'role': e['role']}
-                                  for e in _people(request)],
+                                  for e in _people(request, include_unlinked=True)],
             'note': 'Every active PDS staff member may be assigned to dispatches or sales leads'}
 
 
@@ -382,8 +388,8 @@ def office_week(request: Request, start: str):
     except ValueError as exc:
         raise HTTPException(422, 'Week start must be a Monday in YYYY-MM-DD format') from exc
     end = monday + timedelta(days=7)
-    staff = _people(request)
-    names = {str(p['id']): str(p['name']) for p in staff}
+    staff = _people(request, include_unlinked=True)
+    names = {key: person['name'] for person in staff for key in (person['id'], person.get('login_user_id')) if key}
     jobs = request.app.state.calendar_store.list_jobs()
     if not isinstance(jobs, list):
         raise HTTPException(503, 'PDS dispatch data unavailable')
@@ -397,11 +403,10 @@ def office_week(request: Request, start: str):
         planned = str(job.get('scheduled_date') or '')
         if not any(monday.isoformat() <= value < end.isoformat() for value in (day, planned)):
             continue
-        ids = job.get('assigned_employee_ids') or []
-        if not isinstance(ids, list): ids=[]
+        ids = primary_visit(job)['employee_ids']
         output.append({
             'id':str(job['id']), 'visit_id':job['visit_id'], 'visit_snapshot':primary_visit(job), 'job_number':str(job.get('job_number') or ''),
-            'customer':str(job.get('customer') or '')[:160],
+            'customer':str(job.get('customer') or '')[:160], 'address':str(job.get('address') or '')[:300],
             'date':day, 'status':str(job.get('status') or ''),
             'scheduled_date':planned, 'scheduled_time':str(job.get('scheduled_time') or ''),
             'stop_order':str(job.get('stop_order') or ''), **visit_slot(job),

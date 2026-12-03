@@ -1544,6 +1544,32 @@ def chat(payload: Message, request: Request):
                     raise
                 answer = "I couldn't find that saved Saddleback order. Open Orders & Production and select the current ticket."
             return {'workspace': platform, 'read_only': True, 'answer': answer, 'matches': [], 'navigation': []}
+    if platform == 'pds' and not payload.task_context:
+        prompt = payload.message.strip().rstrip('?.!')
+        if re.fullmatch(r"(?:show|list|review)(?: me)? (?:the |our )?(?:customer |portal |customer portal )?(?:reschedule|schedule change) requests", prompt, re.I):
+            from app.routers.pds_customer_portal import pending
+            rows = pending(request)['items']
+            lines = [f"{len(rows)} customer schedule change requests awaiting office review."]
+            lines.extend(f"{row['customer']} · {row['address']} · {row['details']}" for row in rows[:10])
+            return dict(answer="\n".join(lines), read_only=True, workspace='pds', matches=[], navigation=[])
+        if re.fullmatch(r"(?:show|list|review)(?: me)? (?:the |our )?quickbooks (?:new |master |directory )?(?:record|customer|vendor|part|item)s? (?:sync|queue|additions|status)", prompt, re.I):
+            from app.services import pds_desktop_directory as directory
+            with directory.profile(request, require_catalog=False) as (_, record):
+                scope = directory.company_scope(record)
+                rows = [r for r in record.get('master_queue', {}).values() if r['scope'] == scope]
+            lines = [f"{len(rows)} Doorks records in this company's Desktop sync history."]
+            lines.extend(f"{r['name']} · {r['state']} · {r['detail']}" for r in rows[-10:])
+            return dict(answer="\n".join(lines), read_only=True, workspace='pds', matches=[], navigation=[])
+    if platform == "pds" and re.fullmatch(r"(?:show|list|open|review)(?: me)? (?:the |our )?quickbooks (?:sync )?(?:bin|queue)[?.!]*", payload.message.strip(), re.I):
+        from collections import Counter
+        from app.services.pds_quickbooks_bridge import job_flow_queue
+        queue = job_flow_queue(request)
+        counts = Counter(row["phase"] for row in queue["items"])
+        lines = [f"{queue['count']} documents in the QuickBooks queue."]
+        lines.extend(f"{phase}: {count}" for phase, count in sorted(counts.items()))
+        lines.extend(f"{row['number']} · {row['party']} · {row['phase']}" for row in queue["items"][:6])
+        return {"answer": "\n".join(lines), "read_only": True, "workspace": "pds", "matches": [],
+                "navigation": [{"target":"quickbooks_queue","label":"Open QuickBooks queue"}]}
     if platform == "pds" and re.fullmatch(
         r"(?:what(?:'s| is) ready (?:for|to (?:send|post) to) quickbooks|(?:show|open)(?: me)? (?:the )?quickbooks (?:queue|handoff))(?: please)?[?.!]*",
         payload.message.strip(), re.I

@@ -94,7 +94,7 @@ def _content_fingerprint(snapshot):
         # Historical snapshots did not store the body. Never synthesize one and
         # present it as the copy that was previously approved or sent.
         return None
-    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients', 'tax_record'}
+    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients', 'tax_record', 'portal_contacts'}
     return _fingerprint({key: value for key, value in snapshot.items()
                          if key not in recipient_fields})
 
@@ -204,13 +204,17 @@ def _customer_contact_choices(request, company, job):
             return
     for key in ('contact_email', 'email', 'customer_email'):
         add(job.get(key), 'Job contact')
+    add(job.get('invoice_email'),'Site invoice / accounts payable')
     store = getattr(request.app.state, 'crm_store', None)
     if not store:
         return choices
     want = ' '.join(str(company or '').split()).casefold()
     try:
-        customers = [x for x in store.list_customers() if isinstance(x, dict)
-                     and ' '.join(str(x.get('company_name') or '').split()).casefold() == want]
+        bound=str(job.get('customer_id') or '')
+        customers=[x for x in store.list_customers() if isinstance(x,dict) and
+                   (str(x.get('id') or '')==bound if bound else ' '.join(str(x.get('company_name') or '').split()).casefold()==want)]
+        if len(customers)>1:
+            return choices
         customer_ids = {str(x.get('id')) for x in customers if x.get('id')}
         for customer in customers:
             add(customer.get('invoice_email'), 'Customer invoice / accounts payable')
@@ -222,7 +226,7 @@ def _customer_contact_choices(request, company, job):
                 continue
             name = ' '.join(str(contact.get('company_name') or '').split()).casefold()
             cid = str(contact.get('customer_id') or '')
-            if name == want or (cid and cid in customer_ids):
+            if (cid and cid in customer_ids) or (not cid and not bound and name==want):
                 add(contact.get('email'), contact.get('name') or 'Saved contact')
                 if len(choices) >= 50:
                     break
@@ -284,16 +288,29 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
     # about one account to a contact selected from another account.
     if doc_job_num and str(job.get('job_number') or '').casefold() != doc_job_num.casefold():
         raise HTTPException(409, 'Linked job number mismatch')
+    if doc.get('customer_id') and job.get('customer_id') and doc['customer_id'] != job['customer_id']:
+        raise HTTPException(409, 'Document and job link to different customer accounts')
     doc_customer = str(doc.get('customer') or '').strip().casefold()
     job_customer = str(job.get('customer') or job.get('customer_name') or '').strip().casefold()
     if not doc_customer or not job_customer or ' '.join(doc_customer.split()) != ' '.join(job_customer.split()):
         raise HTTPException(409, 'Document customer and job customer require review')
     recipient = _email(job.get('contact_email') or job.get('email') or job.get('customer_email'))
-    if not recipient:
-        choices = _customer_contact_choices(request, doc.get('customer'), job)
-        recipient = choices[0]['email'] if choices else ''
-    if not recipient:
-        raise HTTPException(409, 'No verified customer contact email is saved')
+    # Only a saved site contact or the account's primary mailbox defaults an estimate.
+    # Other contacts are offered for explicit selection during the delivery review.
+    account = {}
+    crm = getattr(request.app.state, 'crm_store', None)
+    customer_id = doc.get('customer_id')
+    if crm and customer_id and job.get('customer_id') == customer_id:
+        matches = [c for c in crm.list_customers() if c.get('id') == customer_id]
+        if len(matches) == 1:
+            account = matches[0]
+    default_to = []
+    if kind == 'invoice':
+        default_to = _mailboxes(job.get('invoice_email') or account.get('invoice_email'), field='Invoice email')
+    if not default_to:
+        default_to = _mailboxes(recipient or account.get('email'), field='Customer contact email')
+    if not default_to and not (isinstance(recipients, dict) and recipients.get('to')):
+        raise HTTPException(409, 'Save the site or primary customer contact, or select the intended To recipient.')
     mail = identity('pds', kind)
     if mail['issues']:
         raise HTTPException(503, '; '.join(mail['issues']))
@@ -302,7 +319,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
     if recipients is not None and not isinstance(recipients, dict):
         raise HTTPException(422, 'Invalid recipient selection')
     recipients = recipients or {}
-    to_list = _mailboxes(recipients.get('to', recipient), field='To')
+    to_list = _mailboxes(recipients.get('to', default_to), field='To')
     cc_list = _mailboxes(recipients.get('cc', mail['cc']), field='CC')
     if not to_list:
         raise HTTPException(422, 'At least one To recipient is required')
@@ -318,6 +335,13 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
     content = _email_content(kind, qb_number or str(doc['number']), customer, job)
+    from app.services import pds_customer_portal as portal
+    invitation=portal.email_fields(request,doc,job,to_list)
+    if portal.origin():
+        content.update(invitation)
+        content['text']+='\n\nCustomers with a registered PDS email can view work orders and issued documents here: '+portal.origin()+'/pds-portal'
+        if not invitation:
+            content['message_warning']=' '.join(filter(None,[content.get('message_warning'),'To show this document in the customer portal, link both the job and document to the same saved customer.']))
     if service_note:
         note=_message_value(service_note,'service message')
         if not note or len(note)>1200:

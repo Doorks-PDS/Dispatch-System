@@ -83,15 +83,17 @@ def list_logs(request: Request):
 
 @router.post("/door-logs")
 def create_log(data: dict, request: Request):
-    _identity(request)
-    return request.app.state.door_logs_store.create({k:v for k,v in data.items() if k not in {"photos","id","created_at","updated_at"}})
+    user, _ = _identity(request)
+    entry = {k:v for k,v in data.items() if k not in {"photos","id","created_at","updated_at"}}
+    entry["created_by_name"] = user.get("name") or user.get("username") or ""
+    return request.app.state.door_logs_store.create(entry)
 
 
 @router.put("/door-logs/{log_id}")
 def update_log(log_id: str, data: dict, request: Request):
     _identity(request)
     try:
-        return request.app.state.door_logs_store.update(log_id, {k:v for k,v in data.items() if k not in {"photos","id","created_at","updated_at","history"}})
+        return request.app.state.door_logs_store.update(log_id, {k:v for k,v in data.items() if k not in {"photos","id","created_at","updated_at","history","created_by_name"}})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

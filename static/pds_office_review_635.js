@@ -137,34 +137,40 @@
     });
   }
   async function teamPanel(card){
-    const box=el('details',null,'pds635-details');box.append(el('summary','Pending team To-Dos'));
-    const body=el('div');box.append(body);card.append(box);
-    let sequence=0;
-    box.addEventListener('toggle',async()=>{
-      const ticket=++sequence;if(!box.open)return;
-      body.textContent='Loading current To-Dos…';
-      try{
-        const result=await request('/pds-scheduling/paperwork/team');if(ticket!==sequence)return;
-        body.replaceChildren();body.append(el('p','As of '+result.date,'hint'));
-        const groups=result.groups.map(g=>({...g,short:g.name.replace(/^(\S+).* (\S)\S*$/,'$1 $2.')}));
-        if(result.shared.length)groups.push({short:'Unassigned',tasks:result.shared});
-        if(!groups.length)body.append(el('p','Everyone is caught up.'));
-        for(const g of groups){
-          const group=el('details',null,'pds635-details');const counts={};
-          const kind=t=>t.form_kind||t.kind;
-          for(const t of g.tasks)counts[kind(t)]=(counts[kind(t)]||0)+1;
-          group.append(el('summary',g.short+' · '+Object.entries(counts).map(([k,n])=>n+' '+k+(k==='completion'||k==='recommendation'?' form':'')+(n===1?'':'s')).join(' · ')));
-          for(const t of g.tasks){
-            const label=[t.date,t.customer,t.number&&'#'+t.number,kind(t)].filter(Boolean).join(' · ');
-            if(t.kind==='task'){
-              group.append(button(label,()=>window.PDSCalendarTasks.edit(t,true,()=>{box.open=false;setTimeout(()=>{box.open=true;},0);})));continue;
+    const trigger=button('☷ Pending team To-Dos',show);
+    card.append(trigger);
+    async function read(){
+      const data=await request('/pds-scheduling/paperwork/team');
+      const groups=data.groups.map(group=>({name:group.name,tasks:group.tasks}));
+      if(data.shared.length)groups.push({name:'Unassigned',tasks:data.shared});
+      const count=groups.reduce((n,group)=>n+group.tasks.length,0);
+      trigger.textContent='☷ Pending team To-Dos · '+count;
+      return groups;
+    }
+    function show(){
+      window.PDSOfficePanels('Pending team To-Dos',async host=>{
+        const groups=await read();
+        if(!groups.length)host.textContent='Everyone is caught up.';
+        for(const group of groups){
+          const short=group.name.replace(/^(\S+).* (\S)\S*$/,'$1 $2.');
+          host.append(button(short+' · '+group.tasks.length,()=>window.PDSOfficePanels(group.name+' · Pending To-Dos',async panel=>{
+            async function refresh(){
+              const current=(await read()).find(row=>row.name===group.name);
+              panel.replaceChildren();
+              if(!current?.tasks.length){panel.textContent='No pending To-Dos.';return;}
+              for(const task of current.tasks){
+                const caption=[task.date,task.customer||task.title,task.number&&'#'+task.number,task.form_kind||task.kind].filter(Boolean).join(' · ');
+                if(task.kind==='task')panel.append(button(caption,()=>window.PDSCalendarTasks.edit(task,true,refresh)));
+                else if(task.job_id) panel.append(button(caption,event=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:task.job_id,trigger:event.currentTarget}}))));
+                else panel.append(el('p',caption));
+              }
             }
-            group.append(t.job_id?button(label,event=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:t.job_id,trigger:event.currentTarget}}))):el('p',label));
-          }
-          body.append(group);
+            await refresh();
+          })));
         }
-      }catch(e){if(ticket===sequence)body.textContent=e.message;}
-    });
+      });
+    }
+    try{await read();}catch{trigger.title='Open to retry loading the pending count.';}
   }
   function allocations(receipts){
     const totals=new Map();

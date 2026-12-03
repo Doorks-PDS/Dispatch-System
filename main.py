@@ -13,7 +13,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, UploadFile, File, Q
 from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.sessions import SessionMiddleware
+from app.services.workspace_session import WorkspaceSessionMiddleware
 from pydantic import BaseModel
 from starlette.responses import FileResponse
 
@@ -226,6 +226,8 @@ from app.routers.pds_supplier_quotes import router as pds_supplier_quotes_router
 app.include_router(pds_supplier_quotes_router)
 from app.routers.pds_business_mail import router as pds_business_mail_router
 app.include_router(pds_business_mail_router)
+from app.routers.pds_customer_portal import router as pds_customer_portal_router
+app.include_router(pds_customer_portal_router)
 from app.routers.pds_office_reports import router as pds_office_reports_router
 app.include_router(pds_office_reports_router)
 from app.routers.pds_quickbooks_bridge import router as pds_quickbooks_bridge_router
@@ -346,7 +348,7 @@ class AuthContextMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(AuthContextMiddleware)
 app.add_middleware(
-    SessionMiddleware,
+    WorkspaceSessionMiddleware,
     secret_key=os.getenv("DOORKS_SESSION_SECRET", "doorks-local-dev-secret-jason-2026"),
     same_site="lax",
     https_only=False,

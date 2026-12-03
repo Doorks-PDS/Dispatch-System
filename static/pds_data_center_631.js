@@ -42,15 +42,15 @@ window.PdsSalesTax = (() => {
     let serial=0;
     function render(data) {
       const summary=el('div',undefined,'pds-tax-metrics');
-      const metrics=[['Issued invoice tax','invoice_tax'],['Taxable sales invoiced','taxable'],
-                     ['Saved invoice tax awaiting issue','saved_invoice_tax'],['Estimated tax on quotes','estimate_tax']];
+      const metrics=[['Tax billed on issued invoices','invoice_tax'],['Taxable invoice lines before tax','taxable'],
+                     ['Tax on unissued invoices','saved_invoice_tax'],['Projected tax on estimates','estimate_tax']];
       if(Number(data.totals.exempt_sales)) metrics.push(["Exempt sales invoiced","exempt_sales"]);
       if(data.payments_visible) metrics.push(['Payments recorded','payments'],['Estimated tax share of payments','payment_tax_share']);
       for (const [name,key] of metrics) {
         const cell=el('div');cell.append(el('span',name),el('strong',money(data.totals[key])));summary.append(cell);
       }
       const notes=el('details',undefined,'pds-report-notes');
-      notes.append(el('summary','Report details'),el('p','Issued tax uses the saved invoice date and rate. Quotes show estimated tax. Payments use the recorded payment date and allocate tax proportionally up to the invoice total.','hint'));
+      notes.append(el('summary','How these amounts are calculated'),el('p','Taxable invoice lines include anything marked taxable, such as parts and materials. This is billed revenue before tax or cost of goods. Tax billed is the tax on issued invoices. Saved invoices and estimates show potential tax separately. Recorded payments appear by payment date, with the tax share allocated proportionally.','hint'));
       for (const [message,count] of Object.entries(data.warnings||{})) notes.append(el('p',message+' · '+count,'hint'));
       if(!data.payments_visible && admin){
         const payments=el('button','Unlock payment details','btn');
@@ -66,8 +66,13 @@ window.PdsSalesTax = (() => {
         }
         content.append(review);
       }
+      const panels=()=>{for(const detail of content.querySelectorAll(':scope > details')){
+        const summary=detail.querySelector('summary');const trigger=el('button',null,'btn pds649-report-link');trigger.type='button';
+        const title=summary.innerText||summary.textContent;trigger.append(...summary.childNodes);const fields=[...detail.children].filter(n=>n!==summary);
+        trigger.onclick=()=>window.PDSOfficePanels(title,panel=>{panel.classList.add('pds-tax');panel.append(...fields);});detail.replaceWith(trigger);
+      }};
       content.append(el('h4','By jobsite city and rate'));
-      if (!data.rows.length) {content.append(el('p','No records in this period.','hint'));return;}
+      if (!data.rows.length) {content.append(el('p','No records in this period.','hint'));panels();return;}
       const groups=new Map();
       for (const r of data.rows) {
         const key=JSON.stringify([r.city,r.rate,r.tax_exemption||""]);
@@ -93,6 +98,7 @@ window.PdsSalesTax = (() => {
         }
         content.append(details);
       }
+      panels();
     }
     async function load() {
       const token=++serial;

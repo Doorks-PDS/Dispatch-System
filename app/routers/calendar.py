@@ -73,6 +73,7 @@ class JobCreate(BaseModel):
     contact: Optional[str] = ""
     phone: Optional[str] = ""
     email: Optional[str] = ""
+    invoice_email: Optional[str] = None
     address: Optional[str] = ""
 
     estimate_number: Optional[str] = ""
@@ -109,6 +110,7 @@ class JobUpdate(BaseModel):
     contact: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
+    invoice_email: Optional[str] = None
     address: Optional[str] = None
 
     estimate_number: Optional[str] = None
@@ -188,9 +190,19 @@ def get_job(request: Request, job_id: str, x_api_key: Optional[str] = Header(def
     return {"ok": True, "job": display_jobs(request, [job])[0]}
 
 
+def _site_billing_email(request, value):
+    if value is None:
+        return
+    if getattr(request.state,'auth_role',None) not in ('office','office_admin') or request.session.get('active_platform')!='pds':
+        raise HTTPException(403,'PDS office access is required to change invoice recipients.')
+    from app.services.moses_pds_document_email import _mailboxes
+    _mailboxes(value,field='Site invoice email')
+
+
 @router.post("/jobs")
 def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
+    _site_billing_email(request,payload.invoice_email)
     try:
         fields = payload.dict()
         editor = editor_fields(request)
@@ -205,6 +217,8 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
 @router.put("/jobs/{job_id}")
 def update_job(request: Request, job_id: str, payload: JobUpdate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
+    if 'invoice_email' in payload.model_fields_set:
+        _site_billing_email(request, payload.invoice_email or '')
     try:
         job = _store(request).update_job(job_id, {**payload.dict(exclude_unset=True), **editor_fields(request)})
         return {"ok": True, "job": display_jobs(request, [job])[0]}
@@ -352,3 +366,12 @@ def get_completion_attachment(
     media_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
     headers = {"Content-Disposition": f"inline; filename=\"{path.name}\""} if inline else None
     return FileResponse(path=str(path), media_type=media_type, filename=None if inline else path.name, headers=headers)
+
+
+@router.get("/jobs/{job_id}/quick-read")
+def quick_read(request: Request, job_id: str):
+    from app.services.pds_quick_read import quick_read as summarize
+    if request.session.get("active_platform") != "pds" or not getattr(request.state, "auth_user", None):
+        raise HTTPException(403, "Open the PDS workspace to read this ticket.")
+    job = get_job(request, job_id, None)["job"]
+    return {"job_id": job_id, "sections": summarize(job)}

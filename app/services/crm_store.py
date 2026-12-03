@@ -126,7 +126,7 @@ class CRMStore:
         items = self._load_items(self.customers_path)
         return sorted(items, key=lambda x: str(x.get("company_name", "")).lower())
 
-    def create_customer(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def create_customer(self, payload: Dict[str, Any], *, lead_setup_id: str = "") -> Dict[str, Any]:
         with file_transaction(self.customers_path):
             self._ensure()
             company_name = str(payload.get("company_name") or "").strip()
@@ -147,6 +147,8 @@ class CRMStore:
                 "invoice_email": str(payload.get("invoice_email") or "").strip(),
                 "notes": str(payload.get("notes") or "").strip(),
             }
+            if lead_setup_id:
+                item["lead_setup_id"] = lead_setup_id
             items.append(item)
             self._save_items(self.customers_path, items)
             return item

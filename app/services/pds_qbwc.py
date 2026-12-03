@@ -215,6 +215,9 @@ def _company_name(data):
     return (row.findtext('CompanyRet/CompanyName') or row.findtext('CompanyRet/LegalCompanyName') or '').strip()[:255]
 
 
+from app.services import pds_desktop_masters as masters
+
+
 def _rpc(request, method, args):
     if method in ('serverVersion', 'getServerVersion'):
         return '6.21'
@@ -238,7 +241,7 @@ def _rpc(request, method, args):
                     and hmac.compare_digest(args.get('strUserName', '').encode(), record['username'].encode())):
                 return unauthorized[method]
             if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
-                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested'):
+                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested'):
                 return ['', 'none']
             ticket = str(uuid4())
             record['session'] = {'token': _digest(ticket), 'expires': now + SESSION_SECONDS, 'stage': 'new'}
@@ -260,7 +263,7 @@ def _rpc(request, method, args):
             return 'done'
         if method == 'sendRequestXML':
             if session['stage'] not in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
-                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested'):
+                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested'):
                 return ''
             if ntpath.normcase(args.get('strCompanyFileName', '')) != ntpath.normcase(record['file']):
                 record['error'] = WRONG_FILE
@@ -268,6 +271,10 @@ def _rpc(request, method, args):
                 _store(path, record)
                 return ''
             session['expires'] = now + SESSION_SECONDS
+            if session['stage'].startswith(('master_', 'balance_')):
+                xml = masters.transmit(request,record,session)
+                _store(path,record)
+                return xml
             if session['stage'].startswith('post_'):
                 if session['stage'] == 'post_add_requested':
                     # The Add has already left Doorks. A duplicate poll cannot repeat it.
@@ -289,9 +296,16 @@ def _rpc(request, method, args):
         digest = _digest(response)
         if session.get('last_response') == digest and not args.get('hresult') and session.get('stage') != 'failed':
             return session['last_progress']
+        if session['stage'] in ('master_check_requested','master_add_requested','balance_requested'):
+            progress = masters.consume(request,record,session,response,args.get('hresult'))
+            if progress == '100' and masters.start(request,record,session):
+                progress = '90'
+            session.update(last_response=digest,last_progress=progress,expires=now+SESSION_SECONDS)
+            _store(path,record)
+            return progress
         if session['stage'] in ('post_check_requested','post_add_requested'):
             progress = posting.consume(request, record, session, response, args.get('hresult'))
-            if progress == '100' and posting.start(request, record, session):
+            if progress == '100' and (posting.start(request, record, session) or masters.start(request, record, session)):
                 progress = '90'
             session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)
             _store(path, record)
@@ -306,7 +320,7 @@ def _rpc(request, method, args):
                 else:
                     progress = directory.consume(request, record, session, root)
                 if progress == '100' and (items.start_pending(request, record, session)
-                                          or numbers.start(record, session) or posting.start(request, record, session)):
+                                          or numbers.start(record, session) or posting.start(request, record, session) or masters.start(request, record, session)):
                     progress = '90'
                 session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)
             except (ET.ParseError, ValueError, sqlite3.DatabaseError):
@@ -328,7 +342,7 @@ def _rpc(request, method, args):
                 session.update(last_response=digest, last_progress='1')
                 _store(path, record)
                 return '1'
-            if items.start_pending(request, record, session) or numbers.start(record, session) or posting.start(request, record, session):
+            if items.start_pending(request, record, session) or numbers.start(record, session) or posting.start(request, record, session) or masters.start(request, record, session):
                 session.update(last_response=digest, last_progress='90')
                 _store(path, record)
                 return '90'

@@ -20,6 +20,30 @@ def directory(request: Request):
     return {'items': mail.directory(request)}
 
 
+from datetime import date
+from app.services import pds_mail_workspace as workspace
+
+
+@router.get('/customers')
+def customer_directory(request: Request):
+    return {'items':workspace.customers(request)}
+
+
+@router.get('/activity')
+def sent_activity(request: Request,start: date,end: date):
+    return {'items':workspace.activity(request,start,end)}
+
+
+class ComposeHelp(BaseModel):
+    instruction: str=Field(min_length=1,max_length=3500)
+    customer_id: str=Field(default='',max_length=160)
+
+
+@router.post('/compose-assist')
+def compose_help(request: Request,payload: ComposeHelp):
+    return workspace.assist(request,payload.instruction,payload.customer_id)
+
+
 @router.get('/{ident}')
 def load(ident: str, request: Request):
     return mail.load(request, ident)

@@ -27,7 +27,7 @@
     if (!result.ok || result.job?.id !== id || result.visit_id !== visit) throw Error('Schedule save could not be verified');
     return result.job;
   }
-  function editor(job, selectedId, fetchJSON, onSave) {
+  function editor(job, selectedId, fetchJSON, onSave, openCrew=false) {
     const visits = [snapshot(job), ...(job.schedule_visits || [])];
     let selected = visits.find(v => v.id === selectedId) || visits[0];
     let creating = false, crewIds = [], staff = [], busy = false;
@@ -106,7 +106,7 @@
       const options = [...staff, ...crewIds.filter(id=>!staff.some(p=>p.id===id)).map(id=>({id,name:'Saved technician ('+id+')'}))];
       for (const person of options) {
         const checkbox = make('input'); checkbox.type = 'checkbox';checkbox.checked = crewIds.includes(person.id);
-        const label = make('label'); label.append(checkbox,document.createTextNode(person.name));roster.append(label);
+        const label = make('label'); label.append(checkbox,document.createTextNode([person.name,person.role?.replace('_',' ')].filter(Boolean).join(' · ')));roster.append(label);
         checkbox.onchange = () => {
           crewIds = checkbox.checked ? [...crewIds,person.id] : crewIds.filter(id=>id!==person.id);
           showCrew(); [...roster.querySelectorAll('input')][options.indexOf(person)]?.focus();
@@ -173,7 +173,7 @@
     display(selected);
     const load=async()=>{
       crew.disabled=true;
-      try{staff=(await fetchJSON('/pds-scheduling/assignable-staff')).staff.sort((a,b)=>a.name.localeCompare(b.name));showCrew();crew.disabled=false;}
+      try{staff=(await fetchJSON('/pds-scheduling/assignable-staff')).staff.sort((a,b)=>a.name.localeCompare(b.name));showCrew();crew.disabled=false;if(openCrew){fold(crew,roster,true);openCrew=false;}}
       catch(error){note.textContent='Technicians unavailable. ';const retry=button('Reload staff');retry.onclick=load;note.append(retry);}
     };
     load();

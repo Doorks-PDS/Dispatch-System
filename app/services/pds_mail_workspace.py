@@ -1,0 +1,248 @@
+"""Role-scoped sent correspondence and reviewed writing assistance in PDS."""
+
+from datetime import date, datetime, timezone
+import re
+from pathlib import Path
+import json
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from app.services import pds_business_mail as mail, moses_pds_document_email as delivery
+from app.services import (
+    moses_business_mail as writing,
+    moses_dispatch_send as dispatch,
+    moses_po_delivery as po,
+)
+from app.services import pds_roles, pds_schedule_notifications as visits
+from app.services.pds_conversation_tasks import language_fields
+
+
+def customers(request):
+    mail.guard(request)
+    crm = request.app.state.crm_store
+    by_id = {}
+    for r in crm.list_customers():
+        if r.get("id"):
+            by_id[r["id"]] = dict(id=r["id"], name=r["company_name"], addresses=[], contacts=[])
+            target = by_id[r["id"]]
+            target["addresses"] = list(
+                dict.fromkeys(x for x in (r.get("address"), r.get("billing_address")) if x)
+            )
+            for k, label in [("email", r["company_name"]), ("invoice_email", "Accounts payable")]:
+                if r.get(k):
+                    target["contacts"].append(dict(name=label, email=r[k]))
+    for c in crm.list_contacts():
+        target = by_id.get(c.get("customer_id"))
+        if target and c.get("email"):
+            target["contacts"].append(dict(name=c.get("name") or c["email"], email=c["email"]))
+    sites = getattr(request.app.state, "address_store", None)
+    rows = sites.list(limit=10000, saved_only=True, include_legacy=False) if sites else []
+    rows += request.app.state.calendar_store.list_jobs()
+    for row in rows:
+        target = by_id.get(row.get("customer_id"))
+        if target and row.get("address") and row["address"] not in target["addresses"]:
+            target["addresses"].append(row["address"])
+    return list(by_id.values())
+
+
+def assist(request, instruction, customer_id):
+    mail.guard(request)
+    customer = ""
+    if customer_id:
+        customer = next(
+            (
+                c["company_name"]
+                for c in request.app.state.crm_store.list_customers()
+                if c["id"] == customer_id
+            ),
+            "",
+        )
+        if not customer:
+            raise HTTPException(404, "Choose a current customer.")
+    instruction = instruction.strip()
+    if not instruction:
+        raise HTTPException(422, "Describe the email to draft.")
+    result = language_fields(
+        "Draft a concise professional email from Priority Door Systems using only the details in the request. "
+        "Do not promise a price, payment, visit or completed action unless stated. Return JSON with strings subject and body. "
+        "You have no sending tools. The selected recipient company is " + json.dumps(customer),
+        instruction,
+    )
+    if (
+        not isinstance(result.get("subject"), str)
+        or not isinstance(result.get("body"), str)
+        or not result["body"].strip()
+    ):
+        parts = writing.parts(instruction)
+        topic = parts.get("topic")
+        body = parts.get("body") or (
+            f"Hello,\n\nCould you provide pricing and availability for {topic}?\n\nThank you,\nPriority Door Systems"
+            if topic and parts.get("rfq")
+            else ""
+        )
+        narrative = re.search(
+            r"\b(?:saying|letting them know|telling them|that says)\s+(.+)", instruction, re.I | re.S
+        )
+        if narrative or not body:
+            spoken = (narrative[1] if narrative else instruction).strip().rstrip(".")
+            body = "Hello,\n\n" + spoken[:1].upper() + spoken[1:] + ".\n\nThank you,\nPriority Door Systems"
+        result = dict(
+            subject=parts.get("subject")
+            or ("Quote request" if parts.get("rfq") else "Service update")
+            + (" · " + customer if customer else ""),
+            body=body,
+        )
+    return dict(subject=" ".join(result["subject"].split())[:180], body=result["body"].strip()[:12000])
+
+
+def addresses(value):
+    return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value or "")
+
+
+def activity(request, start, end):
+    actor = mail.guard(request)
+    if end < start:
+        raise HTTPException(422, "Choose an end date on or after the start date.")
+    role = request.state.auth_role
+    office = role in ("office", "office_admin")
+    rows = []
+
+    def add(kind, state, at, provider, snap, reference=""):
+        if (
+            state
+            not in (
+                "submitted",
+                "sent",
+                "sending",
+                "needs_review",
+                "uncertain",
+                "not_sent",
+                "failed",
+                "accepted",
+                "sent_to_provider",
+            )
+            or not at
+        ):
+            return
+        try:
+            moment = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+            if not moment.tzinfo:
+                moment = moment.replace(tzinfo=timezone.utc)
+            if not start <= moment.astimezone(ZoneInfo("America/Los_Angeles")).date() <= end:
+                return
+        except ValueError:
+            return
+        status = {
+            "submitted": "Accepted by provider",
+            "sent": "Accepted by provider",
+            "accepted": "Accepted by provider",
+            "needs_review": "Check provider status",
+            "uncertain": "Check provider status",
+            "sending": "Submission in progress",
+        }.get(state, state.replace("_", " ").capitalize())
+        rows.append(
+            dict(
+                kind=kind,
+                subject=snap.get("subject") or kind,
+                to=addresses(snap.get("to_recipients") or snap.get("to")),
+                cc=addresses(snap.get("cc_recipients") or snap.get("cc")),
+                body=snap.get("text") or snap.get("body") or "",
+                reference=reference or "",
+                status=status,
+                at=moment.isoformat(),
+                provider_id=provider or "",
+                sender=snap.get("from", ""),
+                reply_to=snap.get("reply_to", ""),
+            )
+        )
+
+    own = mail.folder(request)
+    paths = own.parent.glob("*/*.json") if office else own.glob("*.json")
+    for path in paths:
+        row = json.loads(path.read_text())
+        add("Business email", row.get("status"), row.get("updated_at"), row.get("provider_id"), row)
+    for row in delivery._load(delivery._file(request)):
+        if not office and row.get("requested_by") != actor and row.get("decided_by") != actor:
+            continue
+        s = row.get("snapshot", {})
+        add(
+            str(s.get("kind", "Document")).title(),
+            row.get("state"),
+            row.get("completed_at") or row.get("decided_at"),
+            row.get("provider_message_id"),
+            s,
+            s.get("quickbooks_number") or s.get("number"),
+        )
+    if pds_roles.may_purchase(request, "pds"):
+        from app.routers import pds_supplier_quotes as rfq
+
+        for row in po._read(po._path(request, "pds")):
+            s = row.get("snapshot", {})
+            add(
+                "Purchase order",
+                row.get("state"),
+                row.get("completed_at") or row.get("decided_at"),
+                row.get("provider_message_id"),
+                s,
+                s.get("number"),
+            )
+        for row in rfq._read(rfq._folder(request) / "requests.json"):
+            add(
+                "Supplier quote",
+                "sent" if row.get("sent_at") else "needs_review" if row.get("send_intent_id") else "",
+                row.get("sent_at") or row.get("send_requested_at"),
+                row.get("provider_message_id"),
+                dict(
+                    to=row.get("supplier_email"),
+                    subject=row.get("email_subject"),
+                    body=row.get("email_message"),
+                ),
+                row.get("job_number"),
+            )
+    if role == "office_admin":
+        for row in dispatch._read(dispatch._path(request, "pds")):
+            s = row.get("message", {})
+            add(
+                "Dispatch ETA",
+                row.get("state"),
+                row.get("completed_at") or row.get("decided_at"),
+                row.get("provider_message_id"),
+                s,
+                s.get("job_number"),
+            )
+        if (Path(request.app.state.data_dir) / "pds_schedule_notifications/approvals.sqlite3").is_file():
+            with visits._db(request) as db:
+                for row in db.execute("SELECT * FROM proposals WHERE decided_at IS NOT NULL"):
+                    add(
+                        "Customer schedule",
+                        row["status"],
+                        row["decided_at"],
+                        row["provider_id"],
+                        dict(
+                            subject=row["subject"], body=row["message"], to=row["recipient"], cc=row["cc"]
+                        ),
+                        row["job_id"],
+                    )
+    if office and (Path(request.app.state.data_dir) / "pds_schedule_notifications/crew.sqlite3").exists():
+        import sqlite3
+        from contextlib import closing
+
+        with closing(
+            sqlite3.connect(Path(request.app.state.data_dir) / "pds_schedule_notifications/crew.sqlite3")
+        ) as db:
+            for day, person, status, provider, at in db.execute(
+                "SELECT day,person,status,provider_id,created_at FROM reminders WHERE channel='email'"
+            ):
+                add(
+                    "Crew schedule",
+                    status,
+                    at,
+                    provider,
+                    dict(subject="Crew schedule · " + day),
+                    str(person),
+                )
+    events = delivery._delivery_events(request, {r["provider_id"] for r in rows if r["provider_id"]})
+    for row in rows:
+        if event := events.get(row["provider_id"]):
+            row["status"] = event["delivery_status"].replace("_", " ").capitalize()
+    return sorted(rows, key=lambda r: r["at"], reverse=True)

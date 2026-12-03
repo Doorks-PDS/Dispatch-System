@@ -58,3 +58,50 @@ def links(statements):
             for index, charge in enumerate(statement.get("transactions") or []):
                 if charge.get("matched_receipt_id"):
                     yield statement, index, charge
+
+
+def link_exact_receipts(statements, receipts):
+    """Pair only one-to-one matches across all open statements, preserving manual decisions."""
+    from collections import defaultdict
+    def clean(value):
+        return " ".join(str(value or "").casefold().split())
+    linked = {row["matched_receipt_id"] for _, _, row in links(statements)}
+    by_amount = defaultdict(list)
+    for receipt in receipts:
+        if receipt.get("id") and receipt["id"] not in linked and not receipt.get("deleted_at"):
+            try:
+                by_amount[cents(receipt.get("amount"))].append(receipt)
+            except HTTPException:
+                continue
+    matches, claimants = [], defaultdict(int)
+    for statement in statements:
+        if statement.get("deleted_at"):
+            continue
+        for charge in statement.get("transactions") or []:
+            if charge.get("matched_receipt_id") or charge.get("receipt_link_suppressed"):
+                continue
+            try:
+                candidates = by_amount.get(cents(charge.get("amount")), [])
+            except HTTPException:
+                continue
+            exact = []
+            for receipt in candidates:
+                if not matchable(charge, receipt):
+                    continue
+                number, other = clean(charge.get("receipt_number")), clean(receipt.get("receipt_number"))
+                vendor = clean(charge.get("vendor"))
+                if not vendor or vendor != clean(receipt.get("vendor")) or (number and other and number != other):
+                    continue
+                card = clean(charge.get("card_last4"))
+                if (number and number == other) or (len(card)==4 and card == clean(receipt.get("card_last4")) and charge["date"] == receipt["date"]):
+                    exact.append(receipt["id"])
+            for ident in exact:
+                claimants[ident] += 1
+            if len(exact) == 1:
+                matches.append((charge, exact[0]))
+    count = 0
+    for charge, ident in matches:
+        if claimants[ident] == 1:
+            charge["matched_receipt_id"] = ident
+            count += 1
+    return count

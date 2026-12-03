@@ -92,3 +92,9 @@ def ready_to_schedule(request: Request):
 def quickbooks_handoff(request: Request):
     from app.services.pds_quickbooks_bridge import handoff_counts
     return handoff_counts(request)
+
+
+@router.get('/pds/quickbooks-queue')
+def quickbooks_queue(request: Request):
+    from app.services.pds_quickbooks_bridge import job_flow_queue
+    return job_flow_queue(request)

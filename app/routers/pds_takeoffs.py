@@ -18,7 +18,7 @@ FIELDS=["job_number","customer","location","takeoff_type","width","height","dept
         "door_thickness","frame_width","frame_height","frame_depth","handing","swing",
         "material","finish","glass_width","glass_height","glass_thickness","glass_type",
         "glass_tint","dual_pane","glass_1_thickness","center_space","glass_2_thickness",
-        "hardware","quantity","notes"]
+        "hardware","quantity","hinge_top","hinge_middle","hinge_bottom","lock_center","notes"]
 def guard(request):
     if not getattr(request.state,"auth_user",None):raise HTTPException(401,"Login required")
     if request.session.get("active_platform") not in (None,"pds"):
@@ -81,7 +81,7 @@ async def extract_takeoff(request:Request,file:UploadFile|None=File(None),notes:
             response.raise_for_status()
         data=response.json()
         raw="\n".join(p.get("text","") for o in data.get("output",[]) for p in o.get("content",[]) if p.get("type")=="output_text").strip()
-        if raw.startswith("```"):raw=re.sub(r"^```(?:json)?\\s*|\\s*```$","",raw).strip()
+        if raw.startswith("```"):raw=re.sub(r"^```(?:json)?\s*|\s*```$","",raw).strip()
         values=json.loads(raw)
         if not isinstance(values,dict):raise ValueError("Invalid AI response")
     except (httpx.HTTPError,ValueError,KeyError):
@@ -122,18 +122,22 @@ def _section(c,label,y):
     c.setFillColor(HexColor('#EAF0F6'));c.roundRect(38,y-4,536,22,4,fill=1,stroke=0)
     c.setFillColor(INK);c.setFont('Helvetica-Bold',10);c.drawString(47,y+3,label)
 
-def _drawing(c,kind):
+def _drawing(c,kind,configuration=""):
+    paired = not configuration or "Pair" in configuration
+    frame_only = "Frame" in configuration and "Door" not in configuration
     # Simple dimensioned schematic; intentionally not an architectural-scale drawing.
     x,y,w,h=385,327,146,192
     c.setStrokeColor(INK);c.setLineWidth(2);c.rect(x,y,w,h,stroke=1,fill=0)
     c.setLineWidth(.9)
-    if kind=='hollow-metal':
+    if frame_only:
+        c.line(x+7,y,x+7,y+h-7);c.line(x+7,y+h-7,x+w-7,y+h-7);c.line(x+w-7,y+h-7,x+w-7,y)
+    elif kind=='hollow-metal':
         c.rect(x+7,y+7,w-14,h-14,stroke=1,fill=0)
-        c.line(x+w/2,y+7,x+w/2,y+h-7)
+        if paired:c.line(x+w/2,y+7,x+w/2,y+h-7)
         for yy in [y+25,y+95,y+165]:c.circle(x+9,yy,2,fill=0)
     elif kind=='storefront':
         c.rect(x+9,y+9,w-18,h-18,stroke=1,fill=0)
-        c.line(x+w/2,y+9,x+w/2,y+h-9)
+        if paired:c.line(x+w/2,y+9,x+w/2,y+h-9)
         c.line(x+9,y+40,x+w-9,y+40)
         c.line(x+9,y+h-36,x+w-9,y+h-36)
     else:
@@ -144,6 +148,25 @@ def _drawing(c,kind):
     c.line(x+w+15,y,x+w+15,y+h);c.line(x+w+10,y,x+w+20,y);c.line(x+w+10,y+h,x+w+20,y+h)
     c.setFont('Helvetica',8);c.setFillColor(MUTED);c.drawCentredString(x+w/2,y-30,'WIDTH');c.drawString(x+w+23,y+h/2,'HEIGHT')
     c.setFont('Helvetica-Oblique',7);c.drawCentredString(x+w/2,y-45,'Schematic only')
+
+def _measurement_page(c, kind, page, record=None):
+    record = record or {}
+    _page_header(c, 'OPENING MEASUREMENTS', 'Glass elevation' if kind == 'glass' else 'Hinge and lock preparation', page)
+    _drawing(c, kind, record.get("takeoff_type", ""))
+    glass = kind == 'glass'
+    fields = [('glass_width' if glass else 'width', 'Width across opening'),
+              ('glass_height' if glass else 'height', 'Height of opening')]
+    if not glass:
+        fields += [('hinge_top','H1 - Top hinge center'),('hinge_middle','H2 - Middle hinge center'),
+                   ('hinge_bottom','H3 - Bottom hinge center'),('lock_center','L - Lock / strike center')]
+        c.setFont('Helvetica-Bold', 9)
+        for label, x, y in [('H1',365,488),('H2',365,421),('H3',365,352),('L',535,408)]:
+            c.drawString(x,y,label)
+    c.setFont('Helvetica',9)
+    c.drawString(38,635, 'Include units. Measure centers from the top edge of the door or frame.' if not glass else 'Include units and measure the glass itself.')
+    for i, (key, label) in enumerate(fields):
+        _field(c,'diagram_'+key,label,48,569-i*53,230,record.get(key,''))
+
 
 def _template(kind):
     titles={'hollow-metal':('HOLLOW METAL DOOR & FRAME TAKEOFF','Single / pair doors, single / pair frames and combined assemblies'),
@@ -173,6 +196,7 @@ def _template(kind):
     _section(c,'FIELD NOTES / VERIFY BEFORE ORDERING',notes_y+52)
     _field(c,'notes','Notes / special conditions',38,notes_y,536,height=32)
     c.setFont('Helvetica',8);c.setFillColor(MUTED);c.drawString(38,56,'Measured by: _________________________    Verified by: _________________________')
+    c.showPage();_measurement_page(c,kind,2)
     c.save();return buf.getvalue()
 
 @router.get('/templates/{kind}')
@@ -191,15 +215,18 @@ def saved_takeoff_pdf(takeoff_id:str,request:Request):
     c.setTitle('PDS Takeoff '+str(record.get('job_number','')))
     _page_header(c,'SAVED TAKEOFF RECORD',str(record.get('takeoff_type') or 'Door / Frame / Glass'))
     pairs=[(key.replace('_',' ').title(),str(record.get(key) or '')) for key in FIELDS if record.get(key)]
-    y=651
+    y, page = 651, 1
     for label,value in pairs:
-        if y<90:
-            c.showPage();_page_header(c,'SAVED TAKEOFF RECORD','Continued',2);y=650
-        c.setFont('Helvetica-Bold',9);c.setFillColor(INK);c.drawString(40,y,label)
-        c.setFont('Helvetica',9);c.setFillColor(MUTED)
-        lines=simpleSplit(value,'Helvetica',9,365)[:6]
-        for i,line in enumerate(lines):c.drawString(198,y-i*12,line)
-        y-=max(28,12*len(lines)+10)
-        c.setStrokeColor(BORDER);c.line(38,y+10,574,y+10)
+        lines = simpleSplit(value,'Helvetica',9,365) or ['']
+        for index,line in enumerate(lines):
+            if y<86:
+                page+=1;c.showPage();_page_header(c,'SAVED TAKEOFF RECORD','Continued',page);y=651
+            if index==0 or y==651:
+                c.setFont('Helvetica-Bold',9);c.setFillColor(INK);c.drawString(40,y,label)
+            c.setFont('Helvetica',9);c.setFillColor(MUTED);c.drawString(198,y,line)
+            y-=12
+        y-=16
+    kind='glass' if record.get('takeoff_type')=='Glass' else 'storefront' if 'Storefront' in record.get('takeoff_type','') else 'hollow-metal'
+    c.showPage();_measurement_page(c,kind,page+1,record)
     c.save()
     return Response(content=buf.getvalue(),media_type='application/pdf',headers={'Content-Disposition':'inline; filename="pds-saved-takeoff.pdf"'})

@@ -81,6 +81,9 @@ def parts(message):
     halves = SPLIT_BODY.split(tail, maxsplit=1)
     fields['to'] = halves[0].strip(' ,:')
     body = halves[1].strip() if len(halves)>1 else ''
+    spoken=re.search(r'\b(?:saying|telling them|letting them know)\s+(.+)',text,re.I|re.S)
+    if spoken:
+        body=spoken[1].strip()
     quote = re.match(r'(?:(?:for|about)\s+)?'+PRICE+r'(?:\s+(?:for|on|of|about)\s+|$)(.*)', body, re.I)
     if quote:
         fields.update(rfq=True, topic=quote[1])

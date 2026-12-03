@@ -391,3 +391,40 @@ def handoff_counts(request):
         "invoices": sum(bool(r.get("ready")) and r.get("handoff_status") != "prepared_for_review" for r in invoices),
         "purchase_orders": sum(bool(r.get("ready")) and r.get("handoff_status") == "not_prepared" for r in orders),
     }
+
+
+def job_flow_queue(request):
+    """Current PDS handoffs and the connector's company-scoped posting receipts."""
+    from app.services import pds_qbwc, pds_quickbooks_purchase_orders
+    invoices = preview(request)
+    orders = pds_quickbooks_purchase_orders.preview(request)
+    desktop = pds_qbwc.status(request) if invoices["edition"] == "desktop" else {}
+    receipts = desktop.get("postings", {}) if not desktop.get("setup_issue") else {}
+    checks = desktop.get("number_checks", {}) if not desktop.get("setup_issue") else {}
+    rows = []
+    for kind, records in (("invoice", invoices["invoices"]), ("po", orders["purchase_orders"])):
+        for doc in records:
+            number = doc["number"]
+            key = ("supplier_po" if kind == "po" else kind) + ":" + number
+            post = receipts.get(key, {})
+            check = checks.get(key, {})
+            reason = list(doc.get("needs_review") or [])
+            if doc.get("quickbooks_number") or post.get("state") == "created":
+                continue
+            if post.get("state") in {"issued", "queued"}:
+                phase = "With Web Connector"
+            elif post.get("state") in {"uncertain", "blocked"} or check.get("state") in {"review", "matched", "queued"}:
+                phase = "Check posting activity"
+                if post.get("message"):
+                    reason.append(post["message"])
+            elif not doc.get("ready"):
+                phase = "Needs document review"
+            elif not doc.get("matched_account") and invoices["edition"] == "desktop":
+                phase = "Needs customer match" if kind == "invoice" else "Needs vendor match"
+            elif doc.get("handoff_status") == "prepared_for_review":
+                phase = "Review items and queue"
+            else:
+                phase = "Ready for handoff"
+            rows.append(dict(kind=kind, number=number, party=doc.get("vendor" if kind=="po" else "customer") or "",
+                             job_number=doc.get("job_number", ""), phase=phase, reasons=reason))
+    return {"items": rows, "count": len(rows)}

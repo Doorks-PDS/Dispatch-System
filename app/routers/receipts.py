@@ -29,6 +29,7 @@ def _require(request: Request, key: Optional[str]):
 
 
 from app.services import pds_receipt_lines as expenses
+import logging
 from typing import Annotated
 
 
@@ -131,6 +132,13 @@ async def create_receipt(
         except Exception:
             target.unlink(missing_ok=True)
             raise
+        if document_type == "Receipt" and getattr(request,"session",{}).get("active_platform") == "pds":
+            from app.routers.accounting import reconcile_saved_receipts
+            # The receipt is durable. Accounting also retries matching when its register is opened.
+            try:
+                reconcile_saved_receipts(request, items)
+            except (OSError, ValueError):
+                logging.getLogger(__name__).exception("Deferred statement matching for saved receipt %s", item_id)
     return {"ok": True, "item": record}
 
 

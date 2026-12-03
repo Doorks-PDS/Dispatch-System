@@ -71,6 +71,30 @@ def validate_links(request, statements, candidate, old=None):
             raise HTTPException(409, "Check the amount, posting date and card, or unlink this receipt.")
 
 
+def match_receipts(request, statements):
+    from app.routers.receipts import _paths, _load
+    return expenses.link_exact_receipts(statements, _load(_paths(request)[1]))
+
+
+def reconcile_saved_receipts(request, receipts=None):
+    """Caller holds the common PDS write guard for both registers."""
+    with _lock:
+        base = paths(request)
+        statements = read(base, "statements")
+        count = (match_receipts(request, statements) if receipts is None else
+                 expenses.link_exact_receipts(statements, receipts))
+        if count:
+            write(base, "statements", statements)
+        return count
+
+
+@router.post("/review/match-receipts")
+def reconcile_receipts(request: Request):
+    require_office(request)
+    with write_guard(request):
+        return {"linked": reconcile_saved_receipts(request)}
+
+
 def sanitize(kind, data):
     if not isinstance(data,dict):raise HTTPException(400,'Invalid record')
     if kind=='receiving':
@@ -109,6 +133,8 @@ def sanitize(kind, data):
             expenses.cents(amount)
             if abs(amount)>100000000:raise HTTPException(400,'Invalid transaction amount')
             result['transactions'].append({'date':clean_text(line.get('date'),20),'vendor':clean_text(line.get('vendor')),'employee':clean_text(line.get('employee')),'card_last4':clean_text(line.get('card_last4'),4),'receipt_number':clean_text(line.get('receipt_number')),'category':clean_text(line.get('category')),'amount':amount,'notes':clean_text(line.get('notes'),300),'exclude_from_expenses':line.get('exclude_from_expenses') is True,'matched_receipt_id':clean_text(line.get('matched_receipt_id'),64)})
+            if line.get("receipt_link_suppressed"):
+                result['transactions'][-1]['receipt_link_suppressed'] = True
         return result
     raise HTTPException(404,'Unknown record type')
 
@@ -162,7 +188,10 @@ async def create(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
                 raise HTTPException(409, 'This invoice is already tracked. Refresh receivables to open its record.')
         if kind == "statements":
             validate_links(request,items,item)
-        items.append(item);write(base,kind,items)
+        items.append(item)
+        if kind == "statements":
+            match_receipts(request, items)
+        write(base,kind,items)
     return {'ok':True,'item':item}
 
 @router.patch('/{kind}/{item_id}')
@@ -209,6 +238,11 @@ async def change_charge(item_id: str, index: int, request: Request):
         if not 0 <= index < len(rows) or rows[index] != body.get("expected"):
             raise HTTPException(409, "Charge changed. Reopen the statement.")
         charge = sanitize("statements", {"transactions":[{**rows[index], **edits}]})["transactions"][0]
+        if "matched_receipt_id" in edits:
+            if edits["matched_receipt_id"]:
+                charge.pop("receipt_link_suppressed", None)
+            else:
+                charge["receipt_link_suppressed"] = True
         updated = [*rows]
         updated[index] = charge
         validate_links(request, statements, {**item, "transactions":updated}, item)

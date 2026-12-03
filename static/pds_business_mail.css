@@ -15,3 +15,52 @@
 .pds-mail .mail-meta{display:grid;grid-template-columns:6rem 1fr;gap:6px;padding:5px 0}
 .pds-mail .mail-body{white-space:pre-wrap;overflow-wrap:anywhere;border-block:1px solid #dce4de;padding:16px 0}
 @media(max-width:760px){.pds-mail .mail-grid{grid-template-columns:1fr}.pds-mail .card{padding:14px}}
+.pds-mail .mail-mobile{display:none}
+.pds-mail [data-status]:empty,.pds-mail [data-assist-status]:empty,.pds-mail [data-customer-status]:empty{display:none}
+.pds-mail .mail-side,.pds-mail .mail-stream{display:grid;gap:12px;min-width:0}
+.pds-mail .mail-side{gap:16px}
+.pds-mail .mail-range{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pds-mail .mail-range .input{min-width:0;max-width:100%;min-height:40px;padding-inline:7px}
+.pds-mail .mail-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pds-mail .mail-context,.pds-mail .mail-assist{margin-top:12px;padding:12px;border:1px solid #d7e2dc;border-radius:12px;background:#f6f9f7}
+.pds-mail .mail-context label:first-child,.pds-mail .mail-assist label:first-child{margin:0}
+.pds-mail .mail-assist{background:#f8f5fc;border-color:#dcd3e8}
+.pds-mail .mail-assist textarea{min-height:64px}
+.pds-mail .mail-assist [data-assist],.pds-mail .mail-context .mail-actions,.pds-mail [data-filters] .mail-actions{margin-top:8px}
+.pds-mail .mail-suggestion{margin-top:12px;padding:12px;background:#fff;border:1px solid #dcd3e8;border-radius:9px;overflow-wrap:anywhere}
+.pds-mail .mail-suggestion h4{margin:0 0 8px;color:#57436d}
+.pds-mail .mail-attachments{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}
+.pds-mail label.mail-upload{position:relative;display:inline-flex;align-items:center;gap:6px;margin:0;min-height:38px;padding:4px 12px;border:1px solid #d88a4c;border-radius:10px;color:#813b07;background:#fff1e5;cursor:pointer}
+.pds-mail .mail-upload input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.pds-mail .mail-upload:focus-within{outline:2px solid #a4490b;outline-offset:2px}
+.pds-mail .mail-ticket{margin:0;border:1px solid #d5dfd8;border-radius:10px;background:#fff;overflow-wrap:anywhere}
+.pds-mail .mail-ticket summary{display:grid;position:relative;gap:5px;min-width:0;padding:11px 24px 11px 12px;list-style:none;cursor:pointer}
+.pds-mail .mail-ticket summary::-webkit-details-marker{display:none}
+.pds-mail .mail-ticket summary::after{content:'›';position:absolute;right:9px;top:50%;transform:translateY(-50%);font-size:1.25rem}
+.pds-mail .mail-ticket[open] summary::after{transform:translateY(-50%) rotate(90deg)}
+.pds-mail .mail-ticket summary:focus-visible{outline:2px solid #26724e;outline-offset:2px}
+.pds-mail .mail-ticket[open]{border-color:#94ac9e}
+.pds-mail .mail-ticket-top{display:flex;align-items:baseline;gap:6px;justify-content:space-between;flex-wrap:wrap}
+.pds-mail .mail-ticket-top small,.pds-mail .mail-ticket time,.pds-mail .mail-ticket-to{font-size:.78rem;color:#506058}
+.pds-mail .mail-ticket .mail-badge{padding:2px 7px;border-radius:10px;background:#eaf0f4;color:#344d60;font-size:.72rem;font-weight:650}
+.pds-mail .mail-ticket .mail-badge[data-tone=good]{background:#e5f2e8;color:#215239}
+.pds-mail .mail-ticket .mail-badge[data-tone=attention]{background:#fff0dd;color:#744005}
+.pds-mail .mail-ticket-detail{padding:9px 12px;border-top:1px solid #d5dfd8;font-size:.86rem}
+.pds-mail .mail-ticket-detail .mail-meta{grid-template-columns:5rem minmax(0,1fr)}
+.pds-mail .mail-ticket-detail .mail-body{margin:6px 0 0;border-bottom:0;padding:8px 0 0}
+.pds-mail .mail-stream{max-height:68vh;overflow:auto;padding:2px}
+.pds-mail [data-history]{max-height:34vh}
+@media(min-width:1000px){
+  .pds-mail .mail-context{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
+  .pds-mail .mail-context label,.pds-mail .mail-context .mail-actions{margin:0}
+}
+@media(max-width:760px){
+  .pds-mail .mail-mobile{display:inline-flex}
+  .pds-mail .mail-stream{max-height:none}
+}
+@media(max-width:420px){
+  .pds-mail header .mail-actions{width:100%}
+}
+@media(max-width:350px){
+  .pds-mail .mail-range{grid-template-columns:minmax(0,1fr)}
+}

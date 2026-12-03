@@ -1,0 +1,63 @@
+:root{--pds-clip-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='21' height='21' viewBox='0 0 24 24' fill='none' stroke='%23c45912' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m8 13 7-7a3 3 0 0 1 4.24 4.24l-9 9a4.8 4.8 0 0 1-6.8-6.8l9-9a2.7 2.7 0 0 1 3.82 3.82l-8 8a1.2 1.2 0 0 1-1.7-1.7L14 7'/%3E%3C/svg%3E")}
+input[type=file]{max-width:100%;min-width:0;font:inherit;font-size:.87rem}
+input[type=file]::file-selector-button{cursor:pointer;color:transparent;font-size:0;width:2.4rem;height:2.25rem;border:1px solid #eac4a3;border-radius:.65rem;background:#fff5eb var(--pds-clip-icon) center/1.18rem no-repeat;margin-inline-end:.5rem;vertical-align:middle}
+input[type=file]:focus-visible::file-selector-button{outline:2px solid #ab4d0b;outline-offset:-2px}
+.pds-ticket-paperclip,.pds649-clip{background:#fff5eb var(--pds-clip-icon) center/1.18rem no-repeat!important;color:transparent!important}
+.pds649-queue-card,.pds649-supplier{display:grid;gap:.4rem;padding:.85rem 1rem;border:1px solid #d4e1df;border-left:3px solid #27766d;border-radius:.75rem;margin-bottom:.6rem;background:#fff}
+.pds649-queue-card>span,.pds649-week-title small{font-weight:500;color:#536773}
+.pds649-week-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:1.35}
+.pds649-week-title small{font-size:.9em}
+.pds649-actions,.pds649-choices{display:flex;flex-wrap:wrap;gap:.5rem;margin:.45rem 0}
+.pds649-choices>.btn{padding:.65rem .9rem}
+.pds649-mytasks{margin-block:.85rem;padding-block:.45rem}.pds649-mytasks h4{margin:.15rem 0 .4rem}
+#navMyAssignments{margin-block:.28rem}
+.pds649-supplier{border-left-color:#ba5440}.pds649-supplier :is(h4,p){margin:.25rem 0}
+#pdsMosesWorkQueue>section>div:first-child{background:#183d42;color:white}#pdsMosesWorkQueue article{border-radius:.7rem}
+.pds649-report-link{width:100%;display:flex;gap:.55rem;justify-content:space-between;align-items:center;text-align:left;flex-wrap:wrap;margin:.3rem 0}
+.document-activity-stat[data-metric=estimates_sent],.document-activity-count[data-activity=estimates]{background:#eaf2fd;color:#234e7c}
+.document-activity-stat[data-metric=invoices_sent],.document-activity-count[data-activity=invoices]{background:#e1f3e9;color:#275c45}
+.document-activity-stat[data-metric=saved_unconfirmed],.document-activity-count[data-activity=saved]{background:#fff1da;color:#764717}
+.document-activity-count:not([data-activity]){background:#efeafa;color:#59437d}
+[data-report-tab=rollup] .card,[data-report-tab=dashboard] .card{border-color:#d5e3e1;border-radius:14px}
+[data-report-tab=rollup] .jobrow,[data-report-tab=dashboard] .jobrow{border-left:3px solid #9cbab7}
+.overlay[data-office-stack] .drawer-bd>.btn{display:block;margin:.42rem 0;text-align:left}
+@media(max-width:700px){[data-report-tab=rollup]>div[style*="grid-template-columns"],[data-report-tab=dashboard]>div[style*="grid-template-columns"]{grid-template-columns:minmax(0,1fr)!important}}
+.pds649-books{color:#165c40!important;border-color:#97ccae!important;background:#e2f3e7!important}
+.pds649-books .pill{background:#dcf5e5!important;color:#165c40!important}
+.pds649-todo{display:grid;gap:.85rem}.pds649-todo .card>:is(h3,h4):first-child{margin:0 0 .4rem}.pds649-todo .pds649-mytasks{margin:0;padding:.8rem 1rem}
+.pds649-clip-label::before{content:"";display:inline-block;width:1.15em;height:1.15em;vertical-align:middle;margin-right:.24rem;background:var(--pds-clip-icon) center/contain no-repeat}
+@font-face{font-family:PDSHeading;src:url('/static/fonts/Pacifico.woff') format('woff');font-weight:400;font-display:swap}
+body[data-platform=pds] .topbar .brand,.sidebar .pds649-script{font-family:PDSHeading,'Brush Script MT',cursive!important;font-weight:700;letter-spacing:.01em;text-transform:none;line-height:1.42}
+#workspaceMosesBubble{background:radial-gradient(ellipse at 22% 12%,#92dfd4,#378c9b 31%,#28597c 66%,#173a62)!important;border:1px solid #35869a!important;box-shadow:0 3px 12px #214d7244,inset 0 1px 3px #fff9!important}
+.document-activity-stat[data-metric=supporting]{background:#efeafa;color:#593f80}
+[data-workspace-page="Payroll"] .card,[data-workspace-page="Receipts"] .card,[data-workspace-page="Saved Sign Offs"] .card,[data-workspace-page="PRIO Coin"] .card{border:1px solid #d4e0df;border-radius:13px}
+[data-workspace-page="Payroll"] :is(h3,h4),[data-workspace-page="Receipts"] :is(h3,h4),[data-workspace-page="PRIO Coin"] :is(h3,h4){margin-block:.35rem;font-variant-numeric:tabular-nums}
+[data-workspace-page="Receipts"] .jobrow,.pds-timeoff-layout .jobrow{padding:.6rem .75rem;margin:.35rem 0}
+.pds649-fleet-link{display:block;text-align:left;max-width:100%;margin:.35rem 0}
+.pds649-fleet .card,.pds-timeoff-layout .card{padding:.8rem 1rem!important}
+.pds649-diagram{display:grid;grid-template-columns:minmax(108px,150px) minmax(0,1fr);gap:.55rem 1rem;padding:.85rem;border:1px solid #cadae0;border-radius:.75rem;margin:.6rem 0}
+.pds649-diagram>h4,.pds649-diagram>p{grid-column:1/-1;margin:0}
+.pds649-dimensions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:.45rem}
+.pds649-dimensions [hidden]{display:none!important}
+.pds649-elevation{position:relative;align-self:center;width:95px;height:152px;border:5px double #487078;justify-self:center;background:linear-gradient(135deg,#eff6f6,#d8e6e7)}
+.pds649-diagram[data-kind=frame] .pds649-elevation{border-bottom:1px dashed #849da0;background:white}
+.pds649-diagram[data-kind=pair] .pds649-elevation{background:linear-gradient(to right,#e2ebec 49%,#486b71 49%,#486b71 51%,#e2ebec 51%)}
+.pds649-diagram[data-kind=glass] .pds649-elevation{background:linear-gradient(125deg,#bcdedc,#f2f9fa 48%,#b0d3d8)}
+.pds649-elevation button{position:absolute;border:1px solid #b79776;background:#fff8ed;color:#704719;border-radius:.3rem;padding:2px 4px;cursor:pointer;font:700 12px sans-serif}
+.pds649-elevation [data-mark="↔"]{top:-8px;left:37%}.pds649-elevation [data-mark="↕"]{bottom:20%;right:-10px}
+.pds649-elevation [data-mark="H1"]{top:12%;left:-9px}.pds649-elevation [data-mark="H2"]{top:44%;left:-9px}.pds649-elevation [data-mark="H3"]{bottom:10%;left:-9px}.pds649-elevation [data-mark="L"]{top:45%;right:-9px}
+#workspaceMosesBubble{color:#fff!important;text-shadow:0 1px 3px #143447}
+#workspaceMosesPanel .moses-chat-line[data-author=moses]{border-inline-start:2px solid #75b0bc}
+[data-workspace-page="PRIO Coin"] .prio-stats>div{background:#f1f6f6}
+[data-workspace-page="PRIO Coin"] .prio-entry{align-items:end;gap:.65rem}
+[data-workspace-page="Saved Sign Offs"] .jobrow,.drawer:has(#so_job) .card{border-radius:.75rem;border-color:#d1dfe0}
+.drawer:has(#so_job) canvas{max-width:100%;touch-action:none}
+@media(max-width:650px){.drawer:has(#so_job) .grid2,[data-workspace-page="Receipts"] .grid2{grid-template-columns:minmax(0,1fr)}}
+
+.pds649-elevation button{min-width:28px;min-height:26px;line-height:1}
+@media(max-width:500px){
+  .pds649-diagram{grid-template-columns:minmax(0,1fr)}
+  .pds649-elevation{margin:.75rem 0}
+  .pds649-dimensions{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pds649-dimensions input{min-width:0}
+}

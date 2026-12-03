@@ -83,8 +83,6 @@ def catalog_aliases(request, catalog):
     if not record:
         return {}
     posted = receipts(request,record)
-    if not posted:
-        return {}
     by_code = defaultdict(set)
     for local in catalog:
         if isinstance(local,dict) and local.get("id") and not local.get("catalog_archived"):
@@ -107,8 +105,11 @@ def catalog_aliases(request, catalog):
     run = items.status(record).get("run")
     current = {}
     if run and directory.database(request).exists():
-        ids = sorted({remote for remote,_ in links.values()})
         with directory.connection(request) as db:
+            scope=directory.company_scope(record)
+            for row in db.execute("SELECT l.local,d.id,d.name FROM links l JOIN desktop_items d ON d.id=l.remote AND d.run=? WHERE l.company=? AND l.kind='parts'", (run,scope)):
+                links[row['local'],'catalog']=(row['id'],row['name'])
+            ids = sorted({remote for remote,_ in links.values()})
             for i in range(0,len(ids),400):
                 batch = ids[i:i+400]
                 marks = ",".join("?" for _ in batch)

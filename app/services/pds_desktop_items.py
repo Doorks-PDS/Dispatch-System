@@ -124,6 +124,12 @@ def suggestions(db, record, ledger, kind, lines):
     for line in lines:
         previous = history.get(line_identity(line))
         line["match"] = None
+        if run and line.get("local_id"):
+            linked = directory.link_row(db, scope, "parts", str(line["local_id"]))
+            active = db.execute("SELECT name FROM desktop_items WHERE run=? AND id=? AND category='line'", (run, linked)).fetchone() if linked else None
+            if active:
+                line["match"] = dict(id=linked, name=active["name"], reason="Approved catalog link")
+                continue
         if previous:
             identifier, name = previous
             if run:

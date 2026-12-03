@@ -193,3 +193,88 @@ def retry_posting(kind: DocumentKind, number: str, payload: RejectedXmlRetry, re
 @router.post('/posting/{kind}/{number}/cancel')
 def cancel_posting(kind: DocumentKind, number: str, payload: NumberSelection, request: Request):
     return JSONResponse(posting.cancel(request,kind,number,payload.check_id), headers=PRIVATE)
+
+from app.services import pds_desktop_masters as masters
+from pydantic import StrictBool
+
+MasterKind = Literal['customers','vendors','suppliers','parts']
+
+
+class MasterRequest(BaseModel):
+    kind: MasterKind
+    revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+    local: str = Field(min_length=1,max_length=160)
+    name: str = Field(min_length=1,max_length=160)
+    income_account: str = Field(default='',max_length=159)
+    expense_account: str = Field(default='',max_length=159)
+    asset_account: str = Field(default='',max_length=159)
+    inventory: StrictBool = False
+    confirm: StrictBool
+
+
+@router.get('/masters')
+def masters_index(request: Request, kind: MasterKind='customers', term: str=''):
+    return JSONResponse(masters.browse(request,kind,term[:160]), headers=PRIVATE)
+
+
+@router.post('/masters')
+def master_add(request: Request, payload: MasterRequest):
+    if not payload.confirm:
+        raise HTTPException(422, 'Review and approve the record first.')
+    return JSONResponse(masters.enqueue(request, **payload.model_dump(exclude={'confirm'})), headers=PRIVATE)
+
+
+class PortalInvoice(BaseModel):
+    number: str = Field(min_length=1,max_length=48)
+    pay_url: str = Field(default='',max_length=2048)
+    confirm: StrictBool
+
+
+@router.post('/portal-invoice')
+def portal_payment(request: Request, payload: PortalInvoice):
+    if not payload.confirm:
+        raise HTTPException(422,'Confirm the customer, invoice and payment link first.')
+    return JSONResponse(masters.setup_invoice(request,payload.number,payload.pay_url),headers=PRIVATE)
+
+class MasterPolicy(BaseModel):
+    kind: MasterKind
+    enabled: StrictBool
+    inventory: StrictBool=False
+    income_account: str=Field(default='',max_length=159)
+    expense_account: str=Field(default='',max_length=159)
+    asset_account: str=Field(default='',max_length=159)
+    previous: str=Field(default='',max_length=64)
+    confirm: StrictBool
+
+
+@router.post('/master-policy')
+def automatic_master_setup(request: Request,payload: MasterPolicy):
+    if not payload.confirm:
+        raise HTTPException(422,'Confirm the future-record setup first.')
+    return JSONResponse(masters.save_policy(request,**payload.model_dump(exclude={'confirm'})),headers=PRIVATE)
+
+from app.services import pds_lead_customer as lead_customer
+
+
+class LeadCustomer(BaseModel):
+    revision: str=Field(pattern=r'^[a-f0-9]{64}$')
+    customer_id: str=Field(default='',max_length=160)
+    create: StrictBool
+    account_name: str=Field(min_length=1,max_length=255)
+    qb_name: str=Field(min_length=1,max_length=41)
+    billing_email: str=Field(default='',max_length=254)
+    billing_address: str=Field(default='',max_length=500)
+    phone: str=Field(default='',max_length=40)
+    confirm: StrictBool
+
+
+@router.get('/lead-customer/{job_id}')
+def lead_customer_preview(request: Request,job_id: str):
+    return JSONResponse(lead_customer.view(request,job_id),headers=PRIVATE)
+
+
+@router.post('/lead-customer/{job_id}')
+def lead_customer_setup(request: Request,job_id: str,payload: LeadCustomer):
+    if not payload.confirm:
+        raise HTTPException(422,'Review and confirm the billing customer first.')
+    return JSONResponse(lead_customer.promote(request,job_id,payload),headers=PRIVATE)

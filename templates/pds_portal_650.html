@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#193933">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Customer portal · Priority Door Systems</title>
+  <link rel="stylesheet" href="/static/pds_portal_650.css">
+  <script defer src="/static/pds_portal_650.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="frame brandbar">
+      <div class="brand"><span class="door-mark" aria-hidden="true"></span><span>Priority Door Systems</span></div>
+      <span class="portal-name">Customer portal</span>
+    </div>
+  </header>
+  <main class="frame" id="main" tabindex="-1">
+    <noscript><p class="notice">Turn on JavaScript to use the customer portal.</p></noscript>
+    <p id="session-note" class="notice" role="status">Checking your session…</p>
+    <section id="gate" class="signin card" hidden>
+      <div class="signin-banner"><span class="door-mark" aria-hidden="true"></span></div>
+      <div class="signin-body">
+        <h1 tabindex="-1" id="gate-title">Customer sign-in</h1>
+        <p>View your work orders, pay an invoice, or request service from Priority Door Systems.</p>
+        <button id="verify-link" class="primary" type="button" hidden>Continue to my account</button>
+        <form id="login-form">
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@company.com" required maxlength="254">
+          <button class="primary" type="submit">Email me a sign-in link</button>
+        </form>
+        <p id="login-note" class="status-text" role="status"></p>
+        <details class="help"><summary>Need help signing in?</summary><p>Use the email address where PDS contacts you. If you work with several companies, choose the company you need from your sign-in email. Check your spam folder or contact the PDS office for help.</p></details>
+      </div>
+    </section>
+    <section id="account" hidden>
+      <div class="account-head">
+        <div><h1 id="account-title" tabindex="-1">Customer portal</h1><p class="account-identity"><strong id="account-company"></strong><span id="account-email"></span></p></div>
+        <button id="logout" type="button" class="outline">Sign out</button>
+      </div>
+      <nav class="sections" aria-label="Customer portal sections">
+        <button type="button" data-section="jobs" aria-current="page">Work orders</button>
+        <button type="button" data-section="documents">Documents &amp; payments</button>
+        <button type="button" data-section="requests">Requests</button>
+      </nav>
+      <div id="site-filter" class="site-filter" hidden>
+        <label for="site-select">Show location</label>
+        <select id="site-select"></select>
+      </div>
+      <div class="portal-grid">
+        <div>
+          <section class="card panel" id="jobs-panel" aria-labelledby="jobs-title">
+            <div class="panel-head"><h2 id="jobs-title" tabindex="-1">Work orders</h2><button class="primary" id="new-service" type="button">Request service</button></div>
+            <div id="jobs-list" class="records"></div>
+          </section>
+          <section class="card panel" id="documents-panel" aria-labelledby="documents-title" hidden>
+            <div class="panel-head"><h2 id="documents-title" tabindex="-1">Documents &amp; payments</h2></div>
+            <div id="documents-list" class="records"></div>
+          </section>
+          <section class="card panel" id="requests-panel" aria-labelledby="requests-title" hidden>
+            <div class="panel-head"><h2 id="requests-title" tabindex="-1">Service requests</h2></div>
+            <form id="request-form">
+              <label for="request-kind">Request type</label>
+              <select id="request-kind"><option value="dispatch">New work order</option><option value="reschedule">Schedule change</option></select>
+              <div id="job-field" hidden><label for="request-job">Work order</label><select id="request-job"></select></div>
+              <label for="request-address">Service address</label>
+              <input id="request-address" autocomplete="off" maxlength="300" required>
+              <label for="request-details">Request details</label>
+              <textarea id="request-details" rows="3" maxlength="2000" placeholder="What needs attention, or when would you like to move the visit?" required></textarea>
+              <p class="field-hint">The PDS office will review your request and confirm scheduling.</p>
+              <button class="primary" type="submit">Send request to PDS</button>
+              <p id="request-note" class="status-text" role="status"></p>
+            </form>
+            <h3 class="subheading">Request history</h3>
+            <div class="records" id="requests-list"></div>
+          </section>
+        </div>
+        <aside class="card panel assistant" aria-labelledby="moses-title">
+          <div class="assistant-heading"><span class="orb" aria-hidden="true"></span><h2 id="moses-title">Ask Moses</h2></div>
+          <p class="intro">Ask about a scheduled visit or describe the work you need.</p>
+          <div id="messages" class="messages" role="log" aria-label="Conversation with Moses" aria-live="polite" aria-relevant="additions"></div>
+          <form id="moses-form">
+            <label for="moses-message">Your message</label>
+            <textarea id="moses-message" rows="3" maxlength="2000" placeholder="When is my next visit?" required></textarea>
+            <button type="submit" class="dark-button">Ask Moses</button>
+            <p id="moses-note" class="status-text" role="status"></p>
+          </form>
+          <details class="help"><summary>Using Moses</summary><p>Ask for a work order by number or address. You can use the microphone on your phone keyboard to speak. When Moses prepares a request, review its details and select <strong>Send request to PDS</strong>.</p></details>
+        </aside>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

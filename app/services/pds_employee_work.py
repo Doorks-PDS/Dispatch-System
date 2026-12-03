@@ -44,6 +44,37 @@ def report(request, month):
                 names.get(str(order.get("created_by_id"))) or order.get("created_by"), order.get("po_number", ""),
                 order.get("vendor", ""), job, status=order.get("status", ""), po_id=order.get("id", ""))
 
+    if office:
+        from pathlib import Path
+        root = Path(request.app.state.data_dir)
+        # Only report the reference and work date. Payroll amounts, reasons for leave
+        # and signatures do not belong in the office activity view.
+        for filename, label, date_key, name_key in (
+            ("time_cards.json", "Time card", "date", "technician_name"),
+            ("timeoff_requests.json", "Time off request", "created_at", "employee_name"),
+        ):
+            data = activity._read(root / filename, label, {"items": []})
+            for row in data.get("items", []):
+                if row.get("id"):
+                    add(label, row["id"], row.get(date_key), row.get(name_key) or row.get("employee_name"),
+                        row.get("date") or row.get("start_date") or label, status=row.get("status", ""))
+        for row in records(request, "pds_takeoffs/takeoffs.json"):
+            add("Takeoff", row.get("id"), row.get("created_at"), row.get("created_by"),
+                row.get("takeoff_type"), row.get("customer", ""), activity._linked_job(row, jobs))
+        documents = activity._records(activity._configured_path(request, "documents_store", "index_path", "documents_index.json"), "Documents", "items")
+        for row in documents:
+            if row.get("type") == "signoff":
+                add("Sign-off", row.get("filename") or row.get("id"), row.get("created_at") or row.get("date"),
+                    row.get("completed_by"), row.get("number"), row.get("customer", ""), activity._linked_job(row, jobs))
+        for door in records(request, "door_logs.json"):
+            add("Door record", door.get("id"), door.get("created_at"), door.get("created_by_name"),
+                door.get("door_location") or "Opening", door.get("customer", ""))
+            for entry in door.get("history") or []:
+                if isinstance(entry, dict) and (entry.get("id") or entry.get("source_key")):
+                    add("Door service entry", (door.get("id"), entry.get("id") or entry.get("source_key")),
+                        entry.get("date") or entry.get("created_at"), entry.get("technician"),
+                        entry.get("door_location") or "Service entry", door.get("customer", ""), activity._linked_job(entry, jobs))
+
     from app.routers.receipts import receipt_scope
     from fastapi import HTTPException
     try:
