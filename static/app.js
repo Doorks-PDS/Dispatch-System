@@ -31,7 +31,6 @@
     const target = event.target instanceof Element ? event.target.closest("#navFormsReceipts") : null;
     if (!target) return;
     event.preventDefault();
-    event.stopImmediatePropagation();
     try {
       Promise.resolve(renderReceiptsView()).catch(error => {
         console.error("Receipts failed to render", error);
@@ -7867,6 +7866,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
     const primaryActions = document.createElement("div");
     primaryActions.className = "pds-dispatch-primary";
+    primaryActions.setAttribute("role", "group");
+    primaryActions.setAttribute("aria-label", "Job actions");
     primaryActions.style.display = "flex";
     primaryActions.style.gap = "8px";
     primaryActions.style.flexWrap = "wrap";
@@ -8018,7 +8019,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             alert(e.message || String(e));
           }
         });
-        primaryActions.appendChild(btnPartsOnOrder);
+        secondaryActions.appendChild(btnPartsOnOrder);
       }
     }
 
@@ -8112,12 +8113,12 @@ function renderAttachmentSection(titleText, items, options = {}) {
         renderJobDetails(container, updated, ctx);
         if (ctx && ctx.afterSave) await ctx.afterSave();
       }));
-      primaryActions.appendChild(qt);
+      secondaryActions.appendChild(qt);
     }
 
+    actions.appendChild(primaryActions);
     if (documentActions.childElementCount) actions.append(documentActions);
     if (assistance.childElementCount) actions.append(assistance);
-    actions.appendChild(primaryActions);
     if (secondaryActions.childNodes.length) actions.appendChild(secondaryActions);
     const ticketInfo=document.createElement('section');ticketInfo.className='pds-office-group';
     const ticketHeading=document.createElement('h3');ticketHeading.textContent='Job & contact information';
@@ -11843,6 +11844,11 @@ return;
     let sequence = 0;
     async function refresh() {
       const search = ++sequence;
+      const loading=document.createElement('div');
+      loading.className='hint';
+      loading.setAttribute('role','status');
+      loading.textContent='Loading jobs…';
+      list.replaceChildren(loading);
       try {
         const data=await fetchJSON('/data/job-pages?'+new URLSearchParams({q:allJobsQuery,page}));
         const jobs=data.jobs;
@@ -18389,6 +18395,20 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
           </div>
         <div id="helper_questions">
           <div id="helper_linked_estimate" class="card" style="padding:12px;margin-top:12px;display:none;"></div>
+          <div class="card" id="helper_source_wrap" style="padding:12px; margin:10px 0;">
+            <label class="label" for="helper_source_form">Description source</label>
+            <select class="input" id="helper_source_form">
+              <option value="">Auto-select best saved form</option>
+              ${forms.map((f, idx) => `<option value="${idx}">${escapeHtml(helperSourceLabel(f, idx))}</option>`).join("")}
+            </select>
+            <small class="hint" id="helper_source_note" hidden>Use these forms for reference. The selected estimate supplies the invoice wording and lines.</small>
+            <div class="doc-helper-source-actions">
+                <button class="btn" id="helper_view_completion">Completion Form</button>
+                <button class="btn" id="helper_view_recommendation">Recommendation Form</button>
+            </div>
+          </div>
+
+          <section id="helper_brief" class="doc-brief" hidden></section>
           <div id="helper_manual_inputs">
           <div style="margin-top:12px;">
             <div class="label">Parts / Materials</div>
@@ -18406,17 +18426,6 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
         ${initialType === 'estimate' ? '<div style="margin-top:12px;"><label class="label" for="helper_document_reference">Reference (optional)</label><input class="input" id="helper_document_reference" maxlength="240" placeholder="Sales Lead #, Job # or customer reference" aria-describedby="helper_document_reference_hint" /><div class="hint" id="helper_document_reference_hint">Printed on the estimate PDF.</div></div>' : ''}
 
         <div id="helper_scopes"></div>
-          <div class="card" id="helper_source_wrap" style="padding:12px; margin-bottom:12px;">
-            <label class="label" for="helper_source_form">Description source</label>
-            <select class="input" id="helper_source_form">
-              <option value="">Auto-select best saved form</option>
-              ${forms.map((f, idx) => `<option value="${idx}">${escapeHtml(helperSourceLabel(f, idx))}</option>`).join("")}
-            </select>
-            <div class="doc-helper-source-actions">
-                <button class="btn" id="helper_view_completion">Completion Form</button>
-                <button class="btn" id="helper_view_recommendation">Recommendation Form</button>
-            </div>
-          </div>
 
           <div class="grid2">
             <div>
@@ -18434,7 +18443,6 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
           </div>
 
           <div class="card" style="padding:12px; margin-top:12px;">
-            <section id="helper_brief" class="doc-brief" hidden></section>
             <div class="label">Labor Type</div>
             <select class="input" id="helper_labor_type">
               <option value="tech">Tech</option>
@@ -18519,7 +18527,10 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
         const title=document.createElement('strong');title.textContent='Invoice source';
         const proceed=card.querySelector('#helper_continue');proceed.disabled=true;linkedWarning.textContent='Looking for saved estimates…';
         linkedSelect.append(new Option('Independent T&M invoice · No linked estimate',''));
-        linkedSource.append(title,linkedSelect,linkedWarning);
+        const pricePreview=document.createElement('details');
+        pricePreview.className='doc-quote-preview';
+        pricePreview.hidden=true;
+        linkedSource.append(title,linkedSelect,linkedWarning,pricePreview);
         try{
           // Document source is read-only; selecting a quote never bills or sends.
           const docs=await apiListDocuments({type:'estimate'});
@@ -18537,9 +18548,26 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
           const updateSourceNote=()=>{
             const selected=linkedEstimates.find(doc=>doc.filename===linkedSelect.value);
             card.querySelector('#helper_manual_inputs').hidden=!!selected || linkedSelect.value==='choose';
+            card.querySelector('#helper_source_note').hidden=!selected;
+            pricePreview.replaceChildren();
+            pricePreview.open=false;
+            const rows=Array.isArray(selected?.items)?selected.items:[];
+            pricePreview.hidden=!rows.length;
+            if(rows.length){
+              const summary=document.createElement('summary');
+              summary.textContent='View '+rows.length+' estimate line'+(rows.length===1?'':'s');
+              const lines=document.createElement('ul');
+              for(const row of rows){
+                const item=createDocLineItem(row);
+                const li=document.createElement('li');
+                li.textContent=item.qty+' × '+[item.code,item.description].filter(Boolean).join(' · ')+' · $'+money(item.rate)+' each';
+                lines.append(li);
+              }
+              pricePreview.append(summary,lines);
+            }
             linkedWarning.textContent=selected
-              ?'Estimate '+selected.number+' · '+(selected.items?.length||0)+' saved lines. Review quantities and prices in the invoice editor.'
-              :linkedSelect.value==='choose'?'Choose how to build this invoice.':'Use reported labor and materials.';
+              ?(rows.length?'Copies quantities and prices from estimate '+selected.number+'.':'No itemized lines are available for this estimate.')
+              :linkedSelect.value==='choose'?'Choose how to build this invoice.':'';
           };
           linkedSelect.onchange=updateSourceNote;updateSourceNote();
         }catch(error){linkedWarning.textContent='Saved estimates unavailable: '+(error.message||error)+'. You may still create an independent invoice.';}finally{proceed.disabled=false;}
@@ -18567,7 +18595,7 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
       const briefHost=card.querySelector('#helper_brief');
       if(activePlatform==='pds' && job?.id && briefHost){
         briefHost.hidden=false;
-        readBilling=window.PdsDocumentBrief.mount(briefHost,{job,forms,kind:initialType,source:card.querySelector('#helper_source_form'),
+        readBilling=window.PdsDocumentBrief.mount(briefHost,{job,forms,kind:initialType,source:card.querySelector('#helper_source_form'),invoiceSource:linkedSelect,
           request:fetchJSON,photos:pdsCompactPhotoViewer,manual:locked=>{
             for(const id of ['helper_hours','helper_labor_type','helper_tech_count','helper_custom_rate'])card.querySelector('#'+id).disabled=locked;
           },openForm:record=>window.PDSOfficePanels(record.kind+' form',body=>{
@@ -18661,7 +18689,7 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
         if(series && !series.rows[series.index].text){alert('Enter the work for estimate '+(series.index+1)+'.');return;}
         if(linkedSelect.value==='choose'){alert('Select the estimate to invoice or choose independent T&M.');return;}
         const linkedEstimate=linkedEstimates.find(doc=>doc.filename===linkedSelect.value);
-        if(linkedEstimate && !Array.isArray(linkedEstimate.items)){
+        if(linkedEstimate && (!Array.isArray(linkedEstimate.items) || !linkedEstimate.items.length)){
           alert('This estimate has no verified structured pricing lines. Open its saved document to review before invoicing.');return;
         }
         if(linkedEstimate && !window.confirm('Confirm the work in estimate '+linkedEstimate.number+' was actually completed as quoted. The editable invoice will use its saved line items and prices, with completed-work wording for review. Continue?'))return;

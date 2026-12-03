@@ -1,7 +1,7 @@
 window.PdsDocumentBrief = (() => {
   const el=(tag,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
   const button=(text,run)=>{const b=el('button',text);b.type='button';b.className='btn';b.onclick=run;return b;};
-  function mount(host,{job,forms,source,kind,request,photos,openForm,manual}){
+  function mount(host,{job,forms,source,invoiceSource,kind,request,photos,openForm,manual}){
     let serial=0,ready,using=false,bill=null,userHistory=[];
     const summary=el('div'),billing=el('div'),history=el('div'),chat=el('form');
     const toggle=el('input');toggle.type='checkbox';toggle.checked=true;
@@ -26,12 +26,15 @@ window.PdsDocumentBrief = (() => {
         body:JSON.stringify({selection:selection(),question,previous_questions:userHistory.slice(-4)})});
     }
     function sync(){
-      using=!!bill && toggle.checked;manual(using && bill.labor.length>0);
+      const independent=kind==='invoice' && !invoiceSource.value;
+      billing.hidden=kind==='invoice' && !independent;
+      using=independent && !!bill && toggle.checked;
+      manual(using && bill.labor.length>0);
     }
     async function load(){
       const rev=++serial;bill=null;sync();userHistory=[];history.replaceChildren();billing.replaceChildren();
       renderPaperwork=null;summary.textContent='Reading saved forms…';
-      status.textContent=kind==='invoice'?'Checking reported labor and parts…':'';prompt.disabled=send.disabled=true;
+      status.textContent=kind==='invoice' && !invoiceSource.value?'Checking reported labor and parts…':'';prompt.disabled=send.disabled=true;
       try{
         const result=await post();if(rev!==serial||!host.isConnected)return;
         renderPaperwork=()=>{
@@ -58,16 +61,35 @@ window.PdsDocumentBrief = (() => {
         status.replaceChildren();
         if(kind==='invoice' && (result.labor.length||result.parts.length)){
           bill={forms:result.billing_indices.map(i=>forms[i]).filter(Boolean),labor:result.labor.map(r=>({...r})),parts:result.parts.map(r=>({...r}))};
-          const label=el('label');label.append(toggle,document.createTextNode(' Use reported labor and parts in this invoice'));billing.append(label);
-          const lines=el('div');lines.className='doc-brief-lines';
-          if(selection())lines.append(el('small','The invoice description, labor and parts include other completion forms from the selected visit.'));
-          for(const row of bill.labor)lines.append(el('div',row.date+' · '+(row.crew?'Crew':'Single technician')+' · '+row.hours+' hr'));
-          for(const p of bill.parts)lines.append(el('div',p.quantity+' × '+p.Item+' · '+p.Description));
-          const totals=el('details');totals.className='doc-brief-totals';
+          const totals=el('details');
+          totals.className='doc-brief-totals';
           const hours=bill.labor.reduce((sum,row)=>sum+Number(row.hours||0),0);
           const hoursText=hours?Number(hours.toFixed(2))+' hr'+(bill.labor.every(row=>row.crew)?' crew labor':' labor'):'';
-          totals.append(el('summary',[hoursText,bill.parts.length?bill.parts.length+' catalog line'+(bill.parts.length===1?'':'s'):''].filter(Boolean).join(' · ')),lines);
-          billing.append(totals);toggle.onchange=sync;sync();
+          const count=bill.parts.length;
+          const metrics=[hoursText,count?count+' catalog part'+(count===1?'':'s'):''].filter(Boolean);
+          const heading=el('summary','Reported labor & parts');
+          heading.append(el('small',metrics.join(' · ')));
+          const lines=el('div');
+          lines.className='doc-brief-lines';
+          lines.append(el('strong','Labor by visit'));
+          for(const row of bill.labor)lines.append(el('div',row.date+' · '+(row.crew?'Crew':'Single technician')+' · '+row.hours+' hr'));
+          if(!bill.labor.length)lines.append(el('small','No billable hours recorded.'));
+          lines.append(el('strong','Catalog parts'));
+          for(const part of bill.parts){
+            const row=el('div');
+            row.className='doc-reported-part';
+            row.append(el('b',part.quantity+' × '+part.Item),el('span',part.Description||''));
+            lines.append(row);
+          }
+          if(!count)lines.append(el('small','No catalog parts linked to this visit.'));
+          if(selection())lines.append(el('small','Includes completion forms from the same visit.'));
+          totals.append(heading,lines);
+          const label=el('label');
+          label.className='doc-billing-choice';
+          label.append(toggle,el('span','Use reported labor and parts in this invoice'));
+          billing.append(totals,label);
+          toggle.onchange=sync;
+          sync();
         }
         if(result.warnings.length){
           const notes=el('details');notes.append(el('summary','Office review ('+result.warnings.length+')'));
@@ -94,10 +116,17 @@ window.PdsDocumentBrief = (() => {
       else if(renderPaperwork)renderPaperwork();
     });
     source.addEventListener('change',()=>{
-      if(kind==='invoice'||disclosure.open)refresh();
-      else{serial++;ready=null;renderPaperwork=null;summary.replaceChildren();status.replaceChildren();billing.replaceChildren();history.replaceChildren();}
+      if((kind==='invoice' && !invoiceSource.value)||disclosure.open)refresh();
+      else{serial++;ready=null;bill=null;sync();renderPaperwork=null;summary.replaceChildren();status.replaceChildren();billing.replaceChildren();history.replaceChildren();}
     });
-    if(kind==='invoice')refresh();
+    if(kind==='invoice'){
+      invoiceSource.addEventListener('change',()=>{
+        sync();
+        if(!invoiceSource.value && !ready)refresh();
+      });
+      sync();
+      if(!invoiceSource.value)refresh();
+    }
     return async()=>{
       let pending;
       do { pending=ready;await pending; } while(pending!==ready);

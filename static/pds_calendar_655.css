@@ -4,11 +4,11 @@
 .pds-ticket-documents > .btn,.pds-ticket-assistance > .btn {box-sizing:border-box;min-width:0;width:auto;border:1px solid #b7cef3;border-radius:9px;background:#e8f0fd;color:#214f97;font-size:13px;font-weight:750;line-height:1.2;padding:6px 10px}
 .pds-ticket-documents > .btn {white-space:normal}
 .pds-ticket-assistance > .btn {color:#754312;background:#fff1dd;border-color:#eacb9e}
-.pds-ticket-assistance > .pds654-quick-read.btn {color:#195c64;background:#e3f2f2;border-color:#a9d4d4}
+.pds-ticket-assistance > .pds654-quick-read.btn {color:#433d78;background:#efedfa;border-color:#c8c1e5}
 .pds-ticket-qb {display:inline-flex}
-.pds-ticket-qb > * {display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:28px;border:1px solid #ceb9ae;border-radius:8px;background:#f7eae3;color:#783820;padding:3px 7px;font:700 12px/1.1 system-ui;white-space:nowrap}
+.pds-ticket-qb > * {display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:28px;border:1px solid #aebecb;border-radius:8px;background:#eaf0f5;color:#384f62;padding:3px 7px;font:700 12px/1.1 system-ui;white-space:nowrap}
 .pds-ticket-qb > button {cursor:pointer}
-.pds-ticket-qb > [data-state="linked"],.pds-ticket-qb > [data-state="created"] {background:#e4f2e8;border-color:#acd1b9;color:#225e37}
+.pds-ticket-qb > [data-state="linked"],.pds-ticket-qb > [data-state="created"] {background:#dff2ed;border-color:#9dcbbb;color:#23594c}
 .pds-ticket-qb > :is([data-state="loading"],[data-state="issued"],[data-state="queued"],[data-state="unavailable"]) {background:#eef1f4;border-color:#c9d1d9;color:#445263}
 .pds-todo-filters {gap:10px 12px}
 .pds649-todo .pds649-mytasks {display:grid;justify-items:start;gap:10px}
@@ -99,3 +99,19 @@ dialog.pds-charge-flags {box-sizing:border-box;margin:auto;width:min(26rem,calc(
 .pds-charge-flags details {margin-block:8px;color:#524530}
 .pds-charge-flags details summary {cursor:pointer}
 .pds-charge-flags ul {margin:6px 0;padding-left:20px}
+
+#helper_questions > *,#helper_source_wrap select {min-width:0;max-width:100%;box-sizing:border-box}
+#helper_source_note:not([hidden]) {display:block;margin-top:6px}
+.doc-brief > div[hidden],.doc-quote-preview[hidden] {display:none}
+.doc-brief .doc-brief-totals,.doc-quote-preview {background:white;border:1px solid #c8d6dd;border-radius:8px;padding:0;color:#263e49}
+.doc-brief-totals > summary,.doc-quote-preview > summary {cursor:pointer;font-weight:700;padding:9px 11px}
+.doc-brief-totals > summary small {display:block;padding-left:1.1em;color:#516773;font-weight:500}
+.doc-brief-lines {border-top:1px solid #dbe4e8;padding:9px 12px;overflow-wrap:anywhere}
+.doc-brief-lines > strong:not(:first-child) {margin-top:5px}
+.doc-reported-part {display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.doc-billing-choice {display:flex;align-items:center;gap:8px;padding:4px;color:#234650;font-weight:600;cursor:pointer}
+.doc-billing-choice input {flex:none;margin:0;accent-color:#2c6567}
+.doc-quote-preview ul {padding:0 12px 9px 27px;margin:0;overflow-wrap:anywhere}
+#helper_linked_estimate > small:empty {display:none}
+.pds649-todo {grid-template-columns:minmax(0,1fr)}
+.pds649-todo > * {min-width:0}
