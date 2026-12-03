@@ -108,7 +108,7 @@ def propose(request,job_id,recipient,category,subject,message,cc=''):
     message=str(message or '').strip()
     if not 1<=len(subject)<=140 or not 1<=len(message)<=1600 or any(ch in subject for ch in '\r\n\0') or '\0' in message:
         raise HTTPException(422,'Invalid notification subject or message')
-    if not message.startswith('Priority Door Systems:'):
+    if not (message.startswith('Priority Door Systems:') or message.endswith('\nPriority Door Systems')):
         raise HTTPException(422,'Message must identify Priority Door Systems')
     actor=request.state.auth_user
     actor=str(actor.get('id') or actor.get('username') or 'office_admin') if isinstance(actor,dict) else 'office_admin'

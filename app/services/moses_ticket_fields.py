@@ -51,7 +51,13 @@ def detail_field(text):
 
 def detail_input(text, key, match):
     tail=text[match.end():]
+    if key in {"job_notes","office_notes"} and re.search(r"\b(?:append|add)\b",text[:match.start()],re.I):
+        value=re.sub(r"^\s*(?:(?:that|also|saying|to (?:say|read))\b[,: ]*|[:=]\s*)*", "",tail,flags=re.I)
+        if value.strip():
+            return value.strip(),text[:match.start()]
     if key == "status":
+        before=re.search(r"\bto\s+("+STATUS_WORDS+r")\s+(?:job\s+)?status\b",text,re.I)
+        if before: return before[1],text[:before.start()]
         status=re.search(r"\b(" + STATUS_WORDS + r")\b[.!? ]*$",text,re.I)
         if status:
             return status[1],text[:status.start()]
@@ -67,11 +73,16 @@ def detail_input(text, key, match):
     return proposed.strip(' "'),text[:start]
 
 
+LINK_ACCOUNT=re.compile(r"\b(?:connect|link|match)\s+(?:it|this job|the job|the ticket)\s+(?:to|with)\s+(?:the )?(?:saved )?(?:customer|contact|account)\s+(.+?)[.!? ]*$",re.I)
+
+
 def intent(text):
     if re.search(r"\b(?:what if|don't|do not|how (?:do|can)|who is|what is|did we|has anyone)\b",text,re.I):
         return ""
     if re.search(r"\b(?:completion|recommendation) (?:form|report)\b",text,re.I):
         return ""
+    if LINK_ACCOUNT.search(text) and re.search(FIELD,text,re.I):
+        return "ticket_account"
     field, marker=detail_field(text)
     if field=="job_notes" and marker[0].lower()=="description":
         # An unqualified description can also belong to a catalog item or document.
@@ -81,7 +92,7 @@ def intent(text):
             return ""
     if (field and (re.search(CHANGE,text,re.I) or re.search(r"\b(?:mark|move|edit|revise|append)\b",text,re.I) or
                    re.search(r"\b(?:number|reference) (?:for|on) .*\bis\b",text,re.I))
-            and not re.search(r"\b(?:catalog|line item|estimate description|invoice description|part description|supplier status|order status)\b",text[:marker.end()],re.I)):
+            and not re.search(r"\b(?:catalog|line item|estimate description|invoice description|part description|supplier status|(?<!on )order status)\b",text[:marker.end()],re.I)):
         return "ticket_detail"
     if re.search(CONTACT,text,re.I) and re.search(CHANGE,text,re.I) and not re.search(
             r"\b(?:notify|send|tell|let .* know|email (?:the|our)|scheduled for|arriv\w*|eta|remind)\b",text,re.I):
@@ -207,6 +218,16 @@ def advance(request,task,text,commit,pointer):
             if any((job.get(k) or "")!=v for k,v in d["before"].items()):
                 raise ValueError("The ticket was edited after your review. Check its current details.")
             changes=d["changes"]
+            if task["kind"]=="ticket_account":
+                crm=request.app.state.crm_store
+                with file_transaction(crm.customers_path):
+                    account=next((r for r in directory_rows(crm.customers_path) if r.get("id")==changes["customer_id"]),None)
+                    if not account or account["company_name"]!=changes["customer"] or (
+                        "address" in changes and (account.get("address") or "").strip()!=changes["address"]):
+                        raise ValueError("The saved customer changed. Review the link again.")
+                    store.update_job(job["id"],{**changes,**editor_fields(request)})
+                task["updated_job"]=dict(id=job["id"],**changes)
+                return "Linked job #"+d["number"]+" to "+changes["customer"]+"."
             if contact:
                 crm=request.app.state.crm_store
                 with file_transaction(crm.contacts_path):
@@ -236,6 +257,28 @@ def advance(request,task,text,commit,pointer):
         return f"Updated {d['customer']} · #{d['number']}. "+("Job contact: "+changes["contact"] if contact else "Customer PO: "+changes["po_number"])
     wait=task.get("wait")
     selector=text
+    if task["kind"]=="ticket_account":
+        target=LINK_ACCOUNT.search(text)
+        if target:
+            d["account_name"]=target[1].strip()
+            d["use_address"]=bool(re.search(r"\baddress\b",text[:target.start()],re.I))
+            selector=text[:target.start()]
+        elif task.get("wait")=="account":
+            d["account_name"]=text.strip(" .")
+        job,prompt=select_job(request,task,selector,pointer)
+        if not job:return prompt
+        accounts=[r for r in directory_rows(request.app.state.crm_store.customers_path)
+                  if company_key(r.get("company_name"))==company_key(d.get("account_name"))]
+        if len(accounts)!=1:
+            return ask(task,"account","Which saved customer account? Enter its full company name.")
+        account=accounts[0]
+        changes=dict(customer_id=account["id"],customer=account["company_name"])
+        if d.get("use_address") and (account.get("address") or "").strip():
+            changes["address"]=account["address"].strip()
+        d.update(customer=job["customer"],number=job["job_number"],changes=changes,before={k:job.get(k) or "" for k in changes})
+        summary="Link "+job["customer"]+" · #"+job["job_number"]+" to "+account["company_name"]+"?"
+        if "address" in changes:summary+="\nJobsite: "+(job.get("address") or "(empty)")+" → "+changes["address"]
+        return review(task,summary)
     if detail:
         field,marker=detail_field(text)
         if field and (field == d.get("field") or not d.get("field") or intent(text)=="ticket_detail"):
@@ -244,7 +287,7 @@ def advance(request,task,text,commit,pointer):
             # Leave the named job before or after the field available for matching.
             selector=re.sub(r"\b(?:"+DETAILS[field][1]+r")(?=\W|$)"," ",selector,flags=re.I)
             selector=re.sub(r"\b(?:as|mark|edit|revise|append|move|reads?|says?)\b"," ",selector,flags=re.I)
-            d["append"]=bool(re.search(r"\b(?:append|add to)\b",text,re.I))
+            d["append"]=bool(re.search(r"\b(?:append|add(?:\s+(?:in|into|to))?)\b",text,re.I))
         else:
             value=""
         if value:

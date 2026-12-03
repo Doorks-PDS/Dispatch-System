@@ -62,8 +62,8 @@ def test_compact_supplier_quote_email_preserves_server_send_controls():
 def test_personal_badge_excludes_unassigned_office_queue():
     badges=section('async function refreshBadges()', 'function formsOf(')
     assert 'const myInvoices=officeInvoiceToDoJobs(jobs).filter(job=>' in badges
-    assert "job.invoice_assigned_to||job.invoice_assignee||job.office_assigned_to" in badges
-    assert "return !!owner && (mine.has(owner)||mine.has(resolved));" in badges
+    assert 'mine.has(personalInvoiceOwner(job,employees))' in badges
+    assert 'me.includes(personalInvoiceOwner(job,employees))' in JS
     assert 'count = new Set([...assignedQuotes,...myInvoices]' in badges
     assert 'const invoiceQueue=officeInvoiceToDoJobs(jobs)' in JS
 
@@ -88,7 +88,18 @@ def test_shared_existing_green_feedback_bar_is_used_for_saves():
     assert 'updateSave(label,state' in feedback
     assert 'if (init && init.__doorksManagedSave)' in feedback
     assert 'Request completed. Check the form for confirmation.' not in feedback
-    assert 'doorks_operation_feedback.js?v=MOSES_5_57' in ui
+    from html.parser import HTMLParser
+    from urllib.parse import urlsplit
+
+    scripts = []
+    class Scripts(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag == 'script':
+                scripts.append(urlsplit(dict(attrs).get('src','')).path)
+
+    Scripts().feed(ui)
+    assert scripts.count('/static/doorks_operation_feedback.js') == 1
+    assert scripts.index('/static/doorks_operation_feedback.js') < scripts.index('/static/app.js')
     assert 'if(window.DoorksOperationFeedback?.updateSave)' in JS
     assert 'opts.__doorksManagedSave=true' in JS
     assert 'window.DoorksOperationFeedback.updateSave(message,kind' in JS

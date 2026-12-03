@@ -107,6 +107,14 @@ def verified_reference(request, *, kind, doorks_number, company_id, quickbooks_i
     These references must not be used to change numbering in PDS records.
     """
     qb._admin(request, mutation=True)
+    return _store_verified_reference(request,kind=kind,doorks_number=doorks_number,company_id=company_id,
+        quickbooks_id=quickbooks_id,quickbooks_number=quickbooks_number,
+        checked_against_provider=checked_against_provider,source_details=source_details)
+
+
+def _store_verified_reference(request, *, kind, doorks_number, company_id, quickbooks_id, quickbooks_number,
+                              checked_against_provider, source_details):
+    """Persist a checked office lookup or the verified receipt of an office-authorized Add."""
     doorks_number = str(doorks_number or '').strip().upper()
     company_id = str(company_id or '').strip()
     quickbooks_id = str(quickbooks_id or '').strip()

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import csv
+import hashlib
+import tempfile
 import uuid
 import os
-import tempfile
+import re
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -21,6 +23,26 @@ from app.services.storage import (
 
 from app.services.file_transaction import transactional
 from app.services.pds_visit_slot import primary_visit, scheduled_visits
+
+
+class FieldFormConflict(ValueError):
+    pass
+
+
+def _visit_hours(time_in: str, time_out: str) -> float:
+    def minutes(value):
+        if not re.fullmatch(r"(?:[01]?\d|2[0-3]):[0-5]\d", value, re.ASCII):
+            raise ValueError("Time In and Time Out must be valid times.")
+        hour, minute = map(int, value.split(":"))
+        return hour * 60 + minute
+
+    elapsed = (minutes(time_out) - minutes(time_in)) % (24 * 60)
+    if not elapsed:
+        raise ValueError("Time In and Time Out are the same. Check the times and AM/PM.")
+    hours = round(elapsed / 30) / 2
+    if hours <= 0:
+        raise ValueError("Time In and Time Out must create a valid onsite time")
+    return hours
 
 
 def _now_iso() -> str:
@@ -377,6 +399,15 @@ class CalendarStore:
             if not job.get("approved_at"):
                 job["approved_at"] = _now_iso()
 
+    def _reserved_numbers(self, data, exclude_id=""):
+        for job in data.get("jobs", []):
+            if isinstance(job, dict) and (not exclude_id or job.get("id") != exclude_id):
+                yield str(job.get("job_number") or "").strip()
+        legacy = getattr(self, "legacy_store", None)
+        if legacy:
+            for job in legacy.records:
+                yield str(job.get("job_number") or "").strip()
+
     def _next_dispatch_job_number(self, data: Dict[str, Any], date_yyyy_mm_dd: str) -> str:
         try:
             y, m, _ = date_yyyy_mm_dd.split("-")
@@ -390,23 +421,10 @@ class CalendarStore:
             counters = {}
             data["dispatch_counters"] = counters
 
-        jobs = data.get("jobs", [])
-        used: set[int] = set()
-        if isinstance(jobs, list):
-            for job in jobs:
-                if not isinstance(job, dict):
-                    continue
-                num = str(job.get("job_number") or "").strip()
-                m = __import__("re").match(rf"^{mmyy}-(\d+)$", num)
-                if m:
-                    try:
-                        used.add(int(m.group(1)))
-                    except Exception:
-                        pass
-
-        nxt = int(counters.get(mmyy, 1))
-        while nxt in used:
-            nxt += 1
+        prefix = mmyy + "-"
+        highest = max((int(num[len(prefix):]) for num in self._reserved_numbers(data)
+                       if num.startswith(prefix) and num[len(prefix):].isascii() and num[len(prefix):].isdigit()), default=0)
+        nxt = max(int(counters.get(mmyy, 1)), highest + 1)
         counters[mmyy] = nxt + 1
         return f"{mmyy}-{nxt}"
 
@@ -479,17 +497,12 @@ class CalendarStore:
         target = str(job_number or "").strip()
         if not target:
             return False
-        jobs = data.get("jobs", [])
-        if not isinstance(jobs, list):
-            return False
-        for job in jobs:
-            if not isinstance(job, dict):
-                continue
-            if exclude_id and str(job.get("id") or "") == str(exclude_id):
-                continue
-            if str(job.get("job_number") or "").strip() == target:
-                return True
-        return False
+        def canonical(value):
+            prefix, dash, suffix = value.partition("-")
+            if dash and len(prefix) == 4 and prefix.isdigit() and suffix.isascii() and suffix.isdigit():
+                return (prefix, int(suffix))
+            return value
+        return any(canonical(num) == canonical(target) for num in self._reserved_numbers(data, exclude_id))
 
     @transactional
     def preview_next_job_number(self, kind: str, date_yyyy_mm_dd: str) -> str:
@@ -542,6 +555,7 @@ class CalendarStore:
             "status": status,
             "status_history": [],
             "customer": str(payload.get("customer") or "").strip(),
+            "customer_id": str(payload.get("customer_id") or "").strip(),
             "contact": str(payload.get("contact") or "").strip(),
             "phone": str(payload.get("phone") or "").strip(),
             "email": str(payload.get("email") or "").strip(),
@@ -549,6 +563,7 @@ class CalendarStore:
             "estimate_number": str(payload.get("estimate_number") or "").strip(),
             "invoice_number": str(payload.get("invoice_number") or "").strip(),
             "po_number": str(payload.get("po_number") or "").strip(),
+            "invoice_assigned_to": str(payload.get("invoice_assigned_to") or "").strip(),
             "quote_assigned_to": str(payload.get("quote_assigned_to") or "").strip(),
             "sent_quote_number": str(payload.get("sent_quote_number") or "").strip(),
             "followup_job_id": str(payload.get("followup_job_id") or "").strip(),
@@ -760,9 +775,11 @@ class CalendarStore:
                 raise ValueError("Job # is required when converting a sales lead to dispatch")
             payload["job_number"] = incoming_job_number
 
+        if "customer" in payload and payload["customer"] != j.get("customer") and "customer_id" not in payload:
+            j.pop("customer_id",None)
         for k in [
-            "date", "status", "customer", "contact", "phone", "email", "address",
-            "estimate_number", "invoice_number", "po_number", "customer_po_confirmed", "quote_assigned_to", "sent_quote_number",
+            "date", "status", "customer", "customer_id", "contact", "phone", "email", "address",
+            "estimate_number", "invoice_number", "po_number", "customer_po_confirmed", "quote_assigned_to", "invoice_assigned_to", "sent_quote_number",
             "followup_job_id", "followup_job_number", "source_job_id", "source_job_number", "approved", "approved_at",
             "job_notes", "description", "office_notes", "job_number", "kind", "completion_forms", "parts_order",
             "assigned_lead_id", "assigned_employee_ids", "assigned_technician_ids", "assignment_tentative",
@@ -772,6 +789,9 @@ class CalendarStore:
                 if k == "completion_forms":
                     if isinstance(payload.get(k), list):
                         j[k] = self._normalize_completion_forms_for_rollup(payload.get(k))
+                elif k == "invoice_assigned_to":
+                    j[k] = str(payload[k] or "").strip()
+                    j.pop("invoice_assignee",None)
                 elif k == "technician_notes":
                     j[k] = dict(payload[k])
                 elif k == "schedule_visits":
@@ -790,7 +810,7 @@ class CalendarStore:
                 else:
                     if k == "job_number":
                         candidate = str(payload.get(k) or "").strip()
-                        if candidate and self._job_number_exists(data, candidate, exclude_id=job_id):
+                        if candidate and candidate != str(j.get('job_number') or '') and self._job_number_exists(data, candidate, exclude_id=job_id):
                             raise ValueError(f"Job number already exists: {candidate}")
                         j[k] = candidate
                     elif k == "approved":
@@ -936,9 +956,24 @@ class CalendarStore:
             if str(j.get("id")) != job_id:
                 continue
 
+            signature = ""
+            if command_id.startswith("field-"):
+                signature = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             if command_id:
                 prior = next((f for f in j.get("completion_forms", []) if f.get("moses_command") == command_id), None)
                 if prior:
+                    if signature:
+                        if prior.get("field_request_hash"):
+                            changed = prior["field_request_hash"] != signature
+                        else:
+                            # Earlier mobile forms have no hash. Their saved text
+                            # and times still identify a retry with edited notes.
+                            fields = ("time_in", "time_out", "technician_name", "tech_notes", "parts_used",
+                                      "recommendations", "parts_required", "door_location", "additional_recommendations")
+                            changed = any(str(payload[k] or "").strip() != str(prior.get(k) or "").strip()
+                                          for k in fields if k in payload)
+                        if changed:
+                            raise FieldFormConflict("The original form was already saved. Open it on the ticket to apply these changes.")
                     return prior
             form_id = uuid.uuid4().hex
             form_date = str(payload.get("date") or payload.get("form_date") or "").strip()
@@ -963,20 +998,7 @@ class CalendarStore:
             def round_half(x: float) -> float:
                 return round(x * 2) / 2.0
 
-            def clock_minutes(value: str) -> int:
-                try:
-                    h, m = value.split(":", 1)
-                    return int(h) * 60 + int(m)
-                except Exception as exc:
-                    raise ValueError("Time In and Time Out must be valid times") from exc
-
-            start_minutes = clock_minutes(time_in)
-            end_minutes = clock_minutes(time_out)
-            if end_minutes <= start_minutes:
-                end_minutes += 24 * 60
-            calculated_time_hours = max(0.0, round_half((end_minutes - start_minutes) / 60.0))
-            if calculated_time_hours <= 0:
-                raise ValueError("Time In and Time Out must create a valid onsite time")
+            calculated_time_hours = _visit_hours(time_in, time_out)
 
             time_hours = calculated_time_hours if str(j.get("kind") or "dispatch") != "sales_lead" else payload.get("time_onsite_hours")
             try:
@@ -1043,6 +1065,8 @@ class CalendarStore:
             j.setdefault("completion_forms", [])
             if command_id:
                 form["moses_command"] = command_id
+            if signature:
+                form["field_request_hash"] = signature
             j["completion_forms"].append(form)
 
             _touch_job(j, editor)
@@ -1071,6 +1095,7 @@ class CalendarStore:
                 if str(f.get("id")) != form_id:
                     continue
 
+                previously_timed = bool(f.get("time_in") and f.get("time_out"))
                 if "form_date" in payload and "date" not in payload:
                     payload["date"] = payload.get("form_date")
 
@@ -1091,21 +1116,20 @@ class CalendarStore:
                     if k in payload:
                         f[k] = str(payload.get(k) or "").strip()
 
+                if isinstance(payload.get("parts_order"), dict):
+                    f["parts_order"] = payload["parts_order"]
                 if "ready_to_quote" in payload:
                     f["ready_to_quote"] = bool(payload.get("ready_to_quote", False))
 
-                if str(f.get("time_in") or "").strip() and str(f.get("time_out") or "").strip() and str(j.get("kind") or "dispatch") != "sales_lead":
-                    try:
-                        h1, m1 = str(f.get("time_in")).split(":", 1)
-                        h2, m2 = str(f.get("time_out")).split(":", 1)
-                        start_minutes = int(h1) * 60 + int(m1)
-                        end_minutes = int(h2) * 60 + int(m2)
-                        if end_minutes <= start_minutes:
-                            end_minutes += 24 * 60
-                        f["time_onsite_hours"] = max(0.0, round(((end_minutes - start_minutes) / 60.0) * 2) / 2.0)
-                    except Exception:
-                        pass
-                elif "time_onsite_hours" in payload:
+                has_times = bool(f.get("time_in") and f.get("time_out"))
+                editing_time = "time_in" in payload or "time_out" in payload
+                if editing_time and not has_times and (previously_timed or f.get("time_in") or f.get("time_out")):
+                    raise ValueError("Enter both Time In and Time Out.")
+                if editing_time and has_times:
+                    hours = _visit_hours(f["time_in"], f["time_out"])
+                    if j.get("kind") != "sales_lead":
+                        f["time_onsite_hours"] = hours
+                if "time_onsite_hours" in payload and (not has_times or j.get("kind") == "sales_lead"):
                     try:
                         x = float(payload.get("time_onsite_hours"))
                         f["time_onsite_hours"] = max(0.0, round(x * 2) / 2.0)
@@ -1187,7 +1211,7 @@ class CalendarStore:
         raise KeyError("Job not found")
 
     @transactional
-    def add_completion_attachments(self, job_id: str, form_id: str, files: List[Tuple[str, bytes]], *, editor=None) -> List[Dict[str, Any]]:
+    def add_completion_attachments(self, job_id: str, form_id: str, files: List[Tuple[str, bytes]], *, upload_key="", editor=None) -> List[Dict[str, Any]]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -1208,14 +1232,47 @@ class CalendarStore:
                 form_dir = self.upload_root / job_id / "completion" / form_id
                 form_dir.mkdir(parents=True, exist_ok=True)
 
-                f.setdefault("attachments", [])
-                for (filename, content) in files:
-                    safe = filename.replace("/", "_").replace("\\", "_")
-                    dest = form_dir / safe
-                    dest.write_bytes(content)
-                    meta = {"filename": safe, "path": str(dest), "bytes": len(content), "created_at": _now_iso()}
-                    f["attachments"].append(meta)
-                    saved_meta.append(meta)
+                attachments = f.setdefault("attachments", [])
+                added = False
+                for filename, content in files:
+                    name = Path(filename.replace("\\", "/")).name
+                    if not name or name in {".", ".."}:
+                        raise ValueError("Choose a file with a filename.")
+                    digest = hashlib.sha256(content).hexdigest()
+                    prior = next((a for a in attachments if upload_key and a.get("upload_key") == upload_key), None)
+                    if prior:
+                        if prior.get("sha256") != digest:
+                            raise ValueError("The photo request was already used for a different file.")
+                        saved_meta.append(prior)
+                        continue
+                    dest = form_dir / name
+                    # Previously saved photos can have the same camera filename.
+                    index = 1
+                    while dest.exists():
+                        prior = next((a for a in attachments if a.get("filename") == dest.name), None)
+                        if prior and dest.stat().st_size == len(content):
+                            fingerprint = prior.get("sha256") or hashlib.sha256(dest.read_bytes()).hexdigest()
+                            if fingerprint == digest:
+                                break
+                        index += 1
+                        dest = form_dir / f"{Path(name).stem}-{index}{Path(name).suffix}"
+                    else:
+                        with tempfile.NamedTemporaryFile(dir=form_dir, delete=False) as tmp:
+                            tmp_path = Path(tmp.name)
+                        try:
+                            tmp_path.write_bytes(content)
+                            tmp_path.replace(dest)
+                        finally:
+                            tmp_path.unlink(missing_ok=True)
+                        prior = {"filename": dest.name, "path": str(dest), "bytes": len(content),
+                                 "sha256": digest, "created_at": _now_iso()}
+                        if upload_key:
+                            prior["upload_key"] = upload_key
+                        attachments.append(prior)
+                        added = True
+                    saved_meta.append(prior)
+                if not added:
+                    return saved_meta
 
                 f["updated_at"] = _now_iso()
                 forms[fi] = f

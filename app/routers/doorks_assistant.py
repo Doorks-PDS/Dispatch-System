@@ -114,7 +114,12 @@ async def atlas_public_chat(payload: AtlasPublicQuestion, request: Request):
         'Answer questions about Atlas software ONLY. Atlas is tailored software for a range of '
         'service businesses, configured around their workflows. The PDS door-service workspace '
         'is one real example, not a limit on the industries Atlas can serve. Supported workflows '
-        'include dispatch, scheduling, work orders, '
+        'include dispatch, scheduling, work orders. The public page offers 20 examples by department, including imports, field uploads, tracking estimates, assigned to-dos and crew reminders. '
+        'QuickBooks Desktop can use a configured Windows Web Connector. A service team matches existing '
+        'customers, vendors and line items, queues eligible invoices and purchase orders, and keeps the '
+        'returned QuickBooks transaction number on the job. Estimates may stay in Atlas. Later amount edits '
+        'are handled separately in each system. Do not promise QuickBooks Online parity or automatic two-way editing. '
+        'Other workflows include '
         'customer and vendor records, field forms, estimates, invoices, purchasing, receiving, '
         'accounting and AI-assist functions depending on agreed scope and configuration. '
         'Existing records can be reviewed for import and mapped to the configured workspace; '
@@ -1528,6 +1533,17 @@ def update_supplier_flag(job_id:str,payload:SupplierPricingFlag,request:Request)
 @router.post('/chat')
 def chat(payload: Message, request: Request):
     platform = allowed(request)
+    if platform == 'sdc' and payload.message.lstrip().lower().startswith('review saved sdc order '):
+        selected = re.search(r'\(exact order ID:\s*([\w.-]{1,100})\)', payload.message, re.IGNORECASE)
+        if selected:
+            from app.services.sdc_order_documents import ticket_review_text
+            try:
+                answer = ticket_review_text(request, selected.group(1))
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                answer = "I couldn't find that saved Saddleback order. Open Orders & Production and select the current ticket."
+            return {'workspace': platform, 'read_only': True, 'answer': answer, 'matches': [], 'navigation': []}
     if platform == 'pds' and payload.task_context:
         from app.services.pds_conversation_tasks import handle
         response = handle(request,payload)
@@ -1567,6 +1583,14 @@ def chat(payload: Message, request: Request):
 def _chat_answer(payload, request, platform):
     text=payload.message.strip()
     _moses_chat_context(payload, request)
+    if platform == "pds":
+        from app.services import moses_office_dialogue as dialogue
+        if dialogue.inventory_question(text):
+            try:
+                answer, links = dialogue.reply(request, "inventory_count", text, "")
+            except HTTPException as error:
+                answer, links = str(error.detail), []
+            return {"answer":answer, "workspace":"pds", "matches":[], "navigation":links, "read_only":True}
     # 6.02 staff reference lookup is read-only and does not grant business actions.
     # A ready office-admin agent retains natural-language tool interpretation.
     if platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office_admin', 'office', 'lead', 'tech'):

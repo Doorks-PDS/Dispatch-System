@@ -212,6 +212,7 @@
       return session.done;
     }
 
+    root.MosesWakeVoice?.bind({button,textarea,status,action:readButton,active:()=>!destroyed && (!details || details.open)});
     const onClick = () => { if (current) void stop(); else start(); };
     const onToggle = () => { if (!details.open) cancel('collapsed'); };
     const onHidden = () => { if (doc.hidden) cancel('page-hidden'); };

@@ -120,7 +120,12 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
   const read = button('Read customer and vendor lists', async () => {
     await post('directory/read', {confirm:true}); await refresh(false);
   });
-  host.append(node('h4','Customer and vendor matches'), stats, read, searchBox, message);
+  const itemStatus = node('p', '', 'qbh-muted');
+  const readItems = button('Read QuickBooks items', async () => {
+    await post('items/read', {confirm:true}); await refresh(false);
+  });
+  host.append(node('h4','Customer and vendor matches'), stats, read, searchBox, message,
+    node('h4','Parts, labor and charges'), itemStatus, readItems);
   return {
     update(state) {
       const directory = state?.directory || {};
@@ -130,6 +135,11 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
         clearSelection(); local.value=''; catalog = directory.run; company = scope; message.textContent='';
       }
       read.disabled = !!directory.requested;
+      const items = state?.item_catalog || {};
+      readItems.disabled = Boolean(items.requested);
+      itemStatus.textContent = items.requested ? 'Item list queued for the next Web Connector run.' :
+        items.run ? items.count+' active QuickBooks items · '+new Date(items.updated_at).toLocaleString() :
+        'Read the QuickBooks item list to select parts and charges during posting review.';
       searchBox.hidden = !catalog;
       const counts = directory.counts || {};
       stats.textContent = [catalog && (counts.Customer+(counts.Customer===1?' customer · ':' customers · ')+counts.Vendor+(counts.Vendor===1?' vendor · ':' vendors · ')+new Date(directory.updated_at).toLocaleString()),
@@ -140,7 +150,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
       if (catalog) {try { await findLocal(); } catch (err) { message.textContent=err.message; }}
       else {read.focus(); message.textContent='Read the QuickBooks lists to find a match.';}
     },
-    postingControls(card, row, kind, receipt) {
+    postingControls(card, row, kind, receipt, prepare=null) {
       const area = node('div', undefined, 'qbh-desktop-post');
       const info = node('p', receipt?.message || '', 'qbh-muted');
       info.setAttribute('role', 'status');
@@ -175,8 +185,22 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
         }));
       }
       if (row.matched_account && (!receipt || ['blocked','cancelled'].includes(receipt.state))) {
-        const review = action('Review for QuickBooks', async () => {
+        let working=false;
+        async function open(quick){
+          if(working)return;
+          working=true;review.disabled=true;fast.disabled=true;
+          try {
+          if(prepare)await prepare();
           const data = await fetchJSON(base+url);
+          const saved=data.saved_settings;
+          const current=data.document_version===row.fingerprint && Number(data.total)===Number(row.total) && data.party_name===row.matched_account;
+          if(quick && !receipt && saved && current){
+            await post(url,{confirm:true,use_saved_matches:true,save_returned_number:true,token:data.token,
+              items:data.lines.map(l=>l.match.name),item_ids:data.lines.map(l=>l.match.id),
+              item_run:data.item_catalog.run,...saved});
+            await refresh(false);return;
+          }
+          info.textContent=quick?'Review the current document and its item and tax choices below.':'';
           const form = node('form', undefined, 'qbh-post-review');
           form.append(node('strong', 'Create '+title+' in '+data.company), node('p',
             row.number+' · '+data.party_name+' · $'+data.total+' · Job '+data.job));
@@ -186,32 +210,64 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
             const group = node('label', label);
             group.append(input); form.append(group); return input;
           }
-          const items = data.lines.map(line => field(
-            'QuickBooks item for '+(line.description || line.suggested)+' ('+line.quantity+' × $'+line.rate+')',
-            line.suggested, 159));
+          const catalog = data.item_catalog || {};
+          if (!catalog.run) {
+            const notice = node('small', catalog.requested ? 'Item list queued for the next Web Connector run.' :
+              'Read your QuickBooks item list to choose from active parts and charges.', 'qbh-muted');
+            form.append(notice);
+            if (!catalog.requested) form.append(action('Read QuickBooks items', async () => {
+              await post('items/read', {confirm:true});
+              notice.textContent='Queued. After the next Web Connector run, reopen this review.';
+            }));
+          }
+          function picker(label, initial, category, limit, suggestion='', ambiguous=false) {
+            const input = field(label, initial?.name || '', limit);
+            input.dataset.itemId = initial?.id || '';
+            input.autocomplete = 'off';
+            const note = node('small', initial?.reason || (ambiguous?'Multiple QuickBooks items match. Choose the one you use.':''), 'qbh-muted');
+            form.append(note);
+            if (!catalog.run) {
+              input.oninput = () => {input.dataset.itemId=''; note.textContent='';};
+              return input;
+            }
+            window.pdsDesktopItemPicker(input, note, term => {
+              const params = new URLSearchParams({term, run:catalog.run, category});
+              return fetchJSON(base+'items?'+params);
+            }, suggestion);
+            return input;
+          }
+          const items = data.lines.map(line => picker(
+            'QuickBooks item for '+(line.description || line.code || line.suggested)+' ('+line.quantity+' × $'+line.rate+')',
+            line.match || (!catalog.run && line.suggested ? {name:line.suggested} : null), 'line', 159, line.code || line.suggested || line.description, line.ambiguous));
           const taxable = kind === 'invoice' && data.lines.some(line => line.taxable);
           const exempt = kind === 'invoice' && data.lines.some(line => !line.taxable);
-          const taxItem = taxable && field('QuickBooks sales tax item at '+data.tax_rate+'%', '', 31);
-          const taxCode = taxable && field('Taxable sales tax code', 'Tax', 3);
-          const exemptCode = exempt && field('Non-taxable sales tax code', 'Non', 3);
-          const terms = data.terms && field('QuickBooks terms matching '+data.terms, data.terms, 31);
-          form.append(node('p','Use the item names from your QuickBooks Item List. QuickBooks assigns the document number. Sending this request creates one accounting record when Web Connector runs. No email is sent.'));
+          const taxItem = taxable && picker('QuickBooks sales tax item at '+data.tax_rate+'%', saved?.tax_item?{name:saved.tax_item,id:saved.tax_item_id,reason:'Previously used'}:null, 'tax', 31);
+          const taxCode = taxable && field('Taxable sales tax code', saved?.taxable_code || 'Tax', 3);
+          const exemptCode = exempt && field('Non-taxable sales tax code', saved?.exempt_code || 'Non', 3);
+          const terms = data.terms && field('QuickBooks terms matching '+data.terms, saved?.terms || data.terms, 31);
+          form.append(node('p','Use the item names from your QuickBooks Item List. The next Web Connector run creates this document and saves its assigned number in Doorks.'));
           const submit = node('button','Queue '+title+' for QuickBooks','btn btn-orange');
           submit.type = 'submit';
-          form.append(submit, action('Cancel',async () => {form.remove(); review.hidden = false;}));
+          form.append(submit, action('Cancel',async () => {form.remove(); review.hidden=false;fast.hidden=Boolean(receipt);if(prepare)await refresh(false);}));
           form.onsubmit = async event => {
             event.preventDefault();
             if(submit.disabled) return;
             submit.disabled = true;
             try {
-              await post(url,{confirm:true,token:data.token,items:items.map(input=>input.value.trim()),
+              await post(url,{confirm:true,save_returned_number:true,token:data.token,items:items.map(input=>input.value.trim()),
+                item_ids:items.map(input=>input.dataset.itemId),item_run:catalog.run || '',tax_item_id:taxItem?.dataset?.itemId || '',
                 terms:terms?.value || '',tax_item:taxItem?.value || '',taxable_code:taxCode?.value || '',exempt_code:exemptCode?.value || ''});
               await refresh(false);
             } catch(err) {info.textContent=err.message; submit.disabled=false;}
           };
-          review.hidden=true; area.insertBefore(form,info); items[0]?.focus();
-        });
-        area.append(review);
+          review.hidden=true;fast.hidden=true;area.insertBefore(form,info);items[0]?.focus();
+          }finally{working=false;review.disabled=false;fast.disabled=false;}
+        }
+        const review=action('Review for QuickBooks',()=>open(false));
+        const fast=action('Queue with saved matches',()=>open(true));
+        fast.hidden=Boolean(receipt);
+        fast.title='Queue this '+title+' for '+row.matched_account+' ($'+row.total+') if the saved choices fit. Otherwise open review.';
+        area.append(fast,review);
       }
       area.append(info); card.append(area);
     },

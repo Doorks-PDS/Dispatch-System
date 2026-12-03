@@ -36,12 +36,19 @@ def is_assignment(message):
 def split_fields(message):
     """Remove date/stop modifiers before splitting the two supported word orders."""
     body = COMMAND.sub("", message, count=1).strip()
+    body = re.sub(r"\b(?:that['’]s|that is|which is)\s+on\s+", " ", body, flags=re.I)
+    body = re.sub(r"\bjob\s+(?:number\s+)?(one|two|three)\b",lambda m:dict(one="first job",two="second job",three="third job")[m[1].lower()],body,flags=re.I)
+    body = re.sub(r"\s+here[.?!]*$", "",body,flags=re.I)
+    body = re.sub(r"\b(?:this upcoming|upcoming)\s+", "",body,flags=re.I)
     body = re.sub(r"(?:" + calendar.DAY.pattern + r")['’]s(?: date)?\b", " ", body, flags=re.I)
     body = re.sub(r"\b(?:(?:for|on)\s+)?(?:" + calendar.DAY.pattern + r")\b",
                   " ", body, flags=re.I)
     body = re.sub(r"\s*(?:and make (?:it|this) |as )?(?:(?:the|their|his|her) )?"
                   + STOP.pattern + r"(?: of the day)?", " ", body, flags=re.I)
+    body = re.sub(r"['’]s\b|\b(?:that['’]s|thats)\s+(?:on\s+)?date\b", "",body,flags=re.I)
+    body = re.sub(r"\bfor\s+for\b", "for",body,flags=re.I)
     body = " ".join(body.strip(" ,;.!?").split())
+    body=re.sub(r"[.!?]\s*(?:on\s+)?date\s*$","",body,flags=re.I)
     # Named ticket numbers remain available to the caller as exact visit selectors.
     source = re.split(r"[.!?]\s+(?=(?:please )?(?:schedule|assign|put) )", body, flags=re.I)[-1]
     source = COMMAND.sub("", source).strip()
@@ -52,7 +59,10 @@ def split_fields(message):
         job = calendar.NUMBER.search(source)
     if not job:
         before = re.split(r"\s+(?:for|on|to)\s+", source, maxsplit=1, flags=re.I)
-        return "", CREW_PREFIX.sub("", before[0]).strip(" ,;.!?")
+        fragments=re.split(r"\s*,\s*|\s+for\s+",source,maxsplit=1,flags=re.I)
+        site=fragments[1].strip(" ,;.?!") if len(fragments)>1 else ""
+        site=re.sub(r"^(?:the|for)\s+", "",site,flags=re.I)
+        return site, CREW_PREFIX.sub("", fragments[0]).strip(" ,;.!?")
     left, right = source[:job.start()].strip(" ,"), source[job.end():].strip(" ,;.?!")
     link = re.search(r"\s+(?:for|on|to|at)\s+", left + " ", re.I)
     if link:
@@ -73,7 +83,7 @@ def split_fields(message):
 
 def site_candidates(rows, site):
     def words(value):
-        return [w for w in re.findall(r"[^\W_]+", value.casefold()) if w not in {"the", "and"}]
+        return [("co" if w=="company" else w) for w in re.findall(r"[^\W_]+", value.casefold()) if w not in {"the", "and"}]
 
     query = words(site)
     if not query:

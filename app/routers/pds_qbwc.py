@@ -10,6 +10,7 @@ from app.services import pds_qbwc as desktop
 from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
 from app.services import pds_desktop_posting as posting
+from app.services import pds_desktop_items as items
 
 router = APIRouter(prefix='/desktop')
 PRIVATE = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
@@ -121,6 +122,20 @@ def update_contacts(kind: DirectoryKind, payload: ContactFields, request: Reques
     return JSONResponse(directory.copy_fields(request, kind, **payload.model_dump()), headers=PRIVATE)
 
 
+@router.post('/items/read')
+def read_items(payload: Confirmation, request: Request):
+    if not payload.confirm:
+        raise HTTPException(422, 'Confirm the item list refresh.')
+    return JSONResponse(items.queue(request), headers=PRIVATE)
+
+
+@router.get('/items')
+def search_items(request: Request, run: str, term: str = '', category: Literal['line', 'tax'] = 'line'):
+    if len(run) != 32 or len(term) > 160:
+        raise HTTPException(422, 'Invalid item search.')
+    return JSONResponse(items.search(request, term, category, run), headers=PRIVATE)
+
+
 class NumberCheck(BaseModel):
     reference: str = Field(default='', max_length=11)
 
@@ -141,9 +156,14 @@ def confirm_number(kind: DocumentKind, number: str, payload: NumberSelection, re
 
 
 class PostingRequest(BaseModel):
+    use_saved_matches: bool = False
+    save_returned_number: bool = False
     confirm: bool
     token: str = Field(min_length=64, max_length=64)
     items: list[str] = Field(min_length=1, max_length=152)
+    item_ids: list[str] = Field(default_factory=list, max_length=152)
+    item_run: str | None = Field(default=None, max_length=32)
+    tax_item_id: str = Field(default='', max_length=64)
     terms: str = Field(default='', max_length=31)
     tax_item: str = Field(default='', max_length=31)
     taxable_code: str = Field(default='', max_length=3)

@@ -246,35 +246,48 @@ def confirm(request, kind, number, check_id):
         if (check.get('id') != check_id or check.get('state') not in ('matched','confirmed')
                 or check.get('scope') != scope):
             raise HTTPException(409, 'Review the returned QuickBooks transaction first.')
-        old = numbering._references(request).get(key, {})
-        if old and old.get('quickbooks_record_id') == check['txn'] and old.get('quickbooks_company_id') == scope:
-            return {'number':old['quickbooks_number']}
-        source, current = source_and_check(request, record, kind, number)
-        if any(check.get(k) != value for k,value in current.items()):
-            raise HTTPException(409, 'The document or account match changed. Review it again.')
-        details = {'source_hash':current['source_hash'], 'confirmed_by':request.state.auth_user['id']}
-        if kind == 'invoice':
-            folder = Path(request.app.state.data_dir) / 'pds_desktop_pdfs'
-            folder.mkdir(exist_ok=True)
-            with TemporaryDirectory(dir=folder) as tmp:
-                copy = Path(tmp) / 'invoice.pdf'
-                request.app.state.documents_store._write_pdf(copy, kind, source, check['reference'], desktop_confirmed=True)
-                sha = digest(copy.read_bytes())
-                os.replace(copy, folder/(sha+'.pdf'))
-            details.update(pdf_hash=current['pdf_hash'], numbered_pdf_sha256=sha)
-        result = numbering.verified_reference(request, kind=kind, doorks_number=number, company_id=scope,
-                    quickbooks_id=check['txn'], quickbooks_number=check['reference'], checked_against_provider=True,
-                    source_details=details)
-        check.update(state='confirmed', message='QuickBooks number confirmed.')
+        result=save_checked_reference(request,record,kind,number,check,request.state.auth_user['id'],'office')
         desktop._store(path, record)
-        return {'number':result['record']['quickbooks_number']}
+        return result
+
+
+def save_checked_reference(request, record, kind, number, check, actor, method):
+    key=kind+':'+number
+    scope=directory.company_scope(record)
+    old = numbering._references(request).get(key, {})
+    if old and old.get('quickbooks_record_id') == check['txn'] and old.get('quickbooks_company_id') == scope and old.get('quickbooks_number') == check['reference']:
+        check.update(state='confirmed', message='QuickBooks number confirmed.')
+        return {'number':old['quickbooks_number']}
+    source, current = source_and_check(request, record, kind, number)
+    if any(check.get(k) != value for k,value in current.items()):
+        raise HTTPException(409, 'The document or account match changed. Review it again.')
+    details = {'job_id':str(source.get('job_id') or ''), 'source_hash':current['source_hash'], 'confirmed_by':actor, 'confirmation_method':method}
+    if kind == 'invoice':
+        folder = Path(request.app.state.data_dir) / 'pds_desktop_pdfs'
+        folder.mkdir(exist_ok=True)
+        with TemporaryDirectory(dir=folder) as tmp:
+            copy = Path(tmp) / 'invoice.pdf'
+            request.app.state.documents_store._write_pdf(copy, kind, source, check['reference'], desktop_confirmed=True)
+            sha = digest(copy.read_bytes())
+            os.replace(copy, folder/(sha+'.pdf'))
+        details.update(pdf_hash=current['pdf_hash'], numbered_pdf_sha256=sha)
+    result = numbering._store_verified_reference(request, kind=kind, doorks_number=number, company_id=scope,
+                quickbooks_id=check['txn'], quickbooks_number=check['reference'], checked_against_provider=True,
+                source_details=details)
+    check.update(state='confirmed', message='QuickBooks number confirmed.')
+    return {'number':result['record']['quickbooks_number']}
 
 
 def annotate(rows, kind, request):
+    from app.services.pds_desktop_references import document_aliases
+    aliases = document_aliases(request)
     refs = scoped_refs(request)
     key = 'number' if kind == 'invoice' else 'po_number'
     for row in rows:
-        ref = refs.get(kind+':'+str(row.get(key) or ''))
+        doc_key=kind+':'+str(row.get(key) or '')
+        ref = refs.get(doc_key)
+        if not ref and doc_key in aliases and (kind != 'invoice' or row.get('type') == 'invoice'):
+            row['quickbooks_returned_number']=aliases[doc_key]['number']
         if ref and (kind != 'invoice' or row.get('type') == 'invoice'):
             changed = source_hash(kind, row) != ref.get('source_hash')
             row['quickbooks_number'] = ref['quickbooks_number']

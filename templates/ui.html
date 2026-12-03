@@ -6,7 +6,7 @@
   <title>Doorks</title>
   <link rel="stylesheet" href="/static/style.css?v=__CSS_ASSET_VERSION__" />
   <link rel="stylesheet" href="/static/doorks_visual_polish.css?v=122" />
-  <link rel="stylesheet" href="/static/pds_quickbooks_hub.css?v=640" />
+  <link rel="stylesheet" href="/static/pds_quickbooks_hub.css?v=642" />
   <link rel="stylesheet" href="/static/sdc_accounting_606.css?v=606" />
   <link rel="stylesheet" href="/static/pds_document_activity_610.css?v=610" />
   <link rel="stylesheet" href="/static/pds_document_editor_610.css?v=625" />
@@ -231,17 +231,33 @@
 
     <section class="workspace">
       <div class="workspace-hd">
-        <div class="workspace-title" id="workspaceTitle">Calendar</div>
+        <button type="button" class="btn" id="workspaceMenuBack" aria-label="Back to navigation">Menu</button>
+        <div class="workspace-title" id="workspaceTitle" tabindex="-1">Calendar</div>
         <div class="workspace-actions" id="workspaceActions"></div>
       </div>
       <div class="workspace-bd" id="workspaceBody"></div>
     </section>
   </main>
 
-  <script src="/static/doorks_operation_feedback.js?v=MOSES_5_57"></script>
+  <dialog id="mosesPhoneSetup" class="pds635-review" aria-labelledby="mosesPhoneHeading">
+    <h3 id="mosesPhoneHeading">Open Moses from your iPhone</h3>
+    <ol>
+      <li>Copy the link below. In Apple Shortcuts, create a shortcut named <strong>Moses</strong> with the <strong>Open URLs</strong> action and paste the link.</li>
+      <li>Touch and hold your Lock Screen, choose <strong>Customize</strong>, then <strong>Lock Screen</strong>. Add the <strong>Shortcut</strong> control and choose <strong>Moses</strong>.</li>
+      <li>Tap the control, unlock when prompted, then tap <strong>Dictate</strong> in Moses. You can remove the control in the same Lock Screen settings.</li>
+    </ol>
+    <label>Shortcut link <input id="mosesPhoneUrl" class="input" type="url" readonly></label>
+    <p id="mosesPhoneStatus" class="hint" role="status"></p>
+    <form method="dialog" class="pds635-actions">
+      <button id="mosesPhoneCopy" class="btn btn-orange" type="button">Copy link</button>
+      <button class="btn">Done</button>
+    </form>
+  </dialog>
+
+  <script src="/static/doorks_operation_feedback.js?v=646"></script>
   <script src="/static/moses_identity_review.js?v=611"></script>
-  <script src="/static/pds_intake_dictation_611.js?v=611"></script>
-  <script src="/static/pds_parts_browser_611.js?v=611"></script>
+  <script src="/static/pds_intake_dictation_611.js?v=646"></script>
+  <script src="/static/pds_parts_browser_611.js?v=643"></script>
   <script src="/static/moses_document_match.js?v=1"></script>
   <script src="/static/moses_document_changes.js?v=1"></script>
   <link rel="stylesheet" href="/static/sdc_order_tickets_603.css?v=603" />
@@ -255,19 +271,25 @@
   <script src="/static/moses_recorder.js?v=629"></script>
   <script src="/static/pds_sick_call.js?v=614"></script>
   <script src="/static/pds_estimate_defaults.js?v=625"></script>
-  <script src="/static/pds_workflows_617.js?v=628"></script>
+  <script src="/static/pds_workflows_617.js?v=646"></script>
   <link rel="stylesheet" href="/static/pds_dispatch_visits.css?v=628" />
   <script src="/static/pds_dispatch_visits.js?v=625"></script>
-  <link rel="stylesheet" href="/static/moses_quick_talk.css?v=637" />
-  <script src="/static/moses_wake_voice.js?v=637"></script>
-  <script src="/static/moses_quick_talk.js?v=637"></script>
+  <link rel="stylesheet" href="/static/moses_quick_talk.css?v=646" />
+  <script src="/static/moses_wake_voice.js?v=646"></script>
+  <script src="/static/moses_spoken_text.js?v=643"></script>
+  <script src="/static/moses_quick_talk.js?v=646"></script>
   <link rel="stylesheet" href="/static/pds_business_mail.css?v=630" />
   <script src="/static/pds_business_mail.js?v=630"></script>
   <link rel="stylesheet" href="/static/pds_data_center_631.css?v=632" />
-  <script src="/static/pds_office_review_635.js?v=635"></script>
-  <link rel="stylesheet" href="/static/pds_office_review_635.css?v=635" />
+  <script src="/static/pds_calendar_tasks.js?v=647"></script>
+  <script src="/static/pds_office_review_635.js?v=642"></script>
+  <link rel="stylesheet" href="/static/pds_office_review_635.css?v=647" />
   <script src="/static/pds_data_center_631.js?v=632"></script>
-  <script src="/static/pds_desktop_matches.js?v=641"></script>
+  <script src="/static/pds_desktop_item_picker.js?v=642"></script>
+  <script src="/static/pds_desktop_matches.js?v=643"></script>
+  <link rel="stylesheet" href="/static/pds_field_forms.css?v=645" />
+  <script src="/static/pds_field_forms.js?v=645"></script>
+  <link rel="stylesheet" href="/static/workspace_646.css?v=647" />
   <script src="/static/app.js?v=__APP_ASSET_VERSION__"></script>
 <link rel="stylesheet" href="/static/pds_accounting_tickets.css?v=622"/><script src="/static/pds_financial_report.js?v=622" defer></script><script src="/static/pds_accounting_tickets.js?v=635" defer></script><script src="/static/moses_part_dispatch.js?v=1" defer></script>
 <script src="/static/moses_drafts.js?v=619" defer></script><script src="/static/moses_action_center.js?v=619" defer></script>

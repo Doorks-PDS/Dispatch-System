@@ -151,6 +151,10 @@ def _confirmed_number(request, requested, field, anchors=(), *, single_line=True
                 # establish how the amount is distributed between the items.
                 continue
             if field == "quantity":
+                if single_line:
+                    revised = re.fullmatch(r"(?:(?:actually|please)[, ]+)?make (?:it|that) (" + _NUMBER + r") (?:units?|pieces?)[.!? ]*",clause.strip(),re.I)
+                    if revised:
+                        found.append(float(revised[1]))
                 patterns = [r"\b(?:qty|quantity)\s*(?:is\s*|of\s*|to\s*|[:=]\s*)?(" + _NUMBER + r")\b"]
                 # Exact SKU/item text after a count, e.g. "2 x MLRK1-AR".
                 for anchor in anchors:

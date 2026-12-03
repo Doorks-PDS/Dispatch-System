@@ -1,0 +1,74 @@
+/* The signed-in workspace shares its controls and spacing across older and newer panels. */
+main.layout {
+  --workspace-line:#dce3e8;
+  --workspace-radius:12px;
+  --workspace-gap:.65rem;
+}
+.workspace :where(input,select,textarea,button), .sidebar :where(input,select,button) {font-family:inherit}
+.workspace .card, .sidebar .panel {border-radius:var(--workspace-radius);border-color:var(--workspace-line)}
+.workspace :where(.workspace-actions,.pds-day-reminders,.document-activity-actions,.crew-review-actions) {
+  align-items:center;gap:var(--workspace-gap);flex-wrap:wrap;
+}
+.workspace :where(.input), .workspace-actions .btn, .crew-review-actions .btn {box-sizing:border-box;max-width:100%}
+:where(main.layout, #workspaceMosesPanel, .moses-quick-dock) :is(button,summary,a,input,textarea,select):focus-visible {
+  outline:2px solid #246454;outline-offset:2px
+}
+#workspaceMosesPanel .moses-chat-line[data-author=moses] {
+  position:relative;padding:12px 14px 12px 44px!important;line-height:1.55;box-sizing:border-box;
+  max-width:96%;border-color:#d6e4df;border-radius:14px!important;box-shadow:none;
+}
+#workspaceMosesPanel .moses-chat-line[data-author=you] {box-shadow:none;line-height:1.45}
+.moses-reply-icon {
+  position:absolute;top:12px;left:10px;width:24px;height:24px;display:inline-grid;place-items:center;
+  border-radius:8px;line-height:1;color:#235c50;background:#e6f2ed;font:700 16px/1 system-ui;
+}
+.moses-reply-icon[data-kind=review] {color:#74400b;background:#fff1dc}
+#workspaceMosesPanel .moses-schedule-stop {
+  width:100%;padding:9px 0;text-align:left;font:inherit;color:#234b40;border-radius:0;white-space:normal
+}
+#workspaceMosesPanel .moses-read-reply {display:block;width:max-content;max-width:100%;margin-top:8px}
+#workspaceMosesPanel .moses-orb-row .moses-wake-hint:not(:empty):not([hidden]){
+  display:block;font-size:12px;line-height:1.4;
+}
+#workspaceMosesPanel[data-mode=thinking] .moses-orb-row strong::after {
+  display:inline-block;content:"";width:10px;height:10px;margin-left:8px;border:2px solid #b7cbc4;
+  border-top-color:#225b4b;border-radius:100%;animation:moses-thinking-turn .85s linear infinite;
+}
+@keyframes moses-thinking-turn {to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){
+  #workspaceMosesPanel[data-mode=thinking] .moses-orb-row strong::after{animation:none}
+  #workspaceMosesPanel .moses-orb,.moses-quick-dock .moses-orb{animation:none!important}
+}
+@media(max-width:700px){
+  .workspace .calendar-top,.workspace .cal-left {flex-wrap:wrap;gap:6px}
+  .workspace .calendar-top .cal-left {flex:1 0 100%}
+  .workspace .calendar-top>button{min-width:0;max-width:100%}
+  .workspace .pds-data-center :where(input, select, .btn) {box-sizing:border-box;max-width:100%;min-width:0}
+  .workspace .pds-data-center :where(header,.workspace-actions) {flex-wrap:wrap}
+  #workspaceMosesPanel .moses-chat-line[data-author=moses] {max-width:100%;padding-left:39px!important}
+  .moses-reply-icon {left:8px;width:22px;height:22px}
+}
+
+.moses-reply-icon svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#workspaceMosesPanel .moses-composer-bar .moses-compose-row {align-items:center}
+#workspaceMosesPanel .moses-compose-row .moses-voice-inline {flex:1 1 auto}
+#workspaceMosesPanel .moses-compose-row .moses-attach {
+  display:inline-grid;place-items:center;flex:none;width:40px;height:40px;padding:0;
+  border:1px solid #e8c6a2;border-radius:50%;background:transparent;color:#97501b;
+}
+#workspaceMosesPanel .moses-attach .moses-reply-icon {position:static;background:none;color:inherit}
+#workspaceMosesPanel .moses-attach .moses-reply-icon svg {width:19px;height:19px}
+#workspaceMosesPanel .moses-attach[hidden], #workspaceMosesPanel .moses-file-tools:has(button[hidden]) {display:none}
+#workspaceMosesPanel .moses-file-tools button {overflow-wrap:anywhere;text-align:left}
+@media(max-width:700px){
+  .workspace .payroll-period-controls {grid-template-columns:minmax(0,1fr)}
+  .payroll-period-controls > div {min-width:0}
+  .workspace .payroll-period-controls input {width:100%;box-sizing:border-box;min-width:0;max-width:100%}
+  .workspace .pds-data-center .card {box-sizing:border-box;max-width:100%;min-width:0}
+}
+
+#workspaceMenuBack{display:none}
+@media(max-width:1024px){
+  body:not(.doorks-logged-out) #workspaceMenuBack{display:inline-flex;align-items:center;min-height:40px}
+  main.layout .workspace-hd,main.layout>.sidebar{scroll-margin-top:5rem}
+}

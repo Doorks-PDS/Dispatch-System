@@ -8,8 +8,8 @@ def test_completion_form_records_explicit_stock_only_after_saving():
     assert 'class="pds-parts-used-panel"' in segment
     assert 'cf_parts_matches' in segment
     assert 'cf_parts_other' in segment
-    assert "savedForm = await apiAddCompletion(job.id, payload);" in segment
-    assert segment.index('savedForm = await apiAddCompletion(job.id, payload);') < segment.index("fetchJSON('/pds-van-stock/completion-usage'")
+    assert "savedForm = await apiAddCompletion(job.id, payload, requestId);" in segment
+    assert segment.index('savedForm = await apiAddCompletion(job.id, payload, requestId);') < segment.index("fetchJSON('/pds-van-stock/completion-usage'")
     assert 'Quantities are checked against van stock' in segment
     assert 'vanUsage.labels.get(i.part_id)' in segment
     assert 'byPart.set(id,(byPart.get(id)||0)+amount)' in segment

@@ -147,7 +147,7 @@
         const result=await request('/pds-scheduling/paperwork/team');if(ticket!==sequence)return;
         body.replaceChildren();body.append(el('p','As of '+result.date,'hint'));
         const groups=result.groups.map(g=>({...g,short:g.name.replace(/^(\S+).* (\S)\S*$/,'$1 $2.')}));
-        if(result.shared.length)groups.push({short:'Unassigned office work',tasks:result.shared});
+        if(result.shared.length)groups.push({short:'Unassigned',tasks:result.shared});
         if(!groups.length)body.append(el('p','Everyone is caught up.'));
         for(const g of groups){
           const group=el('details',null,'pds635-details');const counts={};
@@ -156,6 +156,9 @@
           group.append(el('summary',g.short+' · '+Object.entries(counts).map(([k,n])=>n+' '+k+(k==='completion'||k==='recommendation'?' form':'')+(n===1?'':'s')).join(' · ')));
           for(const t of g.tasks){
             const label=[t.date,t.customer,t.number&&'#'+t.number,kind(t)].filter(Boolean).join(' · ');
+            if(t.kind==='task'){
+              group.append(button(label,()=>window.PDSCalendarTasks.edit(t,true,()=>{box.open=false;setTimeout(()=>{box.open=true;},0);})));continue;
+            }
             group.append(t.job_id?button(label,event=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:t.job_id,trigger:event.currentTarget}}))):el('p',label));
           }
           body.append(group);

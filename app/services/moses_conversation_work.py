@@ -98,7 +98,7 @@ def completion(request, t, m, job, commit):
             fields[wait] = m
         d.update(fields)
         if wait == "technician_name" or re.search(r"\btech(?:nician)?\s*[:=]", m, re.I):
-            who, _ = employee(request, m)
+            who, _ = employee(request, m, mine=bool(re.fullmatch(r"(?:me|myself|i did)[.! ]*",m,re.I)))
             if who:
                 d["technician_name"] = who["name"]
         elif "technician_name" not in d:
@@ -370,13 +370,17 @@ def correspondence(request, t, m, job, commit):
         t.pop("proposal", None)
         t["review"] = False
     d["channel"] = eta_tools.channel(m,d.get("channel"))
+    # A future promise in the dictated message is not a request to attach a file now.
+    attachment_instruction = re.sub(r"\b(?:we|I) (?:will|can) (?:attach|enclose)\b[^.!?]*", "", m, flags=re.I) if t.get("wait")=="body" else m
     attached = eta_tools.ATTACH.search(m)
+    if attached and not eta_tools.ATTACH.search(attachment_instruction):
+        attached = None
     if re.search(r"\b(?:without (?:the |an? )?attachment|remove (?:the |that )?attachment)\b",m,re.I):
         d.pop("attachment",None)
     elif attached:
         d["attachment"]=attached[2] or attached[1]
         m=(m[:attached.start()]+m[attached.end():]).rstrip(" ,.")
-    elif re.search(r"\b(?:attach|enclose)(?:ing|ed)?\b",m,re.I):
+    elif re.search(r"\b(?:attach|enclose)(?:ing|ed)?\b",attachment_instruction,re.I):
         return ask(t,"attachment","Which saved invoice or estimate PDF should I attach? You can also say “without the attachment”.")
     if d["channel"]=="sms" and (kind=="send" or d.get("attachment") or d.get("cc") or re.search(r"\bcc\b",m,re.I)):
         return ask(t,"channel","Text supports the service message only. Say email to include the attachment or CC.")
@@ -494,7 +498,11 @@ def correspondence(request, t, m, job, commit):
         body = clause[1] if clause else ""
     if not body and t.get("wait") == "body" and not envelope_only:
         body = m
+    from app.services import moses_service_email as service_email
     previous_body=d.get("body","")
+    if previous_body and service_email.STYLE.fullmatch(m) and d["channel"] == "email":
+        envelope_only = True
+        body = ""
     if not envelope_only:
         body=eta_tools.wording(m,body,previous_body)
         if not body and not previous_body:
@@ -539,6 +547,13 @@ def correspondence(request, t, m, job, commit):
             d["body"] = f"Your service visit is scheduled for {date_label}{when}."
     if not d.get("body"):
         return ask(t, "body", "What would you like me to tell the customer?")
+    note = d["body"]
+    drafting_notice = ""
+    if d["channel"] == "email":
+        note,drafting_notice = service_email.draft(d,m)
+        if not note.strip() or len(note) > 1530:
+            return ask(t,"body","Please give me a shorter service summary for the customer email.")
+    receipt_note = ("\n\n"+drafting_notice) if drafting_notice else ""
     if d.get("attachment"):
         doc_type="invoice" if re.search(r"invoice|^JS",d["attachment"],re.I) else "estimate"
         candidates=[r["number"] for r in request.app.state.documents_store.list_documents(job_id=job["id"]) if r.get("job_id")==job["id"] and r.get("type")==doc_type and r.get("number")]
@@ -549,31 +564,33 @@ def correspondence(request, t, m, job, commit):
         recipients={"to":[recipient]}
         if d.get("cc"):
             recipients["cc"]=[d["cc"]]
-        p=mail.propose(request,doc_type,number,recipients,service_note=d["body"])["proposal"]
+        p=mail.propose(request,doc_type,number,recipients,service_note=note)["proposal"]
         t.update(proposal=p["id"],delivery_service="pdf")
         d.update(number=number,to=p["to"])
         eligible=job.get("status") in ({"Quote","Complete/Quote","To Be Quoted"} if doc_type=="estimate" else {"Complete","Complete/Quote","To Be Invoiced"})
         effect=("On provider acceptance, Job Flow moves to "+("Quote Sent." if doc_type=="estimate" else "Done.")) if eligible else ""
-        return review(t,"Email "+p["to"]+"\nCC: "+str(p.get("cc") or "none")+"\nAttachment: "+p["filename"]+"\n"+p["subject"]+"\n"+p["text"]+"\n"+effect)
+        return review(t,"Email "+p["to"]+"\nCC: "+str(p.get("cc") or "none")+"\nAttachment: "+p["filename"]+"\n"+p["subject"]+"\n"+p["text"]+"\n"+effect+receipt_note)
     if d["channel"]=="sms":
         p=sms.propose(request,job["id"],recipient,"Priority Door Systems: "+d["body"])["proposal"]
         t.update(proposal=p["id"],delivery_service="sms")
         d["to"]=p["phone"]
         return review(t,"Text "+p["phone"]+" · "+job["customer"]+"\n"+p["message"])
     t["delivery_service"]="email"
+    polished = (d.get("drafted_email") or {}).get("source") == d["body"] and d.get("exact_email") != d["body"]
+    customer_message = "Hello,\n\n"+note+service_email.SIGNATURE if polished else "Priority Door Systems: "+note
     p = notify.propose(
         request,
         job["id"],
         recipient,
         "eta" if re.search(r"way|heading|arriv", d["body"], re.I) else "custom",
         "Service update · Job #" + str(job["job_number"]),
-        "Priority Door Systems: " + d["body"],
+        customer_message,
         cc=d.get("cc",""),
     )["proposal"]
     t["proposal"] = p["id"]
     d["to"] = recipient
     return review(
-        t, "Email " + p["recipient"] + ("\nCC: " + p["cc"] if p.get("cc") else "") + "\n" + p["subject"] + "\n" + p["message"]
+        t, "Email " + p["recipient"] + ("\nCC: " + p["cc"] if p.get("cc") else "") + "\n" + p["subject"] + "\n" + p["message"] + receipt_note
     )
 
 

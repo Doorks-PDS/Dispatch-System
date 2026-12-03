@@ -88,6 +88,22 @@ def schedule_crew(request, task, message, commit):
         d["site"] = site
     else:
         raw_crew = message if wait == "names" else ""
+    swap = re.fullmatch(r"(?:actually[, ]+)?(?:use|put|assign) (.+?) (?:instead of|in place of) (.+?)[.!?]*",message,re.I)
+    reverse = re.fullmatch(r"(?:actually[, ]+)?(?:replace|swap) (.+?) (?:with|for) (.+?)[.!?]*",message,re.I)
+    if (swap or reverse) and d.get("crew") and not assignment:
+        incoming, outgoing = (swap[1],swap[2]) if swap else (reverse[2],reverse[1])
+        roster = scheduler._people(request)
+        old = crew_member(outgoing, [p for p in roster if p["id"] in d["crew"]])
+        new = crew_member(incoming, roster)
+        if len(new) != 1 or len(old) != 1:
+            d.pop("unresolved",None)
+            return ask(task,"names","Which technicians should be on the revised crew? Give me the full crew so I keep the right people.")
+        if new[0]["id"] in d["crew"] and new[0]["id"] != old[0]["id"]:
+            return ask(task,"names","That technician is already on the crew. Who should be on the final crew?")
+        by_id = {p["id"]:p["name"] for p in roster}
+        if any(i not in by_id for i in d["crew"]):
+            return ask(task,"names","The roster changed. Who should be on the revised crew?")
+        raw_crew = " and ".join(new[0]["name"] if i == old[0]["id"] else by_id[i] for i in d["crew"])
     if task.get("review") and not (assignment or notes) and not raw_crew:
         correction = re.fullmatch(r"(?:actually[, ]+)?(?:just |only |use |change (?:the )?crew to )(.+?)(?: instead| only)?[.!?]*", message, re.I)
         if correction and not dispatch_request.STOP.search(message):
@@ -95,6 +111,9 @@ def schedule_crew(request, task, message, commit):
     if schedule.DAY.search(message):
         d["day"] = schedule.day_from(message)
     day = d.get("day")
+    cardinal_order=re.search(r"\b(?:job|stop)\s+(?:number\s+)?(one|two|three)\b",message,re.I)
+    if cardinal_order:
+        d["order"]={"one":1,"two":2,"three":3}[cardinal_order[1].lower()]
     order = dispatch_request.STOP.search(message)
     if order:
         d["order"] = dispatch_request.STOP_NUMBERS[order[1].casefold()]

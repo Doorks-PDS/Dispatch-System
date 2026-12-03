@@ -46,6 +46,9 @@ def connection(request):
         db.row_factory = sqlite3.Row
         db.execute('CREATE TABLE IF NOT EXISTS names (run TEXT, entity TEXT, id TEXT, search TEXT, data TEXT, PRIMARY KEY(run,entity,id))')
         db.execute('CREATE TABLE IF NOT EXISTS links (company TEXT, kind TEXT, local TEXT, remote TEXT, actor TEXT, approved TEXT, PRIMARY KEY(company,kind,local), UNIQUE(company,kind,remote))')
+        db.execute("""CREATE TABLE IF NOT EXISTS desktop_items (
+            run TEXT, id TEXT, name TEXT, full_key TEXT, leaf_key TEXT, part TEXT, part_key TEXT,
+            category TEXT, tax_rate TEXT, description TEXT, description_key TEXT, PRIMARY KEY(run,id))""")
         yield db
 
 
@@ -68,8 +71,12 @@ def query(session):
     ET.SubElement(rq, 'MaxReturned').text = str(PAGE)
     if not session['cursor']:
         ET.SubElement(rq, 'ActiveStatus').text = 'ActiveOnly'
-    tags = ['ListID','Name','IsActive','CompanyName','Contact','Phone','Email']
-    tags += ['FullName','Sublevel','ParentRef','BillAddress'] if entity == 'Customer' else ['VendorAddress']
+    if entity == 'Item':
+        from app.services import pds_desktop_items as items
+        tags = items.READ_FIELDS
+    else:
+        tags = ['ListID','Name','IsActive','CompanyName','Contact','Phone','Email']
+        tags += ['FullName','Sublevel','ParentRef','BillAddress'] if entity == 'Customer' else ['VendorAddress']
     for tag in tags:
         ET.SubElement(rq, 'IncludeRetElement').text = tag
     return pds_qbxml.serialize(root)
@@ -102,8 +109,12 @@ def consume(request, record, session, root):
     if rs.tag != entity+'QueryRs' or rs.get('requestID') != str(session['sequence']):
         raise ValueError('Unrelated list response')
     code = rs.get('statusCode')
-    rows = rs.findall(entity+'Ret')
-    if code not in ('0','1') or (code == '1' and (rows or rs.get('statusSeverity','').casefold() != 'info')):
+    rows = list(rs) if entity == 'Item' else rs.findall(entity+'Ret')
+    if entity == 'Item' and code == '500' and not rows and rs.get('statusSeverity','').lower() == 'warn':
+        code = '1'
+    elif entity == 'Item' and rs.get('statusSeverity','').lower() != 'info':
+        raise ValueError('Incomplete item list')
+    if code not in ('0','1') or (code == '1' and (rows or (entity != 'Item' and rs.get('statusSeverity','').casefold() != 'info'))):
         raise ValueError('Unsuccessful list response')
     remaining = int(rs.get('iteratorRemainingCount', '0' if code == '1' else '-1'))
     if remaining < 0 or len(rows) > PAGE or (remaining and not rows):
@@ -116,6 +127,12 @@ def consume(request, record, session, root):
         UUID(cursor.strip('{}'))
         if session['cursor'] and cursor != session['cursor']:
             raise ValueError('Iterator changed')
+    if entity == 'Item':
+        from app.services import pds_desktop_items as items
+        items.save_page(request, record, session, rows, remaining)
+        session.update(stage='page_ready' if remaining else 'verified', sequence=session['sequence']+1,
+                       cursor=cursor if remaining else '')
+        return '50' if remaining else '100'
     entries = [entry for row in rows if (entry := _entry(row, entity)) is not None]
     with connection(request) as db:
         for entry in entries:
@@ -306,7 +323,7 @@ def reference_for(request, record, kind, local, name):
 
 def annotate_matches(request, rows, kind):
     from app.services import pds_qbwc as desktop
-    prepared = [r for r in rows.values() if r.get('handoff_status') == 'prepared_for_review']
+    prepared = [r for r in rows.values() if r.get('handoff_status') == 'prepared_for_review' or (r.get('ready') and r.get('handoff_status') == 'not_prepared')]
     if not prepared or qb._mode(request) != 'desktop' or not database(request).exists():
         return
     with qb._lock(desktop._path(request)):

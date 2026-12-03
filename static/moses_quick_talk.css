@@ -31,3 +31,14 @@ body[data-platform="pds"]:has(.overlay [data-moses-document-job]) #workspaceMose
 .moses-wake-switch[aria-checked=true],.moses-wake-indicator {background:#e6f5ee;border-color:#59977f}
 .moses-wake-hint {display:block;max-width:36em;color:#3d5b51;font:12px/1.4 system-ui}
 .moses-wake-hint:empty,.moses-wake-hint[hidden],.moses-wake-switch[hidden] {display:none}
+
+body[data-platform="pds"]:has(#doc_type,#upoFields,#helper_view_job) .moses-quick-dock {right:auto;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom))}
+.moses-quick-dock[data-wake-state="capturing"] .moses-orb {outline:3px solid #22c58a;box-shadow:0 0 14px 5px #49d5ac;animation:mosesWakePulse 1.2s ease-in-out infinite alternate}
+@keyframes mosesWakePulse {to{box-shadow:0 0 20px 8px #52d8b9}}
+@media(prefers-reduced-motion:reduce){.moses-quick-dock[data-wake-state="capturing"] .moses-orb{animation:none}}
+
+.moses-quick-dock[data-wake-state="paused"] .moses-wake-indicator {background:#fff2cc;color:#513901}
+.moses-dictation-control {min-height:36px}
+@media(max-width:640px){
+  .moses-quick-dock:has(.moses-dictation-control:not([hidden])) {max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:flex-end}
+}

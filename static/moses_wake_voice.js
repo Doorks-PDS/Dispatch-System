@@ -1,9 +1,30 @@
 // Foreground, opt-in speech for the existing Moses conversation.
 (() => {
   'use strict';
-  const wake = /(?:^|[\s,.;!?])hey[, ]+moses\b[\s,.:;!?–—-]*/i;
-  const finish = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[, ]+send\s+chat[\s,.!?]*$/i;
-  function mount({host, dock, allowed, scope, context, busy, submit}) {
+  const wake = /(?:^|[\s,.;!?])hey[\s,.!?:–—-]+moses\b[\s,.:;!?–—-]*/i;
+  const finish = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[, ]+send\s+(?:chat|message)[\s,.!?]*$/i;
+  const pause = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[, ]+(?:stop|pause)\s+(?:the\s+)?message\b/i;
+  const resume = /(?:^|[\s,.;!?–—-])hey[\s,.!?-]+moses[, ]+(?:pick\s+back\s+up|resume(?:\s+(?:the\s+)?message)?)\b[\s,.:;!?–—-]*/i;
+  const fields = new WeakMap();
+  let controller;
+  function bind(options) {
+    const {button, textarea, action} = options;
+    if (!button || !textarea) return;
+    fields.set(textarea, options);
+    button.addEventListener('click', event => {
+      if (controller?.tap(options)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+    action?.addEventListener('click', () => controller?.finishField(options), true);
+  }
+  function visible(target) {
+    return !target || (target.button.isConnected && !target.button.disabled && !target.textarea.disabled &&
+      !target.button.closest('[hidden], details:not([open])') && target.button.getClientRects().length > 0 &&
+      (!target.active || target.active()));
+  }
+  function mount({host, dock, allowed, scope, context, busy, submit, onListening, defaultField}) {
     const Speech=window.SpeechRecognition || window.webkitSpeechRecognition;
     const button=document.createElement('button');
     const indicator=document.createElement('button');
@@ -16,16 +37,29 @@
     indicator.title='Turn off hands-free listening';
     hint.className='moses-wake-hint';
     hint.setAttribute('role','status');
+    const hold=document.createElement('button'), sendDraft=document.createElement('button');
+    hold.type=sendDraft.type='button';
+    hold.className=sendDraft.className='btn moses-dictation-control';
+    sendDraft.textContent='Send draft';
     host.append(button,hint);
+    dock.append(hold,sendDraft);
     dock.prepend(indicator);
     let enabled=false, checking=false, fallback=false, local=false, owner='', capture=null;
     let lastHey=false, epoch=0, session=null, timer=null, sending=false, startedAt=0, failures=0;
-    const set=(status='')=>{
+    const set=(status='', provisional=false)=>{
       button.setAttribute('aria-checked',String(enabled));
       button.textContent=checking?'Checking microphone…':fallback?'Use browser speech':enabled?'Hey Moses · On':'Hey Moses · Off';
       hint.textContent=status;
       indicator.hidden=!enabled;
-      indicator.textContent=capture?'Dictating · Off':enabled?'Mic on · Off':'';
+      const paused=!!capture?.paused;
+      const listening=!paused && (!!capture || provisional);
+      hold.hidden=sendDraft.hidden=!capture;
+      hold.textContent=paused?'Resume':'Pause';
+      sendDraft.textContent=capture?.target && !capture.target.chat?'Finish dictation':'Send draft';
+      onListening?.(listening);
+      dock.setAttribute('data-wake-state',paused?'paused':listening?'capturing':enabled?'waiting':'off');
+      indicator.textContent=paused?'Draft paused':listening?'Listening…':sending?'Sending…':enabled?'Hey Moses on':'';
+      indicator.setAttribute('aria-label', listening?'Listening to your command. Turn off hands-free speech':'Waiting for Hey Moses. Turn off hands-free speech');
     };
     function endSession() {
       const rec=session;
@@ -51,13 +85,68 @@
     function loop() {
       if (!enabled) return;
       if (!allowed() || owner!==scope() || document.hidden) { off();return; }
-      if (sending || busy() || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {
+      if (sending || blocked(capture?.target || fields.get(document.activeElement) || fields.get(defaultField?.())) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {
         if (capture) discard();
-        endSession();schedule();return;
+        endSession();if(!sending){set('Listening pauses during playback or while the message box contains a draft.');indicator.textContent='Mic paused';}
+        schedule();return;
       }
-      if (capture && (capture.context!==context() || Date.now()-startedAt>120000)) discard();
+      if (capture && (!valid() || (!capture.paused && Date.now()-startedAt>120000))) discard();
       if (!session) start();
       schedule();
+    }
+    function blocked(target=capture?.target) {
+      return busy(target);
+    }
+    function valid() {
+      return capture && capture.context===context() && visible(capture.target) && owner===scope() && !document.hidden && allowed();
+    }
+    function begin(target) {
+      capture={text:'', target, context:context(), paused:false, tail:''};
+      startedAt=Date.now();
+      set('Dictating. Say “Moses stop message” to pause or “Moses send message” to finish.');
+    }
+    function write(text, target) {
+      if (!text || !target) return;
+      const area=target.textarea;
+      if (target.insertTranscript) target.insertTranscript(text);
+      else area.value=[area.value.trimEnd(),text].filter(Boolean).join(' ');
+      area.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    function flush() {
+      if (capture.target && capture.text) {
+        write(capture.text,capture.target);
+        capture.text='';
+      }
+    }
+    function holdDraft() {
+      if (!valid()) {discard();return;}
+      flush();capture.paused=true;capture.tail='';
+      set('Draft paused. Say “Hey Moses, pick back up” to continue.');
+      if(capture.target?.status) capture.target.status.textContent='Dictation paused. Your notes are ready to edit.';
+    }
+    function continueDraft() {
+      if (!valid()) {discard();return;}
+      capture.paused=false;capture.tail='';startedAt=Date.now();
+      set('Dictating. Say “Moses send message” when you finish.');
+    }
+    function finishDraft(activate=true) {
+      if (!valid()) {discard();return;}
+      const {target,context:capturedContext}=capture;
+      const message=capture.text.trim();
+      flush();discard();endSession();
+      if (!activate || !(target ? target.textarea.value.trim() : message)) {schedule();return;}
+      sending=true;set(target && !target.chat?'Preparing draft…':'Sending to Moses…');
+      const generation=epoch;
+      Promise.resolve().then(()=>{
+        if (generation!==epoch || !enabled || document.hidden || owner!==scope() ||
+            capturedContext!==context() || blocked(target) || !visible(target)) return;
+        if (!target) return submit(message);
+        if (target.submit) return target.submit();
+        if (target.action && !target.action.disabled) target.action.click();
+        else if (target.status) target.status.textContent='Dictation added. Review the text.';
+      }).catch(()=>{if (generation===epoch) off('Check the draft before trying again.');}).finally(()=>{
+        if (generation===epoch) {sending=false;discard();schedule();}
+      });
     }
     function hear(raw) {
       let text=raw.trim();
@@ -69,42 +158,70 @@
         if (!match) return;
         lastHey=false;
         text=incoming.slice(match.index+match[0].length);
-        capture={text:'',context:context()};
-        startedAt=Date.now();
-        set('Dictating. Say “Moses, send chat” when you finish.');
+        const target=fields.get(document.activeElement) || fields.get(defaultField?.());
+        if (!visible(target) || blocked(target)) return;
+        begin(target);
       }
-      if (capture.context!==context()) {discard();return;}
+      if (!valid()) {discard();return;}
+      if (capture.paused) {
+        const phrase=[capture.tail,text].filter(Boolean).join(' ');
+        const restart=resume.exec(phrase) || wake.exec(phrase);
+        if (!restart) {
+          if (finish.exec(phrase)?.index===0) {finishDraft();return;}
+          // Keep only a possible command prefix. Ambient conversation never enters the draft.
+          capture.tail=phrase.match(/(?:\bhey(?:[\s,]+moses(?:[\s,]+pick(?:\s+back)?)?)?|\bmoses(?:[\s,]+send)?)\s*[,!.]?$/i)?.[0] || '';
+          return;
+        }
+        text=phrase.slice(restart.index+restart[0].length);
+        // The recognizer can split "Hey Moses pick back up" across events.
+        // Keep the prefix until the next words distinguish the command from dictation.
+        if (!resume.test(restart[0]) && /^(?:pick(?:\s+back)?)?$/i.test(text.trim())) {
+          capture.tail=phrase.slice(restart.index).trim();
+          if (!text.trim()) set('Ready to resume. Continue your message.');
+          return;
+        }
+        continueDraft();
+      }
       capture.text=[capture.text,text].filter(Boolean).join(' ');
-      const end=finish.exec(capture.text);
-      if (capture.text.length>6050) {discard();set('Turn was too long. Start a shorter turn with “Hey Moses”.');return;}
-      if (!end) return;
-      const message=capture.text.slice(0,end.index).trim().replace(/[,;:]+$/,'').trim();
-      const capturedContext=capture.context;
-      discard();
-      if (!message || message.length>6000) return;
-      sending=true;endSession();set('Sending to Moses…');
-      const generation=epoch;
-      Promise.resolve().then(()=>{
-        if (generation===epoch && enabled && !document.hidden && owner===scope() && capturedContext===context() && !busy())
-          return submit(message);
-      }).catch(()=>{if (generation===epoch) off('Open Moses to check your latest turn.');}).finally(()=>{
-        if (generation===epoch) {sending=false;discard();schedule();}
-      });
+      // Dictation engines may join a pause, background speech and a resume into
+      // one unpunctuated result. Only the portions while dictating belong in the draft.
+      const stop=pause.exec(capture.text);
+      const remaining=stop ? capture.text.slice(stop.index+stop[0].length).replace(/^[\s,.!?;]+/, '') : '';
+      const end=stop || finish.exec(capture.text);
+      if (end) capture.text=capture.text.slice(0,end.index).trim().replace(/[,;:]+$/,'').trim();
+      const target=capture.target;
+      const limit=target?.textarea.maxLength>0?target.textarea.maxLength:target && !target.chat?30000:6000;
+      if (capture.text.length+(target?.textarea.value.length||0)>limit) {
+        discard();set('Dictation limit reached. Review the field before continuing.');return;
+      }
+      if (stop) {
+        holdDraft();
+        if (remaining) hear(remaining);
+      }
+      else if (end) finishDraft();
+      else set(capture.text?'Dictating · '+capture.text:'Dictating. Say “Moses send message” when you finish.');
     }
     function start() {
       let rec;
       try {
         rec=new Speech();
         if (local) rec.processLocally=true;
-        rec.lang='en-US';rec.continuous=true;rec.interimResults=false;session=rec;
+        rec.lang='en-US';rec.continuous=true;rec.interimResults=true;session=rec;
         let cursor=0;
         const began=Date.now();
         rec.onresult=e=>{
           if (rec!==session || !enabled) return;
           if (document.hidden || !allowed() || owner!==scope()) {off();return;}
-          if (busy() || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {discard();endSession();return;}
+          if (blocked(capture?.target || fields.get(document.activeElement) || fields.get(defaultField?.())) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {discard();endSession();return;}
           for (let i=Math.max(cursor,e.resultIndex);i<e.results.length && rec===session;i++) {
-            if (!e.results[i].isFinal) break;
+            if (!e.results[i].isFinal) {
+              const partial=Array.from(e.results).slice(i).map(part=>part[0].transcript).join(' ');
+              if (capture?.paused) break;
+              const detected=wake.test((lastHey?'hey ':'')+partial);
+              if(capture || detected)set('Listening… '+(capture?.text || '')+' '+partial,true);
+              else set('Listening for “Hey Moses”.');
+              break;
+            }
             cursor=i+1;failures=0;
             hear(e.results[i][0].transcript);
           }
@@ -117,10 +234,12 @@
         rec.onend=()=>{
           if (rec!==session) return;
           session=null;
+          if(!capture)set('Listening for “Hey Moses”.');
           if (Date.now()-began<1000 && ++failures>=3) off('The browser ended listening. Tap Hey Moses to try again.');
           else schedule();
         };
         rec.start();
+        if(!capture)set('Listening for “Hey Moses”.');
       } catch (_) {off('Microphone unavailable. Use the orb to dictate.');}
     }
     async function toggle() {
@@ -146,11 +265,34 @@
       }
       local=onDevice;fallback=false;enabled=true;owner=scope();discard();loop();
     }
+    hold.onclick=()=>capture?.paused?continueDraft():holdDraft();
+    sendDraft.onclick=()=>finishDraft();
+    controller={
+      tapChat() {
+        if (!enabled || sending || !allowed() || blocked()) return false;
+        if (capture && !capture.target && valid()) finishDraft();
+        else {if (valid()) flush();begin(null);}
+        return true;
+      },
+      tap(target) {
+        if (!enabled || sending || !allowed() || !visible(target) || blocked(target)) return false;
+        if (capture?.target===target && valid()) {
+          if (capture.paused) continueDraft(); else holdDraft();
+        } else {
+          if (valid()) flush();
+          begin(target);
+        }
+        return true;
+      },
+      finishField(target) {
+        if (enabled && capture?.target===target) finishDraft(false);
+      }
+    };
     button.onclick=toggle;indicator.onclick=()=>off();
     document.addEventListener('visibilitychange',()=>{if (document.hidden) off();});
     window.addEventListener('pagehide',()=>off());
     set();
     return {off, sync(){button.hidden=hint.hidden=!allowed();if (!allowed()||enabled && owner!==scope()) off();}};
   }
-  window.MosesWakeVoice={mount};
+  window.MosesWakeVoice={mount,bind,tapChat:()=>controller?.tapChat()};
 })();

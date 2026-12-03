@@ -3,7 +3,7 @@ import re
 
 NEXT = re.compile(r"(?:please )?(?:start (?:the )?next (?:request|task)|next (?:request|task)|continue (?:with|to) (?:the )?next (?:request|task))[.! ]*",re.I)
 CLEAR = re.compile(r"(?:cancel|clear|drop) (?:the |my )?(?:remaining|queued) (?:requests|tasks)[.! ]*",re.I)
-JOIN = re.compile(r"(?:[.;]\s*(?:and\s+)?(?:also[, ]+|separately[, ]+|after that[, ]+)?|,?\s+(?:(?:and\s+)?(?:also|separately|after that)|and(?: then)?)[, ]+)(?=(?:(?:can|could|would) you |please )?(?:draft|prepare|create|make|update|change|record|log|export|attach|upload|schedule|move|file|request|show|list|calculate|check)\b)",re.I)
+JOIN = re.compile(r"(?:[.;]\s*(?:and\s+)?(?:also[, ]+|separately[, ]+|after that[, ]+)?|,?\s+(?:(?:and\s+)?(?:also|separately|after that|then)|and(?: then)?)[, ]+)(?=(?:(?:can|could|would) you |please )?(?:draft|prepare|create|make|update|change|record|log|export|attach|upload|schedule|move|file|request|show|list|calculate|check)\b)",re.I)
 SUPPORTED = {"estimate","invoice","purchase_order","ticket_detail","ticket_contact","ticket_po","personal_leave",
              "personal_timecard","form","schedule","move","attachment","supplier_bill","report_csv","warranty_callback",
              "reminder_notes","reception_intake","business_email","update","dispatch_board","supplier_quotes",
@@ -15,6 +15,17 @@ def label(kind):
     return LABEL.get(kind,kind.replace("_"," "))
 
 def split(message, intent):
+    # Dictated scheduling often gives the site first and the crew after "set up".
+    # Expand each independent visit into the same reviewed single-visit flow.
+    def assignments(text):
+        text=re.sub(r"^(?:help me )?(?:set|set up|plan) (?:some |the )?schedules? for (?:tomorrow|today)[.,]\s*", "",text,flags=re.I)
+        pattern=(r"(?:^|(?<=then ))(?:for )?(?:the )?([^,.;]+?) job "
+                 r"(?:that['’]s )?on (tomorrow|today)(?:['’]s date)?[, ]+"
+                 r"set up ([^,.;]+?) for (?:their|the) (first|second|third) job")
+        return re.sub(pattern,lambda m:"Schedule "+m[3]+" for the "+m[1]+" job on "+m[2]+" as their "+m[4]+" job",text,flags=re.I)
+    if re.search(r"\band then (?:for|move|reschedule)\b",message,re.I):
+        message=assignments(message)
+    message=re.sub(r"\bAnd then I (?:want|need) to (?:add|create) another job\b", "and then create a new job",message,flags=re.I)
     if not JOIN.search(message) or re.search(r'["“”]|\b(?:if|unless|depending on|only after|don.t|do not)\b', message,re.I):
         return []
     clauses=[s.strip(" ,. ;") for s in JOIN.split(message)]

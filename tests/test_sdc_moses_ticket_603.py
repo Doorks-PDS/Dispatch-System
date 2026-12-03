@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.routers.doorks_assistant import _execute_sdc_tool
+from app.routers.doorks_assistant import Message, _execute_sdc_tool, chat
 
 
 def request(tmp_path, platform='sdc', role='office_admin'):
@@ -30,6 +30,13 @@ def test_exact_ticket_context_keeps_documents_and_amount_unknowns(tmp_path):
     assert [row['id'] for row in context['documents']]==['invoice-a']
     assert context['document_counts']['invoice']==1
     assert 'payment received' in ' '.join(context['review_items'])
+    for order_id, included, excluded in [('order-a','INV-00001','INV-00002'), ('order-b','INV-00002','INV-00001')]:
+        question = f'Review saved SDC order Oak House (exact order ID: {order_id}). Identify missing information.'
+        result = chat(Message(message=question),request(tmp_path))
+        assert result['read_only'] and included in result['answer'] and excluded not in result['answer']
+        assert 'Unverified' in result['answer'] and 'Oak House' in result['answer']
+    missing = chat(Message(message='Review saved SDC order A-100 (exact order ID: missing).'),request(tmp_path))
+    assert "couldn't find" in missing["answer"] and "INV-" not in missing["answer"]
     assert before=={str(p):p.read_bytes() for p in tmp_path.rglob('*.json')}
 
 

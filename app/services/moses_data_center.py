@@ -15,7 +15,9 @@ def intent(message):
     if not re.search(r"\b(?:how many|who|did .* send)\b",s) and re.search(r"\b(?:send|email|create|save|apply|change|set|edit|make|draft)\b", s):
         return ""
     if re.search(r"\b(?:sales tax|taxable sales|tax (?:on|by|collected|invoiced)|tax did we|tax do we)\b", s):
-        return "tax_calculation" if re.search(r"\$\s*\d|\b\d[\d,]*(?:\.\d+)?\s+dollars?\b", s) else "sales_tax"
+        amount = re.search(r"\$\s*\d|\b\d[\d,]*(?:\.\d+)?\s+dollars?\b", s)
+        rate_question = re.search(r"\b(?:calculate (?:the )?sales tax|(?:the )?sales tax at -?\d+(?:\.\d+)?\s*(?:%|percent|per cent))", s)
+        return "tax_calculation" if amount or rate_question else "sales_tax"
     if re.search(r"employee activity|staff activity|employee bonus|who (?:sent|prepared|completed|uploaded)|how many .*(?:estimates|invoices|purchase orders|forms|slips|receipts).*(?:send|sent|prepare|upload|finish|complete|did)|(?:estimates|invoices) .*by employee", s):
         return "employee_activity"
     return ""
@@ -58,12 +60,14 @@ def calculate(request, text):
     if not request.state.auth_user or request.session.get("active_platform") != "pds" or role not in ("office", "office_admin", "lead"):
         raise HTTPException(403, "PDS estimator access required")
     amount = re.search(r"\$\s*([\d,]+(?:\.\d{1,2})?)\b|\b([\d,]+(?:\.\d{1,2})?)\s+dollars?\b", text, re.I)
-    rate = re.search(r"\b(\d+(?:\.\d+)?)\s*%", text)
+    rates = re.findall(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)",text,re.I)
     if not amount or len(re.findall(r"\$\s*\d|\bdollars?\b",text,re.I)) != 1:
         return "Give me one taxable subtotal and either the full jobsite address or the rate."
+    if len(rates) > 1:
+        return "Give me one tax rate for this calculation."
     subtotal = Decimal((amount[1] or amount[2]).replace(",",""))
-    if rate:
-        percent = Decimal(rate[1])
+    if rates:
+        percent = Decimal(rates[0])
         if not 0 <= percent <= 15:
             return "Check the tax percentage and try again."
         source = "the rate you supplied"
@@ -85,7 +89,20 @@ def answer(request, kind, message, task=None):
     link = {"target":target,"label":"Open "+("Employee Activity" if target=="employee_activity" else "Sales Tax")}
     number = re.search(r"\b(?:JS|RE)\d+\b", message, re.I) if kind == "sales_tax" else None
     if kind == "tax_calculation":
-        return calculate(request,message), []
+        if task is None:
+            return calculate(request,message), []
+        fields = task["fields"]
+        if task.get("wait") == "tax_rate" and fields.get("tax_question") and not re.search(r"\$|\bdollars?\b",message,re.I):
+            message = fields["tax_question"]+" at "+message
+        result = calculate(request,message)
+        if result.startswith("Give me the full California") or result.startswith(("Check the tax percentage","Give me one tax rate")):
+            subtotal = re.search(r"\$\s*[\d,]+(?:\.\d{1,2})?|\b[\d,]+(?:\.\d{1,2})?\s+dollars?\b",message,re.I)
+            if subtotal:
+                fields["tax_question"]="sales tax on "+subtotal[0]
+            task["wait"]="tax_rate"
+        else:
+            task.pop("wait",None)
+        return result, []
     try:
         fields = task["fields"] if task is not None else {}
         followup = kind == "employee_activity" and task and task.get("wait") == "employee"

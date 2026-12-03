@@ -61,6 +61,9 @@
     // The app has already declared this as a tracked save; use its precise
     // server-acknowledged status rather than counting this request twice.
     if (init && init.__doorksManagedSave) return originalFetch(input, init);
+    // Moses supplies its own listening, response and error feedback in the conversation.
+    const target = new URL(typeof input === 'string' ? input : input.url || input, location.href);
+    if (target.origin === location.origin && target.pathname === '/doorks-assistant/chat') return originalFetch(input, init);
     const uploading = isUpload(input, init);
     active++;
     if (!managedSave) show((uploading ? 'Uploading file' : 'Processing request') + '…' + (active > 1 ? ' (' + active + ' requests)' : ''), true);

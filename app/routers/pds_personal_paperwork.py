@@ -15,6 +15,10 @@ from app.services.pds_visit_slot import primary_visit, scheduled_visits, visit_s
 router = APIRouter(prefix="/pds-scheduling/paperwork", tags=["pds-scheduling"])
 
 
+from app.routers import pds_calendar_tasks as errands
+router.include_router(errands.router)
+
+
 def initialize(directory):
     path = Path(directory) / "pds_paperwork_reminders.json"
     with file_transaction(path):
@@ -139,13 +143,16 @@ def team(request: Request):
         if status in {"Quote", "Complete/Quote"}:
             assignments.append(("estimate", job.get("quote_assigned_to")))
         if status in {"To Be Invoiced","Complete","Complete/Quote"} and not job.get("invoice_number") and job.get("kind") != "sales_lead":
-            assignments.append(("invoice", job.get("invoice_assigned_to") or job.get("invoice_assignee") or job.get("office_assigned_to")))
+            assignments.append(("invoice", job.get("invoice_assigned_to", job.get("invoice_assignee") or job.get("office_assigned_to"))))
         for kind, assignee in assignments:
             key = str(assignee or "").strip().casefold()
             matches = [p for p in people if key and key in {p["id"].casefold(), p["name"].casefold(),
                        p["name"].split()[0].casefold(), "".join(w[0] for w in p["name"].split()).casefold()}]
             task = {"kind":kind,"job_id":job.get("id"),"number":job.get("job_number"),"customer":job.get("customer")}
             (tasks[matches[0]["id"]] if len(matches)==1 else shared).append(task)
+    for row in errands.listing(request)["items"]:
+        group=tasks.get(row["employee_id"],shared)
+        group.append({**row,"kind":"task","customer":row["title"]})
     groups = [{"name":p["name"],"tasks":tasks[p["id"]]} for p in people if tasks[p["id"]]]
     return {"date":today.isoformat(),"groups":sorted(groups,key=lambda row:row["name"]),"shared":shared}
 

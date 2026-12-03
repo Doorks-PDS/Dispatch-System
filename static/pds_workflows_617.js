@@ -165,6 +165,14 @@
         : view.headline;
       summary.replaceChildren(node('strong', headline));
       for (const names of view.recipients) summary.append(node('div', names, 'crew-ready-names'));
+      if (rows.some(r=>r.channel==='email')) {
+        summary.append(node('div','Each technician receives their own schedule. Reception receives a copy.'));
+        for (const r of rows.filter(r=>r.channel==='email' && !['Already submitted','Ready','Submitted'].includes(r.status))) {
+          summary.append(node('div',r.employee+' · '+r.status,'crew-review-reasons'));
+        }
+        if (selected && selected.size < roster.length)
+          summary.append(node('div','Selected '+selected.size+' of '+roster.length+' technicians.'));
+      }
       if (view.reasons.length) summary.append(node('div', view.reasons.join(' · '), 'crew-review-reasons'));
       deliveryList.replaceChildren();
       if (rows.some(r=>r.submitted_at)) {
@@ -316,7 +324,7 @@
     const summary=node('summary','Moses · Dictate time card');
     const body=node('div','','pds-dictation-body');
     controls.append(mic,apply);body.append(controls,transcript,status);host.append(summary,body);
-    const recorder=record({button:mic,textarea:transcript,status,controls,active:()=>host.isConnected && host.open,idleLabel:'Dictate time card',readyLabel:'Record more',onState:mode=>{apply.disabled=!['idle','ready'].includes(mode);}});
+    const recorder=record({button:mic,textarea:transcript,status,controls,action:apply,active:()=>host.isConnected && host.open,idleLabel:'Dictate time card',readyLabel:'Record more',onState:mode=>{apply.disabled=!['idle','ready'].includes(mode);}});
     host.addEventListener('toggle',()=>{if(!host.open){recorder.stop();recorder.pausePlayback();}});
     apply.onclick=async()=>{
       if(!transcript.value.trim()){status.textContent='Record or enter your times first.';return;}

@@ -9,7 +9,9 @@ from app.services.pds_sick_leave import office_today
 from app.services.pds_visit_slot import ORDINALS, instruction_lines, scheduled_visits, visit_slot
 
 WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
-DAY = re.compile(r"\b(?:day after tomorrow|today|tonight|tomorrow|yesterday|(?:(?:next|last|this) )?(?:" + "|".join(WEEK) + r")|\d{4}-\d{2}-\d{2})\b", re.I)
+MONTHS = "january february march april may june july august september october november december".split()
+MONTH_DATE = r"(?:" + "|".join(MONTHS) + r")\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?"
+DAY = re.compile(r"\b(?:day after tomorrow|today|tonight|tomorrow|yesterday|(?:(?:next|last|this past|past|this upcoming|upcoming|this) )?(?:" + "|".join(WEEK) + r")|" + MONTH_DATE + r"|\d{4}-\d{2}-\d{2})\b", re.I)
 NUMBER = re.compile(r"(?<![\w-])(?:job\s*#?\s*)?(\d{4}-\d{1,5}|\d{6})(?![\w-])", re.I)
 MINE = re.compile(r"\b(?:my|mine|assigned to me|i(?:'m)?|am i)\b", re.I)
 SCHEDULE = re.compile(r"\b(?:schedul\w*|calendar|stops?|route|itinerary|jobs?|visits?|dispatches|assignments?|booked|heading|headed|working|going|on (?:the )?books)\b", re.I)
@@ -19,17 +21,30 @@ OTHER = re.compile(r"\b(?:invoice|estimate|quote|proposal|payment|sick|out of of
 
 def day_from(text):
     days = list(dict.fromkeys(d.casefold() for d in DAY.findall(text)))
+    today = office_today()
+    explicit = [v for v in days if re.fullmatch(MONTH_DATE,v,re.I) or re.fullmatch(r"\d{4}-\d{2}-\d{2}",v)]
+    if len(explicit)==1 and all(v==explicit[0] or v.split()[-1] in WEEK for v in days):
+        ref=explicit[0]
+        if ref[0].isdigit():
+            try: return date.fromisoformat(ref).isoformat()
+            except ValueError: return ""
+        m = re.fullmatch(r"(\w+)\s+(\d+)(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?",ref)
+        years=[int(m[3])] if m[3] else [today.year-1,today.year,today.year+1]
+        choices=[]
+        for year in years:
+            try: choices.append(date(year,MONTHS.index(m[1])+1,int(m[2])))
+            except ValueError: continue
+        return min(choices,key=lambda x:abs((x-today).days)).isoformat() if choices else ""
     if len(days) != 1:
         return ""
     ref = days[0].lower()
-    today = office_today()
     offsets = {"today": 0, "tonight": 0, "tomorrow": 1, "day after tomorrow": 2, "yesterday": -1}
     if ref in offsets:
         return (today + timedelta(days=offsets[ref])).isoformat()
     if ref.split()[-1] in WEEK:
         weekday = WEEK.index(ref.split()[-1])
         offset = (weekday - today.weekday()) % 7
-        if ref.startswith("last "):
+        if ref.startswith(("last ", "past ", "this past ")):
             offset = offset - 7
         elif ref.startswith("next "):
             offset = 7 - today.weekday() + weekday
@@ -48,6 +63,8 @@ def lookup_intent(text, previous=None):
         return bool(SCHEDULE.search(text) or DETAIL.search(text) or re.search(
             r"\b(?:what(?:'s| do (?:i|we) have| about| have (?:i|we) got)|how (?:about|many)|anything|am i on|do i have)\b", text, re.I)
             or previous and len(text.split()) <= 4)
+    if previous and previous.get("options") and re.fullmatch(r"(?:the )?[\w &’'-]{2,85} (?:one|visit|job)[.!?]*",text,re.I):
+        return True
     if previous and (DETAIL.search(text) and re.search(r"\b(?:it|that|there|one|job|crew|stop|visit|address|contact|phone|what time|who's (?:on|assigned))\b", text, re.I) or re.fullmatch(
             r"(?:the |option |stop )?(?:first|second|third|fourth|fifth|\d+)(?: one| stop| job)?[.!?]*", text, re.I)):
         return True
@@ -113,13 +130,16 @@ def visits(request, day, scope):
 
 def mentions_customer(text, row):
     name = re.sub(r"^the\s+", "", row["customer"], flags=re.I)
-    return bool(name and re.search(r"(?<!\w)"+re.escape(name)+r"(?!\w)",text,re.I))
+    def canonical(value):
+        value=re.sub(r"\b(?:company|co)\b\.?", "co", value.casefold())
+        return " " + " ".join(re.findall(r"\w+", value)) + " "
+    return bool(name and canonical(name) in canonical(text))
 
 
 def notification_site(text):
     # The addressee is in the request, while stop order can be in the message body.
     stop = r"(?=\s+(?:for\s+|on\s+)?(?:" + DAY.pattern + r")|[,;.!?]|\s+(?:that|letting|saying|and let)\b|$)"
-    match = re.search(r"\b(?:e-?mail\s+to|(?:contact|customer|client)\s+(?:at|for)|(?:notify|e-?mail|update)\s+(?!the\s+(?:contact|customer|client)\b))\s*(.+?)" + stop, text, re.I)
+    match = re.search(r"\b(?:e-?mail\s+(?:to|for)|(?:contact|customer|client)\s+(?:at|for)|(?:notify|e-?mail|update)\s+(?!the\s+(?:contact|customer|client)\b))\s*(.+?)" + stop, text, re.I)
     if not match:
         return ""
     site = re.sub(r"^the\s+", "", match[1].strip(), flags=re.I)
@@ -205,18 +225,33 @@ def lookup(request, text, previous=None):
     if error:
         return {"answer":error, "matches":[]}, previous
     rows = visits(request, day, scope)
+    # An explicitly requested visit starts a new selection within this person's schedule.
+    requested = re.search(r"\b(?:show(?: me)?|find|look up|open|where(?: is|'s))\s+(?:the\s+)?([\w &’'-]+?)\s+(?:job|visit|ticket)\b", text, re.I)
+    site = requested[1].strip() if requested else ""
+    if re.search(r"\b(?:the|this|that|my|our|first|second|third|next|last|all|which|what|what's|details|address|for)\b", site, re.I):
+        site = ""
+    explicit = bool(NUMBER.search(text) or site)
     all_ids = [[r["id"],r["visit_id"]] for r in rows]
-    if not DAY.search(text) and previous.get("selected") and scope == previous.get("scope") and DETAIL.search(text) and not re.search(r"\b(?:first|second|third|all)\b",text,re.I):
+    if not explicit and not DAY.search(text) and previous.get("selected") and scope == previous.get("scope") and DETAIL.search(text) and not re.search(r"\b(?:first|second|third|all)\b",text,re.I):
         rows = [r for r in rows if [r["id"],r["visit_id"]] == previous["selected"]]
-    changed = not DAY.search(text) and scope == previous.get("scope") and previous.get("choices") is not None and [ [r["id"],r["visit_id"]] for r in rows ] != previous["choices"] and not previous.get("selected")
-    if not DAY.search(text) and scope == previous.get("scope") and previous.get("options") and not changed:
+    changed = not explicit and not DAY.search(text) and scope == previous.get("scope") and previous.get("choices") is not None and [ [r["id"],r["visit_id"]] for r in rows ] != previous["choices"] and not previous.get("selected")
+    if not explicit and not DAY.search(text) and scope == previous.get("scope") and previous.get("options") and not changed:
         rows = [r for r in rows if [r["id"],r["visit_id"]] in previous["options"]]
-    chosen = rows if changed else choose(rows, text)
+    named = re.fullmatch(r"(?:the )?([\w &’'-]{2,85}) (?:one|visit|job)[.!?]*",text,re.I) if not DAY.search(text) else None
+    if named and re.match(r"^(?:what|where|which|who|how|when|show|tell|is|are)\b",text,re.I):
+        named=None
+    if named and not changed and not re.search(r"\b(?:first|second|third|fourth|fifth)\b",text,re.I):
+        chosen = [r for r in rows if site_matches(named[1],r)]
+    else:
+        if site:
+            rows = [r for r in rows if site_matches(site, r)]
+        chosen = rows if changed else choose(rows, text)
     title = label(day, scope)
     memo = {"day":day,"scope":scope,"choices":all_ids}
     memo["options"] = [[r["id"],r["visit_id"]] for r in chosen]
     if not chosen:
-        return {"answer":f"{title}\nNo matching visits on the schedule.", "matches":[]}, memo
+        return {"answer":f"{title}\nNo matching visits on the schedule.", "matches":[],
+                "schedule_title":title, "visit_lines":[]}, memo
     if len(chosen) == 1:
         row = chosen[0]
         memo["selected"] = [row['id'],row['visit_id']]

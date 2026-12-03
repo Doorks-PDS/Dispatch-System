@@ -1,0 +1,25 @@
+/* Field paperwork on touch screens */
+.pds-field-clock {display:flex;align-items:center;gap:4px;max-width:320px}
+.pds-field-clock .input {flex:1;min-width:60px;width:5em;font-size:16px;margin:0}
+.pds-field-clock button,.pds-field-transfer button,.pds-field-file-list button {border:1px solid #b8c2cc;border-radius:7px;background:white;color:#243342;font:inherit;cursor:pointer}
+.pds-field-clock button {padding:6px 8px;min-height:44px}
+.pds-field-clock button[aria-pressed=true] {background:#164a37;border-color:#164a37;color:#fff}
+.pds-field-clock-hint {margin:.35rem 0;font-size:.85rem}
+.pds-field-file-list {padding-inline-start:1.3rem;max-height:9rem;overflow:auto}
+.pds-field-file-list:empty {display:none}
+.pds-field-file-list li,.pds-field-transfer li {overflow-wrap:anywhere}
+.pds-field-file-list button {font-size:.8rem;padding:5px}
+#pds-field-transfers {position:fixed;bottom:max(.6rem,env(safe-area-inset-bottom));left:.6rem;max-width:min(29rem,calc(100vw - 1.2rem));max-height:42dvh;overflow:auto;z-index:100000}
+.pds-field-transfer {padding:12px;background:#fff;color:#1f302a;border:1px solid #8bada0;border-radius:10px;box-shadow:0 3px 14px #0003}
+.pds-field-transfer summary {cursor:pointer;padding:.4rem 0}
+.pds-field-transfer ul {max-height:15vh;overflow-y:auto;padding-inline-start:1.2rem;margin:.3rem 0}
+.pds-field-transfer button {min-height:40px;padding:6px 12px;margin-right:5px}
+.pds-field-transfer [hidden] {display:none!important}
+.pds-field-times {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:8px}
+
+.pds-field-sections {display:none}
+@media (max-width:900px) {
+  .pds-field-sections {display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px}
+  .pds-field-sections button {min-height:44px; padding:4px 12px; color:#224c3e; background:#f4f8f5;
+    border:1px solid #a6bcad; border-radius:8px; font:inherit}
+}

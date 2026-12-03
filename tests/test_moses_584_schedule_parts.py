@@ -27,8 +27,8 @@ def test_unified_parts_form_and_one_save_path():
     assert 'vanUsage.manualItems.length' in section
     assert 'Other parts used:' in section
     assert 'Van stock used:' in section
-    assert 'savedForm = await apiAddCompletion(job.id, payload)' in section
-    assert section.index('savedForm = await apiAddCompletion(job.id, payload)') < section.index("fetchJSON('/pds-van-stock/completion-usage'")
+    assert 'savedForm = await apiAddCompletion(job.id, payload, requestId)' in section
+    assert section.index('savedForm = await apiAddCompletion(job.id, payload, requestId)') < section.index("fetchJSON('/pds-van-stock/completion-usage'")
 
 
 def test_no_unlisted_inventory_deduction_and_technician_change_protection():

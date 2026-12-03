@@ -12,10 +12,14 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from app.routers import pds_calendar_tasks as errands
 from app.routers.pds_scheduling import _people
 from app.services import moses_email_transport, pds_sms_consent
 from app.services.moses_delivery import _email
 from app.services.pds_visit_slot import instruction_lines, scheduled_visits, visit_slot
+
+
+RECEPTION_EMAIL = "reception@prioritydoors.com"
 
 
 def guard(request):
@@ -39,14 +43,20 @@ def contacts(request):
     employees = {str(r["id"]): r for r in request.app.state.employees_store.list() if r.get("id")}
     users = {str(r["id"]): r for r in request.app.state.users_store.list_users() if r.get("id")}
     out = {}
-    for person in _people(request):
+    for person in _people(request, include_unlinked=True):
         emp = employees.get(person["id"], {})
         user = users.get(person["login_user_id"], {})
         try:
             phone = pds_sms_consent.normalize_number(emp.get("phone") or user.get("phone") or "")
         except ValueError:
             phone = ""
-        out[person["id"]] = {"name": person["name"], "email": _email(emp.get("email") or user.get("email") or "").casefold(), "sms": phone}
+        email = _email(emp.get("email")) or _email(user.get("email"))
+        if email.casefold() == RECEPTION_EMAIL and user.get("active") is not False:
+            # Only an explicit employee/login link or the same ID can override a
+            # saved reception address. A shared mailbox is not proof of identity.
+            if user.get("id") in {emp.get("id"), emp.get("login_user_id")}:
+                email = _email(user.get("email")) or email
+        out[person["id"]] = {"name": person["name"], "email": email.casefold(), "sms": phone}
     return out
 
 
@@ -80,7 +90,41 @@ def daily_stops(request, day):
             personal = stop._replace(instructions=tuple(instruction_lines(j, ident)),
                                      job_id=str(j.get("id") or ""), visit_id=j["visit_id"])
             people.setdefault(str(ident), []).append((clock, personal.text_line(), personal))
-    return {ident: [item[2] for item in sorted(rows)] for ident, rows in people.items()}
+    when = date.fromisoformat(day)
+    for task in errands.read(errands.path_for(request)).values():
+        ident = task.get("employee_id")
+        if not ident or task.get("done") or day not in errands.open_dates(task, when, when):
+            continue
+        order = task.get("stop_order")
+        slot = visit_slot({"stop_order": order})
+        stop = Stop("Task", task["title"], "", "#" + task["job_number"] if task.get("job_number") else "",
+                    (task["notes"],) if task.get("notes") else (), "", task["id"])
+        people.setdefault(str(ident), []).append((slot["visit_sort"], stop.text_line(), stop))
+
+    routes = {ident: sorted(rows) for ident, rows in people.items()}
+    positions = {}
+    for rows in routes.values():
+        for index, (sort, _, stop) in enumerate(rows, 1):
+            if sort.startswith("0-") and stop.job_id:
+                positions.setdefault((stop.job_id, stop.visit_id), set()).add(index)
+    result = {}
+    for ident, rows in routes.items():
+        stops = []
+        personal_order = False
+        for index, (sort, _, stop) in enumerate(rows, 1):
+            # After crews join at different positions, subsequent ordered visits
+            # must also follow this technician's itinerary.
+            if len(positions.get((stop.job_id, stop.visit_id), ())) > 1 and int(sort.split("-")[1]) != index:
+                personal_order = True
+            if personal_order and stop.job_id and sort.startswith("0-"):
+                label = visit_slot({"stop_order": index})["visit_label"]
+                _, separator, time = stop.slot.partition(" · ")
+                stop = stop._replace(slot=label + separator + time)
+            elif not stop.job_id and sort.startswith("0-"):
+                stop = stop._replace(slot=f"Stop {index} · Task")
+            stops.append(stop)
+        result[ident] = stops
+    return result
 
 
 def itineraries(request, day):
@@ -150,6 +194,8 @@ def schedule_email(day, name, stops, quick_message=""):
 
 def channel_ready(request, channel, destination):
     if not destination: return "Missing staff contact"
+    if channel == "email" and destination.casefold() == RECEPTION_EMAIL:
+        return "Reception address on staff profile — enter the technician’s email"
     if channel == "sms":
         if os.getenv("PDS_SMS_SEND_ENABLED","").lower() != "true": return "Text sending disabled"
         if not pds_sms_consent.can_send(request.app.state.data_dir,destination): return "Text opt-in required"
@@ -179,11 +225,12 @@ def sms_messages(body):
 
 def submit(channel, destination, day, body):
     if channel == "email":
-        reception = "reception@prioritydoors.com"
+        reception = RECEPTION_EMAIL
         message = {**body, "to": destination, "from": os.environ["MOSES_DOCUMENTS_FROM"],
                    "reply_to": os.getenv("PDS_GENERAL_REPLY_TO") or reception}
-        if destination.casefold() != reception:
-            message["cc"] = reception
+        if not destination or destination.casefold() == reception:
+            raise ValueError("A technician email address is required")
+        message["cc"] = reception
         return moses_email_transport.send_resend(message)
     from twilio.rest import Client
     from twilio.http.http_client import TwilioHttpClient
@@ -264,7 +311,7 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
                 else:
                     body = schedule_sms(day, display_stops, day_message)
                 reason = channel_ready(request, channel, destination)
-                if destination and sum(p.get(channel) == destination for p in roster.values()) > 1:
+                if destination and not (channel == "email" and destination == RECEPTION_EMAIL) and sum(p.get(channel) == destination for p in roster.values()) > 1:
                     reason = "Shared staff contact — review"
                 plan.append((ident, person.get("name") or "Unmatched staff " + ident,
                              channel, destination, signature, body, reason))

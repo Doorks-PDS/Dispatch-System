@@ -266,3 +266,23 @@ def ticket_brief(request, order_id):
         "read_only": True, "source": "Saved SDC order and its linked records",
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def ticket_review_text(request, order_id):
+    brief = ticket_brief(request, order_id)
+    heading = " · ".join(filter(None, [brief["customer"], brief["order_reference"], brief["status"]]))
+    lines = [heading, brief["item"]]
+    documents = brief["documents"]
+    if documents:
+        lines.extend(["", f"Linked documents ({len(documents)})"])
+        for document in documents[:12]:
+            label = document["document_type"].replace("_", " ").title()
+            ref = document["number"] or document["title"]
+            lines.append(" · ".join(filter(None, [label, ref, document["status"]])))
+        if len(documents) > 12:
+            lines.append(f"Open the order ticket to see the remaining {len(documents) - 12}.")
+    else:
+        lines.append("No documents are linked to this order.")
+    if brief["review_items"]:
+        lines.extend(["", "For office review", *brief["review_items"]])
+    return "\n".join(lines)

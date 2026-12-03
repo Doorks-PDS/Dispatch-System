@@ -188,5 +188,6 @@ def test_crew_email_provider_receives_html_text_and_reception_copy(monkeypatch):
     assert payload['to'] == ['tech@example.test']
     assert 'First job</strong>' in payload['html'] and 'Second job · 1:30 PM</strong>' in payload['html']
     assert 'First job\nShop One\n1 Test St\nJob #42' in payload['text']
-    crew.submit('email', 'Reception@PriorityDoors.com', '2026-12-02', message)
-    assert 'cc' not in requests[1]
+    with pytest.raises(ValueError, match='technician email'):
+        crew.submit('email', 'Reception@PriorityDoors.com', '2026-12-02', message)
+    assert len(requests) == 1

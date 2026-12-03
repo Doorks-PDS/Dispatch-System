@@ -89,8 +89,9 @@ def test_unknown_site_stale_visit_and_permissions(dispatch):
     assert "moved" in c.send("yes")
     req.state.auth_role="tech"
     req.state.auth_user={"name":"Drew Hill","id":"u-d"}
-    response=Conversation(req).send("What jobs are on my schedule tomorrow?")
-    assert "No matching visits" in response and "1126-67" not in response
+    response=chat.chat(Conversation(req).payload("What jobs are on my schedule tomorrow?"),req)
+    assert "No matching visits" in response["answer"] and "1126-67" not in response["answer"]
+    assert response["schedule_title"] and response["matches"] == []
 
 
 def test_multiple_dates_and_secondary_visit(dispatch):

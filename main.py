@@ -200,6 +200,7 @@ pds_personal_paperwork.initialize(DATA_DIR)
 app.state.require_key = require_key
 app.state.calendar_store = CalendarStore(PROJECT_ROOT)
 app.state.legacy_store = LegacyStore(PROJECT_ROOT)
+app.state.calendar_store.legacy_store = app.state.legacy_store
 app.state.notifications_store = NotificationsStore(PROJECT_ROOT)
 app.state.timecards_store = TimeCardsStore(PROJECT_ROOT)
 app.state.employees_store = EmployeesStore(PROJECT_ROOT)

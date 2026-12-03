@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from app.services import pds_quickbooks_bridge as qb
 from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
+from app.services import pds_desktop_items as items
 from app.services import pds_desktop_posting as posting
 from app.services.pds_qbo_connection import DEFAULT_SESSION_SECRET, _durable_path
 
@@ -106,7 +107,7 @@ def status(request):
         issue = 'The service address changed. Disconnect and create a new connector profile.'
     return {'configured': bool(record), 'setup_issue': issue,
             'file': record.get('file', ''), 'company': record.get('company', ''),
-            'postings': posting.summary(request, record), 'directory': directory.summary(record), 'number_checks': numbers.status(record),
+            'item_catalog': items.status(record), 'postings': posting.summary(request, record), 'directory': directory.summary(record), 'number_checks': numbers.status(record),
             'verified_at': record.get('verified_at', ''), 'error': record.get('error', '')}
 
 
@@ -148,7 +149,7 @@ def update_company_file(request, company_file, previous_file):
             raise HTTPException(409, 'The saved path changed. Click Check result before saving again.')
         record['file_id'] = _profile_file_id(record)
         record['file'] = target
-        for key in ('session', 'company', 'verified_at', 'error', 'directory', 'directory_requested', 'number_checks'):
+        for key in ('session', 'company', 'verified_at', 'error', 'directory', 'directory_requested', 'number_checks', 'items_requested', 'item_catalog'):
             record.pop(key, None)
         _store(path, record)
     return {'file': target}
@@ -304,7 +305,8 @@ def _rpc(request, method, args):
                     progress = numbers.consume(record, session, root)
                 else:
                     progress = directory.consume(request, record, session, root)
-                if progress == '100' and (numbers.start(record, session) or posting.start(request, record, session)):
+                if progress == '100' and (items.start_pending(request, record, session)
+                                          or numbers.start(record, session) or posting.start(request, record, session)):
                     progress = '90'
                 session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)
             except (ET.ParseError, ValueError, sqlite3.DatabaseError):
@@ -326,7 +328,7 @@ def _rpc(request, method, args):
                 session.update(last_response=digest, last_progress='1')
                 _store(path, record)
                 return '1'
-            if numbers.start(record, session) or posting.start(request, record, session):
+            if items.start_pending(request, record, session) or numbers.start(record, session) or posting.start(request, record, session):
                 session.update(last_response=digest, last_progress='90')
                 _store(path, record)
                 return '90'

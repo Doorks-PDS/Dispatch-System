@@ -10,20 +10,13 @@ from xml.etree import ElementTree as ET
 
 from fastapi import HTTPException
 from app.services import pds_qbxml
+from app.services import pds_desktop_items as items
 from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
 from app.services import pds_quickbooks_bridge as qb
 from app.services import pds_quickbooks_numbering as numbering
 
 CENT = Decimal("0.01")
-ITEM_TYPES = {
-    "ItemServiceRet",
-    "ItemNonInventoryRet",
-    "ItemInventoryRet",
-    "ItemInventoryAssemblyRet",
-    "ItemOtherChargeRet",
-    "ItemFixedAssetRet",
-}
 USD = {"usd", "us dollar", "us dollars", "united states dollar"}
 
 
@@ -85,6 +78,8 @@ def layout(kind, source, check):
             dict(
                 description=description,
                 suggested=str(name),
+                code=str(item.get("code") or item.get("sku") or name),
+                local_id=str(item.get("catalog_part_id") or item.get("part_id") or ""),
                 quantity=format(qty, "f"),
                 rate=format(rate, "f"),
                 taxable=invoice and bool(item.get("taxable", True)),
@@ -117,6 +112,7 @@ def layout(kind, source, check):
         lines=lines,
         terms=text_field(source.get("terms"), 31, "payment terms") if invoice else "",
         tax_rate=str(qb._money(source.get("tax_rate"))) if invoice else "0",
+        job_id=str(source.get("job_id") or ""),
         job=str(source.get("job_number") or source.get("work_order") or ""),
         customer_po=text_field(source.get("po_number"), 25, "customer PO number") if invoice else "",
         work=str(source.get("work") or source.get("description") or ""),
@@ -135,6 +131,54 @@ def review_token(check):
     return numbers.digest(json.dumps(check, sort_keys=True).encode())
 
 
+def saved_settings(db, record, ledger, kind, check, values):
+    run = items.status(record).get("run")
+    if not run or any((line.get("match") or {}).get("reason") != "Previously used" for line in values["lines"]):
+        return None
+    scope = directory.company_scope(record)
+    candidates = [
+        post for post in ledger["items"].values()
+        if post.get("state") == "created" and post.get("txn") and post.get("reference")
+        and post.get("scope") == scope and post.get("kind") == kind
+        and post.get("check", {}).get("party") == check["party"]
+    ]
+    if kind == "supplier_po":
+        return {} if candidates else None
+
+    settings = set()
+    flags = {line["taxable"] for line in values["lines"]}
+    for prior in candidates:
+        old = prior["values"]
+        if old.get("source_terms", old.get("terms", "")) != values["terms"]:
+            continue
+        if {line.get("taxable") for line in old["lines"]} != flags:
+            continue
+        tax_name = tax_id = ""
+        if True in flags:
+            if (not values["site"] or items.key(old.get("site")) != items.key(values["site"])
+                    or old.get("tax_rate") != values["tax_rate"] or not old.get("taxable_code")):
+                continue
+            tax_id = prior.get("ids", {}).get("tax_item")
+            tax = db.execute(
+                "SELECT name,tax_rate FROM desktop_items WHERE run=? AND id=? AND category='tax'",
+                (run, tax_id),
+            ).fetchone()
+            if not tax:
+                continue
+            try:
+                if numbers.amount(tax["tax_rate"]) != numbers.amount(values["tax_rate"]):
+                    continue
+            except ValueError:
+                continue
+            tax_name = tax["name"]
+        if False in flags and not old.get("exempt_code"):
+            continue
+        settings.add((old.get("terms", ""), tax_name, tax_id, old.get("taxable_code", ""), old.get("exempt_code", "")))
+    if len(settings) != 1:
+        return None
+    return dict(zip(("terms", "tax_item", "tax_item_id", "taxable_code", "exempt_code"), settings.pop()))
+
+
 def review(request, kind, number):
     with directory.profile(request) as (_, record):
         if numbering._policies(request)[0][kind] != "quickbooks_assigns_number":
@@ -142,7 +186,11 @@ def review(request, kind, number):
                 409, "In Numbering, choose QuickBooks assigns the number for this document type."
             )
         source, check = numbers.source_and_check(request, record, kind, number)
+        values = layout(kind, source, check)
         with directory.connection(request) as db:
+            ledger=qb._load(journal(request))
+            items.suggestions(db, record, ledger, kind, values["lines"])
+            saved=saved_settings(db,record,ledger,kind,check,values)
             party = directory.reviewed_target(
                 db,
                 record,
@@ -151,8 +199,8 @@ def review(request, kind, number):
                 check["party"],
             )
         return dict(
-            layout(kind, source, check),
-            token=review_token(check),
+            values, item_catalog=items.status(record),
+            token=review_token(check), saved_settings=saved, document_version=check["version"],
             total=check["total"],
             party_name=party["name"],
             company=record["company"],
@@ -181,6 +229,14 @@ def enqueue(request, kind, number, payload):
         if not payload.confirm or payload.token != review_token(check):
             raise HTTPException(409, "Reopen the posting review for the current document and account.")
         values = layout(kind, source, check)
+        if getattr(payload, "use_saved_matches", False):
+            with directory.connection(request) as db:
+                items.suggestions(db, record, ledger, kind, values["lines"])
+                saved = saved_settings(db, record, ledger, kind, check, values)
+            if (saved is None or any(getattr(payload, field) != value for field, value in saved.items())
+                    or payload.item_ids != [line["match"]["id"] for line in values["lines"]]
+                    or payload.items != [line["match"]["name"] for line in values["lines"]]):
+                raise HTTPException(409, "Saved QuickBooks choices changed. Open Review for QuickBooks.")
         if len(payload.items) != len(values["lines"]):
             raise HTTPException(422, "Map every line to its QuickBooks item.")
         for line, name in zip(values["lines"], payload.items):
@@ -189,6 +245,7 @@ def enqueue(request, kind, number, payload):
                 raise HTTPException(422, "Enter the QuickBooks item for each line.")
         for field in ("tax_item", "taxable_code", "exempt_code"):
             values[field] = text_field(getattr(payload, field), 31 if field == "tax_item" else 3, field)
+        values["source_terms"]=values["terms"]
         if values["terms"]:
             values["terms"] = text_field(payload.terms, 31, "QuickBooks payment terms")
             if not values["terms"]:
@@ -199,6 +256,22 @@ def enqueue(request, kind, number, payload):
                 raise HTTPException(422, "Enter the QuickBooks sales tax item and taxable code.")
             if False in flags and not values["exempt_code"]:
                 raise HTTPException(422, "Enter the QuickBooks non-taxable code.")
+        run = items.status(record).get("run", "")
+        if payload.item_run is not None and payload.item_run != run:
+            raise HTTPException(409, "The item list was refreshed. Reopen the posting review.")
+        expected = {}
+        if any(payload.item_ids) or payload.tax_item_id:
+            with directory.connection(request) as db:
+                if not run:
+                    items.suggestions(db, record, ledger, kind, values["lines"])
+                expected = items.bind_selections(db, run, values["lines"], payload.item_ids)
+                if payload.tax_item_id:
+                    tax = db.execute("SELECT 1 FROM desktop_items WHERE run=? AND id=? AND name=? AND category='tax'",
+                                     (run, payload.tax_item_id, values["tax_item"])).fetchone()
+                    if not tax:
+                        raise HTTPException(409, "Reopen the review and select the sales tax item again.")
+                    expected["tax_item"] = payload.tax_item_id
+        values["expected_ids"] = expected
         post = dict(
             id=uuid4().hex,
             kind=kind,
@@ -207,6 +280,7 @@ def enqueue(request, kind, number, payload):
             check=check,
             values=values,
             actor=request.state.auth_user["id"],
+            save_returned_number=getattr(payload,"save_returned_number",False),
             queued_at=directory.now(),
             state="queued",
             message="Queued. Run Update Selected for Doorks on the server.",
@@ -432,7 +506,7 @@ def validate_checks(post, session, body):
         else:
             if (row.findtext("FullName") or row.findtext("Name") or "").casefold() != value.casefold():
                 raise ValueError(f"QuickBooks returned a different name for {value}.")
-            if key.startswith("item:") and row.tag not in ITEM_TYPES:
+            if key.startswith("item:") and row.tag not in items.PRICED_TYPES:
                 raise ValueError(f"{value} cannot be used as a priced item on this document.")
             if key == "tax_item" and numbers.amount(row.findtext("TaxRate")) != Decimal(
                 post["values"]["tax_rate"]
@@ -442,6 +516,9 @@ def validate_checks(post, session, body):
                 "true" if key == "taxable_code" else "false"
             ):
                 raise ValueError(f"The taxable setting on {value} differs from the invoice.")
+        expected_id = post["values"].get("expected_ids", {}).get(key)
+        if expected_id and row.findtext("ListID") != expected_id:
+            raise ValueError(f"The QuickBooks identity for {value} changed. Reopen the review and select the item again.")
         ids[key] = row.findtext("ListID")
     return ids
 
@@ -634,6 +711,16 @@ def consume(request, record, session, response, hresult):
     qb._save(journal(request), ledger)
     if post["state"] == "created":
         attach_check(record, post)
+        if post.get("save_returned_number") and post.get("actor"):
+            # The validated receipt is durable before local numbering/PDF work starts.
+            try:
+                numbers.save_checked_reference(request,record,post["kind"],post["number"],
+                    record["number_checks"][post["kind"]+":"+post["number"]],post["actor"],"connector_receipt")
+            except (HTTPException, OSError, ValueError) as exc:
+                post["message"]="Created in QuickBooks. Number needs review: "+str(getattr(exc,"detail",exc))[:250]
+            else:
+                post["message"]="Created in QuickBooks. Assigned number saved."
+            qb._save(journal(request),ledger)
     return "100"
 
 

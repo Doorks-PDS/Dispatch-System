@@ -20,6 +20,8 @@ def exact_words(message, instructions):
 def invoice_fields(m):
     patch = {}
     hours = re.search(COUNT + r"\s*(?:hours?|hrs?)\b",m,re.I)
+    if not hours:
+        hours = re.search(r"\b(?:labor\s+)?hours?\s*(?:to|is|are|[:=])\s*"+COUNT,m,re.I)
     if hours:
         patch["labor_hours"] = float(digits(hours[1]))
     terms = re.search(r"\b(net\s*\d+|due on receipt)\b",m,re.I)
@@ -30,7 +32,8 @@ def invoice_fields(m):
         patch["labor_type"] = labor[1].lower()
     scope = re.search(r"\b(?:completed work\s*[:,-]\s*|we (?=(?:installed|replaced|repaired|adjusted|inspected|secured)\b))(.+)",m,re.I)
     if scope:
-        patch["completed_work"] = scope[1].strip()
+        patch["completed_work"] = re.split(r"[.;]\s*(?=(?:labor hours?|hours?|terms|tax rate|trips?|fuel|freight)\s*[:=])",
+                                          scope[1], maxsplit=1, flags=re.I)[0].strip()
     return patch
 
 

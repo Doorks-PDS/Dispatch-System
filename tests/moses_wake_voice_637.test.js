@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'), vm=require('node:vm'), path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../static/moses_wake_voice.js'),'utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({native=true,check=async()=>'available'}={}) {
+function fixture({native=true,check=async()=>'available', field=false}={}) {
   class El extends EventTarget {
     constructor(){super();this.children=[];this.attrs={};}
     append(...items){this.children.push(...items);}
@@ -21,9 +21,14 @@ function fixture({native=true,check=async()=>'available'}={}) {
   const window=new El(), document=new El();
   window.SpeechRecognition=Speech;window.speechSynthesis={};document.createElement=()=>new El();
   const host=new El(),dock=new El();
-  vm.runInNewContext(source,{window,document,Date,Promise,setTimeout:f=>{timers.set(++counter,f);return counter;},clearTimeout:id=>timers.delete(id)});
+  const mic=new El(), area=new El(), action=new El(), status=new El();
+  mic.isConnected=true;mic.closest=()=>null;mic.getClientRects=()=>[{}];area.value='';
+  action.click=()=>action.dispatchEvent(new Event('click'));
+  let actions=0;action.addEventListener('click',()=>{actions++;});
+  vm.runInNewContext(source,{window,document,Date,Promise,Event,setTimeout:f=>{timers.set(++counter,f);return counter;},clearTimeout:id=>timers.delete(id)});
+  if(field) window.MosesWakeVoice.bind({button:mic,textarea:area,action,status});
   const handle=window.MosesWakeVoice.mount({host,dock,allowed:()=>true,scope:()=>account,context:()=>version,
-    busy:()=>working,submit:async m=>{posted.push(m);}});
+    defaultField:()=>field?area:null,busy:()=>working,submit:async m=>{posted.push(m);}});
   const [toggle,hint]=host.children,[indicator]=dock.children;
   const feed=(...parts)=>{
     const rec=opened.at(-1);
@@ -31,7 +36,7 @@ function fixture({native=true,check=async()=>'available'}={}) {
     rec.onresult?.({resultIndex:0,results});
     return rec;
   };
-  return {opened,posted,toggle,hint,indicator,feed,handle,window,document,
+  return {opened,posted,toggle,hint,indicator,feed,handle,window,document,mic,area,action,actions:()=>actions,hold:dock.children[1],sendDraft:dock.children[2],
     tick:()=>{const next=Array.from(timers.values());timers.clear();next.forEach(f=>f());},
     account:()=>{account='other';},change:()=>{version='2';},occupied:()=>{working=true;}};
 }
@@ -83,4 +88,79 @@ test('regular send, a quoted send request with more words, and an empty wake tur
   await settle();assert.deepEqual(f.posted,[]);
   f.indicator.onclick();await f.toggle.onclick();f.feed('Hey Moses, okay Moses send chat');
   await settle();assert.deepEqual(f.posted,[]);
+});
+
+test('an interim wake lights the orb and a revised transcript submits only once',async()=>{
+  const f=fixture();
+  await f.toggle.onclick();
+  const rec=f.opened[0];
+  assert.equal(rec.interimResults,true);
+  rec.onresult({resultIndex:0,results:[{isFinal:false,0:{transcript:'Hey, Moses'}}]});
+  assert.equal(f.indicator.textContent,'Listening…');
+  rec.onresult({resultIndex:0,results:[{isFinal:false,0:{transcript:'Hey Moses, check today, Moses send message'}}]});
+  assert.deepEqual(f.posted,[]);
+  f.feed('Hey Moses, check tomorrow. Moses, send message.');
+  await settle();
+  assert.deepEqual(f.posted,['check tomorrow.']);
+});
+
+test('paused speech stays out of the draft and paired commands work in one final result', async () => {
+  const f=fixture();await f.toggle.onclick();
+  f.feed('Hey Moses, keep the gate code. Moses stop message. Not for the form. Hey Moses, pick back up. Call reception. Moses send message.');
+  await settle();assert.deepEqual(f.posted,['keep the gate code. Call reception.']);
+});
+
+test('unpunctuated stop and bare Hey Moses resume exclude nearby speech', async () => {
+  const f=fixture({field:true}); await f.toggle.onclick();
+  f.feed('hey moses adjusted the closer moses stop message unrelated radio hey moses tested the door moses send message');
+  await settle();
+  assert.equal(f.area.value, 'adjusted the closer tested the door');
+  assert.equal(f.actions(), 1);
+});
+
+test('a pause and a split bare wake resume the original chat draft', async () => {
+  const f=fixture(); await f.toggle.onclick();
+  f.feed('Hey Moses first stop Moses stop message','radio in the truck','hey','moses','is Irvine','Moses send message');
+  await settle();
+  assert.deepEqual(f.posted,['first stop is Irvine']);
+});
+
+test('field dictation preserves typed changes on pause and activates its own review once', async () => {
+  const f=fixture({field:true}); f.area.value='Existing note.';await f.toggle.onclick();
+  const rec=f.feed('Hey Moses, replace the arm.','Moses stop message.');
+  assert.equal(f.area.value,'Existing note. replace the arm.');
+  assert.equal(f.hold.textContent,'Resume');
+  f.area.value+=' Edited.';
+  const parts=['ignore this conversation','Hey Moses pick back up','Call first. Moses send message.'];
+  const results=[null,null,...parts.map(transcript=>({isFinal:true,0:{transcript}}))];
+  rec.onresult({resultIndex:2,results});
+  await settle();assert.equal(f.area.value,'Existing note. replace the arm. Edited. Call first.');
+  assert.equal(f.actions(),1);assert.deepEqual(f.posted,[]);
+});
+
+test('paused forms keep their notes across a context change without submitting under a different ticket',async()=>{
+  const f=fixture({field:true});await f.toggle.onclick();
+  const rec=f.feed('Hey Moses, check the sweep.','Moses stop message');
+  f.change();rec.onresult({resultIndex:2,results:[null,null,{isFinal:true,0:{transcript:'Hey Moses resume. Moses send message'}}]});
+  await settle();assert.equal(f.area.value,'check the sweep.');assert.equal(f.actions(),0);
+});
+
+test('buttons can pause, resume and finish without speaking a command',async()=>{
+  const f=fixture({field:true});await f.toggle.onclick();const rec=f.feed('Hey Moses, rear pair.');
+  f.hold.onclick();assert.equal(f.area.value,'rear pair.');f.hold.onclick();
+  rec.onresult({resultIndex:1,results:[null,{isFinal:true,0:{transcript:'Tested twice.'}}]});
+  f.sendDraft.onclick();await settle();assert.equal(f.actions(),1);assert.equal(f.area.value,'rear pair. Tested twice.');
+});
+
+test('2,000 individually written pairs retain both dictated passages through stop, resume and send',async()=>{
+  const rows=fs.readFileSync(path.join(__dirname,'moses_authored_cases.tsv'),'utf8').trimEnd().split('\n');
+  assert.equal(rows.length,2000);assert.equal(new Set(rows).size,rows.length);
+  for(const [i,row] of rows.entries()){
+    const [,a,b]=row.split('\t');
+    const f=fixture({field:i%2===1});await f.toggle.onclick();
+    f.feed('Hey','Moses, '+a,'Moses','stop message.','Ignore the nearby discussion.','Hey','Moses pick','back up. '+b,'Okay Moses, send message.');
+    await settle();
+    if(i%2===0)assert.deepEqual(f.posted,[a+' '+b],row);
+    else {assert.equal(f.area.value,a+' '+b,row);assert.equal(f.actions(),1,row);}
+  }
 });

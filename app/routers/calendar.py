@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from app.services.job_history import display_jobs, editor_fields
+from app.services.calendar_store import FieldFormConflict
+from uuid import UUID
+from starlette.concurrency import run_in_threadpool
+
 import mimetypes
 import os
 from pathlib import Path
@@ -65,6 +69,7 @@ class JobCreate(BaseModel):
     status: Optional[str] = None
 
     customer: Optional[str] = ""
+    customer_id: Optional[str] = ""
     contact: Optional[str] = ""
     phone: Optional[str] = ""
     email: Optional[str] = ""
@@ -78,6 +83,7 @@ class JobCreate(BaseModel):
     office_notes: Optional[str] = ""
     job_number: Optional[str] = ""
     parts_order: Optional[Dict[str, Any]] = None
+    invoice_assigned_to: Optional[str] = ""
     quote_assigned_to: Optional[str] = ""
     sent_quote_number: Optional[str] = ""
     followup_job_id: Optional[str] = ""
@@ -99,6 +105,7 @@ class JobUpdate(BaseModel):
     status: Optional[str] = None
 
     customer: Optional[str] = None
+    customer_id: Optional[str] = None
     contact: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
@@ -112,6 +119,7 @@ class JobUpdate(BaseModel):
     office_notes: Optional[str] = None
     completion_forms: Optional[List[Dict[str, Any]]] = None
     parts_order: Optional[Dict[str, Any]] = None
+    invoice_assigned_to: Optional[str] = None
     quote_assigned_to: Optional[str] = None
     sent_quote_number: Optional[str] = None
     followup_job_id: Optional[str] = None
@@ -148,7 +156,7 @@ class CompletionCreate(BaseModel):
 
 
 class CompletionUpdate(CompletionCreate):
-    pass
+    parts_order: Optional[Dict[str, Any]] = None
 
 
 @router.get("/jobs")
@@ -241,8 +249,11 @@ def stop_checkin(request: Request, job_id: str, x_api_key: Optional[str] = Heade
 def add_completion(request: Request, job_id: str, payload: CompletionCreate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     try:
-        form = _store(request).add_completion_form(job_id, payload.dict(exclude_unset=True), editor=editor_fields(request))
+        key = request.headers.get("X-Form-Request")
+        form = _store(request).add_completion_form(job_id, payload.dict(exclude_unset=True), command_id="field-"+UUID(key).hex if key else "", editor=editor_fields(request))
         return {"ok": True, "form": form}
+    except FieldFormConflict as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")
     except Exception as e:
@@ -313,7 +324,11 @@ async def upload_completion_attachments(
     _require(request, x_api_key)
     try:
         blobs = await _bounded_calendar_files(files)
-        saved = _store(request).add_completion_attachments(job_id, form_id, blobs, editor=editor_fields(request))
+        key = request.headers.get("X-Photo-Request")
+        if key and len(blobs) != 1:
+            raise HTTPException(400, "A photo request ID applies to one file.")
+        saved = await run_in_threadpool(_store(request).add_completion_attachments, job_id, form_id, blobs,
+                                        upload_key=UUID(key).hex if key else "", editor=editor_fields(request))
         return {"ok": True, "files": saved}
     except KeyError:
         raise HTTPException(status_code=404, detail="Completion form not found")

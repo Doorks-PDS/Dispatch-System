@@ -12,12 +12,13 @@ from fastapi import HTTPException
 from app.services import moses_dispatch_request as dispatch_request, moses_visit_moves as moves
 from app.services import moses_schedule_lookup as schedule
 from app.services.file_transaction import file_transaction, atomic_write_text
+from app.services import moses_office_dialogue as dialogue
 from app.services.pds_sick_leave import directory, office_today
 
 OFFICE = {"office", "office_admin"}
 ROLES = OFFICE | {"tech", "lead"}
 YES = re.compile(
-    r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|confirmed?|approve(?:d)?|go ahead|do it|looks good|please (?:do|send|save)|save(?: it)?|send(?: it)?|file(?: it)?|record(?: it)?|submit(?: it)?)(?:[, ]+(?:please|go ahead|do it|send it|save it|record it|submit it|file it|that's right))*[.! ]*",
+    r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|confirm(?:ed)?|approve(?:d)?|go ahead|do it|looks good|please (?:do|send|save)|save(?: it)?|send(?: it)?|file(?: it)?|record(?: it)?|submit(?: it)?)(?:[, ]+(?:please|go ahead|do it|send it|save it|record it|submit it|file it|that's right))*[.! ]*",
     re.I,
 )
 NUMBERS = dict(
@@ -86,13 +87,25 @@ def suggested_intent(message):
 
 def intent(message):
     from app.services import pds_service_history, moses_ticket_pair, moses_pds_accounts
+    from app.services.moses_reception_intake import COMMAND
+    read = dialogue.intent(message)
+    if read:
+        return read
+    if COMMAND.match(message):
+        return "reception_intake"
+    affirmative = not re.search(r"\b(?:what if|unless|don't|do not|how do|if we|if i)\b",message,re.I)
+    if affirmative:
+        doc=re.search(r"\b(?:draft|create|make|prepare|generate)\s+(?:me\s+)?(?:a |an |the )?(invoice|estimate|quote)\b",message,re.I)
+        if doc and re.search(r"\b(?:job|completion form|recommendation form)\b",message,re.I):
+            return "invoice" if doc[1].lower()=="invoice" else "estimate"
+        if re.search(r"\b(?:upload|attach|scan)\s+(?:a |the |this |my )?(receipt|packing slip)\b",message,re.I):
+            return "delivery" if "packing slip" in message.lower() else "receipt_intake"
+        if re.search(r"\b(?:add|create|make|register)\s+(?:a |the )?new (?:catalog )?part\b",message,re.I):
+            return "new_part"
     history_kind = pds_service_history.kind(message)
     if history_kind:
         return history_kind
     from app.services import moses_reminder_notes
-    from app.services.moses_reception_intake import COMMAND
-    if COMMAND.match(message):
-        return "reception_intake"
     from app.services import moses_dispatch_board
     if moses_dispatch_board.matches(message):
         return 'dispatch_board'
@@ -114,6 +127,11 @@ def intent(message):
     if history_request(message):
         return "mail_history"
     if business_email_request(message):
+        # Use the saved job contact when the caller explicitly identifies the ticket.
+        if (re.search(r"\b(?:contact|customer)\b", message, re.I)
+                and re.search(r"\b(?:this|that|the current|the open)\s+(?:job|ticket|visit)\b", message, re.I)
+                and not re.search(r"\b(?:vendor|supplier|invoice|estimate|purchase order|quote)\b|@", message, re.I)):
+            return "update"
         return "business_email"
     from app.services.moses_data_center import intent as report_intent
     direct = report_intent(message) or detect(message) or office_intent(message)
@@ -506,6 +524,8 @@ def handle(request, payload):
     interpreted = False
     dated_lookup = not kind and schedule.lookup_intent(m)
     possible_change = dated_lookup and re.search(r"\b(?:let's|can we|could we|would you|instead|isn't going to work)\b",m,re.I)
+    if not path.exists() and dialogue.CANCEL.fullmatch(m) and not payload.action_context:
+        return {"answer":"There’s no active chat task to cancel.","task_version":0}
     if not path.exists() and not kind and not (next_step or clear_queue) and (not dated_lookup or possible_change):
         kind,semantic_fields = suggested_intent(m)
         interpreted = True
@@ -551,6 +571,12 @@ def handle(request, payload):
                 "task_version": 0,
             }
         t = state.get("task")
+        # While composing a customer email, factual jobsite observations can mention
+        # deliveries, dates, addresses or estimates without requesting a second task.
+        email_observation = bool(not steps and t and t["kind"]=="update" and t.get("wait")=="body" and
+            re.match(r"^(?:the |our |your |both |we (?:found|checked|could|did|didn.t|have|will|are|were|need|can|measured|confirmed|documented|installed)|there (?:is|are|was)|a |an |one |water |rain )", m, re.I))
+        if email_observation:
+            kind="update"
         queue=state.setdefault("work_list",[])
         def queue_reply(text):
             state["version"]+=1
@@ -585,6 +611,26 @@ def handle(request, payload):
                 return queue_reply("Finish or clear the queued requests before adding this group.")
             pointer={key:getattr(ctx,key,"") for key in ("job_id","visit_id","part_id")}
             queue.extend({"kind":k,"text":text,"day":office_today().isoformat(),"context":pointer} for k,text in steps[1:])
+        if not t and state.get("last_read") == "qb_reference" and dialogue.FOLLOWUP_DOC.fullmatch(m):
+            kind = "qb_reference"
+        if t and t["kind"] == "reception_intake":
+            from app.services.moses_reception_intake import correction
+            if correction(m):
+                kind = "reception_intake"
+        if not t and not kind and state.get("document_lookup") and re.match(r"^(?:actually[, ]+)?(?:I meant|use|try|no[, ]+use)\s+",m,re.I):
+            day = schedule.day_from(m)
+            previous_doc = state["document_lookup"]
+            if day and re.fullmatch(r"(?:actually[, ]+)?(?:I meant|use|try|no[, ]+use)\s+(?:"+schedule.DAY.pattern+r")(?:[, ]+(?:the )?(?:earlier|later|previous) visit)?[.!? ]*",m,re.I):
+                kind = previous_doc["kind"]
+                m = "Draft an "+kind+" for the "+previous_doc["customer"]+" job on "+day
+        # Explicit conversation controls take precedence over canned schedule/date interpretations.
+        if not t and state.get("paused") and re.fullmatch(r"(?:resume|continue|pick up|go back to) (?:what we were doing|where we left off|the previous (?:task|request))[.!?]*",m,re.I):
+            pending = state["paused"]
+            if len(pending) != 1:
+                names = [dialogue.TASK_NAMES.get(k,k.replace("_"," ")) for k in pending]
+                return queue_reply("Which request should I resume? "+", ".join(names)+".")
+            m = "resume "+next(iter(pending))
+            kind = ""
         prior_history = state.get("service_history") or {}
         if prior_history and not kind and re.search(r"\b(?:how many|what|when|how much)\b",m,re.I) and (
                 service_history.FOLLOW.search(m) or re.fullmatch(r"(?:and )?(?:(?:what|how much) was the (?:estimate|quote|price)(?: for that)?|how many (?:doors|openings)(?: did we (?:test|service))?)[?.! ]*",m,re.I)):
@@ -680,7 +726,7 @@ def handle(request, payload):
                "fields":dict(saved["details"]),"job":saved["job_id"],"existing":recent[0],
                "stock_order":saved["document_type"]=="purchase_order" and not saved["job_id"]}
             kind=t["kind"]
-        if t and t["kind"] == kind == "update" and schedule.notification_site(m):
+        if t and t["kind"] == kind == "update" and not email_observation and schedule.notification_site(m):
             # A newly addressed message starts a fresh envelope, even in the same thread.
             if t.get("proposal"):
                 cancel_proposal(request, t)
@@ -700,8 +746,10 @@ def handle(request, payload):
             interpreted=True
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
-        schedule_answer = t and t["kind"] in {"warranty_callback", "schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
-        if lookup and not answering_email and not schedule_answer and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
+        schedule_answer = t and t["kind"] in {"warranty_callback", "schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_account", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
+        if t and t.get("wait")=="job" and (schedule.DAY.search(m) or not re.match(r"^(?:who|what|where|show|list)\b",m,re.I)):
+            schedule_answer=True
+        if lookup and not dialogue.WHY.fullmatch(m) and not dialogue.RECAP.fullmatch(m) and not dialogue.CANCEL.fullmatch(m) and not answering_email and not schedule_answer and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
             answer, memo = schedule.lookup(request, m, state.get("schedule"))
             state["schedule"] = memo
             state["last_job"] = (memo.get("selected") or [""])[0]
@@ -717,9 +765,9 @@ def handle(request, payload):
             state["receipts"] = dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path, json.dumps(state, ensure_ascii=False))
             return answer
-        if not t and not kind and not interpreted and path.exists():
+        if not t and not kind and not interpreted and path.exists() and not dialogue.CANCEL.fullmatch(m):
             kind,semantic_fields = suggested_intent(m)
-        resume = re.fullmatch(r"(?:resume|continue|go back to) (?:my |the |that )?(estimate|invoice|purchase_order|schedule|move|form|update|send|catalog|sick|crew|stock|return_visit|directory|skills|delivery|attachment|business_email|ticket_pair|supplier_bill|reception_intake|reminder_notes|report_csv|ticket_po|ticket_contact|ticket_detail|personal_leave|personal_timecard|employee_activity|warranty_callback|dispatch_board)(?: task| draft)?[.!]?",m,re.I)
+        resume = dialogue.resume_kind(m, state.get("paused", {}))
         dismiss=re.fullmatch(r"dismiss paused ([a-z_]+)[.!]?",m,re.I)
         if dismiss and dismiss[1] in state.get("paused",{}):
             old=state["paused"].pop(dismiss[1])
@@ -735,10 +783,17 @@ def handle(request, payload):
             state["receipts"]=dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path,json.dumps(state,ensure_ascii=False))
             return answer
-        resuming = bool(resume and resume[1].lower() in state.get("paused", {}))
+        resuming = bool(resume)
         repeat = bool(t and re.fullmatch(r"(?:answer|repeat|show)(?: me)? (?:the |your )?last question[.!?]?",m,re.I))
-        if resuming or repeat:
-            target=state["paused"][resume[1].lower()] if resuming else t
+        why = bool(t and dialogue.WHY.fullmatch(m))
+        recap = bool(t and (why or dialogue.RECAP.fullmatch(m)))
+        if resuming or repeat or recap:
+            target=state["paused"][resume] if resuming else t
+            if target and target["kind"]=="supplier_bill":
+                from app.routers.accounting_ledger import guard
+                guard(request,"pds")
+            if target and target.get("owner_role",request.state.auth_role)!=request.state.auth_role:
+                return queue_reply("Your office access changed. Cancel this request and open it again.")
             if target and target["kind"]=="dispatch_board":
                 from app.routers.pds_scheduling import _dispatcher
                 _dispatcher(request)
@@ -749,9 +804,17 @@ def handle(request, payload):
                     t.update(review=False,last_question="What would you like the email to say?")
                 if t:
                     state["paused"][t["kind"]]=t
-                t=state["paused"].pop(resume[1].lower())
+                t=state["paused"].pop(resume)
                 state["task"]=t
             answer={"answer":t.get("last_question") or "What would you like to change?", "workspace":"pds","task_version":state["version"]+1,"matches":[],"navigation":[]}
+            if why and t.get("wait"):
+                answer["answer"]=dialogue.reason(t)+"\n"+answer["answer"]
+            elif recap and t["kind"]=="reception_intake" and t.get("wait"):
+                supplied = [str(t["fields"][key]) for key in ("customer","address","contact","job_notes") if t["fields"].get(key)]
+                if supplied:
+                    answer["answer"]="So far: "+" · ".join(supplied)+".\n"+answer["answer"]
+            elif recap and t.get("review"):
+                answer["answer"]="Here’s what you’re reviewing. I’ll wait for your confirmation.\n"+answer["answer"]
             answer["active_task"]=True
             if spoken.decision(t):
                 answer["task_decision"]=spoken.decision(t)
@@ -769,20 +832,7 @@ def handle(request, payload):
                 t.update(review=False, last_question="Review the message and recipients again before sending.")
             state.setdefault("paused",{})[t["kind"]]=t
             t=None
-        cancel = m.lower().strip(".!") in (
-            "cancel",
-            "stop",
-            "never mind",
-            "nevermind",
-            "forget it",
-            "cancel that",
-            "no",
-            "no thanks",
-            "don't send it",
-            "do not send it",
-            "do not save it",
-            "stop that", "reset", "reset current task", "reset this task", "cancel this task", "drop that", "cancel current task",
-        )
+        cancel = bool(dialogue.CANCEL.fullmatch(m))
         mail_draft_id = None
         mail_matches = []
         standalone_card = None
@@ -801,6 +851,14 @@ def handle(request, payload):
         update_yes = t and t["kind"] in {"ticket_detail","ticket_contact","ticket_po"} and re.fullmatch(
             r"yes[, ]+(?:please )?update (?:it|the ticket|the job)[.! ]*",original,re.I)
         confirm = bool(YES.fullmatch(spoken.leading_hesitations(original)) or update_yes) and t and t.get("review") and not upload
+        if cancel:
+            state.pop("last_read",None)
+            state.pop("document_lookup",None)
+        if cancel and not t and not payload.action_context:
+            text="There’s no active chat task to cancel."
+            if state.get("paused"):
+                text+=" Paused: "+", ".join(dialogue.TASK_NAMES.get(k,k.replace("_"," ")) for k in state["paused"])+"."
+            return queue_reply(text)
         if t and cancel:
             if t.get("proposal") and t["kind"] in ("update", "send"):
                 cancel_proposal(request, t)
@@ -815,11 +873,11 @@ def handle(request, payload):
                             "task_version": state["version"],
                         }
                     return None
-                t = {"kind": kind, "id": uuid.uuid4().hex, "fields": {}, "inputs": []}
+                t = {"kind": kind, "id": uuid.uuid4().hex, "fields": {}, "inputs": [], "owner_role":request.state.auth_role}
                 if semantic_fields:
                     t["spoken_fields"]=semantic_fields
                 if kind in {"form","estimate","send","update","purchase_order","invoice"} and state.get("schedule") and (
-                    schedule.DAY.search(m) or re.search(r"\b(?:this|that|it|first|second|third|those|the (?:job|visit|stop))\b", m, re.I)
+                    not schedule.DAY.search(m) and not schedule.NUMBER.search(m) and re.search(r"\b(?:this|that|it|first|second|third|those|the (?:job|visit|stop))\b", m, re.I)
                     and not ctx.job_id
                 ):
                     t["schedule_ref"] = dict(state["schedule"])
@@ -846,6 +904,37 @@ def handle(request, payload):
                     from app.services.moses_dispatch_board import advance as build_board
                     answer=build_board(request,t,m,confirm)
                     schedule_changed=t.pop("board_saved",False)
+                elif t["kind"] == "receipt_intake":
+                    answer="Open Receipt Upload to select the photo or PDF."
+                    navigation=[{"target":"receipt_upload","label":"Open Receipt Upload"}]
+                    t["finished"]=True
+                elif t["kind"] == "new_part":
+                    if request.state.auth_role not in OFFICE:
+                        raise HTTPException(403,"Office access is required to add a catalog part.")
+                    code=re.search(r"\b(?:part (?:number|is going to be|is)|model|sku)\s*(?:(?:is|:|=)\s*)?(?:the )?([\w./-]*\d[\w./-]*)",m,re.I)
+                    supplier=re.search(r"\b(?:supplier|manufacturer)\s+(?:is )?([^,.]+)",m,re.I)
+                    desc=re.search(r"\b(?:it is|it's|description is)\s+(?:a |an )?(.+)$",m,re.I)
+                    seed={"Item":code[1].rstrip(".") if code else "", "Description":desc[1].strip(" .") if desc else ""}
+                    if supplier:
+                        field="supplier" if "supplier" in m.lower() else "Manufacturer"
+                        seed[field]=supplier[1].strip()
+                    answer="Review the part number, supplier and description in Add Part."
+                    navigation=[{"target":"new_part","label":"Open Add Part","part":seed}]
+                    t["finished"]=True
+                elif t["kind"] in {"office_help","explain_move","qb_reference","job_documents"}:
+                    if t["kind"]=="job_documents" and t.get("wait")=="document_job":
+                        number=schedule.NUMBER.search(m)
+                        original_lookup=t["fields"]["lookup"]
+                        m=(schedule.NUMBER.sub("",original_lookup)+" job #"+number[1]) if number else original_lookup
+                    answer,navigation=dialogue.reply(request,t["kind"],m,ctx.job_id or state.get("last_job",""))
+                    if t["kind"]=="job_documents" and not navigation:
+                        t["fields"].setdefault("lookup",m)
+                        answer=ask(t,"document_job",answer)
+                    else:
+                        t["finished"]=True
+                    if t["kind"] in {"qb_reference","job_documents"}:
+                        report_only=True
+                    state["last_read"]=t["kind"]
                 elif t["kind"] == "warranty_callback":
                     answer=service_history.callback(request,t,m,confirm,ctx.job_id,state.get("service_history"))
                     updated_job=t.pop("updated_job",None)
@@ -873,7 +962,7 @@ def handle(request, payload):
                     from app.services.moses_pds_accounts import download
                     answer=download(request,t,m)
                     csv_download=t.pop("download","")
-                elif t["kind"] in {"ticket_detail","ticket_po","ticket_contact"}:
+                elif t["kind"] in {"ticket_detail","ticket_po","ticket_contact","ticket_account"}:
                     from app.services.moses_ticket_fields import advance as edit_ticket
                     answer=edit_ticket(request,t,m,confirm,ctx.job_id)
                     updated_job=t.pop("updated_job",None)
@@ -972,8 +1061,15 @@ def handle(request, payload):
                         confirm,
                     )
                 paperwork_changed=bool(confirm and t["kind"] in {"form","personal_timecard","personal_leave"})
+                if t["kind"] not in {"qb_reference","job_documents"}:
+                    state.pop("last_read",None)
+                state.pop("document_lookup",None)
                 if t.get("job"):
                     state["last_job"] = t["job"]
+                    if t["kind"] in {"invoice","estimate"} and t.get("finished") and not t.get("office_card") and not t.get("draft_card"):
+                        doc_job=request.app.state.calendar_store.get_job(t["job"])
+                        if doc_job:
+                            state["document_lookup"]={"kind":t["kind"],"customer":doc_job["customer"]}
                 standalone_card = t.pop("standalone_card",None)
                 office_card=t.pop("office_card",None)
                 purchase_editor = t.pop("purchase_editor", None)
@@ -991,8 +1087,11 @@ def handle(request, payload):
                     t = None
             except (HTTPException, ValueError) as exc:
                 answer = str(exc.detail if isinstance(exc, HTTPException) else exc)
-                t["review"] = False
-                answer += " You can correct the details or cancel."
+                if isinstance(exc, HTTPException) and exc.status_code == 403:
+                    t = None
+                else:
+                    t["review"] = False
+                    answer += " You can correct the details or cancel."
         state["version"] += 1
         response = {
             "answer": answer,
@@ -1034,12 +1133,12 @@ def handle(request, payload):
         if spoken.decision(t):
             response["task_decision"]=spoken.decision(t)
         if switched:
-            response["answer"] += f"\nSay “resume {previous_kind}” to return to your previous task."
+            response["answer"] += f"\nSay “resume {dialogue.TASK_NAMES.get(previous_kind, previous_kind)}” to return to your previous task."
         if standalone_card:
             from app.services import pds_estimate_intake as intake
             response["standalone_estimate"]=standalone_card
             response["estimate_review"]=intake.review_details(request,standalone_card)
-            response["answer"]=intake.summary(standalone_card,response["estimate_review"]) + (f"\nSay “resume {previous_kind}” to return to your previous task." if switched else "")
+            response["answer"]=intake.summary(standalone_card,response["estimate_review"]) + (f"\nSay “resume {dialogue.TASK_NAMES.get(previous_kind, previous_kind)}” to return to your previous task." if switched else "")
         if updated_job:
             response["updated_dispatch"]=updated_job
         if changed_part:

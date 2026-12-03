@@ -47,7 +47,8 @@
     const category = browseCategory(part);
     const values = [manufacturer(part),partNumber(part),description(part),part.name,part.title,
       part.supplier,part.Supplier,part['Preferred Vendor'],part.supplier_quote_number,category,
-      part.category,part.store_segment,part.item_type,part.finish,part.function,part.notes];
+      part.category,part.store_segment,part.item_type,part.finish,part.function,part.notes,
+      ...(part.qb_items||[]).flatMap(r=>[r.name,r.part_number,r.list_id,r.posted_name])];
     return {part,segment,category,search:normalize(values.join(' ')),sku:normalize(partNumber(part)).replace(/ /g,'')};
   }
   const inSegment = (row, segment) => segment === 'all' ||
@@ -95,7 +96,7 @@
     const more=button('Show more parts','btn pds-parts-more',()=>{const before=state.visible;state.visible+=PAGE_SIZE;renderCards();const next=grid.children[before]?.querySelector('button');if(next)next.focus();});
     host.append(filterBar,status,notice,grid,more);
     searchInput.setAttribute('aria-label','Search saved parts');
-    searchInput.placeholder='Search part #, manufacturer, description or supplier';
+    searchInput.placeholder='Search part #, QuickBooks item, manufacturer or supplier';
     searchInput.type='search';
 
     function createCard(row) {
@@ -126,6 +127,10 @@
       if(supplier)supply.append(el('span',null,supplier));
       if(cost!=null)supply.append(el('span',null,'Cost $'+cost.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})));
       if(part.supplier_quote_number)supply.append(el('span',null,'Quote '+text(part.supplier_quote_number)));
+      for(const ref of part.qb_items||[]){
+        const label=ref.kind==='invoice'?'QB invoice item':'QB PO item';
+        supply.append(el('span',null,label+' · '+ref.name+(ref.part_number?' · Part #'+ref.part_number:'')));
+      }
       const actions=el('div','pds-part-actions');
       const edit=button('View / Edit','btn',()=>options.onEdit?.(part)); edit.title='View / Edit Part';edit.setAttribute('aria-label','View or edit '+(sku||name||'part'));
       const adjust=button('Stock','btn',()=>options.onAdjustStock?.(part));adjust.title='Adjust Stock';adjust.setAttribute('aria-label','Adjust stock for '+(sku||name||'part'));adjust.disabled=part.item_type==='service';

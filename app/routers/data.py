@@ -1,6 +1,6 @@
 from __future__ import annotations
 from app.services.job_history import display_jobs
-from app.services import pds_service_history
+from app.services import pds_desktop_references, pds_service_history
 from decimal import Decimal, InvalidOperation
 
 from collections import defaultdict
@@ -144,6 +144,10 @@ def _filter_jobs(jobs: List[Dict[str, Any]], q: str = "", date: Optional[str] = 
                 _norm(j.get("po_no") or j.get("po_number")).lower(),
                 _norm(j.get("address")).lower(),
             ]
+            for ref in j.get("qb_documents", []):
+                label = "invoice" if ref["kind"] == "invoice" else "po"
+                fields += [ref["local"].lower(), ref["number"].lower(),
+                           "qb "+label+" "+ref["number"].lower(), "quickbooks "+label+" "+ref["number"].lower()]
             if not any(q in f for f in fields) and not pds_service_history.matches(j, q):
                 continue
         out.append(j)
@@ -213,6 +217,7 @@ def list_all_jobs(
     except Exception:
         pass
 
+    pds_desktop_references.annotate_jobs(request,combined)
     filtered = _filter_jobs(combined, q=q or "", date=date, status=status)
 
     seen = set()
@@ -505,6 +510,7 @@ def list_parts(
     items = data.get("items", []) if isinstance(data, dict) else []
     qn = _norm(q).lower()
     balances = _pds_stock_balances(request)
+    aliases = pds_desktop_references.catalog_aliases(request,items)
     out = []
     for item in items:
         if not isinstance(item, dict):
@@ -544,6 +550,10 @@ def list_parts(
         for key in _PART_REFERENCE_FIELDS + ("list_price_reference", "price_basis", "review_status", "notes"):
             row[key] = item.get(key, "")
         hay = " ".join([row["manufacturer"], row["part_number"], row["description"], row["supplier"], row["supplier_quote_number"], row["item_type"]]).lower()
+        refs = aliases.get(row["id"])
+        if refs:
+            row["qb_items"] = refs
+            hay += " " + " ".join(str(r.get(k) or "") for r in refs for k in ("name","posted_name","part_number","list_id")).lower()
         if qn and qn not in hay:
             continue
         out.append(row)

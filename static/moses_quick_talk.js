@@ -38,7 +38,7 @@
     const replay=element('button','moses-quick-link','Play reply');
     replay.hidden=true;
     let spokenReply='';
-    replay.onclick=()=>{if (active() && spokenReply) speak(spokenReply);};
+    replay.onclick=()=>{if (active() && spokenReply) speak(spokenReply,true);};
     actions.append(decisions,replay,expand);
     card.append(head,text,status,extras,actions);
     dock.append(orb,launch,card);
@@ -133,7 +133,7 @@
             decisions.append(b);
           }
         }
-        spokenReply=large?'Open the full Moses chat to review the details.':value;
+        spokenReply=window.MosesSpokenText?.summary(value) || value;
         if (voiceOn) speak(spokenReply);
       } catch (error) {
         if (current===generation && active()) requireChat(error.message || 'The request could not be confirmed.');
@@ -150,6 +150,7 @@
       if (reviewContext && reviewContext!==context()) {
         requireChat('The ticket or conversation changed. Review the current request in chat.');return;
       }
+      if (window.MosesWakeVoice?.tapChat()) return;
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
         status.textContent='Microphone recording is unavailable here. Open full chat to type your request.';return;
       }
