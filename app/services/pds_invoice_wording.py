@@ -45,6 +45,8 @@ def field_language(raw):
     text=re.sub(r'\.\s*,?\s*moved everything inside and (?:keep|kept) going till (?:the )?door was completed\b','.',text,flags=re.I)
     text=re.sub(r'\bto take off (?:the )?top rail which was set in concrete\b','to remove the cement-set top rail',text,flags=re.I)
     text=re.sub(r'rehung the door and aligned it with','rehung the door. Aligned it with',text,flags=re.I)
+    text=re.sub(r'placed it on sawhorses to remove the cement-set top rail', 'placed it on sawhorses to access the cement-set top rail',text,flags=re.I)
+    text=re.sub(r'reset the door in fresh Rockite and aligned the door in its new position','reset and aligned the door in fresh Rockite',text,flags=re.I)
     return re.sub(r'\.{2,}', '.', text)
 
 

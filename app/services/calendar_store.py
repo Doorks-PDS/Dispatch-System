@@ -818,6 +818,7 @@ class CalendarStore:
         for k in [
             "date", "status", "customer", "customer_id", "contact", "phone", "email", "invoice_email", "address",
             "estimate_number", "invoice_number", "po_number", "customer_po_confirmed", "quote_assigned_to", "invoice_assigned_to", "sent_quote_number",
+            "invoice_quote_followup", "invoice_quote_followup_at", "quoted_recommendation_key",
             "followup_job_id", "followup_job_number", "source_job_id", "source_job_number", "approved", "approved_at",
             "job_notes", "description", "office_notes", "job_number", "kind", "completion_forms", "parts_order",
             "assigned_lead_id", "assigned_employee_ids", "assigned_technician_ids", "assignment_tentative",

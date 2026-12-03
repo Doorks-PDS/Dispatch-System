@@ -1,13 +1,21 @@
-.pds-ticket-action-panel {grid-template-columns:minmax(0,1fr)}
+.pds-ticket-action-panel {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin:12px 0;padding:10px 0;border-block:1px solid #dce3e9}
 .pds-ticket-documents,.pds-ticket-assistance,.pds-todo-filters,.pds-calendar-intake {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.pds-ticket-documents {flex-wrap:nowrap}
-.pds-ticket-documents > button {min-width:0;max-width:100%;width:auto;flex:0 1 auto;white-space:normal;line-height:1.2}
+.pds-ticket-documents {flex-wrap:nowrap;align-items:stretch}
+.pds-ticket-documents > .btn,.pds-ticket-assistance > .btn {box-sizing:border-box;min-width:0;width:auto;border:1px solid #b7cef3;border-radius:9px;background:#e8f0fd;color:#214f97;font-size:13px;font-weight:750;line-height:1.2;padding:6px 10px}
+.pds-ticket-documents > .btn {white-space:normal}
+.pds-ticket-assistance > .btn {color:#754312;background:#fff1dd;border-color:#eacb9e}
+.pds-ticket-assistance > .pds654-quick-read.btn {color:#195c64;background:#e3f2f2;border-color:#a9d4d4}
+.pds-ticket-qb {display:inline-flex}
+.pds-ticket-qb > * {display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:28px;border:1px solid #ceb9ae;border-radius:8px;background:#f7eae3;color:#783820;padding:3px 7px;font:700 12px/1.1 system-ui;white-space:nowrap}
+.pds-ticket-qb > button {cursor:pointer}
+.pds-ticket-qb > [data-state="linked"],.pds-ticket-qb > [data-state="created"] {background:#e4f2e8;border-color:#acd1b9;color:#225e37}
+.pds-ticket-qb > :is([data-state="loading"],[data-state="issued"],[data-state="queued"],[data-state="unavailable"]) {background:#eef1f4;border-color:#c9d1d9;color:#445263}
 .pds-todo-filters {gap:10px 12px}
 .pds649-todo .pds649-mytasks {display:grid;justify-items:start;gap:10px}
 .pds649-todo .pds649-mytasks > h4:first-child {margin:0}
-body[data-platform=pds] .workspace .calendar-top {display:flex;flex-direction:column;align-items:stretch;gap:9px}
-body[data-platform=pds] .workspace .calendar-top .cal-left {flex:auto!important}
-.pds-calendar-intake {justify-content:center}
+body[data-platform=pds] .workspace .calendar-top {display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:9px}
+body[data-platform=pds] .workspace .calendar-top .cal-left {flex:1 1 auto!important}
+.pds-calendar-intake {margin-inline-start:auto;justify-content:flex-end}
 .pds-calendar-errand,.pds-day-task {box-sizing:border-box;display:block;width:100%;min-width:0;min-height:0;flex:none;text-align:left;font:inherit;font-size:11px;font-weight:700;line-height:1.4;background:#e5f2ea;border:1px solid #accfb8;border-radius:7px;color:#245536;padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .pds-day-task {padding:9px 12px;font-size:14px;margin-bottom:8px;white-space:normal}
 .pds-calendar-task-dialog {box-sizing:border-box;width:min(30rem,calc(100% - 24px));max-width:calc(100% - 24px);max-height:calc(100dvh - 32px);overflow:auto}
@@ -17,10 +25,12 @@ body[data-platform=pds] .workspace .calendar-top .cal-left {flex:auto!important}
 .pds-task-details {display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 16px}
 .pds-task-details dt {font-weight:bold}.pds-task-details dd {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:767px) {
+ body[data-platform=pds] .workspace .calendar-top {flex-direction:column;align-items:stretch}
+ .pds-calendar-intake {margin-inline-start:0;justify-content:center}
  body[data-platform=pds].pds-nav-open:not(.doorks-logged-out) #pdsSidebar {inset:var(--pds-nav-top) auto 0 0;box-shadow:6px 8px 22px #0002}
  body[data-platform=pds] .topbar-right {gap:8px}
  body[data-platform=pds] .workspace .cal-cell {min-height:90px}
- .pds-ticket-documents > button {padding-inline:clamp(4px,1.7vw,10px);font-size:13px}
+ .pds-ticket-documents > .btn {padding:6px clamp(3px,1.1vw,8px);font-size:12px}
  .pds-ticket-documents {gap:5px}
  .cal-items .pds-calendar-errand {padding:3px 2px}
 }
@@ -60,3 +70,32 @@ body[data-platform=pds] .workspace .calendar-top .cal-left {flex:auto!important}
 .pds-import-invoice-line label:first-of-type {grid-column:1/-1}
 .pds-import-invoice-line label {min-width:0}.pds-import-invoice-line input,.pds-import-invoice-line select {width:100%;box-sizing:border-box}
 .pds-import-invoice-line button {width:max-content}.pds-import-invoice-line+label,.pds-external-actions {margin-block:4px}
+
+.doc-helper-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:8px 12px}
+.doc-brief {padding:9px;margin:0 0 10px;gap:6px}
+.doc-brief > div:empty {display:none}
+.doc-brief details > summary {cursor:pointer;font-weight:650}
+.doc-brief .doc-brief-disclosure,.doc-brief .doc-brief-totals {color:#23545d;background:transparent;padding:2px 0}
+.doc-brief-content,.doc-brief-content > div:not(:empty) {display:grid;gap:8px}
+.doc-brief-content {padding:10px 0 2px}
+.doc-brief-lines {padding-block:6px}
+@media(max-width:359px) {
+ .pds-ticket-documents {gap:4px}
+ .pds-ticket-documents > .btn {font-size:11px;padding-inline:3px}
+}
+
+.doc-helper-job {margin:0 0 6px}
+.doc-helper-source-actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+
+.pds-followup-flag {display:inline-flex;justify-self:start;align-items:center;gap:6px;max-width:100%;width:fit-content;border:1px solid #e7c786;background:#fff3d9;color:#734700;border-radius:8px;padding:4px 8px;font:650 12px/1.35 system-ui}
+.pds-followup-flag input {width:auto}
+.doc-catalog-suggestions {border-top:1px solid #d6e1e6;padding-top:7px}
+.doc-catalog-suggestions summary {font-weight:650;cursor:pointer;color:#345764}
+.doc-catalog-suggestions[open] > :not(summary) {margin-top:7px}
+.pds-doc-item-tools #part_lookup_hint:empty,.pds-doc-item-tools #part_lookup_results:empty,#helper_manual_inputs[hidden] {display:none}
+
+dialog.pds-charge-flags {box-sizing:border-box;margin:auto;width:min(26rem,calc(100% - 24px));max-height:80dvh;overflow:auto;padding:14px}
+.pds-charge-flags h3 {margin:0 0 9px;font-size:1rem;color:#805000}
+.pds-charge-flags details {margin-block:8px;color:#524530}
+.pds-charge-flags details summary {cursor:pointer}
+.pds-charge-flags ul {margin:6px 0;padding-left:20px}

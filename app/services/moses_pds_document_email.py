@@ -88,13 +88,16 @@ def _email_content(kind, number, customer, job):
             'template_version': EMAIL_TEMPLATE_VERSION}
 
 
+from app.services.pds_quote_followup import scope as recommendation_scope
+
+
 def _content_fingerprint(snapshot):
     """Bind preview to message/PDF while allowing reviewed To/CC selection."""
     if not isinstance(snapshot.get('text'), str) or not snapshot['text'].strip():
         # Historical snapshots did not store the body. Never synthesize one and
         # present it as the copy that was previously approved or sent.
         return None
-    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients', 'tax_record', 'portal_contacts'}
+    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients', 'tax_record', 'portal_contacts', 'covers_followup'}
     return _fingerprint({key: value for key, value in snapshot.items()
                          if key not in recipient_fields})
 
@@ -355,7 +358,13 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
         content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
     from app.services.pds_tax_report import tax_details
     tax_record = tax_details(doc, job)
-    return {**({'quickbooks_number': qb_number, 'source_pdf_sha256': hashlib.sha256(pdf_path.read_bytes()).hexdigest()} if qb_number else {}),
+    key = recommendation_scope(job)
+    followup = {}
+    if key and (key == 'status-followup' or key != job.get('quoted_recommendation_key') or job.get('invoice_quote_followup')):
+        followup['recommendation_key'] = key
+        if kind == 'estimate' and (recipients or {}).get('covers_followup') is True:
+            followup['covers_followup'] = True
+    return {**followup, **({'quickbooks_number': qb_number, 'source_pdf_sha256': hashlib.sha256(pdf_path.read_bytes()).hexdigest()} if qb_number else {}),
             **({'tax_record': tax_record} if tax_record else {}),
             'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
             'filename': filename, 'job_id': str(job.get('id') or ''),
@@ -565,25 +574,31 @@ def _sync_sent_document_status(request, snapshot):
         if doc and doc.get('job_id') == job_id and doc.get('number') == snapshot['number'] and doc.get('completed_by'):
             store.assign_invoice_preparer(job_id, snapshot['job_number'], doc['completed_by'])
     current = str(job.get('status') or '')
+    if current.casefold() in ('cancelled', 'canceled'):
+        return current
+    key = recommendation_scope(job)
+    pending = bool(key and (key == 'status-followup' or key != job.get('quoted_recommendation_key')))
+    flagged = job.get('invoice_quote_followup')
     updates = {}
     if kind == 'estimate':
-        # Never overwrite the original Estimate # or an earlier sent estimate.
-        if current not in {'Quote', 'Complete/Quote', 'To Be Quoted'}:
-            return current
-        target = 'Quote Sent'
+        covers = bool(key and snapshot.get('covers_followup') and key == snapshot.get('recommendation_key'))
+        target = 'Quote' if flagged and not covers else 'Quote Sent'
+        if covers:
+            updates['quoted_recommendation_key'] = key
+            if flagged:
+                updates.update(invoice_quote_followup='', invoice_quote_followup_at='')
         if not str(job.get('sent_quote_number') or '').strip():
             updates['sent_quote_number'] = snapshot['number']
     elif kind == 'invoice':
-        # A draft invoice is not proof of completion. Only completed work can
-        # move to Done after the document is accepted by Resend.
-        if current == 'Done':
-            return current
-        if current not in {'Complete', 'Complete/Quote', 'To Be Invoiced'}:
-            return current
-        target = 'Done'
+        target = 'Quote' if flagged or pending else 'Done'
+        if target == 'Quote' and not flagged:
+            updates.update(invoice_quote_followup=snapshot['number'], invoice_quote_followup_at=_now())
     else:
         return current
-    updates['status'] = target
+    if target != current:
+        updates['status'] = target
+    if not updates:
+        return current
     updated = store.update_job(job_id, {**updates, **editor_fields(request)})
     if str(updated.get('status') or '') != target:
         raise RuntimeError('PDS job status update not verified')
@@ -627,6 +642,7 @@ def decide(request, proposal_id, approve):
             _save(path, rows)
             raise HTTPException(409, 'Saved email review changed; reopen the email preview before sending')
         fresh = _snapshot(request, snap['kind'], snap['number'], {
+            **({'covers_followup': True} if snap.get('covers_followup') else {}),
             'to': snap.get('to_recipients') or [snap['to']],
             'cc': snap.get('cc_recipients') or [],
         }, **({'service_note':snap['service_note']} if snap.get('service_note') else {}))
@@ -692,7 +708,11 @@ def decide(request, proposal_id, approve):
         # The email was already accepted. Never attempt another send if status
         # synchronization fails; show the follow-up rather than claiming success.
         try:
-            job_status = _sync_sent_document_status(request, snap)
+            from contextlib import nullcontext
+            from app.services.file_transaction import file_transaction
+            calendar_path = getattr(request.app.state.calendar_store, 'path', None)
+            with file_transaction(calendar_path) if calendar_path else nullcontext():
+                job_status = _sync_sent_document_status(request, snap)
             row['job_status'] = job_status
             row['status_sync'] = 'verified'
         except Exception:

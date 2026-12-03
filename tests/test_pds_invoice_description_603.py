@@ -27,7 +27,7 @@ def test_fallback_is_past_tense_scope_without_names_visit_or_invented_outcomes()
                               'Recommend replacing the panic device next visit.', parts_used='LCN 4040XP'))
     before = deepcopy(data)
     result = invoice.invoice_fallback(data)
-    assert result == ('Invoice Includes - North entry aluminum door\n\nDescription\n'
+    assert result == ('Invoice Includes - North entry aluminum door · Replacement\n\nDescription\n'
                       'Replaced the LCN 4040XP closer. Adjusted the closer sweep speed.')
     for excluded in ('Jordan', 'Technician', 'checked in', 'panic device', 'Tested', 'cleaned', 'JOB COMPLETE'):
         assert excluded not in result

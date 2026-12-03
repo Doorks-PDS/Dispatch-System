@@ -426,7 +426,8 @@ def _build_document(request, job, document_type, details):
         completed = _confirmed_completed(request, reported)
         if reported and not completed:
             warnings.append('The proposed completed-work text was not confirmed by the user; saved completion notes remain the source.')
-        source_data = {'completion_forms': forms, 'door_location': opening}
+        source_data = {'completion_forms': forms, 'door_location': opening, 'status': job.get('status'),
+                       'door_type': job.get('door_type')}
         if completed:
             source_data['completion_forms'] = [{'work_performed': completed, 'door_location': opening}]
             source_data['technician_name'] = [str(form.get('technician_name') or form.get('tech_name') or '')

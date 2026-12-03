@@ -22,6 +22,8 @@ def current_snapshot(request):
         groups = defaultdict(list)
         for job in rows:
             groups[job.get("status", "")].append(job)
+            if job.get("invoice_quote_followup") and job.get("status") not in ("Quote","Cancelled"):
+                groups["Quote"].append(job)
         # The store can migrate older jobs when reading. A concurrent writer must
         # invalidate this snapshot even if it finishes before the next request.
         saved = (signature, rows, dict(groups))
@@ -59,6 +61,8 @@ def card(job, *, board=False):
               "invoice_no", "po_number", "po_no", "quote_assigned_to", "qb_documents")
     item = {key: job[key] for key in fields if job.get(key)}
     if board:
+        if job.get("invoice_quote_followup"):
+            item["invoice_quote_followup"] = job["invoice_quote_followup"]
         if job.get("status") in ("Complete", "Complete/Quote", "Done"):
             item["completion_forms"] = [
                 {key: form[key] for key in ("technician_name", "time_onsite_hours", "door_type") if key in form}

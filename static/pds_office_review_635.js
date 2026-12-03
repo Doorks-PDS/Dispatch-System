@@ -109,7 +109,7 @@
       rate=Math.max(rate,medium?50:35);
       reasons.push(description+(part?.stock_on_hand==null?' (stock unverified)':' (short on stock)'));
     }
-    if(rate && !rows.some(l=>freight(l)&&Number(l.rate)>0))suggestions.push({code:'FREIGHT',qty:1,rate,label:'Add $'+rate+' estimated freight · '+reasons.join(', ')});
+    if(rate && !rows.some(l=>freight(l)&&Number(l.rate)>0))suggestions.push({code:'FREIGHT',qty:1,rate,label:'Add $'+rate+' estimated freight',reasons});
     return {suggestions,notes};
   }
   async function reviewEstimate(lines,lookup) {
@@ -122,13 +122,19 @@
     const {suggestions,notes}=estimateChecks(lines,[...catalog.values()]);
     if(!suggestions.length&&!notes.length)return [];
     return new Promise(resolve=>{
-      const d=el('dialog',null,'pds635-review');const title=el('h3','Review estimate');d.setAttribute('aria-label','Review estimate');
+      const d=el('dialog',null,'pds635-review pds-charge-flags');const title=el('h3','⚑ Estimate flags');d.setAttribute('aria-label','Review estimate');
       d.append(title);const picks=[];
       for(const s of suggestions){
         const label=el('label',null,'pds635-choice'), cb=el('input');cb.type='checkbox';cb.checked=true;
         label.append(cb,document.createTextNode(s.label));d.append(label);picks.push([cb,s]);
       }
-      for(const n of notes)d.append(el('p',n));
+      const evidence=[...new Set([...notes,...suggestions.flatMap(s=>s.reasons||[])])];
+      if(evidence.length){
+        const more=el('details');more.open=!picks.length;
+        more.append(el('summary','Review details ('+evidence.length+')'));
+        const list=el('ul');for(const note of evidence)list.append(el('li',note));
+        more.append(list);d.append(more);
+      }
       function close(value){d.close();d.remove();resolve(value);}
       const controls=el('div',null,'pds635-actions');
       if(picks.length)controls.append(button('Apply selected and save',()=>close(picks.filter(([cb])=>cb.checked).map(([,s])=>s))));

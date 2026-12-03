@@ -13,13 +13,18 @@
     return [form.parts_required, form.recommendations, form.additional_recommendations].filter(Boolean).join('\n')
       || [form.parts_used, form.tech_notes].filter(Boolean).join('\n');
   }
-  function panel(host, {read, intent, select, has, fetchJSON, showUnmatched=false}) {
+  function panel(host, {read, intent, select, has, fetchJSON, showUnmatched=false, compact=false}) {
     const output = el('div'), state = el('small', '', 'hint'), actions = el('div', undefined, 'field-part-actions');
     host.classList.add('field-parts-review');
     state.setAttribute('role', 'status');
     const refine = el('button', 'Refine with Moses', 'btn'); refine.type='button';
-    actions.append(el('strong', 'Catalog suggestions'), refine);
-    host.append(actions, state, output);
+    const heading=el(compact?'summary':'strong','Catalog suggestions');
+    if(compact){
+      const disclosure=el('details');disclosure.className='doc-catalog-suggestions';
+      actions.append(refine);disclosure.append(heading,state,output,actions);host.append(disclosure);
+    }else{
+      actions.append(heading,refine);host.append(actions,state,output);
+    }
     let version = 0, timer;
     async function refresh(useAI = false) {
       clearTimeout(timer);
@@ -56,7 +61,8 @@
           if(group.total>group.options.length)box.append(el('small','More matches in the Parts List. Add the model or finish to narrow the choices.','hint'));
           output.append(box);
         }
-        state.textContent=(result.truncated?'Showing the first 40 lines. ':'')+(useAI&&!result.refined?'Showing catalog matches. ':'')+(groups?'Choose the exact part and check the quantity.':'No material matches for this source.');
+        if(compact)heading.textContent=groups?'Catalog suggestions ('+groups+')':'Find suggestions with Moses';
+        state.textContent=(result.truncated?'Showing the first 40 lines. ':'')+(useAI&&!result.refined?'Showing catalog matches. ':'')+(groups?'Choose the exact part and check the quantity.':compact?'No catalog matches in these notes.':'No material matches for this source.');
       } catch (_) {
         if (current===version) state.textContent='Parts lookup unavailable. Your notes and manual part search are still available.';
       }

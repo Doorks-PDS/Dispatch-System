@@ -247,13 +247,56 @@ def invoice_source(data: dict) -> dict:
     return {'document_type': 'invoice', 'openings': records}
 
 
+COMPLETION_MARKER = '***** JOB COMPLETE *****'
+_FINISHED = {'complete', 'completed', 'done', 'to be invoiced', 'invoiced'}
+_UNFINISHED = re.compile(r"\b(?:job (?:is |was )?(?:not complete|incomplete)|further work (?:is )?(?:needed|required)|(?:must|need to|will) return to (?:finish|complete)|still (?:inoperative|not working|does not close))\b", re.I)
+
+
+def _job_complete(data: dict) -> bool:
+    forms = [form for form in _forms(data) if _text(form.get('form_kind')).lower() != 'recommendation']
+    status = _text(data.get('status')).casefold()
+    if status and status not in _FINISHED:
+        return False
+    # Check the latest selected service day. Earlier visits may have documented
+    # an outstanding repair that was subsequently completed.
+    last_day = max((_first(form, ('form_date', 'date'))[:10] for form in forms), default='')
+    latest = [form for form in forms if _first(form, ('form_date', 'date'))[:10] in ('', last_day)]
+    notes = '\n'.join(_first(form, _NOTE_KEYS) for form in latest)
+    if _UNFINISHED.search(notes):
+        return False
+    states = {_text(form.get('status_update')).casefold() for form in latest} - {''}
+    if states and not states.issubset(_FINISHED):
+        return False
+    return bool(status in _FINISHED or states or re.search(
+        r'(?:^|[.!?\n])\s*(?:job|work) (?:is |was )?complete(?:d)?[.!]?\s*(?:$|\n)', notes, re.I))
+
+
+def _work_category(facts: list[str]) -> str:
+    # Infer from recorded actions. A failed or proposed replacement is not a replacement.
+    clauses = [part.strip() for fact in facts for part in re.split(r'[.;]|\b(?:and|then|but)\s+', fact, flags=re.I)]
+    actions = ' '.join(clause for clause in clauses if not (_NEGATION.search(clause) or _PROPOSAL.search(clause)
+                       or re.search(r'\b(?:attempted|reported|previously)\b', clause, re.I)))
+    for label, pattern in (
+        ('Replacement', r'\b(?:replaced|swapped)\b'),
+        ('Installation', r'\b(?:installed|furnished and installed)\b'),
+        ('Repair', r'\b(?:repaired|reset|rehung|resecured|re-secured|patched|reassembled|reconnected)\b'),
+        ('Adjustment', r'\b(?:adjusted|realigned|aligned|calibrated|balanced)\b'),
+        ('Maintenance', r'\b(?:lubricated|serviced)\b'),
+        ('Inspection', r'\b(?:inspected|tested|measured|diagnosed|troubleshot)\b'),
+    ):
+        if re.search(pattern, actions, re.I):
+            return label
+    return 'Service'
+
+
 def invoice_fallback(data: dict, source: dict | None = None) -> str:
     source = source if source is not None else invoice_source(data)
     records = [r for r in source.get('openings', []) if r['completed_work']]
     if not records:
         return ''
     titles = list(dict.fromkeys(row['opening'] for row in records if row['opening']))
-    title = titles[0] if len(titles) == 1 else 'Service Work'
+    headings = list(dict.fromkeys(' · '.join(filter(None, (row['opening'], _work_category(row['completed_work'])))) for row in records))
+    title = '\n'.join(headings)
     paragraphs = []
     for record in records:
         facts=record['completed_work']
@@ -264,7 +307,10 @@ def invoice_fallback(data: dict, source: dict | None = None) -> str:
             body = record['opening'] + ': ' + body
         if body not in paragraphs:
             paragraphs.append(body)
-    return f'Invoice Includes - {title}\n\nDescription\n' + '\n\n'.join(paragraphs)
+    description = f'Invoice Includes - {title}\n\nDescription\n' + '\n\n'.join(paragraphs)
+    if _job_complete(data):
+        description += '\n\n' + COMPLETION_MARKER
+    return description
 
 
 def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
@@ -281,4 +327,13 @@ def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
         if text:
             forms.append({"opening":opening_label(_text(f.get("door_location")),_text(f.get("door_type"))),
                           "notes":_deidentify(text,names)[:5000]})
-    return polished_copy(source,forms,draft)
+    polished, used = polished_copy(source,forms,draft)
+    if not used:
+        return draft, False
+    # The model supplies verified body copy only. Job metadata owns the heading and footer.
+    body = polished.partition('\n\nDescription\n')[2].strip()
+    if not body or re.search(r'\bJOB COMPLETE(?:D)?\b', body, re.I):
+        return draft, False
+    heading = draft.partition('\n\nDescription\n')[0]
+    footer = '\n\n'+COMPLETION_MARKER if draft.endswith(COMPLETION_MARKER) else ''
+    return heading+'\n\nDescription\n'+body+footer, True

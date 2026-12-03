@@ -6900,6 +6900,25 @@ function renderAttachmentSection(titleText, items, options = {}) {
     return !!number && String(po.work_order || po.work_order_number || '').trim().toLowerCase() === number;
   }
 
+  async function refreshOpenDocumentTickets(id){
+    if(!id || activePlatform!=='pds')return;
+    const mounts=[...document.querySelectorAll('[data-pds-job-ticket]')].filter(el=>el.dataset.pdsJobTicket===id);
+    if(mounts.length){
+      const job=await apiGetJob(id);
+      if(activePlatform==='pds')for(const mount of mounts)if(mount.isConnected && mount.dataset.pdsJobTicket===id)mount.refreshDocumentTicket?.(job);
+    }
+    document.dispatchEvent(new Event('pds-job-work-changed'));
+    if(currentView?.refresh)await currentView.refresh();
+  }
+
+  function invoiceQuoteFlag(job){
+    const flag=document.createElement('span');flag.className='pds-followup-flag';
+    flag.textContent='⚑ Estimate needed';
+    flag.title='Invoice '+job.invoice_quote_followup+' sent. The recommended work still needs a proposal.';
+    flag.setAttribute('aria-label',flag.title);
+    return flag;
+  }
+
   async function reviewPurchaseOrderEmail(platform, po, button) {
     if (!po?.id || button.disabled || activePlatform !== platform || !canManagePurchases(platform)) return;
     const scope = window.MosesOffice613?.scopeToken();
@@ -6910,11 +6929,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
     try {
       const sent=await window.PDSPOEmailReview({record:po,base,request:fetchJSON,current:stillOpen});
       if(sent && stillOpen() && platform==='pds' && po.job_id){
-        const mounts=[...document.querySelectorAll('[data-pds-job-ticket]')].filter(n=>n.dataset.pdsJobTicket===po.job_id);
-        if(mounts.length){
-          const updated=await apiGetJob(po.job_id).catch(()=>null);
-          if(updated && activePlatform===platform)for(const mount of mounts)if(mount.isConnected)mount.refreshPurchaseOrderTicket?.(updated);
-        }
+        await refreshOpenDocumentTickets(po.job_id);
       }
     } catch (error) {
       if (stillOpen()) alert('PO email could not be confirmed. ' + (error.message || error));
@@ -6957,7 +6972,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
       }catch(error){showDoorksToast(error.message||'Use Open PDF to print this document.');}
       finally{print.disabled=false;}
     };
-    actions.append(open,print);
+    actions.prepend(open);
+    actions.append(print);
   }
 
   function renderDocumentsSection(job) {
@@ -7025,11 +7041,6 @@ function renderAttachmentSection(titleText, items, options = {}) {
         actions.style.display = "flex";
         actions.style.gap = "8px";
         actions.style.marginTop = "8px";
-        if(doc.download_url){
-          const url=new URL(doc.download_url,location.origin);
-          url.searchParams.set('inline','1');
-          addTicketPdfActions(actions,url.href,name.textContent);
-        }
         const editSaved=document.createElement('button');editSaved.type='button';
         editSaved.className='btn';editSaved.textContent='View/Edit';
         editSaved.onclick=()=>openEstimateInvoiceDrawer({...job,__docEdit:doc},doc.type||'estimate',null,{skipHelper:true});
@@ -7049,6 +7060,11 @@ function renderAttachmentSection(titleText, items, options = {}) {
           }, doc.type || "invoice", {job});
         });
         actions.appendChild(emailBtn);
+        if(doc.download_url){
+          const url=new URL(doc.download_url,location.origin);
+          url.searchParams.set('inline','1');
+          addTicketPdfActions(actions,url.href,name.textContent);
+        }
         row.appendChild(top);
         row.appendChild(sub);
         row.appendChild(actions);
@@ -7086,7 +7102,6 @@ function renderAttachmentSection(titleText, items, options = {}) {
           };
           return renderUnifiedPurchaseOrders('pds', false, null, body, null, null, po.id, ticket);
         }, {stack:true, documentEditorState:{}});
-        if(po.id)addTicketPdfActions(actions,'/pds-purchase-orders/'+encodeURIComponent(po.id)+'/document.pdf',name.textContent);
         actions.append(open);
         if (manage && po.id) {
           const status=document.createElement('select');status.className='input';
@@ -7110,6 +7125,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           email.onclick = () => reviewPurchaseOrderEmail('pds', po, email);
           actions.append(email);
         }
+        if(po.id)addTicketPdfActions(actions,'/pds-purchase-orders/'+encodeURIComponent(po.id)+'/document.pdf',name.textContent);
         row.append(name, meta, actions);
         if(po.id)row.append(pdsEmailHistoryDisclosure('/doorks-assistant/pds/purchase-orders/'+encodeURIComponent(po.id)+'/email-history'));
         box.append(row);
@@ -7641,7 +7657,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
   function renderJobDetails(container, job, ctx) {
     container.dataset.pdsJobTicket=String(job.id||'');
-    container.refreshPurchaseOrderTicket=updated=>renderJobDetails(container,updated,ctx);
+    container.refreshDocumentTicket=updated=>renderJobDetails(container,updated,ctx);
     container.innerHTML = "";
     pdsLoadOfficePolish();
 
@@ -7668,26 +7684,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
     header.appendChild(left);
     header.appendChild(right);
     card.appendChild(header);
+    if(job.invoice_quote_followup)card.append(invoiceQuoteFlag(job));
     const currentTicket = activePlatform==='pds' && job.id && !String(job.source||'').toUpperCase().startsWith('LEGACY');
     const billingOffice = ['office','office_admin'].includes(currentUser?.role);
-    if(currentTicket && billingOffice && ['dispatch','sales_lead'].includes(job.kind)){
-      const billing = document.createElement('button');
-      billing.type='button';billing.className='btn pds654-billing';
-      right.append(billing);
-      const labels={linked:'QuickBooks customer connected', created:'QuickBooks customer connected',
-        queued:'QuickBooks customer pending',issued:'Awaiting QuickBooks confirmation',needs_match:'Review QuickBooks customer match'};
-      const refreshBilling=async()=>{
-        billing.disabled=true;billing.textContent='Checking QuickBooks…';
-        try{
-          const data=await fetchJSON('/pds-quickbooks/desktop/lead-customer/'+encodeURIComponent(job.id));
-          const state=data.linked?'linked':data.queue_state;
-          billing.textContent=labels[state] || 'Set up QuickBooks customer';
-          billing.disabled=['linked','created','issued'].includes(state);
-        }catch(error){billing.textContent='QuickBooks setup unavailable';billing.title=error.message;billing.disabled=false;}
-      };
-      billing.onclick=()=>window.PDSLeadCustomer650(job,fetchJSON,refreshBilling);
-      refreshBilling();
-    }
     // Match Doorks' quick status workflow: change PDS ticket status without
     // entering Edit. Uses the existing CalendarStore update endpoint.
     if (job.id && !String(job.source || '').toUpperCase().startsWith('LEGACY')) {
@@ -7864,11 +7863,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
     }
 
     const actions = document.createElement("div");
-    actions.style.display = "flex";
-    actions.style.flexDirection = "column";
-    actions.style.alignItems = "flex-start";
-    actions.style.gap = "8px";
-    actions.style.marginTop = "12px";
+    actions.className = 'pds-ticket-action-panel';
 
     const primaryActions = document.createElement("div");
     primaryActions.className = "pds-dispatch-primary";
@@ -7885,8 +7880,50 @@ function renderAttachmentSection(titleText, items, options = {}) {
     documentActions.className = 'pds-ticket-documents';
     const assistance = document.createElement('div');
     assistance.className = 'pds-ticket-assistance';
+    documentActions.setAttribute('role','group');
+    documentActions.setAttribute('aria-label','Job documents');
+    assistance.setAttribute('role','group');
+    assistance.setAttribute('aria-label','Ticket tools');
     if(currentTicket){
       const quick=quickReadButton(job,'CURRENT');quick.classList.add('pds654-quick-read');assistance.append(quick);
+      if(billingOffice && ['dispatch','sales_lead'].includes(job.kind)){
+        const account=document.createElement('span');
+        account.className='pds-ticket-qb';
+        assistance.append(account);
+        function show(state,reason){
+          const statuses={
+            loading:['…','Checking QuickBooks customer'],
+            linked:['✓','QuickBooks customer connected'],
+            created:['✓','QuickBooks customer connected'],
+            issued:['…','Awaiting QuickBooks confirmation'],
+            queued:['…','QuickBooks customer pending'],
+            needs_match:['×','Review QuickBooks customer match'],
+            unavailable:['?','QuickBooks setup unavailable'],
+            unlinked:['×','Set up QuickBooks customer']
+          };
+          const [mark,label]=statuses[state] || statuses.unlinked;
+          const passive=['linked','created','issued','loading'].includes(state);
+          const icon=document.createElement(passive?'span':'button');
+          if(passive)icon.setAttribute('role','img');
+          else{
+            icon.type='button';
+            icon.onclick=state==='unavailable'?refreshBilling:()=>window.PDSLeadCustomer650(job,fetchJSON,refreshBilling);
+          }
+          icon.dataset.state=state;
+          icon.setAttribute('aria-label',label);
+          icon.title=reason?label+' · Retry: '+reason:label;
+          icon.append('QB ',mark);
+          account.replaceChildren(icon);
+        }
+        async function refreshBilling(){
+          show('loading');
+          try{
+            const customer=await fetchJSON('/pds-quickbooks/desktop/lead-customer/'+encodeURIComponent(job.id));
+            show(customer.linked?'linked':customer.queue_state||'unlinked');
+          }catch(error){show('unavailable',error.message);}
+        }
+        refreshBilling();
+      }
       if(billingOffice && ['dispatch','sales lead','quote','to be quoted','complete/quote'].includes(String(job.status||'Dispatch').trim().toLowerCase())){
         assistance.append(window.PDSCalendarTasks.btn('Request supplier quote',()=>pdsQuickSupplierQuoteRequest(job.job_number,{description:job.description||job.job_notes||''})));
       }
@@ -7987,7 +8024,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
     if (shouldShowEstimate(job)) {
       const b = document.createElement("button");
-      styleActionButton(b, "blue", true);
+      b.type = "button"; b.className = "btn";
       b.textContent = "Estimate";
       b.addEventListener("click", () => openEstimateDrawer(job, container, ctx));
       documentActions.appendChild(b);
@@ -7995,7 +8032,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
     if (shouldShowInvoice(job) && ['tech','lead','office','office_admin','admin'].includes(String(currentUser?.role||''))) {
       const b = document.createElement("button");
-      styleActionButton(b, "blue", true);
+      b.type = "button"; b.className = "btn";
       b.textContent = "Invoice";
       b.addEventListener("click", () => openInvoiceDrawer(job, container, ctx));
       documentActions.appendChild(b);
@@ -8005,7 +8042,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
     if (job.kind === "dispatch" && job.id && ['office','office_admin','admin','lead','tech'].includes(String(currentUser?.role||''))) {
       const canCreatePO=['office','office_admin'].includes(String(currentUser?.role||''));
       if(canCreatePO){
-      const poButton=document.createElement('button');poButton.type='button';styleActionButton(poButton,'blue',true);poButton.textContent='Purchase Order';poButton.title='Quick order for this job';
+      const poButton=document.createElement('button');poButton.type='button';poButton.className='btn';poButton.textContent='Purchase Order';poButton.title='Quick order for this job';
       poButton.onclick=()=>{
         openDrawer('New Purchase Order',(body,overlay)=>{
           const ticket={job,close:()=>overlay.remove(),refresh:async()=>{
@@ -8019,7 +8056,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       // Restore the original Alternate entry. Reuse the existing five document
       // upload paths and their AI readers; do not create more ticket buttons.
       const alternateUpload=document.createElement('button');alternateUpload.type='button';
-      styleActionButton(alternateUpload,'blue',true);alternateUpload.textContent='Alternate';
+      alternateUpload.className='btn';alternateUpload.textContent='Alternate';
       alternateUpload.title='Attach an existing estimate, invoice, purchase order, receipt, or packing slip';
       alternateUpload.onclick=()=>{
         const shade=document.createElement('div');shade.className='overlay pds-alternate-overlay';shade.style.zIndex='14500';
@@ -8063,12 +8100,12 @@ function renderAttachmentSection(titleText, items, options = {}) {
         dialog.append(choices);shade.append(dialog);document.body.append(shade);
         shade.addEventListener('dblclick',event=>{if(event.target===shade)shade.remove()});
       };
-      secondaryActions.appendChild(alternateUpload);
+      documentActions.appendChild(alternateUpload);
     }
 
-    if (["Quote", "Complete/Quote"].includes(String(job.status || ""))) {
+    if (job.kind !== "sales_lead" && ["Quote", "Complete/Quote"].includes(String(job.status || ""))) {
       const qt = document.createElement("button");
-      qt.className = "btn";
+      styleActionButton(qt,"ghost",true);
       qt.textContent = "Quote Tracking";
       qt.addEventListener("click", () => promptUpdateQuoteTracking(job, async () => {
         const updated = await apiGetJob(job.id);
@@ -8078,12 +8115,10 @@ function renderAttachmentSection(titleText, items, options = {}) {
       primaryActions.appendChild(qt);
     }
 
-    actions.appendChild(primaryActions);
     if (documentActions.childElementCount) actions.append(documentActions);
     if (assistance.childElementCount) actions.append(assistance);
+    actions.appendChild(primaryActions);
     if (secondaryActions.childNodes.length) actions.appendChild(secondaryActions);
-    actions.classList.add('pds-ticket-action-panel');
-    actions.style.cssText='border:1px solid #dfe5eb;border-radius:12px;background:#f8fafc;padding:10px 12px;margin:12px 0;display:grid;gap:7px';
     const ticketInfo=document.createElement('section');ticketInfo.className='pds-office-group';
     const ticketHeading=document.createElement('h3');ticketHeading.textContent='Job & contact information';
     ticketInfo.append(ticketHeading,fields);
@@ -10956,6 +10991,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     if(!prefix)return [];
     return (Array.isArray(documents)?documents:[]).filter(doc=>{
       if(!doc || doc.type!==type || doc._read_only_pdf_fallback)return false;
+      if(type==='estimate' && job.invoice_quote_followup_at && !(Date.parse(doc.created_at)>=Date.parse(job.invoice_quote_followup_at)))return false;
       if(!new RegExp('^'+prefix+'[0-9]{5,}$','i').test(String(doc.number||'')))return false;
       if(!doc.filename || String(doc.filename)!==String(doc.number)+'.pdf')return false;
       if(String(doc.customer||'').trim().replace(/\s+/g,' ').toLowerCase()!==customer)return false;
@@ -11555,8 +11591,9 @@ return;
 
         row.appendChild(top);
         row.appendChild(addr);
+        if(j.invoice_quote_followup)row.append(invoiceQuoteFlag(j));
 
-        if (["Quote", "Complete/Quote"].includes(String(j.status || ""))) {
+        if (j.invoice_quote_followup || ["Quote", "Complete/Quote"].includes(String(j.status || ""))) {
           const tools = document.createElement('div');
           tools.className = 'pds-quote-actions';
           tools.addEventListener('click', e => e.stopPropagation());
@@ -17076,6 +17113,19 @@ function renderEmployeesView(fromAccounting=false) {
         addCc.onclick=()=>addRecipient(ccInput);
         contacts.append(select,addTo,addCc);details.append(contacts);
       }
+      let coverage;
+      if(preview.recommendation_key){
+        if(kind==='estimate'){
+          const label=document.createElement('label');label.className='pds-followup-flag';
+          coverage=document.createElement('input');coverage.type='checkbox';
+          coverage.checked=['Quote','Complete/Quote','To Be Quoted'].includes(preview.job_flow_status);
+          label.append(coverage,'This proposal covers the outstanding recommendation');
+          details.append(label);
+        }else{
+          const note=document.createElement('span');note.className='pds-followup-flag';
+          note.textContent='⚑ After sending, return to Quote for recommended work';details.append(note);
+        }
+      }
       row("Attached PDF", preview.filename);
       details.append(pdsEmailMessagePreview(preview));
       if(!pdsEmailHasMessagePreview(preview)){
@@ -17105,7 +17155,7 @@ function renderEmployeesView(fromAccounting=false) {
         close.disabled = true;
         status.textContent = technicianReview ? "Submitting for office review…" : "Preparing email…";
         try {
-          const submittedRecipients={to:toInput.value,cc:ccInput.value};
+          const submittedRecipients={to:toInput.value,cc:ccInput.value,...(coverage?.checked?{covers_followup:true}:{})};
           const proposed = await request(base + "/proposal", { method: "POST",
             headers: { "Content-Type": "application/json" }, body: JSON.stringify(submittedRecipients) });
           const proposal = proposed.proposal;
@@ -17139,8 +17189,10 @@ function renderEmployeesView(fromAccounting=false) {
             body: JSON.stringify({ approve: true })
           });
           if (result.state === "sent") {
-            status.textContent = "Resend accepted the email. This is not yet confirmation of inbox delivery. " +
-              (result.status_sync === "verified" ? "Job status updated." : "Job status needs office review.");
+            status.textContent = "Email accepted. " + (result.status_sync === "verified" ? "Job status: "+result.job_status+"." : "⚑ Check job status.");
+            if(result.job_status==='Quote')status.textContent+=' ⚑ Estimate needed for the remaining work.';
+            try{await refreshOpenDocumentTickets(doc.job_id||options.job?.id);}
+            catch{status.textContent+=' Reopen the job to refresh the ticket.';}
             if (typeof options.onSent === 'function') {
               try { await options.onSent(result); }
               catch (refreshError) { status.textContent += " Refresh Job Flow to verify the update."; }
@@ -17370,12 +17422,12 @@ function serializeDocItems(items, laborOnly) {
           </div>
         </div>
         <div class="card pds-doc-item-tools" style="padding:12px; margin-top:12px;">
-          <div class="pds-doc-item-heading"><div><strong>Line Items</strong><div class="hint">Add saved parts, trip, fuel, labor or freight.</div></div></div>
+          <div class="pds-doc-item-heading"><div><strong>Line Items</strong></div></div>
           <div class="pds-doc-search-with-new" style="display:flex;gap:8px;align-items:center;min-width:0;">
             <input class="input" type="search" id="part_lookup" placeholder="🔎 Search parts or charges…" aria-label="Search saved parts and standard charges" autocomplete="off" style="min-width:0;flex:1;" />
             <button type="button" class="btn" id="part_lookup_new" aria-label="New part, service or supplier quote" style="flex:none;">＋ New</button>
           </div>
-          <div class="hint" id="part_lookup_hint" style="margin-top:5px;">Click to browse, or type a description or part number.</div>
+          <div class="hint" id="part_lookup_hint" style="margin-top:5px;"></div>
           <div id="part_lookup_results" class="pds-doc-suggestions" role="listbox" aria-label="Matching charges and parts"></div>
         </div>
         <div class="pds-doc-lines-scroll" style="margin-top:12px; overflow-x:auto;"><table class="pds-doc-line-table" style="width:100%; border-collapse:collapse; min-width:680px;"><thead><tr>
@@ -17451,7 +17503,7 @@ function serializeDocItems(items, laborOnly) {
           return;
         }
         if(!dom.reference){
-          referenceWrap.innerHTML='<label class="label" for="doc_reference">Reference (optional)</label><input class="input" id="doc_reference" maxlength="240" placeholder="Sales Lead #, Job # or customer reference" aria-describedby="doc_reference_hint" /><div class="hint" id="doc_reference_hint">Printed on the estimate PDF. Edit or clear it as needed.</div>';
+          referenceWrap.innerHTML='<label class="label" for="doc_reference">Reference (optional)</label><input class="input" id="doc_reference" maxlength="240" placeholder="Sales Lead #, Job # or customer reference" aria-describedby="doc_reference_hint" /><div class="hint" id="doc_reference_hint">Printed on the estimate PDF.</div>';
           dom.reference=referenceWrap.querySelector('#doc_reference');dom.reference.value=estimateReference;
         }
         referenceWrap.hidden=false;
@@ -17934,7 +17986,7 @@ function serializeDocItems(items, laborOnly) {
         card.insertBefore(note,card.querySelector('#doc_generate').parentElement);
       }
       if(activePlatform==='pds' && !editDoc && !invoiceSource && (job || dom.work.value)){
-        const host=document.createElement('div');dom.partLookup.parentElement.after(host);
+        const host=document.createElement('div');dom.partResults.after(host);
         if(ctx.helperPrefill?.sourceIndex!=null && dom.sourceForm)dom.sourceForm.value='idx:'+ctx.helperPrefill.sourceIndex;
         const read=()=>{
           const type=dom.type.value;
@@ -17942,7 +17994,7 @@ function serializeDocItems(items, laborOnly) {
           if(jobFormsForDescriptions.length>1 && !form)return '';
           return window.PdsFieldParts.source(form,type) || (type==='estimate'?(job?.description||job?.job_description||dom.work.value):'');
         };
-        const update=window.PdsFieldParts.panel(host,{read,intent:()=>dom.type.value,fetchJSON,
+        const update=window.PdsFieldParts.panel(host,{read,intent:()=>dom.type.value,fetchJSON,compact:true,
           has:p=>items.some(line=>String(line.catalog_part_id)===p.id),
           select:(p,g)=>insertItem({catalog_part_id:p.id,code:p.code,description:p.description,qty:g.quantity,
             rate:Number(p.price||0),kind:'part',taxable:true})});
@@ -18249,7 +18301,7 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
 
       function isRecommendationForm(form) {
         return !!(form && (
-          form.ready_to_quote ||
+          form.form_kind === 'recommendation' || form.ready_to_quote ||
           form.parts_required ||
           form.time_required ||
           form.recommendations
@@ -18303,80 +18355,69 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
       }
 
       function renderReferencePanel(kind) {
-        const panel = card.querySelector("#helper_reference_panel");
-        if (!panel) return;
         const wanted = kind === "recommendation" ? forms.filter(isRecommendationForm) : forms.filter(f => !isRecommendationForm(f));
         const label = kind === "recommendation" ? "Recommendation" : "Completion";
-        panel.style.display = "block";
-        panel.innerHTML = `
-          <div class="card" style="padding:12px; margin-top:12px; background:#f9fafb;">
-            <div class="jobrow-top">
-              <div>
-                <div class="jobrow-name">${label} Forms</div>
-                <div class="hint">Reference only — this helps you see what the tech entered before building the ${initialType === "invoice" ? "invoice" : "estimate"}.</div>
-              </div>
-              <button class="btn" id="helper_reference_close">Hide</button>
-            </div>
-            <div style="display:grid; gap:10px; margin-top:10px;">
-              <div data-pds-source-gallery></div>
-            </div>
-          </div>
-        `;
-        const sourceGallery=panel.querySelector('[data-pds-source-gallery]');
-        // Job-level uploads are separate from form attachments. Show both sources.
-        const jobPhotos=pdsJobPhotoCarousel(job);
-        if(jobPhotos.childElementCount){
-          const jobTitle=document.createElement('strong');jobTitle.textContent='Job Photos';
-          sourceGallery.append(jobTitle,jobPhotos);
-        }
-        if(!wanted.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No '+label.toLowerCase()+' forms found for this job.';sourceGallery.append(empty);}
-        for(const f of wanted){
-          const entry=document.createElement('div');entry.innerHTML=formSummaryHtml(f,label);
-          const saved=entry.firstElementChild;
-          const gallery=pdsFormPhotoCarousel(job?.id,f);
-          if(gallery.childElementCount){
-            const caption=document.createElement('small');caption.textContent='Attached images · Click to enlarge';
-            saved.append(caption,gallery);
+        window.PDSOfficePanels(label+' forms',sourceGallery=>{
+          // Job-level uploads are separate from form attachments. Show both sources.
+          const jobPhotos=pdsJobPhotoCarousel(job);
+          if(jobPhotos.childElementCount){
+            const jobTitle=document.createElement('strong');jobTitle.textContent='Job Photos';
+            sourceGallery.append(jobTitle,jobPhotos);
           }
-          sourceGallery.append(saved);
-        }
-        const close = panel.querySelector("#helper_reference_close");
-        if (close) close.addEventListener("click", () => { panel.style.display = "none"; panel.innerHTML = ""; });
+          if(!wanted.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No '+label.toLowerCase()+' forms found for this job.';sourceGallery.append(empty);}
+          for(const f of wanted){
+            const entry=document.createElement('div');entry.innerHTML=formSummaryHtml(f,label);
+            const saved=entry.firstElementChild;
+            const gallery=pdsFormPhotoCarousel(job?.id,f);
+            if(gallery.childElementCount){
+              const caption=document.createElement('small');caption.textContent='Attached images · Click to enlarge';
+              saved.append(caption,gallery);
+            }
+            sourceGallery.append(saved);
+          }
+        });
       }
 
       const card = document.createElement("div");
       card.className = "card";
       card.innerHTML = `
-        <h3>${ctx?.mosesJobFlow ? 'Moses · '+(initialType === 'invoice'?'Invoice':'Estimate')+' Recommendation Review' : (initialType === "invoice" ? "Invoice Helper" : "Estimate Helper")}</h3>
-
-        ${initialType === 'estimate' ? '<div style="margin-top:12px;"><label class="label" for="helper_document_reference">Reference (optional)</label><input class="input" id="helper_document_reference" maxlength="240" placeholder="Sales Lead #, Job # or customer reference" aria-describedby="helper_document_reference_hint" /><div class="hint" id="helper_document_reference_hint">Printed on the estimate PDF. Edit or clear it as needed.</div></div>' : ''}
-
-        <div id="helper_scopes"></div>
-        <div id="helper_questions" style="margin-top:12px;">
-          <div class="card" style="padding:12px; margin-bottom:12px;">
-            <div class="jobrow-top">
-              <div>
-                <div class="jobrow-name">Job Reference</div>
-                <div class="hint">${escapeHtml(job ? `${job.customer || ""}${job.job_number ? ` • ${job.kind === 'sales_lead' ? 'Sales Lead' : 'Job'} #${job.job_number}` : ""}` : "No job selected")}</div>
-              </div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button class="btn" id="helper_view_completion">Completion Form</button>
-                <button class="btn" id="helper_view_recommendation">Recommendation Form</button>
-              </div>
+        <h3 class="doc-helper-job">${escapeHtml([job?.customer,job?.job_number ? (job.kind==='sales_lead'?'Sales Lead #':'Job #')+job.job_number : ''].filter(Boolean).join(' · ') || (initialType==='invoice'?'New invoice':'New estimate'))}</h3>
+          <div class="doc-helper-actions">
+            ${ctx?.mosesJobFlow ? '<button class="btn" type="button" id="helper_view_job">View Job</button>' : ''}
+            <button class="btn btn-orange" id="helper_continue">${ctx?.mosesJobFlow ? 'Generate ' : 'Continue to Editable '}${initialType === "invoice" ? "Invoice" : "Estimate"}</button>
+            <button class="btn" id="helper_cancel">Cancel</button>
+          </div>
+        <div id="helper_questions">
+          <div id="helper_linked_estimate" class="card" style="padding:12px;margin-top:12px;display:none;"></div>
+          <div id="helper_manual_inputs">
+          <div style="margin-top:12px;">
+            <div class="label">Parts / Materials</div>
+            <div style="display:flex;gap:8px;align-items:center;min-width:0;">
+              <input class="input" style="min-width:0;flex:1;" id="helper_part_search" placeholder="Search parts or services" autocomplete="off" />
+              <button class="btn" type="button" id="helper_new_part" style="flex:none;">＋ New</button>
             </div>
-            <div id="helper_reference_panel" style="display:none;"></div>
+            <div class="hint" id="helper_part_hint" style="margin-top:6px;"></div>
+            <div id="helper_part_results" style="display:grid; gap:8px; margin-top:8px;"></div>
+            <div class="label" style="margin-top:10px;">Special / Blank Line Items</div>
+            <textarea id="helper_parts" placeholder="Optional: enter custom parts/materials, one per line. These will be added as editable blank lines." style="min-height:90px;"></textarea>
+            <div id="helper_selected_parts" style="display:grid; gap:8px; margin-top:8px;"></div>
           </div>
 
-          <div class="card" id="helper_source_wrap" style="padding:12px; margin-bottom:12px; ${forms.length ? "" : "display:none;"}">
-            <div class="label">Description Source</div>
+        ${initialType === 'estimate' ? '<div style="margin-top:12px;"><label class="label" for="helper_document_reference">Reference (optional)</label><input class="input" id="helper_document_reference" maxlength="240" placeholder="Sales Lead #, Job # or customer reference" aria-describedby="helper_document_reference_hint" /><div class="hint" id="helper_document_reference_hint">Printed on the estimate PDF.</div></div>' : ''}
+
+        <div id="helper_scopes"></div>
+          <div class="card" id="helper_source_wrap" style="padding:12px; margin-bottom:12px;">
+            <label class="label" for="helper_source_form">Description source</label>
             <select class="input" id="helper_source_form">
               <option value="">Auto-select best saved form</option>
               ${forms.map((f, idx) => `<option value="${idx}">${escapeHtml(helperSourceLabel(f, idx))}</option>`).join("")}
             </select>
-            <div class="hint" style="margin-top:6px;">Choose which Completion/Recommendation Form should drive the auto-filled description.</div>
+            <div class="doc-helper-source-actions">
+                <button class="btn" id="helper_view_completion">Completion Form</button>
+                <button class="btn" id="helper_view_recommendation">Recommendation Form</button>
+            </div>
           </div>
 
-          <section id="helper_brief" class="doc-brief" hidden></section>
           <div class="grid2">
             <div>
               <div class="label">Trip Charge Quantity</div>
@@ -18393,6 +18434,7 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
           </div>
 
           <div class="card" style="padding:12px; margin-top:12px;">
+            <section id="helper_brief" class="doc-brief" hidden></section>
             <div class="label">Labor Type</div>
             <select class="input" id="helper_labor_type">
               <option value="tech">Tech</option>
@@ -18425,24 +18467,8 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
             </div>
           </div>
 
-          <div style="margin-top:12px;">
-            <div class="label">Parts / Materials</div>
-            <div style="display:flex;gap:8px;align-items:center;min-width:0;">
-              <input class="input" style="min-width:0;flex:1;" id="helper_part_search" placeholder="Search parts or services" autocomplete="off" />
-              <button class="btn" type="button" id="helper_new_part" style="flex:none;">＋ New</button>
-            </div>
-            <div class="hint" id="helper_part_hint" style="margin-top:6px;"></div>
-            <div id="helper_part_results" style="display:grid; gap:8px; margin-top:8px;"></div>
-            <div class="label" style="margin-top:10px;">Special / Blank Line Items</div>
-            <textarea id="helper_parts" placeholder="Optional: enter custom parts/materials, one per line. These will be added as editable blank lines." style="min-height:90px;"></textarea>
-            <div id="helper_selected_parts" style="display:grid; gap:8px; margin-top:8px;"></div>
-          </div>
 
-          <div id="helper_linked_estimate" class="card" style="padding:12px;margin-top:12px;display:none;"></div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
-            ${ctx?.mosesJobFlow ? '<button class="btn" type="button" id="helper_view_job">View Job</button>' : ''}
-            <button class="btn btn-orange" id="helper_continue">${ctx?.mosesJobFlow ? 'Generate ' : 'Continue to Editable '}${initialType === "invoice" ? "Invoice" : "Estimate"}</button>
-            <button class="btn" id="helper_cancel">Cancel</button>
+
           </div>
         </div>
       `;
@@ -18487,13 +18513,11 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
           const jobOverlay=openDrawer('Job Details', container=>renderJobDetails(container,job,{}),{stack:true});
           jobOverlay.style.zIndex='11300';
         };
-        // Show the saved recommendation and its form-specific images immediately.
-        if(forms.some(isRecommendationForm))renderReferencePanel('recommendation');
-        else renderReferencePanel('completion');
       }
       if(initialType==='invoice' && job?.id){
         linkedSource.style.display='grid';linkedSource.style.gap='8px';
-        const title=document.createElement('strong');title.textContent='Invoice from saved Doorks estimate (optional)';
+        const title=document.createElement('strong');title.textContent='Invoice source';
+        const proceed=card.querySelector('#helper_continue');proceed.disabled=true;linkedWarning.textContent='Looking for saved estimates…';
         linkedSelect.append(new Option('Independent T&M invoice · No linked estimate',''));
         linkedSource.append(title,linkedSelect,linkedWarning);
         try{
@@ -18503,20 +18527,22 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
           for(const doc of linkedEstimates)linkedSelect.append(new Option('Estimate '+doc.number+' · '+(doc.date||'Saved')+' · '+(doc.completed_by||'PDS'),doc.filename));
           const preferred=[job.sent_quote_number,job.estimate_number].map(cleanDocRef).filter(Boolean);
           const matches=linkedEstimates.filter(doc=>preferred.includes(cleanDocRef(doc.number)));
-          if(matches.length===1)linkedSelect.value=matches[0].filename;
+          if(ctx.sourceFormId)linkedSelect.value='';
+          else if(matches.length===1)linkedSelect.value=matches[0].filename;
           else if(linkedEstimates.length===1)linkedSelect.value=linkedEstimates[0].filename;
-          if(linkedEstimates.length>1 && matches.length!==1){
+          if(!ctx.sourceFormId && linkedEstimates.length>1 && matches.length!==1){
             linkedSelect.prepend(new Option('Choose a saved estimate or independent T&M','choose'));
             linkedSelect.value='choose';
           }
           const updateSourceNote=()=>{
             const selected=linkedEstimates.find(doc=>doc.filename===linkedSelect.value);
+            card.querySelector('#helper_manual_inputs').hidden=!!selected || linkedSelect.value==='choose';
             linkedWarning.textContent=selected
-              ?'Estimate '+selected.number+' · '+(selected.items?.length||0)+' saved lines · '+(selected.work?'Saved scope available':'No saved scope')+'. You will review completed-work wording, quantities and prices in the editable invoice. No extra trip, labor, fuel or parts will be added.'
-              :'No saved estimate selected. Create an independent T&M invoice from actual work and materials.';
+              ?'Estimate '+selected.number+' · '+(selected.items?.length||0)+' saved lines. Review quantities and prices in the invoice editor.'
+              :linkedSelect.value==='choose'?'Choose how to build this invoice.':'Use reported labor and materials.';
           };
           linkedSelect.onchange=updateSourceNote;updateSourceNote();
-        }catch(error){linkedWarning.textContent='Saved estimates unavailable: '+(error.message||error)+'. You may still create an independent invoice.';}
+        }catch(error){linkedWarning.textContent='Saved estimates unavailable: '+(error.message||error)+'. You may still create an independent invoice.';}finally{proceed.disabled=false;}
       }
 
       // Same catalog / RFQ quick-add for ordinary tickets, To-Do and Moses Job Flow.
@@ -18581,7 +18607,7 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
           const form=source.value!=='' ? forms[Number(source.value)] : forms.length===1 ? forms[0] : null;
           return window.PdsFieldParts.source(form,initialType);
         };
-        const refresh=window.PdsFieldParts.panel(host,{read,intent:()=>initialType,fetchJSON,
+        const refresh=window.PdsFieldParts.panel(host,{read,intent:()=>initialType,fetchJSON,compact:true,
           has:p=>helperSelectedParts.some(line=>String(line.id)===p.id),
           select:(p,g)=>{helperSelectedParts.push({id:p.id,Item:p.code,Description:p.description,Price:p.price,quantity:g.quantity,item_type:'part'});renderHelperSelectedParts();}});
         source.addEventListener('change',refresh);linkedSelect.addEventListener('change',refresh);

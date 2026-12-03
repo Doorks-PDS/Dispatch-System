@@ -9,6 +9,7 @@ class Approval(BaseModel):
     approve: bool
 
 class Recipients(BaseModel):
+    covers_followup: StrictBool = False
     to: str | list[str] = Field(max_length=1500)
     cc: str | list[str] = Field(default='', max_length=1500)
 

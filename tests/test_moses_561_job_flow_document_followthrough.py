@@ -83,7 +83,7 @@ def send(kind, status, sent_quote_number=''):
     return store, _sync_sent_document_status(req, snapshot)
 
 
-@pytest.mark.parametrize('status', ['Quote', 'Complete/Quote', 'To Be Quoted'])
+@pytest.mark.parametrize('status', ['Dispatch','Sales Lead','Quote', 'Complete/Quote', 'To Be Quoted'])
 def test_confirmed_estimate_sets_sent_status_and_sent_number_without_overwriting_original(status):
     store, result = send('estimate', status)
     assert result == 'Quote Sent'
@@ -99,18 +99,19 @@ def test_previous_sent_estimate_is_not_overwritten():
     assert store.writes == [{'status': 'Quote Sent'}]
 
 
-@pytest.mark.parametrize('status', ['Complete', 'Complete/Quote', 'To Be Invoiced'])
+@pytest.mark.parametrize('status', ['Complete', 'To Be Invoiced','Dispatch','Scheduled','Quote','Parts on Order'])
 def test_confirmed_invoice_sets_done(status):
     store, result = send('invoice', status)
     assert result == 'Done'
     assert store.writes == [{'status': 'Done'}]
 
 
-@pytest.mark.parametrize('status', ['Dispatch', 'Scheduled', 'Quote', 'Quote Sent', 'Done'])
-def test_invoice_never_falsely_completes_ongoing_work(status):
-    store, result = send('invoice', status)
-    assert result == status
-    assert store.writes == []
+def test_accepted_invoice_preserves_completed_quoting_work_and_cancelled_jobs():
+    store, result = send('invoice', 'Complete/Quote')
+    assert result == 'Quote' and store.job['invoice_quote_followup'] == 'JS00101'
+    for status in ('Done','Cancelled'):
+        store,result=send('invoice',status)
+        assert result==status and not store.writes
 
 
 def test_sending_requires_approved_resend_confirmation_and_contact():

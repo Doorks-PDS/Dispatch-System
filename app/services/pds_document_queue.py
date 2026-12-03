@@ -19,6 +19,8 @@ def state(job):
 
 def settled(job, kind):
     status = state(job)
+    if kind == "estimate" and job.get("invoice_quote_followup") and status not in {"cancelled", "canceled"}:
+        return False
     if status in CLOSED:
         return True
     if kind == "estimate":
@@ -39,7 +41,7 @@ def active_draft(job, row):
     if row.get("scope_key") and not row.get("linked_estimate_number") and state(job) in QUOTE | {"quote sent"}:
         return True
     if row.get("state") in {"pending_review","ready_for_estimator"} and state(job) and state(job) not in QUOTE:
-        return False
+        return bool(job.get("invoice_quote_followup")) and not settled(job, kind)
     return not settled(job, kind)
 
 
@@ -64,7 +66,7 @@ def eligible(job, kind):
     if settled(job, kind):
         return False
     if kind == "estimate":
-        return state(job) in QUOTE
+        return state(job) in QUOTE or bool(job.get("invoice_quote_followup"))
     return kind == "invoice" and state(job) in BILL
 
 
@@ -129,6 +131,11 @@ def board(request, prepare=None):
             by_job.setdefault((str(doc["job_id"]),doc["type"]), []).append(doc)
         elif doc.get("job_number") and doc.get("customer"):
             by_number.setdefault((str(doc["job_number"]),str(doc["customer"]).strip().casefold(),doc["type"]), []).append(doc)
+    def related(job, kind):
+        records = by_job.get((str(job["id"]),kind),[]) + by_number.get((str(job.get("job_number")),str(job.get("customer")).strip().casefold(),kind),[])
+        since = job.get("invoice_quote_followup_at") if kind == "estimate" else ""
+        return [doc for doc in records if not since or str(doc.get("created_at") or "") >= since]
+
     rows = []
     with closing(connection(request)) as db, db:
         saved = {(j,k):(digest,scope) for j,k,digest,scope in db.execute("SELECT * FROM packets")}
@@ -139,7 +146,7 @@ def board(request, prepare=None):
             for ident,job in jobs.items():
                 if not eligible(job,prepare) or str(job.get("source","")).upper().startswith("LEGACY"):
                     continue
-                if by_job.get((ident,prepare)) or by_number.get((str(job.get("job_number")),str(job.get("customer")).strip().casefold(),prepare)):
+                if related(job,prepare):
                     continue
                 notes,_,digest=source(job,prepare)
                 if notes and saved.get((ident,prepare),(None,None))[0]!=digest:
@@ -151,7 +158,7 @@ def board(request, prepare=None):
             for kind in ("estimate","invoice"):
                 if not eligible(job,kind):
                     continue
-                links = by_job.get((ident,kind)) or by_number.get((str(job.get("job_number")),str(job.get("customer")).strip().casefold(),kind)) or []
+                links = related(job,kind)
                 scope, parts, digest = source(job,kind)
                 current = saved.get((ident,kind))
                 if prepare == kind and not links and scope and (not current or current[0] != digest):
