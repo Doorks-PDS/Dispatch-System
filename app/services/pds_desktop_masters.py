@@ -111,6 +111,12 @@ def catalog_state(db, record, kind, local, name):
             "SELECT 1 FROM names WHERE run=? AND (lower(json_extract(data,'$.name'))=lower(?) OR search=?) LIMIT 1",
             (run, name, directory.norm(name)),
         ).fetchone()
+        if not match and kind == "customers":
+            compact = directory.compact_name(name)
+            match = db.execute(
+                f"SELECT 1 FROM names WHERE run=? AND entity='Customer' AND {directory.PACKED_NAME} IN (?,?,?,?) LIMIT 1",
+                (run, compact, 'the'+compact, 'a'+compact, 'an'+compact),
+            ).fetchone()
     if match:
         return "review", "A saved Desktop name matches. Review the existing entry."
     return "available", queue["detail"] if queue else ""

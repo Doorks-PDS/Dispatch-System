@@ -94,7 +94,7 @@ class ServiceTaxLookup(BaseModel):
 @router.post("/pds/service-tax")
 def pds_service_tax(payload: ServiceTaxLookup, request: Request):
     if (not getattr(request.state, "auth_user", None) or request.session.get("active_platform") != "pds"
-            or request.state.auth_role not in {"office_admin","office","lead"}):
+            or request.state.auth_role not in {"admin","office_admin","office","lead","tech"}):
         raise HTTPException(403, "PDS estimator access required")
     from app.services.pds_address_tax import lookup
     return lookup(payload.address)

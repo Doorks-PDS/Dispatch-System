@@ -65,3 +65,23 @@ test('late lookup cannot replace a manual tax rate and prior-date documents reta
   await tick();
   assert.equal(dom.taxRateSelect.value,'9.25');
 });
+
+test('a failed jobsite lookup can be retried and a success recalculates using the verified rate',async()=>{
+  const {fn,Field,tick}=setup();
+  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
+  const dom={address:new Field('450 N St, Suite 200, Sacramento, CA 95814, USA'),date:new Field(day),taxRateSelect:new Field(),taxRateCustom:new Field(),taxRateHint:new Field()};
+  let calls=0, totals=0;
+  const settings=fn.addressTax(dom,async()=>++calls===1?{message:'Lookup temporarily unavailable'}:{percent:8.75,address:dom.address.value,jurisdiction:'Test district'},()=>{},()=>totals++,false);
+  await tick();assert.match(dom.taxRateHint.textContent,/unavailable/);
+  settings.retry();await tick();assert.equal(dom.taxRateSelect.value,'__cdtfa__');assert.equal(totals,1);
+  assert.equal(dom.taxRateSelect.options[0].dataset.rate,'8.75');
+});
+test('a saved zero rate is preserved and an unconfirmed billing address never triggers a lookup',async()=>{
+  const {fn,Field,tick}=setup();
+  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
+  const dom={address:new Field('900 Billing St, Irvine, CA 92618'),date:new Field(day),taxRateSelect:new Field('0'),taxRateCustom:new Field(),taxRateHint:new Field()};
+  let calls=0;
+  const settings=fn.addressTax(dom,async()=>{calls++;return {};},()=>{},()=>{},true,()=>false);
+  await tick();settings.retry();await tick();
+  assert.equal(calls,0);assert.equal(dom.taxRateSelect.value,'0');assert.match(dom.taxRateHint.textContent,/service address/);
+});

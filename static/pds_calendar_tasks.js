@@ -12,12 +12,44 @@ window.PDSCalendarTasks=(()=>{
     return request(base+'?'+q).then(data=>data.items);
   };
   const label=r=>[r.title,r.job_number && '#'+r.job_number,r.assignee||'Unassigned'].filter(Boolean).join(' · ');
+  function header(title, dialog) {
+    const head=el('header');head.className='pds-task-head';
+    const close=btn('×',()=>dialog.close());
+    close.setAttribute('aria-label','Close task');
+    head.append(el('h3',title),close);
+    return head;
+  }
+  function view(row,office,refresh){
+    const dlg=el('dialog');dlg.className='pds635-review pds-calendar-task-dialog';
+    dlg.setAttribute('aria-label','Saved task');
+    const details=el('dl');details.className='pds-task-details';
+    for(const [name,value] of [['Date',row.date],['Assigned to',row.assignee||'Unassigned'],
+      ['Stop',row.stop_order],['Job',row.job_number],['Repeat',row.repeat_months && 'Every '+row.repeat_months+' month(s)'],
+      ['Through',row.until],['Instructions',row.notes]]){
+      if(value)details.append(el('dt',name),el('dd',value));
+    }
+    const actions=el('div');actions.className='pds635-actions';
+    const status=el('p');status.setAttribute('role','status');
+    const updated=async()=>{dlg.close();await refresh();};
+    if(office)actions.append(btn('Edit',()=>edit(row,true,updated)));
+    const complete=btn(row.repeat_months?'Complete '+row.date:'Mark complete',async()=>{
+      complete.disabled=true;
+      try{await request(base+'/'+row.id+'/complete?revision='+row.revision+(row.repeat_months?'&on='+row.date:''),{});await updated();}
+      catch(error){status.textContent=error.message;complete.disabled=false;}
+    });
+    actions.append(complete);
+    if(office && row.job_id)actions.append(btn('Open job #'+row.job_number,()=>{
+      dlg.close();document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.job_id}}));
+    }));
+    dlg.append(header(row.title,dlg),details,status,actions);
+    dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
+  }
   async function edit(row,office,refresh){
     const dlg=el('dialog');dlg.className='pds635-review pds-calendar-task-dialog';dlg.setAttribute('aria-label',row?'Calendar task':'New task');
     const form=el('form'); const fields={};
     function field(name,caption,tag,value){const l=el('label',caption);const n=el(tag);n.className='input';
       l.dataset.field=name;n.value=value||'';n.disabled=!office;l.append(n);form.append(l);fields[name]=n;return n;}
-    form.append(el('h3',row?.repeat_months ? 'Recurring task · '+row.date : row?'Calendar task':'New task'));
+    form.append(header(row?.repeat_months ? 'Edit recurring task' : row?'Edit task':'New task',dlg));
     const title=field('title','Task','input',row?.title);title.required=true;title.maxLength=160;
     const day=field('date',row?.repeat_months?'Series start':'First date','input','');day.type='date';day.required=true;
     const today=new Date();day.value=row?.series_start || row?.date || [today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
@@ -45,7 +77,7 @@ window.PDSCalendarTasks=(()=>{
     field('notes','Instructions','textarea',row?.notes).maxLength=1600;
     const feedback=el('p');feedback.setAttribute('role','status');
     const save=el('button','Save task');save.type='submit';save.className='btn btn-orange';save.disabled=true;
-    const close=btn('Close',()=>dlg.close());const actions=el('div');actions.className='pds635-actions';actions.append(close);
+    const close=btn(row?'Cancel':'Close',()=>dlg.close());const actions=el('div');actions.className='pds635-actions';actions.append(close);
     if(office && row?.job_id)actions.append(btn('Open job #'+row.job_number,()=>{
       dlg.close();
       document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.job_id}}));
@@ -56,6 +88,13 @@ window.PDSCalendarTasks=(()=>{
       try{await fn();dlg.close();await refresh();}catch(e){feedback.textContent=e.message;}finally{working=false;}}
     if(row)actions.append(btn(row.repeat_months?'Complete '+row.date:'Mark complete',()=>apply(()=>request(
       base+'/'+row.id+'/complete?revision='+row.revision+(row.repeat_months?'&on='+row.date:''),{}))));
+    if(row && office){
+      const remove=btn(row.repeat_months?'Delete series':'Delete task',()=>{
+        const question=row.repeat_months?'Delete this series and all remaining reminders?':'Delete this task?';
+        if(window.confirm(question))apply(()=>request(base+'/'+row.id+'/delete?revision='+row.revision,{}));
+      });
+      actions.append(remove);
+    }
     const id=row?.id||crypto.randomUUID();
     form.onsubmit=e=>{e.preventDefault();if(!office || save.disabled)return;
       const values=Object.fromEntries(Object.entries(fields).map(([k,n])=>[k,n.value]));
@@ -70,5 +109,5 @@ window.PDSCalendarTasks=(()=>{
       staff.value=row?.employee_id||'';save.disabled=false;
     }catch(e){feedback.textContent=e.message;}
   }
-  return {list,edit,label,btn};
+  return {list,view,edit,label,btn};
 })();

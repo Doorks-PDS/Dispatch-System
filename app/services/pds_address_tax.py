@@ -12,7 +12,15 @@ URL = "https://services.maps.cdtfa.ca.gov/api/taxrate/GetRateByAddress"
 SUFFIX = r"st(?:reet)?|ave(?:nue)?|rd|road|dr(?:ive)?|blvd|boulevard|ln|lane|ct|court|way|hwy|highway|pkwy|parkway|pl|place|cir|circle|ter(?:race)?|trl|trail"
 
 
+def clean_address(value):
+    value = re.sub(r"[,\s]+(?:USA|U\.S\.A\.?|United States(?: of America)?)\s*$", "", value.strip(), flags=re.I)
+    value = re.sub(r"\s*\n\s*", ", ", value)
+    # Suites locate the tenant within the same numbered building.
+    return re.sub(r"(?<=\w),?\s+(?:(?:suite|ste\.?|unit|apt\.?)\s*#?\s*|#)([A-Z0-9]+(?:-[A-Z0-9]+)?)\s*(?=,)", "", value, flags=re.I)
+
+
 def split_address(value):
+    value = clean_address(value)
     match = re.fullmatch(r"\s*(.+?)[,\s]+(?:CA|California)\.?[,\s]+(\d{5})(?:-\d{4})?\s*", value, re.I)
     if not match:
         return None
@@ -31,17 +39,19 @@ def split_address(value):
 
 
 def lookup(address):
+    address = clean_address(address)
     ref = split_address(address)
     if not ref:
         # Recover a missing ZIP only from one matching street number, street and city.
-        partial = re.fullmatch(r"\s*(\d+ [^,]+),\s*([A-Za-z .'-]+?),?\s+(?:California|CA)\.?\s*", address, re.I)
+        partial = re.fullmatch(r"\s*(\d+ [^,]+),\s*([A-Za-z .'\-]+?)(?:,?\s+(?:California|CA)\.?)?(?:[,\s]+(\d{5})(?:-\d{4})?)?\s*", address, re.I)
         if partial:
-            street, city = [value.strip() for value in partial.groups()]
-            candidates = suggest(street + ", " + city)
+            street, city, supplied_zip = partial.groups()
+            candidates = suggest(street + ", " + city.strip())
             zips = {r["zip"] for r in candidates if words(r["city"]) == words(city)
-                    and words(r["formatted_address"].split(",")[0]) == words(street)}
+                    and words(r["formatted_address"].split(",")[0]) == words(street)
+                    and (not supplied_zip or r["zip"] == supplied_zip)}
             if len(candidates) < 10 and len(zips) == 1:
-                ref = street, city, zips.pop()
+                ref = street, city.strip(), zips.pop()
     if not ref:
         return {"message": "Enter the California jobsite street, city, state and ZIP, or select the rate manually."}
     query = urlencode(dict(zip(("address","city","zip"), ref)))

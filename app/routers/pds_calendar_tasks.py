@@ -87,7 +87,7 @@ def listing(request: Request, mine: bool = False, date_from: date | None = None,
     if bool(date_from) != bool(date_to) or (date_from and not 0 <= (date_to-date_from).days <= 366):
         raise HTTPException(422,"Select a calendar window of up to one year.")
     rows = [view(r,day) for r in read(path_for(request)).values()
-            if not r["done"] and (all_staff or r["employee_id"] == employee)
+            if not r.get("deleted") and not r["done"] and (all_staff or r["employee_id"] == employee)
             for day in open_dates(r,date_from,date_to)]
     return {"items": sorted(rows,key=lambda r:(r["date"],r["title"],r["id"]))}
 
@@ -104,6 +104,8 @@ def save(data: TaskEdit, request: Request):
     with file_transaction(path):
         rows = read(path)
         old = rows.get(key,{})
+        if old.get("deleted"):
+            raise HTTPException(409, "This task was deleted.")
         supplied = data.model_fields_set
         interval = data.repeat_months if "repeat_months" in supplied else old.get("repeat_months", 0)
         until = data.until.isoformat() if data.until else None
@@ -153,7 +155,7 @@ def complete(key: UUID, revision: int, request: Request, on: date | None = None)
     with file_transaction(path):
         rows = read(path)
         row = rows.get(str(key))
-        if not row or (role not in {"office","office_admin"} and row["employee_id"] != _current_employee_id(request,user)):
+        if not row or row.get("deleted") or (role not in {"office","office_admin"} and row["employee_id"] != _current_employee_id(request,user)):
             raise HTTPException(404,"Task unavailable.")
         if row.get("repeat_months"):
             if not on:
@@ -176,3 +178,21 @@ def complete(key: UUID, revision: int, request: Request, on: date | None = None)
         row.update(done=True, revision=revision+1, completed_by=user["id"])
         atomic_write_text(path,json.dumps(rows))
         return row
+
+
+@router.post("/{key}/delete")
+def delete_task(key: UUID, revision: int, request: Request):
+    _dispatcher(request)
+    user, _ = _identity(request)
+    path = path_for(request)
+    with file_transaction(path):
+        rows = read(path)
+        row = rows.get(str(key))
+        if not row:
+            raise HTTPException(404, "Task unavailable.")
+        if not row.get("deleted"):
+            if row["revision"] != revision or row["done"]:
+                raise HTTPException(409, "This task changed. Reopen it before deleting.")
+            row.update(deleted=True, done=True, revision=revision+1, deleted_by=user["id"])
+            atomic_write_text(path, json.dumps(rows))
+    return {"ok": True}

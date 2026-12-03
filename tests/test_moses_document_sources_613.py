@@ -155,7 +155,7 @@ def test_invoice_does_not_assume_job_completed_from_recommendation(tmp_path):
     job['completion_forms'] = [{'recommendations': 'Install a new exit device', 'ready_to_quote': True}]
     result = sources.build_document(req, job, 'invoice', complete_details())
     assert any('Completed-work notes' in value for value in result['missing_fields'])
-    assert 'No completed-work description was recorded' in result['editor']['work']
+    assert result['editor']['work'] == ''
     completed = 'Replaced the damaged exit device. The door could not latch due to frame damage.'
     req.state.moses_user_inputs.append(completed)
     explicit = sources.build_document(req, job, 'invoice', complete_details(completed_work=completed))

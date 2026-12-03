@@ -37,7 +37,7 @@ window.PDSLeadCustomer650 = function (job, fetchJSON, afterSave) {
       node('div',data.address || 'No job site saved.'));
     body.insertBefore(summary,info);
     const state=data.linked ? 'linked' : data.queue_state;
-    if(progress[state]) {info.textContent=progress[state]; return;}
+    if(['linked','created','issued'].includes(state)) {info.textContent=progress[state]; return;}
     if(!data.revision) {info.textContent='Reopen this ticket to review the latest customer details.';return;}
     info.textContent='';
     const form=node('form','','qbd-edit');
@@ -59,9 +59,20 @@ window.PDSLeadCustomer650 = function (job, fetchJSON, afterSave) {
       select.append(new Option('Create a new Doorks customer',createChoice));
       form.append(field('Billing customer',select));
     }
+    const mode=node('select','','input');
+    mode.append(new Option('Link an existing QuickBooks customer','existing'));
+    if(state!=='queued') mode.append(new Option('Set up a new QuickBooks customer','new'));
+    const search=input(data.company,200); search.type='search'; search.autocomplete='off';
+    const matches=node('div','','qbd-records'), searchStatus=node('small','','qbd-status');
+    searchStatus.setAttribute('role','status');
+    const refresh=node('button','Refresh from QuickBooks','btn'); refresh.type='button';
+    const finder=node('div','','qbd-edit');
+    finder.append(field('Search QuickBooks customers',search),searchStatus,matches,refresh);
+    const choice=node('p','','qbd-status');
+    let selected=null, serial=0, timer;
     const approval=node('input'); approval.type='checkbox'; approval.required=true;
     const review=node('label','','qbd-check');
-    review.append(approval,node('span','I reviewed the billing customer and the QuickBooks name.'));
+    const reviewText=node('span'); review.append(approval,reviewText);
     const save=node('button','Approve customer setup','btn btn-orange'); save.type='submit';
     const actions=node('div','','qbd-actions'); actions.append(save);
     form.append(details); body.insertBefore(form,info);
@@ -69,6 +80,50 @@ window.PDSLeadCustomer650 = function (job, fetchJSON, afterSave) {
     const fields=node('div','','qbd-pair');
     fields.append(field('New billing customer name',name),field('Accounts payable email (optional)',email),
       field('Billing address (optional)',address),field('Customer phone (optional)',phone));
+    async function searchDesktop() {
+      const generation=++serial;
+      matches.replaceChildren(); selected=null; choice.textContent=''; approval.checked=false;
+      searchStatus.textContent='Searching QuickBooks customers…';
+      try {
+        const result=await fetchJSON(path+'/directory?'+new URLSearchParams({term:search.value}));
+        if(generation!==serial || !host.isConnected || mode.value!=='existing') return;
+        const rows=result.items || [];
+        if (!result.run) searchStatus.textContent='No Desktop customer list has been read yet.';
+        else {
+          const updated=new Date(result.updated_at);
+          const date=Number.isNaN(updated.getTime())?'':(' · Updated '+updated.toLocaleDateString());
+          searchStatus.textContent=(rows.length?(result.more?'First 40 matches. Type more to narrow the list.':'Choose a QuickBooks customer.'):'No matching QuickBooks customers.')+date;
+        }
+        if(result.requested) searchStatus.textContent+=' Refresh queued. Run Web Connector, then search again.';
+        for(const row of rows) {
+          const pick=node('button','','btn'); pick.type='button'; pick.setAttribute('aria-pressed','false');
+          pick.style.cssText='display:grid;text-align:left;gap:2px';
+          pick.append(node('strong',row.name));
+          const details=[row.company!==row.name && row.company,row.address,row.email].filter(Boolean).join(' · ');
+          if(details) pick.append(node('small',details));
+          pick.onclick=()=>{
+            for(const item of matches.children) item.setAttribute('aria-pressed','false');
+            pick.setAttribute('aria-pressed','true'); selected={run:result.run,id:row.id,name:row.name};
+            choice.textContent='Selected QuickBooks customer · '+row.name; approval.checked=false;
+          };
+          matches.append(pick);
+        }
+      } catch(error) { if(generation===serial) searchStatus.textContent=error.message || 'QuickBooks search failed.'; }
+    }
+    refresh.onclick=async()=>{
+      refresh.disabled=true;
+      try {
+        await fetchJSON(path+'/directory/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})});
+        await searchDesktop();
+      } catch(error) {searchStatus.textContent=error.message;}
+      finally {refresh.disabled=false;}
+    };
+    search.oninput=()=>{
+      ++serial; selected=null;choice.textContent='';approval.checked=false;matches.replaceChildren();
+      searchStatus.textContent='Searching…';clearTimeout(timer);timer=setTimeout(searchDesktop,180);
+    };
+    search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(timer);searchDesktop();}};
+    const modeField=field('QuickBooks action',mode);
     function choose() {
       create=!bound && select.value===createChoice;
       picked=bound || (!create ? select.value : '');
@@ -76,26 +131,39 @@ window.PDSLeadCustomer650 = function (job, fetchJSON, afterSave) {
       email.value=''; address.value=''; phone.value=create ? data.phone || '' : '';
       name.value=create ? data.company || '' : customers.get(picked) || (bound ? data.company || '' : '');
       previousName=name.value; qbName.value=name.value;
+      ++serial;clearTimeout(timer);selected=null;choice.textContent='';
+      details.append(modeField);
+      if(mode.value==='existing') {
+        details.append(finder,choice);searchDesktop();
+        reviewText.textContent='I reviewed the Doorks billing customer and the selected QuickBooks account.';
+        save.textContent='Link selected customer';
+      } else {
+        reviewText.textContent='I reviewed the billing customer and the QuickBooks name.';
+        save.textContent='Approve customer setup';
+      }
       if(!picked && !create) return;
       if(create) details.append(fields);
-      details.append(reviewName,review,actions);
-      if(qbName.value.length>41) info.textContent='Shorten the QuickBooks name to 41 characters or fewer.';
+      if(mode.value==='new') details.append(reviewName);
+      details.append(review,actions);
+      if(mode.value==='new' && qbName.value.length>41) info.textContent='Shorten the QuickBooks name to 41 characters or fewer.';
     }
-    select.onchange=choose;
+    select.onchange=choose;mode.onchange=choose;
     name.oninput=()=>{ if(qbName.value===previousName) qbName.value=name.value; previousName=name.value; };
     form.oninput=e=>{ if(e.target!==approval) approval.checked=false; };
     choose();
     form.onsubmit=async e=>{
       e.preventDefault();
       if(working || !approval.checked || (!picked && !create)) return;
-      if(!qbName.value.trim() || qbName.value.trim().length>41) {
+      if(mode.value==='existing' && !selected) {info.textContent='Select the matching QuickBooks customer first.';search.focus();return;}
+      if(mode.value==='new' && (!qbName.value.trim() || qbName.value.trim().length>41)) {
         info.textContent='Enter a QuickBooks name between 1 and 41 characters.'; qbName.focus(); return;
       }
       if(create && !name.value.trim()) {info.textContent='Enter the new billing customer name.'; name.focus(); return;}
       working=true; save.disabled=true; form.inert=true;
       const payload={revision:data.revision,customer_id:picked,create,account_name:name.value.trim(),
-        qb_name:qbName.value.trim(),billing_email:create ? email.value.trim() : '',
+        qb_name:selected ? selected.name : qbName.value.trim(),billing_email:create ? email.value.trim() : '',
         billing_address:create ? address.value.trim() : '',phone:create ? phone.value.trim() : '',confirm:true};
+      if(selected){payload.desktop_id=selected.id;payload.directory_run=selected.run;}
       try {
         const result=await fetchJSON(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
         form.remove();

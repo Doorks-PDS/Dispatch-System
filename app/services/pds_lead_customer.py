@@ -32,14 +32,14 @@ def identity_fields(job):
 
 
 def candidate_accounts(request, job):
-    words = directory.norm(job.get("customer")).split()
+    words = directory.search_words(job.get("customer"))
     return [
         r
         for r in request.app.state.crm_store.list_customers()
         if r.get("id")
         and (
             r["id"] == job.get("customer_id")
-            or (words and words[0] in directory.norm(r.get("company_name")).split())
+            or (words and words[0] in directory.compact_name(r.get("company_name")))
         )
     ]
 
@@ -83,6 +83,43 @@ def view(request, job_id):
         return preview(request, record, db, ticket(request, job_id))
 
 
+def search_desktop(request, job_id, term):
+    with directory.profile(request, require_catalog=False, ticket_setup=True) as (_, record):
+        job = ticket(request, job_id)
+        catalog = directory.summary(record)
+        result = dict(run='', items=[], more=False)
+        if catalog['run']:
+            with directory.connection(request) as db:
+                result = directory.search_names(db, record, 'customers', term, suggestion=job.get('customer'))
+        return {**result, 'updated_at':catalog['updated_at'], 'requested':catalog['requested']}
+
+
+def refresh_desktop(request, job_id):
+    with directory.profile(request, require_catalog=False, ticket_setup=True) as (path, record):
+        ticket(request, job_id)
+        record['directory_requested'] = directory.company_scope(record)
+        desktop._store(path, record)
+        return directory.summary(record)
+
+
+def validate_selection(db, record, payload, cid):
+    target = directory.reviewed_target(db, record, 'customers', payload.directory_run, payload.desktop_id)
+    scope = directory.company_scope(record)
+    owner = db.execute('SELECT local FROM links WHERE company=? AND kind=? AND remote=?',
+                       (scope, 'customers', target['id'])).fetchone()
+    if owner and owner['local'] != cid:
+        raise HTTPException(409, 'That QuickBooks customer is already linked to another Doorks account.')
+    current = directory.link_row(db, scope, 'customers', cid)
+    if current and current != target['id']:
+        raise HTTPException(409, 'This billing account already has a different QuickBooks link. Review it in QuickBooks Hub.')
+    key = masters.queue_key(scope, 'customers', cid)
+    queued = record.get('master_queue', {}).get(key)
+    if queued and (queued['state'] == 'issued' or
+                   (queued['state'] == 'queued' and record.get('session', {}).get('master_key') == key)):
+        raise HTTPException(409, 'Web Connector is processing this customer. Refresh after that update finishes.')
+    return target
+
+
 def promote(request, job_id, payload):
     crm = request.app.state.crm_store
     calendar = request.app.state.calendar_store
@@ -91,11 +128,19 @@ def promote(request, job_id, payload):
     ) as db, file_transaction(calendar.path), file_transaction(crm.customers_path):
         job = ticket(request, job_id)
         scope = directory.company_scope(record)
-        key = masters.source_revision([scope, job_id, payload.model_dump()])
+        params = payload.model_dump()
+        if not payload.desktop_id and not payload.directory_run:
+            for field in ("desktop_id", "directory_run"):
+                params.pop(field)
+        elif not payload.desktop_id or not payload.directory_run:
+            raise HTTPException(422, "Choose a customer from the current QuickBooks search results.")
+        key = masters.source_revision([scope, job_id, params])
         saved = record.setdefault("lead_customer_setups", {})
         plan = saved.get(key)
         if plan and plan.get("result") and job.get("customer_id") == plan["customer_id"]:
             return plan["result"]
+        target = (validate_selection(db, record, payload, plan["customer_id"] if plan else payload.customer_id)
+                  if payload.desktop_id else None)
         before = identity_fields(job)
         if not plan:
             info = preview(request, record, db, job)
@@ -172,6 +217,17 @@ def promote(request, job_id, payload):
             calendar.update_job(
                 job_id, dict(customer_id=cid, customer=local["company_name"], **editor_fields(request))
             )
+        if target:
+            pending = record.get('master_queue', {}).get(masters.queue_key(scope, 'customers', cid))
+            if pending and pending['state'] == 'queued':
+                pending.update(state='blocked', detail='Office selected an existing Desktop customer.')
+                desktop._store(path, record)
+            directory.save_link(request, db, record, 'customers', cid, target, '')
+            db.commit()  # Persist the reviewed ListID before acknowledging this retryable setup.
+            result = dict(status="linked", customer_id=cid, message=f"{local['company_name']} is linked to {target['name']} in QuickBooks.")
+            plan["result"] = result
+            desktop._store(path, record)
+            return result
         raw = masters.fields(local, "customers")
         name, accounts = masters.checked_fields(raw, "customers", payload.qb_name, "", "", "", False)
         state = "available"

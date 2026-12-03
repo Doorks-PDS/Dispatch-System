@@ -405,3 +405,31 @@ def quick_read(request: Request, job_id: str):
         raise HTTPException(403, "Open the PDS workspace to read this ticket.")
     job = get_job(request, job_id, None)["job"]
     return {"job_id": job_id, "sections": summarize(job, photo_links=True)}
+
+
+from pydantic import Field
+
+
+class BriefSelection(BaseModel):
+    id: str = Field(default="",max_length=160)
+    index: int | None = Field(default=None,ge=0)
+    identity: list[str] = Field(default_factory=list,max_length=3)
+
+
+class BriefRequest(BaseModel):
+    selection: BriefSelection | None = None
+    question: str = Field(default="",max_length=900)
+    previous_questions: list[str] = Field(default_factory=list,max_length=4)
+
+
+@router.post("/jobs/{job_id}/document-brief")
+def document_brief(request: Request, job_id: str, payload: BriefRequest):
+    from app.routers.pds_scheduling import _identity
+    from app.services import pds_document_brief
+    _identity(request)
+    job=get_job(request,job_id,None)["job"]
+    brief=pds_document_brief.prepare(request,job,payload.selection)
+    if payload.question.strip():
+        previous=[q[:900] for q in payload.previous_questions]
+        return {"answer":pds_document_brief.answer(brief,payload.question.strip(),previous)}
+    return brief

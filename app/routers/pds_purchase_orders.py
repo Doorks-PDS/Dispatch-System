@@ -329,6 +329,41 @@ def list_orders(request: Request):
                 item['desktop_number_pending'] = not bool(item.get('quickbooks_number'))
         return {'items': items}
 
+@router.get('/{record_id}/document.pdf')
+def order_pdf(record_id: str, request: Request):
+    from fastapi.responses import Response
+    from app.services import moses_po_delivery as delivery, pds_desktop_numbers as desktop
+
+    _guard(request)
+    records, _ = _paths(request, create=False)
+    item = next((row for row in _read(records, []) if row.get('id') == record_id), None)
+    if item is None:
+        raise HTTPException(404, 'Purchase order not found')
+    order = desktop.annotate([item], 'supplier_po', request)[0]
+    number = str(order.get('po_number') or 'Purchase order')
+    raw = order.get('line_items')
+    if isinstance(raw,str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise HTTPException(409, 'The saved line items could not be read')
+    if raw and (not isinstance(raw,list) or not all(isinstance(line,dict) for line in raw)):
+        raise HTTPException(409, 'The saved line items could not be read')
+    def display(line, *keys):
+        return str(next((line[k] for k in keys if line.get(k) not in (None,'')), '—'))
+    lines = [(display(line, 'description','item','item_type'),display(line,'quantity','qty'),
+              display(line,'unit_cost','rate','unit_price')) for line in raw or [order]]
+    snapshot = dict(business_name='Priority Door Systems', number=number,
+                    quickbooks_number=order.get('quickbooks_number'),
+                    desktop_number_pending=not order.get('quickbooks_number') and desktop.uses_desktop_numbers(request.app.state.data_dir),
+                    vendor=str(order.get('vendor') or ''), date=str(order.get('date') or ''),
+                    ship_to=str(order.get('ship_to') or ''), notes=str(order.get('notes') or ''),
+                    lines=lines, total=display(order,'total','amount'))
+    safe_number = re.sub(r'[^a-zA-Z0-9_-]', '_', number)[:80]
+    return Response(delivery._pdf(snapshot), media_type='application/pdf',
+                    headers={'Content-Disposition': f'inline; filename="{safe_number}.pdf"', 'Cache-Control':'private, no-store'})
+
+
 @router.post('')
 def create_order(payload: POInput, request: Request):
     _purchasing_guard(request)

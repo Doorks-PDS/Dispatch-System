@@ -266,6 +266,8 @@ class LeadCustomer(BaseModel):
     create: StrictBool
     account_name: str=Field(min_length=1,max_length=255)
     qb_name: str=Field(min_length=1,max_length=41)
+    desktop_id: str=Field(default='',max_length=64)
+    directory_run: str=Field(default='',max_length=32)
     billing_email: str=Field(default='',max_length=254)
     billing_address: str=Field(default='',max_length=500)
     phone: str=Field(default='',max_length=40)
@@ -275,6 +277,20 @@ class LeadCustomer(BaseModel):
 @router.get('/lead-customer/{job_id}')
 def lead_customer_preview(request: Request,job_id: str):
     return JSONResponse(lead_customer.view(request,job_id),headers=PRIVATE)
+
+
+@router.get('/lead-customer/{job_id}/directory')
+def ticket_customer_search(request: Request, job_id: str, term: str = ''):
+    if len(term) > 200:
+        raise HTTPException(422, 'Search is too long.')
+    return JSONResponse(lead_customer.search_desktop(request, job_id, term), headers=PRIVATE)
+
+
+@router.post('/lead-customer/{job_id}/directory/read')
+def ticket_directory_read(request: Request, job_id: str, payload: Confirmation):
+    if not payload.confirm:
+        raise HTTPException(422, 'Confirm the directory refresh.')
+    return JSONResponse(lead_customer.refresh_desktop(request, job_id), headers=PRIVATE)
 
 
 @router.post('/lead-customer/{job_id}')

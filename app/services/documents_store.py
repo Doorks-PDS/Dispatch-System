@@ -84,6 +84,19 @@ def _reference_lines(text: str, max_width: float) -> List[str]:
     return lines
 
 
+def _printed_item_code(code: str, width: float) -> str:
+    text = " ".join(code.split())
+    if stringWidth(text, "Helvetica", 9) <= width:
+        return text
+    suffix = "…"
+    used = stringWidth(suffix, "Helvetica", 9)
+    for index, char in enumerate(text):
+        used += stringWidth(char, "Helvetica", 9)
+        if used > width:
+            return text[:index].rstrip() + suffix
+    return text
+
+
 def _parse_doc_number(value: Any, prefix: str) -> int:
     text = str(value or "").strip().upper()
     if not text.startswith(prefix):
@@ -183,6 +196,8 @@ class DocumentsStore:
 
     def _number_exists(self, data: Dict[str, Any], number: str) -> bool:
         target = str(number or "").strip().upper()
+        if target in data.get("retired_invoice_numbers", []):
+            return True
         filename = f"{target}.PDF"
         for item in data.get("items", []):
             if not isinstance(item, dict):
@@ -420,7 +435,8 @@ class DocumentsStore:
                 "taxable": bool(item.get("taxable", True)),
             })
 
-        headers = [("Item", 46), ("Description", 118), ("Qty", 385), ("Price", 437), ("Amount", 520)]
+        item_x, description_x = 46, 118
+        headers = [("Item", item_x), ("Description", description_x), ("Qty", 385), ("Price", 437), ("Amount", 520)]
         row_h = 18
 
         def draw_items_header(draw_y: float) -> float:
@@ -446,10 +462,10 @@ class DocumentsStore:
 
             c.setStrokeColor(colors.HexColor("#e5e7eb"))
             c.line(left, y - needed_h, right, y - needed_h)
-            c.drawString(46, y - 12, item["code"][:18])
+            c.drawString(item_x, y - 12, _printed_item_code(item["code"], description_x - item_x - 8))
             line_y = y - 12
             for line in desc_lines[:6]:
-                c.drawString(118, line_y, line[:72])
+                c.drawString(description_x, line_y, line[:72])
                 line_y -= 11
             c.drawRightString(416, y - 12, f"{item['qty']:g}")
             c.drawRightString(492, y - 12, f"${item['rate']:,.2f}")
@@ -511,6 +527,8 @@ class DocumentsStore:
             "customer": str(payload.get("customer") or ""),
             "customer_id": str(payload.get("customer_id") or ""),
             "address": str(payload.get("address") or ""),
+            **({k:payload[k] for k in ('external_estimate_id','external_estimate_number') if k in payload}
+               if doc_type=='invoice' and payload.get('external_estimate_id') else {}),
             "service_address": str(payload.get("service_address") or "").strip(),
             "tax_exemption": payload.get("tax_exemption") or "",
             "ship_to": str(payload.get("ship_to") or ""),

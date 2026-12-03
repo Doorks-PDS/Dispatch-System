@@ -251,6 +251,8 @@ def _row(request, doc, jobs, issued, *, reporting=False):
         not issued_exact and valid_pdf and valid_job and not error
         and str(doc.get('customer') or '').strip() and doc.get('tax_rate') not in (None, '')
         and all(line.get('rate') not in (None, '') for line in lines))
+    payload['filename'] = doc.get('filename', '')
+    payload['displayed_at'] = doc.get('updated_at') or doc.get('created_at') or ''
     return payload
 
 

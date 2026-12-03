@@ -164,3 +164,38 @@ test('2,000 individually written pairs retain both dictated passages through sto
     else {assert.equal(f.area.value,a+' '+b,row);assert.equal(f.actions(),1,row);}
   }
 });
+
+function result(rec, text, final=false) {
+  rec.onresult({resultIndex:0,results:[{isFinal:final,0:{transcript:text}}]});
+}
+test('mobile recognizer ends after an interim wake and resumes into the same draft', async()=>{
+  const f=fixture();await f.toggle.onclick();
+  const wake=f.opened.at(-1);result(wake,'Hey Moses');
+  assert.equal(f.sendDraft.hidden,false);
+  wake.onend();f.tick();
+  const words=f.opened.at(-1);result(words,'read tomorrow’s schedule');words.onend();f.tick();
+  const command=f.opened.at(-1);result(command,'Moses, send message.');command.onend();
+  await settle();assert.deepEqual(f.posted,['read tomorrow’s schedule']);
+});
+test('single-index final results can pause, send while paused and keep ambient speech out',async()=>{
+  const f=fixture();await f.toggle.onclick();const rec=f.opened[0];
+  for(const text of ['Hey Moses','Show my jobs.','Moses. Stop chat.','unrelated conversation','Moses send message'])result(rec,text,true);
+  await settle();assert.deepEqual(f.posted,['Show my jobs.']);
+});
+test('tap Send draft includes the latest revised interim text exactly once',async()=>{
+  const f=fixture();await f.toggle.onclick();const rec=f.opened[0];
+  result(rec,'Hey Moses check Friday');result(rec,'Hey Moses check Monday');
+  f.sendDraft.onclick();await settle();
+  assert.deepEqual(f.posted,['check Monday']);
+});
+test('a revised interim wake can be withdrawn without sending nearby speech',async()=>{
+  const f=fixture();await f.toggle.onclick();const rec=f.opened[0];
+  result(rec,'Hey Moses');result(rec,'hey motion sensor',true);
+  result(rec,'this is ambient speech',true);result(rec,'Moses send message',true);
+  await settle();assert.deepEqual(f.posted,[]);
+});
+test('stop chat holds the note until explicitly resumed or sent',async()=>{
+  const f=fixture({field:true});await f.toggle.onclick();const rec=f.opened[0];
+  for(const s of ['hey Moses check the rail','Moses stop chat','do not include','hey Moses resume. Check the door.','Moses send message'])result(rec,s,true);
+  await settle();assert.equal(f.area.value,'check the rail Check the door.');assert.equal(f.actions(),1);
+});

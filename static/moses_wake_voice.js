@@ -2,8 +2,8 @@
 (() => {
   'use strict';
   const wake = /(?:^|[\s,.;!?])hey[\s,.!?:–—-]+moses\b[\s,.:;!?–—-]*/i;
-  const finish = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[, ]+send\s+(?:chat|message)[\s,.!?]*$/i;
-  const pause = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[, ]+(?:stop|pause)\s+(?:the\s+)?message\b/i;
+  const finish = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[\s,.:;!?–—-]+send\s+(?:(?:the|this|my)\s+)?(?:chat|message)[\s,.!?]*$/i;
+  const pause = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[\s,.:;!?–—-]+(?:stop|pause)\s+(?:(?:the|this|my)\s+)?(?:message|chat|dictation)\b/i;
   const resume = /(?:^|[\s,.;!?–—-])hey[\s,.!?-]+moses[, ]+(?:pick\s+back\s+up|resume(?:\s+(?:the\s+)?message)?)\b[\s,.:;!?–—-]*/i;
   const fields = new WeakMap();
   let controller;
@@ -17,14 +17,19 @@
         event.stopImmediatePropagation();
       }
     }, true);
-    action?.addEventListener('click', () => controller?.finishField(options), true);
+    action?.addEventListener('click', event => {
+      if (controller?.finishField(options)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
   }
   function visible(target) {
     return !target || (target.button.isConnected && !target.button.disabled && !target.textarea.disabled &&
       !target.button.closest('[hidden], details:not([open])') && target.button.getClientRects().length > 0 &&
       (!target.active || target.active()));
   }
-  function mount({host, dock, allowed, scope, context, busy, submit, onListening, defaultField}) {
+  function mount({host, dock, allowed, scope, context, busy, submit, onListening, onQuickDraft, defaultField}) {
     const Speech=window.SpeechRecognition || window.webkitSpeechRecognition;
     const button=document.createElement('button');
     const indicator=document.createElement('button');
@@ -46,6 +51,12 @@
     dock.prepend(indicator);
     let enabled=false, checking=false, fallback=false, local=false, owner='', capture=null;
     let lastHey=false, epoch=0, session=null, timer=null, sending=false, startedAt=0, failures=0;
+    // An interim result is replaced by its final result, never appended to it.
+    let interim='', interimWake=false;
+    function activeField() {
+      const focused=fields.get(document.activeElement);
+      return visible(focused) && focused ? focused : fields.get(defaultField?.());
+    }
     const set=(status='', provisional=false)=>{
       button.setAttribute('aria-checked',String(enabled));
       button.textContent=checking?'Checking microphone…':fallback?'Use browser speech':enabled?'Hey Moses · On':'Hey Moses · Off';
@@ -53,7 +64,12 @@
       indicator.hidden=!enabled;
       const paused=!!capture?.paused;
       const listening=!paused && (!!capture || provisional);
+      const controls=capture?.target?.chat && capture.target.controls || dock;
+      if ((controls!==dock || hold.parentElement) && hold.parentElement!==controls) controls.append(hold,sendDraft);
       hold.hidden=sendDraft.hidden=!capture;
+      const currentStatus=capture?.target?.status;
+      if(currentStatus) currentStatus.textContent=status;
+      onQuickDraft?.(!!capture && !capture.target, status, paused);
       hold.textContent=paused?'Resume':'Pause';
       sendDraft.textContent=capture?.target && !capture.target.chat?'Finish dictation':'Send draft';
       onListening?.(listening);
@@ -63,7 +79,7 @@
     };
     function endSession() {
       const rec=session;
-      session=null;lastHey=false;
+      session=null;lastHey=false;interim='';interimWake=false;
       if (rec) {
         rec.onresult=rec.onend=rec.onerror=null;
         try {rec.abort();} catch (_) {}
@@ -71,6 +87,7 @@
     }
     function off(status='') {
       ++epoch;clearTimeout(timer);endSession();
+      if(capture?.target?.status) capture.target.status.textContent='';
       capture=null;enabled=checking=fallback=sending=false;failures=0;owner='';
       set(status);
     }
@@ -79,13 +96,14 @@
       if (enabled) timer=setTimeout(loop,200);
     }
     function discard() {
-      capture=null;lastHey=false;
+      if(capture?.target?.status) capture.target.status.textContent='';
+      capture=null;lastHey=false;interim='';interimWake=false;
       set('Listening for “Hey Moses”.');
     }
     function loop() {
       if (!enabled) return;
       if (!allowed() || owner!==scope() || document.hidden) { off();return; }
-      if (sending || blocked(capture?.target || fields.get(document.activeElement) || fields.get(defaultField?.())) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {
+      if (sending || blocked(capture?.target || activeField()) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {
         if (capture) discard();
         endSession();if(!sending){set('Listening pauses during playback or while the message box contains a draft.');indicator.textContent='Mic paused';}
         schedule();return;
@@ -103,7 +121,7 @@
     function begin(target) {
       capture={text:'', target, context:context(), paused:false, tail:''};
       startedAt=Date.now();
-      set('Dictating. Say “Moses stop message” to pause or “Moses send message” to finish.');
+      set('Dictating. Say “Moses stop chat” to pause or “Moses send message” to finish.');
     }
     function write(text, target) {
       if (!text || !target) return;
@@ -118,9 +136,23 @@
         capture.text='';
       }
     }
+    function previewText(raw) {
+      if (!interimWake) return raw.trim();
+      const incoming=(lastHey?'hey ':'')+raw;
+      const match=wake.exec(incoming);
+      return match ? incoming.slice(match.index+match[0].length).trim() : '';
+    }
+    function takePreview() {
+      if(interim && capture && !capture.paused) {
+        const draft=[capture.text,previewText(interim)].filter(Boolean).join(' ');
+        const command=pause.exec(draft) || finish.exec(draft);
+        capture.text=(command ? draft.slice(0,command.index) : draft).trim();
+      }
+      interim='';interimWake=false;
+    }
     function holdDraft() {
       if (!valid()) {discard();return;}
-      flush();capture.paused=true;capture.tail='';
+      takePreview();flush();capture.paused=true;capture.tail='';
       set('Draft paused. Say “Hey Moses, pick back up” to continue.');
       if(capture.target?.status) capture.target.status.textContent='Dictation paused. Your notes are ready to edit.';
     }
@@ -131,6 +163,7 @@
     }
     function finishDraft(activate=true) {
       if (!valid()) {discard();return;}
+      takePreview();
       const {target,context:capturedContext}=capture;
       const message=capture.text.trim();
       flush();discard();endSession();
@@ -158,7 +191,7 @@
         if (!match) return;
         lastHey=false;
         text=incoming.slice(match.index+match[0].length);
-        const target=fields.get(document.activeElement) || fields.get(defaultField?.());
+        const target=activeField();
         if (!visible(target) || blocked(target)) return;
         begin(target);
       }
@@ -207,23 +240,47 @@
         rec=new Speech();
         if (local) rec.processLocally=true;
         rec.lang='en-US';rec.continuous=true;rec.interimResults=true;session=rec;
-        let cursor=0;
+        let cursor=0, lastFinal='', heardSpeech=false;
         const began=Date.now();
+        function finalResult(raw) {
+          interim='';
+          if(interimWake) {
+            // Replay the corrected wake result with its original target and context.
+            if(!valid()){discard();return;}
+            const phrase=(lastHey?'hey ':'')+raw;
+            const match=wake.exec(phrase);
+            interimWake=false;
+            if(!match) {discard();hear(raw);return;}
+            lastHey=false;
+            hear(phrase.slice(match.index+match[0].length));
+          } else hear(raw);
+        }
         rec.onresult=e=>{
           if (rec!==session || !enabled) return;
           if (document.hidden || !allowed() || owner!==scope()) {off();return;}
-          if (blocked(capture?.target || fields.get(document.activeElement) || fields.get(defaultField?.())) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {discard();endSession();return;}
+          if (blocked(capture?.target || activeField()) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {discard();endSession();return;}
+          if(capture && !valid()){discard();endSession();return;}
+          // Some mobile engines deliver a replacement one-result list for each new phrase.
+          if(cursor===1 && e.resultIndex===0 && e.results.length===1 &&
+             (!e.results[0].isFinal || e.results[0][0].transcript!==lastFinal)) cursor=0;
           for (let i=Math.max(cursor,e.resultIndex);i<e.results.length && rec===session;i++) {
-            if (!e.results[i].isFinal) {
-              const partial=Array.from(e.results).slice(i).map(part=>part[0].transcript).join(' ');
-              if (capture?.paused) break;
-              const detected=wake.test((lastHey?'hey ':'')+partial);
-              if(capture || detected)set('Listening… '+(capture?.text || '')+' '+partial,true);
-              else set('Listening for “Hey Moses”.');
+            const result=e.results[i];
+            if (!result.isFinal) {
+              interim=Array.from(e.results).slice(i).map(part=>part[0].transcript).join(' ').trim();
+              if(!interim) break;
+              heardSpeech=true;failures=0;
+              if(!capture && wake.test((lastHey?'hey ':'')+interim)) {
+                const target=activeField();
+                if(visible(target) && !blocked(target)) {interimWake=true;begin(target);}
+              }
+              if(capture && !capture.paused) {
+                const text=[capture.text,previewText(interim)].filter(Boolean).join(' ');
+                set(text?'Dictating · '+text:'Dictating. Say your message.');
+              }
               break;
             }
-            cursor=i+1;failures=0;
-            hear(e.results[i][0].transcript);
+            cursor=i+1;heardSpeech=true;failures=0;lastFinal=result[0].transcript;
+            finalResult(lastFinal);
           }
         };
         rec.onerror=e=>{
@@ -233,9 +290,14 @@
         };
         rec.onend=()=>{
           if (rec!==session) return;
-          session=null;
-          if(!capture)set('Listening for “Hey Moses”.');
-          if (Date.now()-began<1000 && ++failures>=3) off('The browser ended listening. Tap Hey Moses to try again.');
+          if (document.hidden || !allowed() || owner!==scope()) {off();return;}
+          if(capture && (!valid() || blocked(capture.target) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending)) discard();
+          // A natural end can be the only completion signal on a phone. Keep the
+          // last hypothesis across a restart. An explicit abort never reaches here.
+          if(interim && capture) finalResult(interim);
+          interim='';interimWake=false;session=null;
+          if(!capture && !sending)set('Listening for “Hey Moses”.');
+          if (!heardSpeech && !capture && Date.now()-began<1000 && ++failures>=3) off('The browser ended listening. Tap Hey Moses to try again.');
           else schedule();
         };
         rec.start();
@@ -285,7 +347,9 @@
         return true;
       },
       finishField(target) {
-        if (enabled && capture?.target===target) finishDraft(false);
+        if (!enabled || capture?.target!==target) return false;
+        finishDraft(!!target.chat);
+        return !!target.chat;
       }
     };
     button.onclick=toggle;indicator.onclick=()=>off();

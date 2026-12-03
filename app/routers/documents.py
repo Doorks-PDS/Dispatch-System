@@ -6,7 +6,7 @@ import json
 import re
 
 from app.services.openai_assist import call_openai_text
-from app.services.pds_invoice_description import invoice_description, invoice_fallback
+from app.services.pds_invoice_description import invoice_description, invoice_fallback, invoice_source
 from app.services.documents_store import DOCUMENT_REFERENCE_MAX_LENGTH, normalize_document_reference
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -39,6 +39,7 @@ def _document_permission(request: Request, x_api_key: Optional[str], kind: str, 
 
 
 class DocCreate(BaseModel):
+    external_estimate_id: str = Field(default="",max_length=100)
     customer_id: str = Field(default="", max_length=100)
     job_id: str = ""
     customer: str = ""
@@ -535,8 +536,23 @@ def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[st
 @router.post("/invoice")
 def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'invoice')
-    item = _store(request).create_pdf("invoice", payload.model_dump(exclude={"reference"}))
-    return {"ok": True, "doc": _doc_response(item)}
+    data = payload.model_dump(exclude={"reference","external_estimate_id"})
+    if payload.external_estimate_id:
+        from app.services.pds_external_estimate import source
+        estimate,_ = source(request, payload.external_estimate_id, payload.job_id)
+        data.update(external_estimate_id=estimate['id'],external_estimate_number=estimate.get('document_number') or '')
+    item = _store(request).create_pdf("invoice", data)
+    result={"ok": True, "doc": _doc_response(item)}
+    if payload.job_id and payload.completed_by and request.session.get('active_platform','pds') == 'pds':
+        calendar=getattr(request.app.state,'calendar_store',None)
+        try:
+            if calendar is None:
+                raise RuntimeError("Calendar unavailable")
+            calendar.assign_invoice_preparer(payload.job_id, payload.job_number, payload.completed_by)
+        except (OSError, ValueError, RuntimeError):
+            # The PDF already exists. Keep its receipt so a failed ticket update cannot cause a second invoice.
+            result["ticket_warning"]="Invoice saved. Review the invoice assignment on the linked job."
+    return result
 
 
 @router.put("/{filename}")
@@ -545,7 +561,9 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
     if not existing: raise HTTPException(404, 'Document not found')
     _document_permission(request, x_api_key, existing.get('type') or '', 'edit')
     try:
-        changes = payload.model_dump()
+        changes = payload.model_dump(exclude={'external_estimate_id'})
+        if existing.get('external_estimate_id'):
+            changes.update(external_estimate_id=existing['external_estimate_id'], external_estimate_number=existing.get('external_estimate_number') or '')
         if "service_address" not in payload.model_fields_set and changes.get("address") == existing.get("address"):
             changes.pop("service_address", None)
         if "customer_id" not in payload.model_fields_set:
@@ -565,6 +583,10 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
 
 @router.delete("/{filename}")
 def delete_document(request: Request, filename: str, x_api_key: Optional[str] = Header(default=None)):
+    if request.session.get('active_platform', 'pds') == 'pds' and re.fullmatch(r'JS[0-9]+\.pdf', filename, re.I):
+        _document_permission(request, x_api_key, 'invoice', 'delete')
+        from app.services.pds_invoice_removal import remove
+        return remove(request, filename, request.query_params.get("displayed_at", ""))
     existing = _store(request).get_document(filename)
     if not existing: raise HTTPException(404, 'Document not found')
     _document_permission(request, x_api_key, existing.get('type') or '', 'delete')
@@ -803,7 +825,11 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
                 raise HTTPException(422, 'Manual completed-work text must be text')
             data[key] = value or ''
         description, ai_used = invoice_description(data, call_openai_text)
-        return {"ok": True, "description": description, "ai_used": ai_used}
+        missing = [r["opening"] or "Selected form" for r in invoice_source(data)["openings"] if not r["completed_work"]]
+        review = ["Check original field notes for "+name+"." for name in missing]
+        if not description and not review:
+            review.append("Add documented completed work before sending the invoice.")
+        return {"ok": True, "description": description, "ai_used": ai_used, "office_review": review}
 
     try:
         description = _ai_document_description(data)

@@ -16,6 +16,7 @@
    {label:'Estimate #',keys:['estimate_number'],office:true},
    {label:'Sent Estimate #',keys:['sent_quote_number'],office:true},
    {label:'Quote Assigned To',keys:['quote_assigned_to'],office:true},
+   {label:'Invoice Assigned To',keys:['invoice_assigned_to','invoice_assignee','office_assigned_to'],office:true},
    {label:'Invoice #',keys:['invoice_number'],office:true},
    {label:'Service type',keys:['service_type']},
    {label:'Priority',keys:['priority','urgency']},

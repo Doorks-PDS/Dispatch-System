@@ -30,7 +30,7 @@
   function editor(job, selectedId, fetchJSON, onSave, openCrew=false) {
     const visits = [snapshot(job), ...(job.schedule_visits || [])];
     let selected = visits.find(v => v.id === selectedId) || visits[0];
-    let creating = false, crewIds = [], staff = [], busy = false;
+    let creating = false, crewIds = [], staff = [], previousNames = {}, busy = false;
     const plan = make('section', 'pds-visit-editor');
     plan.setAttribute('aria-label', 'Ticket schedule');
     const head = make('header', 'pds-visit-head');
@@ -65,7 +65,7 @@
       const previous = recipient.value;
       recipient.replaceChildren(new Option('Whole crew',''));
       for (const id of crewIds) {
-        const name = staff.find(person => person.id === id)?.name || 'Saved technician (' + id + ')';
+        const name = staff.find(person => person.id === id)?.name || previousNames[id] || 'Previous assignee';
         recipient.add(new Option(name + (personalNotes[id] ? ' · saved' : ''), id));
       }
       recipient.value = crewIds.includes(previous) ? previous : '';
@@ -99,14 +99,19 @@
       add.textContent = creating ? 'Cancel new day' : '+ Visit day';
     }
     function showCrew() {
-      const names = crewIds.map(id => staff.find(s=>s.id===id)?.name || 'Saved technician');
+      const names = crewIds.map(id => staff.find(s=>s.id===id)?.name || previousNames[id] || 'Previous assignee');
       crew.textContent = names.length ? names[0]+(names.length>1?' +'+(names.length-1):'') : 'Technician';
       crew.title = names.join(', ') || 'Select technicians';
       roster.replaceChildren();
-      const options = [...staff, ...crewIds.filter(id=>!staff.some(p=>p.id===id)).map(id=>({id,name:'Saved technician ('+id+')'}))];
+      const options = [...staff, ...crewIds.filter(id=>!staff.some(p=>p.id===id)).map(id=>({id,name:previousNames[id] || 'Previous assignee', previous:true}))];
+      let addedPrevious=false;
       for (const person of options) {
+        if(person.previous && !addedPrevious){
+          roster.append(make('small','visit-previous','Previously assigned'));
+          addedPrevious=true;
+        }
         const checkbox = make('input'); checkbox.type = 'checkbox';checkbox.checked = crewIds.includes(person.id);
-        const label = make('label'); label.append(checkbox,document.createTextNode([person.name,person.role?.replace('_',' ')].filter(Boolean).join(' · ')));roster.append(label);
+        const label = make('label'); label.append(checkbox,document.createTextNode(person.name));roster.append(label);
         checkbox.onchange = () => {
           crewIds = checkbox.checked ? [...crewIds,person.id] : crewIds.filter(id=>id!==person.id);
           showCrew(); [...roster.querySelectorAll('input')][options.indexOf(person)]?.focus();
@@ -154,7 +159,7 @@
       const last=visits.map(v=>v.date).filter(Boolean).sort().pop();
       const next=new Date(last ? last+'T12:00:00' : Date.now()); next.setDate(next.getDate()+1);
       const date=[next.getFullYear(), String(next.getMonth()+1).padStart(2,'0'), String(next.getDate()).padStart(2,'0')].join('-');
-      creating=true;display({id:crypto.randomUUID(),date,employee_ids:[...crewIds],time:'',order:''});
+      creating=true;display({id:crypto.randomUUID(),date,employee_ids:crewIds.filter(id=>staff.some(p=>p.id===id)),time:'',order:''});
       dateInput.focus();
     };
     save.onclick = async () => {
@@ -172,8 +177,12 @@
     };
     display(selected);
     const load=async()=>{
-      crew.disabled=true;
-      try{staff=(await fetchJSON('/pds-scheduling/assignable-staff')).staff.sort((a,b)=>a.name.localeCompare(b.name));showCrew();crew.disabled=false;if(openCrew){fold(crew,roster,true);openCrew=false;}}
+      crew.disabled=true;add.disabled=true;
+      try{
+        const query=new URLSearchParams({field_only:'true',job_id:job.id});
+        const response=await fetchJSON('/pds-scheduling/assignable-staff'+'?'+query);
+        previousNames=response.previous_names || {};
+        staff=response.staff.sort((a,b)=>a.name.localeCompare(b.name));showCrew();crew.disabled=false;add.disabled=false;if(openCrew){fold(crew,roster,true);openCrew=false;}}
       catch(error){note.textContent='Technicians unavailable. ';const retry=button('Reload staff');retry.onclick=load;note.append(retry);}
     };
     load();

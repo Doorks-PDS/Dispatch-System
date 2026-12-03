@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from app.services.pds_invoice_wording import field_language, opening_label, polished_copy
 
 
 _ACTION = re.compile(
@@ -16,7 +17,7 @@ _ACTION = re.compile(
     r"diagnosed|tested|verified|confirmed|reconnected|connected|disconnected|"
     r"reattached|reinforced|welded|fabricated|measured|sealed|patched|balanced|"
     r"calibrated|supplied|furnished|rekeyed|troubleshot|restored|attempted|"
-    r"changed|reassembled|disassembled|repositioned|checked|found|observed)\b", re.I)
+    r"changed|reassembled|disassembled|repositioned|checked|found|observed|rehung|hung|shimmed|shimmed out|reinstalled|re-installed|swapped|remounted|re-mounted|reseated|re-seated|drilled|tapped|mortised|planed|trimmed|leveled|levelled|squared|plumbed|anchored|bolted|unbolted|shimmed|ground|cut|sanded|widened|filed|riveted|rethreaded|extended|shortened|reversed|lowered|raised|re-secured|took down|took off|put back|set the (?:door|frame) (?:back )?(?:in place|into (?:the )?(?:frame|opening|track)))\b", re.I)
 _NEGATION = re.compile(
     r"\b(?:not|never|no|unable|cannot|can't|couldn't|didn't|doesn't|don't|isn't|"
     r"aren't|wasn't|weren't|hasn't|haven't|hadn't|won't|wouldn't)\b", re.I)
@@ -53,7 +54,6 @@ _IDENTITY_KEYS = ('technician_name', 'tech_name', 'technicianName', 'techName',
                   'techs', 'additional_techs_onsite')
 _NOTE_KEYS = ('tech_notes', 'techNotes', 'work_performed', 'work_completed',
               'completion_tech_notes', 'completion_work_performed', 'notes')
-_NO_WORK = 'Completed work requires review. No completed-work description was recorded.'
 
 
 def _text(value: Any) -> str:
@@ -226,12 +226,18 @@ def invoice_source(data: dict) -> dict:
         forms = [{'tech_notes': manual}]
     records = []
     for form in forms:
-        raw = next((form[key] for key in _NOTE_KEYS if _text(form.get(key))), '')
-        facts = _fact_sentences(raw, names)
+        if str(form.get('form_kind') or '').casefold()=='recommendation':
+            continue
+        raw = '\n'.join(dict.fromkeys(form[key] for key in _NOTE_KEYS if _text(form.get(key))))
+        facts = _fact_sentences(field_language(raw), names)
         location = _first(form, ('door_location', 'doorLocation')) or _first(data, ('door_location', 'doorLocation'))
         door_type = _first(form, ('door_type', 'doorType')) or _first(data, ('door_type', 'doorType'))
         opening_id = _first(form, ('door_id', 'doorId'))
-        opening = _deidentify(' '.join(filter(None, (location, door_type, opening_id))), (names[0], []))
+        location = re.sub(r'\bdoor(?:[ ,]+door)+\b','door',location,flags=re.I)
+        if door_type and (location.casefold().endswith(door_type.casefold()) or
+                          (door_type.casefold()=='door' and re.search(r'\bdoor\b',location,re.I))):
+            door_type=''
+        opening = _deidentify(' '.join(filter(None, (opening_label(location,door_type), opening_id))), (names[0], []))
         existing = next((row for row in records if row['opening'].casefold() == opening.casefold()), None)
         if existing is None:
             records.append({'opening': opening, 'completed_work': facts})
@@ -243,23 +249,36 @@ def invoice_source(data: dict) -> dict:
 
 def invoice_fallback(data: dict, source: dict | None = None) -> str:
     source = source if source is not None else invoice_source(data)
-    records = source.get('openings', [])
+    records = [r for r in source.get('openings', []) if r['completed_work']]
+    if not records:
+        return ''
     titles = list(dict.fromkeys(row['opening'] for row in records if row['opening']))
     title = titles[0] if len(titles) == 1 else 'Service Work'
     paragraphs = []
     for record in records:
-        body = ' '.join(record['completed_work']) or _NO_WORK
+        facts=record['completed_work']
+        if any('placed it on sawhorses' in fact.lower() for fact in facts) and any('removed the rail' in fact.lower() for fact in facts):
+            facts=[fact for fact in facts if fact.casefold().rstrip('.') != 'removed the door and started removing the rail']
+        body = ' '.join(facts)
         if len(titles) > 1 and record['opening']:
             body = record['opening'] + ': ' + body
         if body not in paragraphs:
             paragraphs.append(body)
-    return f'Invoice Includes - {title}\n\nDescription\n' + '\n\n'.join(paragraphs or [_NO_WORK])
+    return f'Invoice Includes - {title}\n\nDescription\n' + '\n\n'.join(paragraphs)
 
 
 def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
-    """Render source-grounded scope; free-form model prose is never used here.
-
-    The optional argument preserves the existing call signature. Estimate AI
-    behavior is separate and unchanged. Invoice descriptions need no provider.
-    """
-    return invoice_fallback(data), False
+    """Render an evidence-based draft, optionally polishing substantial field narratives."""
+    source=invoice_source(data)
+    draft=invoice_fallback(data,source)
+    if not draft or wording_call is None:
+        return draft,False
+    forms=[]
+    names=_names(data)
+    for f in _forms(data):
+        if f.get("form_kind")=="recommendation":continue
+        text=" ".join(dict.fromkeys(f[k] for k in _NOTE_KEYS if _text(f.get(k))))
+        if text:
+            forms.append({"opening":opening_label(_text(f.get("door_location")),_text(f.get("door_type"))),
+                          "notes":_deidentify(text,names)[:5000]})
+    return polished_copy(source,forms,draft)

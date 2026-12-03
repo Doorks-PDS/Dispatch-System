@@ -534,6 +534,7 @@ def list_parts(
     x_api_key: Optional[str] = Header(default=None),
     q: str = "",
     limit: int = 500,
+    offset: int = 0,
 ):
     _require_key(request, x_api_key)
     data = _read_parts_catalog(_parts_path(request))
@@ -541,6 +542,7 @@ def list_parts(
     qn = _norm(q).lower()
     balances = _pds_stock_balances(request)
     aliases = pds_desktop_references.catalog_aliases(request,items)
+    skip = max(0, offset)
     out = []
     for item in items:
         if not isinstance(item, dict):
@@ -585,6 +587,9 @@ def list_parts(
             row["qb_items"] = refs
             hay += " " + " ".join(str(r.get(k) or "") for r in refs for k in ("name","posted_name","part_number","list_id")).lower()
         if qn and qn not in hay:
+            continue
+        if skip:
+            skip -= 1
             continue
         out.append(row)
         if len(out) >= max(1, min(int(limit), 5000)):

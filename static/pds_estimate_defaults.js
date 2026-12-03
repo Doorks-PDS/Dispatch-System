@@ -26,7 +26,7 @@
     }};
   }
 
-  function addressTax(dom, api, setRate, totals, preserve) {
+  function addressTax(dom, api, setRate, totals, preserve, hasServiceSite=()=>true) {
     const approved=new Option('CDTFA rate','__cdtfa__');
     dom.taxRateSelect.add(approved);approved.hidden=true;
     const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
@@ -38,16 +38,19 @@
     function update() {
       if(key()!==current) {
         current=key();manual=false;queried=false;revision++;clearTimeout(timer);
-        approved.hidden=true;setRate('');totals();
+        approved.hidden=true;
+        const recorded=Array.from(dom.taxRateSelect.options).find(option=>option.value==='__recorded__');
+        if(recorded) recorded.remove();
+        setRate('');totals();
       }
-      if(manual || queried || !dom.address.value.trim())return;
+      if(manual || queried)return;
+      if(!hasServiceSite() || !dom.address.value.trim()){
+        dom.taxRateHint.textContent='Enter or select the service address to look up its sales tax.';return;
+      }
       if(dom.date.value!==day()){
         dom.taxRateHint.textContent='Select the rate for the document date. CDTFA provides today’s rate.';return;
       }
       const address=dom.address.value.trim();
-      if(!/\b(?:CA|California)\.?(?:[,\s]+\d{5}(?:-\d{4})?)?\s*$/i.test(address)){
-        dom.taxRateHint.textContent='Enter the California jobsite street, city, state and ZIP for automatic tax, or select a rate.';return;
-      }
       clearTimeout(timer);
       const version=++revision, original=current;
       timer=setTimeout(async()=>{
@@ -56,7 +59,7 @@
         try {
           const result=await api('/addresses/pds/service-tax',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address})});
           if(version!==revision || key()!==original || !dom.address.isConnected)return;
-          if(typeof result.percent==='number' && Number.isFinite(result.percent)){
+          if(typeof result.percent==='number' && Number.isFinite(result.percent) && result.percent>0 && result.percent<100){
             approved.dataset.rate=String(result.percent);approved.textContent=result.percent+'% · '+result.jurisdiction+' (CDTFA)';
             approved.hidden=false;dom.taxRateSelect.value=approved.value;dom.taxRateCustom.style.display='none';
             dom.taxRateHint.textContent='CDTFA · '+result.address;totals();
@@ -68,9 +71,12 @@
         }
       },350);
     }
-    for(const event of ['input','change','blur'])dom.address.addEventListener(event,update);
+    for(const event of ['input','change','blur','doorks:address-selected'])dom.address.addEventListener(event,update);
     dom.date.addEventListener('change',update);
     update();
+    return {retry(){
+      manual=false;queried=false;revision++;clearTimeout(timer);update();
+    }};
   }
   window.PdsEstimateDefaults={customerTerms,setTerms,addressTax};
 })();

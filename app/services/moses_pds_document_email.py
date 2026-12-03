@@ -558,6 +558,12 @@ def _sync_sent_document_status(request, snapshot):
     if not job or str(job.get('job_number') or '') != str(snapshot.get('job_number') or ''):
         raise RuntimeError('Linked PDS job changed after document send')
     kind = snapshot['kind']
+    if kind == 'invoice' and not job.get('invoice_assigned_to'):
+        # Also cover older saved invoices being issued from the document library.
+        store_docs = getattr(request.app.state, 'documents_store', None)
+        doc = store_docs.get_document(snapshot['filename']) if store_docs and hasattr(store_docs, 'get_document') else None
+        if doc and doc.get('job_id') == job_id and doc.get('number') == snapshot['number'] and doc.get('completed_by'):
+            store.assign_invoice_preparer(job_id, snapshot['job_number'], doc['completed_by'])
     current = str(job.get('status') or '')
     updates = {}
     if kind == 'estimate':

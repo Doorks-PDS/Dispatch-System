@@ -131,7 +131,7 @@ async def create(platform:str,request:Request,document_type:str=Form(...),vendor
     return {'item':record}
 
 @router.get('/{platform}/{identifier}/file')
-def download(platform:str,identifier:str,request:Request):
+def download(platform:str,identifier:str,request:Request,inline:bool=False):
     guard(request,platform)
     folder,index=paths(request,platform)
     item=next((r for r in read(index) if r['id']==identifier),None)
@@ -140,7 +140,10 @@ def download(platform:str,identifier:str,request:Request):
     if not item.get('attachment'):raise HTTPException(404,'Attachment unavailable')
     path=folder/'attachments'/Path(item['attachment']).name
     if not path.is_file():raise HTTPException(404,'Attachment missing')
-    return FileResponse(path,filename=item.get('original_filename') or 'document')
+    preview=inline and path.suffix.lower() in {'.pdf','.jpg','.jpeg','.png','.webp'}
+    return FileResponse(path,filename=item.get('original_filename') or 'document',
+                        media_type=MIME.get(path.suffix.lower()),content_disposition_type='inline' if preview else 'attachment',
+                        headers={'X-Content-Type-Options':'nosniff'})
 
 @router.post('/{platform}/preview-text')
 def preview_text(platform:str,request:Request,payload:TextPreview):
@@ -190,3 +193,9 @@ async def preview_file(platform:str,request:Request,document_type:str=Form(...),
         suggested.update(amount=money_text(amount) if amount is not None else '',
                          currency=currency if re.fullmatch('[A-Z]{3}',currency) else '')
     return {'fields':suggested,'source':'AI suggestion','message':'Review extracted details before saving. No inventory or accounting changes.'}
+
+
+@router.get('/pds/{identifier}/invoice-preview/{job_id}')
+def invoice_preview(identifier: str, job_id: str, request: Request):
+    from app.services.pds_external_estimate import preview
+    return preview(request, identifier, job_id)

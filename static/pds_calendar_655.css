@@ -1,0 +1,62 @@
+.pds-ticket-action-panel {grid-template-columns:minmax(0,1fr)}
+.pds-ticket-documents,.pds-ticket-assistance,.pds-todo-filters,.pds-calendar-intake {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.pds-ticket-documents {flex-wrap:nowrap}
+.pds-ticket-documents > button {min-width:0;max-width:100%;width:auto;flex:0 1 auto;white-space:normal;line-height:1.2}
+.pds-todo-filters {gap:10px 12px}
+.pds649-todo .pds649-mytasks {display:grid;justify-items:start;gap:10px}
+.pds649-todo .pds649-mytasks > h4:first-child {margin:0}
+body[data-platform=pds] .workspace .calendar-top {display:flex;flex-direction:column;align-items:stretch;gap:9px}
+body[data-platform=pds] .workspace .calendar-top .cal-left {flex:auto!important}
+.pds-calendar-intake {justify-content:center}
+.pds-calendar-errand,.pds-day-task {box-sizing:border-box;display:block;width:100%;min-width:0;min-height:0;flex:none;text-align:left;font:inherit;font-size:11px;font-weight:700;line-height:1.4;background:#e5f2ea;border:1px solid #accfb8;border-radius:7px;color:#245536;padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.pds-day-task {padding:9px 12px;font-size:14px;margin-bottom:8px;white-space:normal}
+.pds-calendar-task-dialog {box-sizing:border-box;width:min(30rem,calc(100% - 24px));max-width:calc(100% - 24px);max-height:calc(100dvh - 32px);overflow:auto}
+.pds-task-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pds-task-head h3 {margin:0;overflow-wrap:anywhere}
+.pds-task-head button {flex:none;min-width:40px}
+.pds-task-details {display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 16px}
+.pds-task-details dt {font-weight:bold}.pds-task-details dd {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:767px) {
+ body[data-platform=pds].pds-nav-open:not(.doorks-logged-out) #pdsSidebar {inset:var(--pds-nav-top) auto 0 0;box-shadow:6px 8px 22px #0002}
+ body[data-platform=pds] .topbar-right {gap:8px}
+ body[data-platform=pds] .workspace .cal-cell {min-height:90px}
+ .pds-ticket-documents > button {padding-inline:clamp(4px,1.7vw,10px);font-size:13px}
+ .pds-ticket-documents {gap:5px}
+ .cal-items .pds-calendar-errand {padding:3px 2px}
+}
+
+.visit-roster .visit-previous {flex:0 0 100%;color:#5c6972;font-weight:600}
+.doc-part-field {display:flex;flex:1;align-items:center;gap:5px;min-width:0}
+.doc-part-field > .input {flex:1;min-width:0!important}
+.doc-part-field > .doc-part-search.btn {display:inline-grid;place-items:center;position:relative;flex:0 0 32px;width:32px;height:32px;min-height:32px;padding:0;color:#a8480b;border:1px solid #e2c9b3;background:#fffaf5}
+.doc-part-search::before {content:'';width:11px;height:11px;border-radius:50%;border:2px solid currentColor;transform:translate(-2px,-2px);box-sizing:content-box}
+.doc-part-search::after {content:'';position:absolute;width:8px;height:2px;background:currentColor;transform:translate(6px,6px) rotate(45deg)}
+.doc-part-picker {box-sizing:border-box;width:min(36rem,calc(100vw - 20px));max-width:calc(100% - 20px);max-height:85dvh;border:1px solid #dbe0e3;border-radius:14px;padding:16px;color:#25343c;background:white;box-shadow:0 12px 42px #18283233}
+.doc-part-picker[open] {display:flex;flex-direction:column;gap:10px}
+.doc-part-picker::backdrop {background:#16202666}
+.doc-part-picker header,.doc-part-picker footer {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.doc-part-picker h3 {margin:0}
+.doc-part-results {display:grid;gap:6px;min-height:0;overflow:auto;overscroll-behavior:contain}
+.doc-part-option {display:grid;grid-template-columns:1fr auto;gap:4px 10px;text-align:left;padding:10px 12px;border:1px solid #d9e0e5;border-radius:8px;background:white;color:inherit;cursor:pointer;font:inherit;overflow-wrap:anywhere}
+.doc-part-option:hover,.doc-part-option:focus-visible {background:#fff6ec;border-color:#d67731}
+.doc-part-option span,.doc-part-option small:last-child:not(:nth-child(2)) {grid-column:1/-1}
+.doc-brief {display:grid;gap:10px;padding:12px;margin:12px 0;background:#fafcfd;border:1px solid #d6e1e6;border-radius:10px}
+.doc-brief h4,.doc-brief p {margin:0}.doc-brief p {white-space:pre-line;overflow-wrap:anywhere}
+.doc-brief>div:not(:empty),.doc-brief-visit,.doc-brief-lines {display:grid;gap:6px}
+.doc-brief-visit {border-top:1px solid #dce2e6;padding-block:8px;justify-items:start}
+.doc-brief details {color:#754517;background:#fff8ec;padding:8px}.doc-brief form {display:flex;gap:8px}.doc-brief form input {min-width:0;flex:1}
+.doc-brief label input {width:auto;vertical-align:middle}.doc-brief form button {flex:none}
+.doc-brief[hidden]{display:none}.invoice-wording-review:not(:empty){display:block;padding:8px;color:#744519;background:#fff6e6}
+
+.pds-ticket-print {display:inline-grid;place-items:center;min-width:36px;padding:5px 8px}
+.pds-ticket-print svg {width:18px;height:18px}
+.pds-ticket-print-frame {position:fixed;bottom:0;right:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none}
+
+.pds-external-ref {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
+.pds-external-ref>div {min-width:0;overflow-wrap:anywhere}
+.pds-external-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pds-original-link {display:inline-flex;align-items:center;min-height:32px;color:#175e91;text-decoration:underline;text-underline-offset:3px;font-size:.84rem}
+.pds-import-invoice-line {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0;padding:12px;border:1px solid #d8e0e6;border-radius:8px}
+.pds-import-invoice-line label:first-of-type {grid-column:1/-1}
+.pds-import-invoice-line label {min-width:0}.pds-import-invoice-line input,.pds-import-invoice-line select {width:100%;box-sizing:border-box}
+.pds-import-invoice-line button {width:max-content}.pds-import-invoice-line+label,.pds-external-actions {margin-block:4px}

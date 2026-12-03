@@ -172,7 +172,14 @@
     document.addEventListener('visibilitychange',()=>{if (document.hidden) background();});
     window.addEventListener('pagehide',background);
     dock.hidden=launch.hidden;
-    return {sync, active, dock, recording:()=>capture.busy, async spokenTurn(message){
+    let wakeStatus=false;
+    return {sync, active, dock, wakeDraft(listening, message, paused) {
+      if(listening && panel.hidden && available() && canTalk() && !working) {
+        show();wakeStatus=true;status.textContent=message;mode(paused?'idle':'listening');
+      } else if(wakeStatus) {
+        wakeStatus=false;status.textContent='';mode('idle');
+      }
+    }, recording:()=>capture.busy, async spokenTurn(message){
       if (!available() || !canTalk() || !panel.hidden || working || busy()) return;
       syncThread();show();
       if (handoff) {full();return;}

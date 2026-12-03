@@ -753,6 +753,20 @@ class CalendarStore:
         return updates
 
     @transactional
+    def assign_invoice_preparer(self, job_id, job_number, name):
+        """Attribute an unassigned invoice to its preparer without changing an existing owner."""
+        if not job_id or not name or not str(name).strip():
+            return
+        data = self._load()
+        job = next((row for row in data["jobs"] if row.get("id") == job_id), None)
+        if not job or (job_number and job.get("job_number") != job_number):
+            return
+        owner = job.get("invoice_assigned_to", job.get("invoice_assignee", job.get("office_assigned_to")))
+        if not str(owner or "").strip():
+            job["invoice_assigned_to"] = str(name).strip()[:240]
+            self._save(data)
+
+    @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()

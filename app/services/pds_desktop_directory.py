@@ -18,6 +18,7 @@ from app.services.pds_supplier_archive import is_archived, write_guard
 
 TYPES = {'customers': 'Customer', 'suppliers': 'Vendor', 'vendors': 'Vendor'}
 PAGE = 75
+PACKED_NAME = "replace(replace(replace(replace(lower(json_extract(data,'$.name')), ' ', ''), '-', ''), '.', ''), ',', '')"
 FIELDS = {'customers': {'email': 'email', 'phone': 'phone_number', 'address': 'billing_address'},
           'vendors': {'email': 'email', 'phone': 'phone', 'address': 'address', 'contact': 'contact'},
           'suppliers': {'email': 'email', 'phone': 'phone', 'address': 'address', 'contact': 'contact'}}
@@ -45,6 +46,7 @@ def connection(request):
     with closing(sqlite3.connect(database(request), timeout=10)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute('CREATE TABLE IF NOT EXISTS names (run TEXT, entity TEXT, id TEXT, search TEXT, data TEXT, PRIMARY KEY(run,entity,id))')
+        db.execute(f'CREATE INDEX IF NOT EXISTS desktop_name_spelling ON names(run,entity,{PACKED_NAME})')
         db.execute('CREATE TABLE IF NOT EXISTS links (company TEXT, kind TEXT, local TEXT, remote TEXT, actor TEXT, approved TEXT, PRIMARY KEY(company,kind,local), UNIQUE(company,kind,remote))')
         db.execute("""CREATE TABLE IF NOT EXISTS desktop_items (
             run TEXT, id TEXT, name TEXT, full_key TEXT, leaf_key TEXT, part TEXT, part_key TEXT,
@@ -213,32 +215,49 @@ def link_row(db, scope, kind, local):
     return row['remote'] if row else ''
 
 
+def search_words(term):
+    words = norm(term).split()
+    if len(words) > 1 and words[0] in ('the', 'a', 'an'):
+        words = words[1:]
+    return words
+
+
+def compact_name(name):
+    return ''.join(search_words(name))
+
+
+def search_names(db, record, kind, term, *, linked='', suggestion=''):
+    # Stored directories from older Web Connector reads use a space-normalized search column.
+    words = search_words(term) if term.strip() else search_words(suggestion)[:1]
+    compact = "replace(search,' ','')"
+    filters = ' AND '.join(f'instr({compact}, ?) > 0' for _ in words) or '1'
+    run = summary(record)['run']
+    rows = db.execute(f"""SELECT data FROM names WHERE run=? AND entity=? AND (id=? OR ({filters}))
+        ORDER BY (id=?) DESC, (replace(lower(json_extract(data,'$.name')),' ','')=?) DESC, search, id LIMIT 41""",
+        (run, TYPES[kind], linked, *words, linked, compact_name(term or suggestion))).fetchall()
+    return {'run':run, 'items':[json.loads(r['data']) for r in rows[:40]], 'more':len(rows)>40}
+
+
 def browse(request, kind, local, term):
     with profile(request) as (_,record), connection(request) as db:
         run = record['directory']['run']
         if not local:
-            words = norm(term).split()
+            words = search_words(term)
             matches = [dict(id=r['id'],name=local_name(r,kind), address=r.get('billing_address') or r.get('address',''))
                        for r in local_rows(request,kind) if r.get('id') and local_name(r,kind)
-                       and all(w in norm(local_name(r,kind)) for w in words)]
+                       and all(w in compact_name(local_name(r,kind)) for w in words)]
             matches.sort(key=lambda r:(norm(r['name']) != norm(term),r['name'].casefold()))
             return {'items':matches[:40], 'more':len(matches)>40}
         source = source_row(request,kind,local)
         name = local_name(source,kind)
         linked = link_row(db,company_scope(record),kind,local)
-        # Use the most distinctive first word for suggestions; the office can search a different name.
-        words = norm(term).split() if term.strip() else [next((w for w in norm(name).split() if w not in ('the','a','an')),norm(name))]
-        filters = ' AND '.join('instr(search, ?) > 0' for _ in words) or '1'
-        rows = db.execute('SELECT id,data FROM names WHERE run=? AND entity=? AND (id=? OR ('+filters+
-                          ')) ORDER BY (id=?) DESC,(search=?) DESC,(search LIKE ?) DESC,search LIMIT 41',
-                          (run,TYPES[kind],linked,*words,linked,norm(name),norm(name)+'%')).fetchall()
-        data = [json.loads(r['data']) for r in rows[:40]]
-        return {'run':run,'local_name':name,'fields':{k:source.get(v,'') or '' for k,v in FIELDS[kind].items()},
-                'linked_id':linked,'items':data,'more':len(rows)>40}
+        matches = search_names(db, record, kind, term, linked=linked, suggestion=name)
+        return {**matches, 'local_name':name, 'fields':{k:source.get(v,'') or '' for k,v in FIELDS[kind].items()},
+                'linked_id':linked}
 
 
 def reviewed_target(db, record, kind, run, remote):
-    if run != record['directory']['run']:
+    if not run or run != summary(record)['run']:
         raise HTTPException(409,'The Desktop lists were refreshed. Review the match again.')
     row = db.execute('SELECT data FROM names WHERE run=? AND entity=? AND id=?',(run,TYPES[kind],remote)).fetchone()
     if not row:
@@ -251,18 +270,23 @@ def approve(request, kind, local, run, remote, previous, name):
         if local_name(source_row(request,kind,local),kind) != name:
             raise HTTPException(409,'The Doorks account name changed. Review it again.')
         target = reviewed_target(db,record,kind,run,remote)
-        scope = company_scope(record)
-        existing = link_row(db,scope,kind,local)
-        if existing == remote:
-            return {'name':target['name']}
-        if existing != previous:
-            raise HTTPException(409,'Another user changed this match. Review it again.')
-        try:
-            db.execute('INSERT INTO links VALUES (?,?,?,?,?,?) ON CONFLICT(company,kind,local) DO UPDATE SET remote=excluded.remote, actor=excluded.actor, approved=excluded.approved',
-                       (scope,kind,local,remote,str(request.state.auth_user['id']),now()))
-        except sqlite3.IntegrityError as exc:
-            raise HTTPException(409,'That QuickBooks entry is already linked to another Doorks record of this type.') from exc
+        return save_link(request, db, record, kind, local, target, previous)
+
+
+def save_link(request, db, record, kind, local, target, previous):
+    remote = target['id']
+    scope = company_scope(record)
+    existing = link_row(db,scope,kind,local)
+    if existing == remote:
         return {'name':target['name']}
+    if existing != previous:
+        raise HTTPException(409,'Another user changed this match. Review it again.')
+    try:
+        db.execute('INSERT INTO links VALUES (?,?,?,?,?,?) ON CONFLICT(company,kind,local) DO UPDATE SET remote=excluded.remote, actor=excluded.actor, approved=excluded.approved',
+                   (scope,kind,local,remote,str(request.state.auth_user['id']),now()))
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409,'That QuickBooks entry is already linked to another Doorks record of this type.') from exc
+    return {'name':target['name']}
 
 
 def copy_fields(request, kind, local, run, remote, previous):

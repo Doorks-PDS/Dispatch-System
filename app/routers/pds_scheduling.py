@@ -147,11 +147,30 @@ def _current_employee_id(request: Request, user: dict):
 
 
 @router.get('/assignable-staff')
-def assignable_staff(request: Request):
+def assignable_staff(request: Request, field_only: bool = False, job_id: str = ""):
     _dispatcher(request)
-    return {'ok': True, 'staff': [{'id': e['id'], 'name': e['name'], 'role': e['role']}
-                                  for e in _people(request, include_unlinked=True)],
-            'note': 'Every active PDS staff member may be assigned to dispatches or sales leads'}
+    people = _people(request, include_unlinked=not field_only)
+    staff = [{"id": p["id"], "name": p["name"], "role": p["role"]}
+             for p in people if not field_only or p["role"] in FIELD_ROLES]
+    result = {"ok": True, "staff": staff}
+    if not field_only:
+        result["note"] = "Every active PDS staff member may be assigned to dispatches or sales leads"
+    elif job_id:
+        job = request.app.state.calendar_store.get_job(job_id)
+        if not job:
+            raise HTTPException(404, "Job not found")
+        assigned = set(primary_visit(job)["employee_ids"])
+        assigned.update(job.get("planned_employee_ids") or [])
+        assigned.add(job.get("planned_employee_id") or "")
+        for visit in job.get("schedule_visits") or []:
+            assigned.update(visit.get("employee_ids") or [])
+        assigned.difference_update(p["id"] for p in staff)
+        if assigned - {""}:
+            users = getattr(request.app.state, "users_store", None)
+            rows = (users.list_users() if users else []) + request.app.state.employees_store.list()
+            result["previous_names"] = {p["id"]: p["name"] for p in rows
+                                        if p.get("id") in assigned and p.get("name")}
+    return result
 
 
 class Assignment(BaseModel):
