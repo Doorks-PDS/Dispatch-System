@@ -8,6 +8,7 @@ from xml.etree import ElementTree as ET
 import hashlib
 import json
 import os
+import re
 
 from fastapi import HTTPException
 from app.services import pds_qbxml
@@ -41,7 +42,7 @@ def status(record):
             if check['scope'] == directory.company_scope(record)}
 
 
-def source_and_check(request, record, kind, number):
+def source_and_check(request, record, kind, number, *, include_references=False):
     if kind == 'invoice':
         if not qb.INVOICE_RE.fullmatch(number):
             raise HTTPException(422, 'Choose a saved invoice.')
@@ -71,7 +72,16 @@ def source_and_check(request, record, kind, number):
              'source_hash':source_hash(kind, source)}
     if kind == 'invoice':
         check['pdf_hash'] = digest((request.app.state.documents_store.dir / (number+'.pdf')).read_bytes())
+    if include_references:
+        check["company_scope"] = directory.company_scope(record)
+        check["document_refs"] = row["desktop_references"]
     return source, check
+
+
+def shared_customer(request, record, party):
+    with directory.connection(request) as db:
+        return db.execute("SELECT count(*) FROM links WHERE company=? AND kind='customers' AND remote=?",
+                          (directory.company_scope(record), party)).fetchone()[0] > 1
 
 
 def enqueue(request, kind, number, reference):
@@ -88,14 +98,15 @@ def enqueue(request, kind, number, reference):
         post = qb._load(posting.journal(request))['items'].get(key, {})
         if post.get('state') in ('queued','created'):
             raise HTTPException(409, 'Refresh Activity to see the pending request or returned number.')
-        _, values = source_and_check(request, record, kind, number)
+        _, values = source_and_check(request, record, kind, number, include_references="document_refs" in post.get("check", {}))
+        shared = kind == 'invoice' and shared_customer(request, record, values['party'])
         checks = record.setdefault('number_checks', {})
         prior = checks.get(key, {})
-        if prior.get('state') == 'queued' and prior.get('reference') == reference and prior.get('version') == values['version']:
+        if prior.get('state') == 'queued' and prior.get('reference') == reference and prior.get('version') == values['version'] and prior.get('party') == values['party'] and bool(prior.get('shared_payer')) == shared:
             return status(record)[key]
         # A replaced request has a new id. An in-flight reply can only complete its original request.
         checks[key] = dict(values, id=uuid4().hex, scope=directory.company_scope(record), kind=kind,
-                           reference=reference, post_attempt_id=post.get('id', ''), state='queued', message='Run Update Selected on the server.')
+                           reference=reference, shared_payer=shared, post_attempt_id=post.get('id', ''), state='queued', message='Run Update Selected on the server.')
         desktop._store(path, record)
         return status(record)[key]
 
@@ -126,7 +137,7 @@ def query(session):
         ET.SubElement(dates, 'ToTxnDate').text = session['lookup_date']
         ET.SubElement(ET.SubElement(rq, 'EntityFilter'), 'ListID').text = session['lookup_party']
     money_fields = ['Subtotal', 'SalesTaxTotal'] if entity == 'Invoice' else ['TotalAmount']
-    for field in ['TxnID','RefNumber','TxnDate',party,'CurrencyRef',*money_fields]:
+    for field in ['TxnID','RefNumber','TxnDate',party,'CurrencyRef','Memo',*money_fields]:
         ET.SubElement(rq, 'IncludeRetElement').text = field
     return pds_qbxml.serialize(root)
 
@@ -167,8 +178,19 @@ def consume(record, session, root):
         check['message'] = 'The search returned multiple records or reached its limit. Check the number in QuickBooks.'
         return '100'
     matches = [row for row in rows if transaction_matches(row, check, entity, party)]
+    number = session['lookup_key'].split(':', 1)[1]
+    def memo_number(row):
+        marker = re.match(r'^Doorks (JS[0-9]+|PO-[0-9]+)(?:[ \t]*\||\s*$|\r?\n)', row.findtext('Memo', ''))
+        return marker.group(1) if marker else ''
+    if check.get('shared_payer'):
+        matches = [row for row in matches if memo_number(row) == number]
+        if not matches:
+            check['message'] = 'Shared payer. Verify that the QuickBooks memo starts with Doorks ' + number + ' and run the check again.'
+    else:
+        matches = [row for row in matches if memo_number(row) in ('', number)]
     if len(matches) == 1:
         row = matches[0]
+        check['matched_memo_number'] = memo_number(row)
         check.update(state='matched', txn=row.findtext('TxnID'), reference=row.findtext('RefNumber'),
                      message='Account, date and amount match. Confirm the QuickBooks number.')
     elif len(matches) > 1:
@@ -258,9 +280,16 @@ def save_checked_reference(request, record, kind, number, check, actor, method):
     if old and old.get('quickbooks_record_id') == check['txn'] and old.get('quickbooks_company_id') == scope and old.get('quickbooks_number') == check['reference']:
         check.update(state='confirmed', message='QuickBooks number confirmed.')
         return {'number':old['quickbooks_number']}
-    source, current = source_and_check(request, record, kind, number)
+    source, current = source_and_check(request, record, kind, number, include_references="document_refs" in check)
     if any(check.get(k) != value for k,value in current.items()):
         raise HTTPException(409, 'The document or account match changed. Review it again.')
+    if kind == 'invoice' and shared_customer(request, record, current['party']) and check.get('matched_memo_number') != number:
+        from app.services import pds_desktop_posting as posting
+        receipt = qb._load(posting.journal(request))['items'].get(key, {})
+        if not (receipt.get('scope') == scope and receipt.get('state') == 'created'
+                and receipt.get('id') == check.get('id') and receipt.get('txn') == check.get('txn')
+                and receipt.get('reference') == check.get('reference')):
+            raise HTTPException(409, 'Shared payer. Check the Doorks invoice reference in the QuickBooks memo and run the lookup again.')
     details = {'job_id':str(source.get('job_id') or ''), 'source_hash':current['source_hash'], 'confirmed_by':actor, 'confirmation_method':method}
     if kind == 'invoice':
         folder = Path(request.app.state.data_dir) / 'pds_desktop_pdfs'

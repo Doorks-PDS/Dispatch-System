@@ -39,6 +39,7 @@ def _document_permission(request: Request, x_api_key: Optional[str], kind: str, 
 
 
 class DocCreate(BaseModel):
+    source_estimate_number: str = Field(default="", max_length=40)
     external_estimate_id: str = Field(default="",max_length=100)
     customer_id: str = Field(default="", max_length=100)
     job_id: str = ""
@@ -536,7 +537,19 @@ def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[st
 @router.post("/invoice")
 def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'invoice')
-    data = payload.model_dump(exclude={"reference","external_estimate_id"})
+    data = payload.model_dump(exclude={"reference","external_estimate_id","source_estimate_number"})
+    if payload.source_estimate_number:
+        number = payload.source_estimate_number
+        if payload.external_estimate_id or not re.fullmatch(r'RE[0-9]+', number):
+            raise HTTPException(422, 'Choose one saved source estimate.')
+        estimate = _store(request).get_document(number + '.pdf') or {}
+        same_job = bool(payload.job_id and estimate.get('job_id') == payload.job_id)
+        if not estimate.get('job_id'):
+            same_job = bool(payload.job_number and estimate.get('job_number') == payload.job_number)
+        if (estimate.get('type') != 'estimate' or estimate.get('number') != number or not same_job
+                or not payload.customer.strip() or str(estimate.get('customer') or '').strip().casefold() != payload.customer.strip().casefold()):
+            raise HTTPException(409, 'The source estimate must belong to this job and customer.')
+        data['source_estimate_number'] = number
     if payload.external_estimate_id:
         from app.services.pds_external_estimate import source
         estimate,_ = source(request, payload.external_estimate_id, payload.job_id)
@@ -561,7 +574,9 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
     if not existing: raise HTTPException(404, 'Document not found')
     _document_permission(request, x_api_key, existing.get('type') or '', 'edit')
     try:
-        changes = payload.model_dump(exclude={'external_estimate_id'})
+        changes = payload.model_dump(exclude={'external_estimate_id', 'source_estimate_number'})
+        if existing.get('source_estimate_number'):
+            changes['source_estimate_number'] = existing['source_estimate_number']
         if existing.get('external_estimate_id'):
             changes.update(external_estimate_id=existing['external_estimate_id'], external_estimate_number=existing.get('external_estimate_number') or '')
         if "service_address" not in payload.model_fields_set and changes.get("address") == existing.get("address"):

@@ -108,13 +108,15 @@ def layout(kind, source, check):
         )
     if not invoice and Decimal(check["total"]) != qb._money(source.get("total")):
         raise HTTPException(409, "The purchase order total differs from the saved total.")
+    refs = check.get("document_refs", {})
     return dict(
         lines=lines,
         terms=text_field(source.get("terms"), 31, "payment terms") if invoice else "",
         tax_rate=str(qb._money(source.get("tax_rate"))) if invoice else "0",
         job_id=str(source.get("job_id") or ""),
-        job=str(source.get("job_number") or source.get("work_order") or ""),
-        customer_po=text_field(source.get("po_number"), 25, "customer PO number") if invoice else "",
+        job=str(refs.get("job") or source.get("job_number") or source.get("work_order") or ""),
+        customer_po=(refs.get("customer_po", source.get("po_number") or "") if invoice else ""),
+        references=refs,
         work=str(source.get("work") or source.get("description") or ""),
         vendor_address=text_field(source.get("vendor_address"), 205, "vendor address")
         if not invoice
@@ -133,7 +135,7 @@ def review_token(check):
 
 def saved_settings(db, record, ledger, kind, check, values):
     run = items.status(record).get("run")
-    if not run or any((line.get("match") or {}).get("reason") != "Previously used" for line in values["lines"]):
+    if not run or any((line.get("match") or {}).get("reason") not in ("Previously used", "Approved catalog link") for line in values["lines"]):
         return None
     scope = directory.company_scope(record)
     candidates = [
@@ -144,6 +146,11 @@ def saved_settings(db, record, ledger, kind, check, values):
     ]
     if kind == "supplier_po":
         return {} if candidates else None
+    payers = db.execute("SELECT COUNT(*) FROM links WHERE company=? AND kind='customers' AND remote=?",
+                        (scope, check["party"])).fetchone()[0]
+    if payers > 1:
+        local = check.get("document_refs", {}).get("local_customer")
+        candidates = [p for p in candidates if local and p["check"].get("document_refs", {}).get("local_customer") == local]
 
     settings = set()
     flags = {line["taxable"] for line in values["lines"]}
@@ -185,7 +192,7 @@ def review(request, kind, number):
             raise HTTPException(
                 409, "In Numbering, choose QuickBooks assigns the number for this document type."
             )
-        source, check = numbers.source_and_check(request, record, kind, number)
+        source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
         values = layout(kind, source, check)
         with directory.connection(request) as db:
             ledger=qb._load(journal(request))
@@ -203,7 +210,7 @@ def review(request, kind, number):
             token=review_token(check), saved_settings=saved, document_version=check["version"],
             total=check["total"],
             party_name=party["name"],
-            company=record["company"],
+            company=record["company"], company_scope=directory.company_scope(record),
             party=check["party"],
         )
 
@@ -216,7 +223,7 @@ def enqueue(request, kind, number, payload):
         prior = ledger["items"].get(key)
         if key in numbering._references(request):
             raise HTTPException(409, "A QuickBooks transaction is already linked.")
-        if prior and (prior["state"] not in ("blocked", "cancelled") or prior["scope"] != scope):
+        if prior and (getattr(payload, "use_saved_matches", False) or prior["state"] not in ("blocked", "cancelled") or prior["scope"] != scope):
             raise HTTPException(409, "This document already has a posting request. Refresh Activity.")
         lookup = record.get("number_checks", {}).get(key, {})
         if lookup.get("scope") == scope and lookup.get("state") in ("queued", "matched", "confirmed"):
@@ -225,7 +232,7 @@ def enqueue(request, kind, number, payload):
             raise HTTPException(
                 409, "In Numbering, choose QuickBooks assigns the number for this document type."
             )
-        source, check = numbers.source_and_check(request, record, kind, number)
+        source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
         if not payload.confirm or payload.token != review_token(check):
             raise HTTPException(409, "Reopen the posting review for the current document and account.")
         values = layout(kind, source, check)
@@ -548,7 +555,7 @@ def add_xml(post, seq):
             )
         for i, line in enumerate(lines, 1):
             add_text(address, "Addr" + str(i), line)
-    if values["customer_po"]:
+    if values["customer_po"] and len(values["customer_po"]) <= 25:
         add_text(doc, "PONumber", values["customer_po"])
     if "terms" in ids:
         ref(doc, "TermsRef", ids["terms"])
@@ -557,13 +564,26 @@ def add_xml(post, seq):
     if values["expected"]:
         add_text(doc, "ExpectedDate", date.fromisoformat(values["expected"]).isoformat())
     memo = "Doorks " + post["number"] + (" | Job " + values["job"] if values["job"] else "")
-    if values["work"]:
-        memo += "\n" + values["work"]
+    refs = values.get("references", {})
+    for label, value in (("Customer PO", refs.get("customer_po")), ("Customer WO", refs.get("customer_work_order")),
+                         ("Source estimate", refs.get("source_estimate")), ("Ticket estimate", refs.get("ticket_estimate")),
+                         ("Service customer", refs.get("service_customer"))):
+        if value and not (label == "Ticket estimate" and value == refs.get("source_estimate")):
+            memo += " | " + label + " " + value
+    text_field(memo, 4095, "document references")
+    if values["work"] and len(memo) < 4094:
+        narrative = values["work"][:4094-len(memo)]
+        memo += "\n" + narrative
     add_text(doc, "Memo", text_field(memo, 4095, "memo"))
     add_text(doc, "IsToBePrinted", "false")
     add_text(doc, "IsToBeEmailed", "false")
     if invoice:
         ref(doc, "CustomerSalesTaxCodeRef", ids.get("taxable_code") or ids["exempt_code"])
+    if values.get("references"):
+        if values["job"] and len(values["job"]) <= (29 if invoice else 25):
+            add_text(doc, "Other" if invoice else "Other1", values["job"])
+        if not invoice and len(post["number"]) <= 29:
+            add_text(doc, "Other2", post["number"])
     identity = uuid5(
         NAMESPACE_URL, "doorks:" + post["scope"] + ":" + post["kind"] + ":" + post["number"]
     )
@@ -595,7 +615,8 @@ def current_source(request, record, post):
     key = post["kind"] + ":" + post["number"]
     if key in numbering._references(request):
         raise ValueError("This document already has a confirmed QuickBooks number.")
-    source, check = numbers.source_and_check(request, record, post["kind"], post["number"])
+    source, check = numbers.source_and_check(request, record, post["kind"], post["number"],
+                                             include_references="document_refs" in post["check"])
     if check != post["check"]:
         raise ValueError("The document or linked account changed. Review it again.")
     return source

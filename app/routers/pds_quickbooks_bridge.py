@@ -41,6 +41,24 @@ def prepare_invoice(payload: PrepareRequest, request: Request):
     return qb.prepare(request, payload.invoice_number, payload.fingerprint,
                       without_email=payload.without_email)
 
+class BatchDocument(BaseModel):
+    kind: Literal['invoice', 'supplier_po']
+    number: str = Field(min_length=1, max_length=30)
+    fingerprint: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
+class BatchReview(BaseModel):
+    confirm: StrictBool
+    company_scope: str = Field(pattern=r'^[0-9a-f]{64}$')
+    documents: list[BatchDocument] = Field(min_length=1, max_length=100)
+
+
+@router.post('/prepare-batch')
+def prepare_batch(payload: BatchReview, request: Request):
+    from app.services import pds_desktop_batch
+    return pds_desktop_batch.prepare(request, payload)
+
+
 @router.get('/review.csv')
 def review_csv(request: Request):
     content = qb.export_review_csv(request)

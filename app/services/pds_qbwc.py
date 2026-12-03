@@ -109,7 +109,8 @@ def status(request):
     record = {} if issue else qb._load(_path(request))['items']
     if record and record['origin'] != _origin():
         issue = 'The service address changed. Disconnect and create a new connector profile.'
-    return {'configured': bool(record), 'setup_issue': issue,
+    scope = directory.company_scope(record) if record.get('verified_at') and not issue else ''
+    return {'configured': bool(record), 'company_scope': scope, 'setup_issue': issue,
             'file': record.get('file', ''), 'company': record.get('company', ''),
             'item_catalog': items.status(record), 'postings': posting.summary(request, record), 'directory': directory.summary(record), 'number_checks': numbers.status(record),
             'verified_at': record.get('verified_at', ''), 'error': record.get('error', '')}

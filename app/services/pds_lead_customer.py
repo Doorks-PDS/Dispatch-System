@@ -105,11 +105,9 @@ def refresh_desktop(request, job_id):
 def validate_selection(db, record, payload, cid):
     target = directory.reviewed_target(db, record, 'customers', payload.directory_run, payload.desktop_id)
     scope = directory.company_scope(record)
-    owner = db.execute('SELECT local FROM links WHERE company=? AND kind=? AND remote=?',
-                       (scope, 'customers', target['id'])).fetchone()
-    if owner and owner['local'] != cid:
-        raise HTTPException(409, 'That QuickBooks customer is already linked to another Doorks account.')
     current = directory.link_row(db, scope, 'customers', cid)
+    if current != target['id']:
+        directory.check_shared_billing(db, scope, cid, target['id'], payload.shared_billing)
     if current and current != target['id']:
         raise HTTPException(409, 'This billing account already has a different QuickBooks link. Review it in QuickBooks Hub.')
     key = masters.queue_key(scope, 'customers', cid)
@@ -129,6 +127,8 @@ def promote(request, job_id, payload):
         job = ticket(request, job_id)
         scope = directory.company_scope(record)
         params = payload.model_dump()
+        if not payload.shared_billing:
+            params.pop('shared_billing', None)  # Preserve setup retry keys from older releases.
         if not payload.desktop_id and not payload.directory_run:
             for field in ("desktop_id", "directory_run"):
                 params.pop(field)
@@ -138,7 +138,8 @@ def promote(request, job_id, payload):
         saved = record.setdefault("lead_customer_setups", {})
         plan = saved.get(key)
         if plan and plan.get("result") and job.get("customer_id") == plan["customer_id"]:
-            return plan["result"]
+            if not payload.desktop_id or directory.link_row(db, scope, 'customers', plan["customer_id"]) == payload.desktop_id:
+                return plan["result"]
         target = (validate_selection(db, record, payload, plan["customer_id"] if plan else payload.customer_id)
                   if payload.desktop_id else None)
         before = identity_fields(job)
@@ -222,7 +223,7 @@ def promote(request, job_id, payload):
             if pending and pending['state'] == 'queued':
                 pending.update(state='blocked', detail='Office selected an existing Desktop customer.')
                 desktop._store(path, record)
-            directory.save_link(request, db, record, 'customers', cid, target, '')
+            directory.save_link(request, db, record, 'customers', cid, target, '', shared_billing=payload.shared_billing)
             db.commit()  # Persist the reviewed ListID before acknowledging this retryable setup.
             result = dict(status="linked", customer_id=cid, message=f"{local['company_name']} is linked to {target['name']} in QuickBooks.")
             plan["result"] = result

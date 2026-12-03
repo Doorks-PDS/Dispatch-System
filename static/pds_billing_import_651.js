@@ -47,7 +47,7 @@ window.pdsBillingImport651 = function(host, fetchJSON) {
     }
     menu.value=filter;
     menu.onchange=()=>{filter=menu.value;page=0;render();};
-    const choose=button('Select ready rows',()=>{for(const r of plan.items) if(r.status==='Ready' && r.match?.how!=='Exact company name') selected.add(r.id); render();});
+    const choose=button('Select ready rows',()=>{for(const r of plan.items) if(r.status==='Ready' && !['Shared billing account','Exact company name'].includes(r.match?.how)) selected.add(r.id); render();});
     const chooseNames=button('Select ready exact names',()=>{for(const r of plan.items) if(r.status==='Ready' && r.match?.how==='Exact company name') selected.add(r.id);render();});
     const clearChoice=button('Clear selection',()=>{selected.clear();render();});
     const controls=el('div',null,'qbh-setup-actions'); controls.append(menu,choose);if(plan.items.some(r=>r.status==='Ready' && r.match?.how==='Exact company name')) controls.append(chooseNames);controls.append(clearChoice);
@@ -59,6 +59,7 @@ window.pdsBillingImport651 = function(host, fetchJSON) {
     for(const r of rows.slice(page*pageSize,(page+1)*pageSize)) {
       const box=el('article',null,'qbh-invoice');
       box.append(el('strong',r.name || 'Unknown customer'),el('small',r.status,'qbh-muted'));
+      if(r.match?.how==='Shared billing account') box.append(el('small','Shared payer · '+r.match.qb_name+' · Select this department individually to copy billing recipients.','qbh-muted'));
       if(r.match?.how==='Exact company name'){
         box.append(el('small','Exact company name · QuickBooks '+r.match.qb_name+' · '+r.match.remote,'qbh-muted'));
         if(r.match.qb_address || r.match.billing_address) box.append(el('div','Doorks billing: '+(r.match.billing_address||'—')+' · QuickBooks billing: '+(r.match.qb_address||'—')));

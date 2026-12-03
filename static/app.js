@@ -7873,6 +7873,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
     primaryActions.style.flexWrap = "wrap";
 
     const secondaryActions = document.createElement("div");
+    secondaryActions.className="pds-ticket-secondary";
     secondaryActions.style.display = "flex";
     secondaryActions.style.gap = "8px";
     secondaryActions.style.flexWrap = "wrap";
@@ -7926,7 +7927,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         refreshBilling();
       }
       if(billingOffice && ['dispatch','sales lead','quote','to be quoted','complete/quote'].includes(String(job.status||'Dispatch').trim().toLowerCase())){
-        assistance.append(window.PDSCalendarTasks.btn('Request supplier quote',()=>pdsQuickSupplierQuoteRequest(job.job_number,{description:job.description||job.job_notes||''})));
+        secondaryActions.append(window.PDSCalendarTasks.btn('Request supplier quote',()=>pdsQuickSupplierQuoteRequest(job.job_number,{description:job.description||job.job_notes||''})));
       }
     }
 
@@ -12707,6 +12708,12 @@ return;
           <div class="qbh-metric"><span>Prepared handoffs</span><strong id="qbhPrepared">—</strong><small>See Activity for posting status</small></div>
           <div class="qbh-metric qbh-metric-alert"><span>Needs attention</span><strong id="qbhNeedsReview">—</strong><small>Requires record review</small></div>
         </div>
+        <section id="qbhBatch" aria-label="Desktop handoffs" hidden>
+          <div class="qbh-setup-actions"><button type="button" class="btn btn-orange" data-prepare>Prepare all ready</button>
+            <button type="button" class="btn" data-queue>Queue saved matches</button></div>
+          <span role="status" class="qbh-muted"></span>
+          <details hidden><summary>Documents to review</summary><ul></ul></details>
+        </section>
         <nav class="qbh-tabs" aria-label="QuickBooks Hub sections">
           <button type="button" data-qbh-tab="invoices" aria-selected="true">Invoices <span id="qbhInvoiceTabCount" class="qbh-tab-count">—</span></button>
           <button type="button" data-qbh-tab="purchase-orders" aria-selected="false">Purchase Orders <span id="qbhPOTabCount" class="qbh-tab-count">—</span></button>
@@ -12899,6 +12906,7 @@ return;
       if(value!==undefined)out.textContent=String(value); return out;
     };
     const money = value => {const n=Number(value);return Number.isFinite(n)?n.toLocaleString('en-US',{style:'currency',currency:'USD'}):'—';};
+    const updateBatch=window.mountPdsDesktopBatch(document.getElementById("qbhBatch"),fetchJSON,refresh);
     let invoices=[],purchaseOrders=[],state=null,numbering=null,numberPolicies=null,feePlan=null,connection=null,readiness=null,selectedEdition='not_selected';
     function feedback(message,error=false) {const e=$('qbhFeedback');e.textContent=message||'';e.classList.toggle('qbh-error',error);}
     function tab(value) {
@@ -13005,6 +13013,7 @@ return;
       rows.forEach(r=>host.append(recordCard(r,kind,activity)));
     }
     function draw(){
+      updateBatch(state,invoices,purchaseOrders);
       const inv=filteredRows(invoices,String($('qbhSearch').value||'').trim().toLowerCase(),$('qbhFilter').value,'invoice');
       const pos=filteredRows(purchaseOrders,String($('qbhPOSearch').value||'').trim().toLowerCase(),$('qbhPOFilter').value,'supplier_po');
       paintList($('qbhInvoiceRows'),inv,'invoice');paintList($('qbhPORows'),pos,'po');
@@ -15739,15 +15748,20 @@ return;
           const counts=new Map(); for(const row of rows)counts.set(row.kind,(counts.get(row.kind)||0)+1);
           return [...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
         }
+        const breakdown=make("details",undefined,"document-activity-breakdown");
+        const metrics=make("div",undefined,"document-activity-summary");
+        breakdown.append(make("summary","Supporting activity · "+(report.supporting||[]).length),metrics);
         for(const [kind,count] of workCounts(report.supporting||[])){
           const stat=make('div',undefined,'document-activity-stat');stat.dataset.metric='supporting';
-          stat.append(make('span',kind,'hint'),make('strong',count));summary.append(stat);
+          stat.append(make('span',kind,'hint'),make('strong',count));metrics.append(stat);
         }
         const information = make("div", undefined, "document-activity-information");
         for(const warning of report.warnings||[]){
           information.append(make("p",typeof warning==="string"?warning:warning.message||"An activity source needs review.","hint"));
         }
-        card.append(heading, summary, information);
+        card.append(heading, summary);
+        if(metrics.childElementCount)card.append(breakdown);
+        card.append(information);
         mountTeamTodos(card);
         const groups = new Map();
         for (const item of report.items) {
@@ -15800,7 +15814,7 @@ return;
           }
           const arrow = make("span", "▾", "document-activity-chevron");arrow.setAttribute("aria-hidden", "true");
           const work=supporting.get(entry.name)||[];
-          for(const [kind,total] of workCounts(work))counts.append(make("span",kind+" · "+total,"document-activity-count"));
+          if(work.length)counts.append(make("span",work.length+" supporting","document-activity-count"));
           toggle.append(name, counts, arrow);
           const inline = make("div");inline.id = contentId;inline.className = "estimator-inline-list";
           inline.hidden = true;
@@ -18061,6 +18075,7 @@ function serializeDocItems(items, laborOnly) {
       function buildCurrentDocPayloadForExport() {
         const savedItems=enteredDocItems();
         return {
+          ...(invoiceSource ? {source_estimate_number:invoiceSource.number} : {}),
           ...(ctx.externalEstimate ? {external_estimate_id:ctx.externalEstimate.id} : {}),
           job_id: job ? job.id : ((editDoc && editDoc.job_id) || ""),
           customer: dom.customer.value.trim(),
@@ -18390,8 +18405,6 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
         <h3 class="doc-helper-job">${escapeHtml([job?.customer,job?.job_number ? (job.kind==='sales_lead'?'Sales Lead #':'Job #')+job.job_number : ''].filter(Boolean).join(' · ') || (initialType==='invoice'?'New invoice':'New estimate'))}</h3>
           <div class="doc-helper-actions">
             ${ctx?.mosesJobFlow ? '<button class="btn" type="button" id="helper_view_job">View Job</button>' : ''}
-            <button class="btn btn-orange" id="helper_continue">${ctx?.mosesJobFlow ? 'Generate ' : 'Continue to Editable '}${initialType === "invoice" ? "Invoice" : "Estimate"}</button>
-            <button class="btn" id="helper_cancel">Cancel</button>
           </div>
         <div id="helper_questions">
           <div id="helper_linked_estimate" class="card" style="padding:12px;margin-top:12px;display:none;"></div>
@@ -18479,6 +18492,10 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
 
           </div>
         </div>
+          <div class="doc-helper-actions doc-helper-footer">
+            <button class="btn btn-orange" id="helper_continue">${ctx?.mosesJobFlow ? 'Generate ' : 'Continue to Editable '}${initialType === "invoice" ? "Invoice" : "Estimate"}</button>
+            <button class="btn" id="helper_cancel">Cancel</button>
+          </div>
       `;
       drawerBody.appendChild(card);
 

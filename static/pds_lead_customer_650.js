@@ -103,7 +103,8 @@ window.PDSLeadCustomer650 = function (job, fetchJSON, afterSave) {
           if(details) pick.append(node('small',details));
           pick.onclick=()=>{
             for(const item of matches.children) item.setAttribute('aria-pressed','false');
-            pick.setAttribute('aria-pressed','true'); selected={run:result.run,id:row.id,name:row.name};
+            pick.setAttribute('aria-pressed','true'); selected={run:result.run,id:row.id,name:row.name,shared:row.billing_links>0};
+            reviewText.textContent=selected.shared ? 'Use shared billing account. This department will bill to '+row.name+'.' : 'I reviewed the Doorks billing customer and the selected QuickBooks account.';
             choice.textContent='Selected QuickBooks customer · '+row.name; approval.checked=false;
           };
           matches.append(pick);
@@ -163,7 +164,7 @@ window.PDSLeadCustomer650 = function (job, fetchJSON, afterSave) {
       const payload={revision:data.revision,customer_id:picked,create,account_name:name.value.trim(),
         qb_name:selected ? selected.name : qbName.value.trim(),billing_email:create ? email.value.trim() : '',
         billing_address:create ? address.value.trim() : '',phone:create ? phone.value.trim() : '',confirm:true};
-      if(selected){payload.desktop_id=selected.id;payload.directory_run=selected.run;}
+      if(selected){payload.desktop_id=selected.id;payload.directory_run=selected.run;payload.shared_billing=selected.shared;}
       try {
         const result=await fetchJSON(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
         form.remove();

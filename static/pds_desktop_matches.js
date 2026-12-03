@@ -77,18 +77,21 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
       const isLinked = data.linked_id === item.id;
       card.append(node('strong', item.name), node('small', [item.company !== item.name && item.company, item.address, item.phone, item.email].filter(Boolean).join(' · '), 'qbh-muted'));
       const target = {local:localId, run:data.run, remote:item.id};
+      const shared = kind.value==='customers' && !isLinked && item.billing_links>0;
+      if(item.billing_links>1 || shared) card.append(node('small',item.billing_links+' Doorks customer record(s) use this payer.','qbh-muted'));
       if (!isLinked) {
         const withBilling = node('input');
         withBilling.type='checkbox';
         if (kind.value==='customers' && (item.email || item.cc)) {
-          withBilling.checked=true;
+          withBilling.checked=!shared;
           const label=node('label');
           label.append(withBilling,document.createTextNode(' Fill empty invoice billing fields'),node('small',[item.email && ' To: '+item.email,item.cc && ' CC: '+item.cc].filter(Boolean).join(' · '),'qbh-muted'));
           card.append(label);
         }
-        card.append(button(data.linked_id ? 'Change link to this account' : 'Link this account', async () => {
+        card.append(button(shared ? 'Use shared billing account' : data.linked_id ? 'Change link to this account' : 'Link this account', async () => {
+          if (shared && !window.confirm('Bill '+data.local_name+' to '+item.name+' alongside its other Doorks customers?')) return;
           if (data.linked_id && !window.confirm('Replace the QuickBooks account link for '+data.local_name+'?')) return;
-          const result=await post(path+'/link', {...target, name:data.local_name, previous:data.linked_id,copy_billing:withBilling.checked});
+          const result=await post(path+'/link', {...target, name:data.local_name, previous:data.linked_id,shared_billing:shared,copy_billing:withBilling.checked});
           if (id === serial) {
             await findRemote(); await refresh(false);
             if(result.billing==='Review change' || result.billing==='Check email format') message.textContent='Customer linked. Review billing differences under Invoice billing recipients.';
@@ -96,6 +99,10 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
         }));
       } else {
         card.prepend(node('small', 'Linked QuickBooks account', 'qbh-muted'));
+        if(kind.value==='customers') card.append(button('Remove billing link',async()=>{
+          if(!window.confirm('Remove the billing link for '+data.local_name+'? Previously posted transactions stay in QuickBooks.')) return;
+          await post(path+'/unlink',target); await findRemote(); await refresh(false);
+        }));
         const fields = node('details'), previous = {};
         fields.append(node('summary', 'Review contact details'));
         const labels = {email:kind.value==='customers'?'General contact email':'Email', phone:'Phone', address:kind.value === 'customers' ? 'Billing address' : 'Address', contact:'Contact'};

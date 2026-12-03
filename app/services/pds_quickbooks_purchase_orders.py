@@ -128,6 +128,7 @@ def _row(po, jobs):
     # vendor, quantities, shipping, status, tracking or job invalidates stage.
     source_digest = hashlib.sha256(json.dumps(po, sort_keys=True, default=str).encode()).hexdigest()
     row['fingerprint'] = hashlib.sha256(json.dumps({'row': row, 'source_digest': source_digest}, sort_keys=True).encode()).hexdigest()
+    row['desktop_references'] = qb.desktop_references(job, po, invoice=False)
     return row
 
 
@@ -178,6 +179,11 @@ def preview(request):
             'connected_to_quickbooks': False, 'automatic_sync_enabled': False}
 
 
+def prepared_entry(request, row):
+    return dict(qb.prepared_entry(request, row['fingerprint']),
+                **{key: row[key] for key in ('source_id', 'job_number', 'vendor', 'total')})
+
+
 def prepare(request, number, fingerprint):
     qb._admin(request, mutation=True)
     number = str(number or '').upper()
@@ -198,14 +204,7 @@ def prepare(request, number, fingerprint):
             raise HTTPException(409, '; '.join(current['needs_review']))
         if fingerprint != current['fingerprint']:
             raise HTTPException(409, 'PO changed since preview; refresh before preparing')
-        actor = getattr(request.state, 'auth_user', {}) or {}
-        ledger['items'][number] = {
-            'state': 'prepared_for_review', 'fingerprint': fingerprint,
-            'source_id': current['source_id'], 'job_number': current['job_number'],
-            'vendor': current['vendor'], 'total': current['total'],
-            'prepared_at': datetime.now(timezone.utc).isoformat(),
-            'prepared_by': str(actor.get('id') or '')[:120],
-        }
+        ledger['items'][number] = prepared_entry(request, current)
         qb._save(path, ledger)
     return {'number': number, 'state': 'prepared_for_review', 'duplicate': False, 'pushed_to_quickbooks': False}
 

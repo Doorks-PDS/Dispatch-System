@@ -115,3 +115,12 @@ dialog.pds-charge-flags {box-sizing:border-box;margin:auto;width:min(26rem,calc(
 #helper_linked_estimate > small:empty {display:none}
 .pds649-todo {grid-template-columns:minmax(0,1fr)}
 .pds649-todo > * {min-width:0}
+
+.pds-ticket-action-panel > div {justify-content:center}
+.pds-ticket-secondary {padding-top:8px;border-top:1px solid #dce3e9}
+.pds-day-count {background:#e9ecef;color:#414c56}
+.doc-helper-footer {border-top:1px solid #dce3e9;padding-top:14px;margin-top:16px;justify-content:flex-end}
+.doc-helper-actions:empty {display:none}
+.document-activity-breakdown summary {cursor:pointer;padding-block:8px}
+#qbhBatch {padding:8px 0}
+#qbhBatch details {margin-top:6px}

@@ -91,6 +91,7 @@ class SelectedEntry(BaseModel):
 
 
 class Link(SelectedEntry):
+    shared_billing: StrictBool = False
     copy_billing: StrictBool = False
     previous: str = Field(max_length=64)
     name: str = Field(min_length=1, max_length=512)
@@ -120,6 +121,11 @@ def link_entry(kind: DirectoryKind, payload: Link, request: Request):
     if kind == "customers" and payload.copy_billing:
         result["billing"] = pds_billing_import.fill_for_link(request, payload.local, payload.run, payload.remote)
     return JSONResponse(result, headers=PRIVATE)
+
+
+@router.post('/directory/customers/unlink')
+def unlink_billing_customer(payload: SelectedEntry, request: Request):
+    return JSONResponse(directory.unlink_customer(request, **payload.model_dump()), headers=PRIVATE)
 
 
 @router.post('/directory/{kind}/contacts')
@@ -266,6 +272,7 @@ class LeadCustomer(BaseModel):
     create: StrictBool
     account_name: str=Field(min_length=1,max_length=255)
     qb_name: str=Field(min_length=1,max_length=41)
+    shared_billing: StrictBool = False
     desktop_id: str=Field(default='',max_length=64)
     directory_run: str=Field(default='',max_length=32)
     billing_email: str=Field(default='',max_length=254)

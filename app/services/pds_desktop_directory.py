@@ -41,13 +41,35 @@ def database(request):
     return Path(request.app.state.data_dir) / 'pds_desktop_directory.sqlite3'
 
 
+def ensure_billing_links(db):
+    # A local account has one payer per company. Only customer records may share it.
+    index = "desktop_unique_noncustomer_target"
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (index,)).fetchone():
+        return
+    db.execute("BEGIN IMMEDIATE")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (index,)).fetchone():
+        db.commit()
+        return
+    old = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='links'").fetchone()
+    if old:
+        db.execute("ALTER TABLE links RENAME TO links_before_shared_billing")
+    db.execute("""CREATE TABLE links (company TEXT, kind TEXT, local TEXT, remote TEXT,
+        actor TEXT, approved TEXT, PRIMARY KEY(company,kind,local))""")
+    if old:
+        db.execute("INSERT INTO links SELECT company,kind,local,remote,actor,approved FROM links_before_shared_billing")
+        db.execute("DROP TABLE links_before_shared_billing")
+    db.execute(f"CREATE UNIQUE INDEX {index} ON links(company,kind,remote) WHERE kind != 'customers'")
+    db.execute("CREATE INDEX desktop_billing_target ON links(company,kind,remote)")
+    db.commit()
+
+
 @contextmanager
 def connection(request):
     with closing(sqlite3.connect(database(request), timeout=10)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute('CREATE TABLE IF NOT EXISTS names (run TEXT, entity TEXT, id TEXT, search TEXT, data TEXT, PRIMARY KEY(run,entity,id))')
         db.execute(f'CREATE INDEX IF NOT EXISTS desktop_name_spelling ON names(run,entity,{PACKED_NAME})')
-        db.execute('CREATE TABLE IF NOT EXISTS links (company TEXT, kind TEXT, local TEXT, remote TEXT, actor TEXT, approved TEXT, PRIMARY KEY(company,kind,local), UNIQUE(company,kind,remote))')
+        ensure_billing_links(db)
         db.execute("""CREATE TABLE IF NOT EXISTS desktop_items (
             run TEXT, id TEXT, name TEXT, full_key TEXT, leaf_key TEXT, part TEXT, part_key TEXT,
             category TEXT, tax_rate TEXT, description TEXT, description_key TEXT, PRIMARY KEY(run,id))""")
@@ -235,7 +257,14 @@ def search_names(db, record, kind, term, *, linked='', suggestion=''):
     rows = db.execute(f"""SELECT data FROM names WHERE run=? AND entity=? AND (id=? OR ({filters}))
         ORDER BY (id=?) DESC, (replace(lower(json_extract(data,'$.name')),' ','')=?) DESC, search, id LIMIT 41""",
         (run, TYPES[kind], linked, *words, linked, compact_name(term or suggestion))).fetchall()
-    return {'run':run, 'items':[json.loads(r['data']) for r in rows[:40]], 'more':len(rows)>40}
+    items = [json.loads(r['data']) for r in rows[:40]]
+    if kind == 'customers' and items:
+        marks = ','.join('?' for _ in items)
+        counts = dict(db.execute(f"SELECT remote,count(*) FROM links WHERE company=? AND kind='customers' AND remote IN ({marks}) GROUP BY remote",
+                                 (company_scope(record), *(item['id'] for item in items))))
+        for item in items:
+            item['billing_links'] = counts.get(item['id'], 0)
+    return {'run':run, 'items':items, 'more':len(rows)>40}
 
 
 def browse(request, kind, local, term):
@@ -265,15 +294,23 @@ def reviewed_target(db, record, kind, run, remote):
     return json.loads(row['data'])
 
 
-def approve(request, kind, local, run, remote, previous, name):
+def approve(request, kind, local, run, remote, previous, name, shared_billing=False):
     with profile(request) as (_,record), connection(request) as db:
         if local_name(source_row(request,kind,local),kind) != name:
             raise HTTPException(409,'The Doorks account name changed. Review it again.')
         target = reviewed_target(db,record,kind,run,remote)
-        return save_link(request, db, record, kind, local, target, previous)
+        return save_link(request, db, record, kind, local, target, previous, shared_billing=shared_billing)
 
 
-def save_link(request, db, record, kind, local, target, previous):
+def check_shared_billing(db, scope, local, remote, acknowledged):
+    if not acknowledged and db.execute(
+        "SELECT 1 FROM links WHERE company=? AND kind='customers' AND remote=? AND local!=? LIMIT 1",
+        (scope, remote, local or ''),
+    ).fetchone():
+        raise HTTPException(409, 'Another Doorks customer uses this payer. Review and select Use shared billing account.')
+
+
+def save_link(request, db, record, kind, local, target, previous, *, shared_billing=False):
     remote = target['id']
     scope = company_scope(record)
     existing = link_row(db,scope,kind,local)
@@ -281,12 +318,26 @@ def save_link(request, db, record, kind, local, target, previous):
         return {'name':target['name']}
     if existing != previous:
         raise HTTPException(409,'Another user changed this match. Review it again.')
+    if kind == 'customers':
+        check_shared_billing(db, scope, local, remote, shared_billing)
     try:
         db.execute('INSERT INTO links VALUES (?,?,?,?,?,?) ON CONFLICT(company,kind,local) DO UPDATE SET remote=excluded.remote, actor=excluded.actor, approved=excluded.approved',
                    (scope,kind,local,remote,str(request.state.auth_user['id']),now()))
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409,'That QuickBooks entry is already linked to another Doorks record of this type.') from exc
     return {'name':target['name']}
+
+
+def unlink_customer(request, local, remote, run):
+    with profile(request) as (_, record), connection(request) as db:
+        if run != summary(record)['run']:
+            raise HTTPException(409, 'The directory changed. Review the current billing link.')
+        source_row(request, 'customers', local)
+        changed = db.execute("DELETE FROM links WHERE company=? AND kind='customers' AND local=? AND remote=?",
+                             (company_scope(record), local, remote)).rowcount
+        if not changed:
+            raise HTTPException(409, 'The billing link changed. Refresh the current customer.')
+        return {'unlinked': True}
 
 
 def copy_fields(request, kind, local, run, remote, previous):
@@ -361,7 +412,7 @@ def annotate_matches(request, rows, kind):
         if not run or record.get('origin') != desktop._origin():
             return
         with connection(request) as db:
-            linked = {row['local']: json.loads(row['data'])['name'] for row in db.execute(
+            linked = {row['local']: json.loads(row['data']) for row in db.execute(
                 'SELECT links.local,names.data FROM links JOIN names ON names.id=links.remote '
                 'WHERE links.company=? AND links.kind=? AND names.run=? AND names.entity=?',
                 (company_scope(record),kind,run,TYPES[kind]))}
@@ -379,4 +430,5 @@ def annotate_matches(request, rows, kind):
             local = ids.get(row['number']) if customer else row.get('supplier_id')
             matches = [local] if local else by_name.get(norm(row.get('customer' if customer else 'vendor')),[])
             if len(matches) == 1 and matches[0] in by_id and matches[0] in linked:
-                row['matched_account'] = linked[matches[0]]
+                row['matched_account'] = linked[matches[0]]['name']
+                row['matched_list_id'] = linked[matches[0]]['id']

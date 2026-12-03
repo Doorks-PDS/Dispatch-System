@@ -251,6 +251,7 @@ def _row(request, doc, jobs, issued, *, reporting=False):
         not issued_exact and valid_pdf and valid_job and not error
         and str(doc.get('customer') or '').strip() and doc.get('tax_rate') not in (None, '')
         and all(line.get('rate') not in (None, '') for line in lines))
+    payload['desktop_references'] = desktop_references(matches[0] if valid_job else {}, doc, invoice=True)
     payload['filename'] = doc.get('filename', '')
     payload['displayed_at'] = doc.get('updated_at') or doc.get('created_at') or ''
     return payload
@@ -321,6 +322,25 @@ def preview(request):
             'ready_count': sum(bool(r['ready']) for r in rows.values()), 'edition': _mode(request)}
 
 
+def prepared_entry(request, fingerprint):
+    actor = getattr(request.state, 'auth_user', {}) or {}
+    return {'state': 'prepared_for_review', 'fingerprint': fingerprint,
+            'prepared_at': datetime.now(timezone.utc).isoformat(), 'prepared_by': str(actor.get('id') or '')[:120]}
+
+
+def desktop_references(job, source, *, invoice):
+    job = job or {}
+    customer_po = str((source.get('po_number') if invoice else '') or job.get('po_number') or job.get('po_no') or '').strip()
+    if re.fullmatch(r'PO-\d{5,}', customer_po, re.I) and customer_po != job.get('customer_po_confirmed'):
+        customer_po = ''
+    return {'job': str(job.get('job_number') or ''), 'customer_po': customer_po,
+            'customer_work_order': str(job.get('customer_work_order') or ''),
+            'service_customer': str(job.get('customer') or ''),
+            'source_estimate': str(source.get('source_estimate_number') or source.get('external_estimate_number') or ''),
+            'ticket_estimate': str(job.get('sent_quote_number') or job.get('estimate_number') or ''),
+            'local_customer': str((source.get('customer_id') if invoice else '') or job.get('customer_id') or '')}
+
+
 def prepare(request, number, fingerprint, *, without_email=False):
     _admin(request, mutation=True)
     if not INVOICE_RE.fullmatch(number or '') or len(fingerprint or '') != 64:
@@ -343,10 +363,7 @@ def prepare(request, number, fingerprint, *, without_email=False):
                 raise HTTPException(409, 'Previously prepared invoice changed; reconcile the existing handoff')
             return {'number': current['number'], 'state': existing['state'], 'duplicate': True,
                     'pushed_to_quickbooks': False}
-        now = datetime.now(timezone.utc).isoformat()
-        who = getattr(request.state, 'auth_user', {}) or {}
-        ledger['items'][current['number']] = {'state': 'prepared_for_review', 'fingerprint': fingerprint,
-                                               'prepared_at': now, 'prepared_by': str(who.get('id') or '')[:120]}
+        ledger['items'][current['number']] = prepared_entry(request, fingerprint)
         if manual:
             ledger['items'][current['number']]['basis'] = 'office_review_without_email'
         _save(path, ledger)

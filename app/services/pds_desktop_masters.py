@@ -762,6 +762,11 @@ def consume(request, record, session, response, hresult):
                 existing = directory.link_row(db, row["scope"], row["kind"], row["local"])
                 if existing and existing != lid:
                     raise ValueError("The Doorks link changed while Desktop was processing.")
+                if row["kind"] == "customers" and db.execute(
+                    "SELECT 1 FROM links WHERE company=? AND kind='customers' AND remote=? AND local!=?",
+                    (row["scope"], lid, row["local"]),
+                ).fetchone():
+                    raise ValueError("A different customer already uses this account. Review shared billing in Setup.")
                 db.execute(
                     "INSERT OR IGNORE INTO links VALUES (?,?,?,?,?,?)",
                     (row["scope"], row["kind"], row["local"], lid, row["actor"], directory.now()),

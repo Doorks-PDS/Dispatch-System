@@ -99,7 +99,9 @@ def desktop_rows(request, record, customers, include_names):
         links = dict(
             db.execute("SELECT local,remote FROM links WHERE company=? AND kind='customers'", (scope,))
         )
-        local_by_remote = {remote: local for local, remote in links.items()}
+        local_by_remote = defaultdict(list)
+        for local, remote in sorted(links.items()):
+            local_by_remote[remote].append(local)
         records = [
             json.loads(r[0])
             for r in db.execute(
@@ -110,16 +112,21 @@ def desktop_rows(request, record, customers, include_names):
     for cid, local in customers.items():
         names[normalized(local.get("company_name"))].append(cid)
     remote_counts = Counter(normalized(r["name"]) for r in records)
-    result, matches = [], {}
+    result, matches, unmatched = [], {}, 0
     for remote in records:
         key = normalized(remote["name"])
-        local = local_by_remote.get(remote["id"])
+        locals_for_payer = local_by_remote.get(remote["id"], [])
         how = "Linked ListID"
-        if not local and include_names and key and remote_counts[key] == 1 and len(names[key]) == 1:
+        if not locals_for_payer and include_names and key and remote_counts[key] == 1 and len(names[key]) == 1:
             proposed = names[key][0]
             if proposed not in links:
-                local, how = proposed, "Exact company name"
-        if local and local in customers:
+                locals_for_payer, how = [proposed], "Exact company name"
+        if len(locals_for_payer) > 1:
+            how = "Shared billing account"
+        active = [cid for cid in locals_for_payer if cid in customers]
+        if not active:
+            unmatched += 1
+        for local in active:
             result.append((local, remote["name"], remote.get("email", ""), remote.get("cc", "")))
             matches[local] = dict(
                 how=how,
@@ -128,7 +135,7 @@ def desktop_rows(request, record, customers, include_names):
                 qb_address=remote.get("address", ""),
                 billing_address=customers[local].get("billing_address", ""),
             )
-    return result, matches, len(records) - len(result)
+    return result, matches, unmatched
 
 
 def planned(rows, customers, scope, matches=None):
