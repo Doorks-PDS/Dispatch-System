@@ -4446,13 +4446,6 @@
   }
 
 
-  async function apiListAllJobs(params = {}) {
-    const qs = new URLSearchParams(params);
-    const data = await fetchJSON(`/data/all-jobs?${qs.toString()}`);
-    if (Array.isArray(data)) return data;
-    return Array.isArray(data.jobs) ? data.jobs : [];
-  }
-
   async function apiGetJob(jobId) {
     const data = await fetchJSON(`/calendar/jobs/${jobId}`);
     return data.job;
@@ -5423,10 +5416,12 @@ async function apiListForms() {
       const unread = items.filter(x => !x.read && !x.is_mine).length;
       if (badgeNotifications) { badgeNotifications.style.display = unread ? "inline-flex" : "none"; badgeNotifications.textContent = String(unread); }
     } catch (error) { console.warn('PDS notification badge unavailable:', error); }
+    let boardSummary;
     try {
       const statuses = ["Sales Lead", "Dispatch", "Quote", "Parts on Order", "Complete/Quote", "Complete"];
-      let total = 0;
-      for (const status of statuses) total += (await apiListJobs({ status, limit: 5000 })).length;
+      boardSummary = await fetchJSON('/data/job-board?assignments='+isOfficeUser());
+      const {counts}=boardSummary;
+      const total = statuses.reduce((sum, status) => sum + (counts[status] || 0), 0);
       badgeJobFlow.style.display = total ? "inline-flex" : "none";
       badgeJobFlow.textContent = String(total);
     } catch (error) { console.warn('PDS Job Flow badge unavailable:', error); }
@@ -5437,7 +5432,8 @@ async function apiListForms() {
     try {
       let count = 0;
       if (isOfficeUser()) {
-        const [jobs,employees] = await Promise.all([apiListJobs({ limit:5000 }),apiListEmployees().catch(()=>[])]);
+        const jobs=boardSummary?.assignments || (await fetchJSON('/data/job-board?assignments=true')).assignments || [];
+        const employees=await apiListEmployees().catch(()=>[]);
         const mine = new Set([currentUser.name,currentUser.full_name,currentUser.username]
           .map(value=>String(value||'').trim().toLowerCase()).filter(Boolean));
         const assignedQuotes = assignedQuoteJobs(jobs).filter(job => {
@@ -8760,7 +8756,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             <div>
               <div class="label">Record Action</div>
               <select class="input" id="cf_door_record_mode">
-                <option value="">-- Do Not Add --</option>
+                <option value="auto">Match automatically</option>
+                <option value="skip">Do not add this form</option>
                 <option value="existing">Add to Existing Door</option>
                 <option value="new">Create New Door Record</option>
               </select>
@@ -9019,7 +9016,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           if (!card.querySelector("#cf_confirm_review").checked || !card.querySelector("#cf_confirm_signoff").checked || !card.querySelector("#cf_confirm_checkin").checked) {
             alert("Please complete the save confirmation checklist."); return;
           }
-          if(doorMode.value==='existing'&&!existingDoorSelect.value){alert('Choose the opening to link, or select Do Not Add.');doorRecordPanel.open=true;doorSearch.focus();return;}
+          payload.door_record_mode = doorMode.value || 'auto';
+          if(doorMode.value==='existing'&&!existingDoorSelect.value){alert('Choose the opening to link, or select Match automatically.');doorRecordPanel.open=true;doorSearch.focus();return;}
           if(doorMode.value==='new'&&!doorRecordPanel.querySelector('#cf_new_door_id').value.trim()&&!payload.door_location){alert('Enter an opening location or door label first.');return;}
           // Validate structured inventory rows before committing the completion.
           const vanUsage=card._vanStockUsage?card._vanStockUsage._collect():{items:[],manualItems:[],labels:new Map()};
@@ -9070,7 +9068,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
           if (doorRecordPanel) {
             const mode = doorRecordPanel.querySelector("#cf_door_record_mode")?.value || "";
-            if (mode) {
+            if (mode === "existing" || mode === "new") {
               const sourceType = isSalesLead ? "recommendation_form" : "completion_form";
               const recommendations = isSalesLead
                 ? (savedForm.recommendations || payload.recommendations || "")
@@ -11060,10 +11058,25 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     }catch(e){body.textContent='Unable to load Moses Job Flow: '+(e.message||e)}
   }
 
+  function updateJobPages(nav, result, go) {
+    nav.replaceChildren();
+    if (!result.total) return;
+    const previous=document.createElement('button'), next=document.createElement('button'), label=document.createElement('span');
+    previous.className=next.className='btn'; previous.type=next.type='button';
+    previous.textContent='← Previous'; next.textContent='Next →';
+    previous.disabled=result.page<=1; next.disabled=result.page>=result.pages;
+    previous.onclick=()=>go(result.page-1); next.onclick=()=>go(result.page+1);
+    const start=(result.page-1)*result.page_size+1, end=Math.min(result.total,start+result.page_size-1);
+    label.textContent=start.toLocaleString()+'–'+end.toLocaleString()+' of '+result.total.toLocaleString();
+    label.setAttribute('aria-live','polite');
+    nav.append(previous,label,next);
+  }
+
   function renderJobFlowView(initialStatus = "Dispatch", standalone = false) {
-    setNavActive(initialStatus === "__ALL__" ? navAllJobs : navJobFlow);
+    if(initialStatus==='__ALL__') return renderAllJobsView();
+    setNavActive(navJobFlow);
     setActiveChip("Work Flow");
-    setWorkspace(initialStatus === "__ALL__" ? "All Jobs" : "Job Flow");
+    setWorkspace("Job Flow");
     clearWorkspaceActions();
 
     const root = document.createElement("div");
@@ -11087,14 +11100,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     ];
 
     let active = initialStatus;
-    let allJobsQuery = "";
+    let page = 1;
+    const pager=document.createElement('nav'); pager.className='pds-job-pager';pager.setAttribute('aria-label','Job Flow pages');
     const list = document.createElement("div");
-    const searchWrap = document.createElement("div");
-    searchWrap.style.display = "none";
-    searchWrap.style.gap = "8px";
-    searchWrap.style.marginBottom = "10px";
-    searchWrap.style.alignItems = "center";
-    searchWrap.innerHTML = `<input class="input" id="all_jobs_search" placeholder="Search by customer, contact, address, job #, estimate #, invoice #, or PO #" /><button class="btn" id="all_jobs_refresh">Search</button>`;
 
     function openAnyJobCard(job) {
       if (!job) return;
@@ -11185,6 +11193,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       b.appendChild(badge);
 
       b.addEventListener("click", async () => {
+        page=1;
         active = def.status;
         await refresh();
       });
@@ -11195,84 +11204,45 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const tabEls = tabDefs.map(makeTab);
     tabEls.forEach(x => tabsRow.appendChild(x.btn));
 
-    function renderAllJobsRows(jobs) {
-      list.innerHTML = "";
-      if (!jobs.length) {
-        list.innerHTML = `<div class="hint">No jobs found.</div>`;
-        refreshBadges();
-        return;
-      }
-      jobs.forEach(j => {
-        const row = document.createElement("div");
-        row.className = "jobrow";
-        row.style.cursor = "pointer";
-        const customer = j.customer || j.customer_name || "Job";
-        const estimate = cleanDocRef(j.estimate_number || j.estimate_no || "");
-        const invoice = cleanDocRef(j.invoice_number || j.invoice_no || "");
-        const poNumber = cleanDocRef(j.po_number || j.po_no || "");
-        const sourceLabel = j.source ? String(j.source).toUpperCase() : "CURRENT";
-        row.innerHTML = `
-          <div class="jobrow-top">
-            <div class="jobrow-name">${escapeHtml(customer)} (${escapeHtml(j.job_number || "")})</div>
-            <div style="display:flex; gap:8px; align-items:center;">${statusPill(j.status || "Status unavailable").outerHTML}</div>
-          </div>
-          <div class="jobrow-addr">${escapeHtml(j.date || j.date_display || "")} - ${escapeHtml(j.address || "")}</div>
-          <div class="hint" style="margin-top:6px; font-weight:900;">Estimate: ${formatDocRefDisplay(estimate)} | Invoice: ${formatDocRefDisplay(invoice)} | PO: ${formatDocRefDisplay(poNumber)}</div>
-        `;
-        row.append(quickReadButton(j,sourceLabel));
-        appendJobReferences(row,j);
-        row.addEventListener("click", () => openAnyJobCard(j));
-        list.appendChild(row);
-      });
-    }
-
     let flowRevision = 0;
     async function refresh() {
       const revision=++flowRevision;
-      let pricingQueue,pricingError,qbQueue,qbError;
-      tabEls.forEach(x => x.btn.classList.toggle("navbtn-active", x.def.status === active));
-      for (const t of tabEls) {
-        if (t.def.status === "Done" || t.def.status === "Quote Sent") continue;
-        if(t.def.status==='__QB__'){
-          try{qbQueue=await fetchJSON('/moses-action-center/pds/quickbooks-queue');t.badge.textContent=String(qbQueue.count);}
-          catch(error){qbError=error;t.badge.textContent='—';}
-          continue;
+      const current=()=>revision===flowRevision && root.isConnected;
+      const special=active.startsWith('__');
+      pager.replaceChildren();
+      list.textContent='Loading jobs…';
+      tabEls.forEach(t=>{
+        t.btn.classList.toggle('navbtn-active',t.def.status===active);
+        if(t.def.status.startsWith('__') && !t.badge.dataset.loaded)t.badge.hidden=true;
+        if(t.def.status.startsWith('__') && !t.badge.dataset.loaded)t.badge.style.display='none';
+      });
+      const board=fetchJSON('/data/job-board?'+new URLSearchParams({status:special?'':active,page}));
+      const counts=board.then(data=>{
+        if(current()) for(const tab of tabEls){
+          if(!tab.def.status.startsWith('__'))tab.badge.textContent=String(data.counts[tab.def.status]||0);
         }
-        if(t.def.status==='__SUPPLIER__'){
-          try{pricingQueue=await fetchJSON('/doorks-assistant/pds/supplier-quote-needs');t.badge.textContent=String(pricingQueue.count)}
-          catch(e){pricingError=e;t.badge.textContent='—'}
-          continue;
-        }
-        if (t.def.status === '__REVIEW__') {
-          try{const r=await fetchJSON('/moses-pds-email/review-queue');t.badge.textContent=String(r.count||0)}
-          catch(e){t.badge.textContent='—'}
-          continue;
-        }
-        if (t.def.status === "__ALL__") {
-          const js = await apiListAllJobs({ q: allJobsQuery, limit: 5000 }).catch(() => []);
-          t.badge.textContent = String(js.length);
-          continue;
-        }
-        const js = await apiListJobs({ status: t.def.status, limit: 5000 });
-        t.badge.textContent = String(js.length);
+        return data;
+      });
+      const reportError=error=>{if(current())list.textContent='Could not load this queue. '+error.message;};
+      let qbQueue, pricingQueue, reviewQueue;
+      if(special){
+        counts.catch(()=>{});
+        const urls={__QB__:'/moses-action-center/pds/quickbooks-queue',__SUPPLIER__:'/doorks-assistant/pds/supplier-quote-needs',
+                    __REVIEW__:'/moses-pds-email/review-queue'};
+        try{
+          const result=await fetchJSON(urls[active]);
+          if(!current())return;
+          const tab=tabEls.find(x=>x.def.status===active);
+          if(tab){tab.badge.dataset.loaded='true';tab.badge.hidden=false;tab.badge.style.display='inline-flex';tab.badge.textContent=String(result.count??result.items?.length??0);}
+          if(active==='__QB__')qbQueue=result;
+          if(active==='__SUPPLIER__')pricingQueue=result;
+          if(active==='__REVIEW__')reviewQueue=result;
+        }catch(error){reportError(error);return;}
       }
-
-      if(revision!==flowRevision)return;
-      searchWrap.style.display = active === "__ALL__" ? "flex" : "none";
-
-      if (active === "__ALL__") {
-        const jobs = await apiListAllJobs({ q: allJobsQuery, limit: 5000 }).catch(() => []);
-        if(revision!==flowRevision)return;
-        renderAllJobsRows(jobs);
-        refreshBadges();
-        return;
-      }
-
       if(active==='__QB__'){
         list.replaceChildren();
         const open=tab=>document.dispatchEvent(new CustomEvent('moses-open-quickbooks',{detail:tab}));
         list.append(window.PDSCalendarTasks.btn('Posting activity',()=>open('activity')));
-        if(qbError){list.append(' Queue unavailable. '+qbError.message);return;}
         if(!qbQueue.items.length)list.append(' No invoices or purchase orders waiting for QuickBooks.');
         for(const item of qbQueue.items){
           const row=document.createElement('article');row.className='pds649-queue-card';
@@ -11286,7 +11256,6 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       if(active==='__SUPPLIER__'){
         if(revision!==flowRevision)return;
         list.replaceChildren();
-        if(pricingError){list.textContent='Could not load supplier pricing. '+pricingError.message;return;}
         const labels={needed:'Needs pricing',draft:'Request drafted',awaiting_supplier:'Waiting on supplier',quote_received:'Quote received',ready_for_estimate:'Ready for estimate',send_uncertain:'Check send history'};
         for(const job of pricingQueue.items){
           const box=document.createElement('section');box.className='jobrow pds649-supplier';
@@ -11315,7 +11284,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       if(active==='__REVIEW__'){
         list.replaceChildren();
         try{
-          const data=await fetchJSON('/moses-pds-email/review-queue');
+          const data=reviewQueue;
           if(revision!==flowRevision)return;
           if(!(data.items||[]).length)list.append(document.createTextNode('No technician documents awaiting review.'));
           for(const doc of data.items||[]){
@@ -11326,14 +11295,18 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             row.append(label,meta,action);list.append(row);
           }
         }catch(e){list.textContent='Document review queue unavailable: '+(e.message||e)}
-        refreshBadges();return;
+return;
       }
-      const jobs = await apiListJobs({ status: active, limit: 5000 });
-      if(revision!==flowRevision)return;
+      let data;
+      try {data=await counts;} catch(error){reportError(error);return;}
+      if(!current())return;
+      const jobs=data.jobs;
+      page=data.page;
+      updateJobPages(pager,data,value=>{page=value;refresh();});
       list.innerHTML = "";
       if (!jobs.length) {
         list.innerHTML = `<div class="hint">No items in ${active}.</div>`;
-        refreshBadges();
+
         return;
       }
 
@@ -11427,7 +11400,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         list.appendChild(row);
       });
 
-      refreshBadges();
+
     }
 
     // Office Job Flow: compact Moses entry point for estimates, parts, invoices
@@ -11442,23 +11415,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       batchBar.append(batchBtn);root.appendChild(batchBar);
     }
     root.appendChild(tabsRow);
-    root.appendChild(searchWrap);
+    root.appendChild(pager);
     root.appendChild(list);
     workspaceBody.innerHTML = "";
     workspaceBody.appendChild(root);
-
-    const allJobsInput = searchWrap.querySelector("#all_jobs_search");
-    const allJobsBtn = searchWrap.querySelector("#all_jobs_refresh");
-    allJobsInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        allJobsQuery = allJobsInput.value.trim();
-        refresh();
-      }
-    });
-    allJobsBtn.addEventListener("click", () => {
-      allJobsQuery = allJobsInput.value.trim();
-      refresh();
-    });
 
     currentView = { refresh };
     refresh();
@@ -11470,15 +11430,22 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           window.PDSOfficePanels('Moses quick read',async body=>{
             body.textContent='Reading ticket…';
             let sections;
-            if(sourceLabel==='CURRENT' && j.id){
-              const result=await fetchJSON('/calendar/jobs/'+encodeURIComponent(j.id)+'/quick-read');
-              sections=result.sections;
-            }else{
-              sections=[['Requested work',j.description||j.job_notes],['Field notes',j.work_performed||j.tech_notes],['Recommendation',j.additional_recommendations]]
-                .filter(([,value])=>value).map(([label,value])=>({label,text:String(value).slice(0,350)}));
+            try {
+              const path=sourceLabel==='CURRENT'?'/calendar/jobs/'+encodeURIComponent(j.id)+'/quick-read':
+                '/data/archived-ticket/'+encodeURIComponent(j.id)+'?quick_read=true';
+              sections=(await fetchJSON(path)).sections;
+            }catch(error){body.textContent='Could not read this ticket. '+error.message;return;}
+            body.replaceChildren();
+            const title=document.createElement('h3');title.textContent=[j.customer,j.job_number].filter(Boolean).join(' · ');body.append(title);
+            for(const section of sections){
+              const h=document.createElement('strong'),p=document.createElement('p');
+              h.textContent=section.label;p.textContent=section.text;p.style.whiteSpace='pre-line';body.append(h,p);
+              for(const image of section.images||[]){
+                const link=document.createElement(image.url?'a':'span');
+                if(image.url){link.href=image.url;link.target='_blank';link.rel='noopener';}
+                link.textContent=image.name;link.style.display='block';body.append(link);
+              }
             }
-            body.replaceChildren();const title=document.createElement('h3');title.textContent=[j.customer,j.job_number].filter(Boolean).join(' · ');body.append(title);
-            for(const section of sections){const h=document.createElement('strong'),p=document.createElement('p');h.textContent=section.label;p.textContent=section.text;body.append(h,p);}
             if(!sections.length)body.append('No description or field notes have been recorded.');
           });
         });
@@ -11493,6 +11460,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     clearWorkspaceActions();
 
     const root = document.createElement("div");
+    const pager=document.createElement('nav');pager.className='pds-job-pager';pager.setAttribute('aria-label','Job history pages');
+    let page=1;
+
     const searchWrap = document.createElement("div");
     searchWrap.style.display = "flex";
     searchWrap.style.gap = "8px";
@@ -11508,6 +11478,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const sourceLabel = String(job.source || "").toUpperCase();
       if (sourceLabel !== "CURRENT" || !job.id) {
         openDrawer(`Legacy Job ${job.job_number || "Details"}`, async (drawerBody) => {
+          if(job.id){
+            drawerBody.textContent='Loading ticket…';
+            try{job=(await fetchJSON('/data/archived-ticket/'+encodeURIComponent(job.id))).job;}
+            catch(error){drawerBody.textContent='Could not load the ticket. '+error.message;return;}
+            drawerBody.replaceChildren();
+          }
           const card = document.createElement("div");
           card.className = "card";
           const techName = job.tech_name || job.technician_name || (Array.isArray(job.completion_forms) && job.completion_forms[0] && job.completion_forms[0].technician_name) || "";
@@ -11604,21 +11580,23 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     async function refresh() {
       const search = ++sequence;
       try {
-        const jobs = await apiListAllJobs({q:allJobsQuery,limit:5000});
+        const data=await fetchJSON('/data/job-pages?'+new URLSearchParams({q:allJobsQuery,page}));
+        const jobs=data.jobs;
         if(search!==sequence || !root.isConnected)return;
+        page=data.page;
+        updateJobPages(pager,data,value=>{page=value;refresh();});
         renderRows(jobs);
         if(archiveId){
-          const record=jobs.find(j=>String(j.id)===archiveId && j.source!=="CURRENT");
-          archiveId="";
-          if(record)openAnyJobCard(record);
+          const id=archiveId;archiveId="";
+          openAnyJobCard({id,source:"LEGACY"});
         }
-        refreshBadges();
       } catch(error) {
         if(search===sequence)list.textContent="Could not load job history. "+error.message;
       }
     }
 
     root.appendChild(searchWrap);
+    root.appendChild(pager);
     root.appendChild(list);
     workspaceBody.innerHTML = "";
     workspaceBody.appendChild(root);
@@ -11628,12 +11606,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     const allJobsBtn = searchWrap.querySelector("#all_jobs_refresh");
     allJobsInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
-        allJobsQuery = allJobsInput.value.trim();
+        page=1;allJobsQuery = allJobsInput.value.trim();
         refresh();
       }
     });
     allJobsBtn.addEventListener("click", () => {
-      allJobsQuery = allJobsInput.value.trim();
+      page=1;allJobsQuery = allJobsInput.value.trim();
       refresh();
     });
 
@@ -12519,6 +12497,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           <div class="qbh-setup-grid"><button type="button" class="qbh-edition" data-qbh-edition="online"><span class="qbh-edition-icon">☁</span><strong>QuickBooks Online</strong><small>Intuit OAuth and API sync after company authorization; requires supported plan for purchase orders.</small><span class="qbh-edition-check">Select Online</span></button>
             <button type="button" class="qbh-edition" data-qbh-edition="desktop"><span class="qbh-edition-icon">▣</span><strong>QuickBooks Desktop</strong><small>Windows Web Connector, scheduled exchange and a supported company-file version.</small><span class="qbh-edition-check">Select Desktop</span></button></div>
           <div class="qbh-setup-actions"><button type="button" class="btn btn-orange" id="qbhSaveEdition">Save edition</button><span class="qbh-muted" id="qbhSetupStatus" role="status">No connection or transactions will be created.</span></div>
+          <div class="qbh-connection-note" id="qbhBillingImport"></div>
           <div class="qbh-connection-note" id="qbhDesktop" hidden>
             <h4>Office Web Connector</h4>
             <p id="qbhDesktopStatus" role="status"></p>
@@ -12770,6 +12749,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       $('qbhInvoiceTabCount').textContent=String(invoices.length);
       $('qbhPOTabCount').textContent=String(purchaseOrders.length);
     }
+    const billingTools=window.pdsBillingImport651($('qbhBillingImport'),fetchJSON);
     const desktopTools=window.pdsDesktopMatches($('qbhDesktopDirectory'),fetchJSON,refresh);
     const desktopRecords=window.pdsDesktopRecords($('qbhNewRecord'),$('qbhPortalInvoice'),fetchJSON);
     const numberingLabels={estimate:'Estimates',invoice:'Invoices',supplier_po:'Supplier purchase orders'};
@@ -12964,6 +12944,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const desktop = state?.desktop;
       const selected = selectedEdition === 'desktop';
       $('qbhDesktop').hidden = !selected;
+      billingTools.update(selected ? desktop : null);
       desktopTools.update(selected ? desktop : null);
       desktopRecords.update(selected ? desktop : null);
       $('qbhOnlineTools').hidden = selected;
@@ -13927,7 +13908,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           <button class="btn" id="pdsTakeoffAI" type="button">Read with AI</button>
           <div class="hint" id="pdsTakeoffAIStatus"></div>
         </details>
-        <div id="pdsTakeoffFields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px"></div>
+        <div id="pdsTakeoffFields"></div>
         <label style="display:block;margin-top:12px">Notes <textarea class="input" name="notes" rows="3"></textarea></label>
         <button class="btn btn-orange" type="submit" style="margin-top:12px">Save Takeoff</button>
         <p class="hint" id="pdsTakeoffStatus"></p>
@@ -13955,49 +13936,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     }
     templates.append(templateLinks);
 
-    const fieldDefs=[
-      ["width","Opening / Door Width"],["height","Opening / Door Height"],["depth","Opening Depth"],
-      ["door_thickness","Door Thickness"],["frame_width","Frame Width"],["frame_height","Frame Height"],
-      ["frame_depth","Frame Depth"],["handing","Handing"],["swing","Swing"],
-      ["material","Material"],["finish","Finish / Color"],["quantity","Quantity"],
-      ["hinge_top","Top hinge center"],["hinge_middle","Middle hinge center"],["hinge_bottom","Bottom hinge center"],["lock_center","Lock / strike center"],["glass_width","Glass Width"],["glass_height","Glass Height"],["glass_thickness","Glass Thickness"],
-      ["glass_type","Glass Type (Clear / Tint)"],["glass_tint","Tint Details"],
-      ["dual_pane","Dual Pane (Yes / No)"],["glass_1_thickness","Glass 1 Thickness"],
-      ["center_space","Center Airspace"],["glass_2_thickness","Glass 2 Thickness"],["hardware","Hardware / Prep"]
-    ];
-    for(const [key,label] of fieldDefs){
-      const wrap=document.createElement("label");wrap.style.cssText="display:grid;gap:6px;min-width:0;font-size:13px;font-weight:650";
-      const title=document.createElement("span");title.textContent=label;
-      const input=document.createElement("input");input.className="input";input.name=key;input.placeholder=label;input.style.width="100%";
-      wrap.append(title,input);builder.querySelector("#pdsTakeoffFields").append(wrap);
-      if(key.startsWith("glass_")||["dual_pane","center_space"].includes(key))wrap.dataset.glassField="true";
-    }
-    const diagram=document.createElement('section');diagram.className='pds649-diagram';
-    const legend=document.createElement('p');legend.className='hint';
-    const elevation=document.createElement('div');elevation.className='pds649-elevation';
-    const stations=document.createElement('div');stations.className='pds649-dimensions';
-    const diagramTitle=document.createElement('h4');diagramTitle.textContent='Opening measurements';
-    diagram.append(diagramTitle,legend,elevation,stations);builder.querySelector('#pdsTakeoffFields').before(diagram);
-    const measurementNames=['width','height','glass_width','glass_height','hinge_top','hinge_middle','hinge_bottom','lock_center'];
-    for(const key of measurementNames){const label=tf.elements[key].closest('label');label.dataset.dimension=key;stations.append(label);}
-    function updateGlass(){
-      const kind=tf.elements.takeoff_type.value;
-      const glass=kind==="Glass";
-      diagram.dataset.kind=glass?'glass':kind.includes('Frame')&&!kind.includes('Door')?'frame':kind.includes('Pair')?'pair':'door';
-      legend.textContent=glass?'Record the measured glass size and include units.':'Measure hinge and lock centers down from the top of the door or frame. Include units.';
-      for(const label of stations.children){
-        const key=label.dataset.dimension;
-        label.hidden=glass?!key.startsWith('glass_'):key.startsWith('glass_');
-      }
-      elevation.replaceChildren();
-      for(const [key,marker] of (glass?[['glass_width','↔'],['glass_height','↕']]:[['width','↔'],['height','↕'],['hinge_top','H1'],['hinge_middle','H2'],['hinge_bottom','H3'],['lock_center','L']])){
-        const target=document.createElement('button');target.type='button';target.dataset.mark=marker;
-        target.textContent=marker;target.setAttribute('aria-label','Enter '+tf.elements[key].placeholder);
-        target.onclick=()=>tf.elements[key].focus();elevation.append(target);
-      }
-      for(const node of builder.querySelectorAll("[data-glass-field]"))node.style.display=glass?"grid":"none";
-    }
-    tf.elements.takeoff_type.addEventListener("change",()=>{typeSelected=true;updateGlass();});updateGlass();
+    const measurements=window.mountPdsTakeoffMeasurements(tf,()=>{typeSelected=true;});
     builder.querySelector("#pdsTakeoffAI").addEventListener("click",async()=>{
       const status=builder.querySelector("#pdsTakeoffAIStatus");
       if(takeoffVoice.busy){status.textContent="Finish recording before reading the notes.";return;}
@@ -14015,7 +13954,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             }else if(!tf.elements[key].value.trim())tf.elements[key].value=value;
           }
         }
-        updateGlass();status.textContent="AI suggestions filled. Verify dimensions, handing and glass details before saving.";
+        measurements.fromType();status.textContent="AI suggestions filled. Verify dimensions, handing and glass details before saving.";
       }catch(err){status.textContent="AI unavailable: "+err.message;}
     });
     const saved=document.createElement("div");saved.className="card";saved.innerHTML="<h3>Saved Takeoffs</h3>";
@@ -14027,12 +13966,21 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       for(const item of data.items||[]){
         const row=document.createElement("div");row.style.cssText="padding:12px 0;border-bottom:1px solid #ddd";
         const title=document.createElement("strong");title.textContent=[item.job_number,item.customer,item.takeoff_type].filter(Boolean).join(" · ");
-        const summary=document.createElement("div");summary.className="hint";summary.textContent=[item.location,item.width&&"W: "+item.width,item.height&&"H: "+item.height,item.created_at?.slice(0,10)].filter(Boolean).join(" | ");
+        const summary=document.createElement("div");summary.className="hint";summary.textContent=[item.location,(item.width||item.frame_width||item.glass_width)&&"W: "+(item.width||item.frame_width||item.glass_width),(item.height||item.frame_height||item.glass_height)&&"H: "+(item.height||item.frame_height||item.glass_height),item.created_at?.slice(0,10)].filter(Boolean).join(" | ");
         const view=document.createElement("button");view.type="button";view.className="btn";view.textContent="View / Print";
         view.onclick=()=>{
           const win=window.open("","_blank");if(!win)return;
           const escape=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-          win.document.write('<!doctype html><html><head><title>Takeoff</title><style>body{font:15px Arial;padding:30px;max-width:800px;margin:auto}dl{display:grid;grid-template-columns:180px 1fr;gap:10px}dt{font-weight:bold}dd{margin:0}button{margin:20px 0}@media print{button{display:none}}</style></head><body><h1>Takeoff Sheet</h1><button onclick="window.print()">Print / Save PDF</button><dl>'+Object.entries(item).filter(([k,v])=>v&&k!=="id").map(([k,v])=>'<dt>'+escape(k.replaceAll("_"," "))+'</dt><dd>'+escape(v)+'</dd>').join("")+'</dl></body></html>');
+          const isTopEdge=item.measurement_reference==='hinge_top_edge';
+          const labels={hinge_top:'Upper hinge',hinge_middle:'Middle hinge',hinge_bottom:'Lower hinge'};
+          function measurementLabel(key){
+            if(labels[key])return labels[key]+(isTopEdge?' top edge from top of door':' center from top of door or frame');
+            if(key==='lock_center')return isTopEdge?'Lock centerline from top of door':'Lock / strike center';
+            if(key.startsWith('frame_hinge_'))return 'Frame head to top of '+key.split('_')[2]+' hinge prep';
+            if(key==='frame_strike_center')return 'Frame head to strike centerline';
+            return key.replaceAll('_',' ');
+          }
+          win.document.write('<!doctype html><html><head><title>Takeoff</title><style>body{font:15px Arial;padding:30px;max-width:800px;margin:auto}dl{display:grid;grid-template-columns:180px 1fr;gap:10px}dt{font-weight:bold}dd{margin:0}button{margin:20px 0}@media print{button{display:none}}</style></head><body><h1>Takeoff Sheet</h1><button onclick="window.print()">Print / Save PDF</button><dl>'+Object.entries(item).filter(([k,v])=>v&&k!=="id"&&k!=="measurement_reference").map(([k,v])=>'<dt>'+escape(measurementLabel(k))+'</dt><dd>'+escape(v)+'</dd>').join("")+'</dl></body></html>');
           win.document.close();
         };
         const pdf=document.createElement('a');pdf.className='btn';pdf.textContent='Download Takeoff PDF';pdf.href='/pds-takeoffs/'+encodeURIComponent(item.id)+'/pdf';pdf.target='_blank';pdf.rel='noopener';pdf.style.marginLeft='8px';
@@ -14042,8 +13990,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     tf.addEventListener("submit",async event=>{
       event.preventDefault();
       const status=builder.querySelector("#pdsTakeoffStatus");
-      const payload={};
-      for(const input of tf.querySelectorAll("[name]"))if(input.type!=="file" && input.name!=="ai_notes" && !input.closest('[hidden]') && input.closest('label')?.style.display!=='none')payload[input.name]=input.value;
+      const payload=measurements.values();
+      for(const key of ['job_number','customer','location','takeoff_type','notes'])payload[key]=tf.elements[key].value;
       status.textContent="Saving…";
       try{
         const res=await fetch("/pds-takeoffs",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
@@ -14417,6 +14365,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     root.appendChild(controls);
 
     const summaryWrap = document.createElement("div");
+    summaryWrap.className = "pds-payroll-summary";
     summaryWrap.style.display = "grid";
     summaryWrap.style.gridTemplateColumns = "repeat(auto-fit, minmax(190px, 1fr))";
     summaryWrap.style.gap = "12px";
@@ -14429,12 +14378,11 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
     const metricCard = (label, value, hint = "") => {
       const card = document.createElement("div");
-      card.className = "card";
-      card.style.padding = "14px";
+      card.className = "card pds-payroll-metric";
       card.innerHTML = `
-        <div style="font-size:12px;font-weight:800;opacity:.75;">${escapeHtml(label)}</div>
-        <div style="font-size:30px;font-weight:900;line-height:1;">${escapeHtml(value)}</div>
-        <div class="hint" style="margin-top:6px;">${escapeHtml(hint)}</div>
+        <div class="pds-payroll-label">${escapeHtml(label)}</div>
+        <div class="pds-payroll-value">${escapeHtml(value)}</div>
+        ${hint ? `<div class="hint">${escapeHtml(hint)}</div>` : ""}
       `;
       return card;
     };
@@ -15171,17 +15119,34 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     async function renderRollUpTab() {
       const expectedMonth = monthKey(currentMonth);
       body.innerHTML = "";
-      const { month, monthJobs, monthTimecards } = await loadData();
+      let report;
+      try{
+        // Keep the existing payroll profiles and monthly hour calculations.
+        await ensureSharedSettingsLoaded();
+        report=await fetchJSON('/pds-office-reports/rollup?month='+encodeURIComponent(expectedMonth));
+      }catch(error){if(activeTab==='rollup' && body.isConnected)body.textContent='Could not open Roll Up Data. '+error.message;return;}
+      const {month,jobs:allJobsForRollups,timecards:monthTimecards}=report;
       if (activeTab !== "rollup" || month !== expectedMonth || monthKey(currentMonth) !== expectedMonth || !root.isConnected) return;
       monthText.textContent = monthPretty(currentMonth);
       nextBtn.disabled = month >= monthKey(new Date());
+
+      const lock=document.createElement('button');
+      lock.type='button';lock.className='btn';lock.textContent='Lock report';
+      lock.onclick=async()=>{
+        lock.disabled=true;
+        try{
+          await fetchJSON('/pds-office-reports/lock',{method:'POST'});
+          if(root.isConnected && activeTab==='rollup'){activeTab='dashboard';renderActiveTab();}
+        }catch(error){lock.disabled=false;alert('Could not lock report. '+error.message);}
+      };
+      body.append(lock);
 
       const formsForJob = (j) => formsOf(j).filter(f => {
         const isRollup = String(f.door_type || "").toLowerCase() === "roll up";
         const formDate = String(f.date || f.form_date || f.created_at || j.date || j.created_at || "");
         return isRollup && formDate.startsWith(month);
       });
-      const allJobsForRollups = await apiListJobs({ limit: 5000, _ts: Date.now() }).catch(() => []);
+
       if (activeTab !== "rollup" || monthKey(currentMonth) !== expectedMonth || !root.isConnected) return;
       const rollUps = allJobsForRollups.filter(j => formsForJob(j).length > 0);
 
@@ -15684,7 +15649,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       if(activeTab==="tax")return window.PdsSalesTax.mount(body,fetchJSON,monthKey(currentMonth),()=>ensurePdsOfficeReportPin("Sales Tax"),initialPeriod,unlockReportsAccounting,currentUser?.role==="office_admin");
        if (activeTab==="rollup") return renderRollUpTab(); if (activeTab==="estimator") return renderEstimatorTab(); return renderDashboardTab(); }
     if (!leadEstimatorOnly) btnDashboard.addEventListener("click",()=>{activeTab="dashboard";renderActiveTab();});
-    if (!leadEstimatorOnly) btnRollUp.addEventListener("click",async()=>{if(!await ensurePdsOfficeReportPin("Roll Up Data"))return;activeTab="rollup";renderActiveTab();});
+    if (!leadEstimatorOnly) btnRollUp.addEventListener("click",async()=>{if(activeTab==="rollup"){activeTab="dashboard";body.replaceChildren();setTab();}if(!await ensurePdsOfficeReportPin("Roll Up Data", true) || !root.isConnected)return;activeTab="rollup";renderActiveTab();});
     btnEstimator.addEventListener("click",()=>{activeTab="estimator";renderActiveTab();});
     prevBtn.addEventListener("click",()=>{currentMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth()-1, 1); renderActiveTab();});
     nextBtn.addEventListener("click",()=>{currentMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth()+1, 1); renderActiveTab();});
@@ -15745,7 +15710,8 @@ function renderCustomersView() {
       const address = (prompt("Street Address:", item.address || "") || "").trim();
       const phone_number = (prompt("Phone:", item.phone_number || "") || "").trim();
       const email = (prompt("Email:", item.email || "") || "").trim();
-      const invoice_email = (prompt("Invoice Email (AP / Accounting, optional):", item.invoice_email || "") || "").trim();
+      const invoice_email = (prompt("Invoice Email (AP / Accounting, optional):", item.invoice_email || "") ?? item.invoice_email ?? "").trim();
+      const invoice_cc = (prompt("Invoice CC (optional, separate addresses with semicolons):", item.invoice_cc || "") ?? item.invoice_cc ?? "").trim();
       const notes = (prompt("Notes:", item.notes || "") || "").trim();
       const billingAddress=prompt('Main billing address:',item.billing_address||'');
       if(billingAddress===null)return;
@@ -15761,6 +15727,7 @@ function renderCustomersView() {
         phone_number,
         email,
         invoice_email,
+        invoice_cc,
         notes,
       });
       await refresh();
@@ -15901,7 +15868,7 @@ function renderCustomersView() {
             </div>
           `;
           const details=document.createElement('div');details.className='hint';details.style.cssText='display:none;margin:12px 0;white-space:pre-wrap;line-height:1.6';
-          details.textContent=[['Customer',c.company_name],['Street Address',c.address],['City',c.city],['State',c.state],['ZIP',c.zip_code],['Phone',c.phone_number],['Email',c.email],['Invoice Email (AP)',c.invoice_email],['Notes',c.notes]].filter(([,v])=>v).map(([k,v])=>k+': '+v).join('\n');
+          details.textContent=[['Customer',c.company_name],['Street Address',c.address],['City',c.city],['State',c.state],['ZIP',c.zip_code],['Phone',c.phone_number],['Email',c.email],['Invoice Email (AP)',c.invoice_email],['Invoice CC',c.invoice_cc],['Notes',c.notes]].filter(([,v])=>v).map(([k,v])=>k+': '+v).join('\n');
           const actions=row.querySelector('.jobrow-top');
           const view=document.createElement('button');view.className='btn';view.type='button';view.textContent='View Details';
           view.onclick=()=>{details.style.display=details.style.display==='none'?'block':'none';view.textContent=details.style.display==='none'?'View Details':'Hide Details';};
@@ -15918,11 +15885,12 @@ function renderCustomersView() {
         const phone = (prompt("Phone (optional):") || "").trim();
         const email = (prompt("Email (optional):") || "").trim();
         const invoice_email = (prompt("Invoice Email — AP / Accounting (optional):") || "").trim();
+        const invoice_cc = (prompt("Invoice CC (optional, separate addresses with semicolons):") || "").trim();
         const billing_address=prompt('Main billing address (optional):','');
         if(billing_address===null)return;
         const terms=prompt('Default payment terms (optional):','');
         if(terms===null)return;
-        await apiCreateCustomer({ company_name: name, address, billing_address, phone_number: phone, email, invoice_email, payment_terms:terms.trim() });
+        await apiCreateCustomer({ company_name: name, address, billing_address, phone_number: phone, email, invoice_email, invoice_cc, payment_terms:terms.trim() });
         await renderCustomersTab();
       });
 
@@ -18503,6 +18471,13 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     setNavActive(primaryEstimateNav);setActiveChip('Office Flow');setWorkspace('Business Email');clearWorkspaceActions();
     window.PdsBusinessMail.mount(workspaceBody,fetchJSON,renderEstimatePage,id);
   }
+  function customerPortalCard() {
+    if (activePlatform !== 'pds' || !['office', 'office_admin'].includes(currentUser?.role)) return [];
+    return [{icon:'🚪',label:'Customer Portal',description:'Preview the portal and manage customer access.',open:()=>{
+      setNavActive(primaryEstimateNav);setActiveChip('Office Flow');setWorkspace('Customer Portal');clearWorkspaceActions();
+      window.PdsCustomerPortalOffice.mount(workspaceBody,fetchJSON,renderEstimatePage);
+    }}];
+  }
   function businessEmailCard(){
     return ['office_admin','office','lead'].includes(currentUser?.role) && activePlatform==='pds'
       ? [{icon:'✉️',label:'Email workspace',description:'Draft with Moses and review sent mail.',open:()=>renderBusinessEmail()}] : [];
@@ -18564,7 +18539,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const hubIntro=document.createElement('div');hubIntro.className='card pds-office-business-hub';hubIntro.innerHTML='<nav id="pdsBusinessCards" aria-label="Business Hub"></nav>';
     root.append(hubIntro);
     makeHubCards(hubIntro.querySelector('#pdsBusinessCards'),[
-      ...businessEmailCard(),
+      ...businessEmailCard(), ...customerPortalCard(),
       {icon:'📝',label:'Generator',description:'Create estimates, invoices or purchase orders.',open:()=>btnGen.click()},
       {icon:'📋',label:'Estimates',description:'Search and manage saved estimates.',open:()=>btnEst.click()},
       {icon:'🧾',label:'Invoices',description:'Search and manage saved invoices.',open:()=>btnInv.click()},
@@ -19512,6 +19487,43 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       <div id="dl_list" style="display:grid; gap:8px; margin-top:12px;"></div>
     `;
     card.classList.add('pds635-door');
+    if (['office', 'office_admin'].includes(currentUser?.role)) {
+      const compile = document.createElement('button');
+      compile.type = 'button'; compile.className = 'btn';
+      compile.textContent = 'Moses opening history';
+      card.querySelector('h3').after(compile);
+      compile.onclick = () => openDrawer('Moses opening history', body => {
+        let page = 0;
+        async function show() {
+          try {
+            const result = await fetchJSON('/door-logs/compilation?offset='+page);
+            if (!body.isConnected) return;
+            body.replaceChildren();
+            const info = document.createElement('p');
+            info.textContent = result.updated
+              ? result.current_jobs+' jobs checked · '+result.linked+' linked sources · '+result.review_count+' to review'
+              : 'Preparing current job histories…';
+            const sync = document.createElement('button'); sync.type='button'; sync.className='btn'; sync.textContent='Check for updates';
+            sync.onclick=async()=>{sync.disabled=true;try{await fetchJSON('/door-logs/compilation',{method:'POST'});info.textContent='Checking current jobs…';setTimeout(()=>{if(body.isConnected){show();load();}},1200);}
+              catch(error){info.textContent=error.message;sync.disabled=false;}};
+            body.append(info,sync);
+            if(result.pending){info.append(' · Checking for changes');}
+            for(const item of result.review){
+              const row=document.createElement('button');row.type='button';row.className='btn pds649-report-link';
+              row.textContent=[item.job_number,item.customer,item.location||item.address,item.reason].filter(Boolean).join(' · ');
+              row.onclick=()=>openDoorHistoryJob(item);body.append(row);
+            }
+            if(page||page+result.review.length<result.review_count){
+              for(const [label,next] of [['Previous',page-40],['Next',page+40]]){
+                if(next<0||next>=result.review_count)continue;
+                const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=label;btn.onclick=()=>{page=next;show();};body.append(btn);
+              }
+            }
+          } catch(error) { body.textContent='Could not load opening history. '+error.message; }
+        }
+        show();
+      });
+    }
     const editor=card.querySelector('#dl_editor'),photoInput=card.querySelector('#dl_photos');
     card.querySelector('#dl_search').value=typeof initialSearch==='string'?initialSearch:'';
     editor.open=intake===true;
@@ -19599,7 +19611,10 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const history = Array.isArray(item.history) ? item.history : [];
       const historyText = history.map(entry => [entry.job_number, entry.technician, entry.date, entry.summary, entry.parts_used, entry.recommendations, entry.door_location, entry.door_type].join(" ")).join(" ");
       const hay = [item.customer, item.address, item.project, item.job_number, item.door_location, item.door_id, item.door_type, item.manufacturer, item.model, item.serial_number, item.notes, historyText].join(" ").toLowerCase();
-      return !q || q.split(/\s+/).every(token=>hay.includes(token));
+      const aliases = {main:'front',back:'rear',street:'st',avenue:'ave',road:'rd',lane:'ln',drive:'dr',suite:'ste'};
+      const normalized = value => value.replace(/\b[a-z]+\b/g,word => aliases[word] || word);
+      const searchText = normalized(hay);
+      return !q || normalized(q).split(/\s+/).every(token=>searchText.includes(token));
     }
     async function openDoorHistoryJob(entry) {
       if (!entry || !entry.job_id) return;
@@ -19624,7 +19639,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         const historyHtml = history.length ? history.map((entry, index) => `
           <div style="border-top:1px solid #e5e7eb; padding:10px 0; margin-top:${index ? 0 : 8}px;">
             <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-              <strong>${escapeHtml(entry.date || "Service Visit")}</strong>
+              <strong>${escapeHtml((entry.source_type === "job_scope" ? "Requested work · " : "") + (entry.date || "Service visit"))}</strong>
               <span class="badge">${escapeHtml(entry.job_number || "No Job #")}</span>
             </div>
             <div class="hint">Technician: ${escapeHtml(entry.technician || "—")}</div>

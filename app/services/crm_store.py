@@ -145,6 +145,7 @@ class CRMStore:
                 "billing_address": str(payload.get("billing_address") or "").strip(),
                 "payment_terms": str(payload.get("payment_terms") or "").strip(),
                 "invoice_email": str(payload.get("invoice_email") or "").strip(),
+                "invoice_cc": str(payload.get("invoice_cc") or "").strip(),
                 "notes": str(payload.get("notes") or "").strip(),
             }
             if lead_setup_id:
@@ -159,7 +160,7 @@ class CRMStore:
             items = self._load_items(self.customers_path)
             for item in items:
                 if str(item.get("id")) == str(item_id):
-                    for key in ["company_name", "address", "city", "state", "zip_code", "phone_number", "email", "invoice_email", "billing_address", "payment_terms", "notes"]:
+                    for key in ["company_name", "address", "city", "state", "zip_code", "phone_number", "email", "invoice_email", "invoice_cc", "billing_address", "payment_terms", "notes"]:
                         if key in payload:
                             item[key] = str(payload.get(key) or "").strip()
                     self._save_items(self.customers_path, items)

@@ -501,3 +501,187 @@ def test_estimate_without_site_contact_uses_primary_and_never_guesses_ap(setup_p
     assert sent[-1]["to"] == account["email"]
     app.crm_store.update_customer(account["id"], dict(email=""))
     assert client.post(url, headers=OFF).status_code == 409
+
+
+OFFICE_VIEW = "/pds-office/portal-manager"
+PM_ADMIN = {"role": "office_admin", "X-PDS-Portal-Office": "1", "actor": "office-a"}
+PM_STAFF = {"role": "office", "X-PDS-Portal-Office": "1", "actor": "staff-a"}
+
+
+def test_manager_counts_successful_verifications_and_shows_both_views(setup_portal):
+    client, accounts, sent = setup_portal
+    customer = accounts[0][0]
+    email = customer["email"]
+    assert client.get(OFFICE_VIEW).status_code == 401
+    assert client.get(OFFICE_VIEW, headers={"role": "lead"}).status_code == 403
+    initial = client.get(OFFICE_VIEW, headers=PM_STAFF)
+    assert initial.is_success and initial.headers["cache-control"] == "no-store"
+    assert initial.json()["verified"] == 0 and initial.json()["public_url"] == BASE + PORT
+    assert client.post(PORT + "/login", json={"email": email}).is_success
+    assert client.get(OFFICE_VIEW, headers=PM_ADMIN).json()["newest"] == []
+    for _ in range(2):
+        sign(client, sent, email)
+    summary = client.get(OFFICE_VIEW, headers=PM_STAFF).json()
+    assert summary["verified"] == summary["new_30d"] == 1
+    assert summary["recent"][0]["sign_ins"] == 2 and not summary["can_manage"]
+    assert summary["recent"][0]["company"] == customer["company_name"]
+
+
+def test_manager_preview_maps_to_exact_mailbox_and_company_without_customer_actions(
+    setup_portal, monkeypatch
+):
+    client, accounts, sent = setup_portal
+    customer, job, invoice = accounts[0]
+    ap = customer["invoice_email"]
+    issue(client, invoice, {"to": ap, "cc": customer["email"]})
+    monkeypatch.setattr(
+        portal,
+        "invoice_data",
+        lambda *args: {
+            "balance": "45.00",
+            "pay_url": "https://connect.intuit.com/portal/app/CommerceNetwork/view/secret-link",
+        },
+    )
+    assert client.get("/pds-office/portal-preview").status_code == 401
+    assert client.get("/pds-office/portal-preview", headers=PM_STAFF).status_code == 200
+    for email in (customer["email"], ap):
+        subject = {"email": email, "customer_id": customer["id"]}
+        lookup = client.post(OFFICE_VIEW + "/lookup", json={"email": email}, headers=PM_STAFF).json()
+        assert [row["customer_id"] for row in lookup["items"]] == [customer["id"]]
+        res = client.post(OFFICE_VIEW + "/preview", json=subject, headers=PM_STAFF)
+        assert res.is_success, res.text
+        assert len(res.json()["documents"]) == (1 if email == ap else 0)
+        assert [j["id"] for j in res.json()["jobs"]] == [job["id"]]
+        assert all(key not in res.text for key in ("csrf", "download", "secret-link", "pay_url", "PRIVATE"))
+        assert "set-cookie" not in res.headers
+        res = client.post(
+            OFFICE_VIEW + "/preview",
+            json={**subject, "customer_id": accounts[1][0]["id"]},
+            headers=PM_STAFF,
+        )
+        assert res.status_code == 404
+    assert client.get(PORT + "/me").status_code == 401
+    assert len(sent) == 1
+    history = client.get(OFFICE_VIEW, headers=PM_ADMIN).json()["activity"]
+    assert len(history) == 2 and all(
+        r["actor"] == "staff-a" and r["action"] == "Viewed read-only preview" for r in history
+    )
+    monkeypatch.delenv("PDS_CUSTOMER_PORTAL_ORIGIN")
+    assert client.get(OFFICE_VIEW, headers=PM_STAFF).json()["public_url"] == ""
+    assert client.get(PORT).status_code == 404
+    assert client.get("/pds-office/portal-preview", headers=PM_STAFF).status_code == 200
+
+
+def test_pause_mailbox_scoped_to_company_including_preissued_tokens_and_restore(setup_portal):
+    client, accounts, sent = setup_portal
+    account, other = accounts[0][0], accounts[1][0]
+    email = "shared-ap@example.test"
+    for company in [account, other]:
+        client.app.state.crm_store.update_customer(company["id"], dict(invoice_email=email))
+
+    def links():
+        assert client.post(PORT + "/login", json=dict(email=email)).is_success
+        body = sent[-1]["text"]
+        return {
+            company["id"]: body.split(company["company_name"] + "\n" + BASE + PORT + "#token=")[1].split()[
+                0
+            ]
+            for company in [account, other]
+            if company["company_name"] + "\n" in body
+        }
+
+    tokens = links()
+    assert client.post(PORT + "/verify", json=dict(token=tokens[account["id"]])).is_success
+    tokens = links()
+    subject = dict(customer_id=account["id"], email=email, paused=True)
+    for headers in ({}, PM_STAFF, OFF, {**PM_ADMIN, "origin": "https://other.example.test"}):
+        assert client.post(OFFICE_VIEW + "/access", json=subject, headers=headers).status_code in (401, 403)
+    for _ in range(2):
+        assert client.post(OFFICE_VIEW + "/access", json=subject, headers=PM_ADMIN).json() == {
+            "paused": True
+        }
+    assert client.get(PORT + "/me").status_code == 401
+    assert client.post(PORT + "/verify", json={"token": tokens[account["id"]]}).status_code == 401
+    assert client.post(PORT + "/verify", json={"token": tokens[other["id"]]}).is_success
+    assert client.get(PORT + "/me").json()["company"] == other["company_name"]
+    assert set(links()) == {other["id"]}
+    assert client.post(OFFICE_VIEW + "/preview", json=subject, headers=PM_ADMIN).status_code == 404
+    state = client.get(OFFICE_VIEW, headers=PM_ADMIN).json()
+    assert len(state["paused"]) == 1 and len(state["activity"]) == 1
+    assert client.post(
+        OFFICE_VIEW + "/access", json=dict(subject, paused=False), headers=PM_ADMIN
+    ).is_success
+    assert set(links()) == {account["id"], other["id"]}
+
+
+def test_portal_dialogue_followup_document_scope_ambiguous_move_and_confirm(setup_portal):
+    client, accounts, sent = setup_portal
+    app = client.app.state
+    customer, first, doc = accounts[0]
+    other_job = app.calendar_store.create_job(
+        dict(
+            customer=customer["company_name"],
+            customer_id=customer["id"],
+            email=customer["email"],
+            address="165 Cypress Way",
+            job_number="1226-10",
+            date="2026-12-03",
+        )
+    )
+    other_doc = app.documents_store.create_pdf(
+        "invoice",
+        dict(
+            customer=customer["company_name"],
+            customer_id=customer["id"],
+            job_id=other_job["id"],
+            job_number=other_job["job_number"],
+            items=[dict(description="Patch hinge", qty=1, rate=30)],
+        ),
+    )
+    for issued in [doc, other_doc]:
+        issue(client, issued, dict(to=customer["email"]))
+    me, hdr = sign(client, sent, customer["email"])
+
+    def ask(text, context=""):
+        response = client.post(PORT + "/moses", json=dict(text=text, context=context), headers=hdr)
+        assert response.is_success, response.text
+        return response.json()
+
+    focused = ask("When is work order " + other_job["job_number"] + " scheduled?")
+    assert other_job["address"] in focused["reply"] and first["address"] not in focused["reply"]
+    docs = ask("Is there an invoice for that?", focused["context"])
+    assert other_doc["number"] in docs["reply"] and doc["number"] not in docs["reply"]
+    change = ask("Could you push that back to Friday?", docs["context"])
+    assert change["draft"]["job_id"] == other_job["id"] and "Friday" in change["draft"]["details"]
+    assert ask("How about Tuesday instead?", focused["context"])["draft"]["job_id"] == other_job["id"]
+    missing = ask("Move the appointment at 909 Missing Street to Thursday", focused["context"])
+    assert "draft" not in missing and "could not find" in missing["reply"]
+    options = ask("Move our appointment to Friday afternoon")
+    assert "Which work order" in options["reply"] and "draft" not in options
+    listed_second = options["reply"].splitlines()[2].split(" · ")[0].split(". ")[1]
+    chosen = ask("The second one", options["context"])
+    target = next(j for j in me["jobs"] if j["number"] == listed_second)
+    assert chosen["draft"]["job_id"] == target["id"] and "Friday afternoon" in chosen["draft"]["details"]
+    assert not client.get(PORT + "/me").json()["requests"]
+    confirm = client.post(
+        PORT + "/requests", json=dict(**chosen["draft"], request_key=uuid4().hex), headers=hdr
+    )
+    assert confirm.is_success and confirm.json()["job_id"] == target["id"]
+    assert len(client.get(PORT + "/me").json()["requests"]) == 1
+    assert ask("Start over", focused["context"])["context"] == ""
+    assert "draft" not in ask("Move it to 0199-789", focused["context"])
+    tampered = (
+        focused["context"][:5] + ("A" if focused["context"][5] != "A" else "B") + focused["context"][6:]
+    )
+    assert "draft" not in ask("Move it to Friday", tampered)
+    client.post(PORT + "/logout", json={}, headers=hdr)
+    assert (
+        client.post(
+            PORT + "/moses", json=dict(text="Move it", context=focused["context"]), headers=hdr
+        ).status_code
+        == 401
+    )
+    _, hdr = sign(client, sent, accounts[1][0]["email"])
+    fresh = ask("Move it to Friday", focused["context"])
+    assert "no longer selected" in fresh["reply"] and "draft" not in fresh
+    assert other_job["address"] not in str(fresh)

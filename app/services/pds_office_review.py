@@ -10,20 +10,34 @@ def words(value):
 
 def door_answer(request, message, upload):
     from app.routers.pds_scheduling import _identity
-    _identity(request)
+    _, role = _identity(request)
+    if re.search(r"\b(?:compile|refresh|sync|rebuild)\b", message, re.I):
+        if role not in ("office_admin", "office"):
+            raise HTTPException(403, "PDS office sign-in required to refresh opening histories.")
+        compiler = request.app.state.door_compiler
+        compiler.wake.set()
+        report = compiler.status()
+        summary = (f' The last check linked {report["linked"]} sources and left {report["review_count"]} for review.'
+                   if report["updated"] else "")
+        return dict(answer="I queued a check of current PDS jobs and field forms."+summary,
+                    navigation=[dict(target="door_records",label="Open Door Records")])
     intake = re.search(r"\b(?:create|new|add|draft|record this|document this|upload|fill out|fill in)\b",message,re.I)
     if intake or upload:
         return dict(answer="I can prepare the opening from your notes or a photo. Review the fields and choose Save Door Record when ready.",
                     upload_prompt=not bool(upload), upload_message=message,
                     navigation=[dict(target="door_records",label="Review opening draft",intake=True,source=message)])
-    stop=set("who when what was is has can you please find show me look up the for of at in on do have all our saved door doors opening openings record records history service last serviced tell about with and".split())
-    query=[w for w in words(message) if w not in stop]
+    from app.services.pds_door_compilation import LOCATION_WORDS, STREET_WORDS
+    def normalize(token):
+        return STREET_WORDS.get(token, LOCATION_WORDS.get(token, token))
+    stop=set("did done work entrances entrance entry who when what was is has can you please find show me look up the for of at in on do have all our saved door doors opening openings record records history service last serviced tell about with and".split())
+    query=[normalize(w) for w in words(message) if w not in stop]
     rows=request.app.state.door_logs_store.load()
     selected=[]
     for r in rows:
         text=" ".join(str(r.get(k) or "") for k in ("customer","address","door_location","door_id","door_type","serial_number","model","manufacturer","job_number","notes","project"))
         text+=" "+" ".join(str(entry.get(k) or "") for entry in r.get("history",[]) for k in ("job_number","date","summary","technician","recommendations"))
-        if all(w in " ".join(words(text)) for w in query):
+        normalized = set(normalize(w) for w in words(text))
+        if all(w in normalized for w in query):
             selected.append(r)
     answer=f"{len(selected)} matching opening"+("" if len(selected)==1 else "s")+"."
     for r in selected[:6]:

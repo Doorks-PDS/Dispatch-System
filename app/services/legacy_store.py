@@ -70,6 +70,7 @@ class LegacyStore:
         rows.extend(self._load_csv(first_existing_data_path(self.project_root, "jobs.csv"), "JOBS"))
         rows.extend(self._load_csv(first_existing_data_path(self.project_root, "tech_notes.csv"), "TECH_NOTES"))
         self.records = self._merge_rows(rows)
+        self.generation = getattr(self, "generation", 0) + 1
 
     def all(self) -> List[Dict[str, Any]]:
         return [dict(r) for r in self.records]

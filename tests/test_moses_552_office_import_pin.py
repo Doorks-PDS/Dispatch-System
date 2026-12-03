@@ -47,7 +47,8 @@ def test_server_throttles_incorrect_pin_attempts(monkeypatch,tmp_path):
     assert error.value.status_code==429
 
 
-def test_import_adds_only_new_customers_contacts_addresses_and_service_vendors(tmp_path):
+def test_import_adds_only_new_customers_contacts_addresses_and_service_vendors(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOORKS_DATA_DIR", str(tmp_path))
     request=req(tmp_path)
     store=request.app.state.crm_store
     existing=store.create_customer({'company_name':'The Irvine Company','phone_number':'unchanged'})
@@ -95,6 +96,6 @@ def test_ui_uses_masked_numeric_pin_and_reviewed_import_destinations():
     assert "alternateUpload.textContent='Alternate'" in text
     assert "input.type='password';input.inputMode='numeric'" in text
     assert "requestMaskedOfficePin(\"Accounting Hub\")" in text
-    assert "ensurePdsOfficeReportPin(\"Roll Up Data\")" in text
+    assert 'ensurePdsOfficeReportPin("Roll Up Data", true)' in text
     assert "ensurePdsOfficeReportPin(\"Payroll\", true)" in text
     assert 'can_import_records' in text and 'importable_kinds' in text

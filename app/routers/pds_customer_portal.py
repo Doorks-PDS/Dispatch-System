@@ -4,8 +4,8 @@ from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel, Field
-from app.services import pds_customer_portal as portal
+from pydantic import BaseModel, Field, StrictBool
+from app.services import pds_customer_portal as portal, pds_portal_office
 
 router = APIRouter()
 PRIVATE = {
@@ -27,6 +27,7 @@ class Token(BaseModel):
 
 
 class Message(BaseModel):
+    context: str = Field(default="", max_length=16000)
     text: str = Field(min_length=1, max_length=2000)
 
 
@@ -124,7 +125,7 @@ def moses(request: Request, payload: Message):
     p = portal.principal(request, True)
     if not portal.limit(request, "chat:" + p["email"], 45):
         raise HTTPException(429, "Please wait before asking Moses again.")
-    return JSONResponse(portal.chat(request, p, payload.text.strip()), headers=PRIVATE)
+    return JSONResponse(portal.chat(request, p, payload.text.strip(), payload.context), headers=PRIVATE)
 
 
 @router.post("/pds-portal/requests")
@@ -206,3 +207,62 @@ def resolve(request: Request, ident: str, payload: Decision):
         if not change.rowcount:
             raise HTTPException(409, "This request was already reviewed.")
     return {"status": payload.status}
+
+
+class PreviewRecipient(Mailbox):
+    customer_id: str = Field(min_length=1, max_length=100)
+
+
+class PortalAccess(PreviewRecipient):
+    paused: StrictBool
+
+
+def office_write(request):
+    from urllib.parse import urlsplit
+
+    office(request)
+    try:
+        source = urlsplit(request.headers.get("origin", ""))
+    except ValueError:
+        raise HTTPException(403, "Open the customer portal manager in your PDS workspace.")
+    if (
+        source.scheme not in {"https", "http"}
+        or source.netloc != request.headers.get("host")
+        or request.headers.get("X-PDS-Portal-Office") != "1"
+        or request.headers.get("content-type", "").split(";")[0] != "application/json"
+    ):
+        raise HTTPException(403, "Open the customer portal manager in your PDS workspace.")
+
+
+@router.get("/pds-office/portal-manager")
+def portal_manager(request: Request):
+    office(request)
+    return JSONResponse(pds_portal_office.overview(request), headers=PRIVATE)
+
+
+@router.post("/pds-office/portal-manager/lookup")
+def portal_accounts(request: Request, payload: Mailbox):
+    office_write(request)
+    return JSONResponse(pds_portal_office.lookup(request, payload.email), headers=PRIVATE)
+
+
+@router.post("/pds-office/portal-manager/access")
+def portal_access(request: Request, payload: PortalAccess):
+    office_write(request)
+    if request.state.auth_role != "office_admin":
+        raise HTTPException(403, "A PDS office admin can change portal access.")
+    return JSONResponse(pds_portal_office.set_access(request, payload), headers=PRIVATE)
+
+
+@router.get("/pds-office/portal-preview", include_in_schema=False)
+def portal_preview_page(request: Request):
+    office(request)
+    return FileResponse(
+        Path(__file__).resolve().parents[2] / "templates/pds_portal_650.html", headers=PRIVATE
+    )
+
+
+@router.post("/pds-office/portal-manager/preview")
+def portal_recipient_preview(request: Request, payload: PreviewRecipient):
+    office_write(request)
+    return JSONResponse(pds_portal_office.preview(request, payload), headers=PRIVATE)

@@ -320,7 +320,12 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
         raise HTTPException(422, 'Invalid recipient selection')
     recipients = recipients or {}
     to_list = _mailboxes(recipients.get('to', default_to), field='To')
-    cc_list = _mailboxes(recipients.get('cc', mail['cc']), field='CC')
+    default_cc = _mailboxes(mail['cc'], field='CC')
+    saved_cc = []
+    if kind == 'invoice' and not job.get('invoice_email'):
+        # A site-specific billing override replaces the company billing audience.
+        saved_cc = _mailboxes(account.get('invoice_cc'), field='Invoice CC')
+    cc_list = _mailboxes(recipients.get('cc', default_cc + saved_cc), field='CC')
     if not to_list:
         raise HTTPException(422, 'At least one To recipient is required')
     archive = 'estimates@prioritydoors.com' if kind == 'estimate' else 'invoice@prioritydoors.com'
@@ -331,7 +336,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
     if getattr(request.state, 'auth_role', None) == 'tech':
         if any(x.casefold() not in known for x in to_list + cc_list):
             known.update(x['email'].casefold() for x in _staff_contact_choices(request))
-        if any(x.casefold() not in known for x in to_list) or any(x.casefold() not in known | {archive} for x in cc_list):
+        if any(x.casefold() not in known for x in to_list) or any(x.casefold() not in known | {archive} | {v.casefold() for v in saved_cc} for x in cc_list):
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
     content = _email_content(kind, qb_number or str(doc['number']), customer, job)

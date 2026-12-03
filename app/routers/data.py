@@ -163,6 +163,8 @@ def rollup_data(
     request: Request = None,
     x_api_key: Optional[str] = Header(default=None),
 ):
+    from app.routers.pds_office_reports import require_rollup_pin
+    require_rollup_pin(request)
     _require_key(request, x_api_key)
     cal = _calendar(request)
 
@@ -237,6 +239,34 @@ def list_all_jobs(
 
     deduped.sort(key=sort_key)
     return {"ok": True, "jobs": display_jobs(request, deduped[: max(1, min(int(limit), 5000))])}
+
+
+@router.get("/job-pages")
+def job_pages(request: Request, q: str = "", page: int = 1, x_api_key: Optional[str] = Header(default=None)):
+    from app.services.pds_job_pages import history_page
+    _require_key(request, x_api_key)
+    return history_page(request, q, page)
+
+
+@router.get("/job-board")
+def job_board(request: Request, status: str = "", page: int = 1, assignments: bool = False, x_api_key: Optional[str] = Header(default=None)):
+    from app.services.pds_job_pages import board_page
+    _require_key(request, x_api_key)
+    return board_page(request, status, page, include_assignments=assignments and getattr(request.state,"auth_role",None) in {"office","office_admin","admin"})
+
+
+@router.get("/archived-ticket/{record_id}")
+def archived_ticket(request: Request, record_id: str, quick_read: bool = False, x_api_key: Optional[str] = Header(default=None)):
+    from app.services.pds_quick_read import quick_read as summarize
+    _require_key(request, x_api_key)
+    row = _legacy(request).get(record_id)
+    if not row:
+        raise HTTPException(404, "Archived ticket unavailable")
+    if quick_read:
+        from app.routers.pds_scheduling import _identity
+        _identity(request)
+        return {"sections": summarize(row)}
+    return {"job": display_jobs(request, [row])[0]}
 
 
 @router.get("/service-history/{job_id}")

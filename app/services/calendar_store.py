@@ -325,20 +325,21 @@ class CalendarStore:
 
     @transactional
     def _ensure_schema(self) -> None:
+        signature = self.listing_revision()
+        if getattr(self, "_schema_revision", None) == signature:
+            return
         base = self._base_schema()
-        cur = _read_json(self.path, base)
+        cur = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         if not isinstance(cur, dict):
-            cur = base
-        cur.setdefault("version", 3)
-        cur.setdefault("dispatch_counters", {})
-        cur.setdefault("sales_lead_counter", 100001)
-        cur.setdefault("jobs", [])
-        cur.setdefault("deleted_legacy_ids", [])
+            raise ValueError("calendar_jobs.json invalid")
+        changed = any(key not in cur for key in base)
+        for key, value in base.items():
+            cur.setdefault(key, value)
+        original_count = len(cur["jobs"]) if isinstance(cur["jobs"], list) else -1
         cur = self._merge_legacy_jobs(cur)
-
         jobs = cur.get("jobs", [])
         if isinstance(jobs, list):
-            changed = False
+            changed |= len(jobs) != original_count
             for job in jobs:
                 if not isinstance(job, dict):
                     continue
@@ -362,7 +363,18 @@ class CalendarStore:
             if changed:
                 cur["jobs"] = jobs
 
-        _write_json(self.path, cur)
+        if changed:
+            _write_json(self.path, cur)
+        self._schema_revision = self.listing_revision()
+
+    def listing_revision(self):
+        def revision(path):
+            try:
+                stat = path.stat()
+                return stat.st_ino, stat.st_size, stat.st_mtime_ns
+            except FileNotFoundError:
+                return None
+        return revision(self.path), revision(self.legacy_path)
 
     def _load(self) -> Dict[str, Any]:
         self._ensure_schema()
@@ -1051,6 +1063,7 @@ class CalendarStore:
 
             form = {
                 "form_kind": "recommendation" if j.get("kind") == "sales_lead" else "completion",
+                "door_record_mode": payload.get("door_record_mode") or "auto",
                 "id": form_id,
                 "date": form_date,
                 "created_at": _now_iso(),

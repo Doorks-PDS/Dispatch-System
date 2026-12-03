@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 import mimetypes
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, File, Header, HTTPException, Request, UploadFile, Query
 from fastapi.responses import FileResponse
@@ -138,6 +138,7 @@ class CompletionCreate(BaseModel):
     form_date: Optional[str] = ""
     technician_name: Optional[str] = ""
     door_type: Optional[str] = ""
+    door_record_mode: Literal["auto", "skip", "existing", "new"] = "auto"
     door_location: Optional[str] = ""
 
     time_in: Optional[str] = ""
@@ -374,4 +375,4 @@ def quick_read(request: Request, job_id: str):
     if request.session.get("active_platform") != "pds" or not getattr(request.state, "auth_user", None):
         raise HTTPException(403, "Open the PDS workspace to read this ticket.")
     job = get_job(request, job_id, None)["job"]
-    return {"job_id": job_id, "sections": summarize(job)}
+    return {"job_id": job_id, "sections": summarize(job, photo_links=True)}

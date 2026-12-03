@@ -124,6 +124,56 @@ def all_visible(request):
     return rows,problems
 
 
+CLAIM_NUMBER = re.compile(r"\b(?:SL[- ]?)?\d{4}-\d{1,6}\b", re.I)
+DETAIL_QUESTIONS = {
+    "Technicians on record": r"who (?:was (?:there|on site)|(?:was|were) the tech(?:nician)?s?|worked (?:on (?:it|that)|there))",
+    "Time on site": r"(?:what (?:were (?:their|the) (?:times|hours)|time (?:did they (?:arrive|leave|start|finish)|were they there))|how long (?:did (?:it|they) (?:take|stay)|were they (?:there|on site)))",
+    "Site contact": r"who (?:was|is) (?:the |our )?(?:site )?contact",
+    "Parts used": r"(?:what|which) parts (?:were (?:used|installed)|did (?:we|they) (?:use|install))",
+    "Photos on file": r"(?:any (?:photos|pictures|images)|(?:are|were) there (?:any )?(?:photos|pictures|images))",
+    "Recommendation": r"(?:any recommendations|what (?:did (?:they|we) recommend|was recommended))",
+}
+def detail_question(text):
+    msg = re.sub(r"^(?:and |okay[, ]+|how about )+", "", text.strip(), flags=re.I)
+    if re.fullmatch(r"(?:give me (?:a |the )?|show (?:me )?a |can (?:i get|you give me) a )?quick read(?: (?:on |of |for )?(?:(?:this|that|the) )?(?:ticket|job|work order)?[ #]*(?:SL[- ]?)?\d{4}-\d{1,6}| (?:on |of |for )?(?:this|that) (?:ticket|job|work order))?[?.! ]*", msg, re.I):
+        return "all"
+    for label, pattern in DETAIL_QUESTIONS.items():
+        if re.fullmatch(pattern + r"(?: (?:on|for|at|from) (?:(?:that|the|this) )?(?:job|ticket|work order|visit)(?:[ #]+(?:SL[- ]?)?\d{4}-\d{1,6})?)?[?.! ]*", msg, re.I):
+            return label
+    return ""
+
+
+def read_ticket_details(request, message, previous, pointer, label):
+    from app.services.pds_quick_read import quick_read, field_details, passages
+    rows, _ = all_visible(request)
+    number_match = CLAIM_NUMBER.search(message)
+    if number_match:
+        target = number_match[0].casefold()
+        found = [j for j in rows if number(j).casefold()==target]
+    elif pointer:
+        found = [j for j in rows if j["_origin"]=="current" and j.get("id")==pointer]
+    else:
+        reference = previous.get("single")
+        found = [j for j in rows if reference and ticket_ref(j)==reference]
+    if len(found)!=1:
+        return {"answer":"Which job number should I use? You can also open the ticket and ask again.","navigation":[]}, {}
+    job = found[0]
+    if label=="all":
+        sections=quick_read(job)
+    elif label=="Recommendation":
+        sections=[{"label":label,"text":v} for v in passages(job).get(label, [])[:3]]
+    else:
+        sections=[s for s in field_details(job) if s["label"]==label]
+    lines=[f"{customer(job)} · #{number(job)} · {job.get('address') or 'Address unrecorded'}"]
+    lines.extend(s["label"] + ": " + s["text"] for s in sections)
+    if not sections:
+        lines.append("The saved ticket has no " + (label.lower() if label!="all" else "field details") + " recorded.")
+    ref=ticket_ref(job)
+    nav=({"target":"job","history_ticket":True,"job_id":job["id"]} if ref[0]=="current" else
+         {"target":"all_jobs","record_id":ref[1],"query":number(job)})
+    return {"answer":"\n".join(lines),"navigation":[dict(nav,label="Open ticket")]}, {"single":ref,"refs":[ref],"terms":[]}
+
+
 def lookup(request, message, previous, pointer=""):
     from app.services.pds_tax_report import tax_details
     today=office_today()

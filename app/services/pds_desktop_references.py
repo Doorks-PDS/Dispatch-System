@@ -44,10 +44,10 @@ def document_aliases(request):
     return result
 
 
-def annotate_jobs(request, jobs):
+def job_reference_map(request):
     aliases = document_aliases(request)
     if not aliases:
-        return
+        return {}
     # Older Desktop receipts predate the job ID snapshot. Resolve using the saved document's ID.
     if any(key.startswith("invoice:") and not ref["job_id"] for key,ref in aliases.items()):
         docs = request.app.state.documents_store.list_documents()
@@ -59,6 +59,11 @@ def annotate_jobs(request, jobs):
         if ref["job_id"]:
             kind, local = key.split(":",1)
             by_job[ref["job_id"]].append(dict(kind=kind, local=local, number=ref["number"], confirmed=ref["confirmed"]))
+    return by_job
+
+
+def annotate_jobs(request, jobs):
+    by_job = job_reference_map(request)
     for job in jobs:
         job_id = str(job.get("id") or "")
         if job.get("source") == "CURRENT" and job_id in by_job:

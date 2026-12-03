@@ -1,6 +1,6 @@
-from fastapi import APIRouter, HTTPException, Request, File, Form, UploadFile
+from fastapi import APIRouter, HTTPException, Request, File, Form, Query, UploadFile
 
-from app.routers.pds_scheduling import _identity
+from app.routers.pds_scheduling import _dispatcher, _identity
 from fastapi.responses import FileResponse
 from pathlib import Path
 import re
@@ -81,10 +81,26 @@ def list_logs(request: Request):
     return request.app.state.door_logs_store.load()
 
 
+@router.get("/door-logs/compilation")
+def compilation(request: Request, offset: int = Query(0, ge=0)):
+    _dispatcher(request)
+    return request.app.state.door_compiler.status(offset)
+
+
+@router.post("/door-logs/compilation")
+def refresh_compilation(request: Request):
+    _dispatcher(request)
+    compiler = request.app.state.door_compiler
+    compiler.wake.set()
+    return {"queued": True}
+
+
 @router.post("/door-logs")
 def create_log(data: dict, request: Request):
     user, _ = _identity(request)
-    entry = {k:v for k,v in data.items() if k not in {"photos","id","created_at","updated_at"}}
+    entry = {k:v for k,v in data.items() if k not in {"photos","id","created_at","updated_at","compiled_opening","compiled_summary"}}
+    if "history" in entry:
+        entry["history"] = [{k: v for k, v in h.items() if k != "compiled"} for h in (entry["history"] or []) if isinstance(h, dict)]
     entry["created_by_name"] = user.get("name") or user.get("username") or ""
     return request.app.state.door_logs_store.create(entry)
 
@@ -93,7 +109,7 @@ def create_log(data: dict, request: Request):
 def update_log(log_id: str, data: dict, request: Request):
     _identity(request)
     try:
-        return request.app.state.door_logs_store.update(log_id, {k:v for k,v in data.items() if k not in {"photos","id","created_at","updated_at","history","created_by_name"}})
+        return request.app.state.door_logs_store.update(log_id, {k:v for k,v in data.items() if k not in {"photos","id","created_at","updated_at","history","created_by_name","compiled_opening","compiled_summary"}})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -102,7 +118,7 @@ def update_log(log_id: str, data: dict, request: Request):
 def append_history(log_id: str, data: dict, request: Request):
     _identity(request)
     try:
-        return request.app.state.door_logs_store.append_history(log_id, data)
+        return request.app.state.door_logs_store.append_history(log_id, {k:v for k,v in data.items() if k != "compiled"})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

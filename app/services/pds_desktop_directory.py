@@ -76,7 +76,7 @@ def query(session):
         tags = items.READ_FIELDS
     else:
         tags = ['ListID','Name','IsActive','CompanyName','Contact','Phone','Email']
-        tags += ['FullName','Sublevel','ParentRef','BillAddress'] if entity == 'Customer' else ['VendorAddress']
+        tags += ['FullName','Sublevel','ParentRef','BillAddress','Cc'] if entity == 'Customer' else ['VendorAddress']
     for tag in tags:
         ET.SubElement(rq, 'IncludeRetElement').text = tag
     return pds_qbxml.serialize(root)
@@ -97,7 +97,7 @@ def _entry(ret, entity):
     lines += [', '.join(filter(None,[value(addr+'City'), ' '.join(filter(None,[value(addr+'State'),value(addr+'PostalCode')]))])),
               value(addr+'Country')]
     return {'id':identifier,'name':name,'company':value('CompanyName'),'contact':value('Contact'),
-            'email':value('Email'),'phone':value('Phone'),'address':'\n'.join(filter(None,lines))}
+            'email':value('Email'), **({'cc':value('Cc')} if entity == 'Customer' else {}), 'phone':value('Phone'),'address':'\n'.join(filter(None,lines))}
 
 
 def consume(request, record, session, root):

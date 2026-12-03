@@ -3,7 +3,7 @@ from xml.etree.ElementTree import ParseError
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
 
 from app.services import pds_qbwc as desktop
@@ -11,6 +11,7 @@ from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
 from app.services import pds_desktop_posting as posting
 from app.services import pds_desktop_items as items
+from app.services import pds_billing_import
 
 router = APIRouter(prefix='/desktop')
 PRIVATE = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
@@ -90,6 +91,7 @@ class SelectedEntry(BaseModel):
 
 
 class Link(SelectedEntry):
+    copy_billing: StrictBool = False
     previous: str = Field(max_length=64)
     name: str = Field(min_length=1, max_length=512)
 
@@ -114,7 +116,10 @@ def search_directory(kind: DirectoryKind, request: Request, local: str = '', ter
 
 @router.post('/directory/{kind}/link')
 def link_entry(kind: DirectoryKind, payload: Link, request: Request):
-    return JSONResponse(directory.approve(request, kind, **payload.model_dump()), headers=PRIVATE)
+    result = directory.approve(request, kind, **payload.model_dump(exclude={"copy_billing"}))
+    if kind == "customers" and payload.copy_billing:
+        result["billing"] = pds_billing_import.fill_for_link(request, payload.local, payload.run, payload.remote)
+    return JSONResponse(result, headers=PRIVATE)
 
 
 @router.post('/directory/{kind}/contacts')
@@ -195,7 +200,6 @@ def cancel_posting(kind: DocumentKind, number: str, payload: NumberSelection, re
     return JSONResponse(posting.cancel(request,kind,number,payload.check_id), headers=PRIVATE)
 
 from app.services import pds_desktop_masters as masters
-from pydantic import StrictBool
 
 MasterKind = Literal['customers','vendors','suppliers','parts']
 
@@ -278,3 +282,25 @@ def lead_customer_setup(request: Request,job_id: str,payload: LeadCustomer):
     if not payload.confirm:
         raise HTTPException(422,'Review and confirm the billing customer first.')
     return JSONResponse(lead_customer.promote(request,job_id,payload),headers=PRIVATE)
+
+
+class BillingPreview(BaseModel):
+    source: Literal["desktop", "csv"] = "desktop"
+    include_names: StrictBool = False
+    csv_text: str = Field(default="", max_length=2_000_000)
+
+
+class BillingApply(BillingPreview):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    selected: list[str] = Field(min_length=1, max_length=10000)
+    replace: list[str] = Field(default_factory=list, max_length=10000)
+
+
+@router.post("/billing/preview")
+def preview_billing(request: Request, payload: BillingPreview):
+    return JSONResponse(pds_billing_import.batch(request, payload), headers=PRIVATE)
+
+
+@router.post("/billing/apply")
+def apply_billing(request: Request, payload: BillingApply):
+    return JSONResponse(pds_billing_import.batch(request, payload, commit=True), headers=PRIVATE)

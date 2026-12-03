@@ -22,12 +22,12 @@ input[type=file]:focus-visible::file-selector-button{outline:2px solid #ab4d0b;o
 [data-report-tab=rollup] .jobrow,[data-report-tab=dashboard] .jobrow{border-left:3px solid #9cbab7}
 .overlay[data-office-stack] .drawer-bd>.btn{display:block;margin:.42rem 0;text-align:left}
 @media(max-width:700px){[data-report-tab=rollup]>div[style*="grid-template-columns"],[data-report-tab=dashboard]>div[style*="grid-template-columns"]{grid-template-columns:minmax(0,1fr)!important}}
-.pds649-books{color:#165c40!important;border-color:#97ccae!important;background:#e2f3e7!important}
-.pds649-books .pill{background:#dcf5e5!important;color:#165c40!important}
+.pds649-books{background:transparent!important}
+.pds649-books .pill{background:transparent!important;color:#236546!important}
 .pds649-todo{display:grid;gap:.85rem}.pds649-todo .card>:is(h3,h4):first-child{margin:0 0 .4rem}.pds649-todo .pds649-mytasks{margin:0;padding:.8rem 1rem}
 .pds649-clip-label::before{content:"";display:inline-block;width:1.15em;height:1.15em;vertical-align:middle;margin-right:.24rem;background:var(--pds-clip-icon) center/contain no-repeat}
 @font-face{font-family:PDSHeading;src:url('/static/fonts/Pacifico.woff') format('woff');font-weight:400;font-display:swap}
-body[data-platform=pds] .topbar .brand,.sidebar .pds649-script{font-family:PDSHeading,'Brush Script MT',cursive!important;font-weight:700;letter-spacing:.01em;text-transform:none;line-height:1.42}
+body[data-platform=pds] .topbar .brand{font-family:PDSHeading,'Brush Script MT',cursive!important;font-weight:700;letter-spacing:.01em;text-transform:none;line-height:1.42}
 #workspaceMosesBubble{background:radial-gradient(ellipse at 22% 12%,#92dfd4,#378c9b 31%,#28597c 66%,#173a62)!important;border:1px solid #35869a!important;box-shadow:0 3px 12px #214d7244,inset 0 1px 3px #fff9!important}
 .document-activity-stat[data-metric=supporting]{background:#efeafa;color:#593f80}
 [data-workspace-page="Payroll"] .card,[data-workspace-page="Receipts"] .card,[data-workspace-page="Saved Sign Offs"] .card,[data-workspace-page="PRIO Coin"] .card{border:1px solid #d4e0df;border-radius:13px}
@@ -61,3 +61,35 @@ body[data-platform=pds] .topbar .brand,.sidebar .pds649-script{font-family:PDSHe
   .pds649-dimensions{grid-template-columns:repeat(2,minmax(0,1fr))}
   .pds649-dimensions input{min-width:0}
 }
+
+@media(min-width:900px){
+  body[data-platform=pds] .topbar .brand{font-size:clamp(32px,2.6vw,36px)}
+}
+#pdsTakeoffFields [hidden]{display:none!important}
+#pdsTakeoffFields label{display:grid;align-content:start;gap:.3rem;min-width:0;font-size:.83rem;font-weight:650}
+#pdsTakeoffFields input{min-width:0}
+.pds-measure-tabs{display:flex;flex-wrap:wrap;gap:.3rem;grid-column:1/-1}
+.pds-measure-tabs .btn{min-height:34px;padding:.3rem .75rem;border-radius:.45rem}
+.pds-measure-tabs [aria-pressed=true]{border-color:#ae5219;background:#fff1e3;color:#784016}
+.pds649-elevation{background:#f3f1ed}
+.pds649-diagram[data-kind=frame] .pds649-elevation{
+  width:85px;border:0;border-top:6px double #487078;
+  background:linear-gradient(to right,#b6caca 0 14px,#55757a 14px 16px,transparent 16px calc(100% - 16px),#55757a calc(100% - 16px) calc(100% - 14px),#b6caca calc(100% - 14px))
+}
+.pds649-elevation [data-mark=S]{top:45%;right:-9px}
+.pds649-diagram[data-kind=glass] .pds649-elevation{border:2px solid #6b929a}
+.pds649-diagram .pds649-elevation button{width:auto;font:700 12px/1 sans-serif}
+.pds-takeoff-specs{border-block:1px solid #dfe6e5;padding:.6rem 0}
+.pds-takeoff-specs summary{cursor:pointer;color:#314d50;font-weight:650}
+.pds-takeoff-specs[open] .pds649-dimensions{margin:.75rem 0 .3rem;gap:.65rem}
+.payroll-period-controls{padding:.85rem 1rem;background:#f5f8f8;border:1px solid #d5e0df;border-radius:.7rem}
+.payroll-period-controls input{min-width:0}
+.pds-payroll-metric{padding:.7rem .9rem!important;font-variant-numeric:tabular-nums;box-shadow:none}
+.pds-payroll-label{font-size:.77rem;color:#4b6066;font-weight:650}
+.pds-payroll-value{font-size:1.48rem;font-weight:750;line-height:1.25;color:#243f43}
+.pds-payroll-metric .hint{margin-top:.2rem}
+@media(max-width:650px){
+  .payroll-period-controls{grid-template-columns:minmax(0,1fr)!important}
+  .pds-payroll-summary{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:.5rem!important}
+}
+.pds-job-pager{display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;margin:.5rem 0 .8rem}.pds-job-pager:empty{display:none}.pds-job-pager span{font-size:.85rem;font-variant-numeric:tabular-nums}

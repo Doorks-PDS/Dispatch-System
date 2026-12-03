@@ -2,9 +2,11 @@
   "use strict";
   const byId = id => document.getElementById(id);
   const portal = "/pds-portal";
+  const preview = location.pathname === "/pds-office/portal-preview";
   const sections = ["jobs", "documents", "requests"];
   const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
   let account = null;
+  let conversationContext = "";
   let generation = 0;
   let requestAttempt = null;
   let activeSection = "jobs";
@@ -58,6 +60,7 @@
   function signedOut(message = "") {
     generation++;
     account = null;
+    conversationContext = "";
     requestAttempt = null;
     activeSection = "jobs";
     selectedSite = "";
@@ -204,6 +207,7 @@
       } else {
         el.append(node("p", job.date ? "Scheduled for " + date(job.date) : "No confirmed visit on file", "meta"));
       }
+      if (preview) return el;
       const actions = node("div", null, "actions");
       actions.append(action("Request schedule change", () => {
         startDraft({ kind: "reschedule", job_id: job.id, address: job.address, details: "" });
@@ -296,6 +300,53 @@
     renderJobs();
     renderDocuments();
   });
+  if (preview) {
+    byId("logout").hidden = true;
+    byId("new-service").hidden = true;
+    byId("request-form").hidden = true;
+    byId("moses-form").hidden = true;
+    document.querySelector(".assistant .intro").textContent = "Customers can ask Moses about these records when they sign in.";
+    const status = byId("preview-note");
+    status.hidden = false;
+    status.textContent = "Read-only office preview";
+    const selected = new URLSearchParams(location.hash.slice(1));
+    const subject = {customer_id:selected.get("customer"), email:selected.get("email")};
+    async function loadPreview() {
+      let data;
+      if (subject.customer_id || subject.email) {
+        const response = await fetch("/pds-office/portal-manager/preview", {
+          method:"POST", cache:"no-store", credentials:"same-origin",
+          headers:{"Content-Type":"application/json","X-PDS-Portal-Office":"1"}, body:JSON.stringify(subject)
+        });
+        if (!response.ok) throw new Error("This preview is unavailable. Check the contact’s access in the Business Hub.");
+        data = await response.json();
+        status.textContent = "Read-only office preview · " + data.email;
+      } else {
+        status.textContent = "Read-only office preview · Sample records";
+        data = {company:"Sample Property Group",email:"Site manager",jobs:[
+          {id:"demo",number:"DEMO-01",address:"120 Sample Street",status:"Scheduled",visits:[]}
+        ],documents:[{kind:"estimate",number:"DEMO-02",address:"120 Sample Street",job_number:"DEMO-01"}],
+          requests:[{kind:"reschedule",job_id:"demo",details:"Please move the visit to the afternoon.",status:"Awaiting office review"}]};
+      }
+      account = data;
+      byId("account").hidden = false;
+      byId("account-company").textContent = data.company;
+      byId("account-email").textContent = data.email;
+      updateSiteOptions();renderJobs();renderDocuments();renderRequests();
+      note("session-note");
+      showSection(activeSection, false);
+    }
+    const refresh = () => loadPreview().catch(error => {
+      account = null;byId("account").hidden = true;
+      for (const id of ["account-company","account-email","jobs-list","documents-list","requests-list","site-select","request-job"]) byId(id).replaceChildren();
+      note("session-note", error.message, true);
+    });
+    // Staff previews never bind customer write handlers or use a customer session.
+    refresh();
+    window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+    return;
+  }
   byId("new-service").addEventListener("click", () => startDraft({ kind: "dispatch" }));
   byId("request-kind").addEventListener("change", event => selectKind(event.target.value));
   byId("request-job").addEventListener("change", event => {
@@ -360,8 +411,9 @@
     const started = generation;
     note("moses-note", "Moses is checking…");
     try {
-      const result = await api("/moses", { text });
+      const result = await api("/moses", conversationContext ? {text,context:conversationContext} : {text});
       if (started !== generation) return;
+      conversationContext = result.context || "";
       message("You", text);
       message("Moses", result.reply || "Please try asking another way.");
       byId("moses-message").value = "";

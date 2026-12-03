@@ -519,7 +519,8 @@ def handle(request, payload):
         m=steps[0][1]
     office_reply = pds_office_review.answer(request, m, upload)
     from app.services import pds_service_history as service_history
-    kind = "office_lookup" if office_reply else intent(m) or ("attachment" if upload else "")
+    detail = service_history.detail_question(m) if not steps and not upload else ""
+    kind = "ticket_evidence" if detail else ("office_lookup" if office_reply else intent(m) or ("attachment" if upload else ""))
     semantic_fields = {}
     interpreted = False
     dated_lookup = not kind and schedule.lookup_intent(m)
@@ -637,8 +638,12 @@ def handle(request, payload):
             kind = "service_history"
             if not service_history.FOLLOW.search(m):
                 m += " for that job"
-        if kind in {"office_lookup","service_history"}:
-            if kind=="service_history":
+        if kind in {"office_lookup","service_history","ticket_evidence"}:
+            if kind=="ticket_evidence":
+                pointer=ctx.job_id or ("" if prior_history else state.get("last_job",""))
+                answer,memo=service_history.read_ticket_details(request,m,prior_history,pointer,detail)
+                state["service_history"]=memo
+            elif kind=="service_history":
                 answer, memo=service_history.lookup(request,m,prior_history,ctx.job_id)
                 state["service_history"]=memo
             else:

@@ -84,3 +84,30 @@ def employee_activity(request: Request, month: str, response: Response = None):
         response.headers['Cache-Control'] = 'private, no-store'
     from app.services.pds_employee_work import report
     return report(request, month)
+
+def require_rollup_pin(request):
+    if request.session.get("active_platform") != "pds" or not access(request)["unlocked"]:
+        raise HTTPException(403, "Roll Up Data requires the office report PIN")
+
+
+@router.get("/rollup")
+def rollup_month(request: Request, response: Response, month: str):
+    from datetime import date
+    from app.services.job_history import display_jobs
+    require_rollup_pin(request)
+    try:
+        if date.fromisoformat(month + "-01").strftime("%Y-%m") != month:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "Choose a month in YYYY-MM format")
+    response.headers["Cache-Control"] = "no-store"
+    jobs = []
+    for job in request.app.state.calendar_store.list_jobs():
+        forms = [f for f in job.get("completion_forms") or [] if isinstance(f, dict)
+                 and str(f.get("door_type") or "").lower() == "roll up"
+                 and str(f.get("date") or f.get("form_date") or f.get("created_at") or job.get("date") or job.get("created_at") or "").startswith(month)]
+        if forms:
+            jobs.append(dict(job, completion_forms=forms))
+    timecards = [row for row in request.app.state.timecards_store.list(limit=5000)
+                 if str(row.get("date") or row.get("created_at") or "").startswith(month)]
+    return {"month": month, "jobs": display_jobs(request, jobs), "timecards": timecards}

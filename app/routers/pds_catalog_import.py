@@ -26,9 +26,9 @@ router=APIRouter(prefix='/pds/import',tags=['PDS imports'])
 LOCK=RLock()
 FIELDS={
  'parts':('manufacturer','part_number','name','description','item_type','category','store_segment','price','supplier_rate','supplier','image_url','product_url','core_return_required','core_charge','store_inquiry_only','starting_quantity','list_price_reference','price_basis','image_reference_url','source_url','source_date','review_status','function','finish','notes','ship_weight_lb','ship_length_in','ship_width_in','ship_height_in','price_source_url','price_source_date','price_kind','price_unit','ship_profile','ship_profile_basis','verification_status'),
- 'customers':('company_name','address','city','state','zip_code','phone_number','email','invoice_email','notes'),
+ 'customers':('company_name','address','city','state','zip_code','phone_number','email','invoice_email','invoice_cc','notes'),
 }
-ALIASES={'brand':'manufacturer','mfg':'manufacturer','maker':'manufacturer','model':'part_number','model_number':'part_number','mpn':'part_number','manufacturer_part_number':'part_number','part':'part_number','sku':'part_number','item':'part_number','product_name':'name','item_name':'name','title':'name','details':'description','segment':'store_segment','storefront':'store_segment','section':'store_segment','retail_price':'price','customer_price':'price','cost':'supplier_rate','unit_cost':'supplier_rate','vendor':'supplier','weight_lb':'ship_weight_lb','length_in':'ship_length_in','width_in':'ship_width_in','height_in':'ship_height_in','company':'company_name','customer':'company_name','customer_name':'company_name','business_name':'company_name','name_customer':'company_name','phone':'phone_number','telephone':'phone_number','zip':'zip_code','postal_code':'zip_code','billing_email':'invoice_email','street':'address'}
+ALIASES={'brand':'manufacturer','mfg':'manufacturer','maker':'manufacturer','model':'part_number','model_number':'part_number','mpn':'part_number','manufacturer_part_number':'part_number','part':'part_number','sku':'part_number','item':'part_number','product_name':'name','item_name':'name','title':'name','details':'description','segment':'store_segment','storefront':'store_segment','section':'store_segment','retail_price':'price','customer_price':'price','cost':'supplier_rate','unit_cost':'supplier_rate','vendor':'supplier','weight_lb':'ship_weight_lb','length_in':'ship_length_in','width_in':'ship_width_in','height_in':'ship_height_in','company':'company_name','customer':'company_name','customer_name':'company_name','business_name':'company_name','name_customer':'company_name','phone':'phone_number','telephone':'phone_number','zip':'zip_code','postal_code':'zip_code','billing_email':'invoice_email','main_email':'invoice_email','quickbooks_email':'invoice_email','ap_email':'invoice_email','cc':'invoice_cc','cc_email':'invoice_cc','street':'address'}
 REFERENCE_FIELDS = ('list_price_reference','price_basis','image_reference_url','source_url','source_date',
                     'review_status','function','finish','notes','price_source_url','price_source_date',
                     'price_kind','price_unit','ship_profile','ship_profile_basis','verification_status')
@@ -200,6 +200,12 @@ def _clean_row(row,mapping,kind):
         return record
     if not record.get('company_name'):raise ValueError('Customer/company name required')
     if record.get('email') and ('@' not in record['email'] or len(record['email'])>254):raise ValueError('Invalid customer email')
+    if record.get('invoice_email') or record.get('invoice_cc'):
+        from app.services.pds_billing_import import parsed_fields
+        try:
+            record.update(parsed_fields(record.get('invoice_email', ''),record.get('invoice_cc', '')))
+        except HTTPException as exc:
+            raise ValueError(str(exc.detail)) from exc
     return record
 
 

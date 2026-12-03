@@ -80,6 +80,7 @@ from app.routers.receipts import router as receipts_router
 from app.routers.moses import router as moses_router
 from app.routers.moses_command import router as moses_command_router
 from app.services.door_logs_store import DoorLogsStore
+from app.services.pds_door_compilation import DoorCompiler
 from app.routers.door_logs import router as door_logs_router
 
 
@@ -213,6 +214,9 @@ app.state.saddleback_store = SaddlebackStore(PROJECT_ROOT)
 app.state.shared_settings_store = SharedSettingsStore(PROJECT_ROOT)
 app.state.document_approvals_store = DocumentApprovalsStore(PROJECT_ROOT)
 app.state.door_logs_store = DoorLogsStore(PROJECT_ROOT)
+app.state.door_compiler = DoorCompiler(app.state.calendar_store, app.state.door_logs_store)
+app.router.add_event_handler("startup", app.state.door_compiler.start)
+app.router.add_event_handler("shutdown", app.state.door_compiler.stop)
 app.state.pricing_store = PricingStore(PROJECT_ROOT)
 app.state.users_store.ensure_seed_user(**SEED_ADMIN)
 

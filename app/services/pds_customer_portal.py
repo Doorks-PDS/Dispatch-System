@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from app.services import moses_email_transport as transport, moses_pds_document_email as delivery
 from app.services import pds_desktop_directory as directory, pds_desktop_masters as masters
 from app.services import pds_desktop_numbers as numbers, pds_qbwc as desktop
+from app.services import pds_portal_context as dialogue
 from app.services.pds_conversation_tasks import office_today, language_fields
 from app.services.pds_visit_slot import awaits_crew, scheduled_visits, visit_slot
 
@@ -24,6 +25,12 @@ EMAIL = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS challenges(token TEXT PRIMARY KEY, email TEXT NOT NULL, customer TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, email TEXT NOT NULL, customer TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL, primary_access INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS verified_mailboxes(customer TEXT NOT NULL,email TEXT NOT NULL,
+ first_verified INTEGER NOT NULL,last_verified INTEGER NOT NULL,sign_ins INTEGER NOT NULL,PRIMARY KEY(customer,email));
+CREATE INDEX IF NOT EXISTS verified_by_last ON verified_mailboxes(last_verified);
+CREATE TABLE IF NOT EXISTS paused_access(customer TEXT NOT NULL,email TEXT NOT NULL,PRIMARY KEY(customer,email));
+CREATE TABLE IF NOT EXISTS office_history(id INTEGER PRIMARY KEY,created INTEGER NOT NULL,actor TEXT NOT NULL,
+ action TEXT NOT NULL,customer TEXT NOT NULL,email TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS limits(bucket TEXT PRIMARY KEY,window INTEGER NOT NULL,count INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,email TEXT NOT NULL, customer TEXT NOT NULL, retry TEXT NOT NULL,
  kind TEXT NOT NULL,job_id TEXT NOT NULL,address TEXT NOT NULL,details TEXT NOT NULL,status TEXT NOT NULL,
@@ -118,7 +125,7 @@ def mailboxes(value):
     }
 
 
-def memberships(request, email):
+def eligible_accounts(request, email):
     """Each verified mailbox signs into one company at a time. Membership grants no record access."""
     crm = request.app.state.crm_store
     customers = {r["id"]: r for r in crm.list_customers() if r.get("id")}
@@ -154,6 +161,23 @@ def memberships(request, email):
     return {cid: customers[cid] for cid in allowed if cid in customers}
 
 
+def memberships(request, email, connection=None):
+    accounts = eligible_accounts(request, email)
+    if not accounts:
+        return {}
+
+    def active(conn):
+        paused = {
+            row[0] for row in conn.execute("SELECT customer FROM paused_access WHERE email=?", (email,))
+        }
+        return {cid: customer for cid, customer in accounts.items() if cid not in paused}
+
+    if connection is not None:
+        return active(connection)
+    with db(request) as conn:
+        return active(conn)
+
+
 def email_fields(request, doc, job, recipients):
     base = origin()
     cid = doc.get("customer_id")
@@ -176,13 +200,20 @@ def mail_login(request, email, accounts):
     links = []
     keys = []
     with db(request) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         for cid, customer in sorted(accounts.items(), key=lambda pair: pair[1]["company_name"].casefold()):
+            if conn.execute(
+                "SELECT 1 FROM paused_access WHERE email=? AND customer=?", (email, cid)
+            ).fetchone():
+                continue
             token = secrets.token_urlsafe(32)
             keys.append(digest(token))
             conn.execute(
                 "INSERT INTO challenges VALUES(?,?,?,?)", (keys[-1], email, cid, int(time.time()) + 900)
             )
             links.append(customer["company_name"] + "\n" + origin() + "/pds-portal#token=" + token)
+    if not keys:
+        return
     message = dict(
         to=email,
         subject="Sign in to your Priority Door Systems portal",
@@ -214,11 +245,16 @@ def verify(request, token):
         ).fetchone()
         if not row:
             raise HTTPException(401, "This sign-in link expired or was already used.")
-        customer = memberships(request, row["email"]).get(row["customer"])
+        customer = memberships(request, row["email"], conn).get(row["customer"])
         primary = bool(customer and row["email"] in mailboxes(customer.get("email")))
         if not customer or customer["id"] != row["customer"]:
             raise HTTPException(401, "Request a new sign-in link.")
         conn.execute("DELETE FROM challenges WHERE email=? AND customer=?", (row["email"], row["customer"]))
+        conn.execute(
+            "INSERT INTO verified_mailboxes VALUES(?,?,?,?,1) ON CONFLICT(customer,email) DO UPDATE "
+            "SET last_verified=excluded.last_verified, sign_ins=sign_ins+1",
+            (row["customer"], row["email"], now, now),
+        )
         conn.execute(
             "INSERT INTO sessions VALUES(?,?,?,?,?,?)",
             (
@@ -422,6 +458,10 @@ def submit(request, p, data):
     cid, email = p["cid"], p["email"]
     with db(request) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if conn.execute(
+            "SELECT 1 FROM paused_access WHERE customer=? AND email=?", (cid, email)
+        ).fetchone():
+            raise HTTPException(403, "Contact PDS about your account access.")
         row = conn.execute(
             "SELECT * FROM requests WHERE customer=? AND email=? AND retry=?",
             (cid, email, data.request_key),
@@ -470,17 +510,42 @@ def submit(request, p, data):
         return dict(id=ident, job_id=job_id, status=status)
 
 
-def chat(request, p, text):
+def chat(request, p, text, context=""):
     jobs, docs, _ = records(request, p)
     words = text.casefold()
+    if re.fullmatch(
+        r"\s*(?:start over|reset(?: (?:our |the )?conversation)?|new conversation)[.!]?\s*", words
+    ):
+        return dict(
+            reply="We can start fresh. Which work order, invoice or new service request would you like to work on?",
+            context="",
+        )
+    prior, pending, original = dialogue.read(request, p, COOKIE, context, jobs) if context else ([], "", "")
+    if context and not prior:
+        return dict(
+            reply="Your previous work order is no longer selected. Which work order number or address should I use?"
+        )
     fields = language_fields(
         "Extract intent (dispatch, reschedule, schedule, invoice, estimate or other), address and details from the message. Return a JSON object. Only use literal user text for address and details.",
         text,
     )
     intent = fields.get("intent")
+    suggested_move = (
+        len(prior) == 1
+        and bool(re.search(r"\b(?:how about|could (?:we|you) do|instead)\b", words))
+        and bool(
+            re.search(
+                r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next week)\b",
+                words,
+            )
+        )
+    )
     if re.search(
-        r"\b(move|reschedule|push back|change (?:the |my |our )?(?:date|visit|appointment))\b", words
+        r"\b(move|reschedule|push (?:it |that |the visit )?back|change (?:the |my |our )?(?:date|visit|appointment))\b",
+        words,
     ):
+        intent = "reschedule"
+    elif suggested_move:
         intent = "reschedule"
     elif re.search(
         r"\b(new (?:work order|dispatch|job)|service call|needs? (?:service|repair)|broken|not (?:closing|working))\b",
@@ -504,35 +569,78 @@ def chat(request, p, text):
             (k for k in ("invoice", "estimate", "schedule") if k in words),
             "schedule" if "work order" in words else "other",
         )
-    selected = [
-        j
-        for j in jobs
-        if (j["number"] and j["number"].casefold() in words)
-        or (j["address"] and j["address"].casefold() in words)
-    ]
+    selected, named = dialogue.referenced_jobs(text, jobs)
+    position = dialogue.ordinal(text)
+    if position is not None and prior:
+        selected = prior[position : position + 1]
+        named = True
+    followup = suggested_move or bool(
+        re.search(r"\b(?:it|that|this|there|those|them|its|same (?:one|site|job))\b", words)
+    )
+    if pending and prior and (position is not None or (named and intent in ("other", "schedule"))):
+        intent = pending
+        details = original + " · " + text if original else text
+    else:
+        details = text
+    if named and not selected and intent != "dispatch":
+        return dict(
+            reply="I could not find that work order in your account. Enter its number or service address."
+        )
+    if named and selected and intent == "other":
+        intent = "schedule"
+    if not named and followup and len(prior) == 1 and intent != "dispatch":
+        selected = prior
+
+    def remember(rows, action="", first_message=""):
+        return dialogue.token(request, p, COOKIE, rows, action, first_message)
+
     if intent == "dispatch":
         match = re.search(r"\bat\s+(.+?)(?:[,;]\s*(?:the |our |door|it )|[.;]|$)", text, re.I)
         address = fields.get("address")
         if not isinstance(address, str) or address not in text:
             address = match[1].strip() if match else ""
         return dict(
-            reply="I started a work order. Check the site address and describe the issue, then submit it to dispatch.",
+            reply="I started a work order draft. Check the site address and describe the issue, then submit it to dispatch.",
             draft=dict(kind="dispatch", job_id="", address=address[:350], details=text),
         )
     if intent == "reschedule":
-        job = (
-            selected[0]
-            if len(selected) == 1
-            else (jobs[0] if len(jobs) == 1 and not re.search(r"\d{4}-\d+", text) else {})
-        )
+        choices = selected or (prior if followup and prior else jobs)
+        if not selected and followup and not prior and len(choices) == 1:
+            return dict(
+                reply=dialogue.clarifying(choices, "would you like to move"),
+                context=remember(choices, "reschedule", text),
+            )
+        if len(choices) > 1:
+            return dict(
+                reply=dialogue.clarifying(choices, "would you like to move"),
+                context=remember(choices, "reschedule", text),
+            )
+        if not choices:
+            return dict(reply="There are no work orders available to reschedule in this account.")
+        job = choices[0]
         return dict(
-            reply="Select the work order and enter the preferred date or time. Dispatch will confirm the change.",
-            draft=dict(
-                kind="reschedule", job_id=job.get("id", ""), address=job.get("address", ""), details=text
-            ),
+            reply="Review the requested change for "
+            + job["number"]
+            + " at "
+            + job["address"]
+            + ". Dispatch will confirm the change.",
+            draft=dict(kind="reschedule", job_id=job["id"], address=job["address"], details=details[:3500]),
+            context=remember([job]),
         )
     if intent in ("invoice", "estimate"):
-        rows = [v[0] for v in docs.values() if v[0]["kind"] == intent]
+        if followup and not named and len(prior) > 1:
+            selected = prior
+        if len(selected) > 1 and followup:
+            return dict(
+                reply=dialogue.clarifying(selected, "do you mean"), context=remember(selected, intent)
+            )
+        chosen_ids = {j["id"] for j in selected}
+        entries = [
+            (r, snap)
+            for r, snap in docs.values()
+            if r["kind"] == intent and (not chosen_ids or snap["job_id"] in chosen_ids)
+        ]
+        rows = [r for r, _ in entries]
         exact = [
             r
             for r in rows
@@ -542,7 +650,10 @@ def chat(request, p, text):
             rows = exact
         elif re.search(r"\b(?:JS|RE)\d{5,}\b", text, re.I):
             rows = []
+        doc_jobs = {snap["job_id"] for r, snap in entries if r in rows}
+        focused = selected if len(selected) == 1 else [j for j in jobs if j["id"] in doc_jobs]
         return dict(
+            context=remember(focused) if len(focused) == 1 else "",
             reply="\n".join(
                 r["number"]
                 + (
@@ -552,7 +663,7 @@ def chat(request, p, text):
                 )
                 for r in rows[:20]
             )
-            or "There are no issued " + intent + "s available to this account."
+            or "There are no issued " + intent + "s available to this account.",
         )
     if intent == "schedule":
         if not selected and re.search(r"\b\d{4}-\d+\b", text):
@@ -563,26 +674,33 @@ def chat(request, p, text):
         matching = selected or jobs
         if day or "next visit" in words or "next appointment" in words:
             dates = sorted(
-                (v["date"], v["time"], j["number"], j["address"])
+                (v["date"], v["time"], j["number"], j["address"], j["id"])
                 for j in matching
                 for v in j["visits"]
                 if (v["date"] == day if day else v["date"] >= office_today().isoformat())
             )
             if not dates:
                 return dict(
+                    context=remember(matching) if len(matching) == 1 else "",
                     reply="There are no confirmed visits "
                     + ("on " + day if day else "coming up")
-                    + " for these work orders."
+                    + " for these work orders.",
                 )
             return dict(
-                reply="\n".join(" · ".join(filter(None, line)) for line in dates[: 20 if day else 1])
+                context=(
+                    remember([j for j in matching if j["id"] == dates[0][4]])
+                    if (not day or len({r[4] for r in dates}) == 1)
+                    else ""
+                ),
+                reply="\n".join(" · ".join(filter(None, line[:4])) for line in dates[: 20 if day else 1]),
             )
         return dict(
+            context=remember(matching) if len(matching) <= 8 else "",
             reply="\n".join(
                 " · ".join(filter(None, [j["number"], j["address"], j["date"] or j["status"]]))
                 for j in (selected or jobs)[:20]
             )
-            or "There are no work orders available to this account."
+            or "There are no work orders available to this account.",
         )
     return dict(
         reply="I can look up your work orders, estimates or invoices, start a service call, or help request a different visit time."

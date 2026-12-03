@@ -71,6 +71,8 @@ class DoorLogsStore:
             for item in data:
                 if item.get("id") == log_id:
                     original_history = item.get("history") if isinstance(item.get("history"), list) else []
+                    if item.get("compiled_opening"):
+                        item.pop("compiled_opening")
                     item.update(deepcopy(updates or {}))
                     if "history" not in (updates or {}):
                         item["history"] = original_history
@@ -157,6 +159,10 @@ class DoorLogsStore:
     def delete(self, log_id):
         with self._lock:
             data = self.load()
+            from app.services.pds_door_compilation import remember_removed_sources
+            for item in data:
+                if item.get("id") == log_id:
+                    remember_removed_sources(self, item)
             filtered = [item for item in data if item.get("id") != log_id]
             self.save(filtered)
             if len(filtered) != len(data) and re.fullmatch(r"[0-9a-f]{32}", log_id):

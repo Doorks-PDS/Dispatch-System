@@ -1,0 +1,16 @@
+.pds-portal-manager{display:grid;gap:1rem;max-width:1050px;margin-inline:auto}
+.pds-portal-manager h2,.pds-portal-manager h3{margin:0;font-size:1.1rem}
+.pds-portal-manager header,.pds-portal-manager .pm-actions,.pds-portal-contact .pm-actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.pds-portal-manager header{justify-content:space-between}
+.pds-portal-manager .pm-grid{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+.pds-portal-manager .pm-metric{padding:.8rem .95rem;border:1px solid #d7e3de;border-radius:.65rem;background:#f4f8f6}
+.pds-portal-manager .pm-metric strong{display:block;font-size:1.45rem;color:#245549}
+.pds-portal-manager form,.pds-portal-manager section,.pds-portal-contact{display:grid;gap:.65rem}
+.pds-portal-manager form label{font-weight:650}
+.pds-portal-manager input{min-width:0;flex:1 1 210px}
+.pds-portal-manager .pm-list{display:grid;gap:.35rem}
+.pds-portal-manager .pm-entry{display:flex;justify-content:space-between;align-items:center;padding:.6rem .7rem;gap:.25rem .75rem;flex-wrap:wrap;text-align:left;border:1px solid #d8e1df;border-radius:.55rem;background:white;color:inherit;overflow-wrap:anywhere;cursor:pointer}
+.pds-portal-manager .pm-entry:hover{border-color:#8caaa1}
+.pds-portal-manager .pm-entry small,.pds-portal-contact p{color:#40554f}
+.pds-portal-manager a.btn,.pds-portal-contact a.btn{text-decoration:none;display:inline-flex;align-items:center;color:#264d44;border:1px solid #bacec7;background:#f5f9f7;border-radius:.55rem;padding:.52rem .8rem;font-weight:650}
+.pds-portal-manager [hidden],.pds-portal-contact [hidden]{display:none!important}
