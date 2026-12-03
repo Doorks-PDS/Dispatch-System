@@ -123,13 +123,105 @@ class TimeCardsStore:
                 if existing.get("date") == item["date"] and self.belongs_to(existing, person, item["technician_name"]):
                     raise ValueError(f"{item['technician_name']} already has a timecard on this date. Open Time Card to review it.")
             item["moses_operation"]=operation_id
+        if item["holiday_hours"] or item["is_holiday"]:
+            person = {"id":item.get("employee_id"), "name":item["technician_name"]}
+            credited = self._holiday_on(items, person, item["date"])
+            if credited:
+                if not any(item[k] for k in ("start_time","end_time","pto_hours","double_time_hours","rollup_hours")):
+                    return credited
+                item.update(is_holiday=False, holiday_hours=0, holiday_covered_by=credited["id"])
         items.append(item)
         data["items"] = items
         _write_json(self.path, data)
         return item
  
+    @classmethod
+    def _holiday_on(cls, items, person, day, excluding=None):
+        return next((c for c in items if c.get("id") != excluding and c.get("date")==day
+                     and (c.get("holiday_hours") or c.get("is_holiday"))
+                     and cls.belongs_to(c, person, person["name"])), None)
+
     @transactional
-    def update(self, item_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def holiday_batch(self, people, days, hours, label, actor, operation_id, expected="", office=True):
+        """Review and post a group as one atomic update to the ordinary payroll store."""
+        import hashlib
+        from fastapi import HTTPException
+
+        self._ensure()
+        data = _read_json(self.path, None)
+        items = data["items"]
+        batches = data.get("holiday_batches", {})
+        spec = [sorted(p["id"] for p in people), days, hours, label, actor["id"], office]
+        def digest(value):
+            return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
+        request_key = digest(spec)
+        previous = batches.get(operation_id)
+        if previous:
+            if previous["request_key"] != request_key:
+                raise HTTPException(409, "This holiday entry changed. Review it again.")
+            return previous["receipt"]
+
+        ids_by_name = {}
+        for person in people:
+            ids_by_name.setdefault(person["name"].strip().casefold(), []).append(person["id"])
+        existing = {}
+        for card in items:
+            if card.get("date") not in days or not (card.get("is_holiday") or card.get("holiday_hours")):
+                continue
+            name = str(card.get("technician_name") or card.get("employee_name") or card.get("employee") or "").strip().casefold()
+            owners = [card["employee_id"]] if card.get("employee_id") else ids_by_name.get(name, [])
+            for owner in owners:
+                if not card.get("employee_id") and len(owners)>1:
+                    raise HTTPException(409, "Link the older holiday timecard to an employee before recording group pay.")
+                key = (owner, card["date"])
+                existing.setdefault(key, []).append(card)
+        rows = []
+        for day in days:
+            for person in sorted(people, key=lambda p:p["id"]):
+                previous_cards = existing.get((person["id"],day), [])
+                primary = next((c for c in previous_cards if c.get("holiday_owner") == "office"),
+                               previous_cards[0] if previous_cards else {})
+                action = "create" if not primary else "covered"
+                if office and primary and (primary.get("holiday_owner") != "office" or len(previous_cards)>1):
+                    action = "absorb"
+                before = sum(float(c.get("holiday_hours") or 0) for c in previous_cards)
+                after = hours if action == "create" or (action == "absorb" and primary.get("holiday_owner") != "office") else float(primary.get("holiday_hours") or 0)
+                rows.append(dict(employee_id=person["id"], name=person["name"], date=day,
+                                 existing=before, hours=after, action=action, primary_id=primary.get("id"),
+                                 prior_ids=[c["id"] for c in previous_cards]))
+        revision = digest([request_key, rows])
+        receipt = dict(batch_id=operation_id, rows=rows, new_cards=sum(r["action"]=="create" for r in rows),
+                       net_hours=sum(r["hours"]-r["existing"] for r in rows), hours_per_day=hours,
+                       revision=revision, posted=False)
+        if not expected:
+            return receipt
+        if expected != revision:
+            raise HTTPException(409, "Time cards or the selection changed. Review the updated totals.")
+        now = _now_iso()
+        for row in rows:
+            if row["action"] == "covered":
+                continue
+            prior = existing.get((row["employee_id"], row["date"]), [])
+            card = next((c for c in prior if c["id"] == row["primary_id"]), None)
+            if card is None:
+                card = dict(id=uuid.uuid4().hex, employee_id=row["employee_id"], technician_name=row["name"],
+                            date=row["date"], start_time="", end_time="", lunch_taken=False, use_pto=False,
+                            pto_hours=0, double_time_hours=0, notes=label, created_at=now,
+                            entered_by_user_id=actor["id"], entered_by_name=actor.get("name") or actor.get("username",""))
+                items.append(card)
+            for other in prior:
+                if other is not card:
+                    other.update(is_holiday=False, holiday_hours=0, holiday_covered_by=card["id"], updated_at=now)
+            card.update(employee_id=row["employee_id"], is_holiday=True, holiday_hours=row["hours"], holiday_label=label, holiday_batch_id=operation_id,
+                        holiday_owner="office" if office else "self", supervisor_approved=False,
+                        supervisor_approved_at="", updated_at=now)
+        receipt["posted"] = True
+        data.setdefault("holiday_batches", {})[operation_id] = dict(request_key=request_key, receipt=receipt)
+        _write_json(self.path, data)
+        return receipt
+
+    @transactional
+    def update(self, item_id: str, payload: Dict[str, Any], *, field_actor=False) -> Dict[str, Any]:
         self._ensure()
         data = _read_json(self.path, {"items": []})
         items = data.get("items", [])
@@ -161,14 +253,28 @@ class TimeCardsStore:
                 })
                 if payload.get("employee_id"):
                     merged["employee_id"] = payload["employee_id"]
+                if field_actor and existing.get("holiday_owner") == "office":
+                    protected = ("employee_id", "technician_name", "date", "is_holiday", "holiday_hours")
+                    if any(existing.get(k) != merged.get(k) for k in protected):
+                        from fastapi import HTTPException
+                        raise HTTPException(409, "Office holiday hours are already recorded. Ask the office to change them.")
+                if merged.get("is_holiday") or merged.get("holiday_hours"):
+                    person = {"id":merged.get("employee_id"), "name":merged["technician_name"]}
+                    other = self._holiday_on(items,person,merged["date"],item_id)
+                    if other:
+                        from fastapi import HTTPException
+                        raise HTTPException(409, "This employee already has holiday pay on that date.")
                 items[i] = merged
                 _write_json(self.path, data)
                 return merged
         raise ValueError("Timecard no longer exists.")
 
     @transactional
-    def delete(self, item_id: str) -> None:
+    def delete(self, item_id: str, *, field_actor=False) -> None:
         self._ensure()
+        if field_actor and (self.get(item_id) or {}).get("holiday_owner") == "office":
+            from fastapi import HTTPException
+            raise HTTPException(409, "Ask the office to change this holiday entry.")
         data = _read_json(self.path, {"items": []})
         items = data.get("items", [])
         if not isinstance(items, list):

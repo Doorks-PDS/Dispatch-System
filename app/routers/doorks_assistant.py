@@ -1641,6 +1641,11 @@ def _chat_answer(payload, request, platform):
     # 6.02 staff reference lookup is read-only and does not grant business actions.
     # A ready office-admin agent retains natural-language tool interpretation.
     if platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office_admin', 'office', 'lead', 'tech'):
+        from app.services.pds_field_parts import chat_reply as part_lookup
+        parts_answer = part_lookup(request, text)
+        if parts_answer:
+            return {"answer":parts_answer, "workspace":"pds", "matches":[], "navigation":[],
+                    "read_only":True, "agent_mode":"catalog_review", "action_proposals":[], "document_proposals":[]}
         from app.services.moses_agent import readiness as _technical_readiness
         technical_agent_ready = (getattr(request.state, 'auth_role', None) == 'office_admin'
                                  and _technical_readiness('pds')['ready_for_live_check'])

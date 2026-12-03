@@ -130,7 +130,7 @@ def update_timecard(request: Request, item_id: str, payload: TimeCardCreate, x_a
         data["technician_name"] = _self_name(request)
     if role in {"tech", "lead"}:
         data.update(supervisor_approved=False, supervisor_approved_at="")
-    item = _store(request).update(item_id, data)
+    item = _store(request).update(item_id, data, field_actor=role in {"lead","tech","hybrid"})
     return {"ok": True, "item": item}
 
 @router.delete("/{item_id}")
@@ -146,7 +146,7 @@ def delete_timecard(request: Request, item_id: str, x_api_key: Optional[str] = H
                 if _pds_staff_session(request) else str(target.get("technician_name") or "").casefold() == own.casefold())
         if not valid:
             raise HTTPException(status_code=403, detail="You can only delete your own time cards")
-    _store(request).delete(item_id)
+    _store(request).delete(item_id, field_actor=role in {"lead","tech","hybrid"})
     return {"ok": True}
 
 

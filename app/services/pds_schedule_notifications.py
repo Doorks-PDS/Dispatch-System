@@ -38,7 +38,10 @@ def _db(request):
       status TEXT NOT NULL,created_at TEXT NOT NULL,decided_at TEXT,
       provider_id TEXT,actor TEXT NOT NULL,last_error TEXT)''')
     db.execute('BEGIN IMMEDIATE')
-    if 'cc' not in {r['name'] for r in db.execute('PRAGMA table_info(proposals)')}:
+    columns = {r['name'] for r in db.execute('PRAGMA table_info(proposals)')}
+    if 'sent_by' not in columns:
+        db.execute('ALTER TABLE proposals ADD COLUMN sent_by TEXT')
+    if 'cc' not in columns:
         db.execute("ALTER TABLE proposals ADD COLUMN cc TEXT NOT NULL DEFAULT ''")
     db.commit()
     try:
@@ -160,7 +163,8 @@ def decide(request,pid,approve):
         _verified_email(job,row['recipient'])
         sender=os.getenv('MOSES_DOCUMENTS_FROM','').strip()
         ready(sender)
-        db.execute("UPDATE proposals SET status='needs_review',decided_at=? WHERE id=?",(_now(),pid))
+        db.execute("UPDATE proposals SET status='needs_review',decided_at=?,sent_by=? WHERE id=?",
+                   (_now(),str(request.state.auth_user["id"]),pid))
         db.commit()
     message={'from':sender,'to':row['recipient'],'reply_to':os.getenv('PDS_GENERAL_REPLY_TO','reception@prioritydoors.com'),
              'subject':row['subject'],'text':row['message']}

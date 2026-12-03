@@ -247,6 +247,28 @@ def _seed_updates(request, documents, links):
         raise HTTPException(503, "Reviewed technical-document mappings need repair; stored uploads were preserved") from exc
 
 
+@lru_cache(maxsize=1)
+def manufacturer_references():
+    path = Path(__file__).resolve().parents[1] / "resources" / "pds_manufacturer_refs_653.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=6)
+def manufacturer_pages(identifier):
+    # URLs and byte limits come exclusively from the reviewed release manifest.
+    from urllib.request import Request as SourceRequest, urlopen
+    doc = next(d for d in manufacturer_references() if d["id"] == identifier)
+    try:
+        source = SourceRequest(doc["source_url"], headers={"User-Agent":"PDS-Technical-Library/1.0","Accept":"application/pdf"})
+        with urlopen(source, timeout=15) as response:
+            raw = response.read(doc["byte_size"] + 1)
+        if hashlib.sha256(raw).hexdigest() != identifier:
+            raise ValueError("Manufacturer file changed")
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "The reviewed edition is unavailable. Open the manufacturer PDF and check its revision.") from exc
+    return _extract_pdf(raw)["pages"]
+
+
 def _seed(request):
     documents, links = {}, {}
     for path in _seed_paths(request):
@@ -259,6 +281,14 @@ def _seed(request):
         for link in shard_links:
             links.setdefault(link["id"], link)
     _seed_updates(request, documents, links)
+    if not getattr(request.app.state, "pds_technical_seed", None):
+        for doc in manufacturer_references():
+            documents.setdefault(doc["id"], doc)
+            for model in doc["models"]:
+                link = _seed_link(dict(document_id=doc["id"], manufacturer=doc["manufacturer"], part_number=model,
+                    relation="family_reference", pages=[1], verification="verified",
+                    applicability=doc["notes"], evidence="Model identified in the manufacturer document."), documents)
+                links.setdefault(link["id"], link)
     return documents, list(links.values())
 
 
@@ -403,7 +433,7 @@ def _state(request):
 def _public_document(doc, links):
     fields = {k: v for k, v in doc.items() if not k.startswith("_") and k not in {"pdf_path", "pages_path", "original_filename"}}
     fields["links"] = links
-    fields["file_url"] = API + "/documents/" + doc["id"] + "/file"
+    fields["file_url"] = doc["source_url"] if doc.get("origin") == "manufacturer_link" else API + "/documents/" + doc["id"] + "/file"
     fields["has_verified_link"] = any(x.get("verification") == "verified" for x in links)
     return fields
 
@@ -509,7 +539,9 @@ def _seed_page_rows(path, member, size, stamp):
 
 def _page_rows(request, doc):
     try:
-        if doc["origin"] == "reviewed_seed":
+        if doc["origin"] == "manufacturer_link":
+            rows = manufacturer_pages(doc["id"])
+        elif doc["origin"] == "reviewed_seed":
             path = Path(doc["_seed_archive"])
             info = path.stat()
             rows = _seed_page_rows(str(path), "texts/" + doc["id"] + ".json", info.st_size, info.st_mtime_ns)
@@ -791,7 +823,9 @@ def search_for_moses(request, manufacturer="", part_number="", query=""):
     if query and part_number:
         docs, _ = _state(request)
         for item in result["items"]:
-            item["page_matches"] = _page_matches(request, docs[item["id"]], query)
+            doc = docs[item["id"]]
+            # Search stays local. Fetch a manufacturer PDF only when a page is opened.
+            item["page_matches"] = [] if doc["origin"] == "manufacturer_link" else _page_matches(request, doc, query)
         result["items"].sort(key=lambda x: not bool(x["page_matches"]))
     result.pop("manufacturers", None)
     result.pop("document_types", None)
@@ -827,7 +861,7 @@ def _model_references(documents, message):
     documents = list(documents)
     matches = []
     for doc in documents:
-        if doc.get("origin") != "reviewed_seed":
+        if doc.get("origin") not in ("reviewed_seed", "manufacturer_link"):
             continue
         for model in doc.get("models", []):
             if not isinstance(model, str) or len(model) < 3:

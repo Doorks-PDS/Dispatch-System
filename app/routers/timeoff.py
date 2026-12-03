@@ -1,4 +1,6 @@
 from __future__ import annotations
+from decimal import Decimal
+from uuid import UUID
 
 from datetime import date
 from typing import Optional
@@ -81,6 +83,20 @@ def record_sick(request: Request, payload: SickCall):
     return {"item": item, "created": created}
 
 
+@router.get("/calendar")
+def calendar_timeoff(request: Request, date_from: date, date_to: date,
+                     x_api_key: Optional[str] = Header(default=None)):
+    if not _auth_user(request):
+        _require(request, x_api_key)
+    if not 0 <= (date_to - date_from).days < 42:
+        raise HTTPException(422, "Choose a calendar range of one to 42 days.")
+    personal = _auth_role(request) in {"tech", "lead", "hybrid"}
+    rows = _store(request).list_items(employee_name=_self_name(request) if personal else "",
+                                      status="approved", exact_owner=personal,
+                                      calendar_range=(date_from.isoformat(), date_to.isoformat()))
+    return {"items": rows}
+
+
 @router.get("")
 def list_timeoff(request: Request, x_api_key: Optional[str] = Header(default=None), employee_name: str = Query(default=""), employee: str = Query(default=""), status: str = Query(default=""), limit: int = Query(default=500, ge=1, le=5000)):
     user = _auth_user(request)
@@ -152,3 +168,81 @@ def delete_timeoff(request: Request, item_id: str, x_api_key: Optional[str] = He
         raise HTTPException(status_code=404, detail="Time off request not found")
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+class HolidayBatch(BaseModel):
+    employee_ids: list[str] = Field(min_length=1, max_length=250)
+    dates: list[date] = Field(min_length=1, max_length=31)
+    hours: Decimal = Field(gt=0, le=24, multiple_of=Decimal("0.25"))
+    label: str = Field(default="Holiday", min_length=1, max_length=120)
+    operation_id: UUID
+    revision: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
+
+
+def holiday_staff(request):
+    from app.services import pds_timecard_staff as staff
+    from app.services.pds_roles import FIELD_ROLES
+    if not _auth_user(request) or request.session.get("active_platform") != "pds":
+        raise HTTPException(403, "Sign in to PDS.")
+    role = _auth_role(request)
+    if role in {"office", "office_admin"}:
+        return True, staff.field_staff(request)
+    if role in FIELD_ROLES:
+        return False, [staff.resolve(request)]
+    raise HTTPException(403, "PDS staff access required.")
+
+
+@router.get("/holiday-staff")
+def holiday_choices(request: Request):
+    office, people = holiday_staff(request)
+    return {"office":office, "people":[{k:p[k] for k in ("id","name","role")} for p in people]}
+
+
+@router.post("/holiday-batch")
+def holiday_batch(request: Request, payload: HolidayBatch):
+    office, roster = holiday_staff(request)
+    actor = _auth_user(request)
+    ids = set(payload.employee_ids)
+    people = [person for person in roster if person["id"] in ids]
+    if len(people) != len(ids) or not payload.label.strip():
+        raise HTTPException(422, "Select active field employees and enter a holiday name.")
+    return request.app.state.timecards_store.holiday_batch(people, sorted({d.isoformat() for d in payload.dates}),
+        float(payload.hours), payload.label.strip(), actor, str(payload.operation_id), payload.revision, office)
+
+
+class HolidayNote(BaseModel):
+    text: str = Field(min_length=2, max_length=1000)
+
+
+@router.post("/holiday-draft")
+def holiday_draft(request: Request, payload: HolidayNote):
+    """Propose editable fields only. Payroll writes require the reviewed batch route."""
+    import re
+    from app.services.pds_conversation_tasks import language_fields
+    holiday_staff(request)
+    note = payload.text.strip()
+    result = language_fields("Extract a holiday name, first and last explicitly dated days (YYYY-MM-DD), and hours per employee per day from this staff note as JSON keys label,start,end,hours. Omit missing or ambiguous fields. Never choose employees. A half day is four hours.", note)
+    draft = {}
+    explicit = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", note)
+    for key, fallback in (("start",explicit[0] if explicit else None),("end",explicit[-1] if explicit else None)):
+        try:
+            draft[key] = date.fromisoformat(str(fallback or result.get(key) or "")).isoformat()
+        except ValueError:
+            pass
+    hours = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b", note, re.I)
+    words = re.search(r"\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+hours?\b", note, re.I)
+    amount_word = "zero one two three four five six seven eight nine ten eleven twelve".split().index(words[1].lower()) if words else None
+    value = hours[1] if hours else amount_word if words else 4 if re.search(r"\bhalf[- ]day\b",note,re.I) else result.get("hours")
+    try:
+        amount = Decimal(str(value))
+        if amount.is_finite() and 0 < amount <= 24 and amount % Decimal(".25")==0:
+            draft["hours"] = float(amount)
+    except ArithmeticError:
+        pass
+    label = result.get("label")
+    if isinstance(label,str) and label.strip():
+        draft["label"] = label.strip()[:120]
+    else:
+        match = re.search(r"\b(Christmas(?: Eve| Day)?|New Year[’']?s?(?: Eve| Day)?|Labor Day|Memorial Day|Thanksgiving|Independence Day)\b",note,re.I)
+        if match:
+            draft["label"] = match[1]
+    return {"draft":draft}

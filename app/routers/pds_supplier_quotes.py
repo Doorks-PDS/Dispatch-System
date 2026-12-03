@@ -410,6 +410,7 @@ def send_supplier_request(quote_id: str, decision: SendDecision, request: Reques
         now = _now()
         row['status'] = 'send_uncertain'
         row['send_intent_id'] = uuid4().hex
+        row['sent_by'] = actor['id']
         row['send_requested_at'] = now
         row['updated_at'] = now
         row['updated_by'] = actor['name']

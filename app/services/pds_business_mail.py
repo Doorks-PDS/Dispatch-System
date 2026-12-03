@@ -162,6 +162,8 @@ def submit(request, ident, version):
             raise HTTPException(409, 'Review the changed attachments before sending.')
         outgoing = {k: row[k] for k in ('from','reply_to','to','cc','subject')}
         outgoing.update(text=row['body'], attachments=parts)
+        user = request.state.auth_user
+        row.update(sent_by=str(user['id']), sent_by_name=user.get('name') or user.get('username') or '')
         row['status'] = 'needs_review'
         persist(path, row)
         try:

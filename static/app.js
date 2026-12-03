@@ -1290,9 +1290,62 @@
 
   function setActiveChip(label) { activeModeChip.textContent = label; }
   const stackedNavigation = window.matchMedia('(max-width: 1024px)');
+  const phoneNavigation = window.matchMedia('(max-width:767px)');
+  const pdsMenu = el('pdsSidebar');
+  const menuToggle = el('pdsMenuToggle');
+  const menuWorkspace = document.querySelector('main.layout > .workspace');
+  function closePdsMenu(restoreFocus = false) {
+    if (!document.body.classList.contains('pds-nav-open')) return;
+    document.body.classList.remove('pds-nav-open');
+    menuToggle.setAttribute('aria-expanded','false');
+    menuToggle.setAttribute('aria-label','Open navigation');
+    menuWorkspace.inert = false;
+    if (restoreFocus) menuToggle.focus({preventScroll:true});
+  }
+  function positionPdsMenu() {
+    document.body.style.setProperty('--pds-nav-top', document.querySelector('.topbar').getBoundingClientRect().bottom + 'px');
+  }
+  menuToggle.onclick = () => {
+    if (document.body.classList.contains('pds-nav-open')) return closePdsMenu(true);
+    positionPdsMenu();
+    document.body.classList.add('pds-nav-open');
+    menuToggle.setAttribute('aria-expanded','true');
+    menuToggle.setAttribute('aria-label','Close navigation');
+    menuWorkspace.inert = true;
+    const buttons = [...pdsMenu.querySelectorAll('button')].filter(node => node.offsetWidth);
+    (buttons.find(node => node.classList.contains('navbtn-active')) || buttons[0])?.focus({preventScroll:true});
+  };
+  el('pdsMenuShade').onclick = () => closePdsMenu(true);
+  window.addEventListener('resize', () => {
+    if (!phoneNavigation.matches) closePdsMenu();
+    else if (document.body.classList.contains('pds-nav-open')) positionPdsMenu();
+  });
+  el('platformSelect').addEventListener('change', () => closePdsMenu());
+  headerCalendarBtn.addEventListener('click', () => {
+    closePdsMenu();
+    if (phoneNavigation.matches) window.scrollTo(0,0);
+  });
+  document.addEventListener('keydown', event => {
+    if (!document.body.classList.contains('pds-nav-open')) return;
+    if (event.key === 'Escape') { event.preventDefault(); closePdsMenu(true); }
+    if (event.key !== 'Tab') return;
+    const controls = [...document.querySelectorAll('.topbar :is(button,select),#pdsSidebar :is(button,input,select,a[href])')]
+      .filter(node => !node.disabled && node.offsetWidth > 0);
+    const first = controls[0], last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  });
   let focusFromNavigation = false;
   document.addEventListener('click', event => {
     if (event.target.closest('form')?.querySelector('[aria-label="Office PIN"]')) return;
+    if (activePlatform === 'pds' && event.target.closest('#pdsSidebar .navbtn')) {
+      if (phoneNavigation.matches) {
+        closePdsMenu(true);
+        window.scrollTo(0,0);
+      }
+      focusFromNavigation = false;
+      return;
+    }
     focusFromNavigation = stackedNavigation.matches && !!event.target.closest('.sidebar :is(.navbtn,.doorks-side-link)');
   }, true);
   el('workspaceMenuBack').onclick = () => {
@@ -3970,6 +4023,7 @@
       return;
     }
     const admin = currentUser.role === "office_admin";
+    document.body.classList.toggle("pds-platform-picker", admin);
     if (platformSwitchWrap) platformSwitchWrap.style.display = admin ? "flex" : "none";
     if (!admin) {
       // Older signed-in PDS sessions can lack the explicit workspace field.
@@ -5289,6 +5343,7 @@ async function apiListForms() {
 
   function updateLoginUi(message = "") {
     const loggedIn = !!currentUser;
+    if (!loggedIn) closePdsMenu();
     // Moses is an authenticated workspace tool, never part of the login UI.
     const mosesLauncher=document.getElementById('workspaceMosesBubble');
     const mosesPanel=document.getElementById('workspaceMosesPanel');
@@ -5296,7 +5351,12 @@ async function apiListForms() {
     if(!loggedIn && mosesPanel)mosesPanel.hidden=true;
     quickTalk?.sync();handsFree?.sync();
     document.body.classList.toggle("doorks-logged-out",!loggedIn);
-    if(loggedIn){const aside=document.querySelector("main.layout > aside.sidebar");if(aside)for(const panel of aside.querySelectorAll(".panel"))panel.style.removeProperty("display");}
+    if (loggedIn) {
+      const rolePanels = [officeFlowPanel, formsPanel, jobFlowPanel, notificationsPanel];
+      for (const panel of pdsMenu.querySelectorAll('.panel')) {
+        if (!rolePanels.includes(panel)) panel.style.removeProperty('display');
+      }
+    }
     const awaitingPin = !loggedIn && !!pendingPinUser;
     if (usernameInput) usernameInput.disabled = loggedIn || awaitingPin;
     if (passwordInput) passwordInput.disabled = loggedIn || awaitingPin;
@@ -8610,13 +8670,15 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         partsRecs.innerHTML = `
           <div class="pds-parts-used-panel">
             <label class="label" for="cf_parts">Parts Used</label>
+            <textarea class="input" id="cf_parts" rows="4" placeholder="List the materials used, one per line. Include the quantity and model if known."></textarea>
+            <details><summary>Record parts from van stock</summary>
             <div class="pds-parts-entry">
-              <input class="input" id="cf_parts" type="search" autocomplete="off" placeholder="Search van parts or enter another item…" aria-controls="cf_parts_matches" aria-expanded="false" />
+              <input class="input" id="cf_van_part" aria-label="Search van stock" type="search" autocomplete="off" placeholder="Search van parts or enter another item…" aria-controls="cf_parts_matches" aria-expanded="false" />
               <button type="button" class="btn" id="cf_parts_other">+ Unlisted</button>
             </div>
             <div id="cf_parts_matches" class="pds-parts-matches" role="listbox" hidden></div>
             <div id="cf_parts_selected" class="pds-parts-selected" aria-live="polite"></div>
-            <p id="cf_parts_hint" class="hint pds-parts-note">Search by part number or name. Select a van part to track stock, or add an unlisted item. Nothing is deducted until the form saves.</p>
+            <p id="cf_parts_hint" class="hint pds-parts-note">Search by part number or name. Select a van part to track stock, or add an unlisted item. Nothing is deducted until the form saves.</p></details>
           </div>
           <div><label class="label" for="cf_add_recs">Additional Recommendations</label><textarea id="cf_add_recs" placeholder="Additional recommendations"></textarea></div>
         `;
@@ -8626,11 +8688,16 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         card.appendChild(partsRecs);
       }
 
-      // Unified parts box: selection, quantity, and manual items stay in one place.
+      if (activePlatform==='pds') {
+        window.PdsFieldParts.attachField(card, card.querySelector(isSalesLead?'#cf_lead_parts':'#cf_parts'),
+          card.querySelector(isSalesLead?'#cf_lead_recs':'#cf_tech_notes'), isSalesLead?'required':'used', fetchJSON);
+        if(!isSalesLead)window.PdsFieldParts.attachField(card,card.querySelector('#cf_add_recs'),null,'required',fetchJSON);
+      }
+      // Explicit van selections alone create inventory movements.
       // Inventory deduction remains server-side, after a verified completion save,
       // keyed by the saved (job, form, van, part) identity for at-most-once usage.
       if(!isSalesLead){
-        const search=card.querySelector('#cf_parts');
+        const search=card.querySelector('#cf_van_part');
         const matches=card.querySelector('#cf_parts_matches');
         const selected=card.querySelector('#cf_parts_selected');
         const manual=card.querySelector('#cf_parts_other');
@@ -9007,9 +9074,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               payload.rollup_includes_lunch = false;
             }
             payload.tech_notes = card.querySelector("#cf_tech_notes").value.trim();
-            // Unified picker writes tracked and untracked items below. Do not
-            // duplicate pending search text when collecting parts.
-            payload.parts_used = "";
+            payload.parts_used = card.querySelector("#cf_parts").value.trim();
             payload.additional_recommendations = card.querySelector("#cf_add_recs").value.trim();
           }
 
@@ -9025,7 +9090,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           // performed based on free text or unknown items.
           if(vanUsage.items.length){
             const detail=vanUsage.items.map(i=>`${i.quantity} × ${vanUsage.labels.get(i.part_id)}`).join('; ');
-            payload.parts_used=`Van stock used: ${detail}`;
+            payload.parts_used=[payload.parts_used,`Van stock used: ${detail}`].filter(Boolean).join("\n");
           }
           if(vanUsage.manualItems.length){
             payload.parts_used=[payload.parts_used,`Other parts used: ${vanUsage.manualItems.join('; ')}`].filter(Boolean).join('\n');
@@ -9223,6 +9288,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     left.appendChild(label);
     left.appendChild(btnNext);
 
+    btnPrev.setAttribute('aria-label','Previous month');
+    btnNext.setAttribute('aria-label','Next month');
+    label.setAttribute('aria-live','polite');
+
     const btnNew = document.createElement("button");
     btnNew.className = "btn btn-orange";
     btnNew.textContent = "New Intake";
@@ -9312,54 +9381,26 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       end.setDate(0);
       end.setDate(end.getDate() + (6 - end.getDay()));
 
-      let jobs;
-      try {
-        // Calendar-only request: never use the unfiltered, capped job list.
-        // Keep all historical months available by requesting their visible dates.
-        const qs = new URLSearchParams({
-          include_visits: "true",
-          date_from: yyyyMmDd(start),
-          date_to: yyyyMmDd(end),
-          limit: "1000"
-        });
-        const response = await fetchJSON(`/calendar/jobs?${qs.toString()}`);
-        if (requestId !== calendarRequestId) return; // Ignore stale month responses.
-        jobs = Array.isArray(response.jobs) ? response.jobs : [];
-        console.info(`[Doorks Calendar] ${qs.toString()} — ${jobs.length} jobs`);
-      } catch (err) {
-        if (requestId !== calendarRequestId) return;
-        const msg = document.createElement("div");
-        msg.className = "hint";
-        msg.textContent = `Calendar could not load: ${err.message || err}`;
-        grid.appendChild(msg);
-        return;
+      const qs = new URLSearchParams({date_from:yyyyMmDd(start), date_to:yyyyMmDd(end)});
+      const [month, tasks, leave] = await Promise.allSettled([
+        fetchJSON('/calendar/overview?' + qs),
+        activePlatform === 'pds' && currentUser ? window.PDSCalendarTasks.list(false,yyyyMmDd(start),yyyyMmDd(end)) : [],
+        fetchJSON('/timeoff/calendar?' + qs)
+      ]);
+      if (requestId !== calendarRequestId || !grid.isConnected) return;
+      if (month.status === 'rejected') {
+        const msg = document.createElement('div');
+        msg.className = 'hint'; msg.textContent = 'Calendar could not load: ' + month.reason.message;
+        grid.append(msg); return;
       }
-      // Approved time off appears as a minimal calendar marker, not a dispatch.
-      // Existing time-off requests are the source of truth; never mutate jobs.
-      let errands=[];
-      if(activePlatform==='pds' && currentUser){
-        try{errands=await window.PDSCalendarTasks.list(false,yyyyMmDd(start),yyyyMmDd(end));}
-        catch(error){const notice=document.createElement('small');notice.textContent=error.message;grid.append(notice);}
-        if(requestId!==calendarRequestId)return;
-      }
-      let approvedAbsences = [];
-      try {
-        const timeoff = await apiListTimeOff({limit: 5000, status: 'approved'});
-        if (requestId !== calendarRequestId) return;
-        approvedAbsences = timeoff.filter(t =>
-          String(t.status || '').trim().toLowerCase() === 'approved' &&
-          /^\d{4}-\d{2}-\d{2}$/.test(String(t.start_date || '')) &&
-          /^\d{4}-\d{2}-\d{2}$/.test(String(t.end_date || t.start_date || ''))
-        );
-      } catch (err) {
-        // The calendar must keep working even when time-off isn't readable.
-        console.warn('[PDS Calendar] Approved time off unavailable:', err?.message || err);
-      }
-      const byDate = {};
-      for (const j of jobs) {
-        const dt = j.date;
-        if (!byDate[dt]) byDate[dt] = [];
-        byDate[dt].push(j);
+      const byDate = month.value.days;
+      const errands = tasks.status === 'fulfilled' ? tasks.value : [];
+      const approvedAbsences = leave.status === 'fulfilled' ? leave.value.items : [];
+      if (tasks.status === 'rejected' || leave.status === 'rejected') {
+        const notice = document.createElement('small');
+        notice.className = 'pds-calendar-notice';
+        notice.textContent = [tasks.status === 'rejected' && 'Tasks unavailable',leave.status === 'rejected' && 'Time off unavailable'].filter(Boolean).join(' · ');
+        grid.prepend(notice);
       }
 
       const visibleDayCells = [];
@@ -9371,7 +9412,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const inMonth = day.getMonth() === cur.getMonth();
         if (!inMonth) cell.classList.add("cal-cell-muted");
 
-        const dayNum = document.createElement("div");
+        const dayNum = document.createElement("button");
+        dayNum.type = "button";
         dayNum.className = "cal-daynum";
         dayNum.textContent = String(day.getDate());
 
@@ -9379,7 +9421,15 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         items.className = "cal-items";
 
         const dt = yyyyMmDd(day);
-        const dayJobs = (byDate[dt] || []).slice();
+        const {total, preview:dayJobs} = byDate[dt] || {total:0, preview:[]};
+        cell.dataset.date = dt;
+        dayNum.setAttribute('aria-label', dt + ', ' + total + ' scheduled visits. Open daily schedule');
+        if (total) {
+          const count = document.createElement('span');
+          count.className = 'pds-day-count';
+          count.textContent = String(total);
+          dayNum.append(count);
+        }
 
         if (document.body.dataset.platform === 'pds') {
           // Group everyone off on this date in a single accessible, clickable pill.
@@ -9428,10 +9478,10 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
         cell.appendChild(dayNum);
         cell.appendChild(items);
-        cell.title = `${dayJobs.length} scheduled item${dayJobs.length === 1 ? '' : 's'} — click to view full day`;
+        cell.title = `${total} scheduled item${total === 1 ? '' : 's'} — click to view full day`;
         visibleDayCells.push({ items, jobs: [...items.querySelectorAll('.cal-item')] });
 
-        cell.addEventListener("click", () => openDailySchedule(dt, dayJobs));
+        cell.addEventListener("click", () => openDailySchedule(dt));
         grid.appendChild(cell);
         day.setDate(day.getDate() + 1);
       }
@@ -9474,7 +9524,6 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         if (oldRefresh) oldRefresh.disconnect();
         grid.__calendarObserver = observer;
       }
-      refreshBadges();
     }
 
     function openCalendarTimeOffDetails(dateStr, requests) {
@@ -9511,45 +9560,54 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       panel.style.zIndex='11000';
     }
 
-    function openDailySchedule(dateStr, preloadedJobs = null) {
-      openDrawer(`Daily Schedule (${mmDdYy(dateStr)})`, async (container) => {
-        let jobs = preloadedJobs;
-        if (!jobs) jobs = await apiListJobs({ date: dateStr, include_visits:true, limit: 2000 });
-
-        if (!jobs.length) {
-          container.innerHTML = `<div class="hint">No jobs scheduled for this day.</div>`;
-          return;
+    function openDailySchedule(dateStr) {
+      openDrawer(`Daily Schedule (${mmDdYy(dateStr)})`, container => {
+        let currentPage = 1, sequence = 0;
+        async function load(page) {
+          const revision = ++sequence;
+          container.textContent = 'Loading daily schedule…';
+          try {
+            const data = await fetchJSON('/calendar/day?' + new URLSearchParams({date:dateStr, page}));
+            if (!container.isConnected || revision !== sequence) return;
+            currentPage = data.page;
+            container.replaceChildren();
+            if (!data.total) {
+              container.textContent = 'No jobs scheduled for this day.';
+              return;
+            }
+            if (data.pages > 1) {
+              const nav = document.createElement('div');
+              nav.className = 'pds-day-pages';
+              const previous = window.PDSCalendarTasks.btn('Previous',() => load(currentPage-1));
+              const next = window.PDSCalendarTasks.btn('Next',() => load(currentPage+1));
+              previous.disabled = currentPage <= 1;
+              next.disabled = currentPage >= data.pages;
+              const summary = document.createElement('span');
+              summary.textContent = 'Page '+currentPage+' of '+data.pages+' · '+data.total+' visits';
+              nav.append(previous,summary,next); container.append(nav);
+            }
+            for (const job of data.jobs) {
+              const row = document.createElement('button');
+              row.type = 'button'; row.className = 'jobrow pds-day-ticket';
+              const top = document.createElement('span'); top.className = 'jobrow-top';
+              const name = document.createElement('span'); name.className = 'jobrow-name';
+              name.textContent = job.customer || (job.kind === 'sales_lead' ? 'Sales Lead '+job.job_number : job.job_number);
+              top.append(name,statusPill(job.status));
+              const addr = document.createElement('span'); addr.className = 'jobrow-addr'; addr.textContent = job.address;
+              row.append(top,addr); container.append(row);
+              row.onclick = () => openDrawer('Job Details',async child => {
+                try {
+                  const full = await apiGetJob(job.id);
+                  if (!child.isConnected) return;
+                  const updated = () => Promise.all([load(currentPage), refresh(), refreshBadges()]);
+                  renderJobDetails(child,full,{visitId:job.visit_id, afterSave:updated, afterDelete:updated});
+                } catch (error) {child.textContent = error.message;}
+              },{stack:true});
+            }
+            container.scrollTop = 0;
+          } catch (error) { if (revision === sequence) container.textContent = error.message; }
         }
-
-        container.innerHTML = "";
-        jobs.forEach(j => {
-          const row = document.createElement("div");
-          row.className = "jobrow";
-
-          const top = document.createElement("div");
-          top.className = "jobrow-top";
-
-          const name = document.createElement("div");
-          name.className = "jobrow-name";
-          name.textContent = j.customer || (j.kind === "sales_lead" ? `Sales Lead ${j.job_number}` : j.job_number);
-
-          top.appendChild(name);
-          top.appendChild(statusPill(j.status));
-
-          const addr = document.createElement("div");
-          addr.className = "jobrow-addr";
-          addr.textContent = j.address || "";
-
-          row.appendChild(top);
-          row.appendChild(addr);
-
-          row.addEventListener("click", async () => {
-            const full = await apiGetJob(j.id);
-            renderJobDetails(container, full, { visitId:j.visit_id, afterSave: refresh, afterDelete: refresh });
-          });
-
-          container.appendChild(row);
-        });
+        load(currentPage);
       });
     }
 
@@ -17654,31 +17712,21 @@ function serializeDocItems(items, laborOnly) {
         note.textContent='Moses working draft — review the scope, parts, quantities, labor, freight, tax and terms before saving. '+(packet.missing_fields||[]).join(' · ');
         card.insertBefore(note,card.querySelector('#doc_generate').parentElement);
       }
-      const sourceIndex=ctx.helperPrefill?.sourceIndex;
-      const materialForm=sourceIndex!=null ? jobFormsForDescriptions[sourceIndex] : jobFormsForDescriptions.length===1?jobFormsForDescriptions[0]:null;
-      if(materialForm && !editDoc && !invoiceSource){
-        const refs=[materialForm.parts_required,materialForm.parts_used].filter(Boolean);
-        const notes=refs.join('\n').replace(/(?:Van stock used|Other parts used):\s*/gi,'');
-        for(const original of notes.split(/[;\n]/).map(s=>s.trim()).filter(s=>s && !/^(?:none|n\/a|no parts)[.! ]*$/i.test(s))){
-          const parsed=original.match(/^(?:(\d+)\s*[×x]\s*)?(.+?)(?:\s+\[([^\]]+)\])?$/);
-          if(!parsed)continue;
-          const term=parsed[2].split(/\s+(?:—|·)\s+/)[0].replace(/\s+\(untracked\)$/i,'').trim();
-          const panel=document.createElement('div');panel.className='hint';
-          const title=document.createElement('span');title.textContent='Form part · '+original+' ';
-          const use=document.createElement('button');use.type='button';use.className='btn';use.textContent='Find part';
-          use.onclick=async()=>{dom.partLookup.value=term;dom.partLookup.focus();dom.partLookup.dispatchEvent(new Event('input',{bubbles:true}));};
-          panel.append(title,use);dom.partLookup.parentElement.after(panel);
-          if(parsed[3]){
-            try{
-              const catalog=await apiListParts({q:term,limit:40});
-              const part=catalog.find(p=>String(p.id)===parsed[3] && String(p.Item||p.part_number||'').toLowerCase()===term.toLowerCase());
-              if(part && !items.some(line=>line.catalog_part_id===part.id)){
-                items.push(createDocLineItem({catalog_part_id:part.id,code:term,description:part.Description||part.description||term,qty:Number(parsed[1]||1),rate:Number(part.Price??part.price??0),kind:'part',taxable:true}));
-                title.textContent='From form · '+original;use.remove();
-              }
-            }catch(_){/* The saved reference remains searchable. */}
-          }
-        }
+      if(activePlatform==='pds' && !editDoc && !invoiceSource && (job || dom.work.value)){
+        const host=document.createElement('div');dom.partLookup.parentElement.after(host);
+        if(ctx.helperPrefill?.sourceIndex!=null && dom.sourceForm)dom.sourceForm.value='idx:'+ctx.helperPrefill.sourceIndex;
+        const read=()=>{
+          const type=dom.type.value;
+          const form=dom.sourceForm?.value ? selectedDescriptionForms()[0] : jobFormsForDescriptions.length===1 ? jobFormsForDescriptions[0] : null;
+          if(jobFormsForDescriptions.length>1 && !form)return '';
+          return window.PdsFieldParts.source(form,type) || (type==='estimate'?(job?.description||job?.job_description||dom.work.value):'');
+        };
+        const update=window.PdsFieldParts.panel(host,{read,intent:()=>dom.type.value,fetchJSON,
+          has:p=>items.some(line=>String(line.catalog_part_id)===p.id),
+          select:(p,g)=>insertItem({catalog_part_id:p.id,code:p.code,description:p.description,qty:g.quantity,
+            rate:Number(p.price||0),kind:'part',taxable:true})});
+        dom.sourceForm?.addEventListener('change',update);dom.type.addEventListener('change',update);
+        dom.work.addEventListener('input',update);
       }
       const review=ctx.estimateReview||{};
       const matchedCustomer=customers.find(c=>c.id===review.customer_id);
@@ -18276,6 +18324,20 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
           row.querySelector("button").addEventListener("click", () => { helperSelectedParts.splice(idx, 1); renderHelperSelectedParts(); });
           helperSelectedPartsBox.appendChild(row);
         });
+      }
+      if(activePlatform==='pds' && forms.length){
+        const host=document.createElement('div');helperSelectedPartsBox.before(host);
+        const source=card.querySelector('#helper_source_form');
+        const read=()=>{
+          if(linkedSelect.value && linkedSelect.value!=='independent' && linkedEstimates.some(e=>e.filename===linkedSelect.value))return '';
+          const form=source.value!=='' ? forms[Number(source.value)] : forms.length===1 ? forms[0] : null;
+          return window.PdsFieldParts.source(form,initialType);
+        };
+        const refresh=window.PdsFieldParts.panel(host,{read,intent:()=>initialType,fetchJSON,
+          has:p=>helperSelectedParts.some(line=>String(line.id)===p.id),
+          select:(p,g)=>{helperSelectedParts.push({id:p.id,Item:p.code,Description:p.description,Price:p.price,quantity:g.quantity,item_type:'part'});renderHelperSelectedParts();}});
+        source.addEventListener('change',refresh);linkedSelect.addEventListener('change',refresh);
+        helperSelectedPartsBox.addEventListener('click',refresh);
       }
       function renderHelperPartResults(results) {
         if (!helperPartResults) return;
@@ -20123,10 +20185,15 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       </div>
     `;
 
-    if(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role)){
-      const quick=document.createElement('button');quick.type='button';quick.className='btn';quick.textContent='🤒 Out sick';
-      const review=document.createElement('div');const header=formCard.querySelector('header');header.append(quick);header.after(review);
-      quick.onclick=()=>{review.replaceChildren();showSickCall(review,null);};
+    if(activePlatform==='pds' && ['office','office_admin','tech','lead','hybrid'].includes(currentUser?.role)){
+      const actions=document.createElement('div');actions.className='holiday-actions';
+      const review=document.createElement('div');const header=formCard.querySelector('header');header.append(actions);header.after(review);
+      if(['office','office_admin'].includes(currentUser?.role)){
+        const quick=document.createElement('button');quick.type='button';quick.className='btn';quick.textContent='🤒 Out sick';actions.append(quick);
+        quick.onclick=()=>{review.replaceChildren();showSickCall(review,null);};
+      }
+      const holiday=document.createElement('button');holiday.type='button';holiday.className='btn';holiday.textContent='🎄 Holiday';actions.append(holiday);
+      holiday.onclick=()=>window.PdsHolidays.open(review,fetchJSON,yyyyMmDd(new Date()));
     }
 
     const listCard = document.createElement("div");

@@ -84,7 +84,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="topbar-left">
-        <button id="headerCalendarBtn" class="header-calendar-btn" title="Back to Calendar">📅</button>
+        <button id="headerCalendarBtn" class="header-calendar-btn" aria-label="Back to Calendar" title="Back to Calendar">📅</button>
       </div>
       <div class="brand">Doorks</div>
       <div class="topbar-right">
@@ -97,13 +97,15 @@
           </span>
         </div>
         <span id="platformCurrentLabel" class="platform-current-label" aria-label="Current workspace">PDS</span>
+        <button id="pdsMenuToggle" type="button" aria-label="Open navigation" aria-controls="pdsSidebar" aria-expanded="false"><span></span><span></span><span></span></button>
         <span id="activeModeChip" style="display:none;" aria-hidden="true"></span>
       </div>
     </div>
   </header>
 
+  <div id="pdsMenuShade" aria-hidden="true"></div>
   <main class="layout">
-    <aside class="sidebar">
+    <aside id="pdsSidebar" class="sidebar" aria-label="Workspace navigation">
       <section class="panel">
         <div class="panel-hd static"><span class="pds649-script">📋 Job Flow</span></div>
         <div class="panel-bd" style="display:block;">
@@ -267,8 +269,8 @@
   <script src="/static/moses_wake_voice.js?v=646"></script>
   <script src="/static/moses_spoken_text.js?v=643"></script>
   <script src="/static/moses_quick_talk.js?v=646"></script>
-  <link rel="stylesheet" href="/static/pds_business_mail.css?v=650" />
-  <script src="/static/pds_business_mail.js?v=650"></script>
+  <link rel="stylesheet" href="/static/pds_business_mail.css?v=652" />
+  <script src="/static/pds_business_mail.js?v=652"></script>
   <link rel="stylesheet" href="/static/pds_portal_office.css?v=651">
   <script src="/static/pds_portal_office.js?v=651"></script>
   <link rel="stylesheet" href="/static/pds_data_center_631.css?v=632" />
@@ -282,9 +284,13 @@
   <script src="/static/pds_lead_customer_650.js?v=650"></script>
   <script src="/static/pds_desktop_records_650.js?v=650"></script>
   <link rel="stylesheet" href="/static/pds_field_forms.css?v=645" />
+  <link rel="stylesheet" href="/static/pds_field_review.css?v=653" />
+  <script src="/static/pds_holidays.js?v=653"></script>
+  <script src="/static/pds_field_parts.js?v=653"></script>
   <script src="/static/pds_field_forms.js?v=645"></script>
   <link rel="stylesheet" href="/static/workspace_646.css?v=648" />
   <script src="/static/pds_takeoff_measurements.js?v=651"></script>
+  <link rel="stylesheet" href="/static/pds_calendar_nav_652.css?v=652" />
   <script src="/static/app.js?v=__APP_ASSET_VERSION__"></script>
 <link rel="stylesheet" href="/static/pds_accounting_tickets.css?v=622"/><script src="/static/pds_financial_report.js?v=622" defer></script><script src="/static/pds_accounting_tickets.js?v=635" defer></script><script src="/static/moses_part_dispatch.js?v=1" defer></script>
 <script src="/static/moses_drafts.js?v=619" defer></script><script src="/static/moses_action_center.js?v=648" defer></script>

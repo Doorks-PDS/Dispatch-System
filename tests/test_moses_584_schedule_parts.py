@@ -13,7 +13,7 @@ JS = (ROOT / 'static/app.js').read_text(encoding='utf-8')
 
 def test_unified_parts_form_and_one_save_path():
     section = JS[JS.index('async function openCompletionOrRecommendation('):JS.index('function renderMyAssignments()')]
-    assert 'id="cf_parts" type="search"' in section
+    assert 'id="cf_van_part" aria-label="Search van stock" type="search"' in section
     assert 'id="cf_parts_matches"' in section
     assert 'id="cf_parts_selected"' in section
     assert 'id="cf_parts_other"' in section
@@ -23,7 +23,7 @@ def test_unified_parts_form_and_one_save_path():
     assert 'amount>100000' in section
     assert 'quantity>available(id)' in section
     assert 'byPart.set(id,(byPart.get(id)||0)+amount)' in section
-    assert 'payload.parts_used = ""' in section
+    assert 'payload.parts_used = card.querySelector("#cf_parts").value.trim()' in section
     assert 'vanUsage.manualItems.length' in section
     assert 'Other parts used:' in section
     assert 'Van stock used:' in section

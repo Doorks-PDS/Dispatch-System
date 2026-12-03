@@ -5,6 +5,7 @@ from functools import lru_cache
 from heapq import merge
 
 from app.services import pds_service_history as history
+from app.services.pds_visit_slot import scheduled_visits
 
 _lock = threading.RLock()
 PAGE_SIZE = 100
@@ -26,6 +27,22 @@ def current_snapshot(request):
         saved = (signature, rows, dict(groups))
         request.app.state.job_board_snapshot = saved
         return saved
+
+
+def calendar_days(request):
+    """Index lightweight visit cards once per saved calendar revision."""
+    with _lock:
+        snapshot = current_snapshot(request)
+        cache = getattr(request.app.state, "calendar_day_index", None)
+        if cache and cache[0] is snapshot:
+            return cache[1]
+        days = defaultdict(list)
+        fields = ("id", "visit_id", "customer", "kind", "job_number", "status", "address")
+        for visit in scheduled_visits(snapshot[1]):
+            if visit.get("date"):
+                days[visit["date"]].append({key: visit.get(key) or "" for key in fields})
+        request.app.state.calendar_day_index = (snapshot, days)
+        return days
 
 
 def page_of(rows, page):

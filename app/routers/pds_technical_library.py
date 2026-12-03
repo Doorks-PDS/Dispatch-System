@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, UploadFile, File, Form, Query
-from fastapi.responses import Response
+from fastapi.responses import Response, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -45,6 +45,10 @@ def document(document_id: str, request: Request):
 
 @router.get("/documents/{document_id}/file")
 def file(document_id: str, request: Request):
+    source = next((d for d in library.manufacturer_references() if d["id"] == document_id), None)
+    if source and not getattr(request.app.state, "pds_technical_seed", None):
+        library.guard(request)
+        return RedirectResponse(source["source_url"], status_code=307)
     raw = library.pdf_bytes(request, document_id)
     return Response(raw, media_type="application/pdf", headers={
         "Content-Disposition": 'inline; filename="pds-reference-' + document_id[:12] + '.pdf"',
@@ -88,3 +92,15 @@ def verify(link_id: str, payload: ReviewRequest, request: Request):
 @router.delete("/links/{link_id}")
 def unlink(link_id: str, request: Request):
     return library.unlink(request, link_id)
+
+
+class PartsNotes(BaseModel):
+    notes: str = Field(max_length=16000)
+    intent: str = Field(pattern="^(used|required|estimate|invoice)$")
+    refine: bool = False
+
+
+@router.post("/field-parts")
+def field_parts(payload: PartsNotes, request: Request):
+    from app.services.pds_field_parts import suggestions
+    return suggestions(request, payload.notes, payload.intent, payload.refine)

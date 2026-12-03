@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from app.services.job_history import display_jobs, editor_fields
 from app.services.calendar_store import FieldFormConflict
+from datetime import date as CalendarDate
 from uuid import UUID
+from app.services.pds_job_pages import calendar_days, page_of
 from starlette.concurrency import run_in_threadpool
 
 import mimetypes
@@ -160,6 +162,33 @@ class CompletionCreate(BaseModel):
 
 class CompletionUpdate(CompletionCreate):
     parts_order: Optional[Dict[str, Any]] = None
+
+
+@router.get("/overview")
+def month_overview(request: Request, date_from: CalendarDate, date_to: CalendarDate,
+                   x_api_key: Optional[str] = Header(default=None)):
+    _require(request, x_api_key)
+    if not 0 <= (date_to - date_from).days < 42:
+        raise HTTPException(422, "Choose a calendar range of one to 42 days.")
+    days = calendar_days(request)
+    result = {}
+    for ordinal in range(date_from.toordinal(), date_to.toordinal() + 1):
+        key = CalendarDate.fromordinal(ordinal).isoformat()
+        cards = days.get(key, ())
+        if cards:
+            result[key] = {"total": len(cards), "preview": [
+                {field: card[field] for field in ("customer", "kind", "job_number", "status")}
+                for card in cards[:12]
+            ]}
+    return {"days": result}
+
+
+@router.get("/day")
+def calendar_day(request: Request, date: CalendarDate, page: int = Query(1, ge=1),
+                 x_api_key: Optional[str] = Header(default=None)):
+    _require(request, x_api_key)
+    rows, pagination = page_of(calendar_days(request).get(date.isoformat(), []), page)
+    return {"jobs": rows, **pagination}
 
 
 @router.get("/jobs")

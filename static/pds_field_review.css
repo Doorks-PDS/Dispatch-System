@@ -1,0 +1,17 @@
+.field-parts-review { display:grid; gap:.35rem; margin:.65rem 0; min-width:0 }
+.field-parts-review[hidden] {display:none}
+.field-part-actions,.field-part-option {display:flex; align-items:center; gap:.55rem; flex-wrap:wrap}
+.field-part-actions {justify-content:space-between}
+.field-part-evidence,.field-part-option small {display:block; overflow-wrap:anywhere}
+.field-part-group {padding:.5rem 0;border-top:1px solid #dce2e8}
+.field-part-option {margin-top:.4rem}
+.field-part-option>span {flex:1 1 10rem; min-width:0}
+.field-part-option a {font-size:.83rem}
+.holiday-actions {display:grid; gap:8px; align-content:start}
+.holiday-actions>.btn {width:100%; min-height:40px; white-space:nowrap}
+.holiday-entry {display:grid; gap:12px; margin:.75rem 0}
+.holiday-entry fieldset {border:1px solid #d7dee3; border-radius:10px; padding:10px; min-width:0}
+.holiday-entry .holiday-choices {display:flex; flex-wrap:wrap; gap:8px}
+.holiday-entry .holiday-choices label {display:inline-flex; align-items:center; gap:.35rem; padding:5px 8px; background:#f6f8fa; border-radius:6px}
+.holiday-entry .holiday-preview {max-height:18rem;overflow:auto}
+.holiday-entry .holiday-preview p {margin:.3rem 0}

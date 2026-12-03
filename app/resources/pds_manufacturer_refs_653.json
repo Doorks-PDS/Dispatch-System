@@ -1,0 +1,116 @@
+[
+  {
+    "id": "a768dd1332a411bcd5f20db8e6e429beb90259cde03043de1812f27ab42e03ac",
+    "source_url": "https://us.beasensors.com/files/downloads/wiring-diagrams/en/80.0411.01_20190718.pdf",
+    "page_count": 1,
+    "byte_size": 120277,
+    "manufacturer": "BEA",
+    "title": "BR3-X application wiring \u00b7 drawing 80.0411.01",
+    "document_type": "wiring_diagram",
+    "document_number": "80.0411.01",
+    "models": [
+      "BR3-X",
+      "10BR3X"
+    ],
+    "notes": "Single-sheet application drawing for the relay module. Compare the equipment on the drawing with the job.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "d890f8bffd6fda836f449933b15fe8bc5ba21a5bc6e3203dc5cab9426ecdd5bb",
+    "source_url": "https://us.beasensors.com/files/downloads/wiring-diagrams/en/80.0415.01_20190718.pdf",
+    "page_count": 1,
+    "byte_size": 122318,
+    "manufacturer": "BEA",
+    "title": "BR3-X application wiring \u00b7 drawing 80.0415.01",
+    "document_type": "wiring_diagram",
+    "document_number": "80.0415.01",
+    "models": [
+      "BR3-X",
+      "10BR3X"
+    ],
+    "notes": "Alternate application drawing for the relay module. Check the drawing number and connected equipment.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "f0005b28ddc83c59b032a37150ab7e726e13dbba2e93adef4878a59c73e8db8e",
+    "source_url": "https://us.beasensors.com/files/downloads/products/br3-x/user-guides/en/75.5871.07.EN-BR3-X-20250313.pdf",
+    "page_count": 12,
+    "byte_size": 1548003,
+    "manufacturer": "BEA",
+    "title": "BR3-X programmable relay module user guide",
+    "document_type": "user_manual",
+    "document_number": "75.5871.07",
+    "models": [
+      "BR3-X",
+      "10BR3X"
+    ],
+    "notes": "Module identification, supported functions, programming and wiring diagrams.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "e6659d9e79af44e27ca0ff0d02d923d0f107edcc17b9332cffa9c70993d04a9d",
+    "source_url": "https://www.lcnclosers.com/content/dam/allegion-us-2/web-documents-2/InstallInstructions/LCN_4040XP_Series_CUSH_Installation_Instructions_107162.pdf",
+    "page_count": 2,
+    "byte_size": 2467759,
+    "manufacturer": "LCN",
+    "title": "4040XP CUSH arm installation \u00b7 push side",
+    "document_type": "installation_manual",
+    "document_number": "28266",
+    "models": [
+      "4040XP",
+      "4041 DA"
+    ],
+    "notes": "For the CUSH arm configuration on the push side. Confirm arm type before choosing this template.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "98b354cc33e6de35f53fbabac7362c0a20c1fe998651a2421070a40e710bd570",
+    "source_url": "https://us.allegion.com/content/dam/allegion-us-2/web-documents-2/InstallInstructions/LCN_4040XP_Series_Pull_Side_Mount_Installation_Instructions_107160.pdf",
+    "page_count": 2,
+    "byte_size": 800356,
+    "manufacturer": "LCN",
+    "title": "4040XP regular arm installation \u00b7 pull side",
+    "document_type": "installation_manual",
+    "document_number": "28102",
+    "models": [
+      "4040XP",
+      "4041 DA"
+    ],
+    "notes": "Pull-side instructions and templates for the listed closer. Verify the arm and mounting side.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "e951c65940c8b71dd429e90ee9fd8aed34c1013c719ac2520e9b585102e17d60",
+    "source_url": "https://www.lcnclosers.com/content/dam/allegion-us-2/web-documents-2/InstallInstructions/LCN_4040XP_Track_Installation_Instructions_107164.pdf",
+    "page_count": 3,
+    "byte_size": 5045717,
+    "manufacturer": "LCN",
+    "title": "4040XP Track installation templates",
+    "document_type": "template",
+    "document_number": "28268",
+    "models": [
+      "4040XP Track",
+      "4040XPT"
+    ],
+    "notes": "Track configuration with pull-side, top-jamb and push-side templates. Check the mount before selecting a page.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  }
+]

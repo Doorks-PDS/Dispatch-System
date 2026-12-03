@@ -11,6 +11,67 @@
   const json=(method,data)=>({method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const element=(tag,txt,cls='')=>{const n=document.createElement(tag);n.textContent=txt;n.className=cls;return n;};
   const button=(text,click,cls='btn')=>{const b=element('button',text,cls);b.type='button';b.onclick=click;return b;};
+  // Render a page of matches at a time. Scrolling and keyboard navigation can reach every entry.
+  function searchableList(input, list, {choices, query, choose, edit, hasSelection}) {
+    const pageSize=48;
+    let matches=[], rendered=0, active=-1;
+    list.id='mail-options-'+crypto.randomUUID();
+    list.classList.add('mail-options'); list.hidden=true;
+    list.setAttribute('role','listbox');
+    list.setAttribute('aria-label',input.getAttribute('aria-label')+' suggestions');
+    input.setAttribute('role','combobox'); input.setAttribute('aria-autocomplete','list');
+    input.setAttribute('aria-controls',list.id); input.setAttribute('aria-expanded','false');
+    function close() {
+      list.hidden=true; list.replaceChildren(); matches=[]; rendered=0; active=-1;
+      input.setAttribute('aria-expanded','false'); input.removeAttribute('aria-activedescendant');
+    }
+    function pick(index) {
+      if (!matches[index]) return;
+      choose(matches[index]); close();
+      if (hasSelection?.()) input.select();
+    }
+    function append() {
+      const end=Math.min(rendered+pageSize,matches.length);
+      const fragment=document.createDocumentFragment();
+      while (rendered<end) {
+        const index=rendered++, row=matches[index];
+        const item=button(row.label,()=>pick(index),'mail-choice');
+        item.id=list.id+'-'+index; item.tabIndex=-1; item.setAttribute('role','option');
+        item.setAttribute('aria-selected','false');
+        item.onpointerdown=e=>{if(e.button===0)e.preventDefault();};
+        fragment.append(item);
+      }
+      list.append(fragment);
+    }
+    function open() {
+      const fold=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+      const terms=fold(query()).trim().split(/\s+/).filter(Boolean);
+      matches=choices().filter(row=>terms.every(t=>fold(row.label+' '+(row.search||'')).includes(t)));
+      rendered=0; active=-1; list.replaceChildren(); list.scrollTop=0;
+      input.removeAttribute('aria-activedescendant');
+      append();
+      if (!matches.length) list.append(element('span','No matches','mail-empty'));
+      list.hidden=false; input.setAttribute('aria-expanded','true');
+    }
+    list.onscroll=()=>{if(!list.hidden && list.scrollTop+list.clientHeight>=list.scrollHeight-12 && rendered<matches.length)append();};
+    input.onfocus=()=>{open(); if(hasSelection?.())input.select();};
+    input.onclick=()=>{if(list.hidden)open(); if(hasSelection?.())input.select();};
+    input.oninput=()=>{edit?.(); open();};
+    input.onblur=close;
+    input.onkeydown=e=>{
+      if(e.key==='Escape' && !list.hidden){e.preventDefault();close();return;}
+      if(e.key==='Enter' && !list.hidden && matches.length){e.preventDefault();pick(Math.max(0,active));return;}
+      if(!['ArrowDown','ArrowUp'].includes(e.key))return;
+      e.preventDefault(); if(list.hidden)open(); if(!matches.length)return;
+      list.children[active]?.setAttribute('aria-selected','false');
+      active=Math.max(0, Math.min(matches.length-1, active+(e.key==='ArrowDown'?1:-1)));
+      if(active>=rendered)append();
+      const current=list.children[active];
+      current.setAttribute('aria-selected','true'); input.setAttribute('aria-activedescendant',current.id);
+      current.scrollIntoView({block:'nearest'});
+    };
+    return {close};
+  }
   function mount(host,fetchJSON,back,requestedId){
     const root=element('div','','pds-mail');
     host.replaceChildren(root);
@@ -19,10 +80,10 @@
       <div class="mail-heading"><h3 data-title>Draft email</h3><button class="btn" type="button" data-new>New email</button></div><p data-state hidden></p>
       <p class="hint mail-sender" data-sender></p>
       <fieldset data-fields>
-      <label>Customer<select class="input" data-customer><option value="">Choose a customer (optional)</option></select></label>
+      <div class="mail-picker"><label>Customer<input class="input" data-customer aria-label="Customer" autocomplete="off" placeholder="Search customers"></label><div data-companies></div></div>
       <p class="hint" data-customer-status role="status"></p>
       <div class="mail-context" data-context hidden>
-        <label>Contact<select class="input" data-contact></select></label>
+        <div class="mail-picker"><label>Contact<input class="input" data-contact aria-label="Contact" autocomplete="off" placeholder="Search names or email addresses"></label><div data-contacts></div></div>
         <div class="mail-actions"><button type="button" class="btn" data-contact-to>Add recipient</button><button type="button" class="btn" data-contact-cc>Add CC</button></div>
         <label>Service or billing address<select class="input" data-site></select></label>
         <div class="mail-actions"><button type="button" class="btn" data-site-add>Add address to message</button></div>
@@ -35,8 +96,8 @@
         <p class="hint" data-assist-status role="status"></p>
       </section>
       <label>Start with<select class="input" data-template><option value="blank">Blank message</option><option value="rfq">Supplier quote request</option><option value="availability">Availability &amp; lead time</option><option value="followup">Follow-up</option></select></label>
-      <label>To<input class="input" data-to placeholder="Name or email address" autocomplete="off"></label><div data-to-list></div>
-      <label>CC<input class="input" data-cc placeholder="Optional · separate addresses with semicolons" autocomplete="off"></label><div data-cc-list></div>
+      <div class="mail-picker"><label>To<input class="input" data-to placeholder="Name or email address" aria-label="To" autocomplete="off"></label><div data-to-list></div></div>
+      <div class="mail-picker"><label>CC<input class="input" data-cc placeholder="Optional · separate addresses with semicolons" aria-label="CC" autocomplete="off"></label><div data-cc-list></div></div>
       <label>Subject<input class="input" data-subject maxlength="180"></label>
       <label>Message<textarea class="input" data-body rows="9" maxlength="12000"></textarea></label>
       <div class="mail-attachments"><label class="mail-upload"><span aria-hidden="true">📎</span> Attach files<input data-file type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp"></label><div data-files></div></div>
@@ -45,35 +106,63 @@
       <aside class="mail-side"><section class="card">
         <div class="mail-heading"><h3 tabindex="-1" data-activity-title>Email activity</h3><button type="button" class="btn mail-mobile" data-return>Compose</button></div>
         <form data-filters><div class="mail-range"><label>From<input class="input" type="date" required data-start></label><label>Through<input class="input" type="date" required data-end></label></div>
-        <div class="mail-actions"><button type="submit" class="btn">Show activity</button></div></form>
+        <label>Search activity<input type="search" class="input" data-find placeholder="Subject, recipient, reference or message"></label>
+        <div class="mail-extra-filters">
+          <label>Sent by<select class="input" aria-label="Sent by" data-staff><option value="">All senders</option></select></label>
+          <label>Delivery status<select class="input" aria-label="Delivery status" data-delivery><option value="">All statuses</option></select></label>
+          <label>Email type<select class="input" aria-label="Email type" data-kind><option value="">All types</option></select></label>
+        </div><div class="mail-actions"><button type="submit" class="btn">Show activity</button><button type="button" class="btn" data-clear>Reset filters</button></div></form>
         <p data-activity-status class="hint" role="status"></p><div data-activity class="mail-stream"></div>
       </section><section class="card"><h3>My drafts and messages</h3><div data-history></div></section></aside></div>`;
     const q=k=>root.querySelector('[data-'+k+']');
-    let id='',version=0,files=[],directory=[],settings={},dirty=false,busy=false,review=null;
-    let customers=[],suggestion=null,activityRequest=0;
+    let id='',version=0,files=[],settings={},dirty=false,busy=false,review=null;
+    let suggestion=null,activityRequest=0;
     const status=s=>{q('status').textContent=s;};
     q('jump').onclick=()=>q('activity-title').focus();q('return').onclick=()=>q('new').focus();
     const option=(value,label)=>new Option(label,value);
-    const selectedCustomer=()=>customers.find(row=>row.id===q('customer').value);
+    let customer=null, contact=null, contacts=[], companyChoices=[];
+    function recipientChoices(entries) {
+      const choices=new Map();
+      for(const person of entries) {
+        for(const address of String(person.email||'').split(/[;,]/).map(v=>v.trim()).filter(Boolean)) {
+          const label=[person.name, address, person.company].filter(Boolean).join(' · ');
+          const key=label.toLowerCase();
+          if(!choices.has(key)) choices.set(key,{value:address,label});
+        }
+      }
+      return [...choices.values()].sort((a,b)=>a.label.localeCompare(b.label));
+    }
     function clearSuggestion(){
       suggestion=null;q('suggestion').hidden=true;q('assist-status').textContent='';
     }
-    function updateCustomer(){
-      const customer=selectedCustomer();q('context').hidden=!customer;clearSuggestion();
-      if(!customer)return;
-      const contacts=customer.contacts||[],sites=customer.addresses||[];
-      q('contact').replaceChildren(option('',contacts.length?'Select a contact':'No saved email contacts'));
-      for(const contact of contacts)q('contact').append(option(contact.email,[contact.name,contact.email].filter(Boolean).join(' · ')));
+    function updateContact(person) {
+      contact=person;
+      q('contact-to').disabled=q('contact-cc').disabled=!person;
+    }
+    const contactPicker=searchableList(q('contact'),q('contacts'),{
+      choices:()=>contacts, hasSelection:()=>Boolean(contact), query:()=>contact?'':q('contact').value,
+      choose:row=>{q('contact').value=row.label;updateContact(row);}, edit:()=>updateContact(null)
+    });
+    function updateCustomer(row) {
+      customer=row; contactPicker.close(); q('contact').value=''; updateContact(null);
+      q('context').hidden=!row; clearSuggestion();
+      contacts=recipientChoices(row?.contacts||[]);
+      const sites=row?.addresses||[];
       q('site').replaceChildren(option('',sites.length?'Select an address':'No saved addresses'));
       for(const address of sites)q('site').append(option(address,address));
-      q('contact').disabled=!contacts.length;q('site').disabled=!sites.length;
-      q('contact-to').disabled=true;q('contact-cc').disabled=true;q('site-add').disabled=true;
+      q('contact').disabled=!contacts.length;
+      q('contact').placeholder=contacts.length?'Search names or email addresses':'No saved email contacts';
+      q('site').disabled=!sites.length; q('site-add').disabled=true;
     }
-    q('customer').onchange=updateCustomer;
-    q('contact').onchange=()=>{q('contact-to').disabled=q('contact-cc').disabled=!q('contact').value;};
+    const customerPicker=searchableList(q('customer'),q('companies'),{
+      choices:()=>companyChoices, hasSelection:()=>Boolean(customer), query:()=>customer?'':q('customer').value,
+      choose:row=>{q('customer').value=row.record.name; updateCustomer(row.record);},
+      edit:()=>{if(customer)updateCustomer(null);}
+    });
     q('site').onchange=()=>{q('site-add').disabled=!q('site').value;};
     for(const field of ['to','cc'])q('contact-'+field).onclick=()=>{
-      const input=q(field),email=q('contact').value;
+      const input=q(field),email=contact?.value;
+      if(!email)return;
       const values=input.value.split(/[;,]/).map(s=>s.trim()).filter(Boolean);
       if(email&&!values.some(v=>v.toLowerCase()===email.toLowerCase())){values.push(email);input.value=values.join('; ');dirty=true;}
       status(email+' is in '+(field==='to'?'To':'CC')+'.');
@@ -91,7 +180,7 @@
       if(!instruction){q('assist-status').textContent='Describe the email you want to write.';return;}
       q('assist-status').textContent='Preparing a suggestion…';
       try{
-        const result=await fetchJSON(api+'/compose-assist',json('POST',{instruction,customer_id:q('customer').value}));
+        const result=await fetchJSON(api+'/compose-assist',json('POST',{instruction,customer_id:customer?.id||''}));
         if(typeof result.subject!=='string'||typeof result.body!=='string'||!result.subject.trim()||!result.body.trim())throw Error('Moses could not prepare this email. Try revising the request.');
         suggestion=result;q('suggest-subject').textContent=result.subject;q('suggest-body').textContent=result.body;
         q('suggestion').hidden=false;q('assist-status').textContent='Review the suggestion before using it in your draft.';
@@ -113,7 +202,7 @@
     }
     function render(row){
       if(!row||id!==row.id){
-        q('customer').value='';q('instruction').value='';updateCustomer();
+        customerPicker.close(); q('customer').value='';q('instruction').value='';updateCustomer(null);
       }
       id=row?.id||crypto.randomUUID().replaceAll('-','');version=row?.version||0;files=row?.attachments||[];
       q('to').value=(row?.to||[]).join('; ');q('cc').value=(row?.cc||[]).join('; ');
@@ -189,45 +278,91 @@
       top.append(element('small',titleCase(row.kind)||'Email'),badge);
       summary.append(top,element('strong',row.subject||row.reference||'Email activity'),element('span',row.to||'Recipient unavailable','mail-ticket-to'),element('time',activityTime(row.at)));
       const detail=element('div','','mail-ticket-detail');
-      for(const [label,value] of [['To',row.to],['CC',row.cc],['Reference',row.reference],['Provider ID',row.provider_id]]){
+      for(const [label,value] of [['Sent by',row.staff_name || 'Sender not recorded'],['From',row.sender],['To',row.to],['CC',row.cc],['Reference',row.reference],['Provider ID',row.provider_id]]){
         if(!value)continue;
         const line=element('div','','mail-meta');line.append(element('strong',label),element('span',value));detail.append(line);
       }
       detail.append(element('p',row.body||'Message text was not recorded.','mail-body'));
       ticket.append(summary,detail);q('activity').append(ticket);
     }
+    let periodRows = [], visibleCount = 40, periodLoaded = false;
+    const senderKey = row => row.staff_id || '__unrecorded__';
+    const deliveryGroup = row => /^delivered(?: to recipient server)?$/i.test(row.status) ? 'Delivered' : row.status;
+    function updateChoices(key, label, values) {
+      const select = q(key), selected = select.value, previousLabel = select.selectedOptions[0]?.textContent;
+      const choices = new Map(values);
+      if (selected && !choices.has(selected)) choices.set(selected,previousLabel);
+      select.replaceChildren(option('',label));
+      for (const [value,name] of [...choices].sort((a,b) => a[1].localeCompare(b[1]))) select.append(option(value,name));
+      select.value = selected;
+    }
+    function displayActivity() {
+      if (!periodLoaded) return;
+      const terms = q('find').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const selected = periodRows.filter(row => {
+        if ((q('staff').value && senderKey(row) !== q('staff').value)
+          || (q('kind').value && row.kind !== q('kind').value)
+          || (q('delivery').value && deliveryGroup(row) !== q('delivery').value)) return false;
+        const text = [row.subject,row.body,row.to,row.cc,row.reference,row.provider_id,row.staff_name,row.sender,row.kind,row.status].join(' ').toLowerCase();
+        return terms.every(term => text.includes(term));
+      });
+      const feed = q('activity');
+      feed.replaceChildren();
+      for (const row of selected.slice(0,visibleCount)) addTicket(row);
+      if (selected.length > visibleCount) {
+        feed.append(button('Show more messages',() => {visibleCount += 40; displayActivity();}));
+      }
+      q('activity-status').textContent = selected.length ? selected.length+' '+(selected.length===1?'message':'messages')
+        : periodRows.length ? 'No messages match these filters.' : 'No email activity in this period.';
+    }
+    function filterActivity() { visibleCount = 40; displayActivity(); }
+    q('find').oninput = filterActivity;
+    for (const key of ['staff','delivery','kind']) q(key).onchange = filterActivity;
+    q('clear').onclick = () => {
+      for (const key of ['find','staff','delivery','kind']) q(key).value = '';
+      q('start').value=today.slice(0,7)+'-01'; q('end').value=today;
+      void refreshActivity();
+    };
     async function refreshActivity(){
       const sequence=++activityRequest,start=q('start').value,end=q('end').value;
       const note=q('activity-status'),feed=q('activity');
+      periodLoaded=false; periodRows=[]; visibleCount=40;
       feed.replaceChildren();feed.removeAttribute('aria-busy');
       if(!start||!end||end<start){note.textContent='Choose an end date on or after the start date.';return;}
       note.textContent='Loading email activity…';feed.setAttribute('aria-busy','true');
       try{
         const rows=(await fetchJSON(api+'/activity?'+new URLSearchParams({start,end}))).items;
         if(sequence!==activityRequest)return;
-        for(const row of rows)addTicket(row);
-        note.textContent=rows.length?rows.length+' '+(rows.length===1?'message':'messages'):'No email activity in this period.';
+        periodRows=rows;
+        updateChoices('staff','All senders',rows.map(row=>[senderKey(row),row.staff_name || 'Sender not recorded']));
+        updateChoices('delivery','All statuses',[...['Accepted by provider','Delivered'].map(v=>[v,v]),...rows.map(row=>[deliveryGroup(row),deliveryGroup(row)])]);
+        updateChoices('kind','All types',rows.map(row=>[row.kind,row.kind]));
+        periodLoaded=true; displayActivity();
       }catch(e){if(sequence===activityRequest)note.textContent=e.message||String(e);}
       finally{if(sequence===activityRequest)feed.removeAttribute('aria-busy');}
     }
     q('filters').onsubmit=e=>{e.preventDefault();void refreshActivity();};
     const leave=()=>!dirty||window.confirm('Leave without saving these edits?');
-    for(const field of ['to','cc']){
-      const input=q(field),list=q(field+'-list');
-      function suggest(){
-        const tokens=input.value.split(/[;,]/);const term=tokens.pop().trim().toLowerCase();list.replaceChildren();
-        if(!term)return;
-        const rows=directory.filter(r=>[r.name,r.email,r.company].some(v=>String(v||'').toLowerCase().includes(term))).slice(0,8);
-        for(const r of rows){
-          const b=button(r.name+' · '+r.kind+' · '+r.email,()=>{
-            input.value=[...tokens.map(s=>s.trim()).filter(Boolean),r.email].join('; ')+'; ';dirty=true;list.replaceChildren();input.focus();
-          },'mail-choice');list.append(b);
-        }
+    let generalChoices=[];
+    for (const field of ['to','cc']) {
+      const input=q(field);
+      function token() {
+        const value=input.value, caret=input.selectionStart ?? value.length;
+        const start=Math.max(value.lastIndexOf(';',caret-1),value.lastIndexOf(',',caret-1))+1;
+        const next=value.slice(caret).search(/[;,]/);
+        return {start,end:next<0?value.length:caret+next};
       }
-      input.oninput=suggest;input.onfocus=suggest;
-      input.onkeydown=e=>{if(e.key==='Escape')list.replaceChildren();if(e.key==='ArrowDown'&&list.firstChild){e.preventDefault();list.firstChild.focus();}};
-      list.onfocusout=e=>{if(!list.contains(e.relatedTarget)&&e.relatedTarget!==input)list.replaceChildren();};
-      input.onblur=e=>{if(!list.contains(e.relatedTarget))list.replaceChildren();};
+      searchableList(input,q(field+'-list'),{
+        choices:()=>customer?contacts:generalChoices,
+        query:()=>{const {start,end}=token(); return input.value.slice(start,end);},
+        choose:row=>{
+          const {start,end}=token();
+          const entries=(input.value.slice(0,start)+row.value+input.value.slice(end)).split(/[;,]/).map(v=>v.trim()).filter(Boolean);
+          const seen=new Set();
+          input.value=entries.filter(address=>{const key=address.toLowerCase();if(seen.has(key))return false;seen.add(key);return true;}).join('; ')+'; ';
+          input.setSelectionRange(input.value.length,input.value.length);dirty=true;
+        }
+      });
     }
     for(const name of ['to','cc','subject','body'])q(name).addEventListener('input',()=>dirty=true);
     q('template').onchange=()=>{
@@ -255,10 +390,15 @@
     void run(async()=>{
       const [,,customersReady]=await Promise.allSettled([
         refreshList().then(async()=>render(requestedId?await fetchJSON(api+'/'+requestedId):null)).catch(e=>status(e.message||String(e))),
-        fetchJSON(api+'/directory').then(data=>{directory=data.items;}).catch(()=>{q('to').placeholder='Email address';}),
+        fetchJSON(api+'/directory').then(data=>{generalChoices=recipientChoices(data.items);}).catch(()=>{q('to').placeholder='Email address';}),
         fetchJSON(api+'/customers').then(data=>{
-          customers=data.items;
-          for(const row of customers)q('customer').append(option(row.id,row.name));
+          const entries=data.items;
+          const names=new Map();
+          for(const row of entries)names.set(row.name,(names.get(row.name)||0)+1);
+          companyChoices=entries.map(row=>({
+            label:names.get(row.name)>1 ? [row.name,row.addresses?.[0] || row.id].join(' · ') : row.name,
+            search:(row.addresses||[]).join(' '),record:row
+          })).sort((a,b)=>a.label.localeCompare(b.label));
         })
       ]);
       if(customersReady.status==='rejected')q('customer-status').textContent='Customer directory unavailable. You can still enter an email address.';

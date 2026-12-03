@@ -32,11 +32,11 @@ def test_ui_assets_versioned():
 
 
 def test_approved_time_off_is_shown_above_jobs_without_mutations():
-    start = APP.index("// Approved time off appears as a minimal calendar marker")
+    start = APP.index("const [month, tasks, leave] = await Promise.allSettled")
     end = APP.index("dayJobs.forEach(j =>", start)
     fragment = APP[start:end]
-    assert "apiListTimeOff({limit: 5000, status: 'approved'})" in fragment
-    assert "=== 'approved'" in fragment
+    assert "fetchJSON('/timeoff/calendar?' + qs)" in fragment
+    assert 'status="approved"' in (ROOT / "app/routers/timeoff.py").read_text()
     assert "from<=dt && dt<=through" in fragment
     assert "names.join(', ')+' Out'" in fragment
     assert "items.appendChild(marker)" in fragment

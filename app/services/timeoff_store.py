@@ -66,7 +66,8 @@ class TimeOffStore:
         self._save(data)
         return item, True
 
-    def list_items(self, employee_name: str = "", status: str = "", limit: int = 500, *, exact_owner: bool = False) -> List[Dict[str, Any]]:
+    def list_items(self, employee_name: str = "", status: str = "", limit: int = 500, *, exact_owner: bool = False,
+                   calendar_range: Optional[tuple[str, str]] = None) -> List[Dict[str, Any]]:
         items = self._load().get("items", [])
         out: List[Dict[str, Any]] = []
         emp = employee_name.strip().lower()
@@ -79,7 +80,14 @@ class TimeOffStore:
                 continue
             if stat and stat != str(item.get("status") or "").lower():
                 continue
+            if calendar_range:
+                start = str(item.get("start_date") or "")
+                end = str(item.get("end_date") or start)
+                if not start or start > calendar_range[1] or end < calendar_range[0]:
+                    continue
             out.append(item)
+        if calendar_range:
+            return out
         today = datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
         upcoming = [row for row in out if (row.get("end_date") or row.get("start_date") or "") >= today]
         past = [row for row in out if (row.get("end_date") or row.get("start_date") or "") < today]

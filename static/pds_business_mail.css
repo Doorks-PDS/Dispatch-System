@@ -64,3 +64,11 @@
 @media(max-width:350px){
   .pds-mail .mail-range{grid-template-columns:minmax(0,1fr)}
 }
+
+.pds-mail .mail-extra-filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr));gap:0 8px}
+.pds-mail .mail-extra-filters select {min-height:40px;min-width:0}
+.pds-mail .mail-picker{position:relative;min-width:0}
+.pds-mail .mail-options{position:absolute;z-index:6;inset:auto 0;max-height:min(15rem,40vh);min-width:0;overflow:auto;overscroll-behavior:contain;background:white;border:1px solid #bccac1;border-radius:8px;box-shadow:0 6px 16px #20302622}
+.pds-mail .mail-options .mail-choice{min-height:42px;overflow-wrap:anywhere}
+.pds-mail .mail-options .mail-choice[aria-selected=true]{background:#e8f2ed}
+.pds-mail .mail-empty{display:block;padding:10px;color:#526259}

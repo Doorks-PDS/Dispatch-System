@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timezone
 import re
+from hashlib import sha256
 from pathlib import Path
 import json
 from zoneinfo import ZoneInfo
@@ -107,7 +108,14 @@ def activity(request, start, end):
     office = role in ("office", "office_admin")
     rows = []
 
-    def add(kind, state, at, provider, snap, reference=""):
+    users = getattr(request.app.state, "users_store", None)
+    accounts = {str(user["id"]): user.get("name") or user.get("username") or ""
+                for user in (users.list_users() if users and office else []) if user.get("id")}
+    viewer = request.state.auth_user
+    accounts[actor] = viewer.get("name") or viewer.get("username") or ""
+    private_folders = {sha256(key.encode()).hexdigest(): key for key in accounts}
+
+    def add(kind, state, at, provider, snap, reference="", staff_id="", staff_name=""):
         if (
             state
             not in (
@@ -115,6 +123,7 @@ def activity(request, start, end):
                 "sent",
                 "sending",
                 "needs_review",
+                "review",
                 "uncertain",
                 "not_sent",
                 "failed",
@@ -138,8 +147,14 @@ def activity(request, start, end):
             "accepted": "Accepted by provider",
             "needs_review": "Check provider status",
             "uncertain": "Check provider status",
+            "review": "Check provider status",
             "sending": "Submission in progress",
         }.get(state, state.replace("_", " ").capitalize())
+        if staff_name and not staff_id:
+            matches = [key for key, label in accounts.items() if label.casefold() == staff_name.casefold()]
+            if len(matches) == 1:
+                staff_id = matches[0]
+        staff_label = staff_name or accounts.get(staff_id)
         rows.append(
             dict(
                 kind=kind,
@@ -152,6 +167,8 @@ def activity(request, start, end):
                 at=moment.isoformat(),
                 provider_id=provider or "",
                 sender=snap.get("from", ""),
+                staff_id=(staff_id or "name:" + staff_label) if staff_label else "",
+                staff_name=staff_label or "Sender not recorded",
                 reply_to=snap.get("reply_to", ""),
             )
         )
@@ -160,7 +177,8 @@ def activity(request, start, end):
     paths = own.parent.glob("*/*.json") if office else own.glob("*.json")
     for path in paths:
         row = json.loads(path.read_text())
-        add("Business email", row.get("status"), row.get("updated_at"), row.get("provider_id"), row)
+        add("Business email", row.get("status"), row.get("updated_at"), row.get("provider_id"), row,
+            staff_id=row.get("sent_by") or private_folders.get(path.parent.name, ""), staff_name=row.get("sent_by_name") or "")
     for row in delivery._load(delivery._file(request)):
         if not office and row.get("requested_by") != actor and row.get("decided_by") != actor:
             continue
@@ -171,7 +189,7 @@ def activity(request, start, end):
             row.get("completed_at") or row.get("decided_at"),
             row.get("provider_message_id"),
             s,
-            s.get("quickbooks_number") or s.get("number"),
+            s.get("quickbooks_number") or s.get("number"), staff_id=row.get("decided_by") or "",
         )
     if pds_roles.may_purchase(request, "pds"):
         from app.routers import pds_supplier_quotes as rfq
@@ -184,7 +202,7 @@ def activity(request, start, end):
                 row.get("completed_at") or row.get("decided_at"),
                 row.get("provider_message_id"),
                 s,
-                s.get("number"),
+                s.get("number"), staff_id=row.get("decided_by") or "",
             )
         for row in rfq._read(rfq._folder(request) / "requests.json"):
             add(
@@ -197,7 +215,9 @@ def activity(request, start, end):
                     subject=row.get("email_subject"),
                     body=row.get("email_message"),
                 ),
-                row.get("job_number"),
+                row.get("job_number"), staff_id=row.get("sent_by") or "",
+                staff_name=next((entry.get("by") for entry in reversed(row.get("history") or [])
+                                 if entry.get("action") == "send_intent" and entry.get("by")), ""),
             )
     if role == "office_admin":
         for row in dispatch._read(dispatch._path(request, "pds")):
@@ -208,7 +228,7 @@ def activity(request, start, end):
                 row.get("completed_at") or row.get("decided_at"),
                 row.get("provider_message_id"),
                 s,
-                s.get("job_number"),
+                s.get("job_number"), staff_id=row.get("decided_by") or "",
             )
         if (Path(request.app.state.data_dir) / "pds_schedule_notifications/approvals.sqlite3").is_file():
             with visits._db(request) as db:
@@ -221,7 +241,7 @@ def activity(request, start, end):
                         dict(
                             subject=row["subject"], body=row["message"], to=row["recipient"], cc=row["cc"]
                         ),
-                        row["job_id"],
+                        row["job_id"], staff_id=row["sent_by"] or "",
                     )
     if office and (Path(request.app.state.data_dir) / "pds_schedule_notifications/crew.sqlite3").exists():
         import sqlite3
@@ -230,8 +250,8 @@ def activity(request, start, end):
         with closing(
             sqlite3.connect(Path(request.app.state.data_dir) / "pds_schedule_notifications/crew.sqlite3")
         ) as db:
-            for day, person, status, provider, at in db.execute(
-                "SELECT day,person,status,provider_id,created_at FROM reminders WHERE channel='email'"
+            for day, person, status, provider, at, staff in db.execute(
+                "SELECT day,person,status,provider_id,created_at,actor FROM reminders WHERE channel='email'"
             ):
                 add(
                     "Crew schedule",
@@ -239,7 +259,7 @@ def activity(request, start, end):
                     at,
                     provider,
                     dict(subject="Crew schedule · " + day),
-                    str(person),
+                    str(person), staff_id=staff or "",
                 )
     events = delivery._delivery_events(request, {r["provider_id"] for r in rows if r["provider_id"]})
     for row in rows:
