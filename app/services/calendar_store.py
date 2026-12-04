@@ -820,6 +820,25 @@ class CalendarStore:
             self._save(data)
 
     @transactional
+    def deposit_event(self, job_id, job_number, invoice, paid=False):
+        data = self._load()
+        job = next((j for j in data['jobs'] if j['id'] == job_id), None)
+        if not job or (job_number and job.get('job_number') != job_number):
+            raise ValueError('Deposit job identity changed.')
+        events = job.setdefault('materials_deposit_events', {})
+        event = 'paid' if paid else 'sent'
+        current = job.get('status', '')
+        if events.get(invoice) in ('paid', event):
+            return current
+        events[invoice] = event
+        if current in ('Dispatch', 'Sales Lead', 'Quote', 'Quote Sent', 'Approved', 'New', 'Quote Ready'):
+            target = 'Parts on Order' if paid else 'Quote Sent'
+            if current != target:
+                self._apply_job_update(data, job_id, {'status': target})
+        self._save(data)
+        return job.get('status')
+
+    @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()

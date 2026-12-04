@@ -750,6 +750,8 @@ def consume(request, record, session, response, hresult):
                         dict(date=day, amount=money(abs(Decimal(link.findtext("Amount") or "NaN"))))
                     )
             row.update(balance=amount, payments=payments, as_of=directory.now(), error="")
+            from app.services.pds_materials_deposit import apply_payment
+            apply_payment(request, record, row)
         else:
             lid = ret.findtext("ListID")
             if (

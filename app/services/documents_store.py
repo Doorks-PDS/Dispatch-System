@@ -527,6 +527,8 @@ class DocumentsStore:
             "customer": str(payload.get("customer") or ""),
             "customer_id": str(payload.get("customer_id") or ""),
             "address": str(payload.get("address") or ""),
+            **({'invoice_purpose': 'materials_deposit'}
+               if doc_type == 'invoice' and payload.get('invoice_purpose') == 'materials_deposit' else {}),
             **({'source_estimate_number': payload['source_estimate_number']}
                if doc_type == 'invoice' and payload.get('source_estimate_number') else {}),
             **({k:payload[k] for k in ('external_estimate_id','external_estimate_number') if k in payload}

@@ -59,11 +59,26 @@ def check(base,chrome,screenshots):
         assert p.locator('#doc_work').is_visible()
         p.locator('#doc_generate').click()
         with p.expect_response(lambda r:r.url.endswith('/documents/estimate') and r.request.method=='POST') as result:
-            flag.get_by_role('button',name='Save estimate').click()
+            flag.get_by_role('button',name='Use materials deposit and save').click()
         assert result.value.ok,result.value.text()
         saved=result.value.json()['doc']
-        assert saved['terms']=='Net 30'
+        assert saved['terms']=='100% Materials Deposit/Remainder Upon Complete'
         assert [i['rate'] for i in saved['items'] if i['code']=='FREIGHT']==[42.75]
+        editor('estimate')
+        assert p.locator('#doc_terms').input_value()=='Net 30'
+        p.evaluate("()=>{window.choice=PDSReview635.confirmValue(6000,5000,'Net 30','100% Materials Deposit/Remainder Upon Complete')}")
+        p.get_by_role('button',name='Keep terms and save').click()
+        assert p.evaluate('window.choice')=='keep'
+        hub()
+        p.get_by_text('Estimates',exact=True).filter(visible=True).first.click()
+        p.get_by_role('button',name='Create materials invoice').first.click()
+        preview=p.get_by_role('dialog',name='Materials invoice')
+        assert '150.50' in preview.inner_text(),preview.inner_text()
+        preview.get_by_role('button',name='Save deposit invoice').click()
+        link=preview.get_by_role('link',name='Open deposit invoice',exact=False)
+        link.wait_for()
+        assert ctx.request.get(base+link.get_attribute('href')).body().startswith(b'%PDF')
+        preview.get_by_role('button',name='Close').click()
         browser.close()
 
 

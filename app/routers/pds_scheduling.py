@@ -473,3 +473,26 @@ def my_jobs(request: Request, day: str = ''):
     return {'ok': True, 'jobs': found, 'count': len(found),
             'order_type': 'date_stop_order_time_job_number',
             'note': 'Assignments are tentative and may change; all jobs remain on the shared calendar'}
+
+
+class DispatchRanking(BaseModel):
+    ranked: list[str] = Field(max_length=3)
+    previous: list[str] = Field(max_length=3)
+
+
+@router.get('/dispatch-ranks/day/{day}')
+def rank_day(day: date,request: Request):
+    from app.services.pds_dispatch_ranks import suggest
+    return {'items':suggest(request,day.isoformat())}
+
+
+@router.get('/dispatch-ranks/{job_id}')
+def read_rank(job_id: str,request: Request):
+    from app.services.pds_dispatch_ranks import preferences
+    return preferences(request,job_id)
+
+
+@router.put('/dispatch-ranks/{job_id}')
+def write_rank(job_id: str,payload: DispatchRanking,request: Request):
+    from app.services.pds_dispatch_ranks import save
+    return save(request,job_id,payload.ranked,payload.previous)

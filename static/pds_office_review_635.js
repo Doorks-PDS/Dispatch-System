@@ -159,15 +159,54 @@
       d.oncancel=event=>{event.preventDefault();close(null);};d.append(controls);document.body.append(d);d.showModal();
     });
   }
-  function confirmValue(amount,threshold){
+  function confirmValue(amount,threshold,currentTerms,depositTerms){
     const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
     return new Promise(resolve=>{
       const d=el('dialog',null,'pds635-review pds-charge-flags');d.setAttribute('aria-label','Review estimate total');
       d.append(el('h3','Review estimate total'),el('p',usd.format(amount)+' including tax exceeds your '+usd.format(threshold)+' review threshold.'));
+      d.append(el('p','Current terms: '+currentTerms+'.'),el('p','Recommended for high-value work: 100% materials deposit, remainder upon completion.'));
       function finish(value){d.close();d.remove();resolve(value);}
-      const controls=el('div',null,'pds635-actions');controls.append(button('Back to estimate',()=>finish(false)),button('Save estimate',()=>finish(true)));d.append(controls);
+      const controls=el('div',null,'pds635-actions');
+      if(currentTerms!==depositTerms)controls.append(button('Use materials deposit and save',()=>finish('deposit')));
+      controls.append(button('Keep terms and save',()=>finish('keep')),button('Back to estimate',()=>finish(false)));d.append(controls);
       d.oncancel=e=>{e.preventDefault();finish(false);};document.body.append(d);d.showModal();
     });
+  }
+  function dispatchRanks(host,job,fetchJSON){
+    const section=el('details',null,'pds635-details'),summary=el('summary','Technician preferences'),body=el('div');
+    section.append(summary,body);host.append(section);
+    const path='/pds-scheduling/dispatch-ranks/'+encodeURIComponent(job.id);
+    let loading=false;
+    section.ontoggle=async()=>{
+      if(!section.open || loading || body.dataset.ready)return;
+      loading=true;body.textContent='Loading rankings…';
+      try{
+        const state=await fetchJSON(path),picks=[];body.replaceChildren();
+        for(let i=0;i<3;i++){
+          const label=el('label','Choice '+(i+1)),select=el('select',null,'input');
+          select.add(new Option('Unranked',''));
+          for(const person of state.roster)select.add(new Option(person.label,person.id));
+          if(state.ranked[i] && !state.roster.some(p=>p.id===state.ranked[i]))select.add(new Option('Unavailable staff member',state.ranked[i]));
+          select.value=state.ranked[i]||'';label.append(select);body.append(label);picks.push(select);
+        }
+        const info=el('small');info.setAttribute('role','status');
+        const save=button('Save rankings',async()=>{
+          save.disabled=true;
+          try{const ranked=picks.map(p=>p.value).filter(Boolean);
+            const result=await fetchJSON(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranked,previous:state.ranked})});
+            state.ranked=result.ranked;picks.forEach((p,i)=>p.value=state.ranked[i]||'');info.textContent='Rankings saved.';
+          }catch(e){info.textContent=e.message;}finally{save.disabled=false;}
+        });
+        body.append(save,info);
+        const preview=button('Preview day recommendations',async()=>{
+          try{
+            const result=await fetchJSON('/pds-scheduling/dispatch-ranks/day/'+encodeURIComponent(job.date));
+            const row=result.items.find(r=>r.job_id===job.id);
+            info.textContent=row?.choice?'Suggested for '+job.date+': '+row.choice.label:row?'No available ranked or rated technician for this day.':'This ticket is outside the open dispatch queue for this date.';
+          }catch(e){info.textContent=e.message;}
+        });body.append(preview);body.dataset.ready='yes';
+      }catch(e){body.textContent=e.message;}finally{loading=false;}
+    };
   }
   async function teamPanel(card, editors){
     const trigger=button('☷ Pending team To-Dos',show);card.append(trigger);
@@ -254,7 +293,7 @@
     }
     return [...totals].sort((a,b)=>b[1]-a[1]);
   }
-  const api={charge,allocations,receiptEditor,estimateChecks,reviewEstimate,confirmValue,teamPanel};
+  const api={charge,allocations,receiptEditor,estimateChecks,reviewEstimate,confirmValue,dispatchRanks,teamPanel};
   if(typeof window!=='undefined')window.PDSReview635=api;
   if(typeof module!=='undefined')module.exports=api;
 })();

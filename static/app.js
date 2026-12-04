@@ -4914,6 +4914,46 @@
     return data;
   }
 
+  function addMaterialsInvoiceAction(actions, doc) {
+    if(activePlatform!=='pds' || doc.type!=='estimate' ||
+        !/^100\s*%\s*materials?\s+deposit(?:\s*\/\s*remainder upon complet(?:e|ion))?$/i.test(String(doc.terms||'').trim()))return;
+    const button=document.createElement('button');
+    button.type='button'; button.textContent='Create materials invoice';
+    styleActionButton(button,'ghost',true);
+    actions.append(button);
+    button.onclick=async()=>{
+      button.disabled=true;
+      const url='/documents/estimate/'+encodeURIComponent(doc.number)+'/materials-deposit';
+      const dialog=document.createElement('dialog');
+      dialog.style.cssText='max-width:min(32rem,90vw);max-height:80vh;padding:1.25rem;border:1px solid #bacbc1;border-radius:12px';
+      dialog.setAttribute('aria-label','Materials invoice');
+      dialog.addEventListener('close',()=>{dialog.remove();button.disabled=false});
+      try {
+        const draft=await fetchJSON(url);
+        const heading=document.createElement('h3');heading.textContent='Materials invoice · '+doc.number;
+        const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>dialog.close();
+        const content=document.createElement('section');
+        const showSaved=number=>{
+          const link=document.createElement('a');link.textContent='Open deposit invoice '+number;
+          link.href='/documents/download/'+encodeURIComponent(number)+'.pdf?inline=1';
+          link.target='_blank';link.rel='noopener';content.replaceChildren(link);
+        };
+        if(draft.saved_number)showSaved(draft.saved_number);
+        else {
+          const scope=document.createElement('p');scope.style.whiteSpace='pre-line';scope.textContent=draft.work;
+          const amount=document.createElement('p');amount.textContent='Subtotal $'+draft.subtotal+' · Tax $'+draft.tax+' · Total $'+draft.total;
+          const save=document.createElement('button');save.type='button';save.textContent='Save deposit invoice';
+          save.onclick=async()=>{save.disabled=true;try{
+            const result=await fetchJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({digest:draft.digest})});
+            showSaved(result.saved_number);
+          }catch(e){alert(e.message);save.disabled=false}};
+          content.append(scope,amount,save);
+        }
+        close.style.marginTop='1rem';dialog.append(heading,content,close);document.body.append(dialog);dialog.showModal();
+      }catch(e){dialog.remove();button.disabled=false;alert(e.message)}
+    };
+  }
+
   async function apiCreateInvoice(payload) {
     const data = await fetchJSON("/documents/invoice", {
       method: "POST",
@@ -7112,7 +7152,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const editSaved=document.createElement('button');editSaved.type='button';
         editSaved.className='btn';editSaved.textContent='View/Edit';
         editSaved.onclick=()=>openEstimateInvoiceDrawer({...job,__docEdit:doc},doc.type||'estimate',null,{skipHelper:true});
-        actions.appendChild(editSaved);
+        if(doc.invoice_purpose==='materials_deposit')name.append(' · Materials deposit');
+        else actions.appendChild(editSaved);
+        addMaterialsInvoiceAction(actions,doc);
         const emailBtn = document.createElement("button");
         emailBtn.type = "button";
         emailBtn.textContent = "Email";
@@ -8229,6 +8271,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
       },Boolean(ctx?.openCrew && !ctx?.scheduleSaved));
       if(ctx?.scheduleSaved)note.textContent='Schedule saved';
       schedulerHost.append(plan);
+      if(currentUser?.role==='office_admin' && (job.kind||'dispatch')==='dispatch' && !String(job.source||'').toUpperCase().startsWith('LEGACY')){
+        window.PDSReview635.dispatchRanks(schedulerHost,job,fetchJSON);
+      }
       // Customer notifications are independent approval requests. Never send when scheduling.
       const notify=document.createElement('section');
       const notifyBody=document.createElement('div');notifyBody.hidden=true;notifyBody.style.cssText='display:none;gap:12px;margin-top:12px';notify.append(notifyBody);
@@ -18229,16 +18274,21 @@ function serializeDocItems(items, laborOnly) {
               String(invoiceSource.customer||'').trim().toLowerCase()===String(job?.customer||'').trim().toLowerCase())){
           alert('Linked estimate identity mismatch. The invoice was not opened.');if(overlay)overlay.remove();return;
         }
-        const sourceLines=Array.isArray(invoiceSource.items)?invoiceSource.items:[];
+        let remaining;
+        try {
+          if(activePlatform==='pds')remaining=await fetchJSON('/documents/estimate/'+encodeURIComponent(invoiceSource.number)+'/remaining-lines');
+        } catch(e){alert(e.message);if(overlay)overlay.remove();return;}
+        const sourceLines=remaining?.items||invoiceSource.items||[];
         if(!sourceLines.length){
+          if(remaining?.deposit_number){alert('All estimate lines are covered by deposit '+remaining.deposit_number);if(overlay)overlay.remove();return;}
           alert('This saved estimate has no structured line items to copy. Review the source estimate manually before invoicing.');
           if(overlay)overlay.remove();return;
         }
         items=sourceLines.map(createDocLineItem);
-        dom.work.value=pdsCompletedInvoiceText(invoiceSource.work);
+        dom.work.value=remaining?.deposit_number?'Invoice Includes - Remaining work for estimate '+invoiceSource.number+' (materials deposit '+remaining.deposit_number+')':pdsCompletedInvoiceText(invoiceSource.work);
         if(invoiceSource.po_number&&!/^PO-\d{5,}$/i.test(invoiceSource.po_number))dom.po.value=invoiceSource.po_number;
         dom.ship.value=invoiceSource.ship_to||dom.ship.value;
-        if(invoiceSource.terms)window.PdsEstimateDefaults.setTerms(dom.terms,invoiceSource.terms);
+        if(invoiceSource.terms && !remaining?.deposit_number)window.PdsEstimateDefaults.setTerms(dom.terms,invoiceSource.terms);
         if(invoiceSource.tax_rate!=null)setTaxRateValue(invoiceSource.tax_rate);
         const note=document.createElement('p');note.className='hint';
         note.textContent='Source: saved estimate '+invoiceSource.number+'. Verify completed scope, quantities, rates and tax. No extra trip/fuel/parts were added; nothing has been sent.';
@@ -18454,7 +18504,7 @@ function serializeDocItems(items, laborOnly) {
       if(!draftCheck){alert('Shared document draft validation is unavailable. Please reload.');return;}
       if(!draftCheck.valid){alert(draftCheck.errors.join("\n"));return;}
       assertMosesDocumentScope();
-      if(activePlatform==='pds'){
+      if(activePlatform==='pds' && docType==='estimate'){
         const flags=pricing.document_flags||{freight:true,estimate_threshold:5000};
         const requiredFreight=ctx?.mosesDraft?.freight_review==='required' && !items.some(it=>String(it.code).toUpperCase()==='FREIGHT' && Number(it.qty)>0 && Number(it.rate)>0);
         const decision=await PDSReview635.reviewEstimate(enteredDocItems(),apiListParts,docType,flags.freight,requiredFreight);
@@ -18467,7 +18517,12 @@ function serializeDocItems(items, laborOnly) {
         if(docType==='estimate' && flags.estimate_threshold!=null){
           const totals=window.DoorksSharedTicket.calculateDocumentTotals(enteredDocItems(),Number(getCurrentTaxRateValue()));
           const amount=Number((totals.subtotal+totals.tax).toFixed(2));
-          if(amount>flags.estimate_threshold && !await PDSReview635.confirmValue(amount,flags.estimate_threshold))return;
+          if(amount>flags.estimate_threshold){
+            const deposit='100% Materials Deposit/Remainder Upon Complete';
+            const choice=await PDSReview635.confirmValue(amount,flags.estimate_threshold,dom.terms.value,deposit);
+            if(!choice)return;
+            if(choice==='deposit')window.PdsEstimateDefaults.setTerms(dom.terms,deposit);
+          }
         }
         assertMosesDocumentScope();
       }
@@ -19367,7 +19422,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         filtered.forEach(doc => {
           const row = document.createElement("div");
           row.className = "jobrow";
-          row.innerHTML = `<div class="jobrow-top"><div class="jobrow-name">${type === "invoice" ? "Invoice" : "Estimate"} ${escapeHtml(doc.number || "")}</div>${statusPill(type === "invoice" ? "Done" : "Quote Sent").outerHTML}</div><div class="jobrow-addr">${escapeHtml(doc.customer || "")}${doc.job_number ? ` - Job #${escapeHtml(doc.job_number)}` : ""}</div><div class="hint">${escapeHtml(doc.address || "")}</div><div class="hint">Prepared By: ${escapeHtml(doc.completed_by || "")}</div>`;
+          row.innerHTML = `<div class="jobrow-top"><div class="jobrow-name">${type === "invoice" ? "Invoice" : "Estimate"} ${escapeHtml(doc.number || "")}</div>${statusPill(doc.invoice_purpose === "materials_deposit" ? "Materials deposit" : type === "invoice" ? "Done" : "Quote Sent").outerHTML}</div><div class="jobrow-addr">${escapeHtml(doc.customer || "")}${doc.job_number ? ` - Job #${escapeHtml(doc.job_number)}` : ""}</div><div class="hint">${escapeHtml(doc.address || "")}</div><div class="hint">Prepared By: ${escapeHtml(doc.completed_by || "")}</div>`;
           if(qbReferenceLabel(doc,'invoice')){const ref=document.createElement('small');ref.textContent=qbReferenceLabel(doc,'invoice');row.append(ref);}
           const actions = document.createElement("div");
           actions.style.display = "flex";
@@ -19404,6 +19459,8 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           });
           if(['office_admin','office','admin'].includes(String(currentUser?.role||'')))actions.append(open,emailBtn,edit,del);
           else actions.append(open,emailBtn,edit);
+          if(doc.invoice_purpose==='materials_deposit')edit.remove();
+          addMaterialsInvoiceAction(actions,doc);
           row.appendChild(actions);
           list.appendChild(row);
         });

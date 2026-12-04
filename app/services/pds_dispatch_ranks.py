@@ -1,0 +1,94 @@
+"""Private office-admin preferences and read-only same-day dispatch recommendations."""
+import json
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from app.services.file_transaction import file_transaction, atomic_write_text
+from app.services.pds_roles import FIELD_ROLES
+from app.services.pds_visit_slot import awaits_calendar_date
+from app.services import pds_trade_terms
+
+
+def _path(request):
+    return Path(request.app.state.data_dir) / 'pds_dispatch_rankings.json'
+
+
+def _read(path):
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def _roster(request):
+    from app.routers.pds_scheduling import _people
+    return {p['id']:p for p in _people(request) if p['role'] in FIELD_ROLES}
+
+
+def label(person):
+    initials=''.join(word[0].upper()+'.' for word in person['name'].split())
+    return person['role'].title()+' '+initials
+
+
+def _job(request, job_id):
+    job=request.app.state.calendar_store.get_job(job_id)
+    if not job or job.get('kind','dispatch')!='dispatch' or str(job.get('source','')).upper().startswith('LEGACY'):
+        raise HTTPException(404,'Choose a current dispatch ticket.')
+    return job
+
+
+def preferences(request, job_id):
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
+    _job(request,job_id)
+    people=_roster(request)
+    return {'ranked':_read(_path(request)).get(job_id,[]),
+            'roster':[{'id':p['id'],'label':label(p)} for p in sorted(people.values(),key=label)]}
+
+
+def save(request,job_id,ranked,previous):
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
+    _job(request,job_id)
+    if len(ranked)>3 or len(set(ranked))!=len(ranked) or set(ranked)-_roster(request).keys():
+        raise HTTPException(422,'Choose up to three different active field staff.')
+    path=_path(request)
+    with file_transaction(path):
+        data=_read(path)
+        if data.get(job_id,[])!=previous:
+            raise HTTPException(409,'Rankings changed. Reopen the scheduler to see the current choices.')
+        if ranked:data[job_id]=ranked
+        else:data.pop(job_id,None)
+        atomic_write_text(path,json.dumps(data))
+    return {'ranked':ranked}
+
+
+def suggest(request,day):
+    from app.routers.pds_scheduling import _admin
+    from app.services.moses_dispatch_board import occurrences
+    _admin(request)
+    jobs=request.app.state.calendar_store.list_jobs()
+    people=_roster(request)
+    saved=_read(_path(request))
+    profiles={p['id']:(p.get('scheduling_profile') or {}).get('ratings',{}) for p in request.app.state.employees_store.list()}
+    away={r['employee_name'].strip().casefold() for r in request.app.state.timeoff_store.list_items(status='approved',calendar_range=(day,day),limit=100000)}
+    busy={uid for _,visit in occurrences(jobs) if visit['date']==day for uid in visit['employee_ids']}
+    open_jobs=[j for j in jobs if j.get('date')==day and j.get('kind','dispatch')=='dispatch' and awaits_calendar_date(j)]
+    choices=[]
+    for job in open_jobs:
+        raw=job.get('door_type') or ''
+        families=pds_trade_terms.families(raw or ' '.join(str(job.get(k) or '') for k in ('description','job_notes')))
+        family=families[0] if len(families)==1 else raw
+        scores={uid:profiles.get(uid,{}).get(family,0) for uid in people}
+        order=saved.get(job['id']) or []
+        for uid,person in people.items():
+            if person['name'].strip().casefold() in away or {uid,person.get('login_user_id')}&busy:continue
+            if order and uid not in order:continue
+            if not order and not scores[uid]:continue
+            rank=order.index(uid)+1 if order else 4
+            choices.append((rank,-scores[uid],job['id'],uid))
+    picks={}
+    taken=set()
+    for rank,neg_score,jid,uid in sorted(choices):
+        if jid not in picks and uid not in taken:
+            picks[jid]=dict(label=label(people[uid]),rank=rank if rank<=3 else None,skill=-neg_score or None)
+            taken.add(uid)
+    return [{'job_id':j['id'],'number':j.get('job_number',''),'customer':j.get('customer',''),'choice':picks.get(j['id'])} for j in open_jobs]

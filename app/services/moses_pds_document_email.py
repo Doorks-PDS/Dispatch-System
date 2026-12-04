@@ -364,6 +364,8 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
         followup['recommendation_key'] = key
         if kind == 'estimate' and (recipients or {}).get('covers_followup') is True:
             followup['covers_followup'] = True
+    if kind == 'invoice' and doc.get('invoice_purpose') == 'materials_deposit':
+        followup['invoice_purpose'] = 'materials_deposit'
     return {**followup, **({'accounting_source_hash': desktop.source_hash('invoice', doc)} if kind == 'invoice' else {}),
             **({'quickbooks_number': qb_number, 'source_pdf_sha256': hashlib.sha256(pdf_path.read_bytes()).hexdigest()} if qb_number else {}),
             **({'tax_record': tax_record} if tax_record else {}),
@@ -572,6 +574,8 @@ def _sync_sent_document_status(request, snapshot):
     if not job or str(job.get('job_number') or '') != str(snapshot.get('job_number') or ''):
         raise RuntimeError('Linked PDS job changed after document send')
     kind = snapshot['kind']
+    if kind == 'invoice' and snapshot.get('invoice_purpose') == 'materials_deposit':
+        return store.deposit_event(job_id, snapshot['job_number'], snapshot['number'])
     if kind == 'invoice' and not job.get('invoice_assigned_to'):
         # Also cover older saved invoices being issued from the document library.
         store_docs = getattr(request.app.state, 'documents_store', None)

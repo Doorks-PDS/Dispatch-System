@@ -527,6 +527,24 @@ def list_documents(
     return {"ok": True, "items": items}
 
 
+class DepositReview(BaseModel):
+    digest: str = Field(min_length=64, max_length=64)
+
+
+@router.get("/estimate/{number}/materials-deposit")
+def preview_materials_deposit(request: Request, number: str, x_api_key: Optional[str] = Header(default=None)):
+    from app.services.pds_materials_deposit import draft
+    _document_permission(request, x_api_key, 'invoice')
+    return draft(request, number)
+
+
+@router.post("/estimate/{number}/materials-deposit")
+def save_materials_deposit(request: Request, number: str, payload: DepositReview, x_api_key: Optional[str] = Header(default=None)):
+    from app.services.pds_materials_deposit import draft
+    _document_permission(request, x_api_key, 'invoice')
+    return draft(request, number, payload.digest)
+
+
 @router.post("/estimate")
 def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'estimate')
@@ -534,27 +552,47 @@ def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[st
     return {"ok": True, "doc": _doc_response(item)}
 
 
+@router.get("/estimate/{number}/remaining-lines")
+def remaining_lines(request: Request, number: str, x_api_key: Optional[str] = Header(default=None)):
+    from app.services.pds_materials_deposit import linked, material
+    _document_permission(request, x_api_key, 'invoice')
+    if request.session.get('active_platform', 'pds') != 'pds' or not re.fullmatch(r'RE[0-9]+', number):
+        raise HTTPException(404, 'Estimate not found.')
+    store = _store(request)
+    estimate = store.get_document(number + '.pdf') or {}
+    deposit = next((d for d in linked(store, number) if d.get('invoice_purpose') == 'materials_deposit'), None)
+    if deposit and [line for line in estimate.get('items', []) if material(line)] != deposit.get('items'):
+        raise HTTPException(409, 'The estimate materials changed after the deposit. Compare both documents before billing the balance.')
+    return {'deposit_number': deposit['number'] if deposit else '',
+            'items': [line for line in estimate.get('items', []) if not deposit or not material(line)]}
+
+
 @router.post("/invoice")
 def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'invoice')
     data = payload.model_dump(exclude={"reference","external_estimate_id","source_estimate_number"})
-    if payload.source_estimate_number:
-        number = payload.source_estimate_number
-        if payload.external_estimate_id or not re.fullmatch(r'RE[0-9]+', number):
-            raise HTTPException(422, 'Choose one saved source estimate.')
-        estimate = _store(request).get_document(number + '.pdf') or {}
-        same_job = bool(payload.job_id and estimate.get('job_id') == payload.job_id)
-        if not estimate.get('job_id'):
-            same_job = bool(payload.job_number and estimate.get('job_number') == payload.job_number)
-        if (estimate.get('type') != 'estimate' or estimate.get('number') != number or not same_job
-                or not payload.customer.strip() or str(estimate.get('customer') or '').strip().casefold() != payload.customer.strip().casefold()):
-            raise HTTPException(409, 'The source estimate must belong to this job and customer.')
-        data['source_estimate_number'] = number
-    if payload.external_estimate_id:
-        from app.services.pds_external_estimate import source
-        estimate,_ = source(request, payload.external_estimate_id, payload.job_id)
-        data.update(external_estimate_id=estimate['id'],external_estimate_number=estimate.get('document_number') or '')
-    item = _store(request).create_pdf("invoice", data)
+    from app.services.file_transaction import file_transaction
+    with file_transaction(_store(request).index_path):
+        if payload.source_estimate_number:
+            number = payload.source_estimate_number
+            if payload.external_estimate_id or not re.fullmatch(r'RE[0-9]+', number):
+                raise HTTPException(422, 'Choose one saved source estimate.')
+            estimate = _store(request).get_document(number + '.pdf') or {}
+            same_job = bool(payload.job_id and estimate.get('job_id') == payload.job_id)
+            if not estimate.get('job_id'):
+                same_job = bool(payload.job_number and estimate.get('job_number') == payload.job_number)
+            if (estimate.get('type') != 'estimate' or estimate.get('number') != number or not same_job
+                    or not payload.customer.strip() or str(estimate.get('customer') or '').strip().casefold() != payload.customer.strip().casefold()):
+                raise HTTPException(409, 'The source estimate must belong to this job and customer.')
+            from app.services.pds_materials_deposit import linked, material
+            if any(d.get('invoice_purpose') == 'materials_deposit' for d in linked(_store(request), number)) and any(material(line) for line in data['items']):
+                raise HTTPException(409, 'Materials and freight were billed on a deposit invoice. Review the remaining charges.')
+            data['source_estimate_number'] = number
+        if payload.external_estimate_id:
+            from app.services.pds_external_estimate import source
+            estimate,_ = source(request, payload.external_estimate_id, payload.job_id)
+            data.update(external_estimate_id=estimate['id'],external_estimate_number=estimate.get('document_number') or '')
+        item = _store(request).create_pdf("invoice", data)
     result={"ok": True, "doc": _doc_response(item)}
     if payload.job_id and payload.completed_by and request.session.get('active_platform','pds') == 'pds':
         calendar=getattr(request.app.state,'calendar_store',None)
@@ -573,6 +611,8 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
     existing = _store(request).get_document(filename)
     if not existing: raise HTTPException(404, 'Document not found')
     _document_permission(request, x_api_key, existing.get('type') or '', 'edit')
+    if existing.get('invoice_purpose') == 'materials_deposit':
+        raise HTTPException(409, 'This deposit preserves the reviewed estimate lines. Open its PDF to review it.')
     try:
         changes = payload.model_dump(exclude={'external_estimate_id', 'source_estimate_number'})
         if existing.get('source_estimate_number'):

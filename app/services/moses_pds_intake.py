@@ -18,7 +18,10 @@ REF = re.compile(r"\b(?:slip|reference|tracking)(?:\s+(?:number|no\.?|is))?[\s:#
 QTY = re.compile(r"\b(?:qty|quantity|received|counted|got|shipped)(?:\s+(?:is|of))?\s*[:=]?\s*(\d+(?:\.\d+)?)\b|\b(\d+(?:\.\d+)?)\s+(?:units?|pieces?|items?)\b", re.I)
 
 
+RANK_PLAN = re.compile(r"\b(?:dispatch rankings?|ranked (?:techs?|technicians?|crew|dispatch(?:es)?)|technician preferences|ranked scheduling plan)\b",re.I)
+
 def detect(text):
+    if RANK_PLAN.search(text):return "skills"
     if terms.glossary_question(text):
         return "terminology"
     if not re.search(r"\b(?:already|who is scheduled|who is assigned|who did|who went)\b",text,re.I) and SKILL.search(text) and (terms.families(text) or re.search(r"\b(?:job|ticket|door|skills?)\b",text,re.I)):
@@ -117,6 +120,17 @@ def directory(request,t,message,commit):
 def skills(request,t,m,pointer):
     sched._dispatcher(request)
     d=t["fields"]
+    if RANK_PLAN.search(m) or d.get("rank_plan"):
+        sched._admin(request)
+        d["rank_plan"]=True
+        from app.services.pds_dispatch_ranks import suggest
+        day=schedule.day_from(m)
+        if not day:return ask(t,"day","Which date should I check for ranked dispatch recommendations?")
+        rows=suggest(request,day)
+        t["finished"]=True
+        if not rows:return f"No open dispatches on {day}."
+        return f"Dispatch suggestions for {day} (review only)\n"+"\n".join(
+            f"#{r['number']} · {r['customer']} · "+(r['choice']['label'] if r['choice'] else "No available match") for r in rows)
     d["day"]=schedule.day_from(m) or d.get("day","")
     families=terms.families(m)
     if not families and not d.get("family") and (pointer or schedule.NUMBER.search(m)):
