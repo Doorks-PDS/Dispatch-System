@@ -27,6 +27,17 @@ def document_activity(request: Request, month: str):
     from app.services.pds_document_activity import report
     return report(request, month)
 
+class BillingEmail(BaseModel):
+    customer_id: str = Field(min_length=1, max_length=150)
+    email: str = Field(min_length=1, max_length=1500)
+    expected: str = Field(max_length=1500)
+
+
+@router.post('/invoice/{number}/billing-email')
+def confirm_billing(number: str, payload: BillingEmail, request: Request):
+    return delivery.confirm_billing(request, number, payload.customer_id, payload.email, payload.expected)
+
+
 @router.get('/{kind}/{number}/preview')
 def preview(kind: str, number: str, request: Request):
     return delivery.preview(request, kind, number)

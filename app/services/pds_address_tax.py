@@ -15,6 +15,11 @@ SUFFIX = r"st(?:reet)?|ave(?:nue)?|rd|road|dr(?:ive)?|blvd|boulevard|ln|lane|ct|
 def clean_address(value):
     value = re.sub(r"[,\s]+(?:USA|U\.S\.A\.?|United States(?: of America)?)\s*$", "", value.strip(), flags=re.I)
     value = re.sub(r"\s*\n\s*", ", ", value)
+    value = re.sub(r"\s*,(?:\s*,)+\s*", ", ", value)
+    # A unit sometimes follows the ZIP instead of the street.
+    value = re.sub(r"(\b\d{5}(?:-\d{4})?)\s*,?\s+(?:suite|ste\.?|unit|apt\.?|#)\s*#?[A-Z0-9-]+\s*$", r"\1", value, flags=re.I)
+    # Some address books omit the comma between the suite and the city.
+    value = re.sub(r"(\b(?:" + SUFFIX + r")\.?)\s+(?:suite|ste\.?|unit|apt\.?|#)\s*#?[A-Z0-9-]+\s+(?=[A-Za-z])", r"\1, ", value, flags=re.I)
     # Suites locate the tenant within the same numbered building.
     return re.sub(r"(?<=\w),?\s+(?:(?:suite|ste\.?|unit|apt\.?)\s*#?\s*|#)([A-Z0-9]+(?:-[A-Z0-9]+)?)\s*(?=,)", "", value, flags=re.I)
 

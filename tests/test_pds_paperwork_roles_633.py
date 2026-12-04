@@ -250,3 +250,22 @@ def test_each_scheduled_crew_member_owes_their_own_form(office, monkeypatch, kin
     req.state.auth_role = "tech"
     req.state.auth_user = {"id":"steven", "name":"Steven Carpenter"}
     assert owes_form()
+
+
+@pytest.mark.parametrize("role", ["tech", "lead", "hybrid"])
+def test_weekend_timecards_are_voluntary_and_friday_carries_to_monday(office, monkeypatch, role):
+    req, _, _ = office
+    as_drew(req)
+    req.state.auth_role = role
+    req.state.auth_user['role'] = role
+    person = work.employee(req)[1]
+    def reminders(day):
+        monkeypatch.setattr(work, 'office_today', lambda: date(2026, 12, day))
+        return {t['date'] for t in work.reminders(req)['items'] if t['kind']=='timecard'}
+    assert '2026-12-03' in reminders(4)
+    assert reminders(5) == set() and reminders(6) == set()
+    assert {'2026-12-05','2026-12-06'}.isdisjoint(reminders(7))
+    assert '2026-12-04' in reminders(7)
+    timecards.create_timecard(req,timecards.TimeCardCreate(
+        employee_id=person['id'],technician_name=person['name'],date='2026-12-05',start_time='08:00',end_time='10:00'))
+    assert any(r['date']=='2026-12-05' for r in req.app.state.timecards_store.list())

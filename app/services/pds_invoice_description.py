@@ -313,10 +313,48 @@ def invoice_fallback(data: dict, source: dict | None = None) -> str:
     return description
 
 
+def _visit_intro(draft: str, data: dict, source: dict) -> str:
+    records = [r for r in source['openings'] if r['completed_work']]
+    forms = [f for f in _forms(data) if _text(f.get('form_kind')).lower() != 'recommendation']
+    if not draft or not forms or len(records) != 1 or not records[0]['opening']:
+        return draft
+    if not any(_first(f, ('time_in','timeIn','time_on_site')) or
+               re.search(r'\barrived (?:on ?site|at the)', _first(f, _NOTE_KEYS), re.I) for f in forms):
+        return draft
+    crew = len({name.casefold() for f in forms if (name := _first(f, _IDENTITY_KEYS))}) > 1 or data.get('crew') is True
+    who = 'Technicians' if crew else 'The technician'
+    opening = records[0]['opening']
+    opening = opening[:1].lower() + opening[1:] if not opening.split()[0].isupper() else opening
+    if ', ' in opening:
+        area, side = opening.split(', ',1)
+        if re.match(r'^(left|right)\b',side,re.I):
+            opening = side + ' at the ' + area
+    heading, sep, body = draft.partition('\n\nDescription\n')
+    narrative, marker, footer = body.partition('\n\n'+COMPLETION_MARKER)
+    if re.match(r'(?:(?:the )?(?:service )?tech(?:nician)?s?|they|we) (?:arrived|were on site|was on site)\b', narrative, re.I):
+        return draft
+    # Supply a subject for shorthand action sentences. Keep statements with their
+    # own subject (and failed/negated outcomes) exactly as documented.
+    sentences = re.split(r'(?<=[.!?])\s+(?=[A-Z])', narrative)
+    clauses = []
+    for sentence in sentences:
+        if _ACTION.match(sentence):
+            clause = sentence[:1].lower() + sentence[1:]
+            if clauses and clauses[-1].startswith('They ') and len(clauses[-1])+len(clause)<135 and ', then ' not in clauses[-1]:
+                join = ', then ' if ' and ' in clauses[-1] or ' and ' in clause else ' and '
+                clauses[-1]=clauses[-1].rstrip('.')+join+clause
+            else:
+                clauses.append('They '+clause)
+        else:
+            clauses.append(sentence)
+    return heading + sep + who + ' arrived on site to service the ' + opening + '. ' + ' '.join(clauses) + marker + footer
+
+
+
 def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
     """Render an evidence-based draft, optionally polishing substantial field narratives."""
     source=invoice_source(data)
-    draft=invoice_fallback(data,source)
+    draft=_visit_intro(invoice_fallback(data,source), data, source)
     if not draft or wording_call is None:
         return draft,False
     forms=[]
@@ -336,4 +374,4 @@ def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
         return draft, False
     heading = draft.partition('\n\nDescription\n')[0]
     footer = '\n\n'+COMPLETION_MARKER if draft.endswith(COMPLETION_MARKER) else ''
-    return heading+'\n\nDescription\n'+body+footer, True
+    return _visit_intro(heading+'\n\nDescription\n'+body+footer, data, source), True

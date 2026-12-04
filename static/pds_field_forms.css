@@ -42,3 +42,13 @@
 .pds-estimate-reminders button { justify-self:start; }
 dialog[aria-label="Tablet session"]::backdrop {background:#ebefef}
 dialog[aria-label="Tablet session"] .btn {margin:4px}
+
+#qbhActivitySearch { margin: 0 0 .85rem; }
+.pds-mail-choice { display: inline-flex; align-items: center; gap: .5rem; }
+.pds-mail-choice[hidden] { display: none; }
+.pds-user-tools { margin-top: .65rem; }
+.pds-user-tools summary { cursor: pointer; color: #455b68; }
+.pds-user-tools > div { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+
+.pds-van-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-top: .6rem; }
+.pds-van-actions > button { flex: 0 1 auto; width: auto; margin: 0; }

@@ -63,7 +63,7 @@ def test_only_deidentified_completed_work_facts_are_used_without_a_model():
                  customer='Private customer', address='Private address',
                  office_notes='Internal margin and callback note', selected_parts=[{'name':'New proposed lock'}])
     result, used=invoice.invoice_description(data, model)
-    assert not used and result.endswith('Replaced the closer. Adjusted the sweep speed.')
+    assert not used and result.endswith('They replaced the closer and adjusted the sweep speed.')
     source=invoice.invoice_source(data)
     for excluded in ('Jordan', '7:30', 'Private customer', 'Private address', 'margin', 'next visit', 'New proposed lock'):
         assert excluded not in json.dumps(source)
@@ -297,18 +297,19 @@ def test_http_manual_completed_work_must_be_explicit(http_client):
 
 def test_http_pds_estimate_keeps_existing_ai_and_future_scope(http_client,monkeypatch):
     calls=[]
-    expected='Proposal Includes - North entry\n\nDescription\nFurnish and install a new closer.'
+    expected='Furnish and install a new closer.'
     def estimate_model(system,user):
         calls.append((system,user))
-        return expected
+        return expected if len(calls)==1 else 'YES'
     monkeypatch.setattr(documents,'call_openai_text',estimate_model)
     before=deepcopy(http_client.job)
     response=http_client.post('/documents/auto-description',json={
         'job_id':'job-1','doc_type':'estimate','completion_forms':[
             completion('Adjusted the closer.',recommendations='Furnish and install a new closer.',ready_to_quote=True)]})
-    assert response.status_code==200 and response.json()['description']==expected
-    assert response.json()['ai_used'] is True and len(calls)==1
-    assert 'estimate ONLY for outstanding recommended repairs' in calls[0][0]
+    assert response.status_code==200 and expected in response.json()['description']
+    assert response.json()['ai_used'] is True and len(calls)==2
+    assert 'only proposed-work paragraphs' in calls[0][0]
+    assert 'Adjusted the closer.' not in calls[0][1]
     assert http_client.job==before
 
 

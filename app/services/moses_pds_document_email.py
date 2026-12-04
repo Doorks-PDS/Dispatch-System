@@ -245,7 +245,7 @@ def _staff_contact_choices(request):
     return directory(request)['items']
 
 
-def _snapshot(request, kind, number, recipients=None, *, service_note=""):
+def _snapshot(request, kind, number, recipients=None, *, service_note="", billing_review=None):
     _guard(request, kind)
     prefix = KINDS.get(kind)
     if not prefix or not re.fullmatch(prefix + r'[0-9]{5,}', number or '', re.I):
@@ -302,17 +302,25 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
     # Other contacts are offered for explicit selection during the delivery review.
     account = {}
     crm = getattr(request.app.state, 'crm_store', None)
-    customer_id = doc.get('customer_id')
+    customer_id = doc.get('customer_id') or job.get('customer_id')
     if crm and customer_id and job.get('customer_id') == customer_id:
         matches = [c for c in crm.list_customers() if c.get('id') == customer_id]
         if len(matches) == 1:
             account = matches[0]
+    allow_empty = billing_review is not None and kind == 'invoice'
+    if allow_empty:
+        current = account.get('invoice_email') or ''
+        site = job.get('invoice_email') or ''
+        billing_review.update(customer_id=account.get('id') or '', current=current,
+            confirmed=bool(current and current == account.get('confirmed_invoice_email') and
+                           (not site or site.casefold().strip() == current.casefold().strip())),
+            can_save=bool(account and not site and request.state.auth_role in ('office','office_admin')))
     default_to = []
     if kind == 'invoice':
         default_to = _mailboxes(job.get('invoice_email') or account.get('invoice_email'), field='Invoice email')
     if not default_to:
         default_to = _mailboxes(recipient or account.get('email'), field='Customer contact email')
-    if not default_to and not (isinstance(recipients, dict) and recipients.get('to')):
+    if not allow_empty and not default_to and not (isinstance(recipients, dict) and recipients.get('to')):
         raise HTTPException(409, 'Save the site or primary customer contact, or select the intended To recipient.')
     mail = identity('pds', kind)
     if mail['issues']:
@@ -329,7 +337,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
         # A site-specific billing override replaces the company billing audience.
         saved_cc = _mailboxes(account.get('invoice_cc'), field='Invoice CC')
     cc_list = _mailboxes(recipients.get('cc', default_cc + saved_cc), field='CC')
-    if not to_list:
+    if not to_list and not allow_empty:
         raise HTTPException(422, 'At least one To recipient is required')
     archive = 'estimates@prioritydoors.com' if kind == 'estimate' else 'invoice@prioritydoors.com'
     if archive not in {x.casefold() for x in cc_list}: cc_list.append(archive)
@@ -372,14 +380,34 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
             'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
             'filename': filename, 'job_id': str(job.get('id') or ''),
             'job_number': str(job.get('job_number') or ''), 'customer': customer,
-            'to': to_list[0], 'to_recipients': to_list, 'cc_recipients': cc_list,
+            'to': to_list[0] if to_list else '', 'to_recipients': to_list, 'cc_recipients': cc_list,
             'from': mail['from'], 'reply_to': mail['reply_to'],
             'cc': '; '.join(cc_list), 'job_flow_status': str(job.get('status') or ''), **content,
             'pdf_sha256': hashlib.sha256(raw).hexdigest(), 'pdf_size': len(raw)}
 
 
+def confirm_billing(request, number, customer_id, email, expected):
+    _guard(request, 'invoice')
+    if request.state.auth_role not in ('office','office_admin'):
+        raise HTTPException(403, 'Office access required to update customer billing.')
+    billing = {}
+    _snapshot(request, 'invoice', number, billing_review=billing)
+    if not billing['can_save'] or customer_id != billing['customer_id']:
+        raise HTTPException(409, 'Reopen the linked customer billing record before saving.')
+    addresses = _mailboxes(email, field='Customer AP')
+    if not addresses:
+        raise HTTPException(422, 'Enter the accounts payable address.')
+    try:
+        saved = request.app.state.crm_store.confirm_billing_email(customer_id, expected, '; '.join(addresses))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {'email': saved}
+
+
 def preview(request, kind, number):
-    snap = _snapshot(request, kind, number)
+    billing = {}
+    snap = (_snapshot(request, kind, number, billing_review=billing) if kind == 'invoice'
+            else _snapshot(request, kind, number))
     choices = []
     if snap.get('customer') and snap.get('job_id') and getattr(request, 'app', None):
         job = next((j for j in request.app.state.calendar_store.list_jobs()
@@ -397,6 +425,7 @@ def preview(request, kind, number):
         staff_warning = 'Staff emails could not be loaded. Review Employee Settings.'
     return {k: v for k, v in snap.items() if k != 'pdf_sha256'} | {
         'content_fingerprint': _content_fingerprint(snap),
+        **({'billing_review':billing} if billing else {}),
         'available_recipients': choices,
         'available_staff_recipients': staff_choices,
         'staff_recipient_warning': staff_warning,

@@ -126,7 +126,7 @@ def _path(request: Request) -> Path:
 
 
 def _initial() -> dict:
-    return {'version': 3, 'template': {}, 'vans': {}, 'events': [], 'source_reviews': {}, 'review_history': [], 'change_history': []}
+    return {'version': 4, 'template': {}, 'vans': {}, 'events': [], 'source_reviews': {}, 'review_history': [], 'change_history': []}
 
 
 def _read(path: Path) -> dict:
@@ -141,6 +141,13 @@ def _read(path: Path) -> dict:
         data.setdefault('change_history', [])
         if not isinstance(data['source_reviews'], dict) or not isinstance(data['review_history'], list) or not isinstance(data['change_history'], list):
             raise ValueError('invalid source review data')
+        # Reconcile vans created before standard parts propagated. Balances
+        # belong exclusively to the movement ledger. Next locked save persists v4.
+        if data.get('version', 3) < 4:
+            for van in data['vans'].values():
+                for part_id, limits in data['template'].items():
+                    van.setdefault('items', {}).setdefault(part_id, dict(limits))
+            data['version'] = 4
         if len(data['events']) > 200000:
             raise ValueError('ledger too large to load')
         return data
@@ -365,10 +372,18 @@ def template_item(payload: Threshold, request: Request):
         raise HTTPException(422, 'Target must be at least minimum')
     with _locked(request):
         path = _path(request); data = _read(path)
-        data['template'][payload.part_id] = {'minimum': payload.minimum, 'target': payload.target}
-        _change(data, request, '', 'template_updated', f'Updated standard part {payload.part_id}: minimum {payload.minimum}, target {payload.target}')
-        # Standard stock is a future-van setup template only. Existing van
-        # tickets retain their individual items and quantities unchanged.
+        limits = {'minimum': payload.minimum, 'target': payload.target}
+        data['template'][payload.part_id] = limits
+        added = 0
+        for employee_id, van in data['vans'].items():
+            items = van.setdefault('items', {})
+            if payload.part_id not in items:
+                items[payload.part_id] = dict(limits)
+                added += 1
+                _change(data, request, employee_id, 'standard_part_assigned',
+                        f'Assigned standard part {payload.part_id} to van setup')
+        _change(data, request, '', 'template_updated',
+                f'Updated standard part {payload.part_id}: minimum {payload.minimum}, target {payload.target}; added to {added} vans')
         _write(path, data)
     return _view(request)
 

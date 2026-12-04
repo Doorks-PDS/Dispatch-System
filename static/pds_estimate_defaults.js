@@ -67,16 +67,13 @@
             queried=false; dom.taxRateHint.textContent=result.message||'Review the jobsite or select a rate.';
           }
         } catch {
-          if(version===revision){queried=false;dom.taxRateHint.textContent='Tax lookup unavailable. Check the address or select a rate.';}
+          if(version===revision){queried=false;dom.taxRateHint.textContent='Enter the jobsite tax rate to continue. Automatic lookup is unavailable.';}
         }
       },350);
     }
     for(const event of ['input','change','blur','doorks:address-selected'])dom.address.addEventListener(event,update);
     dom.date.addEventListener('change',update);
     update();
-    return {retry(){
-      manual=false;queried=false;revision++;clearTimeout(timer);update();
-    }};
   }
   window.PdsEstimateDefaults={customerTerms,setTerms,addressTax};
 })();

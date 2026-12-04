@@ -55,3 +55,8 @@ def test_jobsite_lookup_for_pds_document_editors(monkeypatch,role):
     req=SimpleNamespace(state=SimpleNamespace(auth_user={'id':'qa'},auth_role=role),session={'active_platform':'pds'})
     provider(monkeypatch)
     assert pds_service_tax(ServiceTaxLookup(address='450 N St, Sacramento, CA 95814'),req)['percent']==8.75
+
+@pytest.mark.parametrize('address',['450 N St, , Sacramento, CA 95814','450 N St, Sacramento, CA 95814 Suite B','450 N St Ste B Sacramento CA 95814'])
+def test_loose_suite_and_separator_formats(monkeypatch,address):
+    provider(monkeypatch)
+    assert tax.lookup(address)['percent']==8.75

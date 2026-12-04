@@ -118,3 +118,27 @@ def test_zero_physical_count_is_allowed(fixture_data):
     with pytest.raises(HTTPException) as exc:
         _move(r,'load',0,'bad-zero')
     assert exc.value.status_code==422
+
+
+def test_retroactive_standard_parts_do_not_move_stock(fixture_data,monkeypatch):
+    r=fixture_data
+    monkeypatch.setattr(v,'_people',lambda request: {i:{'id':i,'name':i,'role':'tech'} for i in ['tech-1','tech-2','tech-3']})
+    for i in ('tech-1','tech-2'):
+        v.set_up_van(v.VanSetup(employee_id=i),r)
+    threshold=v.Threshold(part_id='part-a',minimum=2,target=3)
+    def quantities():
+        return {van['employee_id']:van['items'][0]['quantity'] for van in v.overview(r)['vans']}
+    v.template_item(threshold,r)
+    assert quantities()=={'tech-1':0,'tech-2':0}
+    assert not v._read(v._path(r))['events']
+    _move(r,'load',3,'record-load-677')
+    v.van_item('tech-1',v.Threshold(part_id='part-a',minimum=1,target=4),r)
+    v.template_item(threshold,r)
+    v.set_up_van(v.VanSetup(employee_id='tech-3'),r)
+    assert quantities()=={'tech-1':3,'tech-2':0,'tech-3':0}
+    data=v._read(v._path(r))
+    assert data['vans']['tech-1']['items']['part-a']['target']==4 and len(data['events'])==1
+    data['version']=3
+    del data['vans']['tech-2']['items']['part-a']
+    v._write(v._path(r),data)
+    assert quantities()=={'tech-1':3,'tech-2':0,'tech-3':0}

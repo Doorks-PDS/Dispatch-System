@@ -10,6 +10,10 @@ _EMPTY = re.compile(
 
 
 
+def has_scope(text):
+    return bool(text and text not in ('-', '—') and not _EMPTY.fullmatch(text))
+
+
 def scope(job):
     items = set()
     forms = [*list(job.get('completion_forms') or []), *list(job.get('recommendation_forms') or [])]
@@ -22,7 +26,7 @@ def scope(job):
             if not isinstance(value, str):
                 continue
             text = ' '.join(value.split())
-            if text and not _EMPTY.fullmatch(text) and text not in ('-', '—'):
+            if has_scope(text):
                 items.add((location.casefold(), text.casefold()))
     if items:
         return sha256(json.dumps(sorted(items)).encode()).hexdigest()

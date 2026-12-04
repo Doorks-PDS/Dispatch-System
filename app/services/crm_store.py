@@ -154,12 +154,26 @@ class CRMStore:
             self._save_items(self.customers_path, items)
             return item
 
+    def confirm_billing_email(self, item_id: str, expected: str, email: str) -> str:
+        with file_transaction(self.customers_path):
+            items = self._load_items(self.customers_path)
+            for item in items:
+                if str(item.get('id')) == item_id:
+                    if (item.get('invoice_email') or '') != expected:
+                        raise ValueError('Customer AP changed. Reopen the review before saving.')
+                    item['invoice_email'] = item['confirmed_invoice_email'] = email
+                    self._save_items(self.customers_path, items)
+                    return email
+            raise ValueError('Customer not found.')
+
     def update_customer(self, item_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with file_transaction(self.customers_path):
             self._ensure()
             items = self._load_items(self.customers_path)
             for item in items:
                 if str(item.get("id")) == str(item_id):
+                    if 'invoice_email' in payload and payload['invoice_email'] != item.get('invoice_email'):
+                        item.pop('confirmed_invoice_email', None)
                     for key in ["company_name", "address", "city", "state", "zip_code", "phone_number", "email", "invoice_email", "invoice_cc", "billing_address", "payment_terms", "notes"]:
                         if key in payload:
                             item[key] = str(payload.get(key) or "").strip()
