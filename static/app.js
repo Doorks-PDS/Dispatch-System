@@ -1688,6 +1688,11 @@
     };
   }
   function makeHubCards(host, entries){
+    if(host.matches('#pdsAccountingSettingsCards, #pdsBusinessSettingsCards')){
+      host.className='pds-settings-actions';
+      for(const entry of entries){const b=document.createElement('button');b.className='btn';b.textContent=entry.icon+' '+entry.label;b.onclick=entry.open;host.append(b);}
+      return;
+    }
     host.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:16px;align-items:stretch;width:100%';
     for(const entry of entries){
       const button=document.createElement('button');button.type='button';button.style.cssText='appearance:none;box-sizing:border-box;min-width:0;width:100%;min-height:136px;padding:20px;border:1px solid #d6dfe9;border-radius:14px;background:var(--card-bg,#fff);color:inherit;cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:13px;white-space:normal;overflow-wrap:anywhere';
@@ -14311,7 +14316,7 @@ return;
         </div>
         <div class="label">Notes</div><textarea class="input" name="notes" rows="2"></textarea>
         <div class="label">Document Photo / PDF</div><input class="input" type="file" name="file" accept="image/*,application/pdf" required />
-        <details style="margin:10px 0;border:1px solid #d9e1ea;border-radius:10px;padding:12px"><summary style="cursor:pointer;font-weight:700">Read receipt with Moses</summary>
+        <details class="pds-form-tool"><summary class="btn">✦ Read receipt with Moses</summary>
           <p class="hint">Choose a photo or PDF. Moses reads the vendor, total and individual purchases. Review the suggested amounts and categories before saving.</p>
           <button type="button" class="btn" id="receipt_ai_read">Read with AI</button>
           <div class="hint" id="receipt_scan_status">AI will suggest fields; you can correct them.</div>
@@ -14333,19 +14338,14 @@ return;
     const readerPanel=card.querySelector('details');
     const formGrid=form.querySelector('.grid2');
     if(readerPanel&&formGrid){
-      readerPanel.open=true;
-      const fileInput=form.elements.file;
-      const fileLabel=fileInput.previousElementSibling;
-      readerPanel.insertBefore(fileInput,readerPanel.querySelector('button'));
-      if(fileLabel&&fileLabel.classList.contains('label'))readerPanel.insertBefore(fileLabel,fileInput);
       form.insertBefore(readerPanel,formGrid);
     }
     PDSReview635.receiptEditor(form);
     const receiptVoice=recordFieldNotes(form.elements.notes,'Dictate receipt notes');
     const receiptFileInput = form.elements.file;
     const scanButton=card.querySelector("#receipt_ai_read");
-    scanButton.textContent='Read again with Moses';
-    receiptFileInput.addEventListener('change',()=>{if(receiptFileInput.files.length)scanButton.click();});
+    scanButton.textContent='Read receipt';
+    receiptFileInput.addEventListener('change',()=>{if(readerPanel.open && receiptFileInput.files.length)scanButton.click();});
     let scanningFile=null;
     scanButton.addEventListener("click", async () => {
       const file = receiptFileInput.files?.[0];
@@ -14483,7 +14483,7 @@ return;
     // Structured takeoffs supplement, rather than replace, the legacy PDF library.
     const builder=document.createElement("div");builder.className="card";
     builder.innerHTML=`<h3>New Door / Frame / Glass Takeoff</h3>
-      <p class="hint">Enter measurements exactly as taken in the field (include units). Link by Job # and Customer.</p>
+
       <form id="pdsTakeoffForm">
         <div class="grid2">
           <label>Job # <input class="input" name="job_number" placeholder="Job number"></label>
@@ -14491,8 +14491,8 @@ return;
           <label>Location / Opening <input class="input" name="location" placeholder="Building / opening ID"></label>
           <label>Takeoff Type <select class="input" name="takeoff_type" required></select></label>
         </div>
-        <details style="margin:14px 0;border:1px solid #d9e1ea;border-radius:10px;padding:12px">
-          <summary style="font-weight:700;cursor:pointer">AI Takeoff Assistant — Type, Upload or Dictate</summary>
+        <details class="pds-form-tool" style="margin:12px 0">
+          <summary class="btn">✦ Moses Assistant</summary>
           <p class="hint">Record your field notes, type them, or attach a drawing. Moses can fill empty measurements from the details you provide.</p>
           <textarea class="input" name="ai_notes" rows="3" placeholder="Example: Pair hollow metal doors, 6 foot wide, 7 foot tall, right active, 1-3/4 inch thick..."></textarea>
           <input class="input" name="ai_file" type="file" accept="application/pdf,image/*" style="margin:8px 0">
@@ -14520,7 +14520,7 @@ return;
       "Pair Storefront Frame","Single Storefront Door & Frame","Pair Storefront Doors & Frame","Glass"];
     for(const t of types){const o=document.createElement("option");o.value=t;o.textContent=t;tf.elements.takeoff_type.append(o);}
     const templates=document.createElement('div');templates.className='card';
-    templates.innerHTML='<h3>Professional Takeoff PDF Sheets</h3><p class="hint">Download printable, fillable field sheets for hollow metal, storefront and glass measurements. These do not overwrite saved takeoffs.</p>';
+    templates.innerHTML='<h3>Professional Takeoff PDF Sheets</h3>';
     const templateLinks=document.createElement('div');templateLinks.style.cssText='display:flex;flex-wrap:wrap;gap:10px';
     for(const [kind,title] of [['hollow-metal','Hollow Metal Door / Frame'],['storefront','Storefront Door / Frame'],['glass','Glass / Insulated Glass']]){
       const link=document.createElement('a');link.className='btn';link.href='/pds-takeoffs/templates/'+kind;link.target='_blank';link.rel='noopener';link.textContent='Open '+title+' PDF';templateLinks.append(link);
@@ -14853,7 +14853,7 @@ return;
       }
     }
 
-    const voiceBox=document.createElement('details');voiceBox.className='pds-time-dictation';
+    const voiceBox=document.createElement('details');voiceBox.className='pds-form-tool';
     const timeVoice=activePlatform==='pds'?window.PdsWork617.timecard(voiceBox,form,voiceRecording,fetchJSON):null;
     btnSave.addEventListener("click", async () => {
       if(timeVoice?.busy){alert('Finish the recording before saving the time card.');return;}
@@ -16798,14 +16798,14 @@ function renderEmployeesView(fromAccounting=false) {
       if(activePlatform!=='pds'||currentUser?.role!=='office_admin'||!['tech','lead','hybrid'].includes(person.role))return;
       const veil=document.createElement('div');veil.style.cssText='position:fixed;inset:0;z-index:15000;background:#172133aa;display:flex;align-items:center;justify-content:center;padding:14px';
       const form=document.createElement('section');form.className='card';form.style.cssText='background:#fff;width:min(560px,100%);max-height:92vh;overflow:auto;padding:20px;display:grid;gap:12px';
-      const title=document.createElement('h3');title.textContent='Technician skills · '+person.name;
-      const message=document.createElement('p');message.className='hint';message.setAttribute('role','status');message.textContent='Only office administrators can edit skill ratings. Unrated means unknown.';
+      const title=document.createElement('h3');title.textContent='Skills & rankings · '+person.name;
+      const message=document.createElement('p');message.className='hint';message.setAttribute('role','status');message.textContent='Rate experience from 1 to 10. Leave a skill unrated until you know.';
       const close=document.createElement('button');close.type='button';close.className='btn';close.textContent='Close';close.onclick=()=>veil.remove();
       form.append(title,message);
       try{
         const result=await fetchJSON('/pds-scheduling/technicians/'+encodeURIComponent(person.id)+'/skills');
         const profile=result.profile||{},rows=[];
-        for(const kind of ['Automatic Door','Man Door','Storefront Door','Herculite Door','Roll Up','Glass','Roll/Swing Gate','Other']){
+        for(const kind of result.rating_categories){
           const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:10px';
           label.append(document.createTextNode(kind));const select=document.createElement('select');select.className='input';select.style.maxWidth='125px';select.append(new Option('Unrated',''));
           for(let n=1;n<=10;n++)select.append(new Option(n+' / 10',String(n)));
@@ -17060,7 +17060,7 @@ function renderEmployeesView(fromAccounting=false) {
           a.appendChild(edit);
           a.appendChild(ptoAccrual);
           if(activePlatform==='pds' && currentUser?.role==='office_admin' && ['tech','lead','hybrid'].includes(e.role)){
-            const skills=document.createElement('button');skills.type='button';skills.className='btn';skills.textContent='Skills';
+            const skills=document.createElement('button');skills.type='button';skills.className='btn';skills.textContent='Skills & rankings';
             skills.onclick=()=>editPdsSkills(e);a.appendChild(skills);
           }
           a.appendChild(del);
@@ -17105,6 +17105,20 @@ function renderEmployeesView(fromAccounting=false) {
     btnRefresh.addEventListener("click", refresh);
 
     root.appendChild(card);
+    if(activePlatform==='pds' && currentUser?.role==='office_admin'){
+      const rankings=document.createElement('button');rankings.className='btn';rankings.textContent='Technician rankings';
+      rankings.onclick=()=>window.PDSOfficePanels('Technician rankings',async panel=>{
+        try{
+          const staff=(await apiListEmployees()).filter(p=>['tech','lead','hybrid'].includes(p.role)&&p.active!==false&&p.login_active!==false&&String(p.status||'Active').toLowerCase()==='active'&&p.id!==p.login_user_id);
+          for(const person of staff.sort((a,b)=>a.name.localeCompare(b.name))){
+            const button=document.createElement('button');button.className='btn';button.textContent=person.name;
+            button.onclick=()=>editPdsSkills(person);panel.append(button);
+          }
+          if(!staff.length)panel.textContent='No active field employee records.';
+        }catch(error){panel.textContent=error.message;}
+      });
+      card.append(rankings);
+    }
     root.appendChild(form);
     root.appendChild(actions);
     root.appendChild(userList);
@@ -19320,7 +19334,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
 
   function showEstimateReminders(anchor){
     if(isOfficeUser()){
-      const form=document.createElement('form');form.className='card';
+      const form=document.createElement('form');form.className='card pds-estimate-reminders';
       form.innerHTML='<h3>Estimate reminders</h3><label><input name="freight" type="checkbox"> Ask about freight for parts that may need shipping</label><p><label>Standard freight ($)<input name="standard" class="input" type="number" min=".01" max="999999" step=".01" required></label> <label>Oversize freight ($)<input name="oversize" class="input" type="number" min=".01" max="999999" step=".01" required></label></p><p><label>Flag estimates over ($, including tax)<input class="input" type="number" name="threshold" min="0" max="999999999" step=".01" placeholder="Off"></label></p><button type="submit" class="btn" disabled>Save reminders</button> <small role="status"></small>';
       anchor.before(form);
       const {freight,threshold,standard,oversize}=form.elements,save=form.querySelector('button'),info=form.querySelector('small');
@@ -19339,9 +19353,9 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       {icon:'🧾',label:'Receipt Controls',description:'Review office authorization and saved receipts.',open:()=>renderAccountingView('receipts')}
     ]);
     const anchor=el('pdsAccountingSettingsBack');
-    const group=document.createElement('details');group.className='card';
-    group.innerHTML='<summary>Expense categories</summary><p class="hint">Authorized receipt spending by category. Renaming changes future choices. Prior receipts keep their original category.</p><label>Spending month <input type="month" class="input"></label><input class="input" type="search" aria-label="Find expense category" placeholder="Find a category"><ul></ul><form><label>New category <input class="input" required maxlength="100"></label> <button class="btn">Add category</button></form><p role="status"></p>';
-    anchor.before(group);
+    const group=document.createElement('section');
+    group.innerHTML='<p class="hint">Authorized receipt spending by category. Renaming changes future choices. Prior receipts keep their original category.</p><label>Spending month <input type="month" class="input"></label><input class="input" type="search" aria-label="Find expense category" placeholder="Find a category"><ul></ul><form><label>New category <input class="input" required maxlength="100"></label> <button class="btn">Add category</button></form><p role="status"></p>';
+    const categories=document.createElement('button');categories.className='btn';categories.textContent='Expense categories';el('pdsAccountingSettingsCards').append(categories);
     const search=group.querySelector('[type=search]'),list=group.querySelector('ul'),form=group.querySelector('form'),status=group.querySelector('[role=status]');
     const month=group.querySelector('[type=month]');month.value=yyyyMmDd(new Date()).slice(0,7);
     let names=[],receipts=[];
@@ -19358,7 +19372,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     }if(!list.childElementCount)list.textContent='No matching categories.';};
     search.oninput=draw;
     month.onchange=draw;
-    group.ontoggle=async()=>{if(group.open)try{const [cats,spent]=await Promise.all([fetchJSON('/receipts/categories'),fetchJSON('/receipts')]);names=cats.items||[];receipts=spent.items||[];draw();}catch(e){status.textContent=e.message;}};
+    categories.onclick=()=>window.PDSOfficePanels('Expense categories',async panel=>{panel.append(group);try{const [cats,spent]=await Promise.all([fetchJSON('/receipts/categories'),fetchJSON('/receipts')]);names=cats.items||[];receipts=spent.items||[];draw();}catch(e){status.textContent=e.message;}});
     form.onsubmit=async e=>{e.preventDefault();const value=form.querySelector('input').value.trim();if(!value)return;
       const button=form.querySelector('button');button.disabled=true;
       try{const data=await fetchJSON('/accounting/expense-category',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:value})});
@@ -20754,7 +20768,6 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const parts=(state.catalog||[]).slice().sort((a,b)=>String(a.part_number||'').localeCompare(String(b.part_number||'')));
     const peopleList=(Array.isArray(people)?people:people?.items||[]).filter(e=>e.id&&e.active!==false&&e.login_active!==false&&String(e.status||'Active').toLowerCase()==='active'&&['tech','lead','technician'].includes(String(e.role||'tech').toLowerCase()));
     const summary=panel('🚐 Fleet Hub · Vehicles & Stock');
-    summary.append(Object.assign(document.createElement('p'),{className:'hint',textContent:'Manage each vehicle as a ticket. Counts, transfers and shortages use the existing PDS Parts List and warehouse inventory.'}));
     const stats=document.createElement('div');stats.style.cssText=rowStyle+';margin:12px 0';
     for(const [label,value] of [['Active vans',(state.vans||[]).filter(v=>v.enabled).length],['Van shortages',state.alerts?.vans||0],['Warehouse alerts',state.alerts?.warehouse||0]]){
       const box=document.createElement('div');box.style.cssText='border:1px solid #e2e8f0;border-radius:12px;padding:10px 16px;min-width:130px';
@@ -20766,7 +20779,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     if(officeVanAccess)summaryControls.append(actionButton('✨ Add Part with Moses',()=>{renderPartsListView();document.querySelector('#parts_add')?.click();},true));
     summaryControls.append(actionButton('View PDS Parts List',renderPartsListView));
     summaryControls.append(actionButton('Refresh',renderVanStockView));summary.append(summaryControls);main.append(summary,feedback);
-    const setup=panel('Van Setup','Choose a technician or lead to create a van ticket. Employees without a van can be left out.');
+    const setup=panel('Van setup');
     const setupControls=document.createElement('div');setupControls.style.cssText=rowStyle;
     const person=document.createElement('select');person.className='input';person.style.maxWidth='330px';person.setAttribute('aria-label','Select technician or lead');
     const existingIds=new Set((state.vans||[]).filter(v=>v.enabled).map(v=>String(v.employee_id)));
@@ -20807,16 +20820,17 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const count=document.createElement('div');count.className='hint';const serviceDate=/^\d{4}-\d{2}-\d{2}$/.test(van.vehicle?.next_service||'')?van.vehicle.next_service.slice(5,7)+van.vehicle.next_service.slice(8,10)+van.vehicle.next_service.slice(2,4):'—';
       count.textContent=`${van.items.length} assigned parts · ${van.low_count} low-stock item(s) · Next Service - ${serviceDate}`;ticket.append(count);
       const toolbar=document.createElement('div');toolbar.style.cssText=rowStyle+';margin:12px 0';
-      const vehicleDetails=document.createElement('details');vehicleDetails.className='card';vehicleDetails.style.cssText='margin-top:8px;padding:12px;flex-basis:100%;border:0;display:none';
+      const vehicleDetails=document.createElement('div');
       const today=new Date(),localToday=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
       const vehicleDue=Boolean(/^\d{4}-\d{2}-\d{2}$/.test(van.vehicle?.next_service||'')&&van.vehicle.next_service<=localToday);
-      const vehicleButton=actionButton('🚐 Vehicle Info'+(vehicleDue?' · ⚠ Service Due':''),()=>{vehicleDetails.open=!vehicleDetails.open;vehicleDetails.style.display=vehicleDetails.open?'block':'none';if(vehicleDetails.open)vehicleDetails.scrollIntoView({block:'nearest'});});
+      const vehicleButton=actionButton('🚐 Vehicle Info'+(vehicleDue?' · ⚠ Service Due':''),()=>window.PDSOfficePanels('Vehicle info & service · '+van.employee_name,panel=>panel.append(vehicleDetails)));
+
       if(officeVanAccess||van.can_edit)toolbar.append(vehicleButton);
       if(vehicleDue){const warning=document.createElement('strong');warning.style.color='#a94d00';warning.textContent='⚠ Vehicle service due';ticket.append(warning);}
       if(officeVanAccess)toolbar.append(actionButton(van.enabled?'Disable Van':'Enable Van',()=>{if(confirm(van.enabled?'Disable this van ticket? Stock history will be preserved.':'Enable this van ticket?'))submit('/pds-van-stock/vans','POST',{employee_id:van.employee_id,enabled:!van.enabled,use_template:false});}));
       ticket.append(toolbar);
       const body=document.createElement('details');body.className='van-stock-ticket';body.style.cssText='border-top:1px solid #e2e8f0;padding-top:12px';
-      const heading=document.createElement('summary');heading.style.cssText='cursor:pointer;font-weight:700;color:#274056';heading.textContent='View Van · Parts, stock movements & setup';body.append(heading);
+      const heading=document.createElement('summary');heading.style.cssText='cursor:pointer;font-weight:700;color:#274056';heading.textContent='Van stock & movements';body.append(heading);
       const items=document.createElement('div');items.style.cssText='display:grid;gap:8px;margin:14px 0';
       for(const item of van.items){
         const line=document.createElement('div');line.style.cssText='border:1px solid #e2e8f0;border-radius:12px;padding:10px;display:flex;align-items:center;gap:10px';
@@ -20841,7 +20855,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       }
       if(officeVanAccess||van.can_edit){
 
-        const head=document.createElement('summary');head.style.display='none';head.textContent='Vehicle details';vehicleDetails.append(head);
+
         const vehicleTitle=document.createElement('h4');vehicleTitle.textContent='🚐 Vehicle details · Insurance, registration & service history';vehicleTitle.style.margin='0 0 12px';vehicleDetails.append(vehicleTitle);
         const vehicleForm=document.createElement('form');vehicleForm.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-top:12px';
         const vehicleFields=[['label','Vehicle ID / Fleet #'],['year','Year'],['make','Make'],['model','Model'],['license_plate','License Plate'],['vin','VIN'],['insurance_carrier','Insurance Carrier'],['insurance_policy','Policy Reference'],['insurance_expires','Insurance Expiration'],['registration_expires','Registration Expiration'],['next_service','Next Service Due'],['odometer','Odometer'],['notes','Vehicle Notes']];
@@ -20877,7 +20891,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           eventSave.disabled=true;
           submit('/pds-van-stock/vans/'+encodeURIComponent(van.employee_id)+'/service-events','POST',{kind:kind.value,date:eventDate.value,odometer:eventOdo.value,provider:provider.value,notes:eventNotes.value,request_id:serviceRequestId})
             .finally(()=>{eventSave.disabled=false;});};
-        log.append(eventForm);vehicleDetails.append(log);ticket.append(vehicleDetails);
+        log.append(eventForm);vehicleDetails.append(log);
       }
       if(van.can_edit){const record=document.createElement('details');record.className='card';record.style.cssText='margin-top:12px;padding:12px';const recordTitle=document.createElement('summary');recordTitle.textContent='Record Stock Movement · Transfers, adjustments & missed usage';recordTitle.style.cssText='font-weight:700;cursor:pointer';record.append(recordTitle);const recordHint=document.createElement('p');recordHint.className='hint';recordHint.textContent='Use this for warehouse loads, returns, physical counts, or parts missed on a completion form.';record.append(recordHint);
       const move=document.createElement('form');move.style.cssText=rowStyle;
@@ -20920,8 +20934,8 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     if(!(state.vans||[]).length){const empty=panel('No van tickets yet','Select a technician above to create the first vehicle.');grid.append(empty);}
     main.append(grid);
     if(parts.length&&officeVanAccess){const template=document.createElement('details');template.className='card';
-      const head=document.createElement('summary');head.style.cssText='font-size:17px;font-weight:700;cursor:pointer';head.textContent='Standard Van Stock Template · Configure default parts';template.append(head);
-      const templateEditor=partForm('/pds-van-stock/template','Standard template sets preferred parts and levels for future vans. It does not transfer, purchase or count inventory.');
+      const head=document.createElement('summary');head.style.cssText='font-size:17px;font-weight:700;cursor:pointer';head.textContent='Standard van stock';template.append(head);
+      const templateEditor=partForm('/pds-van-stock/template','Default stock levels for new vans.');
       const templateRows=document.createElement('div');templateRows.style.cssText='display:grid;gap:8px;margin:12px 0';
       for(const item of state.template_items||[]){const line=document.createElement('div');line.className='pds-standard-stock-row';line.style.cssText='padding:12px;border:1px solid #dce3eb;border-radius:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fafcff';
         const description=document.createElement('span');description.style.cssText='flex:1 1 230px;display:grid;gap:4px';const title=document.createElement('strong');title.textContent=(item.part_number||'Unknown part')+' — '+(item.description||'Catalog item missing');const limits=document.createElement('small');limits.className='hint';limits.textContent='Standard minimum '+(item.minimum??'—')+' · Restock target '+(item.target??'—');description.append(title,limits);

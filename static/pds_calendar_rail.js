@@ -137,7 +137,7 @@ window.PdsCalendarRail = (() => {
       if(row.previous){const day=new Date(row.previous+'T12:00:00');actions.append(el('small','On '+day.toLocaleDateString('en-US',{month:'short',day:'numeric'})));}
       if(Number.isFinite(row.estimate_total)){
         const value=el('small',new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(row.estimate_total),'pds-estimate-value');
-        value.title='Linked estimate total including sales tax';value.setAttribute('aria-label',value.title+' '+value.textContent);actions.append(value);
+        value.title='Linked estimate total including sales tax';value.setAttribute('aria-label',value.title+' '+value.textContent);meta.insertBefore(value,meta.lastElementChild);
       }
       if(row.bucket==='parts_on_order'){
         const label=row.kind==='sales_lead'?'Return to Sales Lead':'Return to Dispatch';

@@ -28,3 +28,16 @@ def test_competing_jobs_and_chat(ctx):
         with pytest.raises(HTTPException) as exc:ranks.preferences(req,jobs[0]['id'])
         assert exc.value.status_code==403
         with pytest.raises(HTTPException):ranks.suggest(req,'2026-12-07')
+
+
+def test_job_scope_breaks_door_skill_tie_then_overall(ctx):
+    req,_=ctx
+    staff=req.app.state.employees_store.list()
+    staff[0]['scheduling_profile']={'ratings':{'Overall experience':9,'Troubleshooting':3}}
+    staff[1]['scheduling_profile']={'ratings':{'Overall experience':6,'Troubleshooting':9}}
+    job=req.app.state.calendar_store.create_job({'customer':'Test','description':'Diagnose binding','date':'2026-12-07'})
+    def suggestion():
+        return next(row['choice']['label'] for row in ranks.suggest(req,'2026-12-07') if row['job_id']==job['id'])
+    assert suggestion()==ranks.label(staff[1])
+    req.app.state.calendar_store.update_job(job['id'],{'description':'Site visit'})
+    assert suggestion()==ranks.label(staff[0])

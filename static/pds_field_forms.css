@@ -33,3 +33,10 @@
 }
 .pds-form-tool > summary::-webkit-details-marker { display: none; }
 .pds-form-tool[open] > summary { margin-bottom: 8px; }
+
+.pds-settings-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.pds-estimate-reminders { display:grid; gap:12px; max-width:600px; margin:16px 0; }
+.pds-estimate-reminders h3,.pds-estimate-reminders p { margin:0; }
+.pds-estimate-reminders p { display:flex; flex-wrap:wrap; gap:12px; }
+.pds-estimate-reminders p label { display:grid; gap:4px; flex:1 1 160px; }
+.pds-estimate-reminders button { justify-self:start; }

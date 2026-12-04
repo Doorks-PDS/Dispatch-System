@@ -97,6 +97,7 @@ def check(base,chrome,screenshots):
         p.get_by_text('Category available.',exact=True).wait_for()
         p.get_by_label('Find expense category').fill('wiring')
         assert p.get_by_text('Test wiring supplies',exact=True).count()==1
+        p.get_by_role('button',name='Close Expense categories').click()
         p.get_by_role('button',name='← Accounting Hub').click()
         p.get_by_text('Paid QuickBooks Invoices',exact=True).click()
         p.get_by_text('0 paid invoices',exact=False).wait_for()

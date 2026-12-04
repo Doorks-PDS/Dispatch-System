@@ -103,6 +103,8 @@ def list_employees(request: Request, x_api_key: Optional[str] = Header(default=N
         key = name.lower()
         user = user_by_name.get(key)
         row = dict(item)
+        if getattr(request.state, "auth_role", "") != "office_admin":
+            row.pop("scheduling_profile", None)
         if user:
             row["role"] = str(user.get("role") or row.get("role") or "tech")
             if not row.get("email"):

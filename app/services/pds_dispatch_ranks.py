@@ -1,5 +1,6 @@
 """Private office-admin preferences and read-only same-day dispatch recommendations."""
 import json
+import re
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -61,6 +62,14 @@ def save(request,job_id,ranked,previous):
     return {'ranked':ranked}
 
 
+WORK_SKILLS = {
+    'Troubleshooting': r'\b(?:troubleshoot\w*|diagnos\w*)\b',
+    'Installation': r'\binstall(?:ation|ing)?\b',
+    'Hardware repair': r'\b(?:hardware repair|repair hardware)\b',
+    'Field measurements': r'\b(?:measur\w*|takeoffs?)\b',
+}
+
+
 def suggest(request,day):
     from app.routers.pds_scheduling import _admin
     from app.services.moses_dispatch_board import occurrences
@@ -78,16 +87,20 @@ def suggest(request,day):
         families=pds_trade_terms.families(raw or ' '.join(str(job.get(k) or '') for k in ('description','job_notes')))
         family=families[0] if len(families)==1 else raw
         scores={uid:profiles.get(uid,{}).get(family,0) for uid in people}
+        scope=' '.join(str(job.get(key) or '') for key in ('description','job_notes','job_type'))
+        relevant=[skill for skill,pattern in WORK_SKILLS.items() if re.search(pattern,scope,re.I)]
         order=saved.get(job['id']) or []
         for uid,person in people.items():
             if person['name'].strip().casefold() in away or {uid,person.get('login_user_id')}&busy:continue
             if order and uid not in order:continue
-            if not order and not scores[uid]:continue
+            overall=profiles.get(uid,{}).get("Overall experience",0)
+            work_score=sum(profiles.get(uid,{}).get(skill,0) for skill in relevant) / max(1,len(relevant))
+            if not order and not (scores[uid] or work_score or overall):continue
             rank=order.index(uid)+1 if order else 4
-            choices.append((rank,-scores[uid],job['id'],uid))
+            choices.append((rank,-scores[uid],-work_score,-overall,job['id'],uid))
     picks={}
     taken=set()
-    for rank,neg_score,jid,uid in sorted(choices):
+    for rank,neg_score,_work_score,_overall,jid,uid in sorted(choices):
         if jid not in picks and uid not in taken:
             picks[jid]=dict(label=label(people[uid]),rank=rank if rank<=3 else None,skill=-neg_score or None)
             taken.add(uid)

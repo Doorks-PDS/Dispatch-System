@@ -19,6 +19,9 @@ DOOR_TYPES = ('Automatic Door', 'Man Door', 'Storefront Door', 'Herculite Door',
               'Roll Up', 'Glass', 'Roll/Swing Gate', 'Other')
 
 
+EXPERIENCE_RATINGS = ('Overall experience', 'Troubleshooting', 'Installation', 'Hardware repair', 'Field measurements', 'Crew leadership')
+
+
 def _identity(request: Request):
     user = getattr(request.state, 'auth_user', None)
     role = str(getattr(request.state, 'auth_role', '') or '')
@@ -373,9 +376,9 @@ class Skills(BaseModel):
 def save_skills(technician_id: str, payload: Skills, request: Request):
     _admin(request)
     _technician(request, technician_id)
-    if any(k not in DOOR_TYPES or isinstance(v, bool) or v < 1 or v > 10
+    if any(k not in DOOR_TYPES + EXPERIENCE_RATINGS or isinstance(v, bool) or v < 1 or v > 10
            for k, v in payload.ratings.items()):
-        raise HTTPException(422, 'Use recognized door types and integer skill ratings 1–10')
+        raise HTTPException(422, 'Use recognized skills and integer ratings 1–10')
     if any(not isinstance(v, str) or len(v) > 100 for v in payload.preferences):
         raise HTTPException(422, 'Invalid scheduling preference')
     profile = {'ratings': payload.ratings, 'preferences': payload.preferences,
@@ -392,7 +395,7 @@ def read_skills(technician_id: str, request: Request):
     row = _technician(request, technician_id)
     return {'technician_id': technician_id, 'profile': row.get('scheduling_profile') or
             {'ratings': {}, 'preferences': [], 'can_lead_crew': False},
-            'unrated_means_unknown': True}
+            'rating_categories': list(EXPERIENCE_RATINGS + DOOR_TYPES), 'unrated_means_unknown': True}
 
 
 @router.get('/week')
