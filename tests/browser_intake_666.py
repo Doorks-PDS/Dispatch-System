@@ -61,13 +61,15 @@ def check(base, chrome, screenshots):
         card.get_by_label('Visit date',exact=True).fill('2026-12-09')
         card.get_by_label('Avery Field',exact=True).check()
         card.get_by_label('Morgan Field',exact=True).check()
+        card.get_by_label('Jamie Office',exact=True).check()
+        card.get_by_label('Taylor Office',exact=True).check()
         card.get_by_label('Stop order (optional)').fill('1')
         card.get_by_label('Arrival time (optional)').fill('08:15')
         card.get_by_label('Crew note (optional)').fill('Meet at the west lobby.')
         if screenshots:page.screenshot(path=str(screenshots/'PDS-Scheduled-Intake.png'))
         lead=create(card)
         assert lead['kind']=='sales_lead' and lead['status']=='Scheduled' and lead['job_number'].isdigit()
-        assert len(lead['assigned_employee_ids'])==2 and lead['crew_note']=='Meet at the west lobby.'
+        assert len(lead['assigned_employee_ids'])==4 and lead['crew_note']=='Meet at the west lobby.'
         assert lead['published_stop_order']=='1' and lead['published_visit_time']=='08:15' and not queue('Marina Intake')
         card=new('New Dispatch')
         card.locator('#nj_customer').fill('Harbor Square Properties')
@@ -116,7 +118,7 @@ def check(base, chrome, screenshots):
         assert review.get('task_decision') and 'Foresight Sports' in review['answer'] and '2026-11-11' in review['answer']
         assert 'Canceled' in say('Cancel this task')['answer']
         assert not errors,errors
-        print('Passed intake through the browser: open dispatch, scheduled two-person lead, linked PO and separate customer reference, undated task and timed assigned task.')
+        print('Passed intake through the browser: open dispatch, sales lead scheduled with field and office staff, linked PO and separate customer reference, undated task and timed assigned task.')
         browser.close()
 
 

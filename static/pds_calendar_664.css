@@ -153,3 +153,7 @@
 @media (max-width: 720px) {
   body:has(.overlay #cf_tech_notes, .overlay #tc_date) .moses-quick-dock { display: none !important; }
 }
+
+.pds-rail-controls.pds-parts-actions {display:grid;grid-template-columns:minmax(0, 1.45fr) minmax(0, 1fr);gap:5px}
+.pds-parts-actions > small {grid-column:1/-1}
+.pds-parts-actions > button {min-width:0;text-align:center;line-height:1.2;padding:5px 3px}

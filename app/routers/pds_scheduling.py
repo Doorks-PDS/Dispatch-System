@@ -121,6 +121,21 @@ def _person(request: Request, person_id: str):
     return matches[0]
 
 
+def visit_eligible(person):
+    return " ".join(person["name"].casefold().split()) != "victoria williamson"
+
+
+def visit_roster(request):
+    return [p for p in _people(request) if visit_eligible(p)]
+
+
+def _visit_person(request, person_id):
+    person = _person(request, person_id)
+    if not visit_eligible(person):
+        raise HTTPException(422, "Choose a staff member available for visits.")
+    return person
+
+
 def _technician(request: Request, technician_id: str):
     person = _person(request, technician_id)
     if person['role'] not in FIELD_ROLES:
@@ -150,14 +165,14 @@ def _current_employee_id(request: Request, user: dict):
 
 
 @router.get('/assignable-staff')
-def assignable_staff(request: Request, field_only: bool = False, job_id: str = ""):
+def assignable_staff(request: Request, field_only: bool = False, job_id: str = "", visits_only: bool = False):
     _dispatcher(request)
-    people = _people(request, include_unlinked=not field_only)
+    people = visit_roster(request) if visits_only else _people(request, include_unlinked=not field_only)
     staff = [{"id": p["id"], "name": p["name"], "role": p["role"]}
              for p in people if not field_only or p["role"] in FIELD_ROLES]
     result = {"ok": True, "staff": staff}
-    if not field_only:
-        result["note"] = "Every active PDS staff member may be assigned to dispatches or sales leads"
+    if not field_only and not visits_only:
+        result["note"] = "Active PDS staff"
     elif job_id:
         job = request.app.state.calendar_store.get_job(job_id)
         if not job:
@@ -197,9 +212,9 @@ def assign(job_id: str, payload: Assignment, request: Request):
     for person_id in ids:
         if not person_id or len(person_id) > 80:
             raise HTTPException(422, 'Invalid employee ID')
-        _person(request, person_id)
+        _visit_person(request, person_id)
     if payload.lead_id:
-        _person(request, payload.lead_id)  # office staff can coordinate sales leads too
+        _visit_person(request, payload.lead_id)  # office staff can coordinate sales leads too
         if payload.lead_id in ids:
             raise HTTPException(422, 'Assigned lead should not be listed twice')
     update = {'assigned_lead_id': payload.lead_id,
@@ -244,12 +259,12 @@ def visit_plan(job_id: str, payload: VisitPlan, request: Request):
     if any(not v for v in employee_ids) or len(set(employee_ids)) != len(employee_ids):
         raise HTTPException(422, 'Choose unique employees')
     for identifier in employee_ids:
-        _person(request, identifier)
+        _visit_person(request, identifier)
     employee_id = employee_ids[0] if employee_ids else ''
     visit_date = payload.scheduled_date.strip()
     visit_time = payload.scheduled_time.strip()
     if employee_id:
-        _person(request, employee_id)
+        _visit_person(request, employee_id)
     if visit_date:
         try:
             if date.fromisoformat(visit_date).isoformat() != visit_date:
@@ -338,7 +353,7 @@ def save_visit(job_id: str, visit_id: str, payload: VisitChange, request: Reques
         if len(set(ids)) != len(ids) or any(not value.strip() for value in ids):
             raise HTTPException(422, 'Choose unique employees')
         for employee_id in set(ids) - set(current.get('employee_ids', [])):
-            _person(request, employee_id)
+            _visit_person(request, employee_id)
         fields['employee_ids'] = ids
     note_keys = payload.model_fields_set & {"crew_note", "technician_notes"}
     if "crew_note" in note_keys:

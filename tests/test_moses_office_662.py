@@ -187,3 +187,47 @@ def test_spoken_move_retains_number_on_numeric_day(desk):
     assert '1126-442' in reply['answer'] and '2026-11-11' in reply['answer']
     reply=thread.turn("no its on 11/11/26 and I want to move it to today's date")
     assert '1126-442' in reply['answer'] and '2026-11-11' in reply['answer']
+
+
+def test_weekend_sales_lead_move_resolves_both_dates_and_kind(desk):
+    req,_=desk
+    store=req.app.state.calendar_store
+    sales=store.create_job(dict(customer='Lilac Foods',kind='sales_lead',date='2026-12-12'))
+    dispatch=store.create_job(dict(customer='Lilac Foods',kind='dispatch',date='2026-12-12'))
+    thread=Dialog(req)
+    answer=thread.turn("Move the Lilac Foods sales lead that's on Saturday the 12th to Sunday the 13th.")
+    assert answer.get('task_decision') and '2026-12-12 → 2026-12-13' in answer['answer']
+    assert sales['job_number'] in answer['answer']
+    thread.turn('Yes.')
+    assert store.get_job(sales['id'])['date']=='2026-12-13'
+    assert store.get_job(dispatch['id'])['date']=='2026-12-12'
+
+
+@pytest.mark.parametrize('count',[1,2])
+def test_yes_after_customer_suggestion(desk,count):
+    req,_=desk
+    store=req.app.state.calendar_store
+    jobs=[store.create_job(dict(customer=f'Lilac Foods {n}',kind='sales_lead',date='2026-12-12')) for n in range(count)]
+    thread=Dialog(req)
+    thread.turn('Move the Lilac mystery sales lead to Sunday the 13th.')
+    question=thread.turn("It’s currently on Saturday, December 12th.")
+    assert not question.get('task_decision') and 'Lilac Foods' in question['answer']
+    reply=thread.turn('Yes.')
+    if count==1:
+        assert reply.get('task_decision') and '2026-12-12 → 2026-12-13' in reply['answer']
+    else:
+        assert not reply.get('task_decision') and '2.' in reply['answer']
+    thread.turn('cancel this task')
+    assert all(store.get_job(j['id'])['date']=='2026-12-12' for j in jobs)
+
+
+@pytest.mark.parametrize('today,text,expected', [
+    (date(2026,12,4),'Saturday the 12th','2026-12-12'),
+    (date(2026,12,28),'Friday the 1st','2027-01-01'),
+    (date(2026,12,4),'Friday the 12th',''),
+    (date(2026,12,4),'Sunday the 32nd',''),
+])
+def test_weekday_ordinal_resolution(monkeypatch,today,text,expected):
+    from app.services.moses_visit_moves import parse_day
+    monkeypatch.setattr(schedule,'office_today',lambda:today)
+    assert parse_day(text,'destination')==expected

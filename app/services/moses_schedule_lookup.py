@@ -133,7 +133,7 @@ def visits(request, day, scope, end=None):
         crew = list(dict.fromkeys(filter(None, [job.get("assigned_lead_id"), *(job.get("assigned_employee_ids") or []), *(job.get("assigned_technician_ids") or [])])))
         if scope.get("person") and scope["person"] not in crew:
             continue
-        row = {key: str(job.get(key) or "") for key in ("id","visit_id","job_number","customer","address","date","status","contact","phone")}
+        row = {key: str(job.get(key) or "") for key in ("id","visit_id","job_number","customer","address","date","status","kind","contact","phone")}
         row.update(visit_slot(job), crew=[names[i] for i in crew if i in names],
                    tentative=bool(job.get("assignment_tentative")), assigned=bool(crew))
         if role in {"office","office_admin"}:

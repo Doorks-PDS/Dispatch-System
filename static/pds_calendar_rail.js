@@ -88,7 +88,8 @@ window.PdsCalendarRail = (() => {
       const box=el('div','','pds-work-read');box.hidden=true;
       box.id='queue-read-'+crypto.randomUUID();box.setAttribute('role','status');
       let loaded=false,pending=false;
-      const toggle=button('✦ Moses Quick Read',async()=>{
+      const compactParts=row.bucket==='parts_on_order' && !expanded;
+      const toggle=button(compactParts?'✦ Moses':'✦ Moses Quick Read',async()=>{
         box.hidden=!box.hidden;toggle.setAttribute('aria-expanded',String(!box.hidden));
         if(box.hidden || pending || loaded)return;
         pending=true;box.textContent='Reading ticket…';
@@ -108,6 +109,7 @@ window.PdsCalendarRail = (() => {
         }catch(err){box.textContent=err.message||'Quick Read unavailable. Close and reopen to try again.';}
         finally{pending=false;}
       },'pds-rail-action pds-work-read-button');
+      if(compactParts){toggle.title='Moses Quick Read';toggle.setAttribute('aria-label',toggle.title);}
       toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',box.id);
       return {toggle,box};
     }
@@ -140,6 +142,7 @@ window.PdsCalendarRail = (() => {
         value.title='Linked estimate total including sales tax';value.setAttribute('aria-label',value.title+' '+value.textContent);meta.insertBefore(value,meta.lastElementChild);
       }
       if(row.bucket==='parts_on_order'){
+        if(!expanded)actions.classList.add('pds-parts-actions');
         const label=row.kind==='sales_lead'?'Return to Sales Lead':'Return to Dispatch';
         actions.append(button(label,async event=>{
           event.currentTarget.disabled=true;
@@ -147,7 +150,7 @@ window.PdsCalendarRail = (() => {
           catch(err){await load();status.textContent=err.message;}
         },'pds-rail-action'));
       }
-      if(expanded || row.kind==='task' || row.bucket==='parts_on_order'){
+      if(expanded || row.kind==='task'){
         if(expanded)actions.append(button(row.kind==='task'?'Open task':'Open ticket',()=>open.click(),'pds-rail-action'));
         if(!row.task?.repeat_months)actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
       }

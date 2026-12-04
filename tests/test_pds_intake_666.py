@@ -92,9 +92,10 @@ def test_schedule_crew_and_optional_numbers(intake):
     assert job["job_number"] and save(req,data)["id"]==job["id"]
 
 
-@pytest.mark.parametrize("visit",[{"employee_ids":["gone"]},{"employee_ids":["j"]},{"employee_ids":["d","d"]}])
+@pytest.mark.parametrize("visit",[{"employee_ids":["gone"]},{"employee_ids":["v"]},{"employee_ids":["d","d"]}])
 def test_bad_crew_leaves_no_ticket(intake,visit):
     req,_=intake
+    req.app.state.employees_store.list().append(dict(id="v",name="Victoria Williamson",role="office"))
     with pytest.raises(HTTPException) as failed:
         save(req,payload(status="Scheduled",link_supplier_po=False,supplier_po_reference="",initial_visit=visit))
     assert failed.value.status_code==422 and not req.app.state.calendar_store.list_jobs()

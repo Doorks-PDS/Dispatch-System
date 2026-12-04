@@ -16,6 +16,7 @@ MONTHS = {name.lower(): i for i in range(1, 13) for name in (calendar.month_name
 NAMED_DATE = re.compile(r"\b(" + "|".join(MONTHS) + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?"
                         r"(?:,?\s+(\d{4})\b)?\b", re.I)
 DESTINATION = re.compile(r"\s+(?:to|onto|for)\s+(?=(?:" + schedule.DAY.pattern + "|" + NAMED_DATE.pattern + "))", re.I)
+WEEKDAY_ORDINAL = re.compile(r"\b(" + "|".join(schedule.WEEK) + r")\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b", re.I)
 OFFICE = {"person": "", "label": "PDS"}
 
 
@@ -48,6 +49,19 @@ def parse_day(text, reference):
     weekdays = [v for v in relative if named and v in schedule.WEEK]
     dates = {schedule.day_from(v) for v in relative if v not in weekdays}
     today = schedule.office_today()
+    weekday_day = WEEKDAY_ORDINAL.search(text)
+    if weekday_day and relative == [weekday_day[1].lower()] and not named:
+        # A weekday paired with a day number can refer beyond the upcoming week.
+        matches = []
+        for offset in (-1, 0, 1):
+            year, month = divmod(today.year * 12 + today.month - 1 + offset, 12)
+            try:
+                candidate = date(year, month + 1, int(weekday_day[2]))
+            except ValueError:
+                continue
+            if schedule.WEEK[candidate.weekday()] == relative[0] and abs((candidate - today).days) <= 31:
+                matches.append(candidate)
+        return matches[0].isoformat() if len(matches) == 1 else ""
     for match in named:
         month = MONTHS[match[1].lower()]
         year = int(match[3]) if match[3] else today.year
@@ -71,8 +85,8 @@ def parse_day(text, reference):
 
 def site_name(text):
     text = re.sub(r"\bto (?:a |the )?new date\b|\bjob (?:tickets?|tents)\b|\bthe \d{1,2}(?:st|nd|rd|th)\b"," ",text,flags=re.I)
-    text = NAMED_DATE.sub(" ", schedule.DAY.sub(" ", text))
-    text = re.sub(r"\b(?:job|visit|dispatch|ticket|appointment|stop)\b(?:\s+that(?:'s| is))?", " ", text, flags=re.I)
+    text = NAMED_DATE.sub(" ", schedule.DAY.sub(" ", WEEKDAY_ORDINAL.sub(" ", text)))
+    text = re.sub(r"\b(?:sales lead|job|visit|dispatch|ticket|appointment|stop)\b(?:\s+that(?:['’]s| is))?", " ", text, flags=re.I)
     text = re.sub(r"['’]s(?:\s+date)?\b", " ", text, flags=re.I)
     text = re.sub(r"^(?:\s*(?:the|that|this|on|from|for|at|to)\b)+|(?:\s+(?:is|that's|scheduled|currently|on|from|for|at))+(?:\s*)$", "", text.strip(" ,!.?"), flags=re.I)
     return " ".join(text.strip(" ,!.?").split())
@@ -80,7 +94,7 @@ def site_name(text):
 
 def dates_only(text):
     text = re.sub(r"^(?:(?:actually|sorry|no)[, ]+)*(?:(?:I (?:meant|mean)|make (?:it|that)|change (?:it|that) to)\s+)?", "", text, flags=re.I)
-    rest = NAMED_DATE.sub(" ", schedule.DAY.sub(" ", text))
+    rest = NAMED_DATE.sub(" ", schedule.DAY.sub(" ", WEEKDAY_ORDINAL.sub(" ", text)))
     return not re.sub(r"\b(?:actually|instead|on|please|schedule|move|reschedule|it|for|to|the|new|date|is)\b|['’]s|[\s,.?!]", "", rest, flags=re.I)
 
 
@@ -103,7 +117,11 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
     message = normalize_move_text(message)
     wait = task.get("wait")
     if wait and YES.fullmatch(message):
-        return task["last_question"]
+        choices = d.get("choices", [])
+        if wait == "visit" and len(choices) == 1:
+            message = "1"
+        else:
+            return task["last_question"]
     if is_move(message):
         command = COMMAND.sub("", message, count=1)
         split = DESTINATION.search(command)
@@ -117,11 +135,12 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         d["source"] = parse_day(source, "source")
         d["destination"] = parse_day(target, "destination") if dates_only(target) else ""
         number = schedule.NUMBER.search(source)
+        d["lead_only"] = bool(re.search(r"\bsales lead\b", source, re.I))
         d["filter_number"] = number[1] if number else ""
         d["site"] = site_name(schedule.NUMBER.sub("", source).replace("#", ""))
         if number:
             d["site"] = ""
-            if not d["source"] and not re.search(r"\b(?:on|from)\s+\d", source, re.I):
+            if not d["source"] and not schedule.DAY.search(source) and not re.search(r"\b(?:on|from)\s+\d", source, re.I):
                 job = request.app.state.calendar_store.get_by_job_number(number[1])
                 if job:
                     days = {v["date"] for v in [primary_visit(job), *(job.get("schedule_visits") or [])] if v.get("date")}
@@ -185,6 +204,9 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
     if not d.get("source"):
         return ask(task, "source", "What day is the visit currently on?")
     rows = schedule.visits(request, d["source"], OFFICE)
+    if d.get("lead_only"):
+        rows = [r for r in rows if r.get("kind") == "sales_lead" or r["status"] == "Sales Lead"]
+    alternatives = rows
     if d.get("context_job"):
         rows = [r for r in rows if r["id"] == d["context_job"]]
     if d.get("selected"):
@@ -198,10 +220,11 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
             return ask(task, "source", "There are no visits on that day. What day is the visit currently on?")
     if not rows:
         label = d.get("site") or d.get("filter_number") or "that visit"
-        alternatives = schedule.visits(request, d["source"], OFFICE)
         tokens = {w for w in re.findall(r"[a-z]+", label.casefold()) if len(w) >= 4}
         candidates = [r for r in alternatives if tokens.intersection(re.findall(r"[a-z]+",r["customer"].casefold()))] if not d.get("filter_number") else []
         d["choices"] = [[r["id"],r["visit_id"]] for r in candidates[:8]]
+        if len(candidates) == 1:
+            return ask(task,"visit","Did you mean " + schedule.line(candidates[0]) + "?")
         if candidates:
             return ask(task,"visit","Which visit did you mean?\n"+"\n".join(f"{i}. {schedule.line(r)}" for i,r in enumerate(candidates[:8],1)))
         return ask(task, "visit", f"I couldn’t find {label} on {d['source']}. Give me the customer or job number and its current day.")

@@ -92,7 +92,7 @@ def schedule_crew(request, task, message, commit):
     reverse = re.fullmatch(r"(?:actually[, ]+)?(?:replace|swap) (.+?) (?:with|for) (.+?)[.!?]*",message,re.I)
     if (swap or reverse) and d.get("crew") and not assignment:
         incoming, outgoing = (swap[1],swap[2]) if swap else (reverse[2],reverse[1])
-        roster = scheduler._people(request)
+        roster = scheduler.visit_roster(request)
         old = crew_member(outgoing, [p for p in roster if p["id"] in d["crew"]])
         new = crew_member(incoming, roster)
         if len(new) != 1 or len(old) != 1:
@@ -128,7 +128,7 @@ def schedule_crew(request, task, message, commit):
             previous[d["unresolved"]] = entries[0]
             entries = previous
         d["crew_entries"] = entries
-        people = scheduler._people(request)
+        people = scheduler.visit_roster(request)
         crew = {}
         for index, entry in enumerate(entries):
             matches = crew_member(entry, people)

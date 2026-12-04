@@ -266,9 +266,9 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
             raise HTTPException(422, "Choose a valid visit date.")
         if payload.status != "Scheduled":
             raise HTTPException(422, "Choose Scheduled to assign a visit at intake.")
-        active = {p["id"] for p in scheduling.assignable_staff(request, field_only=True)["staff"]}
+        active = {p["id"] for p in scheduling.assignable_staff(request, visits_only=True)["staff"]}
         if len(set(visit.employee_ids)) != len(visit.employee_ids) or set(visit.employee_ids) - active:
-            raise HTTPException(422, "Choose active technicians from the crew list.")
+            raise HTTPException(422, "Choose active staff from the crew list.")
         fields["initial_visit"] = dict(employee_ids=visit.employee_ids, time=visit.time,
                                        order=str(visit.order or ""), crew_note=visit.crew_note.strip())
     reference = payload.supplier_po_reference.strip()

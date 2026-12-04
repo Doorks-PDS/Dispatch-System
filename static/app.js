@@ -10042,7 +10042,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const visitFields=document.createElement('div');
         visitFields.className='pds-intake-fields';visitFields.hidden=true;
         const roster=document.createElement('fieldset'), legend=document.createElement('legend');
-        legend.textContent='Technicians';roster.append(legend);
+        legend.textContent='Assigned staff';roster.append(legend);
         const crewOptions=document.createElement('div');crewOptions.className='pds-intake-crew';roster.append(crewOptions);
         visitFields.innerHTML='<div class="grid2"><label>Arrival time (optional)<input class="input" type="time"></label><label>Stop order (optional)<input class="input" type="number" min="1" max="99" step="1" placeholder="1 = first job"></label></div><label>Crew note (optional)<input class="input" maxlength="600"></label>';
         const [visitTime,stopOrder,crewNote]=visitFields.querySelectorAll('input');
@@ -10050,17 +10050,17 @@ function renderAttachmentSection(titleText, items, options = {}) {
         let rosterLoading=false, rosterLoaded=false;
         async function loadCrew(){
           if(rosterLoading || rosterLoaded)return;
-          rosterLoading=true;crewOptions.textContent='Loading technicians…';
+          rosterLoading=true;crewOptions.textContent='Loading staff…';
           try{
-            const result=await fetchJSON('/pds-scheduling/assignable-staff?field_only=true');
+            const result=await fetchJSON('/pds-scheduling/assignable-staff?visits_only=true');
             crewOptions.replaceChildren();
             for(const person of result.staff){
               const option=document.createElement('input');option.type='checkbox';option.value=person.id;
               const label=document.createElement('label');label.className='pds-intake-choice';label.append(option,person.name);crewOptions.append(label);
             }
-            if(!result.staff.length)crewOptions.textContent='No active technicians. You can schedule the date now and assign crew later.';
+            if(!result.staff.length)crewOptions.textContent='No available staff. You can schedule the date now and assign crew later.';
             rosterLoaded=true;
-          }catch{crewOptions.replaceChildren('Technicians could not load. ',window.PDSCalendarTasks.btn('Retry',loadCrew));}
+          }catch{crewOptions.replaceChildren('Staff could not load. ',window.PDSCalendarTasks.btn('Retry',loadCrew));}
           finally{rosterLoading=false;}
         }
         const row1 = document.createElement("div");
@@ -10979,7 +10979,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       if(dayField.value)window.PdsWork617.reminderDay(dayField.value);
       staffReminders.refreshSchedule();
       const version=++generation;notice.textContent='Loading current PDS dispatches…';board.replaceChildren();
-      try{const [result,people,absences]=await Promise.all([fetchJSON('/pds-scheduling/week?start='+encodeURIComponent(start)),fetchJSON('/pds-scheduling/assignable-staff'),
+      try{const [result,people,absences]=await Promise.all([fetchJSON('/pds-scheduling/week?start='+encodeURIComponent(start)),fetchJSON('/pds-scheduling/assignable-staff?visits_only=true'),
           apiListTimeOff({status:'approved',limit:5000}).catch(()=>null)]);
         if(version!==generation || !root.isConnected)return;
         const jobs=result.jobs||[],staff=(people.staff||[]).slice().sort((a,b)=>a.name.localeCompare(b.name));

@@ -38,7 +38,7 @@
     const add = button('+ Visit day', 'visit-add');
     head.append(make('strong', '', 'Schedule'+(job.job_number?' · #'+job.job_number:'')), visitSelect, add);
     const row = make('div','pds-visit-controls');
-    const crew = button('Technician', 'visit-choice'); crew.setAttribute('aria-label','Technicians');
+    const crew = button('Staff', 'visit-choice'); crew.setAttribute('aria-label','Assigned staff');
     const dateInput = make('input'); dateInput.type = 'date'; dateInput.required = true;
     dateInput.setAttribute('aria-label','Visit date');
     const timing = button('Time / stop', 'visit-choice'); timing.setAttribute('aria-label','Time or stop order');
@@ -100,8 +100,8 @@
     }
     function showCrew() {
       const names = crewIds.map(id => staff.find(s=>s.id===id)?.name || previousNames[id] || 'Previous assignee');
-      crew.textContent = names.length ? names[0]+(names.length>1?' +'+(names.length-1):'') : 'Technician';
-      crew.title = names.join(', ') || 'Select technicians';
+      crew.textContent = names.length ? names[0]+(names.length>1?' +'+(names.length-1):'') : 'Staff';
+      crew.title = names.join(', ') || 'Select staff';
       roster.replaceChildren();
       const options = [...staff, ...crewIds.filter(id=>!staff.some(p=>p.id===id)).map(id=>({id,name:previousNames[id] || 'Previous assignee', previous:true}))];
       let addedPrevious=false;
@@ -118,7 +118,7 @@
         };
       }
       showInstructions();
-      if (!options.length) roster.textContent = 'No technicians available.';
+      if (!options.length) roster.textContent = 'No staff available.';
     }
     function showTime() {
       const order = Number(orderInput.value), value = timeInput.value;
@@ -179,11 +179,11 @@
     const load=async()=>{
       crew.disabled=true;add.disabled=true;
       try{
-        const query=new URLSearchParams({field_only:'true',job_id:job.id});
+        const query=new URLSearchParams({visits_only:'true',job_id:job.id});
         const response=await fetchJSON('/pds-scheduling/assignable-staff'+'?'+query);
         previousNames=response.previous_names || {};
         staff=response.staff.sort((a,b)=>a.name.localeCompare(b.name));showCrew();crew.disabled=false;add.disabled=false;if(openCrew){fold(crew,roster,true);openCrew=false;}}
-      catch(error){note.textContent='Technicians unavailable. ';const retry=button('Reload staff');retry.onclick=load;note.append(retry);}
+      catch(error){note.textContent='Staff unavailable. ';const retry=button('Reload staff');retry.onclick=load;note.append(retry);}
     };
     load();
     return {plan, notifyToggle, dateInput, timeInput, note};
