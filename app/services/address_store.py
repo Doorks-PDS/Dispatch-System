@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 import csv
 import json
 import os
@@ -174,6 +175,20 @@ class AddressStore:
             else:
                 dedup[key] = dict(item)
         return list(dedup.values())
+
+    @lru_cache(maxsize=4)
+    def _intake_history(self, stamps):
+        return tuple(self.list_legacy())
+
+    def saved_for_customer(self, identifier: str, company: str):
+        paths = (self.billable_time_csv, self.tech_notes_csv)
+        stamps = tuple(path.stat().st_mtime_ns if path and path.exists() else None for path in paths)
+        rows = self._load_items() + list(self._intake_history(stamps))
+        owned = [row for row in rows if row.get("address") and
+                (row.get("customer_id") == identifier if row.get("customer_id") else
+                 _normalize_key(row.get("customer") or row.get("company_name")) == _normalize_key(company))]
+
+        return self._dedupe(owned)
 
     def customer_sites(self, customer: str) -> list[str]:
         name = _normalize_key(customer)

@@ -24,6 +24,9 @@ def parse(message):
         match = re.search(pattern + r"$", msg, re.I)
         if match:
             return {key: value.strip(" ‘“”’\"'.") for key, value in match.groupdict().items()}
+    target = re.search(r"(?:add (?:a |the )?description to|(?:edit|update|change) (?:the )?)(.+?)(?: in (?:the |our )?parts? list| part)$", msg,re.I)
+    if target and re.search(r"\d",target[1]):
+        return {"target":target[1].strip()}
     response = language_fields(
         "Extract an additive catalog description edit. Return JSON with target (manufacturer/model or the user's pointer), "
         "and words (only the exact phrase the user wants appended). Copy each from the message. "
@@ -51,7 +54,7 @@ def matches(rows, target):
                 continue
             # A spoken manufacturer may be slightly misspelled. Use it to narrow the
             # model family, then show the saved spelling and SKU before committing.
-            if brands and not all(any(b in word or SequenceMatcher(None,b,word).ratio() >= .77 for word in brand+[model]) for b in brands):
+            if brands and not all(any(b in word or SequenceMatcher(None,b,word).ratio() >= .77 for word in brand+[model]+re.findall(r'[a-z0-9]+',str(row.get('description','')).lower())) for b in brands):
                 continue
         elif not terms or not all(term in (' '.join([str(row.get(k,'')) for k in ('part_number','manufacturer','description')])).lower()
                                   for term in brands) or not brands:

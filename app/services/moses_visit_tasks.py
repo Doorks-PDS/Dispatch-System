@@ -302,6 +302,17 @@ def standalone(request, task, message):
         return ask(task, "standalone_customer", "I can start an estimate without a job ticket. What customer name should appear on it?")
     if not d.get("scope"):
         return ask(task, "standalone_scope", f"What work should the estimate for {d['customer'].rstrip('.')} cover?")
+    # A model followed by a garbled second name can describe one device or two.
+    uncertain = re.search(r"\b(?P<model>[a-z]*\d[\w-]{2,}) and (?P<name>[a-z][a-z-]*(?: [a-z][a-z-]*)?) "
+                          r"(?P<device>exit device|door closer|panic bar)\b", d["scope"], re.I)
+    if uncertain and not d.get("hardware_verified"):
+        if task.get("wait") != "verify_exit_device" or not re.search(r"\b\d{3,}[a-z-]*\b",message,re.I):
+            return ask(task, "verify_exit_device", f'I heard “{uncertain[0]}”. What manufacturer and model should I put on the estimate?')
+        part = re.sub(r"^(?:it is|it['’]s|use|I meant)\s+", "", message.strip(" .!?"), flags=re.I)
+        if uncertain["device"].casefold() not in part.casefold():
+            part += " " + uncertain["device"]
+        d["hardware_verified"] = True
+        d["scope"] = d["scope"][:uncertain.start()] + part + d["scope"][uncertain.end():]
     if task.get("wait") == "closer_term":
         word = message.strip(" .!").casefold()
         if word in {"closer", "a closer", "door closer", "a door closer"}:

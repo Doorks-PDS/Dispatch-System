@@ -62,3 +62,14 @@ def intake(payload: IntakeCall, request: Request, authorization: str = Header(de
     if any(str(job.get(k) or "") != str(v) for k, v in fields.items()):
         raise HTTPException(409, "A different intake already exists for this call. Transfer to the office for changes.")
     return {"saved":True, "reference":job["job_number"], "kind":job["kind"], "appointment_confirmed":False}
+
+
+@router.get("/status")
+def office_status(request: Request):
+    from app.routers.pds_customer_portal import office
+    office(request)
+    configured = bool(os.getenv("PDS_PHONE_AGENT_ID", "").strip()) and len(os.getenv("PDS_PHONE_INTAKE_SECRET", "").strip()) >= 32
+    jobs = [job for job in request.app.state.calendar_store.list_jobs() if job.get("created_by") == "pds-phone"]
+    jobs.sort(key=lambda job: job.get("created_at", ""), reverse=True)
+    return {"configured": configured, "received": len(jobs), "recent": [
+        {key: job.get(key, "") for key in ("id","job_number","customer","kind","date")} for job in jobs[:12]]}

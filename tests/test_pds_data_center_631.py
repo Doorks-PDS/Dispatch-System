@@ -98,10 +98,11 @@ def test_secondary_records_never_change_bonus_and_protect_uploads(ctx):
     write(ctx,"pds_purchase_orders/records.json",[dict(id="po1",po_number="PO-01234",created_by="Erick",created_at="2026-11-30",vendor="Parts")])
     ctx.save()
     rep=pds_employee_work.report(ctx.request,"2026-11")
-    assert rep["totals"]["invoices_sent"]==1 and len(rep["supporting"])==5
+    assert rep["totals"]["invoices_sent"]==1 and len(rep["supporting"])==4
+    assert rep["totals"]["purchase_orders"]==1 and rep["purchase_orders"][0]["number"]=="PO-01234"
     assert {r["employee"] for r in rep["supporting"] if r["kind"] in ("Receipt upload","Packing slip")}=={"Jason Brewster","Unassigned"}
     ctx.request.session.pop("accounting_pin_user")
-    assert len(pds_employee_work.report(ctx.request,"2026-11")["supporting"])==3
+    assert len(pds_employee_work.report(ctx.request,"2026-11")["supporting"])==2
     ctx.request.state.auth_role="lead";ctx.request.state.auth_user["name"]="Rich"
     assert {r["kind"] for r in pds_employee_work.report(ctx.request,"2026-11")["supporting"]}=={"Packing slip","Completion form","Recommendation form"}
 

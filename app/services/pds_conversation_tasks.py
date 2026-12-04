@@ -88,11 +88,17 @@ def suggested_intent(message):
 def intent(message):
     from app.services import pds_service_history, moses_ticket_pair, moses_pds_accounts
     from app.services.moses_reception_intake import COMMAND
+    if COMMAND.match(message) and not re.match(r"^(?:please )?open (?:the |this |that )?(?:job|ticket|dispatch)\b", message, re.I):
+        return "reception_intake"
+    if moves.is_move(message):
+        return "move"
+    if re.match(r"^(?:(?:please|could you|can you|I (?:want|need) to|need to)\s+)*(?:add|edit|update|change|append)\b",message,re.I) and re.search(
+            r"\b(?:parts? list|catalog (?:part|item)|[\w.-]*\d[\w.-]* (?:[a-z]+ ){0,3}part)\b",message,re.I
+    ) and not re.search(r"\b(?:job|invoice|estimate|purchase order|new part|stock|price|quantity)\b",message,re.I):
+        return "catalog"
     read = dialogue.intent(message)
     if read:
         return read
-    if COMMAND.match(message):
-        return "reception_intake"
     affirmative = not re.search(r"\b(?:what if|unless|don't|do not|how do|if we|if i)\b",message,re.I)
     if affirmative:
         doc=re.search(r"\b(?:draft|create|make|prepare|generate)\s+(?:me\s+)?(?:a |an |the )?(invoice|estimate|quote)\b",message,re.I)
@@ -509,6 +515,7 @@ def handle(request, payload):
         if original != "Review my changes" or not ctx.version or upload:
             raise HTTPException(422,"Submit field changes for review.")
         fingerprint += "\0"+json.dumps(edits,sort_keys=True)
+    m = re.sub(r"(?:[\s,.;!?]+(?:mo(?:ses|sesson|seson)|nosy|mosey)\s*[,،]?\s+send (?:the |my |this )?message(?:[, .!?]+send message)*[ .!?]*)$", "", m, flags=re.I).strip()
     m = spoken.own_words(m)
     m = spoken.leading_hesitations(m)
     if not m or spoken.quoted_only(m):

@@ -571,6 +571,7 @@ class CalendarStore:
             "status_history": [],
             "customer": str(payload.get("customer") or "").strip(),
             "customer_id": str(payload.get("customer_id") or "").strip(),
+            **{key: str(payload[key]).strip() for key in ("contact_id", "address_id") if payload.get(key)},
             "contact": str(payload.get("contact") or "").strip(),
             "phone": str(payload.get("phone") or "").strip(),
             "email": str(payload.get("email") or "").strip(),
@@ -809,6 +810,9 @@ class CalendarStore:
             payload["job_number"] = incoming_job_number
 
         identity_changed = (j.get("customer_id") and "customer_id" in payload and payload["customer_id"] != j["customer_id"]) or ("customer" in payload and payload["customer"] != j.get("customer"))
+        for field in ("contact","address"):
+            if identity_changed or (field in payload and payload[field] != j.get(field)):
+                j.pop(field + "_id", None)
         if identity_changed and payload.get("invoice_email") in (None, j.get("invoice_email")):
             j.pop("invoice_email", None)
             if "invoice_email" in payload:

@@ -52,7 +52,8 @@ def test_protected_prices_alias_and_assist(tmp_path,monkeypatch):
 def test_manufacturer_library(tmp_path,monkeypatch):
     catalog(tmp_path);request=req(tmp_path)
     docs=library.manufacturer_references()
-    assert len(docs)==6 and len({d["id"] for d in docs})==6
+    assert len({d["id"] for d in docs})==len(docs)
+    assert {"AADSS1061584","AADSS1057476","28102","80.0411.01","75.5871.07"} <= {d["document_number"] for d in docs}
     result=library.part_documents(request,"body")
     assert any(d["document_number"]=="28102" and d["file_url"].startswith("https://") for d in result["items"])
     assert "80.0411.01" in library.reference_reply(request,"Find the BEA BR3-X wiring diagram")

@@ -53,15 +53,6 @@ def report(request, month):
 
     if office:
         orders = records(request, "pds_purchase_orders/records.json")
-        by_id = {o["id"]:o for o in orders if o.get("id")}
-        for receipt in records(request, "moses_pds/moses_po_delivery_actions.json"):
-            if receipt.get("state") != "sent" or receipt.get("platform") != "pds":
-                continue
-            order = by_id.get(receipt.get("record_id"), {})
-            snap = receipt.get("snapshot") or {}
-            actor = str(receipt.get("decided_by") or receipt.get("requested_by") or "")
-            add("Purchase order sent", receipt.get("id"), receipt.get("completed_at"), names.get(actor),
-                snap.get("number"), snap.get("vendor"), activity._linked_job(order, jobs), po_id=order.get("id"))
         for order in orders:
             if order.get("deleted_at"):
                 continue
@@ -84,23 +75,11 @@ def report(request, month):
                 if row.get("id"):
                     add(label, row["id"], row.get(date_key), row.get(name_key) or row.get("employee_name"),
                         row.get("date") or row.get("start_date") or label, status=row.get("status", ""))
-        for row in records(request, "pds_takeoffs/takeoffs.json"):
-            add("Takeoff", row.get("id"), row.get("created_at"), row.get("created_by"),
-                row.get("takeoff_type"), row.get("customer", ""), activity._linked_job(row, jobs))
         documents = activity._records(activity._configured_path(request, "documents_store", "index_path", "documents_index.json"), "Documents", "items")
         for row in documents:
             if row.get("type") == "signoff":
                 add("Sign-off", row.get("filename") or row.get("id"), row.get("created_at") or row.get("date"),
                     signoff_employee(row, names.values()), row.get("number"), row.get("customer", ""), activity._linked_job(row, jobs))
-        for door in records(request, "door_logs.json"):
-            add("Door record", door.get("id"), door.get("created_at"), door.get("created_by_name"),
-                door.get("door_location") or "Opening", door.get("customer", ""))
-            for entry in door.get("history") or []:
-                if isinstance(entry, dict) and (entry.get("id") or entry.get("source_key")):
-                    add("Door service entry", (door.get("id"), entry.get("id") or entry.get("source_key")),
-                        entry.get("date") or entry.get("created_at"), entry.get("technician"),
-                        entry.get("door_location") or "Service entry", door.get("customer", ""), activity._linked_job(entry, jobs))
-
     from app.routers.receipts import receipt_scope
     from fastapi import HTTPException
     try:
@@ -120,5 +99,9 @@ def report(request, month):
             add("Packing slip" if receipt.get("document_type") == "Packing Slip" else "Receipt upload", receipt["id"],
                 receipt.get("created_at"), names.get(uid), receipt.get("receipt_number") or receipt.get("po_number") or receipt.get("filename", ""),
                 receipt.get("vendor", ""), receipt_id=receipt["id"], status=receipt.get("authorization_status", ""))
-    result.update(supporting=sorted(items, key=lambda i: i["date"], reverse=True), uploads_locked=office and not unlocked)
+    items.sort(key=lambda item: item["date"], reverse=True)
+    orders = [item for item in items if item["kind"] == "Purchase order"]
+    result["totals"]["purchase_orders"] = len(orders)
+    result.update(purchase_orders=orders, supporting=[item for item in items if item["kind"] != "Purchase order"],
+                  uploads_locked=office and not unlocked)
     return result

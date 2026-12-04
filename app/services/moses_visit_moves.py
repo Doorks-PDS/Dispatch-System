@@ -11,7 +11,7 @@ from app.services.moses_dispatch_request import site_candidates
 from app.services.pds_visit_slot import primary_visit
 
 COMMAND = re.compile(r"^(?:hey[, ]+)?(?:moses[, ]+)?(?:please )?(?:(?:can|could|would) (?:you|we) "
-                     r"|(?:i need (?:you )?to|let's) )?(?:please )?(?:move|reschedule|push back|push)\s+", re.I)
+                     r"|(?:i need (?:you )?to|let's) )?(?:please )?(?:move(?:d(?= (?:to |the |this |that )))?|reschedule|push back|push)\s+", re.I)
 MONTHS = {name.lower(): i for i in range(1, 13) for name in (calendar.month_name[i], calendar.month_abbr[i])}
 NAMED_DATE = re.compile(r"\b(" + "|".join(MONTHS) + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?"
                         r"(?:,?\s+(\d{4})\b)?\b", re.I)
@@ -49,14 +49,19 @@ def parse_day(text, reference):
             dates.add(parsed.isoformat())
         except ValueError:
             return ""
-    return dates.pop() if len(dates) == 1 else ""
+    ordinal = re.search(r"\bthe (\d{1,2})(?:st|nd|rd|th)\b",text,re.I)
+    if len(dates) != 1 or not all(dates):
+        return ""
+    result = dates.pop()
+    return "" if ordinal and date.fromisoformat(result).day != int(ordinal[1]) else result
 
 
 def site_name(text):
+    text = re.sub(r"\bto (?:a |the )?new date\b|\bjob (?:tickets?|tents)\b|\bthe \d{1,2}(?:st|nd|rd|th)\b"," ",text,flags=re.I)
     text = NAMED_DATE.sub(" ", schedule.DAY.sub(" ", text))
     text = re.sub(r"\b(?:job|visit|dispatch|ticket|appointment|stop)\b(?:\s+that(?:'s| is))?", " ", text, flags=re.I)
     text = re.sub(r"['’]s(?:\s+date)?\b", " ", text, flags=re.I)
-    text = re.sub(r"^(?:\s*(?:the|that|this|on|from|for|at)\b)+|(?:\s+(?:is|that's|scheduled|currently|on|from|for|at))+(?:\s*)$", "", text.strip(" ,!.?"), flags=re.I)
+    text = re.sub(r"^(?:\s*(?:the|that|this|on|from|for|at|to)\b)+|(?:\s+(?:is|that's|scheduled|currently|on|from|for|at))+(?:\s*)$", "", text.strip(" ,!.?"), flags=re.I)
     return " ".join(text.strip(" ,!.?").split())
 
 
@@ -161,7 +166,12 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
             return ask(task, "source", "There are no visits on that day. What day is the visit currently on?")
     if not rows:
         label = d.get("site") or d.get("filter_number") or "that visit"
-        d["choices"] = []
+        alternatives = schedule.visits(request, d["source"], OFFICE)
+        tokens = {w for w in re.findall(r"[a-z]+", label.casefold()) if len(w) >= 4}
+        candidates = [r for r in alternatives if tokens.intersection(re.findall(r"[a-z]+",r["customer"].casefold()))] if not d.get("filter_number") else []
+        d["choices"] = [[r["id"],r["visit_id"]] for r in candidates[:8]]
+        if candidates:
+            return ask(task,"visit","Which visit did you mean?\n"+"\n".join(f"{i}. {schedule.line(r)}" for i,r in enumerate(candidates[:8],1)))
         return ask(task, "visit", f"I couldn’t find {label} on {d['source']}. Give me the customer or job number and its current day.")
     if len(rows) > 1 or not any(d.get(key) for key in ("selected", "site", "filter_number", "context_job")):
         d["choices"] = [[r["id"], r["visit_id"]] for r in rows]

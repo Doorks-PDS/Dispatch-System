@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  let nextListId=0;
   function el(tag, text, cls) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -17,7 +18,7 @@
     date.setUTCDate(date.getUTCDate() + offset);
     return date;
   }
-  function schedule(reply, initial, fetchJSON, isCurrent, openJob) {
+  function schedule(reply, initial, fetchJSON, isCurrent, openJob, changed) {
     const section = el('section', '', 'moses-inline-schedule');
     const title = el('strong');
     const controls = el('div', '', 'moses-card-controls');
@@ -80,13 +81,17 @@
         }
         const details = el('details');
         details.append(el('summary',[row.visit_label,row.customer].filter(Boolean).join(' · ')));
-        const info = [row.address, row.job_number && 'Job #' + row.job_number, row.status,
+        const summary = details.querySelector('summary');
+        const subtitle = [row.address, row.status].filter(Boolean).join(' · ');
+        if(subtitle)summary.append(el('small',subtitle,'moses-ticket-subtitle'));
+        const info = [row.job_number && 'Job #' + row.job_number,
           row.crew.join(', ') || (row.assigned ? 'Assigned' : 'Unassigned'),
           [row.contact,row.phone].filter(Boolean).join(' · '), ...(row.instructions || [])];
         if (row.tentative) info.unshift('Tentative');
         for (const value of info.filter(Boolean)) details.append(el('div',value));
         const open = button('Open job ticket', () => {if (isCurrent()) openJob(row,open);});
-        details.append(open);
+        const actions = el('div','','moses-ticket-actions');
+        actions.append(open);details.append(actions);
         if (row.visit_snapshot) {
           const edit = button('Edit visit', () => {
             if (!isCurrent()) return;
@@ -120,19 +125,43 @@
                 await fetchJSON(path, {method:'PUT',headers:{'Content-Type':'application/json'},
                   body:JSON.stringify({date:day.value,time:time.value,order:order.value ? Number(order.value) : null,
                     crew_note:note.value,expected:{...snapshot,crew_note:snapshot.crew_note || ''}})});
-                if (isCurrent()) await update(card.mode,0,card.page);
+                if (isCurrent()) {await update(card.mode,0,card.page);changed?.();}
               } catch (err) {
                 message.textContent = err.message || 'Visit could not be saved.';
                 save.disabled = cancel.disabled = false;
               }
             };
           });
-          details.append(edit);
+          actions.append(edit);
         }
         list.append(details);
       }
     }
     draw();
+    return async function readSchedule() {
+      const active = generation;
+      const snapshot = card;
+      const rows = [];
+      try {
+        for (let i=0; i<Math.max(1,Math.ceil(snapshot.total/snapshot.size)); i++) {
+          if (!isCurrent() || generation!==active) return '';
+          let part=snapshot;
+          if (i!==snapshot.page) {
+            const query=new URLSearchParams({day:snapshot.day,mode:snapshot.mode,person:snapshot.person || '',page:String(i)});
+            part=await fetchJSON('/doorks-assistant/pds/chat-schedule?'+query);
+          }
+          if (!isCurrent() || active!==generation) return '';
+          if (part.page!==i || part.total!==snapshot.total) {status.textContent='The schedule changed. Refresh the day before reading it.';return '';}
+          rows.push(...part.visits);
+        }
+      } catch {
+        if(isCurrent())status.textContent='Could not load the full schedule. Try again.';
+        return '';
+      }
+      return [snapshot.title,...rows.map(row=>[snapshot.mode==='week' && row.date,row.visit_label,row.customer,row.address,
+        row.job_number && 'Job number '+row.job_number,(row.crew||[]).join(', ') || 'Unassigned',row.contact,row.phone,...(row.instructions||[])].filter(Boolean).join('. ')),
+        !rows.length && 'No matching visits.'].filter(Boolean).join('. ');
+    };
   }
   function documents(reply, cards) {
     for (const card of cards) {
@@ -158,7 +187,7 @@
       if (cards.length === 1) details.open = true;
     }
   }
-  function draft(reply, data, current, sendEdits) {
+  function draft(reply, data, current, sendEdits, loadCustomers, lookup) {
     const names = {dispatch:'Dispatch',sales_lead:'Sales lead',task:'Calendar task',personal_timecard:'Timecard',form:'Field paperwork'};
     if (!names[data.kind]) return;
     const labels = {customer:'Customer',address:'Jobsite address',contact:'Contact',phone:'Callback number',email:'Email',
@@ -167,6 +196,7 @@
       time_in:'Time on site',time_out:'Time off site',tech_notes:'Work performed',parts_used:'Parts used',
       additional_recommendations:'Additional recommendations',recommendations:'Recommendations',parts_required:'Parts required'};
     const form = el('form','','moses-draft-fields');
+    const autoCleared = new Set();
     const box = el('details','','moses-draft-card');
     const heading = el('summary','Edit '+names[data.kind].toLowerCase()+' draft'+(data.person?' · '+data.person:''));
     const expand = button('Expand form',()=>{if(current()){dialog.showModal();dialog.append(form);}});
@@ -174,7 +204,9 @@
     dialog.setAttribute('aria-label',names[data.kind]+' draft');
     const back = button('Back to chat',()=>dialog.close());
     dialog.append(el('h2',names[data.kind]+' draft'),back);
-    box.append(heading,expand,form,dialog);
+    box.append(heading);
+    if(data.linked_customer)box.append(el('small','Linked customer · '+data.values.customer,'moses-ticket-subtitle'));
+    box.append(expand,form,dialog);
     dialog.addEventListener('close',()=>{box.insertBefore(form,dialog);expand.focus();});
     box.open = !reply.querySelector('.moses-review-actions [data-voice-review]');
     for (const [key,value] of Object.entries(data.values)) {
@@ -186,10 +218,55 @@
       if (field.tagName === 'INPUT') field.type = key === 'date' ? 'date' : ['start','end','time_in','time_out','lunch_start','lunch_end'].includes(key) ? 'time' : 'text';
       field.name=key;field.value=String(value || '');field.maxLength=key==='title'?160:1200;
       label.append(field);form.append(label);
+      if (['dispatch','sales_lead'].includes(data.kind) && ['customer','address','contact'].includes(key)) {
+        const list=el('datalist');list.id='moses-'+key+'-'+(++nextListId);
+        field.setAttribute('list',list.id);label.append(list);
+        const populate=values=>list.replaceChildren(...values.map(value=>{const opt=el('option');opt.value=value;return opt;}));
+        populate(data.choices?.[key] || []);
+        if(key==='customer' && loadCustomers) {
+          field.addEventListener('focus',async()=>{try {const rows=await loadCustomers();if(current())populate(rows.map(row=>row.company_name).filter(Boolean));}catch{}},{once:true});
+          field.addEventListener('input',()=>{
+            for (const sub of ['address','contact','phone','email']) {
+              const child=form.elements.namedItem(sub);
+              if(child){child.value='';child.list?.replaceChildren();autoCleared.add(sub);}
+            }
+          });
+        }
+      }
+      if(key==='email')field.type='email';
+      if(key==='phone')field.type='tel';
+    }
+    const company=form.elements.namedItem('customer');
+    const contact=form.elements.namedItem('contact');
+    if(company && contact && lookup){
+      let generation=0;
+      async function refresh(changedKey){
+        const ticket=++generation, name=company.value.trim(), person=contact.value.trim();
+        if(!current() || !name)return;
+        const fields=changedKey==='customer'?['address','contact','phone','email']:['phone','email'];
+        const before=Object.fromEntries(fields.map(k=>[k,form.elements.namedItem(k).value]));
+        try{
+          const result=await lookup(name,person);
+          if(!current() || ticket!==generation || name!==company.value.trim() || person!==contact.value.trim())return;
+          for(const [key,choices] of Object.entries(result.choices)){
+            const list=form.elements.namedItem(key)?.list;
+            if(list)list.replaceChildren(...choices.map(value=>{const option=el('option');option.value=value;return option;}));
+          }
+          for(const key of fields){
+            const input=form.elements.namedItem(key);
+            if(input.value===before[key] && (!before[key] || (changedKey==='contact' && before[key]===String(data.values[key] || '')))){
+              input.value=result.values[key] || '';
+            }
+          }
+          sync();
+        }catch{/* Review changes always performs the authoritative directory lookup. */}
+      }
+      company.addEventListener('change',()=>refresh('customer'));
+      contact.addEventListener('change',()=>refresh('contact'));
     }
     const review = el('button','Review changes','btn btn-orange');
     review.type='submit';review.disabled=true;
-    const changed = ()=>Object.fromEntries([...new FormData(form)].filter(([key,value])=>value!==String(data.values[key]||'')));
+    const changed = ()=>Object.fromEntries([...new FormData(form)].filter(([key,value])=>!autoCleared.has(key) && value!==String(data.values[key]||'')));
     function sync(){
       const dirty=Object.keys(changed()).length>0;
       review.disabled=!dirty;
@@ -197,7 +274,7 @@
       const approve=reply.querySelector('.moses-review-actions .btn-orange');
       if(approve)approve.disabled=dirty || !current();
     }
-    form.addEventListener('input',sync);
+    form.addEventListener('input',event=>{autoCleared.delete(event.target.name);sync();});
     form.append(review);
     form.onsubmit=async event=>{
       event.preventDefault();

@@ -3,11 +3,12 @@ import re
 
 from fastapi import HTTPException
 
+from app.services import moses_intake_directory as directory
 from app.services.job_history import editor_fields
 from app.services.moses_office_documents import exact_words
 from app.services.pds_conversation_tasks import ask, office_today, review
 
-COMMAND = re.compile(r"^(?:(?:okay|hey|moses|please|can you|could you|let['’]s)[, ]+)*(?:open|log|start|take|create|make|enter)\s+(?:up\s+)?(?:a\s+|the\s+|this\s+)?(?:new\s+)?(?:service call|dispatch(?: ticket)?|service ticket|reception intake|sales lead|task|intake|job(?! (?:description|note|status|number)))\b",re.I)
+COMMAND = re.compile(r"^(?:(?:okay|hey|moses|please|can you|could you|let['’]s)[, ]+)*(?:(?:open|log|start|take|create|make|enter)\s+(?:up\s+)?(?:a\s+|the\s+|this\s+)?(?:new\s+)?|(?:the |a )?new\s+)(?:service call|dispatch(?: ticket)?|service ticket|reception intake|sales lead|task|intake|job(?! (?:description|note|status|number)))\b",re.I)
 LABELS = {"customer":"customer","company":"customer","jobsite":"address","address":"address","contact":"contact",
           "caller":"contact","callback":"phone","phone":"phone","email":"email","issue":"job_notes","problem":"job_notes",
           "description":"job_notes","request":"job_notes"}
@@ -63,11 +64,7 @@ def advance(request, task, message, confirm):
         return calendar_task(request,task,message,confirm,command)
     lead = task["entry_kind"] == "sales_lead"
     if confirm:
-        directory=getattr(request.app.state,"crm_store",None)
-        if directory:
-            matches=[row for row in directory.list_customers() if str(row.get("company_name") or "").strip().casefold() == fields["customer"].strip().casefold()]
-            if len(matches)==1 and matches[0].get("id"):
-                fields["customer_id"]=matches[0]["id"]
+        # The operator approves the exact fields in the reviewed draft.
         editor=editor_fields(request)
         job=request.app.state.calendar_store.create_job({**fields,**editor,"kind":task["entry_kind"],
             "created_by":editor["last_modified_by"],"created_by_name":editor["last_modified_by_name"]},intake_id=task["id"])
@@ -130,7 +127,7 @@ def advance(request, task, message, confirm):
             question = "What needs service?" if waiting == "job_notes" else "What is "+NEEDED[waiting]+"?"
             return ask(task, waiting, question+" You can also say “the address is” or “the contact is” followed by the correction.")
         new={waiting:message.strip()}
-    if not new and message:
+    if not new and message and getattr(request.app.state,"crm_store",None):
         # A unique, explicitly named customer can be recognized without model access.
         names=[c["company_name"] for c in request.app.state.crm_store.list_customers()
                if c.get("company_name") and re.search(r"(?<!\w)"+re.escape(c["company_name"])+r"(?!\w)",message,re.I)]
@@ -154,7 +151,23 @@ def advance(request, task, message, confirm):
             sites={j.get("address") for j in request.app.state.calendar_store.list_jobs()
                    if j.get("date")==fields["date"] and company_key(j.get("customer"))==company_key(new["customer"]) and j.get("address")}
             if len(sites)==1:new["address"]=sites.pop()
-    fields.update({k:v[:1200] for k,v in new.items() if v})
+    if command:
+        # Resolve the natural customer/address/issue boundaries before updating the draft.
+        text = message[command.end():].strip()
+        site = re.search(r"\b(?:at (?:the (?:jobsite |site )?address )?|(?:the )?(?:jobsite |site )?address (?:is )?)(?=\d)",text,re.I)
+        if site:
+            customer = re.sub(r"^for (?:the customer )?", "", text[:site.start()].strip(" ,."),flags=re.I).strip(" ,.")
+            if customer and not schedule.DAY.search(customer) and ":" not in customer:
+                new["customer"] = customer
+            pieces = re.split(r"(?:[.;]\s*|,?\s+and\s+)(?=(?:their|the|they|we|our|its)\b)",text[site.end():],maxsplit=1,flags=re.I)
+            if len(pieces) == 2:
+                new["address"], new["job_notes"] = [part.strip(" .,") for part in pieces]
+            elif not re.search(r"(?:\b(?:phone|contact|email|issue|description|actually|sorry)\b|[:;])",pieces[0],re.I):
+                new["address"] = pieces[0].strip(" .,")
+    changes = {k:v[:1200] for k,v in new.items() if v}
+    directory.clear_links(task, changes)
+    fields.update(changes)
+    directory.resolve(request, task, set(changes) | set(task.pop("edited_intake_fields", [])))
     missing=next((k for k in NEEDED if not fields.get(k)),None)
     if missing:
         return ask(task,missing,"What needs service?" if missing=="job_notes" else "What is "+NEEDED[missing]+" for this service call?")

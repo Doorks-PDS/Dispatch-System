@@ -263,7 +263,10 @@
       if((!manual && !(replyMode.value==='on' || (spoken && replyMode.value==='auto'))) || !synth || !message || chatVoice.busy)return;
       if(compact ? !quickTalk?.active() : panel.hidden)return;
       stopSpeaking();chatVoice.pausePlayback();
-      const speech=new SpeechSynthesisUtterance(window.MosesSpokenText.format(String(message).slice(0,3500),jobReading.value));
+      const pieces=window.MosesSpokenText.chunks(window.MosesSpokenText.format(String(message),jobReading.value));
+      if(!pieces.length)return;
+      const speakNext=()=>{
+      const speech=new SpeechSynthesisUtterance(pieces.shift());
       utterance=speech;speech.lang='en-US';
       const voices=synth.getVoices().filter(v=>/^en[-_]/i.test(v.lang));
       const british=voices.filter(v=>/^en[-_]GB$/i.test(v.lang));
@@ -271,10 +274,12 @@
       speech.voice=male.find(v=>/natural|enhanced|premium|neural/i.test(v.name)) || male[0] || british[0] || voices.find(v=>v.default) || voices[0] || null;
       speech.lang=speech.voice?.lang || 'en-GB';speech.rate=Number(pace.value);
       speech.onstart=()=>{if(utterance===speech){stopVoice.hidden=false;setMosesMode('speaking');}};
-      speech.onend=()=>{if(utterance===speech){utterance=null;stopVoice.hidden=true;setMosesMode('idle');}};
-      speech.onerror=e=>{if(utterance===speech){speech.onend();if(compact){quickTalk?.playbackFailed();return;}voiceStatus.textContent=
+      speech.onend=()=>{if(utterance===speech){if(pieces.length){speakNext();return;}utterance=null;stopVoice.hidden=true;setMosesMode('idle');}};
+      speech.onerror=e=>{if(utterance===speech){pieces.length=0;speech.onend();if(compact){quickTalk?.playbackFailed();return;}voiceStatus.textContent=
         e.error==='not-allowed'?'Tap Read aloud under the reply.':'Check device volume and tap Read aloud to retry.';}};
-      synth.resume();synth.speak(speech);
+      synth.speak(speech);
+      };
+      synth.resume();speakNext();
     };
     for(const control of [replyMode,pace,jobReading])control.disabled=!synth;
     stopVoice.textContent='Stop playback';stopVoice.onclick=()=>{stopSpeaking();setMosesMode('idle');};
@@ -348,7 +353,7 @@
         appendTechnicalCitationText(line,content);
         if(synth) {
           const read=document.createElement('button');read.type='button';read.className='moses-read-reply';
-          read.textContent='Read aloud';read.onclick=()=>say(content,true);line.append(read);
+          read.textContent=window.MosesSpokenText.playback(content,result || {}).label;read.onclick=()=>say(content,true);line.append(read);
         }
       }
       line.setAttribute('aria-label',who+': '+String(content||''));history.append(line);
@@ -642,7 +647,7 @@
     pendingButton.onclick=refreshPending;
     actionPanel.id='mosesReviewTools';
     const taskId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-    let chatScope,thread=taskId(),version=0,pendingTurn;
+    let chatScope,thread=taskId(),version=0,pendingTurn,lastRead;
     let pickedFile=null, fileLabel=null;
     function clearChatFile(){pickedFile=null;if(fileLabel){fileLabel.hidden=true;fileLabel.textContent='';}}
     function resetTask(){clearChatFile();thread=taskId();version=0;pendingTurn=null;}
@@ -658,8 +663,12 @@
         const status=document.createElement('span');status.textContent=row.status||groupName||'Open';status.style.cssText='border-radius:999px;background:#eef3f5;padding:4px 9px;font-size:12px';
         top.append(name,status);card.append(top);
         const meta=document.createElement('small');meta.textContent=[row.job_number?'Job #'+row.job_number:'',row.date||'',row.address||''].filter(Boolean).join(' • ');card.append(meta);
-        const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
-        const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='Open Ticket';
+        if(mosesWorkspace==='pds'){
+          const info=[Array.isArray(row.crew)?row.crew.join(', '):'',row.contact].filter(Boolean);
+          if(info.length){const detail=document.createElement('small');detail.className='moses-ticket-subtitle';detail.textContent=info.join(' · ');card.append(detail);}
+        }
+        const actions=document.createElement('div');actions.className='moses-ticket-actions';
+        const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='Open job ticket';
         if(mosesWorkspace==='pds'){
           if(row.id && (!row.type || row.type==='jobs')) {
             view.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,fromChat:true,trigger:view,scope:cardScope}}));
@@ -722,6 +731,18 @@
       const spokenRequest=spoken || (!decision && voiceControls.dataset.state==='ready');
       stopSpeaking();if(!compact)chatVoice.reset();syncThread();
       const workspace=mosesWorkspace,requestScope=chatScope;
+      if(!fileChoice && lastRead?.thread===thread && lastRead.scope===requestScope &&
+         window.MosesSpokenText.wantsFullRead(question)){
+        const play=lastRead;
+        if(!decision){input.value='';input.dispatchEvent(new Event('input'));}
+        const text=await play.text();
+        if(text && lastRead===play && thread===play.thread && window.MosesOffice613.scopeToken()===play.scope) {
+          if(compact)return {answer:text,playback:{text,label:'Read aloud'},rich:false};
+          say(text,true);
+        }
+        return;
+      }
+      lastRead=null;
       const context=compact?window.MosesOffice613.quickJobContext():window.MosesOffice613.taskJobContext();
       const taskJob=context.job_id||'', visitId=context.visit_id||'', partId=visiblePartId();
       if(fileChoice&&(fileChoice.scope!==requestScope||workspace!=='pds')){clearChatFile();voiceStatus.textContent='Choose the file again in this workspace.';return;}
@@ -826,17 +847,21 @@
           if (panel.hidden && compact) launch.click();
           const offered=version;
           const current=()=>currentThread===thread && offered===version && requestScope===window.MosesOffice613.scopeToken() && document.body.dataset.platform==='pds';
-          window.PdsMosesCards.draft(reply,r.field_draft,current,edits=>submitMosesTurn('Review my changes',false,false,edits));
+          window.PdsMosesCards.draft(reply,r.field_draft,current,edits=>submitMosesTurn('Review my changes',false,false,edits),apiListCustomers,(customer,contact)=>fetchJSON('/doorks-assistant/pds/intake-directory?'+new URLSearchParams({customer,contact})));
         }
         if (r.document_cards) window.PdsMosesCards.documents(reply,r.document_cards);
+        let readSchedule;
         if (r.schedule_card) {
           const readButton = reply.querySelector('.moses-read-reply');
           // Keep pending-task controls and the spoken reply while replacing the duplicate plain-text itinerary.
           const actions = Array.from(reply.querySelectorAll('.moses-review-actions'));
           reply.replaceChildren(replyMarker('schedule'));
           const isCurrent = () => currentThread === thread && requestScope === window.MosesOffice613?.scopeToken() && document.body.dataset.platform === 'pds';
-          window.PdsMosesCards.schedule(reply,r.schedule_card,fetchJSON,isCurrent,(row,trigger) =>
-            document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,visit_id:row.visit_id,day:row.date,fromSchedule:true,fromChat:true,trigger,scope:requestScope}})));
+          readSchedule=window.PdsMosesCards.schedule(reply,r.schedule_card,fetchJSON,isCurrent,(row,trigger) =>
+            document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,visit_id:row.visit_id,day:row.date,fromSchedule:true,fromChat:true,trigger,scope:requestScope}})),()=>{
+              if(['Calendar','Weekly Dispatch Scheduler','To-Do List'].includes(workspaceTitle?.textContent))Promise.resolve(currentView?.refresh?.()).catch(()=>{});
+            });
+          if(readButton)readButton.onclick=async()=>{const spoken=await readSchedule();if(spoken && isCurrent())say(spoken,true);};
           reply.append(...actions);
           if(readButton)reply.append(readButton);
         } else if (r.schedule_title && r.visit_lines && r.matches?.length) {
@@ -855,7 +880,10 @@
           }
           if(readButton)reply.append(readButton);
         }
-        if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);if(!compact)say(r.answer||'No response',false,false,spokenRequest);for(const proposal of r.action_proposals||[]){
+        if(r.schedule_card || window.MosesSpokenText.playback(r.answer,r).label!=='Read aloud'){
+          lastRead={thread:currentThread,scope:requestScope,text:readSchedule || (()=>r.answer)};
+        }
+        if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);if(!compact)say(window.MosesSpokenText.playback(r.answer || 'No response',r).text,false,false,spokenRequest);for(const proposal of r.action_proposals||[]){
           showAction(proposal,reply);
           if(proposal?.butler_action && /^[a-f0-9]{32}$/.test(String(proposal.id||'')))
             mosesLastAction={kind:proposal.butler_action,proposal_id:proposal.id,workspace};
@@ -896,7 +924,7 @@
         if (compact) {
           const rich=history.lastElementChild!==reply || Boolean(reply.querySelector('a,button:not(.moses-read-reply):not(.moses-open-mail):not(.moses-review-actions button)')) ||
             Boolean(r.business_email_matches?.length || r.task_choices?.length || r.sick_call || r.standalone_estimate || r.action_proposals?.length || r.document_proposals?.length);
-          return {answer:r.answer,decision:r.task_decision,rich};
+          return {answer:r.answer,decision:r.task_decision,rich,readSchedule,playback:window.MosesSpokenText.playback(r.answer,r)};
         }
       } catch(e) {
         if(currentThread===thread && requestScope===window.MosesOffice613?.scopeToken()){
@@ -12752,9 +12780,9 @@ return;
           <button type="button" data-qbh-tab="invoices" aria-selected="true">Invoices <span id="qbhInvoiceTabCount" class="qbh-tab-count">—</span></button>
           <button type="button" data-qbh-tab="purchase-orders" aria-selected="false">Purchase Orders <span id="qbhPOTabCount" class="qbh-tab-count">—</span></button>
           <button type="button" data-qbh-tab="activity" aria-selected="false">Activity</button>
-          <button type="button" data-qbh-tab="numbering" aria-selected="false">Numbering <span id="qbhNumberingCount" class="qbh-tab-count">3</span></button>
+          <details class="qbh-settings"><summary>Settings</summary><div><button type="button" data-qbh-tab="numbering" aria-selected="false">Numbering <span id="qbhNumberingCount" class="qbh-tab-count">3</span></button>
           <button type="button" data-qbh-tab="payments" aria-selected="false">Payments &amp; fees</button>
-          <button type="button" data-qbh-tab="setup" aria-selected="false">Setup</button>
+          <button type="button" data-qbh-tab="setup" aria-selected="false">Connection setup</button></div></details>
         </nav>
         <section class="qbh-section" data-qbh-panel="invoices">
           <div class="qbh-section-head"><div><div class="qbh-kicker">CUSTOMER BILLING</div><h3>Invoice handoff</h3>
@@ -12788,18 +12816,18 @@ return;
           <p class="qbh-footnote">Estimates are included in the numbering plan for future compatibility, but 5.71 does not sync estimates. Customer PO numbers are separate from PDS supplier PO-000xx numbers. No posting, tax remapping or accounting adjustments occur here.</p>
         </section>
         <section class="qbh-section" data-qbh-panel="payments" hidden>
-          <div class="qbh-section-head"><div><div class="qbh-kicker">PAYMENTS PLANNING</div><h3>Invoice payment options</h3>
-            <p>The proposed universal service fee was withdrawn. No extra platform fee will be added to invoices.</p></div></div>
+          <div class="qbh-section-head"><div><div class="qbh-kicker">CUSTOMER BILLING</div><h3>Invoice payment options</h3>
+            <p>Manage invoice payment links and check the saved invoice total.</p></div></div>
           <div id="qbhPortalInvoice" class="qbh-connection-note" hidden></div>
-          <div class="qbh-connection-note"><strong>Payment options planning</strong>
-            <p>Offer ACH and card payment options after approved processor setup. Existing customer invoice totals remain unchanged.</p>
+          <div class="qbh-connection-note"><strong>Connect QuickBooks Desktop Payments</strong>
+            <p>In QuickBooks Desktop, connect your Payments account. Under Edit → Preferences → Payments → Company Preferences, choose the online payment methods to offer. Verify the Pay Now link on an issued invoice before sharing it through the portal. <a href="https://quickbooks.intuit.com/learn-support/en-us/help-article/add-remove-payment-options/send-online-invoices-quickbooks-desktop/L7gPn0aSK_US_en_US" target="_blank" rel="noopener">Intuit setup instructions</a></p>
             <div class="qbh-muted" id="qbhFeeStatus">Loading payment plan…</div></div>
           <div style="display:grid;grid-template-columns:1fr auto;align-items:end;gap:10px;margin:14px 0">
             <label style="display:grid;gap:5px">Preview saved invoice total (no changes)<input class="input" id="qbhFeeInvoice" placeholder="JS00021" maxlength="20" /></label>
             <button type="button" class="btn" id="qbhFeePreview">Preview</button>
           </div>
           <div class="qbh-connection-note" id="qbhFeeResult" role="status">Choose an issued invoice to check its saved total. Nothing is charged.</div>
-          <p class="qbh-footnote">Before activation: verify your payment processor, fee ownership, accounting reconciliation and customer payment methods. No SDC fee is planned.</p>
+          <p class="qbh-footnote">To pass a processing fee to a customer, check whether Intuit offers surcharging for your merchant account. QuickBooks sets the available rates. <a href="https://quickbooks.intuit.com/learn-support/en-us/help-article/process-credit-card-payments/add-surcharge-customer-invoice-payments-quickbooks/L6Sg9UWf9_US_en_US" target="_blank" rel="noopener">Intuit surcharge eligibility and setup</a></p>
         </section>
         <section class="qbh-section" data-qbh-panel="setup" hidden>
           <div class="qbh-section-head"><div><div class="qbh-kicker">CONNECTION</div><h3>Connection setup</h3>
@@ -12945,6 +12973,8 @@ return;
     function feedback(message,error=false) {const e=$('qbhFeedback');e.textContent=message||'';e.classList.toggle('qbh-error',error);}
     function tab(value) {
       if (value !== 'setup') clearConnectorPassword();
+      const settings=workspaceBody.querySelector('.qbh-settings');
+      if(settings)settings.open=['numbering','payments','setup'].includes(value);
       workspaceBody.querySelectorAll('[data-qbh-tab]').forEach(btn=>btn.setAttribute('aria-selected',String(btn.dataset.qbhTab===value)));
       workspaceBody.querySelectorAll('[data-qbh-panel]').forEach(panel=>{panel.hidden=panel.dataset.qbhPanel!==value;});
     }
@@ -15778,15 +15808,16 @@ return;
         heading.append(title, description);
         const summary = make("div", undefined, "document-activity-summary");
         for (const [label, key] of [["Estimates sent", "estimates_sent"], ["Invoices sent", "invoices_sent"],
-            ["Estimates approved", "estimates_approved"], ["Saved · send unconfirmed", "saved_unconfirmed"]]) {
+            ["Estimates approved", "estimates_approved"], ["Purchase orders", "purchase_orders"], ["Saved only", "saved_unconfirmed"]]) {
           const stat = make("div", undefined, "document-activity-stat");stat.dataset.metric = key;
           const name = make("span", label, "hint");
-          const value = make("strong", report.totals[key]);
+          if(key==="saved_unconfirmed")name.title="Saved estimates and invoices with no confirmed send on file.";
+          const value = make("strong", report.totals[key] ?? 0);
           stat.append(name, value);summary.append(stat);
         }
         function workCounts(rows){
           const counts=new Map(); for(const row of rows)counts.set(row.kind,(counts.get(row.kind)||0)+1);
-          return [...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+          return ['Completion form','Recommendation form','Time card','Time off request','Sign-off','Receipt upload','Packing slip'].filter(k=>counts.has(k)).map(k=>[k,counts.get(k)]);
         }
         const breakdown=make("details",undefined,"document-activity-breakdown");
         const metrics=make("div",undefined,"document-activity-summary");
@@ -15808,6 +15839,12 @@ return;
           const employee = typeof item.employee === "string" && item.employee ? item.employee : "Unassigned";
           if (!groups.has(employee)) groups.set(employee, []);
           groups.get(employee).push(item);
+        }
+        const ordersByPerson=new Map();
+        for(const row of report.purchase_orders||[]){
+          if(!groups.has(row.employee))groups.set(row.employee,[]);
+          if(!ordersByPerson.has(row.employee))ordersByPerson.set(row.employee,[]);
+          ordersByPerson.get(row.employee).push(row);
         }
         const supporting=new Map();
         for (const item of report.supporting||[]) {
@@ -15845,7 +15882,7 @@ return;
           const counts = make("span", undefined, "document-activity-counts");
           for (const [count, label, description] of [[entry.estimates, "estimates", "estimates sent"],
               [entry.invoices, "invoices", "invoices sent"], [entry.approved, "approved", "estimates approved"],
-              [entry.saved, "saved", "saved / unconfirmed"]]) {
+              [(ordersByPerson.get(entry.name)||[]).length,"orders","purchase orders"], [entry.saved, "saved", "saved only"]]) {
             if(!count)continue;
             const badge = make("span", undefined, "document-activity-count");
             badge.setAttribute("aria-label", count + " " + description);
@@ -15940,10 +15977,21 @@ return;
               secondary.append(metadata, actions);
               item.append(details, secondary, actionStatus);inline.append(item);
             }
+            const orders=ordersByPerson.get(entry.name)||[];
+            if(orders.length){
+              const group=make("details",undefined,"pds-supporting");
+              group.append(make("summary","Purchase orders ("+orders.length+")"));
+              for(const po of orders){
+                const view=make("button",[po.number,po.customer,po.date].filter(Boolean).join(" · "),"btn");
+                view.type="button";view.onclick=()=>renderUnifiedPurchaseOrders("pds",false,()=>renderDataCenterView("estimator",{month}),null,null,null,po.po_id);
+                group.append(view);
+              }
+              inline.append(group);
+            }
             if(work.length) {
               const other=make("details",undefined,"pds-supporting");other.append(make("summary","Supporting activity ("+work.length+")"));
               const categories=new Map();
-              for(const kind of new Set(work.map(r=>r.kind))){
+              for(const [kind] of workCounts(work)){
                 const section=make("details",undefined,"pds-work-group");
                 const count=work.filter(r=>r.kind===kind).length;
                 section.append(make("summary",kind+" ("+count+")"));
@@ -18933,6 +18981,25 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       window.PdsCustomerPortalOffice.mount(workspaceBody,fetchJSON,renderEstimatePage);
     }}];
   }
+  async function renderPdsReceptionist(){
+    setWorkspace('Moses Receptionist');clearWorkspaceActions();
+    workspaceBody.innerHTML='<section class="card"><button class="btn" data-back>← Business Hub</button><h2>Moses Receptionist</h2><p role="status">Checking phone intake…</p><h3>Call greeting</h3><p>“Thanks for calling Priority Door Systems. I’m Moses, the AI assistant. How can I help, or would you like someone in the office?”</p><h3>Recent confirmed calls</h3><div data-calls></div></section>';
+    const card=workspaceBody.firstElementChild;
+    card.querySelector('[data-back]').onclick=renderEstimatePage;
+    const status=card.querySelector('[role=status]');
+    try{
+      const info=await fetchJSON('/pds-phone/status');
+      if(!card.isConnected)return;
+      status.textContent=(info.configured?'Intake credentials configured.':'Phone provider setup required.')+' '+info.received+' confirmed phone tickets received.';
+      const calls=card.querySelector('[data-calls]');
+      if(!info.recent.length)calls.textContent='Confirmed caller requests will appear here for the office to schedule.';
+      for(const row of info.recent){
+        const open=document.createElement('button');open.type='button';open.className='btn';
+        open.textContent=[row.job_number,row.customer,row.date].filter(Boolean).join(' · ');
+        open.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,trigger:open}}));calls.append(open);
+      }
+    }catch(error){status.textContent=error.message || 'Could not load phone intake.';}
+  }
   function businessEmailCard(){
     return ['office_admin','office','lead'].includes(currentUser?.role) && activePlatform==='pds'
       ? [{icon:'✉️',label:'Email workspace',description:'Draft with Moses and review sent mail.',open:()=>renderBusinessEmail()}] : [];
@@ -18995,6 +19062,9 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     root.append(hubIntro);
     makeHubCards(hubIntro.querySelector('#pdsBusinessCards'),[
       ...businessEmailCard(), ...customerPortalCard(),
+      ...(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? [{
+        icon:'☎',label:'Moses Receptionist',description:'Check phone intake and recent calls.',open:renderPdsReceptionist
+      }] : []),
       {icon:'📝',label:'Generator',description:'Create estimates, invoices or purchase orders.',open:()=>btnGen.click()},
       {icon:'📋',label:'Estimates',description:'Search and manage saved estimates.',open:()=>btnEst.click()},
       {icon:'🧾',label:'Invoices',description:'Search and manage saved invoices.',open:()=>btnInv.click()},

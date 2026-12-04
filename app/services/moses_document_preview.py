@@ -14,6 +14,9 @@ def lookup(request, text, job_id):
         return None
     kind = match[1].lower().replace("purchase order","po")
     term = (match[2] or "").strip().casefold()
+    job_reference = re.fullmatch(r"(?:job|ticket|work order)\s*(?:number\s*)?#?\s*([a-z0-9-]+)", term, re.I)
+    if job_reference:
+        term = job_reference[1]
     if kind != "receipt" and request.state.auth_role not in {"office", "office_admin"}:
         return None
     if not term and re.fullmatch(r"(?:please )?open (?:the )?(?:estimate|invoice)", text.strip().rstrip(".!?"), re.I):
@@ -56,6 +59,8 @@ def lookup(request, text, job_id):
         cards.append({"title":number or file or kind.upper(), "party":party, "job":reference,
                       "date":row.get("date") or str(row.get("created_at") or "")[:10], "url":path, "media":media})
     answer = f"Found {len(cards)} matching {'purchase order' if kind=='po' else kind}{'s' if len(cards)!=1 else ''}."
+    if cards:
+        answer += " " + ", ".join(row["title"] for row in cards[:12]) + "."
     if len(cards)>12:
         answer += " Showing the first 12. Give me the document number to narrow it down."
     return {"answer":answer,"document_cards":cards[:12]}

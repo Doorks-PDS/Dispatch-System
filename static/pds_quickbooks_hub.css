@@ -148,3 +148,8 @@
 .qbh-item-options:not([hidden]) {display:grid;max-height:12rem;overflow:auto;border:1px solid #cad7cf;border-radius:8px}
 .qbh-item-options button {text-align:left;border:0;background:white;padding:.5rem .7rem;color:inherit}
 .qbh-item-options button:hover,.qbh-item-options [aria-selected=true] {background:#e5f1e9}
+
+.qbh-shell #qbhBatch [data-prepare]{background:#315442;border-color:#315442;color:#fff}
+.qbh-settings{align-self:center;margin-inline-start:auto}
+.qbh-settings summary{padding:.55rem .75rem;cursor:pointer;font-weight:650}
+.qbh-settings>div{display:flex;flex-wrap:wrap;gap:.35rem;padding:.2rem .4rem}

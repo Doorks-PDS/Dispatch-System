@@ -112,5 +112,50 @@
     "origin": "manufacturer_link",
     "source_class": "official_public_manufacturer",
     "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "d8283b43cfb5a418ee1f173008b4786dceb78a28b154ed93022bddb03cc76143",
+    "source_url": "https://content.assaabloyusa.com/doc/AADSS1061584",
+    "page_count": 8,
+    "byte_size": 996061,
+    "manufacturer": "Adams Rite",
+    "title": "eForce 150 Keyless Entry installation instructions and user guide",
+    "document_type": "user_manual",
+    "document_number": "AADSS1061584",
+    "models": [
+      "eForce 150",
+      "3090",
+      "3090-01",
+      "3090-02",
+      "eForce",
+      "e-Force",
+      "e Force"
+    ],
+    "notes": "Installation and operating guide for the two Model 3090 applications. Verify the suffix against the installed hardware.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "5e23f580f2f83624006ae5bec2d00a24c1da1dcfab1a8921b6be28c621463fa0",
+    "source_url": "https://content.assaabloyusa.com/doc/AADSS1057476&.pdf",
+    "page_count": 2,
+    "byte_size": 489266,
+    "manufacturer": "Adams Rite",
+    "title": "eForce 3090-150 Keyless Entry product sheet",
+    "document_type": "datasheet",
+    "document_number": "AADSS1057476",
+    "models": [
+      "eForce",
+      "3090-150",
+      "e-Force",
+      "e Force"
+    ],
+    "notes": "Product identification, application and trim specifications for the 3090-150.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
   }
 ]

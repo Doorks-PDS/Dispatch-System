@@ -213,3 +213,11 @@ test('only a standalone final yes confirm can activate the current review',async
   assert.equal(approvals,1);
   assert.deepEqual(f.posted,[]);
 });
+for(const suffix of ['Mosesson send message','nosy send message Send message']){
+  test('submit the draft once with the transcribed command '+suffix,async()=>{
+    const f=fixture();await f.toggle.onclick();
+    f.feed('Hey Moses, create an estimate for Alexandria Properties '+suffix);
+    await settle();
+    assert.deepEqual(f.posted,['create an estimate for Alexandria Properties']);
+  });
+}

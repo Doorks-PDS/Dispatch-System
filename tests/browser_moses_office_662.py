@@ -1,0 +1,154 @@
+"""Exercise the real PDS UI on a disposable local server. Run with the project
+dependencies and Playwright installed. An existing Chromium binary is optional.
+"""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import ProxyHandler, build_opener
+
+from playwright.sync_api import sync_playwright
+
+FIXTURE_SERVER = """from main import app
+import uvicorn
+s=app.state
+if not s.users_store.get_by_username('officeqa'):
+ s.users_store.create_user(username='officeqa',name='Jason QA',email='qa@example.test',role='office_admin',password='localtest-only-662',pin='8341',active=True)
+ c=s.crm_store.create_customer({'company_name':'Alexandria Properties'})
+ s.crm_store.create_contact({'customer_id':c['id'],'name':'Dana Example','email':'dana@example.test','cell_phone':'619-555-0123'})
+ s.address_store.create({'customer_id':c['id'],'company_name':c['company_name'],'address':'9191 Town Center Drive, San Diego, CA'})
+ other=s.crm_store.create_customer({'company_name':'Other QA Company'})
+ s.crm_store.create_contact({'customer_id':other['id'],'name':'Other Caller','email':'other@example.test'})
+ for name in ['Futuristics Machine','Lloyd Pest Control']:
+  s.calendar_store.create_job({'customer':name,'date':'2026-12-07','address':'24 Test Drive'})
+uvicorn.run(app,host='127.0.0.1',port=int(__import__("sys").argv[1]),log_level='warning')
+"""
+
+
+def check(base, chrome, screenshots):
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=chrome,args=['--no-sandbox'])
+        context=browser.new_context(viewport={'width':1280,'height':850})
+        context.add_init_script("""window.__spoken=[];Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[],resume(){},cancel(){},speak(u){window.__spoken.push(u.text);u.onstart?.();setTimeout(()=>u.onend?.(),0)}}});""")
+        page=context.new_page()
+        errs=[];page.on('pageerror',lambda e:errs.append(str(e)))
+        request=context.request
+        assert request.post(base+'/auth/login',data=dict(username='officeqa',password='localtest-only-662')).status==200
+        assert request.post(base+'/auth/login-pin',data=dict(pin='8341')).status==200
+        page.goto(base+'/ui',wait_until='domcontentloaded')
+        page.locator('#workspaceMosesBubble').click(timeout=15000)
+        panel=page.locator('#workspaceMosesPanel');field=page.locator('#mosesChatMessage')
+        def turn(text):
+            field.fill(text)
+            with page.expect_response(lambda r:'/doorks-assistant/chat' in r.url) as recv:
+                panel.get_by_role('button',name='Send message',exact=True).click()
+            result=recv.value.json();print(text,'→',result['answer'][:250],flush=True);return result
+        out=turn('Create a new job for the customer Alexandria Properties at the address 9191 Town Center Drive. Their main entrance door will not lock.')
+        form=panel.locator('.moses-draft-card').last
+        if form.get_attribute('open') is None:form.locator('summary').click()
+        assert form.locator('[name=contact]').input_value()=='Dana Example'
+        company=form.locator('[name=customer]')
+        company.fill('Other QA Company')
+        with page.expect_response(lambda r:'/pds/intake-directory' in r.url):company.press('Tab')
+        page.wait_for_function("document.querySelector('.moses-draft-card input[name=contact]').value==='Other Caller'")
+        company.fill('Alexandria Properties')
+        with page.expect_response(lambda r:'/pds/intake-directory' in r.url):company.press('Tab')
+        page.wait_for_function("document.querySelector('.moses-draft-card input[name=contact]').value==='Dana Example'")
+        print('Switching customers refreshed the site and scoped contact in the draft.',flush=True)
+        form.get_by_role('button',name='Expand form').click();assert form.locator('dialog').is_visible()
+        form.locator('dialog [name=job_notes]').fill('The main entrance binds at closing.')
+        form.locator('dialog').get_by_role('button',name='Back to chat').click()
+        with page.expect_response(lambda r:'/doorks-assistant/chat' in r.url):form.get_by_role('button',name='Review changes').click()
+        out=turn('yes confirm');target=out['navigation'][0]['job_id']
+        panel.get_by_role('button',name='Open ticket',exact=True).last.click()
+        page.get_by_text('Job Details',exact=True).last.wait_for()
+        assert 'Dana Example' in page.locator('.overlay').last.inner_text()
+        print('Opened native job ticket for confirmed chat intake',flush=True)
+        page.reload(wait_until='domcontentloaded');page.locator('#workspaceMosesBubble').click()
+        page.locator('select[aria-label="Voice replies"]').evaluate("(e)=>{e.value='on';e.dispatchEvent(new Event('change'))}")
+        out=turn('Show me the daily schedule for Monday, December 7')
+        card=panel.locator('.moses-inline-schedule').last;card.wait_for()
+        assert '2 visits' in ' '.join(page.evaluate('window.__spoken')) and '24 Test Drive' not in ' '.join(page.evaluate('window.__spoken'))
+        card.locator('summary').filter(has_text='Futuristics Machine').click()
+        assert card.get_by_role('button',name='Edit visit').is_visible()
+        card.get_by_role('button',name='Edit visit').click()
+        card.locator('input[type=date]').fill('2026-12-08')
+        with page.expect_response(lambda r:'/visits/' in r.url and r.request.method=='PUT') as resp:card.get_by_role('button',name='Save visit').click()
+        assert resp.value.ok
+        card.get_by_text('Futuristics Machine',exact=False).wait_for(state='detached')
+        with page.expect_response(lambda r:'chat-schedule' in r.url):card.get_by_role('button',name='Next day').click()
+        assert card.get_by_text('Futuristics Machine',exact=False).is_visible()
+        card.locator('summary').filter(has_text='Futuristics Machine').click()
+        panel.get_by_role('button',name='Read full schedule').last.click()
+        page.wait_for_function("window.__spoken.some(v=>v.includes('Futuristics Machine'))")
+        assert 'Lloyd Pest' not in ' '.join(page.evaluate('window.__spoken'))
+        page.evaluate('window.__spoken.length=0')
+        requests=[]
+        page.on('request',lambda request: requests.append(request.url))
+        field.fill('yes, read it')
+        panel.get_by_role('button',name='Send message',exact=True).click()
+        page.wait_for_function("window.__spoken.some(v=>v.includes('Futuristics Machine'))")
+        assert not any(url.endswith('/doorks-assistant/chat') for url in requests)
+        if screenshots:page.screenshot(path=str(screenshots/'desktop-chat.png'))
+        page.set_viewport_size({'width':390,'height':844})
+        if screenshots:page.screenshot(path=str(screenshots/'mobile-chat.png'))
+        assert card.evaluate('(e)=>e.scrollWidth<=e.clientWidth+2')
+        print('Edited saved visit, followed it to Tuesday, checked 390px chat card.',flush=True)
+        page.set_viewport_size({'width':1280,'height':850})
+        page.reload(wait_until='domcontentloaded')
+        page.get_by_role('button',name='QuickBooks Hub',exact=False).first.click()
+        nav=page.locator('nav.qbh-tabs');nav.wait_for()
+        assert nav.get_by_role('button',name='Activity',exact=True).is_visible()
+        assert not nav.get_by_role('button',name='Payments & fees').is_visible()
+        nav.locator('summary').click();nav.get_by_role('button',name='Payments & fees').click()
+        assert page.get_by_text('Connect QuickBooks Desktop Payments',exact=True).is_visible()
+        print('QuickBooks grouped tabs and Desktop payment settings opened.',flush=True)
+        page.get_by_role('button',name='Business Hub',exact=False).first.click()
+        page.get_by_text('Moses Receptionist',exact=True).last.click()
+        page.get_by_text('Phone provider setup required.',exact=False).wait_for()
+        print('Office receptionist page shows the actual disconnected state.',flush=True)
+        print('JS errors:',errs)
+        assert not errs
+        browser.close()
+
+if __name__ == "__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chrome",help="Path to Chromium. Defaults to the Playwright installation.")
+    parser.add_argument("--screenshots",type=Path)
+    args=parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(exist_ok=True,parents=True)
+    repo=Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix="moses-office-qa-") as folder:
+        run=Path(folder)
+        shutil.copy2(repo/"main.py",run/"main.py")
+        for name in ("app","templates","static"):
+            (run/name).symlink_to(repo/name,target_is_directory=True)
+        (run/"fixture.py").write_text(FIXTURE_SERVER)
+        with socket.socket() as available:
+            available.bind(("127.0.0.1",0))
+            port=available.getsockname()[1]
+        base="http://127.0.0.1:"+str(port)
+        env={k:os.environ[k] for k in ("PATH","HOME","LANG","LD_LIBRARY_PATH","VIRTUAL_ENV") if k in os.environ}
+        env.update(DOORKS_DATA_DIR=str(run/"data"),NO_PROXY="127.0.0.1,localhost")
+        opener=build_opener(ProxyHandler({}))
+        process=subprocess.Popen([sys.executable,"fixture.py",str(port)],cwd=run,env=env)
+        try:
+            for _ in range(100):
+                if process.poll() is not None:
+                    raise RuntimeError("Local fixture server exited")
+                try:
+                    with opener.open(base+"/health",timeout=1):break
+                except OSError:
+                    time.sleep(.15)
+            else:
+                raise RuntimeError("Local fixture did not start")
+            check(base,args.chrome,args.screenshots)
+        finally:
+            process.terminate()
+            process.wait(timeout=10)

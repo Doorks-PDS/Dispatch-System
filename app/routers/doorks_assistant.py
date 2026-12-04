@@ -1531,6 +1531,20 @@ def update_supplier_flag(job_id:str,payload:SupplierPricingFlag,request:Request)
     return disposition(request,job_id,payload.action,payload.reason,payload.signature)
 
 
+@router.get('/pds/intake-directory')
+def intake_directory(request: Request, customer: str, contact: str = ""):
+    from app.routers.pds_customer_portal import office
+    from app.services.moses_intake_directory import resolve
+    office(request)
+    if len(customer) > 200 or len(contact) > 160:
+        raise HTTPException(422, "Shorten the customer or contact name.")
+    entry = {"fields": {"customer":customer.strip(), "contact":contact.strip()}}
+    resolve(request, entry, set())
+    fields = entry["fields"]
+    return {"linked": bool(fields.get("customer_id")), "choices": entry.get("directory_choices", {}),
+            "values": {k:fields.get(k,"") for k in ("address","contact","phone","email")}}
+
+
 @router.get('/pds/chat-schedule')
 def chat_schedule(request: Request, day: str, mode: Literal["day","week"]="day", person: str="", page: int=0):
     from datetime import date

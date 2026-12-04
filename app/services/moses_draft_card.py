@@ -25,7 +25,7 @@ def card(task):
         keys = LEAD if task.get("lead_form") else COMPLETION
     else:
         return None
-    return {"kind":kind,"values":{key:fields.get(key,"") for key in keys},
+    return {"linked_customer":bool(fields.get("customer_id")), **({"choices":task["directory_choices"]} if task.get("directory_choices") else {}), "kind":kind,"values":{key:fields.get(key,"") for key in keys},
             "person":fields.get("name") or fields.get("technician_name") or ""}
 
 
@@ -58,5 +58,9 @@ def apply(task, edits, request):
             raise HTTPException(422,"Check the "+key.replace("_"," ")+" field.")
     if task.get("helper") and "date" in normalized and normalized["date"] != task["helper"]["day"]:
         raise HTTPException(422,"Use the date of the visit you confirmed.")
+    if draft["kind"] in {"dispatch","sales_lead"}:
+        from app.services.moses_intake_directory import clear_links
+        clear_links(task, normalized)
+        task["edited_intake_fields"] = list(normalized)
     task["fields"].update(normalized)
     task.update(wait="",review=False)

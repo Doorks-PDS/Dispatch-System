@@ -65,7 +65,7 @@ def test_unissued_documents_do_not_enter_review(make_context,monkeypatch,case):
     ctx=make_context("estimate" if case=="estimate" else "invoice")
     def reject(*args,**kwargs):
         if case=="failed":
-            raise transport.EmailNotSentError("Fixture validation")
+            raise transport.EmailNotSentError(422, "Fixture validation")
         raise OSError("Simulated transport interruption")
     if case in ("failed","uncertain"):
         monkeypatch.setattr(transport,"send_resend_attachment",reject)

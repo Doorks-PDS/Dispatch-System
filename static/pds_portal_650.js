@@ -244,6 +244,11 @@
       const pay = kind.toLowerCase() === "invoice" && doc.can_pay !== false && safeLink(doc.pay_url, true);
       if (download) actions.append(link("View " + kind.toLowerCase(), download, false));
       if (pay && (!balance || Number(doc.balance) > 0)) actions.append(link("Pay with QuickBooks", pay, true));
+      if (kind.toLowerCase()==="invoice" && balance && Number(doc.balance)===0) {
+        el.append(node("p","Paid in full","meta"));
+      } else if (kind.toLowerCase()==="invoice" && doc.can_pay !== false && !pay && Number(doc.balance)>0) {
+        el.append(node("p","Contact PDS billing for a payment link for this invoice.","meta"));
+      }
       if (actions.childElementCount) el.append(actions);
       if (Array.isArray(doc.payments) && doc.payments.length) {
         const info = node("details");

@@ -97,6 +97,8 @@ def site_candidates(rows, site):
                 different = [(a, b) for a, b in pairs if a != b]
                 if not different:
                     exact.append(row)
+                elif len(query) == 1 and len(query[0]) >= 5 and query[0].isalpha() and {query[0],pairs[0][1]} == {query[0].rstrip("s"),query[0].rstrip("s")+"s"}:
+                    close.append(row)
                 elif len(different) == 1 and any(a == b and len(a) >= 4 for a, b in pairs):
                     a, b = different[0]
                     if min(len(a), len(b)) >= 5 and a[:3] == b[:3] and SequenceMatcher(None, a, b).ratio() >= .68:

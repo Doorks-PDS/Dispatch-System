@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const wake = /(?:^|[\s,.;!?])hey[\s,.!?:–—-]+moses\b[\s,.:;!?–—-]*/i;
-  const finish = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[\s,.:;!?–—-]+send\s+(?:(?:the|this|my)\s+)?(?:chat|message)[\s,.!?]*$/i;
+  const finish = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?(?:moses|mosesson|moseson|nosy|mosey)[\s,.:;!?–—-]+send\s+(?:(?:the|this|my)\s+)?(?:chat|message)(?:[\s,.!?]+send\s+(?:the\s+)?message)*[\s,.!?]*$/i;
   const pause = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[\s,.:;!?–—-]+(?:stop|pause)\s+(?:(?:the|this|my)\s+)?(?:message|chat|dictation)\b/i;
   const resume = /(?:^|[\s,.;!?–—-])hey[\s,.!?-]+moses[, ]+(?:pick\s+back\s+up|resume(?:\s+(?:the\s+)?message)?)\b[\s,.:;!?–—-]*/i;
   const fields = new WeakMap();

@@ -92,12 +92,14 @@ def review_details(request, card):
     wording = scope[:1].upper() + scope[1:].rstrip(" .") + "."
     if re.search(r"\bclosers?\b",scope,re.I) and re.search(r"\b(?:install|replace|secure|adjust|repair)\b",scope,re.I):
         wording += " Adjust the closer and check the door through a full opening and closing cycle."
-    title = re.search(r"\b(?:overhead concealed (?:door )?closer|surface[- ]mount(?:ed|ing)? (?:door )?closer|door closer|closer)\b",scope,re.I)
-    source = {"project":title[0].title() if title else "", "doc_type":"estimate","customer":card["customer"],"address":card.get("address",""),
+    title = re.search(r"\b(?:exit device|overhead concealed (?:door )?closer|surface[- ]mount(?:ed|ing)? (?:door )?closer|door closer|closer)\b",scope,re.I)
+    source = {"project":title[0].title() if title else "Proposed door work", "doc_type":"estimate","customer":card["customer"],"address":card.get("address",""),
               "completion_forms":[{"recommendations":wording}],"custom_parts_text":wording}
     try:
         proposal = _ai_document_description(source) if os.getenv("OPENAI_API_KEY") else ""
     except Exception:
+        proposal = ""
+    if proposal and re.search(r"<[^>]+>|\b(?:mosesson|nosy|moses) send message\b",proposal,re.I):
         proposal = ""
     return {"proposal":proposal or generate_description_from_data(source),
             "customer_id":exact[0]["id"] if len(exact)==1 else "", "customers":candidates,

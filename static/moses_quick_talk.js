@@ -38,7 +38,8 @@
     const replay=element('button','moses-quick-link','Play reply');
     replay.hidden=true;
     let spokenReply='';
-    replay.onclick=()=>{if (active() && spokenReply) speak(spokenReply,true);};
+    let readSchedule;
+    replay.onclick=async()=>{const token=generation;const full=readSchedule?await readSchedule():spokenReply;if(active() && token===generation && full)speak(full,true);};
     actions.append(decisions,replay,expand);
     card.append(head,text,status,extras,actions);
     dock.append(orb,launch,card);
@@ -133,8 +134,10 @@
             decisions.append(b);
           }
         }
-        spokenReply=window.MosesSpokenText?.summary(value) || value;
-        if (voiceOn) speak(spokenReply);
+        readSchedule=result.readSchedule;
+        const playback=result.playback || window.MosesSpokenText.playback(value);
+        spokenReply=value;replay.textContent=playback.label;replay.hidden=!voiceOn || playback.label==='Read aloud';
+        if (voiceOn) speak(playback.text);
       } catch (error) {
         if (current===generation && active()) requireChat(error.message || 'The request could not be confirmed.');
       } finally {
@@ -182,7 +185,7 @@
     }, recording:()=>capture.busy, async spokenTurn(message){
       if (!available() || !canTalk() || !panel.hidden || working || busy()) return;
       syncThread();show();
-      if (handoff) {full();return;}
+      if (handoff && !window.MosesSpokenText.wantsFullRead(message)) {full();return;}
       await turn(message);
     }, playbackFailed(){if (active() && spokenReply && voiceOn) replay.hidden=false;}};
   }

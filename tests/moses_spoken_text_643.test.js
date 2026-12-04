@@ -18,3 +18,23 @@ test('full chat and compact replies keep the spoken message useful',()=>{
   assert.ok(summary(long).endsWith('The rest is in the chat.'));
   assert.equal(format('**First job**\n[Open the ticket](/calendar)'), 'First job\nOpen the ticket');
 });
+test('structured schedules give only the count until the dispatcher requests details',()=>{
+  const {playback,chunks}=env.window.MosesSpokenText;
+  const schedule={title:'PDS · Monday, December 7',total:7};
+  const detail='The full visit is at the loading dock. '.repeat(140);
+  const result=playback(detail,{schedule_card:schedule});
+  assert.match(result.text,/7 visits/);
+  assert.doesNotMatch(result.text,/loading dock/);
+  assert.match(result.text,/read it/);
+  assert.equal(result.label,'Read full schedule');
+  assert.equal(chunks(detail).join(''),detail);
+  assert.equal(playback('Saved.').text,'Saved.');
+  assert.equal(playback(detail).label,'Read full reply');
+  assert.equal(playback('',{schedule_card:{...schedule,total:0}}).label,'Read aloud');
+});
+
+test('a spoken request to read is distinct from approval',()=>{
+  const {wantsFullRead}=env.window.MosesSpokenText;
+  for(const text of ['read it','Yes, read it','Read the full schedule please'])assert.ok(wantsFullRead(text));
+  for(const text of ['yes','yes confirm','confirm','read the invoice and send it'])assert.ok(!wantsFullRead(text));
+});

@@ -27,5 +27,24 @@ window.MosesSpokenText = (() => {
     const lead=end!=null && end>60 ? first.slice(0,end+1) : first.slice(0,first.lastIndexOf(' ')||460);
     return lead.trim()+' The rest is in the chat.';
   }
-  return {format, summary};
+  function playback(value, result = {}) {
+    const text = String(value || '').trim();
+    const card = result.schedule_card;
+    if (card && Number.isInteger(card.total)) {
+      if (!card.total) return {text:card.title + ' has no matching visits.', label:'Read aloud'};
+      return {text:card.title + ' has ' + card.total + (card.total === 1 ? ' visit.' : ' visits.') +
+        ' Want the details? Say “read it” or select Read full schedule.', label:'Read full schedule'};
+    }
+    if (text.length <= 320 && text.split('\n').length <= 5) return {text, label:'Read aloud'};
+    const first = text.split(/\n|(?<=[.!?])\s+/)[0].trim();
+    const lead = first && first.length <= 125 ? first : 'Your detailed reply is ready.';
+    return {text:lead + ' Want me to read the rest? Say “read it” or select Read full reply.', label:'Read full reply'};
+  }
+  function chunks(text) {
+    return text.match(/[\s\S]{1,210}(?:\s+|$)|[\s\S]{1,210}/g) || [];
+  }
+  function wantsFullRead(value) {
+    return /^(?:(?:yes|please)[, ]+)?read (?:it|that|the (?:full |whole )?(?:schedule|reply|message))(?: (?:aloud|please))?[.!?]*$/i.test(String(value || '').trim());
+  }
+  return {format, summary, playback, chunks, wantsFullRead};
 })();

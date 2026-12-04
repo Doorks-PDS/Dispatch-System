@@ -120,6 +120,8 @@ def answer(request, kind, message, task=None):
         employees = defaultdict(Counter)
         for row in data["items"]:
             employees[row["employee"]][row["kind"] if row["sent"] else "saved"] += 1
+        for row in data.get("purchase_orders", []):
+            employees[row["employee"]]["po"] += 1
         for row in data["supporting"]:
             employees[row["employee"]]["other"] += 1
         staff = pds_document_activity._records(pds_document_activity._configured_path(
@@ -159,7 +161,7 @@ def answer(request, kind, message, task=None):
         lines = [period["month"]+" · Employee Activity"]
         for name in sorted(selected or employees, key=lambda n:-(employees[n]["estimate"]+employees[n]["invoice"]))[:12]:
             c = employees[name]
-            lines.append(f"{name} · {c['estimate']} estimates sent, {c['invoice']} invoices sent, {c['other']} supporting records")
+            lines.append(f"{name} · {c['estimate']} estimates sent, {c['invoice']} invoices sent, {c['po']} purchase orders, {c['other']} supporting records")
         return "\n".join(lines if selected or employees else lines+["No recorded activity."]), [link]
     try:
         data = pds_tax_report.report(request, **period)
