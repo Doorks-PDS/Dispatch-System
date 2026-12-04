@@ -18,3 +18,11 @@ test('extracts one unambiguous actual visit range', () => {
                   '9 am to 11 am and 1 pm to 3 pm','8 am to 8 am','Cost range 15 to 20 hours.', '8 AM to 10 AM tomorrow.'])
     assert.equal(spokenRange(s),null,s);
 });
+
+test('Now rounds on the quarter-hour boundaries, across noon and midnight', () => {
+  const {roundedClock} = require('../static/pds_field_forms.js');
+  for (const [hour, minute, expected] of [
+    [8, 14, '08:00'], [8, 15, '08:30'], [8, 44, '08:30'], [8, 45, '09:00'],
+    [11, 45, '12:00'], [23, 59, '00:00'], [0, 0, '00:00']
+  ]) assert.equal(roundedClock(new Date(2026, 11, 4, hour, minute, 59)), expected);
+});

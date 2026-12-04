@@ -6569,7 +6569,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       const outClock = window.PdsFieldForms.clock(editTimeClockRow.querySelector("#ef_time_out"), "Time out");
       const timeHint = document.createElement("p");
       timeHint.className = "hint pds-field-clock-hint";
-      timeHint.textContent = "Type 830 and tap AM or PM, or tap Now.";
+      timeHint.textContent = "Now rounds to the nearest half hour. For an exact time, type 830 and tap AM or PM.";
       card.appendChild(editTimeClockRow);
       card.append(timeHint);
 
@@ -6719,10 +6719,6 @@ function renderAttachmentSection(titleText, items, options = {}) {
       actions.appendChild(cancel);
       actions.appendChild(del);
       card.appendChild(actions);
-      window.PdsFieldForms.sectionLinks(card, [
-        ["Times", inClock.entry], ["Notes", card.querySelector("#ef_recs, #ef_tech_notes")],
-        ["Photos", card.querySelector("#ef_files")], ["Review", save]
-      ]);
       drawerBody.appendChild(card);
 
       cancel.addEventListener("click", () => overlay.remove());
@@ -8909,7 +8905,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       const outClock = window.PdsFieldForms.clock(timeClockRow.querySelector("#cf_time_out"), "Time out");
       const timeHint = document.createElement("p");
       timeHint.className = "hint pds-field-clock-hint";
-      timeHint.textContent = "Type 830 and tap AM or PM, or tap Now.";
+      timeHint.textContent = "Now rounds to the nearest half hour. For an exact time, type 830 and tap AM or PM.";
       card.appendChild(timeClockRow);
       card.append(timeHint);
 
@@ -9126,11 +9122,10 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
       let doorRecordLogs = [];
       const doorRecordPanel = document.createElement("details");
-      doorRecordPanel.className = "card";
+      doorRecordPanel.className = "pds-form-tool";
       doorRecordPanel.style.marginTop = "12px";
-      doorRecordPanel.style.background = "#f8fafc";
       doorRecordPanel.innerHTML = `
-          <summary id="cf_door_record_toggle" style="font-weight:800;cursor:pointer;font-size:16px">🚪 Door Records (optional)</summary>
+          <summary id="cf_door_record_toggle" class="btn">🚪 Door Records</summary>
           <div class="hint">Link this ${isSalesLead ? "recommendation" : "completion"} to an existing door or create a new door record.</div>
         <div id="cf_door_record_body" style="margin-top:12px;">
           <div class="grid2">
@@ -9222,9 +9217,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
       });
 
       // Moses: one transcript, then OpenAI proposes structured form fields for review.
-      const speechPanel=document.createElement("details");speechPanel.className="card";
-      speechPanel.style.cssText="margin:12px 0;padding:14px";
-      const speechTitle=document.createElement("summary");speechTitle.style.cssText="cursor:pointer;font-weight:700";speechTitle.textContent="Moses Assistant (optional)";speechPanel.appendChild(speechTitle);
+      const speechPanel=document.createElement("details");speechPanel.className="pds-form-tool";
+      speechPanel.style.marginBottom="12px";
+      const speechTitle=document.createElement("summary");speechTitle.className="btn";speechTitle.textContent="✦ Moses Assistant";speechPanel.appendChild(speechTitle);
       const speechHint=document.createElement("p");speechHint.className="hint";
       speechHint.textContent="Say when you arrived and left, what you found, and any parts used. For example, “8:15 AM to 10:30 AM.” Review before saving.";speechPanel.appendChild(speechHint);
       const transcript=document.createElement("textarea");transcript.className="input";transcript.rows=4;transcript.placeholder="Speak or type your full job description here...";transcript.setAttribute("aria-label","Voice transcript");speechPanel.appendChild(transcript);
@@ -9274,7 +9269,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         }catch(e){speechHint.textContent=`Moses could not complete the form. Your notes are still here. ${e.message||e}`;}
         finally{aiBtn.disabled=false;aiBtn.textContent=fieldDraftLabel;}
       });
-      card.append(speechPanel);
+      card.prepend(speechPanel);
       const uploadPanel = document.createElement("div");
       uploadPanel.style.cssText = "margin-top:12px;padding:12px;border:1px solid #cbd5e1;border-radius:8px";
       uploadPanel.innerHTML = `<div class="label">Photos / Files (optional)</div><input class="input" type="file" id="cf_files" multiple accept="image/*,application/pdf" /><div class="hint">Attachments are linked to this saved form.</div>`;
@@ -9318,10 +9313,6 @@ function renderAttachmentSection(titleText, items, options = {}) {
       actions.appendChild(btnClose);
       card.appendChild(actions);
 
-      window.PdsFieldForms.sectionLinks(card, [
-        ["Times", inClock.entry], ["Notes", card.querySelector("#cf_lead_recs, #cf_tech_notes")],
-        ["Photos", card.querySelector("#cf_files")], ["Review", card.querySelector("#cf_confirm_review")]
-      ]);
       drawerBody.appendChild(card);
 
       btnClose.addEventListener("click", () => overlay.remove());

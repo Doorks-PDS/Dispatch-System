@@ -23,3 +23,13 @@
   .pds-field-sections button {min-height:44px; padding:4px 12px; color:#224c3e; background:#f4f8f5;
     border:1px solid #a6bcad; border-radius:8px; font:inherit}
 }
+
+.pds-form-tool > summary.btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+.pds-form-tool > summary::-webkit-details-marker { display: none; }
+.pds-form-tool[open] > summary { margin-bottom: 8px; }

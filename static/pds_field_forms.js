@@ -14,6 +14,12 @@
     else if (match[3] || (hour >= 1 && hour <= 12)) return '';
     return String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
   }
+  function roundedClock(time) {
+    const minutes = (time.getHours() * 60 + time.getMinutes() + 15);
+    const halfHours = Math.floor(minutes / 30) % 48;
+    return String(Math.floor(halfHours / 2)).padStart(2, '0') + (halfHours % 2 ? ':30' : ':00');
+  }
+
   function clock(original, label) {
     const host = document.createElement('div');
     host.className = 'pds-field-clock';
@@ -52,8 +58,7 @@
       paint();
     }
     now.onclick = () => {
-      const time = new Date();
-      set(String(time.getHours()).padStart(2,'0') + ':' + String(time.getMinutes()).padStart(2,'0'));
+      set(roundedClock(new Date()));
     };
     entry.oninput = sync;
     entry.onblur = () => { if (original.value) set(original.value); };
@@ -259,7 +264,7 @@
     retry.onclick=run;
     return run();
   }
-  const api={clock,parseTime,spokenRange,sectionLinks,fileSelection,upload,makeId};
+  const api={clock,roundedClock,parseTime,spokenRange,sectionLinks,fileSelection,upload,makeId};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else window.PdsFieldForms=api;
 })();
