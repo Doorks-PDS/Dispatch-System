@@ -5767,7 +5767,15 @@ async function apiListForms() {
   function appendJobReferences(row,job){
     if(!job.qb_documents?.length)return;
     const detail=document.createElement('div');detail.className='hint';
-    detail.textContent=job.qb_documents.map(r=>'QB '+(r.kind==='invoice'?'invoice':'PO')+' #'+r.number+' · '+r.local).join('  |  ');
+    for(const ref of job.qb_documents){
+      if(detail.childNodes.length)detail.append('  |  ');
+      detail.append('QB '+(ref.kind==='invoice'?'invoice':'PO')+' #'+ref.number+' · '+ref.local);
+      if(ref.paid_as_of){
+        const badge=document.createElement('small');badge.textContent='✓ Paid';
+        badge.style.cssText='margin-left:.4rem;padding:.1rem .4rem;border-radius:.7rem;color:#165533;background:#def3e5;white-space:nowrap';
+        badge.title='Verified by QuickBooks on '+ref.paid_as_of.slice(0,10);detail.append(badge);
+      }
+    }
     row.append(detail);
   }
   function cleanDocRef(value) {
@@ -13925,6 +13933,7 @@ return;
     setWorkspace("Accounting Hub");
     clearWorkspaceActions();
     const back=()=>renderAccountingView('hub');
+    if(section==='settings' || section==='categories')return renderPdsAccountingSettingsHub();
     if(section==='manual-ledger') return renderManualAccountingLedger('pds');
     if(section==='payables') return renderAccountsPayable('pds');
     if(section==='stock') return renderPoReceiving('pds',back);
@@ -13943,10 +13952,11 @@ return;
       {id:'stock',icon:'📦',label:'Inventory & Receiving',description:'Materials, receiving and supplier records.'},
       {id:'receipts',icon:'🧾',label:'Receipts & Statements',description:'Review receipts, packing slips and statements.'},
       {id:'employees',icon:'👷',label:'Employees',description:'Manage existing employee and user records.'},
+      {id:'qb-paid',icon:'✓',label:'Paid QuickBooks Invoices',description:'Verified payments by invoice, customer and job.'},
       {id:'settings',icon:'⚙️',label:'Accounting Settings',description:'Expense categories and receipt controls.'}
     ];
     if(isHub){
-      makeHubCards(workspaceBody.querySelector('#pdsAcctHubCards'),sections.map(x=>({...x,open:()=>x.id==='settings'?renderPdsAccountingSettingsHub():x.id==='employees'?renderEmployeesView(true):renderAccountingView(x.id)})));
+      makeHubCards(workspaceBody.querySelector('#pdsAcctHubCards'),sections.map(x=>({...x,open:()=>x.id==='employees'?renderEmployeesView(true):renderAccountingView(x.id)})));
       try{const alerts=await fetchJSON('/pds-van-stock');const qty=Number(alerts.alerts?.warehouse||0);if(qty){const target=[...workspaceBody.querySelectorAll('button')].find(b=>b.textContent.includes('Inventory & Receiving'));if(target){const flag=document.createElement('strong');flag.textContent=` ⚠ ${qty} to reorder`;flag.style.color='#a94d00';target.append(flag);}}}catch(_){}
     }else{
       accountingNav(section);
@@ -13985,7 +13995,7 @@ return;
     const inPeriod = date => accountingDateInPeriod(date,periodState);
     window.__doorksAcctInPeriod=inPeriod;
     const host=workspaceBody.querySelector('#acct_content');host.classList.add('pds-accounting-content');
-    if(isOverview || ['statements','receivables','receipts'].includes(section)){
+    if(isOverview || ['statements','receivables','receipts','qb-paid'].includes(section)){
       const periodBar=document.createElement('div');periodBar.className='card';periodBar.style.cssText='display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0';
       periodBar.classList.add('pds-report-period');
       periodBar.innerHTML='<strong>Reporting period</strong><select class="input" id="acct_period_mode"><option value="month">Month</option><option value="year">Year</option><option value="custom">Custom period</option><option value="all">All time</option></select><input class="input" id="acct_period_month" type="month"/><input class="input" id="acct_period_start" type="date"/><span>to</span><input class="input" id="acct_period_end" type="date"/>';
@@ -14002,6 +14012,18 @@ return;
       periodBar.querySelector('span').style.display=periodState.mode==='custom'?'':'none';
     }
     try {
+      if(section==='qb-paid'){
+        const {items}=await fetchJSON('/accounting/quickbooks-paid');
+        const search=document.createElement('input');search.className='input';search.type='search';search.placeholder='Search customer, job or invoice';search.setAttribute('aria-label',search.placeholder);
+        const stats=document.createElement('p'),list=document.createElement('div');
+        const money=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
+        const draw=()=>{const q=search.value.trim().toLowerCase();
+          const rows=items.filter(r=>inPeriod(r.paid_date) && [r.customer,r.job_number,r.number,r.local].some(v=>String(v).toLowerCase().includes(q)));
+          stats.textContent=rows.length+' paid invoices · '+money(rows.reduce((sum,r)=>sum+Math.round(Number(r.amount)*100),0));
+          list.replaceChildren();for(const r of rows){const row=document.createElement('p');row.textContent=r.customer+' · QB #'+r.number+' · '+r.local+(r.job_number?' · Job '+r.job_number:'')+' · '+money(Math.round(Number(r.amount)*100))+' · Paid '+r.paid_date;list.append(row);}
+          if(!rows.length)list.textContent=q?'No matching invoices.':'Verified payments appear here after a QuickBooks Web Connector refresh.';};
+        host.replaceChildren(search,stats,list);search.oninput=draw;draw();return;
+      }
       if(["receipts","statements"].includes(section))await fetchJSON('/accounting/review/match-receipts',{method:'POST'});
       if (["stock","statements","receivables"].includes(section)) {
         await renderAccountingRecords(section, host, recordId);
@@ -14248,12 +14270,6 @@ return;
           pendingAction.textContent=window.__pdsShowPendingOnly?'🔔 Pending ('+pending.length+') · Clear':'🔔 Authorize ('+pending.length+')';draw();};
         receiptActions.prepend(pendingAction);
         search.addEventListener("input",draw);draw();
-      } else if (section === "categories") {
-        make("h3", "Expense categories");make("p", "Add categories here. Existing receipts retain their saved category.");
-        const list=make("div",categories.join(" • "));list.style.marginBottom="12px";
-        const input=document.createElement("input");input.className="input";input.placeholder="New category";host.appendChild(input);
-        const add=document.createElement("button");add.className="btn btn-orange";add.textContent="Add Category";host.appendChild(add);
-        add.addEventListener("click",async()=>{const name=input.value.trim();if(!name||categories.some(c=>c.toLowerCase()===name.toLowerCase()))return;try{await fetchJSON("/receipts/categories",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({items:[...categories,name]})});renderAccountingView("categories");}catch(e){alert(e.message||e);}});
       } else {
         make("h3", section==="stock"?"Inventory & Intake":"Accounts Receivable");
         make("p", section==="stock"?"Coming in the next accounting phase: packing-slip scanning, quantities received, supplier and PO tracking. No inventory quantities have been inferred from receipts.":"Coming in the next accounting phase: invoice balances, payment tracking and aging. Existing invoices have not been treated as paid or unpaid without payment records.");
@@ -18507,7 +18523,7 @@ function serializeDocItems(items, laborOnly) {
       if(activePlatform==='pds' && docType==='estimate'){
         const flags=pricing.document_flags||{freight:true,estimate_threshold:5000};
         const requiredFreight=ctx?.mosesDraft?.freight_review==='required' && !items.some(it=>String(it.code).toUpperCase()==='FREIGHT' && Number(it.qty)>0 && Number(it.rate)>0);
-        const decision=await PDSReview635.reviewEstimate(enteredDocItems(),apiListParts,docType,flags.freight,requiredFreight);
+        const decision=await PDSReview635.reviewEstimate(enteredDocItems(),apiListParts,docType,flags.freight,requiredFreight,flags);
 
         if(decision===null)return;
         for(const change of decision){
@@ -19292,27 +19308,46 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       {icon:'👥',label:'Customer & Contact Directory',description:'Review business contacts used in estimates, invoices and approved notifications.',open:()=>renderCustomersView()},
       {icon:'📎',label:'Business Documents',description:'Upload categorized records without issuing a numbered document.',open:()=>renderDocumentVault('pds','',renderPdsBusinessSettingsHub,'business')}
     ]);
+    showEstimateReminders(el('pdsBusinessSettingsBack'));
+    el('pdsBusinessSettingsBack').onclick=renderEstimatePage;
+  }
+
+  function showEstimateReminders(anchor){
     if(isOfficeUser()){
       const form=document.createElement('form');form.className='card';
-      form.innerHTML='<h3>Document save reminders</h3><label><input name="freight" type="checkbox"> Ask about freight for parts that may need shipping</label><p><label>Flag estimates over ($, including tax)<input class="input" type="number" name="threshold" min="0" max="999999999" step=".01" placeholder="Off"></label></p><button type="submit" class="btn" disabled>Save reminders</button> <small role="status"></small>';
-      el('pdsBusinessSettingsBack').before(form);
-      const {freight,threshold}=form.elements,save=form.querySelector('button'),info=form.querySelector('small');
-      apiGetPricing().then(p=>{freight.checked=p.document_flags.freight;threshold.value=p.document_flags.estimate_threshold??'';save.disabled=false;}).catch(err=>info.textContent=err.message);
+      form.innerHTML='<h3>Estimate reminders</h3><label><input name="freight" type="checkbox"> Ask about freight for parts that may need shipping</label><p><label>Standard freight ($)<input name="standard" class="input" type="number" min=".01" max="999999" step=".01" required></label> <label>Oversize freight ($)<input name="oversize" class="input" type="number" min=".01" max="999999" step=".01" required></label></p><p><label>Flag estimates over ($, including tax)<input class="input" type="number" name="threshold" min="0" max="999999999" step=".01" placeholder="Off"></label></p><button type="submit" class="btn" disabled>Save reminders</button> <small role="status"></small>';
+      anchor.before(form);
+      const {freight,threshold,standard,oversize}=form.elements,save=form.querySelector('button'),info=form.querySelector('small');
+      apiGetPricing().then(p=>{standard.value=p.document_flags.freight_standard??35;oversize.value=p.document_flags.freight_oversize??50;freight.checked=p.document_flags.freight;threshold.value=p.document_flags.estimate_threshold??'';save.disabled=false;}).catch(err=>info.textContent=err.message);
       form.onsubmit=async e=>{e.preventDefault();save.disabled=true;
-        try{await fetchJSON('/pricing/document-flags',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({freight:freight.checked,estimate_threshold:threshold.value===''?null:threshold.valueAsNumber})});info.textContent='Reminders saved.';}
+        try{await fetchJSON('/pricing/document-flags',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({freight:freight.checked,freight_standard:standard.valueAsNumber,freight_oversize:oversize.valueAsNumber,estimate_threshold:threshold.value===''?null:threshold.valueAsNumber})});info.textContent='Reminders saved.';}
         catch(err){info.textContent=err.message;}finally{save.disabled=false;}
       };
     }
-    el('pdsBusinessSettingsBack').onclick=renderEstimatePage;
   }
 
   function renderPdsAccountingSettingsHub(){
     setNavActive(navAccounting);setActiveChip('Office Flow');setWorkspace('Accounting Settings');clearWorkspaceActions();
     workspaceBody.innerHTML='<section class="card" style="max-width:1050px;margin:auto"><h2>⚙️ PDS Accounting Settings</h2><p class="hint">Manage receipt authorization and expense categories.</p><div id="pdsAccountingSettingsCards"></div><button type="button" class="btn" id="pdsAccountingSettingsBack">← Accounting Hub</button></section>';
     makeHubCards(el('pdsAccountingSettingsCards'),[
-      {icon:'🏷️',label:'Expense Categories',description:'Manage the categories used in receipts and expenses.',open:()=>renderAccountingView('categories')},
       {icon:'🧾',label:'Receipt Controls',description:'Review office authorization and saved receipts.',open:()=>renderAccountingView('receipts')}
     ]);
+    const anchor=el('pdsAccountingSettingsBack');
+    const group=document.createElement('details');group.className='card';
+    group.innerHTML='<summary>Expense categories</summary><p class="hint">Categories available when coding receipts and expenses.</p><input class="input" type="search" aria-label="Find expense category" placeholder="Find a category"><ul></ul><form><label>New category <input class="input" required maxlength="100"></label> <button class="btn">Add category</button></form><p role="status"></p>';
+    anchor.before(group);
+    const search=group.querySelector('[type=search]'),list=group.querySelector('ul'),form=group.querySelector('form'),status=group.querySelector('[role=status]');
+    let names=[];
+    const draw=()=>{list.replaceChildren();for(const name of names.filter(n=>n.toLowerCase().includes(search.value.trim().toLowerCase())).sort((a,b)=>a.localeCompare(b))){
+      const li=document.createElement('li');li.textContent=name;list.append(li);
+    }if(!list.childElementCount)list.textContent='No matching categories.';};
+    search.oninput=draw;
+    group.ontoggle=async()=>{if(group.open)try{names=(await fetchJSON('/receipts/categories')).items||[];draw();}catch(e){status.textContent=e.message;}};
+    form.onsubmit=async e=>{e.preventDefault();const value=form.querySelector('input').value.trim();if(!value)return;
+      const button=form.querySelector('button');button.disabled=true;
+      try{const data=await fetchJSON('/accounting/expense-category',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:value})});
+        names=data.items;form.reset();search.value='';draw();status.textContent='Category available.';}catch(err){status.textContent=err.message;}finally{button.disabled=false;}};
+    showEstimateReminders(anchor);
     accountingNav('settings');
     el('pdsAccountingSettingsBack').onclick=()=>renderAccountingView('hub');
   }

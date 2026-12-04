@@ -28,6 +28,8 @@ def update_pricing(data: PricingUpdate, request: Request):
     return {"ok": True}
 
 class DocumentFlags(BaseModel):
+    freight_standard: float = Field(default=35, gt=0, le=999999, allow_inf_nan=False)
+    freight_oversize: float = Field(default=50, gt=0, le=999999, allow_inf_nan=False)
     freight: StrictBool
     estimate_threshold: float | None = Field(ge=0, le=999999999, allow_inf_nan=False)
 
@@ -36,5 +38,5 @@ class DocumentFlags(BaseModel):
 def update_document_flags(data: DocumentFlags, request: Request):
     from app.routers.pds_scheduling import _dispatcher
     _dispatcher(request)
-    request.app.state.pricing_store.save({"document_flags": data.model_dump()})
+    request.app.state.pricing_store.save({"document_flags": data.model_dump(exclude_unset=True)})
     return data

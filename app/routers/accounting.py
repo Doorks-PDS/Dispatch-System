@@ -173,6 +173,33 @@ def invoice_register(request: Request, x_api_key: Optional[str] = Header(None)):
     return {'invoices': accounting_invoice_register(request)}
 
 
+@router.get('/quickbooks-paid')
+def quickbooks_paid(request: Request, x_api_key: Optional[str] = Header(None)):
+    from app.services.pds_paid_invoices import paid_records
+    require_office(request, x_api_key)
+    return {'items': paid_records(request)}
+
+
+@router.post('/expense-category')
+def add_expense_category(request: Request, payload: dict, x_api_key: Optional[str] = Header(None)):
+    from app.routers.receipts import _categories_path, get_categories
+    from app.services.file_transaction import file_transaction, atomic_write_text
+    require_office(request, x_api_key)
+    value = payload.get('name')
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 100:
+        raise HTTPException(422, 'Enter a category name of 1–100 characters.')
+    name = value.strip()
+    path = _categories_path(request)
+    with file_transaction(path):
+        items = get_categories(request, x_api_key)['items']
+        if name.casefold() not in {item.casefold() for item in items}:
+            if len(items) >= 100:
+                raise HTTPException(422, 'The category list is full.')
+            items = [*items, name]
+            atomic_write_text(path, json.dumps(items, indent=2))
+    return {'items': items}
+
+
 @router.get('/{kind}')
 def listing(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
     require_office(request,x_api_key)

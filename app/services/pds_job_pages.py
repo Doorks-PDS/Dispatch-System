@@ -195,4 +195,12 @@ def history_page(request, query, page):
                 job["qb_documents"] = references[job["id"]]
     else:
         refs.annotate_jobs(request, jobs)
+    from app.services.pds_paid_invoices import paid_records
+    ids = {j['id'] for j in jobs if j.get('source') == 'CURRENT' and j.get('qb_documents')}
+    if ids:
+        paid = {(r['job_id'], r['local'], r['number']):r for r in paid_records(request, ids)}
+        for j in jobs:
+            if j.get('source') == 'CURRENT' and j.get('qb_documents'):
+                j['qb_documents'] = [dict(ref, paid_as_of=p['as_of']) if ref['kind']=='invoice'
+                    and (p:=paid.get((j['id'],ref['local'],ref['number']))) else ref for ref in j['qb_documents']]
     return dict(**info, jobs=jobs)

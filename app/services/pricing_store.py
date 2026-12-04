@@ -133,5 +133,7 @@ class PricingStore:
     def save(self, data):
         current = self.load() if self.path.exists() else dict(DEFAULTS)
         if isinstance(data, dict):
+            if "document_flags" in data:
+                data = dict(data, document_flags={**current["document_flags"], **data["document_flags"]})
             current.update(data)
         atomic_write_text(self.path, json.dumps(current, indent=2))

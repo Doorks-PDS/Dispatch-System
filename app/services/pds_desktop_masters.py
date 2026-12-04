@@ -469,9 +469,7 @@ def setup_invoice(request, number, pay_url):
 
 def follow_confirmed_invoices(request, record):
     """Discover already confirmed transactions for read-only portal balances."""
-    from app.services.pds_customer_portal import origin
-
-    if not origin() or not directory.summary(record)["run"]:
+    if not directory.summary(record)["run"]:
         return
     scope = directory.company_scope(record)
     table = record.setdefault("portal_invoices", {})
@@ -749,7 +747,9 @@ def consume(request, record, session, response, hresult):
                     payments.append(
                         dict(date=day, amount=money(abs(Decimal(link.findtext("Amount") or "NaN"))))
                     )
-            row.update(balance=amount, payments=payments, as_of=directory.now(), error="")
+            from app.services.pds_paid_invoices import settled_amount
+            row.update(balance=amount, payments=payments, as_of=directory.now(), error="",
+                       settled_amount=settled_amount(ret, amount, payments))
             from app.services.pds_materials_deposit import apply_payment
             apply_payment(request, record, row)
         else:

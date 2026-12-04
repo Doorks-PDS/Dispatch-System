@@ -72,7 +72,7 @@
     }).catch(()=>{});
     return box;
   }
-  function estimateChecks(lines,catalog) {
+  function estimateChecks(lines,catalog,rates={}) {
     const rows=lines.filter(l=>Number(l.qty)>0), suggestions=[], notes=[];
     const code=l=>String(l.code||'').trim().toUpperCase();
     const freight=l=>code(l)==='FREIGHT'||/\b(?:freight|shipping)(?: surcharge| charge)?$/i.test(l.description||'');
@@ -106,13 +106,13 @@
       }
       const oversize=Number(part?.ship_weight_lb)>=20 || Math.max(...["ship_length_in","ship_width_in","ship_height_in"].map(k=>Number(part?.[k])||0))>=36;
       const medium=oversize || /\b(?:operator|heavy|large|oversize|commercial closer|automatic door drive)\b/i.test(text);
-      rate=Math.max(rate,medium?50:35);
+      rate=Math.max(rate,medium?(rates.freight_oversize??50):(rates.freight_standard??35));
       reasons.push(description+(part?.stock_on_hand==null?' (stock unverified)':' (short on stock)'));
     }
     if(rate && !rows.some(l=>freight(l)&&Number(l.rate)>0))suggestions.push({code:'FREIGHT',qty:1,rate,label:'Add $'+rate+' estimated freight',reasons});
     return {suggestions,notes};
   }
-  async function reviewEstimate(lines,lookup,kind="estimate",askFreight=true,requiredFreight=false) {
+  async function reviewEstimate(lines,lookup,kind="estimate",askFreight=true,requiredFreight=false,rates={}) {
     if(kind==='invoice' && !askFreight && !requiredFreight)return [];
     const parts=lines.filter(l=>l.kind==='part'&&Number(l.qty)>0);
     const terms=[...new Set(parts.map(l=>l.code||l.description).filter(Boolean))];
@@ -120,7 +120,7 @@
     await Promise.all(terms.map(async q=>{
       try{for(const p of await lookup({q,limit:150}))catalog.set(p.id,p);}catch{/* Missing evidence is shown as stock unverified. */}
     }));
-    const checks=estimateChecks(lines,[...catalog.values()]);
+    const checks=estimateChecks(lines,[...catalog.values()],rates);
     const suggestions=checks.suggestions.filter(s=>s.code==='FREIGHT'?askFreight:kind==='estimate');
     const notes=askFreight?checks.notes:[];
     if(requiredFreight && !suggestions.some(s=>s.code==='FREIGHT'))suggestions.push({code:'FREIGHT',qty:1,rate:null});

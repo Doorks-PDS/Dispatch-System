@@ -177,10 +177,9 @@ async def update_categories(request: Request, x_api_key: Optional[str] = Header(
     if not items:
         raise HTTPException(400, "At least one category is required")
     path = _categories_path(request)
-    with _lock:
-        temp = path.with_suffix(".tmp")
-        temp.write_text(json.dumps(items, indent=2), encoding="utf-8")
-        temp.replace(path)
+    from app.services.file_transaction import file_transaction, atomic_write_text
+    with file_transaction(path):
+        atomic_write_text(path, json.dumps(items, indent=2))
     return {"ok": True, "items": items}
 
 

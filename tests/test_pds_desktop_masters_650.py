@@ -240,7 +240,7 @@ def test_invoice_payment_balance_roundtrip(client, ready):
         == 422
     )
     assert client.post(BASE + "/portal-invoice", json=payload).is_success
-    for balance, party in [("57.75", "cu1"), ("0.00", "cu1"), ("0.00", "other")]:
+    for balance, party, payment in [("57.75", "cu1","50.00"), ("0.00", "cu1","50.00"), ("0.00","cu1","107.75"), ("0.00", "other","107.75")]:
         ticket, progress = begin(client, auth)
         query = send(client, ticket)
         assert query.findtext("TxnID") == "t-104" and query.findtext("IncludeLinkedTxns") == "true"
@@ -248,17 +248,26 @@ def test_invoice_payment_balance_roundtrip(client, ready):
         ret = element(
             rs, "InvoiceRet", dict(fields, BalanceRemaining=balance, CustomerRef={"ListID": party})
         )
-        element(ret, "LinkedTxn", dict(TxnType="ReceivePayment", TxnDate=DAY, Amount="-50.00"))
+        element(ret, "LinkedTxn", dict(TxnType="ReceivePayment", TxnDate=DAY, Amount="-"+payment))
         assert accept(client, ticket, rs) == "100"
         close(client, ticket)
         rec = json.loads((client.app.state.data_dir / "pds_quickbooks_desktop.json").read_text())["items"]
         saved = next(iter(rec["portal_invoices"].values()))
         assert saved["balance"] == (balance if party == "cu1" else None)
-        assert saved["payments"] == ([dict(date=DAY, amount="50.00")] if party == "cu1" else [])
+        assert saved["payments"] == ([dict(date=DAY, amount=payment)] if party == "cu1" else [])
         from types import SimpleNamespace
         from app.services import pds_customer_portal as portal
 
         doc = client.app.state.documents_store.get_document(number + ".pdf")
+        from app.services.pds_paid_invoices import paid_records
+        office = SimpleNamespace(app=client.app, session={'active_platform':'pds'},
+                state=SimpleNamespace(auth_user={'id':'office'}, auth_role='office'))
+        paid = paid_records(office)
+        assert bool(paid) == (balance=='0.00' and payment=='107.75' and party=='cu1')
+        if paid:
+            assert (paid[0]['local'], paid[0]['number'], paid[0]['amount'])==(number,'006240','107.75')
+            office.state.auth_role='tech'
+            assert paid_records(office)==[]
         public = portal.invoice_data(SimpleNamespace(app=client.app), doc, customer["id"])
         if party == "cu1":
             assert public["balance"] == balance and public["payments"] == saved["payments"]
