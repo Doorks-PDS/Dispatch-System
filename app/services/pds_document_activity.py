@@ -348,5 +348,7 @@ def report(request, month):
             'estimates_approved': sum(item['kind'] == 'estimate' and item['approved'] for item in items),
             'saved_unconfirmed': sum(not item['sent'] for item in items),
         },
+        'dashboard_warnings': [f'{warnings[key]} {message}' for key, message in warning_text.items()
+                               if warnings[key] and key not in {'unindexed', 'attribution', 'pdf'}],
         'warnings': [f'{warnings[key]} {message}' for key, message in warning_text.items() if warnings[key]],
     }

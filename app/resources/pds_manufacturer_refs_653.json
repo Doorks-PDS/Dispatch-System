@@ -157,5 +157,87 @@
     "origin": "manufacturer_link",
     "source_class": "official_public_manufacturer",
     "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "d9d8f09650c32e3637ed693692d76b2b2523b2f8538a5a2c2cc4e727ad8c53c1",
+    "source_url": "https://us.allegion.com/content/dam/allegion-us-2/web-documents-2/InstallInstructions/LCN_4040XP_Series_EDA_Installation_Instructions_107163.pdf",
+    "page_count": 2,
+    "byte_size": 608389,
+    "manufacturer": "LCN",
+    "title": "4040XP EDA arm installation \u00b7 push side",
+    "document_type": "installation_manual",
+    "document_number": "28267",
+    "models": [
+      "4040XP",
+      "4041DA",
+      "4040XP EDA"
+    ],
+    "notes": "Extra duty parallel arm installation. Check the arm and shoe against the template.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "c9e0618e9f0f01e679cf9dc9bcc9eaedc2114115b72c9ed515d3f72f5ca9230e",
+    "source_url": "https://us.allegion.com/content/dam/allegion-us-2/web-documents-2/InstallInstructions/LCN_1461_Series_P.A._Mounting_Installation_Instructions_107155.pdf",
+    "page_count": 1,
+    "byte_size": 720093,
+    "manufacturer": "LCN",
+    "title": "1461 surface closer \u00b7 parallel arm mounting",
+    "document_type": "installation_manual",
+    "document_number": "28012",
+    "models": [
+      "1461",
+      "1461 P.A."
+    ],
+    "notes": "Parallel arm template for the 1461 surface mounted closer.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "6777e202c9c5090099e6974602cb643092c0f6b904001b04ea3885168ba6a166",
+    "source_url": "https://us.allegion.com/content/dam/allegion-us-2/web-documents-2/InstallInstructions/LCN_1460_Series_CUSH_Installation_Instructions_109695.pdf",
+    "page_count": 3,
+    "byte_size": 472864,
+    "manufacturer": "LCN",
+    "title": "1461 CUSH arm installation",
+    "document_type": "installation_manual",
+    "document_number": "28014",
+    "models": [
+      "1461",
+      "1461 CUSH"
+    ],
+    "notes": "CUSH configuration. Identify the arm before selecting a template.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
+  },
+  {
+    "id": "8580223478985618410f62bf83412f10fb0a5ecb4ceed8ac19b78e2cc5ef50a3",
+    "source_url": "https://us.allegion.com/content/dam/allegion-us-2/web-files/von-duprin-/installation-documents/Von_Duprin_98_99_Series_Rim_Exit_Device_Installation_Instructions_107600.pdf",
+    "page_count": 8,
+    "byte_size": 3919464,
+    "manufacturer": "Von Duprin",
+    "title": "98/99 rim exit device installation",
+    "document_type": "installation_manual",
+    "document_number": "911373-00",
+    "models": [
+      "98/99 Rim",
+      "98 Rim",
+      "99 Rim",
+      "98/99-F",
+      "CD98/99",
+      "QEL98/99",
+      "HH/HW98/99"
+    ],
+    "notes": "Rim device models listed on page one. Confirm the series and variant on the device.",
+    "checked_date": "2026-12-03",
+    "origin": "manufacturer_link",
+    "source_class": "official_public_manufacturer",
+    "text_status": "Manufacturer PDF \u00b7 retrieved on request"
   }
 ]

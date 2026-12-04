@@ -1,11 +1,15 @@
 """Receive a caller-confirmed intake from the PDS voice agent."""
 import hashlib
+import io
+import json
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
 import os
 import re
 import secrets
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from app.services.pds_sick_leave import office_today
@@ -41,8 +45,7 @@ class IntakeCall(BaseModel):
     args: Intake
 
 
-@router.post("/intake")
-def intake(payload: IntakeCall, request: Request, authorization: str = Header(default="")):
+def confirmed_fields(payload: IntakeCall, authorization: str):
     secret = os.getenv("PDS_PHONE_INTAKE_SECRET", "").strip()
     agent_id = os.getenv("PDS_PHONE_AGENT_ID", "").strip()
     if len(secret) < 32 or not agent_id:
@@ -51,15 +54,40 @@ def intake(payload: IntakeCall, request: Request, authorization: str = Header(de
         raise HTTPException(403, "Phone intake credential was not accepted.")
     if not payload.args.confirmed:
         raise HTTPException(422, "Read back the details and ask the caller to confirm.")
-    fields = payload.args.model_dump(exclude={"confirmed"})
+    return payload.args.model_dump(exclude={"confirmed"})
+
+
+@router.post("/practice-intake")
+def practice(payload: IntakeCall, authorization: str = Header(default="")):
+    fields = confirmed_fields(payload, authorization)
+    return {"practice": True, "saved": False, "appointment_confirmed": False, "readback": fields}
+
+
+def directory_ids(request, fields):
+    # Keep the caller's wording and callback; staff directory details stay inside Doorks.
+    from app.services.moses_intake_directory import address_key, resolve
+    candidate = dict(fields)
+    resolve(request, {"fields": candidate}, fields)
+    if address_key(candidate["address"]) != address_key(fields["address"]):
+        candidate.pop("address_id", None)
+    return {k: candidate[k] for k in ("customer_id", "address_id", "contact_id") if candidate.get(k)}
+
+
+@router.post("/intake")
+def intake(payload: IntakeCall, request: Request, authorization: str = Header(default="")):
+    fields = confirmed_fields(payload, authorization)
     # One confirmed intake per call. CalendarStore checks this key inside its write transaction.
     key = "pds-phone-" + hashlib.sha256(payload.call.call_id.encode()).hexdigest()
     actor = {"created_by":"pds-phone", "created_by_name":"Moses · phone",
              "last_modified_by":"pds-phone", "last_modified_by_name":"Moses · phone"}
+    digest = hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     job = request.app.state.calendar_store.create_job(
-        {**fields, **actor, "date":office_today().isoformat()}, intake_id=key)
+        {**fields, **directory_ids(request, fields), **actor, "date":office_today().isoformat()},
+        intake_id=key, intake_digest=digest)
     # Subsequent corrections or a second site on the same call require office follow-up.
-    if any(str(job.get(k) or "") != str(v) for k, v in fields.items()):
+    original = job.get("reception_intake_digest")
+    same_request = original == digest if original else all(str(job.get(k) or "") == v for k, v in fields.items())
+    if not same_request:
         raise HTTPException(409, "A different intake already exists for this call. Transfer to the office for changes.")
     return {"saved":True, "reference":job["job_number"], "kind":job["kind"], "appointment_confirmed":False}
 
@@ -73,3 +101,22 @@ def office_status(request: Request):
     jobs.sort(key=lambda job: job.get("created_at", ""), reverse=True)
     return {"configured": configured, "received": len(jobs), "recent": [
         {key: job.get(key, "") for key in ("id","job_number","customer","kind","date")} for job in jobs[:12]]}
+
+def starter_bytes():
+    folder = Path(__file__).resolve().parents[1] / "resources" / "pds_receptionist"
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as kit:
+        for name in ("START-HERE.md", "moses-prompt.txt"):
+            kit.write(folder / name, name)
+        kit.writestr("function-parameters.json", json.dumps(Intake.model_json_schema(), indent=2))
+    return buffer.getvalue()
+
+
+@router.get("/starter.zip")
+def starter(request: Request):
+    from app.routers.pds_customer_portal import office
+    office(request)
+    return Response(starter_bytes(), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="Moses-Receptionist-Starter.zip"',
+        "Cache-Control": "private, no-store"
+    })

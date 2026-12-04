@@ -180,7 +180,7 @@ def test_unconfirmed_po_changes_no_order_or_job(tmp_path,monkeypatch):
     assert json.loads(path.read_text())[0]["status"]=="Draft"
     assert req.app.state.calendar_store.get_job(job["id"])["status"]=="Dispatch"
 
-def test_november_report_groups_signoffs_and_actual_po_sends(november):
+def test_november_report_groups_signoffs_and_counts_purchase_orders_once(november):
     data=november
     data.docs.append(dict(type="signoff",filename="sample-signoff.pdf",number="SO-21",
                           completed_by="Jason Brewster + Additional Techs Onsite",created_at="2026-11-14"))
@@ -190,10 +190,16 @@ def test_november_report_groups_signoffs_and_actual_po_sends(november):
     row=dict(id="po-mail",platform="pds",state="sent",record_id="local-po",completed_at="2026-11-12",
              decided_by="user-jason",snapshot=dict(number="PO-00101",vendor="Sample supply"))
     ledger.write_text(json.dumps([row,{**row,"id":"pending","state":"pending"}]))
+    orders=data.directory/"pds_purchase_orders/records.json"
+    orders.parent.mkdir(exist_ok=True)
+    orders.write_text(json.dumps([dict(id="local-po",po_number="PO-00101",created_at="2026-11-10",
+                                      created_by_id="user-jason",vendor="Sample supply")]))
     result=pds_employee_work.report(data.request,"2026-11")
     entries=[(r["kind"],r["employee"]) for r in result["supporting"]]
     assert entries.count(("Sign-off","Jason Brewster"))==1
-    assert entries.count(("Purchase order sent","Jason Brewster"))==1
+    assert not any(kind.startswith("Purchase order") for kind,_ in entries)
+    assert result["totals"]["purchase_orders"] == 1
+    assert [(r["number"],r["employee"]) for r in result["purchase_orders"]] == [("PO-00101","Jason Brewster")]
     assert not any("additional tech" in name.lower() for _,name in entries)
 
 

@@ -24,6 +24,8 @@ if not s.users_store.get_by_username('officeqa'):
  s.address_store.create({'customer_id':c['id'],'company_name':c['company_name'],'address':'9191 Town Center Drive, San Diego, CA'})
  other=s.crm_store.create_customer({'company_name':'Other QA Company'})
  s.crm_store.create_contact({'customer_id':other['id'],'name':'Other Caller','email':'other@example.test'})
+ for address,opening in [('10 Test St, Suite 1','Door 10'),('10 Test Street, Suite 1','Door 2'),('10 Test Street, Suite 2','Rear entrance')]:
+  s.door_logs_store.create({'customer':'Test Property Group','address':address,'door_location':opening,'door_type':'Storefront','model':'Fixture model'})
  for name in ['Futuristics Machine','Lloyd Pest Control']:
   s.calendar_store.create_job({'customer':name,'date':'2026-12-07','address':'24 Test Drive'})
 uvicorn.run(app,host='127.0.0.1',port=int(__import__("sys").argv[1]),log_level='warning')
@@ -112,6 +114,59 @@ def check(base, chrome, screenshots):
         page.get_by_text('Moses Receptionist',exact=True).last.click()
         page.get_by_text('Phone provider setup required.',exact=False).wait_for()
         print('Office receptionist page shows the actual disconnected state.',flush=True)
+        desk=page.locator('.pds-phone-desk')
+        desk.locator('summary').click()
+        starter=request.get(base+'/pds-phone/starter.zip')
+        assert starter.ok and starter.body().startswith(b'PK')
+        test_call={'name':'submit_intake','call':{'call_id':'fixture-browser','agent_id':'agent_local'},'args':{
+            'customer':'QA Caller','kind':'dispatch','address':'123 Fixture Rd','phone':'619-555-0190',
+            'contact':'QA Contact','job_notes':'Main entry sticks.','confirmed':True}}
+        # The full server exposes the carrier endpoint independently of a staff login.
+        anonymous=browser.new_context()
+        unauth=anonymous.request
+        assert unauth.get(base+'/pds-phone/starter.zip').status==401
+        assert unauth.get(base+'/pds-phone/status').status==401
+        assert unauth.post(base+'/pds-phone/practice-intake',data=test_call).status==503
+        anonymous.close()
+        if screenshots:page.screenshot(path=str(screenshots/'receptionist-desktop.png'))
+        page.get_by_role('button',name='Door Records',exact=False).first.click()
+        directory=page.locator('#dl_list')
+        directory.locator('summary').filter(has_text='Test Property Group').click()
+        site=directory.locator('details.pds-door-branch').filter(has=page.locator('summary strong',has_text='10 Test St, Suite 1')).last
+        site.locator('summary').first.click()
+        site.locator('.jobrow-name').first.wait_for()
+        assert site.locator('.jobrow-name').all_text_contents()==['Door 2','Door 10'], site.inner_text()
+        assert 'Rear entrance' not in site.inner_text()
+        site.get_by_role('button',name='Edit',exact=True).first.click()
+        assert page.locator('#dl_location').input_value()=='Door 2'
+        page.locator('#dl_editor > summary').click()
+        page.locator('#dl_search').fill('Rear entrance')
+        directory.get_by_text('Rear entrance',exact=True).wait_for()
+        if screenshots:page.screenshot(path=str(screenshots/'door-records-desktop.png'))
+        page.get_by_role('button',name='All Jobs',exact=False).first.click()
+        quick=page.locator('.pds-all-job-read').first
+        quick.wait_for()
+        assert quick.evaluate("(e)=>getComputedStyle(e).backgroundColor")== 'rgba(119, 155, 131, 0.14)'
+        assert page.locator('.pds-job-docrefs').first.locator('span').count()==3
+        quick.click()
+        page.get_by_text('Moses quick read',exact=True).last.wait_for()
+        page.reload(wait_until='domcontentloaded')
+        page.locator('#navDataCenter').click()
+        page.get_by_role('button',name='Employee Activity',exact=True).click()
+        tools=page.locator('.pds-activity-tools');tools.wait_for()
+        unlock=tools.get_by_role('button',name='Unlock admin activity')
+        unlock.wait_for()
+        assert abs(unlock.bounding_box()['y']-tools.locator('summary').bounding_box()['y'])<12
+        tools.locator('summary').click()
+        assert 'lack saved metadata' not in page.locator('.pds-document-activity').inner_text()
+        if screenshots:page.screenshot(path=str(screenshots/'employee-activity-desktop.png'))
+        page.get_by_role('button',name='Business Hub',exact=False).first.click()
+        page.get_by_text('Moses Receptionist',exact=True).last.click()
+        desk.locator('summary').click()
+        page.set_viewport_size({'width':390,'height':844})
+        assert desk.evaluate('(e)=>e.scrollWidth<=e.clientWidth+2')
+        if screenshots:page.screenshot(path=str(screenshots/'receptionist-mobile.png'))
+        print('Verified protected receptionist kit, grouped openings, edit and search, sage Quick Read, and employee summary controls.',flush=True)
         print('JS errors:',errs)
         assert not errs
         browser.close()

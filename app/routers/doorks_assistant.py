@@ -1572,6 +1572,16 @@ def chat_schedule(request: Request, day: str, mode: Literal["day","week"]="day",
 def chat(payload: Message, request: Request):
     platform = allowed(request)
     if platform == 'pds':
+        if re.fullmatch(r"(?:what (?:phone|call) requests came in|(?:open|show|review|list)(?: me)? (?:the |our |recent |confirmed )*(?:moses receptionist|phone requests|phone intake|caller requests|receptionist desk))[?!. ]*", payload.message.strip(), re.I):
+            from app.routers.pds_phone_intake import office_status
+            status = office_status(request)
+            rows = status["recent"][:3]
+            total = status["received"]
+            answer = f"{total} confirmed phone request{'s' if total != 1 else ''} on file."
+            if rows:
+                answer += "\n" + "\n".join(f"{row['job_number']} · {row['customer']}" for row in rows)
+            return {"workspace": "pds", "read_only": True, "answer": answer, "matches": [],
+                    "navigation": [{"label": "Open receptionist", "target": "receptionist"}]}
         from app.services.moses_document_preview import lookup
         result = lookup(request, payload.message, getattr(payload.job_context, "job_id", "") or getattr(payload.task_context, "job_id", ""))
         if result:

@@ -679,6 +679,10 @@ def handle(request, payload):
             state["receipts"]=dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path,json.dumps(state,ensure_ascii=False))
             return answer
+        # A technician can describe moving hardware while dictating completed work.
+        if (t and t["kind"] == "form" and t.get("wait") in {"tech_notes", "recommendations"}
+                and kind == "move" and re.match(r"^(?:(?:we|i) )?(?:moved|shifted|relocated) (?:the |a |an |both )?(?:overhead stop|door|closer|strike|hinge|pivot|header|frame|bracket|lock|rail|arm|sensor|stop)\b", m, re.I)):
+            kind = "form"
         if t and t["kind"]=="dispatch_board" and (not kind or kind in {"schedule","reminder_notes","crew"}):
             kind="dispatch_board"
         if t and t["kind"] in {"crew","reminder_notes"}:
@@ -696,8 +700,12 @@ def handle(request, payload):
             t = None
         if t and t["kind"]==kind=="form" and re.search(r"\b(?:completion|recommendation) (?:form|report)\b",m,re.I) and schedule.NUMBER.search(m):
             t=None
-        if t and t["kind"] == kind == "business_email":
-            t = None
+        if t and t["kind"] == "business_email":
+            from app.services.moses_business_mail import draft_correction
+            if draft_correction(m):
+                kind = "business_email"
+            elif kind == "business_email":
+                t = None
         if t and t["kind"] in {"ticket_pair","supplier_bill"} and upload and kind in {"attachment","ticket_detail","ticket_po","ticket_contact"}:
             kind=t["kind"]
         if t and t["kind"]=="supplier_bill" and t.get("wait")=="details" and re.search(r"(?:supplier\s*[:=]|bill\s*#|total\s*\$)", m, re.I):

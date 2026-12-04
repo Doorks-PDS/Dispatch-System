@@ -912,7 +912,7 @@
         for(const proposal of r.job_proposals||[])window.MosesOffice613?.appendJobProposal?.(history,proposal);
         for(const plan of r.work_plans||[])window.MosesOffice613?.appendWorkPlan?.(history,plan);
         if(!r.schedule_title && ((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length)))mosesJobCards(r.queue_cards,r.matches||[]);
-        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{if(document.body.dataset.platform!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{if(document.body.dataset.platform!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
         if(r.paperwork_changed){
           document.querySelector('[data-personal-paperwork]')?.dispatchEvent(new Event('refresh-paperwork'));
@@ -11895,9 +11895,10 @@ return;
           </div>
           <div class="jobrow-addr">${escapeHtml(j.date || j.date_display || "")} - ${escapeHtml(j.address || "")}</div>
           <div class="pds635-callout">${escapeHtml(j.description || j.job_notes || j.work_performed || j.tech_notes || (j.completion_forms||[]).slice().reverse().find(f=>f?.tech_notes)?.tech_notes || "")}</div>
-          <div class="hint" style="margin-top:6px; font-weight:900;">Estimate: ${formatDocRefDisplay(estimate)} | Invoice: ${formatDocRefDisplay(invoice)} | PO: ${formatDocRefDisplay(j.po_number || j.po_no || "")}</div>
+          <div class="hint pds-job-docrefs"><span>Estimate: ${formatDocRefDisplay(estimate)}</span><span>Invoice: ${formatDocRefDisplay(invoice)}</span><span>PO: ${formatDocRefDisplay(j.po_number || j.po_no || "")}</span></div>
         `;
-        row.append(quickReadButton(j,sourceLabel));
+        const quickRead=quickReadButton(j,sourceLabel);
+        quickRead.classList.add("pds-all-job-read");row.append(quickRead);
         appendJobReferences(row,j);
         row.addEventListener("click", () => openAnyJobCard(j));
         list.appendChild(row);
@@ -15819,19 +15820,30 @@ return;
           const counts=new Map(); for(const row of rows)counts.set(row.kind,(counts.get(row.kind)||0)+1);
           return ['Completion form','Recommendation form','Time card','Time off request','Sign-off','Receipt upload','Packing slip'].filter(k=>counts.has(k)).map(k=>[k,counts.get(k)]);
         }
-        const breakdown=make("details",undefined,"document-activity-breakdown");
-        const metrics=make("div",undefined,"document-activity-summary");
-        breakdown.append(make("summary","Supporting activity · "+(report.supporting||[]).length),metrics);
-        for(const [kind,count] of workCounts(report.supporting||[])){
-          const stat=make('div',undefined,'document-activity-stat');stat.dataset.metric='supporting';
-          stat.append(make('span',kind,'hint'),make('strong',count));metrics.append(stat);
+        const officeView=["office","office_admin"].includes(currentUser?.role);
+        const adminUpload=row=>["Receipt upload","Packing slip"].includes(row.kind);
+        const fieldRows=(report.supporting||[]).filter(row=>!officeView||!adminUpload(row));
+        function activityDetails(title,rows){
+          const section=make("details",undefined,"document-activity-breakdown");
+          const metrics=make("div",undefined,"document-activity-summary");
+          section.append(make("summary",title+" · "+rows.length),metrics);
+          for(const [kind,count] of workCounts(rows)){
+            const stat=make("div",undefined,"document-activity-stat");stat.dataset.metric="supporting";
+            stat.append(make("span",kind,"hint"),make("strong",count));metrics.append(stat);
+          }
+          if(!rows.length)section.append(make("p","No entries for this month.","hint"));
+          return section;
         }
         const information = make("div", undefined, "document-activity-information");
-        for(const warning of report.warnings||[]){
+        for(const warning of report.dashboard_warnings||[]){
           information.append(make("p",typeof warning==="string"?warning:warning.message||"An activity source needs review.","hint"));
         }
         card.append(heading, summary);
-        if(metrics.childElementCount)card.append(breakdown);
+        const tools=make("div",undefined,"pds-activity-tools");
+        tools.append(activityDetails("Supporting activity",fieldRows));card.append(tools);
+        if(officeView && report.uploads_locked===false){
+          tools.append(activityDetails("Admin activity",(report.supporting||[]).filter(adminUpload)));
+        }
         card.append(information);
         mountTeamTodos(card);
         const groups = new Map();
@@ -15853,9 +15865,9 @@ return;
           supporting.get(item.employee).push(item);
         }
         if(report.uploads_locked){
-          const unlock=make("button","Unlock receipt and packing slip activity","btn");unlock.type="button";
+          const unlock=make("button","Unlock admin activity","btn");unlock.title="View receipt uploads and packing slips";unlock.type="button";
           unlock.onclick=async()=>{if(await unlockReportsAccounting() && ownsView())renderEstimatorTab();};
-          information.append(unlock);
+          tools.append(unlock);
         }
         const ranked = Array.from(groups, ([name, documents]) => ({
           name, documents,
@@ -18983,21 +18995,36 @@ function openEstimateDrawer(job, container = null, ctx = null) {
   }
   async function renderPdsReceptionist(){
     setWorkspace('Moses Receptionist');clearWorkspaceActions();
-    workspaceBody.innerHTML='<section class="card"><button class="btn" data-back>← Business Hub</button><h2>Moses Receptionist</h2><p role="status">Checking phone intake…</p><h3>Call greeting</h3><p>“Thanks for calling Priority Door Systems. I’m Moses, the AI assistant. How can I help, or would you like someone in the office?”</p><h3>Recent confirmed calls</h3><div data-calls></div></section>';
+    workspaceBody.innerHTML=`<section class="card pds-phone-desk">
+      <button class="btn" data-back>← Business Hub</button>
+      <p role="status">Checking phone intake…</p>
+      <details class="pds-phone-setup"><summary>Phone setup &amp; practice calls</summary><div>
+        <p>Let your office phones ring first. Your carrier can confirm whether unanswered calls can forward to a Retell number. Choose a separate direct line for human transfers.</p>
+        <p>Start with a browser rehearsal. Then call the pilot number from a phone to check transfers and voicemail.</p>
+        <div class="pds-phone-links"><a class="btn" href="/pds-phone/starter.zip" download>Download starter kit</a><a href="https://dashboard.retellai.com/" target="_blank" rel="noopener">Open Retell ↗</a></div>
+      </div></details><h3>Recent confirmed calls</h3>
+      <input class="input" type="search" data-find aria-label="Filter recent calls" placeholder="Find a customer or job number" hidden><div data-calls></div></section>`;
     const card=workspaceBody.firstElementChild;
     card.querySelector('[data-back]').onclick=renderEstimatePage;
     const status=card.querySelector('[role=status]');
     try{
       const info=await fetchJSON('/pds-phone/status');
       if(!card.isConnected)return;
-      status.textContent=(info.configured?'Intake credentials configured.':'Phone provider setup required.')+' '+info.received+' confirmed phone tickets received.';
-      const calls=card.querySelector('[data-calls]');
-      if(!info.recent.length)calls.textContent='Confirmed caller requests will appear here for the office to schedule.';
-      for(const row of info.recent){
-        const open=document.createElement('button');open.type='button';open.className='btn';
-        open.textContent=[row.job_number,row.customer,row.date].filter(Boolean).join(' · ');
-        open.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,trigger:open}}));calls.append(open);
-      }
+      status.textContent=(info.configured?'Intake credentials configured.':'Phone provider setup required.')+' '+info.received+' confirmed phone '+(info.received===1?'request.':'requests.');
+      const calls=card.querySelector('[data-calls]'),find=card.querySelector('[data-find]');
+      find.hidden=!info.recent.length;
+      const draw=()=>{
+        calls.replaceChildren();
+        const query=find.value.trim().toLowerCase();
+        const rows=info.recent.filter(row=>[row.customer,row.job_number,row.date].join(' ').toLowerCase().includes(query));
+        if(!rows.length)calls.textContent=query?'No recent calls match.':'Confirmed dispatch requests and sales leads will appear here.';
+        for(const row of rows){
+          const open=document.createElement('button');open.type='button';open.className='btn';
+          open.textContent=[row.customer,row.job_number,row.kind==='sales_lead'?'Sales lead':'Dispatch',row.date].filter(Boolean).join(' · ');
+          open.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,trigger:open}}));calls.append(open);
+        }
+      };
+      find.oninput=draw;draw();
     }catch(error){status.textContent=error.message || 'Could not load phone intake.';}
   }
   function businessEmailCard(){
@@ -19060,15 +19087,25 @@ function openEstimateDrawer(job, container = null, ctx = null) {
 
     const hubIntro=document.createElement('div');hubIntro.className='card pds-office-business-hub';hubIntro.innerHTML='<nav id="pdsBusinessCards" aria-label="Business Hub"></nav>';
     root.append(hubIntro);
-    makeHubCards(hubIntro.querySelector('#pdsBusinessCards'),[
+    const businessGroup=(label,cards)=>{
+      if(!cards.length)return;
+      const section=document.createElement('section'), heading=document.createElement('h3'), body=document.createElement('div');
+      section.className='pds-business-group';heading.textContent=label;section.append(heading,body);
+      hubIntro.querySelector('#pdsBusinessCards').append(section);makeHubCards(body,cards);
+    };
+    businessGroup('Communications',[
       ...businessEmailCard(), ...customerPortalCard(),
       ...(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? [{
         icon:'☎',label:'Moses Receptionist',description:'Check phone intake and recent calls.',open:renderPdsReceptionist
       }] : []),
+    ]);
+    businessGroup('Estimates, invoices & orders',[
       {icon:'📝',label:'Generator',description:'Create estimates, invoices or purchase orders.',open:()=>btnGen.click()},
       {icon:'📋',label:'Estimates',description:'Search and manage saved estimates.',open:()=>btnEst.click()},
       {icon:'🧾',label:'Invoices',description:'Search and manage saved invoices.',open:()=>btnInv.click()},
       {icon:'📦',label:'Purchase Orders',description:'Track orders with suppliers.',open:()=>btnPO.click()},
+    ]);
+    businessGroup('Directories & settings',[
       {icon:'👥',label:'Customers & Contacts',description:'Customer sites and contacts.',open:()=>renderCustomersView()},
       {icon:'🏢',label:'Suppliers',description:'Supplier contacts and terms.',open:()=>renderPdsVendorHub()},
       {icon:'🧰',label:'Parts List',description:'Search parts, prices and preferred suppliers.',open:()=>renderPartsListView()},
@@ -19079,7 +19116,6 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const body = document.createElement("div");
     root.append(businessBack,body);
     businessBack.onclick=()=>{hubIntro.hidden=false;body.hidden=true;businessBack.hidden=true;};
-    hubIntro.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{if([btnGen,btnEst,btnInv,btnPO].some(x=>x===b))return;if(!hubIntro.isConnected)return;/* Non-document links navigate independently. */}));
     tabs.hidden=true;body.hidden=true;
     [btnGen,btnEst,btnInv,btnPO].forEach(b=>b.addEventListener('click',()=>{hubIntro.hidden=true;body.hidden=false;businessBack.hidden=false;}));
 
@@ -20141,7 +20177,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     function matches(item, q) {
       const history = Array.isArray(item.history) ? item.history : [];
       const historyText = history.map(entry => [entry.job_number, entry.technician, entry.date, entry.summary, entry.parts_used, entry.recommendations, entry.door_location, entry.door_type].join(" ")).join(" ");
-      const hay = [item.customer, item.address, item.project, item.job_number, item.door_location, item.door_id, item.door_type, item.manufacturer, item.model, item.serial_number, item.notes, historyText].join(" ").toLowerCase();
+      const hay = [item.customer, item.contact, item.address, item.project, item.job_number, item.door_location, item.door_id, item.door_type, item.manufacturer, item.model, item.serial_number, item.notes, historyText].join(" ").toLowerCase();
       const aliases = {main:'front',back:'rear',street:'st',avenue:'ave',road:'rd',lane:'ln',drive:'dr',suite:'ste'};
       const normalized = value => value.replace(/\b[a-z]+\b/g,word => aliases[word] || word);
       const searchText = normalized(hay);
@@ -20158,12 +20194,14 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         alert(e.message || String(e));
       }
     }
+    const expandedDoors = new Map();
+    let doorIdentities = new Map();
     function renderList() {
       const q = String(card.querySelector("#dl_search").value || "").trim().toLowerCase();
       list.innerHTML = "";
       const filtered = allLogs.filter(item => matches(item, q));
       if (!filtered.length) { list.innerHTML = `<div class="hint">No door records found.</div>`; return; }
-      filtered.forEach(item => {
+      window.PdsDoorDirectory.render(list, filtered, item => {
         const row = document.createElement("div");
         row.className = "jobrow";
         const history = (Array.isArray(item.history) ? item.history.slice() : []).sort((a, b) => String(b.date || b.created_at || "").localeCompare(String(a.date || a.created_at || "")));
@@ -20180,10 +20218,10 @@ function openEstimateDrawer(job, container = null, ctx = null) {
             ${entry.job_id ? `<button class="btn" data-door-history-index="${index}" style="margin-top:7px;">Open source job</button>` : ""}
           </div>`).join("") : `<div class="hint" style="margin-top:8px;">No linked completion-form history yet.</div>`;
         row.innerHTML = `
-          <div class="jobrow-top"><div class="jobrow-name">${escapeHtml(item.customer || "Door Record")}</div><strong>${escapeHtml(item.door_location || item.door_id || "Opening")}</strong></div>
-          <div class="jobrow-addr">${escapeHtml(item.address || "")}</div>
-          <div class="hint">Door: ${escapeHtml(item.door_id || "—")} | ${escapeHtml(item.door_location || "—")} | ${escapeHtml(item.door_type || "—")}</div>
-          <div class="hint">Manufacturer: ${escapeHtml(item.manufacturer || "—")} | Model: ${escapeHtml(item.model || "—")} | Serial: ${escapeHtml(item.serial_number || "—")}</div>
+          <div class="jobrow-top"><div class="jobrow-name">${escapeHtml(item.door_location || item.door_id || "Opening")}</div><strong>${escapeHtml(item.door_type || "")}</strong></div>
+          ${item.contact ? `<div class="jobrow-addr">${escapeHtml(item.contact)}</div>` : ""}
+          ${item.door_id ? `<div class="hint">Door ID · ${escapeHtml(item.door_id)}</div>` : ""}
+          <div class="hint">${escapeHtml([item.manufacturer,item.model && "Model "+item.model,item.serial_number && "Serial "+item.serial_number].filter(Boolean).join(" · "))}</div>
           <div class="hint">${escapeHtml([item.door_weight,item.last_service_date&&"Last serviced "+item.last_service_date,item.last_technician].filter(Boolean).join(" · "))}</div>
           ${item.notes?`<p>${escapeHtml(item.notes)}</p>`:""}
           <details style="margin-top:8px;"><summary style="cursor:pointer; font-weight:800;">Service History (${history.length})</summary>${historyHtml}</details>`;
@@ -20200,8 +20238,8 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           const a=document.createElement('a');a.href='/door-logs/'+encodeURIComponent(item.id)+'/photos/'+encodeURIComponent(photo.id);a.target='_blank';a.rel='noopener';
           const image=document.createElement('img');image.src=a.href;image.alt=photo.name||'Opening photo';image.loading='lazy';a.append(image);photos.append(a);
         }
-        row.append(photos);actions.append(edit, del); row.appendChild(actions); list.appendChild(row);
-      });
+        row.append(photos);actions.append(edit, del); row.appendChild(actions); return row;
+      }, expandedDoors, q, doorIdentities);
     }
     let customers = [];
     function hideCustomerResults() {
@@ -20259,6 +20297,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       try { data = await apiListDoorLogs(); }
       catch(error){ list.textContent="Could not load door records. "+error.message; return; }
       allLogs = Array.isArray(data) ? data : [];
+      doorIdentities = window.PdsDoorDirectory.identities(allLogs);
       customers = await apiListCustomers().catch(() => []);
       knownAddresses = await apiListAddresses({ limit: 1500 }).catch(() => []);
       wireKnownAddressAutofill({ input: card.querySelector("#dl_address"), customerInput: card.querySelector("#dl_customer"), knownAddresses, customerRecords: customers, extraAddresses: customers.map(c => c.address || c.site_address || c.job_address || "").filter(Boolean) });

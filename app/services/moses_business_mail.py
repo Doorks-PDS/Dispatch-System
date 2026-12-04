@@ -130,6 +130,19 @@ def rfq_body(topic):
     return 'Hello,\n\nCould you please quote the following?\n\n'+topic.strip()+'\n\nPlease include pricing, availability and lead time.\n\nThank you,\nPriority Door Systems'
 
 
+def draft_correction(message):
+    # Only a whole addressing command can change a recipient. Leave quoted body text alone.
+    words = re.sub(r"^(?:(?:yeah|yes|wait|actually|no|um+|uh+|i meant|please)\b[,.! ]+)+", "", message.strip(), flags=re.I)
+    if re.fullmatch(r"(?:(?:please )?(?:do not|don't|don’t) send(?: (?:it|that|this|the email|the message))?(?: (?:just )?yet)?|hold on|hold off|wait)[.! ]*", words or message, re.I):
+        return {"hold": True}
+    if re.fullmatch(r"(?:clear|remove) (?:the |all )?(?:cc|copies|cc recipients)[.! ]*", words, re.I):
+        return {"cc": ""}
+    recipient = re.fullmatch(r"(?:send|address) (?:it|this|that|the email|the message) to (.+?)(?: instead)?[.! ]*", words, re.I)
+    if recipient:
+        return {"to": recipient[1]}
+    return {}
+
+
 def advance(request, task, message, confirm):
     from app.services.pds_conversation_tasks import ask, review
     mail.guard(request)
@@ -157,9 +170,14 @@ def advance(request, task, message, confirm):
         if REFERS_TO_FILE.search(message) and not task.get('file'):
             f['await_file'] = True
     else:
+        correction = draft_correction(message)
+        if correction.get("hold"):
+            return ask(task, "edit", "The email is still a draft. Say “show draft” to review it again, or tell me what to change.")
         extra_cc = re.fullmatch(r'(?:please |also |actually[, ]+)*(?:add|include|copy) (.+?) (?:to|on|in) (?:the )?(?:cc|copy list)[.!]?',message,re.I)
         edit = re.match(r'^(?:(?:please|actually)[, ]+)?(?:(?:change|set|replace|update|add)\s+(?:the )?)?(to|recipient|cc|copy|subject|body|message)\s*(?::\s*|\s+to\s+|\s+)(.+)$', message, re.I)
-        if extra_cc:
+        if correction:
+            pending = correction
+        elif extra_cc:
             pending = {'cc':extra_cc[1], 'append_cc':True}
         elif edit:
             field = {'recipient':'to','copy':'cc','message':'body'}.get(edit[1].lower(), edit[1].lower())

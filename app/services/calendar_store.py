@@ -528,7 +528,7 @@ class CalendarStore:
         return self._next_dispatch_job_number(data, date_yyyy_mm_dd)
 
     @transactional
-    def create_job(self, payload: Dict[str, Any], *, intake_id: str = '') -> Dict[str, Any]:
+    def create_job(self, payload: Dict[str, Any], *, intake_id: str = '', intake_digest: str = '') -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -617,6 +617,8 @@ class CalendarStore:
 
         if intake_id:
             job["reception_intake_id"] = intake_id
+            if intake_digest:
+                job["reception_intake_digest"] = intake_digest
         jobs.append(job)
         self._save(data)
         return job
