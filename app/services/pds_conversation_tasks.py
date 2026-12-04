@@ -90,6 +90,10 @@ def intent(message):
     from app.services.moses_reception_intake import COMMAND
     if COMMAND.match(message) and not re.match(r"^(?:please )?open (?:the |this |that )?(?:job|ticket|dispatch)\b", message, re.I):
         return "reception_intake"
+    from app.services import moses_calendar_queue
+    calendar_intent = moses_calendar_queue.intent(message)
+    if calendar_intent:
+        return calendar_intent
     if moves.is_move(message):
         return "move"
     if re.match(r"^(?:(?:please|could you|can you|I (?:want|need) to|need to)\s+)*(?:add|edit|update|change|append)\b",message,re.I) and re.search(
@@ -776,7 +780,7 @@ def handle(request, payload):
             interpreted=True
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
-        schedule_answer = t and t["kind"] in {"warranty_callback", "schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_account", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
+        schedule_answer = t and t["kind"] in {"calendar_placement", "warranty_callback", "schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_account", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
         if t and t.get("wait")=="job" and (schedule.DAY.search(m) or not re.match(r"^(?:who|what|where|show|list)\b",m,re.I)):
             schedule_answer=True
         if lookup and not dialogue.WHY.fullmatch(m) and not dialogue.RECAP.fullmatch(m) and not dialogue.CANCEL.fullmatch(m) and not answering_email and not schedule_answer and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
@@ -824,7 +828,7 @@ def handle(request, payload):
                 guard(request,"pds")
             if target and target.get("owner_role",request.state.auth_role)!=request.state.auth_role:
                 return queue_reply("Your office access changed. Cancel this request and open it again.")
-            if target and target["kind"]=="dispatch_board":
+            if target and target["kind"] in {"dispatch_board","calendar_placement","calendar_queue_list"}:
                 from app.routers.pds_scheduling import _dispatcher
                 _dispatcher(request)
             if resuming:
@@ -837,6 +841,8 @@ def handle(request, payload):
                 t=state["paused"].pop(resume)
                 state["task"]=t
             answer={"answer":t.get("last_question") or "What would you like to change?", "workspace":"pds","task_version":state["version"]+1,"matches":[],"navigation":[]}
+            if t["kind"] in {"calendar_placement","calendar_queue_list"}:
+                answer["dispatch_office"]=True
             if why and t.get("wait"):
                 answer["answer"]=dialogue.reason(t)+"\n"+answer["answer"]
             elif recap and t["kind"]=="reception_intake" and t.get("wait"):
@@ -873,6 +879,7 @@ def handle(request, payload):
         updated_job = None
         paperwork_changed = False
         changed_part = None
+        calendar_office=False
         bill_private=False
         preview_rows=[]
         csv_download=""
@@ -930,7 +937,12 @@ def handle(request, payload):
                 t["inputs"] = (t["inputs"] + [m])[-12:]
             try:
                 from app.services import moses_pds_intake as intake_tasks
-                if t["kind"] == "dispatch_board":
+                if t["kind"] in {"calendar_placement","calendar_queue_list"}:
+                    from app.services import moses_calendar_queue
+                    calendar_office=True
+                    answer=moses_calendar_queue.advance(request,t,m,confirm)
+                    schedule_changed=t.pop("schedule_changed",False)
+                elif t["kind"] == "dispatch_board":
                     from app.services.moses_dispatch_board import advance as build_board
                     answer=build_board(request,t,m,confirm)
                     schedule_changed=t.pop("board_saved",False)
@@ -1145,7 +1157,7 @@ def handle(request, payload):
             response["business_email_id"] = mail_draft_id
         if paperwork_changed:
             response["paperwork_changed"]=True
-        if kind=="dispatch_board" or t and t.get("kind")=="dispatch_board":
+        if calendar_office or kind=="dispatch_board" or t and t.get("kind")=="dispatch_board":
             response["dispatch_office"]=True
         if schedule_changed:
             response["schedule_changed"]=True

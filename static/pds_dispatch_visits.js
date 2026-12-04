@@ -36,7 +36,7 @@
     const head = make('header', 'pds-visit-head');
     const visitSelect = make('select'); visitSelect.setAttribute('aria-label','Select visit day');
     const add = button('+ Visit day', 'visit-add');
-    head.append(make('strong', '', 'Schedule'), visitSelect, add);
+    head.append(make('strong', '', 'Schedule'+(job.job_number?' · #'+job.job_number:'')), visitSelect, add);
     const row = make('div','pds-visit-controls');
     const crew = button('Technician', 'visit-choice'); crew.setAttribute('aria-label','Technicians');
     const dateInput = make('input'); dateInput.type = 'date'; dateInput.required = true;

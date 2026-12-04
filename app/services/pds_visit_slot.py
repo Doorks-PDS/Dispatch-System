@@ -63,7 +63,22 @@ def awaits_crew(job):
         return False
     if job.get("kind","dispatch") != "dispatch" or str(job.get("status","")).strip().lower() not in {"dispatch","new"}:
         return False
+    return lacks_crew_and_slot(job)
+
+
+def lacks_crew_and_slot(job):
     visit = primary_visit(job)
     return not any((visit["employee_ids"],visit["time"],visit["order"], job.get("schedule_visits"),
                     job.get("scheduled_time"),job.get("stop_order"),job.get("planned_employee_id"),
                     job.get("planned_employee_ids")))
+
+def awaits_calendar_date(job):
+    if job.get("calendar_queue_placed_date") or str(job.get("source") or "").upper().startswith("LEGACY"):
+        return False
+    if job.get("scheduled_date") and job["scheduled_date"] != job.get("date"):
+        return False
+    status = str(job.get("status") or "").strip().casefold()
+    kind = job.get("kind", "dispatch")
+    eligible = (kind == "dispatch" and status in {"dispatch", "new"}
+                or kind == "sales_lead" and status in {"sales lead", "new"})
+    return eligible and lacks_crew_and_slot(job)

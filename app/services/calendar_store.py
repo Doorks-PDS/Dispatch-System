@@ -677,6 +677,27 @@ class CalendarStore:
             self._save(data)
 
     @transactional
+    def place_queue_ticket(self, job_id, previous, day, actor, kind, expected_ticket=None):
+        from app.services.pds_visit_slot import awaits_calendar_date
+        data = self._load()
+        job = next((j for j in data["jobs"] if j["id"] == job_id), None)
+        if job is None:
+            raise KeyError(job_id)
+        if job.get("kind", "dispatch") != kind:
+            raise ValueError("The ticket type changed. Refresh the queue.")
+        identity = (job.get("customer") or "Unnamed customer", job.get("address") or "", job.get("job_number") or "")
+        if expected_ticket is not None and tuple(expected_ticket) != identity:
+            raise ValueError("The customer, site or job number changed. Review the ticket again.")
+        if job.get("calendar_queue_placed_date") == day and job.get("date") == day and job.get("status") == "Scheduled":
+            return job
+        if not awaits_calendar_date(job) or job.get("date") != previous:
+            raise ValueError("The ticket's schedule or status changed. Refresh the queue.")
+        self._apply_job_update(data, job_id, {**actor, "date": day, "scheduled_date": day, "status": "Scheduled"})
+        job["calendar_queue_placed_date"] = day
+        self._save(data)
+        return job
+
+    @transactional
     def save_visit(self, job_id, visit_id, fields, expected, actor, *, intake_identity=None):
         """Compare and write a single visit while holding the ticket store lock."""
         job = self.get_job(job_id)
@@ -894,6 +915,8 @@ class CalendarStore:
             j["status"] = _normalize_status(j.get("status"), default_status)
 
         new_status = str(j.get("status") or "")
+        if new_status != old_status and new_status in {"Dispatch", "Sales Lead", "New"}:
+            j.pop("calendar_queue_placed_date", None)
         if old_status == "Quote Sent" and new_status in {"Dispatch", "Parts on Order", "Complete/Quote", "Complete", "Done"}:
             j["approved"] = True
             j["approved_at"] = _now_iso()

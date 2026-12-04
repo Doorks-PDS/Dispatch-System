@@ -72,7 +72,7 @@ def decision(t):
     if not t or not t.get("review"):
         return None
     action = {"warranty_callback":"save warranty return", "reception_intake":"create ticket", "business_email":"send email", "update":"send text" if t["fields"].get("channel")=="sms" else "send email",
-              "send":"send email","move":"move visit","schedule":"save schedule","estimate":"save estimate",
+              "send":"send email","move":"move visit","calendar_placement":"save date","schedule":"save schedule","estimate":"save estimate",
               "invoice":"save draft","purchase_order":"save draft","crew":"send schedules","ticket_po":"update PO","ticket_contact":"update contact",
               "ticket_detail":"update ticket","form":"file form","personal_timecard":"save timecard","personal_leave":"request time off"}.get(t["kind"], "confirm")
     if t["kind"] == "dispatch_board":

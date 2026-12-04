@@ -171,7 +171,7 @@ def check(base, chrome, screenshots):
         assert not errs
         browser.close()
 
-if __name__ == "__main__":
+def run_fixture(server_source, check_browser):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chrome",help="Path to Chromium. Defaults to the Playwright installation.")
     parser.add_argument("--screenshots",type=Path)
@@ -184,7 +184,7 @@ if __name__ == "__main__":
         shutil.copy2(repo/"main.py",run/"main.py")
         for name in ("app","templates","static"):
             (run/name).symlink_to(repo/name,target_is_directory=True)
-        (run/"fixture.py").write_text(FIXTURE_SERVER)
+        (run/"fixture.py").write_text(server_source)
         with socket.socket() as available:
             available.bind(("127.0.0.1",0))
             port=available.getsockname()[1]
@@ -203,7 +203,11 @@ if __name__ == "__main__":
                     time.sleep(.15)
             else:
                 raise RuntimeError("Local fixture did not start")
-            check(base,args.chrome,args.screenshots)
+            check_browser(base,args.chrome,args.screenshots)
         finally:
             process.terminate()
             process.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    run_fixture(FIXTURE_SERVER, check)

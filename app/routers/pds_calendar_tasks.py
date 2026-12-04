@@ -2,6 +2,7 @@
 import json
 from calendar import monthrange
 from datetime import date
+from datetime import date as CalendarDate
 from pathlib import Path
 from uuid import UUID
 
@@ -32,7 +33,7 @@ def read(path):
 
 class TaskEdit(BaseModel):
     id: UUID
-    date: date
+    date: CalendarDate | None
     title: str = Field(min_length=1, max_length=160)
     notes: str = Field(default="", max_length=1600)
     employee_id: str = ""
@@ -54,6 +55,10 @@ def occurrence(anchor, interval, index):
 
 
 def open_dates(row, start=None, end=None):
+    if not row.get("date"):
+        if start is None and end is None:
+            yield ""
+        return
     anchor = date.fromisoformat(row["date"])
     interval = row.get("repeat_months", 0)
     until = date.fromisoformat(row["until"]) if row.get("until") else None
@@ -74,6 +79,7 @@ def open_dates(row, start=None, end=None):
 
 def view(row, day):
     public = {k:v for k,v in row.items() if k!="completed_dates"}
+    public["date"] = row.get("date") or ""
     if row.get("repeat_months"):
         public.update(series_start=row["date"], date=day)
     return public
@@ -111,10 +117,13 @@ def save(data: TaskEdit, request: Request):
         until = data.until.isoformat() if data.until else None
         if interval and "until" not in supplied:
             until = old.get("until")
-        if until and (not interval or until < data.date.isoformat()):
+        if interval and not data.date:
+            raise HTTPException(422,"Choose a start date for a recurring task.")
+        day = data.date.isoformat() if data.date else ""
+        if until and (not interval or until < day):
             raise HTTPException(422,"The end date must be on or after the recurring task's start.")
         job_number = data.job_number.strip() if "job_number" in supplied else old.get("job_number", "")
-        content = dict(id=key, title=title, date=data.date.isoformat(), notes=data.notes.strip(),
+        content = dict(id=key, title=title, date=day, notes=data.notes.strip(),
                        employee_id=data.employee_id, assignee=person.get("name",""))
         if old and "employee_id" not in supplied:
             content.update(employee_id=old.get("employee_id",""), assignee=old.get("assignee",""))

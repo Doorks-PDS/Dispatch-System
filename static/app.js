@@ -7748,6 +7748,17 @@ function renderAttachmentSection(titleText, items, options = {}) {
     if(job.invoice_quote_followup)card.append(invoiceQuoteFlag(job));
     const currentTicket = activePlatform==='pds' && job.id && !String(job.source||'').toUpperCase().startsWith('LEGACY');
     const billingOffice = ['office','office_admin'].includes(currentUser?.role);
+    let schedulerHost, schedulerToggle;
+    function showTicketScheduler(open) {
+      if(!schedulerHost)return;
+      if(open && !schedulerHost.childElementCount)mountTicketScheduler();
+      if(!open){
+        const notify=schedulerHost.querySelector('.visit-notify[aria-expanded="true"]');
+        notify?.click();
+      }
+      schedulerHost.hidden=!open;
+      schedulerToggle.setAttribute('aria-expanded',String(open));
+    }
     // Match Doorks' quick status workflow: change PDS ticket status without
     // entering Edit. Uses the existing CalendarStore update endpoint.
     if (job.id && !String(job.source || '').toUpperCase().startsWith('LEGACY')) {
@@ -7857,11 +7868,25 @@ function renderAttachmentSection(titleText, items, options = {}) {
             dateSave.disabled = !dateInput.value || dateInput.value === previousDate;
           }
         });
-        dateGroup.append(dateLabel, dateInput, dateSave, dateNote);
+        dateGroup.append(dateLabel, dateInput, dateSave);
+        if(currentTicket && billingOffice){
+          schedulerHost=document.createElement('div');
+          schedulerHost.className='pds-ticket-schedule';schedulerHost.hidden=true;
+          schedulerHost.id='pds-ticket-schedule-'+crypto.randomUUID();
+          schedulerToggle=document.createElement('button');schedulerToggle.type='button';
+          schedulerToggle.className='btn pds-scheduler-toggle';
+          schedulerToggle.innerHTML='<span aria-hidden="true">▦</span> Scheduler';
+          schedulerToggle.setAttribute('aria-controls',schedulerHost.id);
+          schedulerToggle.setAttribute('aria-expanded','false');
+          schedulerToggle.onclick=()=>showTicketScheduler(schedulerHost.hidden);
+          dateGroup.append(schedulerToggle);
+        }
+        dateGroup.append(dateNote);
         statusRow.append(dateGroup);
       }
       // Display these simple controls directly beneath the ticket heading.
       card.appendChild(statusRow);
+      if(schedulerHost)card.append(schedulerHost);
     }
 
     const fields = document.createElement("div");
@@ -8188,16 +8213,15 @@ function renderAttachmentSection(titleText, items, options = {}) {
     ticketInfo.append(ticketHeading,fields);
     card.appendChild(ticketInfo);
     card.append(notes, officeNotes);
-    if (job.id && !String(job.source||'').toUpperCase().startsWith('LEGACY') &&
-        ['office','office_admin'].includes(String(currentUser?.role||''))) {
+    function mountTicketScheduler() {
       const {plan,notifyToggle,dateInput,timeInput,note}=window.PdsDispatchVisits.editor(job,ctx?.visitId,fetchJSON,async(saved,visitId)=>{
-        renderJobDetails(container,saved,{...ctx,visitId,scheduleSaved:true});
+        renderJobDetails(container,saved,{...ctx,visitId,openCrew:false,openScheduler:true,scheduleSaved:true});
         refreshBadges();
         document.querySelector('.cal-grid')?.dispatchEvent(new Event('pds-visit-saved'));
         if(ctx?.afterSave)try{await ctx.afterSave()}catch(e){console.warn('Schedule saved; view refresh failed',e)}
       },Boolean(ctx?.openCrew && !ctx?.scheduleSaved));
       if(ctx?.scheduleSaved)note.textContent='Schedule saved';
-      card.append(plan);
+      schedulerHost.append(plan);
       // Customer notifications are independent approval requests. Never send when scheduling.
       const notify=document.createElement('section');
       const notifyBody=document.createElement('div');notifyBody.hidden=true;notifyBody.style.cssText='display:none;gap:12px;margin-top:12px';notify.append(notifyBody);
@@ -8335,6 +8359,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       };
       plan.append(notify);
     }
+    if(ctx?.openCrew || ctx?.openScheduler)showTicketScheduler(true);
     card.append(actions);
     if (job.description && job.job_notes && String(job.description).trim()!==String(job.job_notes).trim()) {
       const separateNotes=document.createElement('div');separateNotes.className='card';separateNotes.innerHTML=`<div class="label">Additional Job Notes</div><div class="field" style="white-space:pre-wrap">${escapeHtml(job.job_notes)}</div>`;card.append(separateNotes);
@@ -9480,7 +9505,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     return +(total / 60).toFixed(2);
   }
 
-  function renderCalendarView() {
+  const calendarPreferences = new Map();
+  function renderCalendarView(initialMonth) {
     setNavActive(null);
     setActiveChip("Calendar");
     setWorkspace("Calendar");
@@ -9585,10 +9611,41 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     grid.className = "cal-grid";
 
     root.appendChild(top);
-    root.appendChild(grid);
-
-    let cur = new Date();
+    const fieldCalendar=activePlatform==='pds' && ['tech','lead','hybrid'].includes(currentUser?.role);
+    let cur = initialMonth instanceof Date ? new Date(initialMonth) : new Date();
     cur.setDate(1);
+    const prefKey='pds.calendar.layout.664.'+currentUser?.id;
+    let layoutPreference=calendarPreferences.get(prefKey);
+    try { layoutPreference=localStorage.getItem(prefKey) || layoutPreference; } catch {}
+    const planner=layoutPreference!=='standard';
+    const officePlanner=taskOffice && planner;
+    if(taskOffice || fieldCalendar){
+      const toggle=window.PDSCalendarTasks.btn(planner?'Standard calendar':taskOffice?'Office planner':'My day view',()=>{
+        const next=planner?'standard':'planner';
+        calendarPreferences.set(prefKey,next);
+        try { localStorage.setItem(prefKey,next); } catch {}
+        renderCalendarView(cur);
+      });
+      toggle.classList.add('pds-calendar-switch');
+      intakeActions.append(toggle);
+    }
+    let rail=null;
+    if(planner && (taskOffice || fieldCalendar)){
+      const layout=document.createElement('div');
+      layout.className='pds-calendar-layout '+(taskOffice?'pds-office-month':'pds-field-month');
+      layout.append(grid);root.append(layout);
+      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,fetchJSON,refresh,
+        scope:()=>window.MosesOffice613.scopeToken(),
+        openInbox:()=>renderNotificationsView(),statusPill,
+        paperworkCard:(task,load)=>personalPaperworkCard(task,load,true),
+        openJob:async (row,openCrew=false)=>{
+          const job=await apiGetJob(row.id);
+          if(root.isConnected)openDrawer('Job Details',body=>renderJobDetails(body,job,{visitId:row.visit_id,openCrew,afterSave:refresh,afterDelete:refresh}));
+        }
+      });
+    }else root.appendChild(grid);
+
+
 
     grid.addEventListener('pds-visit-saved',refresh);
     let calendarRequestId = 0;
@@ -9596,21 +9653,16 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const requestId = ++calendarRequestId;
       label.textContent = monthLabel(cur);
       grid.innerHTML = "";
+      const railLoad=rail?.load();
 
-      for (const d of DAYS) {
+      for (const d of (officePlanner?['Sat / Sun',...DAYS.slice(1,6)]:DAYS)) {
         const h = document.createElement("div");
         h.className = "cal-dow";
         h.textContent = d;
         grid.appendChild(h);
       }
 
-      const start = new Date(cur);
-      start.setDate(start.getDate() - start.getDay());
-
-      const end = new Date(cur);
-      end.setMonth(end.getMonth() + 1);
-      end.setDate(0);
-      end.setDate(end.getDate() + (6 - end.getDay()));
+      const [start,end]=window.PdsCalendarRail.bounds(cur,officePlanner);
 
       const qs = new URLSearchParams({date_from:yyyyMmDd(start), date_to:yyyyMmDd(end)});
       const [month, tasks, leave] = await Promise.allSettled([
@@ -9636,6 +9688,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
       const visibleDayCells = [];
       const day = new Date(start);
+      let weekend=null;
       while (day <= end) {
         const cell = document.createElement("div");
         cell.className = "cal-cell";
@@ -9647,6 +9700,9 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         dayNum.type = "button";
         dayNum.className = "cal-daynum";
         dayNum.textContent = String(day.getDate());
+        if(officePlanner && [0,6].includes(day.getDay())){
+          const which=document.createElement('small');which.textContent=day.getDay()===6?'Sat':'Sun';dayNum.prepend(which);
+        }
 
         const items = document.createElement("div");
         items.className = "cal-items";
@@ -9722,7 +9778,12 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         visibleDayCells.push({ items, jobs: [...items.querySelectorAll('.cal-item')] });
 
         cell.addEventListener("click", () => openDailySchedule(dt));
-        grid.appendChild(cell);
+        rail?.bindDay(cell,dt);
+        if(officePlanner && day.getDay()===6){
+          weekend=document.createElement('div');weekend.className='cal-weekend';grid.append(weekend);
+        }
+        if(officePlanner && (day.getDay()===6||day.getDay()===0))weekend.append(cell);
+        else grid.append(cell);
         day.setDate(day.getDate() + 1);
       }
 
@@ -9764,6 +9825,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         if (oldRefresh) oldRefresh.disconnect();
         grid.__calendarObserver = observer;
       }
+      await railLoad;
     }
 
     function openCalendarTimeOffDetails(dateStr, requests) {
@@ -10361,6 +10423,34 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     });
   }
 
+  function personalPaperworkCard(task,load,compact=false){
+    const owner=window.MosesOffice613.scopeToken();
+    const visit=task.kind==='form',row=document.createElement('article'),title=document.createElement('strong'),detail=document.createElement('small');
+    title.textContent=visit?task.customer+' · #'+task.number:'Missing timecard';
+    detail.textContent=[task.date,visit&&task.slot].filter(Boolean).join(' · ');
+    const actions=document.createElement('div'),start=document.createElement('button'),resolve=document.createElement('button');
+    start.className='btn btn-orange';resolve.className='btn';start.type=resolve.type='button';
+    row.className=compact?'pds-rail-card':'';
+    const formLabel = task.form_kind === 'recommendation' ? 'Recommendation form' : 'Completion form';
+    start.textContent=visit?formLabel:'Fill timecard';resolve.textContent=visit?'Didn’t visit':'🤒 Out sick';
+    start.onclick=()=>{
+      if(owner!==window.MosesOffice613.scopeToken())return;
+      const message=visit?'Do my '+formLabel.toLowerCase()+' for job #'+task.number+' on '+task.date:'Fill out my timecard for '+task.date;
+      document.dispatchEvent(new CustomEvent('pds-paperwork-start',{detail:{message}}));
+    };
+    resolve.onclick=async()=>{
+      if(owner!==window.MosesOffice613.scopeToken())return;
+      const prompt=visit?'Mark this visit as missed on '+task.date+'? Your crew’s dispatch stays on the schedule.':'Report that you were out sick on '+task.date+'? The office will review it.';
+      if(!confirm(prompt))return;
+      resolve.disabled=true;
+      try{
+        await fetchJSON('/pds-scheduling/paperwork/'+(visit?'did-not-visit':'out-sick'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:task.date,job_id:task.job_id||'',visit_id:task.visit_id||''})});
+        await load();refreshBadges();
+      }catch(error){detail.textContent=String(error.message||error);resolve.disabled=false;}
+    };
+    actions.append(start,resolve);row.append(title,detail,actions);return row;
+  }
+
   function renderMyAssignments() {
     pdsWorkflowPolish();
     if (!currentUser || !['tech','lead','office','office_admin','admin'].includes(String(currentUser.role || ''))) return;
@@ -10406,28 +10496,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           if(!data.items.length)return;
           const heading=document.createElement('h4');heading.textContent='Paperwork due ('+data.items.length+')';section.append(heading);
           for(const task of data.items){
-            const visit=task.kind==='form',row=document.createElement('article'),title=document.createElement('strong'),detail=document.createElement('small');
-            title.textContent=visit?task.customer+' · #'+task.number:'Missing timecard';
-            detail.textContent=[task.date,visit&&task.slot].filter(Boolean).join(' · ');
-            const actions=document.createElement('div'),start=document.createElement('button'),resolve=document.createElement('button');
-            start.className='btn btn-orange';resolve.className='btn';start.type=resolve.type='button';
-            const formLabel = task.form_kind === 'recommendation' ? 'Recommendation form' : 'Completion form';
-            start.textContent=visit?formLabel:'Fill timecard';resolve.textContent=visit?'Didn’t visit':'🤒 Out sick';
-            start.onclick=()=>{
-              const message=visit?'Do my '+formLabel.toLowerCase()+' for job #'+task.number+' on '+task.date:'Fill out my timecard for '+task.date;
-              document.dispatchEvent(new CustomEvent('pds-paperwork-start',{detail:{message}}));
-            };
-            resolve.onclick=async()=>{
-              if(owner!==window.MosesOffice613.scopeToken())return;
-              const prompt=visit?'Mark this visit as missed on '+task.date+'? Your crew’s dispatch stays on the schedule.':'Report that you were out sick on '+task.date+'? The office will review it.';
-              if(!confirm(prompt))return;
-              resolve.disabled=true;
-              try{
-                await fetchJSON('/pds-scheduling/paperwork/'+(visit?'did-not-visit':'out-sick'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:task.date,job_id:task.job_id||'',visit_id:task.visit_id||''})});
-                await load();refreshBadges();
-              }catch(error){detail.textContent=String(error.message||error);resolve.disabled=false;}
-            };
-            actions.append(start,resolve);row.append(title,detail,actions);section.append(row);
+            section.append(personalPaperworkCard(task,load));
           }
         }catch(error){
           if(section.isConnected && serial===sequence){section.hidden=false;section.textContent='Paperwork reminders unavailable. '+String(error.message||error);}
@@ -10445,7 +10514,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         try{
           const rows=await window.PDSCalendarTasks.list(true);
           if(!rows.length){const hint=document.createElement('small');hint.textContent='No open tasks assigned to you.';section.append(hint);}
-          for(const row of rows)section.append(window.PDSCalendarTasks.btn(row.date+' · '+row.title,()=>window.PDSCalendarTasks.view(row,office,loadErrands)));
+          for(const row of rows)section.append(window.PDSCalendarTasks.btn((row.date||'No date')+' · '+row.title,()=>window.PDSCalendarTasks.view(row,office,loadErrands)));
         }catch(error){section.append(document.createTextNode(error.message));}
         refreshBadges();
       }

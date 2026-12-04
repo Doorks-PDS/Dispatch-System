@@ -23,7 +23,7 @@ window.PDSCalendarTasks=(()=>{
     const dlg=el('dialog');dlg.className='pds635-review pds-calendar-task-dialog';
     dlg.setAttribute('aria-label','Saved task');
     const details=el('dl');details.className='pds-task-details';
-    for(const [name,value] of [['Date',row.date],['Assigned to',row.assignee||'Unassigned'],
+    for(const [name,value] of [['Date',row.date || 'Ready to schedule'],['Assigned to',row.assignee||'Unassigned'],
       ['Stop',row.stop_order],['Job',row.job_number],['Repeat',row.repeat_months && 'Every '+row.repeat_months+' month(s)'],
       ['Through',row.until],['Instructions',row.notes]]){
       if(value)details.append(el('dt',name),el('dd',value));
@@ -51,8 +51,8 @@ window.PDSCalendarTasks=(()=>{
       l.dataset.field=name;n.value=value||'';n.disabled=!office;l.append(n);form.append(l);fields[name]=n;return n;}
     form.append(header(row?.repeat_months ? 'Edit recurring task' : row?'Edit task':'New task',dlg));
     const title=field('title','Task','input',row?.title);title.required=true;title.maxLength=160;
-    const day=field('date',row?.repeat_months?'Series start':'First date','input','');day.type='date';day.required=true;
-    const today=new Date();day.value=row?.series_start || row?.date || [today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+    const day=field('date',row?.repeat_months?'Series start':'Date (optional)','input','');day.type='date';
+    const today=new Date();day.value=row ? row.series_start || row.date || '' : [today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
     const order=field('stop_order','Stop order (optional)','input',row?.stop_order);
     order.type='number';order.min='1';order.max='99';order.step='1';
     const frequency=field('repeat_months','Frequency','select','');
@@ -64,6 +64,7 @@ window.PDSCalendarTasks=(()=>{
     function sync(){
       const custom=frequency.value==='-1';
       const repeats=frequency.value!=='0';
+      day.required=repeats;
       months.parentElement.hidden=!custom;
       months.disabled=!office || !custom;
       months.required=custom;
@@ -98,6 +99,7 @@ window.PDSCalendarTasks=(()=>{
     const id=row?.id||crypto.randomUUID();
     form.onsubmit=e=>{e.preventDefault();if(!office || save.disabled)return;
       const values=Object.fromEntries(Object.entries(fields).map(([k,n])=>[k,n.value]));
+      values.date=day.value||null;
       values.stop_order=order.value ? Number(order.value) : null;
       values.repeat_months=Number(frequency.value==='-1'?months.value:frequency.value);
       values.until=values.repeat_months && until.value?until.value:null;delete values.interval;
