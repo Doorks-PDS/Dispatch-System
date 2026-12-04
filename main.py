@@ -261,6 +261,9 @@ app.include_router(documents_router)
 app.include_router(crm_router)
 app.include_router(timeoff_router)
 app.include_router(auth_router)
+from app.routers.owner_pin_recovery import router as owner_pin_recovery_router
+app.state.pin_recovery_owner = SEED_ADMIN
+app.include_router(owner_pin_recovery_router)
 app.include_router(admin_router)
 app.include_router(addresses_router)
 app.include_router(saddleback_router)

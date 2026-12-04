@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reset your owner PIN · Doorks</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f7f9;color:#192a36;font:16px/1.5 system-ui,sans-serif;margin:0}
+header{background:#fb923c;padding:.85rem 1.25rem;font-weight:750;color:#25170b}
+main{max-width:29rem;margin:clamp(1rem,7vh,5rem) auto;padding:1.4rem;background:white;border:1px solid #d4dce2;border-radius:1rem}
+h1{font-size:1.6rem;margin:0 0 .5rem}label,input{display:block;width:100%}label{font-weight:600;margin:.7rem 0 .25rem}
+input,button{font:inherit;border:1px solid #a3adb5;border-radius:.55rem;padding:.65rem .8rem}button{background:#fff4e6;color:#382312;font-weight:700;cursor:pointer;margin-top:1rem}
+button:disabled{opacity:.6}#message{min-height:1.5em}a{color:#125777}section[hidden],form[hidden]{display:none}
+</style>
+<header>Priority Door Systems</header><main>
+<h1>Reset your owner PIN</h1>
+<form id="login" hidden><label for="name">Doorks username</label><input id="name" autocomplete="username" required>
+<label for="password">Doorks password</label><input type="password" id="password" autocomplete="current-password" required>
+<button>Continue</button></form>
+<section id="mail" hidden><p>Send a one-time code to the PDS owner email on file.</p><button id="send">Email my code</button></section>
+<form id="reset" hidden><label for="code">Code from your email</label><input id="code" autocomplete="one-time-code" required maxlength="16" spellcheck="false" autocapitalize="none">
+<label for="pin">New four-digit personal PIN</label><input id="pin" type="password" inputmode="numeric" required pattern="[0-9]{4}" maxlength="4" autocomplete="new-password">
+<label for="confirm">Confirm new PIN</label><input id="confirm" type="password" inputmode="numeric" required pattern="[0-9]{4}" maxlength="4" autocomplete="new-password"><button>Save new PIN</button></form>
+<p id="message" role="status" aria-live="polite"></p><a href="/ui">Back to Doorks sign-in</a>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const message = text => { byId('message').textContent = text; };
+function show(id) { for (const name of ['login','mail','reset']) byId(name).hidden = name !== id; }
+async function api(path, payload) {
+  const options = {cache:'no-store'};
+  if (payload !== undefined) Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-Doorks-Recovery':'1'},body:JSON.stringify(payload)});
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(typeof data.detail === 'string' ? data.detail : 'Check the code and PIN and try again.');
+    error.status = response.status; throw error;
+  }
+  return data;
+}
+async function action(button, fn) {
+  button.disabled = true; message('');
+  try { await fn(); } catch(e) { if(e.status === 401) show('login'); message(e.message); }
+  finally {button.disabled = false;}
+}
+byId('login').onsubmit = e => { e.preventDefault(); action(e.submitter,async()=>{
+  const pass = byId('password').value; byId('password').value='';
+  await api('/auth/login',{username:byId('name').value.trim(),password:pass});
+  await api('/auth/owner-pin/session'); show('mail'); byId('send').focus();
+}); };
+byId('send').onclick = e => action(e.currentTarget,async()=>{
+  await api('/auth/owner-pin/send',{}); show('reset'); message('Check your PDS email, including spam, and enter the latest code here.'); byId('code').focus();
+});
+byId('reset').onsubmit = e => { e.preventDefault(); if(byId('pin').value !== byId('confirm').value) return message('The two PINs must match.');
+  action(e.submitter,async()=>{await api('/auth/owner-pin/reset',{code:byId('code').value.trim(),pin:byId('pin').value});
+    byId('reset').reset(); show(null); message('Your personal PIN has been updated. Return to Doorks and sign in with your new PIN.'); document.querySelector('a').focus();
+  });
+};
+api('/auth/owner-pin/session').then(()=>show('mail')).catch(()=>show('login'));
+</script></html>
