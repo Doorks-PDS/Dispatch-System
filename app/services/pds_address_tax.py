@@ -48,15 +48,20 @@ def lookup(address):
     ref = split_address(address)
     if not ref:
         # Recover a missing ZIP only from one matching street number, street and city.
-        partial = re.fullmatch(r"\s*(\d+ [^,]+),\s*([A-Za-z .'\-]+?)(?:,?\s+(?:California|CA)\.?)?(?:[,\s]+(\d{5})(?:-\d{4})?)?\s*", address, re.I)
-        if partial:
-            street, city, supplied_zip = partial.groups()
-            candidates = suggest(street + ", " + city.strip())
-            zips = {r["zip"] for r in candidates if words(r["city"]) == words(city)
-                    and words(r["formatted_address"].split(",")[0]) == words(street)
-                    and (not supplied_zip or r["zip"] == supplied_zip)}
-            if len(candidates) < 10 and len(zips) == 1:
-                ref = street, city.strip(), zips.pop()
+        # The regional index accepts both "street, city" and "street city".
+        tail = re.sub(r"[,\s]+(?:CA|California)\.?\s*$", "", address, flags=re.I)
+        zip_match = re.search(r"[,\s]+(\d{5})(?:-\d{4})?$", tail)
+        supplied_zip = zip_match[1] if zip_match else ""
+        if zip_match:
+            tail = re.sub(r"[,\s]+(?:CA|California)\.?$", "", tail[:zip_match.start()], flags=re.I)
+        candidates = suggest(tail)
+        matches = set()
+        for row in candidates:
+            street = row["formatted_address"].split(",")[0]
+            if words(street + " " + row["city"]) == words(tail) and (not supplied_zip or supplied_zip == row["zip"]):
+                matches.add((street, row["city"], row["zip"]))
+        if len(candidates) < 10 and len(matches) == 1:
+            ref = matches.pop()
     if not ref:
         return {"message": "Enter the California jobsite street, city, state and ZIP, or select the rate manually."}
     query = urlencode(dict(zip(("address","city","zip"), ref)))

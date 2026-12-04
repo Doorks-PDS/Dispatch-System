@@ -353,7 +353,8 @@ def order_pdf(record_id: str, request: Request):
         return str(next((line[k] for k in keys if line.get(k) not in (None,'')), '—'))
     lines = [(display(line, 'description','item','item_type'),display(line,'quantity','qty'),
               display(line,'unit_cost','rate','unit_price')) for line in raw or [order]]
-    snapshot = dict(business_name='Priority Door Systems', number=number,
+    from app.services.pds_purchase_order_pdf import print_fields
+    snapshot = dict(platform='pds', print_fields=print_fields(order), business_name='Priority Door Systems', number=number,
                     quickbooks_number=order.get('quickbooks_number'),
                     desktop_number_pending=not order.get('quickbooks_number') and desktop.uses_desktop_numbers(request.app.state.data_dir),
                     vendor=str(order.get('vendor') or ''), date=str(order.get('date') or ''),
@@ -362,6 +363,15 @@ def order_pdf(record_id: str, request: Request):
     safe_number = re.sub(r'[^a-zA-Z0-9_-]', '_', number)[:80]
     return Response(delivery._pdf(snapshot), media_type='application/pdf',
                     headers={'Content-Disposition': f'inline; filename="{safe_number}.pdf"', 'Cache-Control':'private, no-store'})
+
+
+def _finish_order_transition(request, records, items, item):
+    if item.get("dispatch_order_pending"):
+        if item.get("status") == "Ordered":
+            from app.services.pds_sent_orders import advance_dispatch
+            advance_dispatch(request, item)
+        item.pop("dispatch_order_pending")
+        _write(records, items)
 
 
 @router.post('')
@@ -394,7 +404,10 @@ def create_order(payload: POInput, request: Request):
                   'created_by_id':actor['id'], 'created_by_role':actor['role'],
                   'updated_by':actor['name'], 'updated_by_id':actor['id']}
         items.append(record)
+        if record.get("job_id") and record["status"] == "Ordered":
+            record["dispatch_order_pending"] = True
         _write(records, items)
+        _finish_order_transition(request, records, items, record)
         # The job's po_number is the CUSTOMER purchase-order reference.
         # A supplier PO is linked through this record's verified job_id and
         # work_order, never by overwriting the customer's reference.
@@ -466,6 +479,8 @@ def update_order(record_id: str, payload: POInput, request: Request):
                     confirmed = sum(float(event.get('quantity') or 0) for event in events if str(event.get('po_id') or '') == record_id)
                     if confirmed < ordered - 0.000001:
                         raise HTTPException(409, 'Use the receiving workflow to verify all ordered quantities')
+                if cleaned.get("job_id") and cleaned["status"] == "Ordered" and (item.get("status") != "Ordered" or cleaned["job_id"] != item.get("job_id")):
+                    item["dispatch_order_pending"] = True
                 item.update(cleaned)
                 actor = _actor(request)
                 item['updated_at'] = datetime.now(timezone.utc).isoformat()
@@ -473,6 +488,7 @@ def update_order(record_id: str, payload: POInput, request: Request):
                 item['updated_by_id'] = actor['id']
                 # created_by / created_by_id / created_at are immutable, including for legacy POs.
                 _write(records, items)
+                _finish_order_transition(request, records, items, item)
                 return item
         raise HTTPException(404, 'Purchase order not found')
 

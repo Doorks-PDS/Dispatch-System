@@ -6,7 +6,7 @@
     const label=node('label'), input=node('input');input.type='checkbox';input.value=value;input.checked=checked;
     label.append(input,document.createTextNode(text));container.append(label);return input;
   }
-  async function open(host,fetchJSON,today) {
+  async function open(host,fetchJSON,today,draft={},onSaved) {
     const form=node('div');form.className='holiday-entry';host.replaceChildren(form);
     const msg=node('div','Loading employees…');msg.setAttribute('role','status');form.append(msg);
     let roster;
@@ -24,7 +24,7 @@
     }
     fillDays();
     start.onchange=()=>{if(end.value<start.value)end.value=start.value;fillDays();};end.onchange=fillDays;
-    const members=roster.people.map(p=>({role:p.role,box:check(staff,p.name,p.id,!roster.office)}));
+    const members=roster.people.map(p=>({role:p.role,box:check(staff,p.name,p.id,!roster.office || draft.employee_ids?.includes(p.id))}));
     if(!roster.office&&members.length===1)members[0].box.disabled=true;
     const review=node('div');review.className='holiday-preview';
     let pending=null, operation=crypto.randomUUID(), busy=false;
@@ -37,21 +37,9 @@
         if(list.length)groups.append(button(label,()=>{const value=!list.every(m=>m.box.checked);list.forEach(m=>m.box.checked=value);invalidate();}));
       }
     }
-    const assist=node('details'), title=node('summary','Fill from a note with Moses'), note=node('textarea');
-    note.setAttribute('aria-label','Holiday note');note.maxLength=1000;
-    note.placeholder='Christmas Eve, 2026-12-24, four hours per person';note.className='input';
-    const fill=button('Fill holiday fields',async()=>{
-      if(!note.value.trim())return;
-      fill.disabled=true;const token=operation;
-      try{
-        const {draft}=await fetchJSON('/timeoff/holiday-draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:note.value})});
-        if(token!==operation)return;
-        for(const key of ['label','hours','start','end'])if(draft[key]!=null)input(key).value=draft[key];
-        if(draft.start&&!draft.end)end.value=start.value;
-        fillDays();invalidate();msg.textContent=Object.keys(draft).length?'Check the suggested fields and select employees.':'Add the date and paid hours to the note.';
-      }catch(e){msg.textContent=e.message;}finally{fill.disabled=false;}
-    });
-    assist.append(title,note,fill);form.prepend(assist);
+    for(const key of ['label','hours','start','end'])if(draft[key]!=null)input(key).value=draft[key];
+    if(draft.start&&!draft.end)end.value=start.value;
+    fillDays();
     form.append(preview,msg,review,confirm);invalidate();
     form.addEventListener('input',invalidate);
     async function submit(post){
@@ -70,7 +58,7 @@
         }
         msg.textContent=(result.posted?'Recorded. ':'Review before recording. ')+result.new_cards+' new timecard(s) · '+result.net_hours+' net holiday hours.';
         pending=result.revision;confirm.hidden=result.posted;
-        if(result.posted){preview.hidden=true;for(const n of form.querySelectorAll('input,button'))n.disabled=true;}
+        if(result.posted){onSaved?.();preview.hidden=true;for(const n of form.querySelectorAll('input,button'))n.disabled=true;}
       }catch(e){if(token===operation){msg.textContent=e.message;pending=null;confirm.hidden=true;}}
       finally{busy=false;if(!preview.hidden)preview.disabled=confirm.disabled=false;}
     }

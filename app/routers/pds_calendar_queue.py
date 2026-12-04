@@ -125,3 +125,22 @@ def reopen(record_id: str, request: Request):
         return request.app.state.calendar_store.reopen_parts_ticket(record_id, editor_fields(request))
     except (KeyError, ValueError) as exc:
         raise HTTPException(409, "This ticket changed. Refresh Open work.") from exc
+
+
+class Unplace(BaseModel):
+    previous: date
+    status: str
+    updated_at: str = ""
+
+
+@router.post("/{record_id}/unplace")
+def move_to_open_work(record_id: str, data: Unplace, request: Request):
+    _dispatcher(request)
+    try:
+        job = request.app.state.calendar_store.move_to_open_work(
+            record_id, data.previous.isoformat(), data.status, data.updated_at, editor_fields(request))
+    except KeyError as exc:
+        raise HTTPException(404, "Ticket no longer available.") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"job":job}

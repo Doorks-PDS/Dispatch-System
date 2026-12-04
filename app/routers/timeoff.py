@@ -55,32 +55,45 @@ class TimeOffUpdate(BaseModel):
 
 
 class SickCall(BaseModel):
-    employee_id: str = Field(min_length=1, max_length=100)
+    employee_id: str = Field(default="", max_length=100)
+    employee_ids: list[str] = Field(default_factory=list, max_length=250)
     start_date: date
     end_date: date
 
 
+def sick_roster(request):
+    if not _auth_user(request):
+        raise HTTPException(401, "Sign in to record sick time.")
+    if _auth_role(request) in {"office", "office_admin"}:
+        require_office(request)
+        return True, directory(request)
+    return holiday_staff(request)
+
+
 @router.get("/out-sick")
 def sick_options(request: Request):
-    require_office(request)
-    return {"employees": directory(request), "today": office_today().isoformat()}
+    office, people = sick_roster(request)
+    return {"office": office, "employees": [{"id":p["id"],"name":p["name"]} for p in people], "today": office_today().isoformat()}
 
 
 @router.post("/out-sick")
 def record_sick(request: Request, payload: SickCall):
-    require_office(request)
-    if payload.end_date < payload.start_date:
-        raise HTTPException(400, "End date must be on or after the start date")
-    matches = [row for row in directory(request) if row["id"] == payload.employee_id]
-    if len(matches) != 1:
-        raise HTTPException(409, "Choose a current employee")
+    office, roster = sick_roster(request)
+    if not 0 <= (payload.end_date - payload.start_date).days < 366:
+        raise HTTPException(400, "Select a date range of up to one year.")
+    ids = set(payload.employee_ids)
+    if payload.employee_id:
+        ids.add(payload.employee_id)
+    people = [p for p in roster if p["id"] in ids]
+    if not ids or len(people) != len(ids):
+        raise HTTPException(409 if office else 403, "Choose a current employee you can record time for.")
     try:
-        item, created = _store(request).record_sick(
-            payload.employee_id, matches[0]["name"], payload.start_date.isoformat(),
-            payload.end_date.isoformat(), str(_auth_user(request)["id"]))
+        results = _store(request).record_sick_batch(people, payload.start_date.isoformat(),
+            payload.end_date.isoformat(), _auth_user(request)["id"], approved=office)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    return {"item": item, "created": created}
+    return {"item": results[0][0], "items": [item for item, _ in results], "created": any(new for _, new in results)}
+
 
 
 @router.get("/calendar")
@@ -105,7 +118,7 @@ def list_timeoff(request: Request, x_api_key: Optional[str] = Header(default=Non
         _require(request, x_api_key)
     if not employee_name and employee:
         employee_name = employee
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         return {"ok": True, "items": _store(request).list_items(employee_name=_self_name(request), status=status,
                                                                   limit=limit, exact_owner=True)}
     return {"ok": True, "items": _store(request).list_items(employee_name=employee_name, status=status, limit=limit)}
@@ -118,7 +131,7 @@ def create_timeoff(request: Request, payload: TimeOffCreate, x_api_key: Optional
     if not user:
         _require(request, x_api_key)
     data = payload.dict()
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         data["employee_name"] = _self_name(request)
         data["status"] = "pending"
     try:
@@ -134,7 +147,7 @@ def update_timeoff(request: Request, item_id: str, payload: TimeOffUpdate, x_api
     if not user:
         _require(request, x_api_key)
     update = payload.dict(exclude_unset=True)
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         items = _store(request).list_items(employee_name=_self_name(request), limit=5000, exact_owner=True)
         target = next((x for x in items if str(x.get("id") or "") == str(item_id)), None)
         if not target:
@@ -156,7 +169,7 @@ def delete_timeoff(request: Request, item_id: str, x_api_key: Optional[str] = He
     role = _auth_role(request)
     if not user:
         _require(request, x_api_key)
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         items = _store(request).list_items(employee_name=_self_name(request), limit=5000, exact_owner=True)
         target = next((x for x in items if str(x.get("id") or "") == str(item_id)), None)
         if not target:
@@ -246,3 +259,21 @@ def holiday_draft(request: Request, payload: HolidayNote):
         if match:
             draft["label"] = match[1]
     return {"draft":draft}
+
+
+def holiday_command(message):
+    import re
+    return bool(re.search(r"\b(?:record|add|create|log|mark|enter|set up|give|put|make)\b.{0,120}\bholiday\b", message, re.I)
+                and not re.search(r"\b(?:don't|do not|cancel|remove|delete|what if|policy)\b", message, re.I))
+
+
+def holiday_review(request, message):
+    import re
+    draft = holiday_draft(request, HolidayNote(text=message[:1000]))["draft"]
+    office, people = holiday_staff(request)
+    if office:
+        everyone = re.search(r"\b(?:everyone|everybody|all (?:the )?(?:field staff|field employees))\b", message, re.I)
+        draft["employee_ids"] = [p["id"] for p in people if everyone or
+                                 re.search(r"(?<!\w)" + re.escape(p["name"]) + r"(?!\w)", message, re.I)]
+    return dict(workspace="pds", read_only=True, holiday_draft=draft, matches=[], navigation=[],
+                answer="Review the holiday dates, employees and hours, then confirm to record time off and holiday pay.")

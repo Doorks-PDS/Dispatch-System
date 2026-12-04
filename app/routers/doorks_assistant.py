@@ -1657,6 +1657,10 @@ def chat(payload: Message, request: Request):
             return {**result,"task_version":response["task_version"],"task_choices":response["task_choices"]}
         if response is not None:
             return response
+    if platform == "pds" and not payload.task_context:
+        from app.routers.timeoff import holiday_command, holiday_review
+        if holiday_command(payload.message):
+            return holiday_review(request, payload.message)
     if platform == 'pds' and not payload.task_context and request.state.auth_role in {'office', 'office_admin'}:
         review = sick_call(request, payload.message)
         if review is not None:

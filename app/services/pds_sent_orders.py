@@ -39,8 +39,6 @@ def receipt_index(request):
 
 def apply(request, receipt):
     from app.routers import pds_purchase_orders as orders
-    from app.services import pds_quickbooks_purchase_orders as qb
-    from app.services.job_history import editor_fields
     from app.services.doorks_po_lock import po_write_lock
     with po_write_lock(request, "pds"), orders._lock:
         path, _ = orders._paths(request)
@@ -51,13 +49,19 @@ def apply(request, receipt):
         if str(po.get("status") or "draft").casefold() in OPEN_PO:
             po["status"] = "Ordered"
             orders._write(path, rows)
-        calendar = getattr(request.app.state, "calendar_store", None)
-        if not calendar or not (po.get("job_id") or po.get("work_order") or po.get("work_order_number")):
-            return ""
-        with file_transaction(calendar.path):
-            # Imported status labels can be normalized to Dispatch by list_jobs().
-            # Check the saved status before advancing a ticket.
-            job = qb._job(po, json.loads(calendar.path.read_text())["jobs"])
-            if job and job.get("kind") == "dispatch" and str(job.get("status") or "").casefold() in OPEN_DISPATCH:
-                calendar.update_job(job["id"], {"status":"Parts on Order", **editor_fields(request)})
+        advance_dispatch(request, po)
     return ""
+
+
+def advance_dispatch(request, po):
+    from app.services import pds_quickbooks_purchase_orders as qb
+    from app.services.job_history import editor_fields
+    calendar = getattr(request.app.state, "calendar_store", None)
+    if not calendar or not (po.get("job_id") or po.get("work_order") or po.get("work_order_number")):
+        return ""
+    with file_transaction(calendar.path):
+        # Imported status labels can be normalized to Dispatch by list_jobs().
+        # Check the saved status before advancing a ticket.
+        job = qb._job(po, json.loads(calendar.path.read_text())["jobs"])
+        if job and job.get("kind") == "dispatch" and str(job.get("status") or "").casefold() in OPEN_DISPATCH:
+            calendar.update_job(job["id"], {"status":"Parts on Order", **editor_fields(request)})

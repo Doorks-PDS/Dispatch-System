@@ -65,6 +65,8 @@ class TimeCardsStore:
         if not isinstance(items, list):
             return []
  
+        from app.services.pds_absence_views import sick_timecards, sibling_items
+        items = items + list(sick_timecards(sibling_items(self.path, "timeoff_requests.json"), month))
         out = [r for r in items if self.belongs_to(r, owner, login_name)] if owner else items[:]
         if technician:
             t = technician.strip().lower()

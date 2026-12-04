@@ -204,7 +204,7 @@ def _collect_forms(data: dict[str, Any]) -> List[dict[str, Any]]:
     out: List[dict[str, Any]] = []
     seen = set()
     for form in forms:
-        key = str(form.get("id") or form.get("created_at") or form)
+        key = str(form.get("id") or json.dumps(form, sort_keys=True, default=str))
         if key in seen:
             continue
         seen.add(key)

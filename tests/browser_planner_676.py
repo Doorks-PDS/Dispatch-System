@@ -28,7 +28,7 @@ def check(base, chrome, screenshots):
         rail.get_by_label('Work type').select_option('parts_on_order')
         for width in [390,1024,1512]:
             page.set_viewport_size(dict(width=width,height=900))
-            for title,button in [('Counter Hardware','Return to Dispatch'),('Parts Pickup Lead','Return to Sales Lead')]:
+            for title,button in [('Counter Hardware','Move to Dispatch'),('Parts Pickup Lead','Move to Sales Lead')]:
                 card=rail.locator('article').filter(has_text=title)
                 back=card.get_by_role('button',name=button)
                 moses=card.get_by_role('button',name='Moses Quick Read')
@@ -52,7 +52,7 @@ def check(base, chrome, screenshots):
         page.get_by_role('button',name='Close Job Details').click()
         rail.get_by_label('Work type').select_option('parts_on_order')
         with page.expect_response(lambda r:r.url.endswith('/reopen')) as reopened:
-            rail.get_by_role('button',name='Return to Dispatch').click()
+            rail.get_by_role('button',name='Move to Dispatch').click()
         assert reopened.value.json()['status']=='Dispatch'
         page.locator('#workspaceMosesBubble').click()
         panel=page.locator('#workspaceMosesPanel')

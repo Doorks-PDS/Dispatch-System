@@ -705,6 +705,27 @@ class CalendarStore:
         return {"status": status}
 
     @transactional
+    def move_to_open_work(self, job_id, previous, status, updated_at, actor):
+        data = self._load()
+        job = next((row for row in data["jobs"] if row["id"] == job_id), None)
+        if not job:
+            raise KeyError(job_id)
+        next_status = "Parts on Order" if status == "Parts on Order" else "Sales Lead" if job.get("kind") == "sales_lead" else "Dispatch"
+        if not job.get("date") and job.get("calendar_queue_reopened") and job.get("status") == next_status:
+            return job
+        if (not previous or job.get("date") != previous or job.get("status") != status
+                or (updated_at and updated_at != job.get("updated_at"))
+                or str(job.get("source") or "").upper().startswith("LEGACY")
+                or status not in {"Scheduled","Parts on Order","Dispatch","Sales Lead","New"}):
+            raise ValueError("The visit changed. Reopen the ticket to review its schedule.")
+        self._apply_job_update(data, job_id, {**actor, "date":"", "scheduled_date":"", "status":next_status,
+            "published_visit_time":"", "published_stop_order":"", "scheduled_time":"", "stop_order":""})
+        job.pop("calendar_queue_placed_date", None)
+        job["calendar_queue_reopened"] = True
+        self._save(data)
+        return job
+
+    @transactional
     def place_queue_ticket(self, job_id, previous, day, actor, kind, expected_ticket=None, expected_status=None):
         from app.services.pds_visit_slot import awaits_calendar_date, parts_on_order
         data = self._load()

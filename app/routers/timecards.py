@@ -71,11 +71,11 @@ def list_timecards(request: Request, x_api_key: Optional[str] = Header(default=N
     role = _auth_role(request)
     if not user:
         _require(request, x_api_key)
-    if role in {"tech", "lead"} and _pds_staff_session(request):
+    if role in {"tech", "lead", "hybrid"} and _pds_staff_session(request):
         person = staff.resolve(request)
         return {"ok": True, "items": _store(request).list(month=month, limit=limit, owner=person,
                 login_name=_self_name(request))}
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         technician = _self_name(request)
     items = _store(request).list(technician=technician, month=month, limit=limit)
     return {"ok": True, "items": items}
@@ -93,9 +93,9 @@ def create_timecard(request: Request, payload: TimeCardCreate, x_api_key: Option
     if _pds_staff_session(request):
         person = staff.resolve(request, payload.employee_id, payload.technician_name)
         data.update(staff.entry_fields(request, person))
-    elif role in {"tech", "lead"}:
+    elif role in {"tech", "lead", "hybrid"}:
         data["technician_name"] = _self_name(request)
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         data.update(supervisor_approved=False, supervisor_approved_at="")
     item = _store(request).create(data)
     return {"ok": True, "item": item}
@@ -112,7 +112,7 @@ def update_timecard(request: Request, item_id: str, payload: TimeCardCreate, x_a
     if target is None:
         raise HTTPException(404, "Timecard not found.")
     owner_name = str(target.get("technician_name") or "").strip()
-    if _pds_staff_session(request) and role in {"tech", "lead"}:
+    if _pds_staff_session(request) and role in {"tech", "lead", "hybrid"}:
         person = staff.resolve(request)
         if not _store(request).belongs_to(target, person, _self_name(request)):
             raise HTTPException(403, "You can only edit your own time cards")
@@ -124,11 +124,11 @@ def update_timecard(request: Request, item_id: str, payload: TimeCardCreate, x_a
         # A historical owner can still be reviewed. A reassignment needs an eligible worker.
         person = staff.resolve(request, payload.employee_id, payload.technician_name)
         data.update(technician_name=person["name"], employee_id=person["id"])
-    elif role in {"tech", "lead"}:
+    elif role in {"tech", "lead", "hybrid"}:
         if owner_name.casefold() != _self_name(request).casefold():
             raise HTTPException(403, "You can only edit your own time cards")
         data["technician_name"] = _self_name(request)
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         data.update(supervisor_approved=False, supervisor_approved_at="")
     item = _store(request).update(item_id, data, field_actor=role in {"lead","tech","hybrid"})
     return {"ok": True, "item": item}
@@ -139,7 +139,7 @@ def delete_timecard(request: Request, item_id: str, x_api_key: Optional[str] = H
     role = _auth_role(request)
     if not user:
         _require(request, x_api_key)
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         target = _store(request).get(item_id)
         own = _self_name(request)
         valid = target and (_store(request).belongs_to(target, staff.resolve(request), own)

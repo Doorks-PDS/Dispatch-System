@@ -156,8 +156,11 @@ def check(base, chrome, screenshots):
         tools=page.locator('.pds-activity-tools');tools.wait_for()
         unlock=tools.get_by_role('button',name='Unlock admin activity')
         unlock.wait_for()
-        assert abs(unlock.bounding_box()['y']-tools.locator('summary').bounding_box()['y'])<12
-        tools.locator('summary').click()
+        support=tools.get_by_role('button',name='Supporting activity',exact=False)
+        assert abs(unlock.bounding_box()['y']-support.bounding_box()['y'])<12
+        support.click()
+        page.locator('.drawer').last.get_by_text('Supporting activity',exact=True).wait_for()
+        page.locator('.drawer-close').last.click()
         assert 'lack saved metadata' not in page.locator('.pds-document-activity').inner_text()
         if screenshots:page.screenshot(path=str(screenshots/'employee-activity-desktop.png'))
         page.get_by_role('button',name='Business Hub',exact=False).first.click()

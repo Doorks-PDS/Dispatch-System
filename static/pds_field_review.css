@@ -15,3 +15,8 @@
 .holiday-entry .holiday-choices label {display:inline-flex; align-items:center; gap:.35rem; padding:5px 8px; background:#f6f8fa; border-radius:6px}
 .holiday-entry .holiday-preview {max-height:18rem;overflow:auto}
 .holiday-entry .holiday-preview p {margin:.3rem 0}
+.pds-timeoff-head {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pds-timeoff-head h3 {margin:0}
+.pds-timeoff-head .holiday-actions {display:flex;gap:8px;flex-wrap:wrap}
+.holiday-actions>.btn {width:auto}
+.pds-sick-review details label {display:block;margin:5px 0}

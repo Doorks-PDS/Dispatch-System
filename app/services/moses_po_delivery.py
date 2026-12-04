@@ -175,7 +175,8 @@ def _snapshot(request, platform, record_id, selected=()):
         raise HTTPException(409, 'Vendor name is required')
     from app.services.moses_mail_identity import identity, general_inquiry_footer
     pds_footer = general_inquiry_footer(platform, identity(platform, 'purchase_order'))
-    return {**({'desktop_number_pending':True} if pending_number else {}),
+    from app.services.pds_purchase_order_pdf import print_fields
+    return {**({'print_fields':print_fields(item)} if platform=='pds' else {}), **({'desktop_number_pending':True} if pending_number else {}),
             **({'quickbooks_number':qb_number} if qb_number else {}),
             **({'source_hash':desktop.source_hash('supplier_po', item)} if platform == 'pds' else {}),
             'platform':platform, 'record_id':record_id, 'number':number, 'vendor':vendor[:200],
@@ -190,6 +191,8 @@ def _fingerprint(snapshot):
 
 def same_document(a, b):
     skip = {'cc'} if a.get('source_hash') else {'cc','source_hash'}
+    if 'print_fields' not in a:
+        skip.add('print_fields')
     return {k:v for k,v in a.items() if k not in skip} == json.loads(json.dumps({k:v for k,v in b.items() if k not in skip}))
 
 def _public(row):
@@ -229,6 +232,12 @@ def propose(request, platform, record_id, selected=()):
 
 def _pdf(snap):
     """Generate an attachment only from the reviewed, server-verified PO snapshot."""
+    if snap.get('platform') == 'pds':
+        from app.services.pds_purchase_order_pdf import render
+        result = render(snap)
+        if len(result)>2_000_000:
+            raise HTTPException(422, 'Purchase order PDF is too large.')
+        return result
     stream=io.BytesIO()
     doc=SimpleDocTemplate(stream, pagesize=letter, leftMargin=42,rightMargin=42, topMargin=40,bottomMargin=40)
     styles=getSampleStyleSheet()

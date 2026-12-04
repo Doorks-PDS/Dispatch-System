@@ -109,3 +109,8 @@
 .pds-scope-tools {position:absolute;left:8px;bottom:8px;display:flex;align-items:center;gap:5px}
 .pds-scope-tools .moses-mic-icon {width:36px;height:36px;min-width:36px;padding:5px}
 #doc_source_wrap[hidden], #doc_tax_rate_hint[hidden], #doc_save_billing[hidden] {display:none!important}
+.document-editor-expanded .billing-editor #doc_work,.billing-editor.document-editor-expanded #doc_work {min-height:clamp(230px,42vh,540px)!important;resize:vertical}
+.pds-print-switch {appearance:none!important;display:inline-block;width:34px!important;height:20px!important;min-height:0!important;padding:2px!important;border:1px solid #768a94;border-radius:14px;background:#86959b;cursor:pointer;vertical-align:middle}
+.pds-print-switch::before {content:'';display:block;width:14px;height:14px;background:white;border-radius:50%}
+.pds-print-switch:checked {background:#286552}.pds-print-switch:checked::before {transform:translateX(13px)}
+.pds-print-switch:focus-visible {outline:2px solid #1473ac;outline-offset:2px}

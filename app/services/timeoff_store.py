@@ -40,8 +40,18 @@ class TimeOffStore:
 
     @transactional
     def record_sick(self, employee_id, name, start, end, actor, *, approved=True):
-        status = "approved" if approved else "pending"
+        return self.record_sick_batch([{"id":employee_id,"name":name}], start, end, actor, approved=approved)[0]
+
+    @transactional
+    def record_sick_batch(self, people, start, end, actor, *, approved):
         data = self._load()
+        results = [self._sick_entry(data, person["id"], person["name"], start, end, actor, approved) for person in people]
+        if any(changed for _, changed in results):
+            self._save(data)
+        return results
+
+    def _sick_entry(self, data, employee_id, name, start, end, actor, approved):
+        status = "approved" if approved else "pending"
         for row in data["items"]:
             if not isinstance(row, dict):
                 continue
@@ -53,8 +63,10 @@ class TimeOffStore:
             last = str(row.get("end_date") or first)
             if last < start or first > end:
                 continue
-            if (row.get("reason") == "sick" and row.get("status") == status
-                    and first == start and last == end):
+            if row.get("reason") == "sick" and first == start and last == end:
+                if approved and row["status"] == "pending":
+                    row.update(status="approved", approved_by=actor, updated_at=_now_iso())
+                    return row, True
                 return row, False
             raise ValueError("This employee already has time off in that range. Review the existing request.")
         item = self._new_item({"employee_name": name, "start_date": start, "end_date": end,
@@ -63,12 +75,12 @@ class TimeOffStore:
         if approved:
             item["approved_by"] = actor
         data["items"].append(item)
-        self._save(data)
         return item, True
 
     def list_items(self, employee_name: str = "", status: str = "", limit: int = 500, *, exact_owner: bool = False,
                    calendar_range: Optional[tuple[str, str]] = None) -> List[Dict[str, Any]]:
-        items = self._load().get("items", [])
+        from app.services.pds_absence_views import holiday_requests, sibling_items
+        items = self._load()["items"] + list(holiday_requests(sibling_items(self.path, "time_cards.json")))
         out: List[Dict[str, Any]] = []
         emp = employee_name.strip().lower()
         stat = status.strip().lower()

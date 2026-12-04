@@ -39,16 +39,18 @@ def report(request, month):
                           customer=customer, job_id=(job or {}).get("id", ""), job_number=(job or {}).get("job_number", ""), **extra))
 
     for job in jobs:
-        for index, form in enumerate(job.get("completion_forms") or []):
+        indexed_forms = [(i, f, "") for i, f in enumerate(job.get("completion_forms") or [])]
+        indexed_forms.extend((i, f, "recommendation") for i, f in enumerate(job.get("recommendation_forms") or []))
+        for index, form, default_kind in indexed_forms:
             if not isinstance(form, dict):
                 continue
             name = form.get("technician_name")
             if not office and str(name or "").casefold() != str(user.get("name") or "").casefold():
                 continue
-            category = form.get("form_kind") or ("recommendation" if job.get("kind") == "sales_lead" or
+            category = default_kind or form.get("form_kind") or ("recommendation" if job.get("kind") == "sales_lead" or
                 (form.get("recommendations") and not form.get("time_in") and not form.get("time_out")) else "completion")
             label = "Recommendation form" if category == "recommendation" else "Completion form"
-            add(label, (job.get("id"), form.get("id") or index), form.get("created_at") or form.get("date"), name,
+            add(label, (job.get("id"), form.get("id") or index), form.get("created_at") or form.get("form_date") or form.get("date"), name,
                 "Form " + str(index + 1), job.get("customer", ""), job, status=form.get("status_update", ""))
 
     if office:
@@ -66,12 +68,14 @@ def report(request, month):
         root = Path(request.app.state.data_dir)
         # Only report the reference and work date. Payroll amounts, reasons for leave
         # and signatures do not belong in the office activity view.
-        for filename, label, date_key, name_key in (
-            ("time_cards.json", "Time card", "date", "technician_name"),
-            ("timeoff_requests.json", "Time off request", "created_at", "employee_name"),
+        from app.services.pds_absence_views import holiday_requests, sick_timecards
+        cards = activity._read(root / "time_cards.json", "Time card", {"items": []})["items"]
+        requests = activity._read(root / "timeoff_requests.json", "Time off request", {"items": []})["items"]
+        for label, date_key, name_key, rows in (
+            ("Time card", "date", "technician_name", [*cards, *sick_timecards(requests, month)]),
+            ("Time off request", "created_at", "employee_name", [*requests, *holiday_requests(cards)]),
         ):
-            data = activity._read(root / filename, label, {"items": []})
-            for row in data.get("items", []):
+            for row in rows:
                 if row.get("id"):
                     add(label, row["id"], row.get(date_key), row.get(name_key) or row.get("employee_name"),
                         row.get("date") or row.get("start_date") or label, status=row.get("status", ""))

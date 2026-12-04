@@ -86,6 +86,9 @@ def suggested_intent(message):
 
 
 def intent(message):
+    from app.routers.timeoff import holiday_command
+    if holiday_command(message):
+        return "holiday"
     from app.services import pds_service_history, moses_ticket_pair, moses_pds_accounts
     from app.services.moses_reception_intake import COMMAND
     if COMMAND.match(message) and not re.match(r"^(?:please )?open (?:the |this |that )?(?:job|ticket|dispatch)\b", message, re.I):
@@ -660,8 +663,11 @@ def handle(request, payload):
             kind = "service_history"
             if not service_history.FOLLOW.search(m):
                 m += " for that job"
-        if kind in {"office_lookup","service_history","ticket_evidence"}:
-            if kind=="ticket_evidence":
+        if kind in {"office_lookup","service_history","ticket_evidence","holiday"}:
+            if kind=="holiday":
+                from app.routers.timeoff import holiday_review
+                answer=holiday_review(request,m)
+            elif kind=="ticket_evidence":
                 pointer=ctx.job_id or ("" if prior_history else state.get("last_job",""))
                 answer,memo=service_history.read_ticket_details(request,m,prior_history,pointer,detail)
                 state["service_history"]=memo

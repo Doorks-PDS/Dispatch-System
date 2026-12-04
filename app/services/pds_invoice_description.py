@@ -7,6 +7,7 @@ failed repair. The original forms remain unchanged; this is an editable draft.
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Any
 from app.services.pds_invoice_wording import field_language, opening_label, polished_copy
 
@@ -355,6 +356,26 @@ def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
     """Render an evidence-based draft, optionally polishing substantial field narratives."""
     source=invoice_source(data)
     draft=_visit_intro(invoice_fallback(data,source), data, source)
+    by_day = {}
+    for form in _forms(data):
+        if _text(form.get("form_kind")).casefold() == "recommendation":
+            continue
+        try:
+            day = date.fromisoformat(_first(form, ("form_date", "date"))[:10]).isoformat()
+        except ValueError:
+            day = ""
+        by_day.setdefault(day, []).append(form)
+    if draft and len(by_day) > 1 and any(by_day):
+        visits = []
+        for day in sorted(by_day, key=lambda value: (not value, value)):
+            selected = {**data, "completion_forms": by_day[day]}
+            evidence = invoice_source(selected)
+            wording = _visit_intro(invoice_fallback(selected, evidence), selected, evidence)
+            body = wording.partition("\n\nDescription\n")[2].removesuffix("\n\n" + COMPLETION_MARKER)
+            if body:
+                visits.append((f"Visit · {day}" if day else "Undated field report") + "\n" + body)
+        footer = "\n\n" + COMPLETION_MARKER if draft.endswith(COMPLETION_MARKER) else ""
+        return draft.partition("\n\nDescription\n")[0] + "\n\nDescription\n" + "\n\n".join(visits) + footer, False
     if not draft or wording_call is None:
         return draft,False
     forms=[]

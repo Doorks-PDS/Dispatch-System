@@ -8,14 +8,17 @@ window.PdsDocumentBrief = (() => {
     const prompt=el('input');prompt.className='input';prompt.placeholder='Ask about these visits…';prompt.maxLength=900;
     prompt.setAttribute('aria-label','Ask Moses about these forms');
     const send=button('Ask Moses',()=>{});send.type='submit';chat.append(prompt,send);
-    const disclosure=el('details');disclosure.className='doc-brief-disclosure pds-form-tool';
-    const caption=el('summary','✦ Moses · Field paperwork');caption.className='btn';
     const review=el('div'),status=el('div');
     review.className='doc-brief-content';
     review.append(chat,history,summary);
-    disclosure.append(caption,review);
-    host.append(status,billing,disclosure);
     let renderPaperwork=null;
+    const disclosure=button('✦ Moses · Field paperwork',()=>{
+      window.PDSOfficePanels('Moses · Field paperwork',panel=>panel.append(review));
+      if(!ready)refresh();
+      else if(renderPaperwork)renderPaperwork();
+    });
+    disclosure.setAttribute('aria-haspopup','dialog');
+    host.append(status,billing,disclosure);
     function selection(){
       if(source.value==='')return null;
       const index=Number(source.value),f=forms[index];
@@ -29,7 +32,7 @@ window.PdsDocumentBrief = (() => {
       const independent=kind==='invoice' && !invoiceSource.value;
       billing.hidden=kind==='invoice' && !independent;
       using=independent && !!bill && toggle.checked;
-      manual(using && bill.labor.length>0);
+      manual(using ? bill.labor : [], serial);
     }
     async function load(){
       const rev=++serial;bill=null;sync();userHistory=[];history.replaceChildren();billing.replaceChildren();
@@ -57,17 +60,17 @@ window.PdsDocumentBrief = (() => {
           if(result.photos.length)summary.append(photos(result.photos.map(f=>({filename:f.name,url:f.url})),'Photos from this job'));
           renderPaperwork=null;
         };
-        if(disclosure.open)renderPaperwork();
+        if(review.isConnected)renderPaperwork();
         status.replaceChildren();
         if(kind==='invoice' && (result.labor.length||result.parts.length)){
           bill={forms:result.billing_indices.map(i=>forms[i]).filter(Boolean),labor:result.labor.map(r=>({...r})),parts:result.parts.map(r=>({...r}))};
-          const totals=el('details');
+          const totals=el('div');
           totals.className='doc-brief-totals';
           const hours=bill.labor.reduce((sum,row)=>sum+Number(row.hours||0),0);
           const hoursText=hours?Number(hours.toFixed(2))+' hr'+(bill.labor.every(row=>row.crew)?' crew labor':' labor'):'';
           const count=bill.parts.length;
           const metrics=[hoursText,count?count+' catalog part'+(count===1?'':'s'):''].filter(Boolean);
-          const heading=el('summary','Reported labor & parts');
+          const heading=button('Reported labor & parts',()=>window.PDSOfficePanels('Reported labor & parts',panel=>panel.append(lines)));
           heading.append(el('small',metrics.join(' · ')));
           const lines=el('div');
           lines.className='doc-brief-lines';
@@ -83,7 +86,7 @@ window.PdsDocumentBrief = (() => {
           }
           if(!count)lines.append(el('small','No catalog parts linked to this visit.'));
           if(selection())lines.append(el('small','Includes completion forms from the same visit.'));
-          totals.append(heading,lines);
+          totals.append(heading);
           const label=el('label');
           label.className='doc-billing-choice';
           label.append(toggle,el('span','Use reported labor and parts in this invoice'));
@@ -92,8 +95,9 @@ window.PdsDocumentBrief = (() => {
           sync();
         }
         if(result.warnings.length){
-          const notes=el('details');notes.append(el('summary','Office review ('+result.warnings.length+')'));
-          for(const text of result.warnings)notes.append(el('p',text));billing.append(notes);
+          billing.append(button('Office review ('+result.warnings.length+')',()=>window.PDSOfficePanels('Office review',panel=>{
+            for(const text of result.warnings)panel.append(el('p',text));
+          })));
         }
         prompt.disabled=send.disabled=false;
       }catch(error){if(rev!==serial)return;summary.replaceChildren();status.textContent=error.message;status.append(button('Retry',refresh));}
@@ -110,13 +114,8 @@ window.PdsDocumentBrief = (() => {
       }catch(error){if(rev===serial)history.append(el('p',error.message));}
       finally{if(rev===serial){send.disabled=prompt.disabled=false;prompt.focus();}}
     };
-    disclosure.addEventListener('toggle',()=>{
-      if(!disclosure.open)return;
-      if(!ready)refresh();
-      else if(renderPaperwork)renderPaperwork();
-    });
     source.addEventListener('change',()=>{
-      if((kind==='invoice' && !invoiceSource.value)||disclosure.open)refresh();
+      if((kind==='invoice' && !invoiceSource.value)||review.isConnected)refresh();
       else{serial++;ready=null;bill=null;sync();renderPaperwork=null;summary.replaceChildren();status.replaceChildren();billing.replaceChildren();history.replaceChildren();}
     });
     if(kind==='invoice'){

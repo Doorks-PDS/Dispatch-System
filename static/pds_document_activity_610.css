@@ -314,3 +314,5 @@
     align-content: center;
   }
 }
+.pds-support-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:10px}
+.pds-document-activity .document-activity-stat {flex-direction:column;align-items:flex-start;justify-content:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere}

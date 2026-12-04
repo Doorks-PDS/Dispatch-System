@@ -71,7 +71,7 @@ def test_compact_generator_does_not_use_duplicate_charge_button_bank():
     assert "renderUnifiedPurchaseOrders('pds', true" in js
     assert "document.getElementById('newDocumentKind')" in js
     assert 'function enteredDocItems()' in js
-    assert 'function suggestForDescription' in js
+    assert 'function suggestForLine' in js
     assert '🚗' in js and '⛽' in js
     assert 'id="doc_auto_fill"' in js and 'id="doc_source_form"' in js
     for old in ('id="add_trip"','id="add_fuel"','id="add_freight"','id="add_single"','id="add_crew"'):

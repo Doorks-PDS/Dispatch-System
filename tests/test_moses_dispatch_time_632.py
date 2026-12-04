@@ -236,7 +236,10 @@ def test_timecard_reminders_sick_and_vacation(office,monkeypatch):
     action=work.Resolution(date=date(2026,12,4))
     assert work.out_sick(action,req)==work.out_sick(action,req)
     sick,=req.app.state.timeoff_store.list_items()
-    assert sick["status"]=="pending" and sick["reason"]=="sick" and not req.app.state.timecards_store.list()
+    assert sick["status"]=="pending" and sick["reason"]=="sick"
+    sick_card, = req.app.state.timecards_store.list()
+    assert sick_card["is_sick"] and sick_card["linked_timeoff_id"] == sick["id"]
+    assert sick_card["pto_hours"] == 0
     assert work.reminders(req)["items"]==[]
     req.app.state.timeoff_store.create_item(dict(employee_name="Drew Hill",start_date="2026-12-07",end_date="2026-12-07",status="approved"))
     today=date(2026,12,9)

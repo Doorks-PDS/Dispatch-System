@@ -143,7 +143,7 @@ window.PdsCalendarRail = (() => {
       }
       if(row.bucket==='parts_on_order'){
         if(!expanded)actions.classList.add('pds-parts-actions');
-        const label=row.kind==='sales_lead'?'Return to Sales Lead':'Return to Dispatch';
+        const label=row.kind==='sales_lead'?'Move to Sales Lead':'Move to Dispatch';
         actions.append(button(label,async event=>{
           event.currentTarget.disabled=true;
           try{await fetchJSON(base+'/'+encodeURIComponent(row.id)+'/reopen',{method:'POST'});await refresh();await load();}

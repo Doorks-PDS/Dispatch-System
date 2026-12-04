@@ -150,7 +150,7 @@
      if(input.type==='number'){input.min=key===quantityKey?(office?'0':'0.01'):'0';input.step=key===quantityKey&&office?'0.25':'0.01'}
      if(!office){input.required=true;input.placeholder=key;input.style.cssText='width:100%;min-width:0;padding:9px;border:1px solid #cbd5dc;border-radius:8px'}
      if(office&&key===quantityKey)input.style.minWidth='72px';if(office&&key==='rate')input.style.minWidth='96px';
-     input.addEventListener(key==='code'?'change':'input',()=>{
+     input.addEventListener('input',()=>{
        item[key]=input.type==='number'&&office?Number(input.value||0):input.value;
        if(typeof options.onFieldChange==='function')options.onFieldChange(item,key,input.value,index);
        if(typeof options.onChange==='function')options.onChange(item,key,index);
