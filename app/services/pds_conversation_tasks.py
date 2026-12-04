@@ -519,7 +519,8 @@ def handle(request, payload):
         if original != "Review my changes" or not ctx.version or upload:
             raise HTTPException(422,"Submit field changes for review.")
         fingerprint += "\0"+json.dumps(edits,sort_keys=True)
-    m = re.sub(r"(?:[\s,.;!?]+(?:mo(?:ses|sesson|seson)|nosy|mosey)\s*[,،]?\s+send (?:the |my |this )?message(?:[, .!?]+send message)*[ .!?]*)$", "", m, flags=re.I).strip()
+    m = re.sub(r"(?:[\s,.;!?]+(?:mo(?:ses|sesson|seson)|nosy|mosey|mozza)\s*[,،]?\s+send (?:the |my |this )?message(?:[, .!?]+send message)*[ .!?]*)$", "", m, flags=re.I).strip()
+    voice_command = m  # Keep confirmation tied to the complete spoken instruction.
     m = spoken.own_words(m)
     m = spoken.leading_hesitations(m)
     if not m or spoken.quoted_only(m):
@@ -887,7 +888,7 @@ def handle(request, payload):
         evidence=""
         update_yes = t and t["kind"] in {"ticket_detail","ticket_contact","ticket_po"} and re.fullmatch(
             r"yes[, ]+(?:please )?update (?:it|the ticket|the job)[.! ]*",original,re.I)
-        confirm = bool(YES.fullmatch(spoken.leading_hesitations(original)) or update_yes) and t and t.get("review") and not upload
+        confirm = bool(YES.fullmatch(spoken.leading_hesitations(voice_command)) or update_yes) and t and t.get("review") and not upload
         if cancel:
             state.pop("last_read",None)
             state.pop("document_lookup",None)

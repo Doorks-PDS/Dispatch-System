@@ -170,3 +170,17 @@ def test_expanded_work_has_site_specific_references(sites):
     assert queue.listing(req, "Fielding VPO-52", None, 0, 16)["total"] == 0
     path.write_text("{")
     assert queue.listing(req, "Fielding", None, 0, 16)["items"][0]["id"] == maple["id"]
+
+
+def test_overdue_pickup_survives_with_assignee_and_stale_moves_are_rejected(sites,monkeypatch):
+    req,_=sites
+    monkeypatch.setattr(queue,'office_today',lambda:date(2026,12,4))
+    key=str(uuid4())
+    saved=tasks.save(tasks.TaskEdit(id=key,title='Pickup',notes='Counter order',employee_id='d',date='2026-12-03'),req)
+    row=next(r for r in queue.queue_items(req) if r['id']==key)
+    assert row['previous']=='2026-12-03' and row['task']['employee_id']=='d'
+    move=queue.Placement(kind='task',revision=saved['revision'],previous=row['previous'],day='2026-12-07')
+    queue.place(key,move,req)
+    assert not any(r['id']==key for r in queue.queue_items(req))
+    assert tasks.read(tasks.path_for(req))[key]['employee_id']=='d'
+    with pytest.raises(HTTPException):queue.place(key,move.model_copy(update={'day':date(2026,12,8)}),req)

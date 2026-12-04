@@ -79,6 +79,7 @@ def site_name(text):
 
 
 def dates_only(text):
+    text = re.sub(r"^(?:(?:actually|sorry|no)[, ]+)*(?:(?:I (?:meant|mean)|make (?:it|that)|change (?:it|that) to)\s+)?", "", text, flags=re.I)
     rest = NAMED_DATE.sub(" ", schedule.DAY.sub(" ", text))
     return not re.sub(r"\b(?:actually|instead|on|please|schedule|move|reschedule|it|for|to|the|new|date|is)\b|['’]s|[\s,.?!]", "", rest, flags=re.I)
 

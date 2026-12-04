@@ -112,7 +112,7 @@ window.PdsCalendarRail = (() => {
       return {toggle,box};
     }
     function card(row){
-      const item=el('article','','pds-rail-card');item.dataset.kind=row.kind;item.draggable=!expanded;
+      const item=el('article','','pds-rail-card');item.dataset.kind=row.kind;item.draggable=!expanded && !row.task?.repeat_months;
       const open=button(row.title,async()=>{
         if(!active())return;
         try{if(row.kind==='task')window.PDSCalendarTasks.view(row.task,true,refresh);else await openJob(row);}
@@ -120,7 +120,7 @@ window.PdsCalendarRail = (() => {
       },'pds-rail-title');
       const meta=el('div','','pds-rail-meta');meta.append(row.kind==='task'?el('span',titles.task):statusPill(row.status),el('small',row.number?'#'+row.number:''));
       const handle=el('span','⠿','pds-rail-grip');handle.title='Drag to a calendar day';handle.setAttribute('aria-hidden','true');
-      if(!expanded)meta.prepend(handle);item.append(meta,open);
+      if(item.draggable)meta.prepend(handle);item.append(meta,open);
       if(row.address){
         const street=el('small',expanded?row.address:row.address.split(',')[0]);street.title=row.address;street.className='pds-rail-street';item.append(street);
       }
@@ -134,7 +134,7 @@ window.PdsCalendarRail = (() => {
         item.append(ref);
       }
       const actions=el('div','','pds-rail-controls');
-      if(row.previous){const day=new Date(row.previous+'T12:00:00');actions.append(el('small','On '+day.toLocaleDateString('en-US',{month:'short',day:'numeric'})));}
+      if(row.previous){const day=new Date(row.previous+'T12:00:00');actions.append(el('small',(row.kind==='task'?'Overdue · ':'On ')+day.toLocaleDateString('en-US',{month:'short',day:'numeric'})));}
       if(Number.isFinite(row.estimate_total)){
         const value=el('small',new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(row.estimate_total),'pds-estimate-value');
         value.title='Linked estimate total including sales tax';value.setAttribute('aria-label',value.title+' '+value.textContent);meta.insertBefore(value,meta.lastElementChild);
@@ -149,13 +149,13 @@ window.PdsCalendarRail = (() => {
       }
       if(expanded || row.kind==='task' || row.bucket==='parts_on_order'){
         if(expanded)actions.append(button(row.kind==='task'?'Open task':'Open ticket',()=>open.click(),'pds-rail-action'));
-        actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
+        if(!row.task?.repeat_months)actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
       }
       if(row.kind!=='task'){
         const read=quickRead(item,row);
         actions.append(read.toggle);item.append(actions,read.box);
       }else item.append(actions);
-      if(!expanded){
+      if(item.draggable){
         item.ondragstart=e=>{if(saving){e.preventDefault();return;}dragging=row;e.dataTransfer.setData('text/plain',row.id);e.dataTransfer.effectAllowed='move';};
         item.ondragend=()=>{dragging=null;host.querySelectorAll('.pds-drop-day').forEach(n=>n.classList.remove('pds-drop-day'));};
       }

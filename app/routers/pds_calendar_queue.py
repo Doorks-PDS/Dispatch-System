@@ -13,6 +13,7 @@ from app.routers.pds_scheduling import _dispatcher
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.job_history import editor_fields
 from app.services.pds_visit_slot import awaits_calendar_date, parts_on_order
+from app.services.pds_sick_leave import office_today
 from app.services.pds_open_work_value import enrich, rank
 
 router = APIRouter(prefix="/pds-scheduling/calendar-queue", tags=["pds-scheduling"])
@@ -30,10 +31,16 @@ def queue_items(request):
                              status=job.get("status"), estimate=job.get("estimate_number") or job.get("sent_quote_number") or "",
                              sent_estimate=job.get("sent_quote_number") or "", invoice=job.get("invoice_number") or "",
                              customer_po=job.get("po_number") or "", previous=job.get("date", ""), revision=0))
+    today = office_today().isoformat()
     for task in tasks.read(tasks.path_for(request)).values():
-        if not (task.get("date") or task.get("repeat_months") or task.get("done") or task.get("deleted")):
-            rows.append(dict(bucket="task", created_at=task.get("created_at"), id=task["id"], kind="task", title=task["title"], number=task.get("job_number", ""),
-                             address="", previous="", revision=task["revision"], task=tasks.view(task,"")))
+        if task.get("done") or task.get("deleted"):
+            continue
+        day = next(tasks.open_dates(task), None)
+        if day is None or day >= today:
+            continue
+        rows.append(dict(bucket="task", created_at=task.get("created_at"), id=task["id"], kind="task",
+                         title=task["title"], number=task.get("job_number", ""), address="", previous=day,
+                         revision=task["revision"], task=tasks.view(task,day)))
     enrich(request, jobs, rows)
     return sorted(rows, key=rank)
 
@@ -97,7 +104,8 @@ def place(record_id: str, data: Placement, request: Request):
                 raise HTTPException(409,"This task is no longer open.")
             if not row.get("repeat_months") and row.get("date")==day and row["revision"]==data.revision+1:
                 return {"day":day}
-            if row.get("date") or row.get("repeat_months") or row["revision"]!=data.revision:
+            if ((row.get("date") or "") != data.previous or row.get("repeat_months") or row["revision"] != data.revision
+                    or data.previous >= office_today().isoformat()):
                 raise HTTPException(409,"This task changed. Refresh the queue.")
             row.update(date=day,revision=row["revision"]+1)
             atomic_write_text(path,json.dumps(rows))

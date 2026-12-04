@@ -18,3 +18,7 @@
 .pds-charge-flags label:has(input[type=number]){display:grid;gap:.45rem}
 .pds-charge-flags details,.pds-charge-flags .pds635-actions{margin-top:.85rem}
 .pds-charge-flags .pds635-actions{display:flex;flex-wrap:wrap;gap:.45rem}
+
+.pds-calendar-task-dialog[aria-label="Saved task"] {padding:clamp(16px,4vw,24px)}
+.pds-calendar-task-dialog [data-field=notes] textarea {padding:10px 12px;line-height:1.5;min-height:6rem}
+.pds-task-details dd {line-height:1.5}

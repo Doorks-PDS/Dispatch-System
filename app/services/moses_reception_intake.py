@@ -159,7 +159,7 @@ def advance(request, task, message, confirm):
             customer = re.sub(r"^for (?:the customer )?", "", text[:site.start()].strip(" ,."),flags=re.I).strip(" ,.")
             if customer and not schedule.DAY.search(customer) and ":" not in customer:
                 new["customer"] = customer
-            pieces = re.split(r"(?:[.;]\s*|,?\s+and\s+)(?=(?:their|the|they|we|our|its)\b)",text[site.end():],maxsplit=1,flags=re.I)
+            pieces = re.split(r"(?:[.;]\s*|,?\s+and\s+)(?=(?:their|the|they|we|our|its|(?:front|back|rear|lobby|side|main|entry|automatic|storefront|garage|office|loading dock) (?:doors?|gate|entrance)\b|door (?:sticks|binds|won.t|doesn.t|is))\b)",text[site.end():],maxsplit=1,flags=re.I)
             if len(pieces) == 2:
                 new["address"], new["job_notes"] = [part.strip(" .,") for part in pieces]
             elif not re.search(r"(?:\b(?:phone|contact|email|issue|description|actually|sorry)\b|[:;])",pieces[0],re.I):

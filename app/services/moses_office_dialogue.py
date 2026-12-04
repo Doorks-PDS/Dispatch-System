@@ -6,7 +6,7 @@ from fastapi import HTTPException
 LOCAL_DOCUMENT = re.compile(r"\b(JS\d{5,}|PO-\d{5,})\b", re.I)
 DOC_TYPES = {"estimate": "estimate", "quote": "estimate", "invoice": "invoice", "purchase order": "purchase order"}
 CANCEL = re.compile(
-    r"(?:(?:no|nope)[, ]+)?(?:please )?(?:cancel(?: (?:it|that|this|the|my|current)(?: (?:task|request|draft))?)?|"
+    r"(?:(?:actually|sorry|no|nope|never mind)[, ]+)*(?:please )?(?:scratch (?:it|that|this)(?: (?:task|request|draft))?|cancel(?: (?:it|that|this|the|my|current)(?: (?:task|request|draft))?)?|"
     r"never\s?mind|forget it|don't (?:send|save) (?:it|that)|do not (?:send|save) (?:it|that)|"
     r"drop that|stop(?: that)?|reset(?: (?:current|this) task)?|no(?: thanks)?|nope)[.!, ]*", re.I)
 RECAP = re.compile(r"(?:before (?:I|we) (?:confirm|approve|save)[, ]+)?(?:(?:can|could|would) you )?"
