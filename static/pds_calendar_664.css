@@ -135,3 +135,21 @@
 .pds-calendar-rail>summary .pds-expand-work {float:right}
 
 .pds-rail-controls .pds-estimate-value{padding:2px 6px;border:1px solid #bcb6db;border-radius:5px;background:rgba(128,104,183,.10);color:#554675;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+@media(max-width:767px){
+ .pds-calendar-layout>.cal-grid{grid-row:1}
+ .pds-calendar-layout>.pds-calendar-rail{grid-row:2}
+ .pds-calendar-layout>section.pds-calendar-rail .pds-rail-list{max-height:75vh}
+}
+@media(min-width:768px) and (max-width:1100px){
+ .pds-calendar-layout:has(>details.pds-calendar-rail){grid-template-columns:minmax(0,1fr)}
+ .pds-calendar-layout>details.pds-calendar-rail{grid-row:2}
+ .pds-calendar-layout>details.pds-calendar-rail .pds-rail-list{max-height:none;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+ .pds-calendar-layout>details.pds-calendar-rail .pds-rail-list>h4{grid-column:1/-1}
+}
+.pds-rail-card>strong{overflow-wrap:anywhere}
+.pds-team-pending.btn{background:#fff0df;color:#733a0b;border:1px solid #d49354;font-weight:700}
+
+@media (max-width: 720px) {
+  body:has(.overlay #cf_tech_notes, .overlay #tc_date) .moses-quick-dock { display: none !important; }
+}

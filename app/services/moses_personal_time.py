@@ -155,6 +155,9 @@ def advance(request,task,text,commit):
                 d.pop("date",None)
             else:d["date"]=found[0]
         times=dictation.propose(text)
+        # A follow-up about lunch must not overwrite the shift already entered.
+        if re.match(r"^\s*(?:my |took )?(?:lunch|break)\b",text,re.I):
+            times.pop('start',None);times.pop('end',None)
         main=re.split(r"\b(?:lunch|break)\b",text,maxsplit=1,flags=re.I)[0]
         shift=re.search("("+dictation.CLOCK+r")\s*(?:to|until|through|[-–])\s*("+dictation.CLOCK+")",main,re.I)
         if shift:

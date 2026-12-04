@@ -209,14 +209,14 @@
     };
   }
   async function teamPanel(card, editors){
-    const trigger=button('☷ Pending team To-Dos',show);card.append(trigger);
+    const trigger=button('☷ Pending team To-Dos',show);trigger.classList.add('pds-team-pending');card.append(trigger);
     const endpoint='/pds-scheduling/paperwork';
     const post=body=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const kind=t=>({form:t.form_kind==='recommendation'?'Recommendation form':'Completion form',timecard:'Time card',estimate:'Estimate',invoice:'Invoice',task:'Task'}[t.kind] || 'To-do');
     async function read(){
       const data=await request(endpoint+'/team');
       const groups=[...data.groups];
-      if(data.shared.length)groups.push({employee_id:'',name:'Unassigned',tasks:data.shared});
+      if(data.shared.length)groups.push({employee_id:'',name:'Needs an owner',tasks:data.shared});
       const count=groups.reduce((n,group)=>n+group.tasks.length,0);
       trigger.textContent='☷ Pending team To-Dos · '+count;
       return groups;

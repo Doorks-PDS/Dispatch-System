@@ -8824,7 +8824,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
   }
 
   async function openCompletionOrRecommendation(job, container, ctx) {
-    const isSalesLead = job.kind === "sales_lead";
+    const isSalesLead = ctx?.paperwork?.formKind ? ctx.paperwork.formKind==="recommendation" : job.kind === "sales_lead";
     const employees = apiListEmployees().catch(() => []);
 
     openDrawer(isSalesLead ? "Recommendation Form" : "Completion Form", async (drawerBody, overlay) => {
@@ -8975,7 +8975,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
         const techNotes = document.createElement("div");
         techNotes.style.marginTop = "10px";
-        techNotes.innerHTML = `<div class="label">Tech Notes</div><textarea id="cf_tech_notes"></textarea>`;
+        techNotes.innerHTML = `<div class="label">Tech Notes</div><textarea spellcheck="false" autocorrect="off" autocomplete="off" id="cf_tech_notes"></textarea>`;
 
         pdsWorkflowPolish();
         const partsRecs = document.createElement("div");
@@ -9005,7 +9005,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       if (activePlatform==='pds') {
         window.PdsFieldParts.attachField(card, card.querySelector(isSalesLead?'#cf_lead_parts':'#cf_parts'),
           card.querySelector(isSalesLead?'#cf_lead_recs':'#cf_tech_notes'), isSalesLead?'required':'used', fetchJSON);
-        if(!isSalesLead)window.PdsFieldParts.attachField(card,card.querySelector('#cf_add_recs'),null,'required',fetchJSON);
+
       }
       // Explicit van selections alone create inventory movements.
       // Inventory deduction remains server-side, after a verified completion save,
@@ -9266,15 +9266,15 @@ function renderAttachmentSection(titleText, items, options = {}) {
           const result=await fetchJSON("/moses/form-assist",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({transcript:text,form_type:isSalesLead?"recommendation":"completion"})});
           const fields=result.fields||{};
           const mapping=isSalesLead?[["recommendations","#cf_lead_recs"],["parts_used","#cf_lead_parts"]]:[["work_performed","#cf_tech_notes"],["parts_used","#cf_parts"],["recommendations","#cf_add_recs"]];
-          for(const [key,selector] of mapping){const el=card.querySelector(selector);if(el&&fields[key]){el.value=String(fields[key]);el.dispatchEvent(new Event("input",{bubbles:true}));}}
-          if(fields.door_location){const locationInput=card.querySelector("#cf_door_loc");if(locationInput){locationInput.value=String(fields.door_location);locationInput.dispatchEvent(new Event("input",{bubbles:true}));}}
-          if(fields.door_type && DOOR_TYPES.includes(fields.door_type)){doorSel.value=fields.door_type;doorSel.dispatchEvent(new Event("change",{bubbles:true}));}
+          for(const [key,selector] of mapping){const el=card.querySelector(selector);if(el&&!el.value.trim()&&fields[key]){el.value=String(fields[key]);el.dispatchEvent(new Event("input",{bubbles:true}));}}
+          if(fields.door_location){const locationInput=card.querySelector("#cf_door_loc");if(locationInput&&!locationInput.value.trim()){locationInput.value=String(fields.door_location);locationInput.dispatchEvent(new Event("input",{bubbles:true}));}}
+          if(!doorSel.value && fields.door_type && DOOR_TYPES.includes(fields.door_type)){doorSel.value=fields.door_type;doorSel.dispatchEvent(new Event("change",{bubbles:true}));}
           speechHint.textContent="Moses filled in the form. Review the details before saving.";
           if(result.message) speechHint.textContent=result.message;
         }catch(e){speechHint.textContent=`Moses could not complete the form. Your notes are still here. ${e.message||e}`;}
         finally{aiBtn.disabled=false;aiBtn.textContent=fieldDraftLabel;}
       });
-      card.insertBefore(speechPanel,card.firstChild);
+      card.append(speechPanel);
       const uploadPanel = document.createElement("div");
       uploadPanel.style.cssText = "margin-top:12px;padding:12px;border:1px solid #cbd5e1;border-radius:8px";
       uploadPanel.innerHTML = `<div class="label">Photos / Files (optional)</div><input class="input" type="file" id="cf_files" multiple accept="image/*,application/pdf" /><div class="hint">Attachments are linked to this saved form.</div>`;
@@ -9374,7 +9374,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
           if (isSalesLead) {
             payload.recommendations = card.querySelector("#cf_lead_recs").value.trim();
-            payload.parts_required = card.querySelector("#cf_lead_parts").value.trim();
+            payload.parts_required = window.PdsFieldParts.savedText(card.querySelector("#cf_lead_parts"));
             payload.time_required = card.querySelector("#cf_lead_time").value.trim();
             payload.ready_to_quote = !!card.querySelector("#cf_ready").checked;
           } else {
@@ -9388,7 +9388,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
               payload.rollup_includes_lunch = false;
             }
             payload.tech_notes = card.querySelector("#cf_tech_notes").value.trim();
-            payload.parts_used = card.querySelector("#cf_parts").value.trim();
+            payload.parts_used = window.PdsFieldParts.savedText(card.querySelector("#cf_parts"));
             payload.additional_recommendations = card.querySelector("#cf_add_recs").value.trim();
           }
 
@@ -10552,16 +10552,20 @@ function renderAttachmentSection(titleText, items, options = {}) {
     const owner=window.MosesOffice613.scopeToken();
     const visit=task.kind==='form',row=document.createElement('article'),title=document.createElement('strong'),detail=document.createElement('small');
     title.textContent=visit?task.customer+' · #'+task.number:'Missing timecard';
-    detail.textContent=[task.date,visit&&task.slot].filter(Boolean).join(' · ');
+    detail.textContent=[task.date,visit&&task.slot,visit&&task.address,visit&&task.description].filter(Boolean).join(' · ');
     const actions=document.createElement('div'),start=document.createElement('button'),resolve=document.createElement('button');
     start.className='btn btn-orange';resolve.className='btn';start.type=resolve.type='button';
     row.className=compact?'pds-rail-card':'';
     const formLabel = task.form_kind === 'recommendation' ? 'Recommendation form' : 'Completion form';
     start.textContent=visit?formLabel:'Fill timecard';resolve.textContent=visit?'Didn’t visit':'🤒 Out sick';
-    start.onclick=()=>{
+    start.onclick=async()=>{
       if(owner!==window.MosesOffice613.scopeToken())return;
-      const message=visit?'Do my '+formLabel.toLowerCase()+' for job #'+task.number+' on '+task.date:'Fill out my timecard for '+task.date;
-      document.dispatchEvent(new CustomEvent('pds-paperwork-start',{detail:{message}}));
+      try{
+        if(visit){
+          const job=await apiGetJob(task.job_id);
+          if(owner===window.MosesOffice613.scopeToken())await openCompletionOrRecommendation(job,null,{paperwork:{date:task.date,formKind:task.form_kind},afterSave:load});
+        }else window.PDSOfficePanels('Time card', (panel,overlay)=>renderTimeCardView({panel,date:task.date,saved:async()=>{overlay.remove();await load();refreshBadges();}}));
+      }catch(error){detail.textContent=error.message;}
     };
     resolve.onclick=async()=>{
       if(owner!==window.MosesOffice613.scopeToken())return;
@@ -13027,7 +13031,7 @@ return;
         <section class="qbh-section" data-qbh-panel="activity" hidden>
           <div class="qbh-section-head"><div><div class="qbh-kicker">AUDIT TRAIL</div><h3>Handoff activity</h3>
             <p>Review prepared invoices, purchase orders and confirmed QuickBooks numbers.</p></div></div>
-          <div id="qbhActivityRows" class="qbh-invoices" aria-live="polite"></div>
+          <input id="qbhActivitySearch" class="input" type="search" placeholder="Search invoice, PO, customer or job" aria-label="Search QuickBooks activity"><div id="qbhActivityRows" class="qbh-invoices" aria-live="polite"></div>
         </section>
         <section class="qbh-section" data-qbh-panel="numbering" hidden>
           <div class="qbh-section-head"><div><div class="qbh-kicker">DOCUMENT NUMBERS</div><h3>Keep Doorks and QuickBooks matched</h3>
@@ -13310,7 +13314,12 @@ return;
       activity.sort((a,b)=>String(b.r.prepared_at||'').localeCompare(String(a.r.prepared_at||'')));
       const host=$('qbhActivityRows');host.replaceChildren();
       if(!activity.length)host.append(node('p','qbh-empty','No invoice or supplier PO handoffs prepared yet.'));
-      else activity.forEach(x=>host.append(recordCard(x.r,x.kind,true)));
+      else {
+        const query=$('qbhActivitySearch').value.trim().toLowerCase();
+        const matches=activity.filter(x=>filteredRows([x.r],query,'',x.kind==='po'?'supplier_po':'invoice').length);
+        if(!matches.length)host.append(node('p','qbh-empty','No matching activity.'));
+        matches.forEach(x=>host.append(recordCard(x.r,x.kind,true)));
+      }
       $('qbhReady').textContent=String(invoices.filter(r=>r.ready&&r.handoff_status!=='prepared_for_review').length);
       $('qbhPOReady').textContent=String(purchaseOrders.filter(r=>r.ready&&r.handoff_status==='not_prepared').length);
       const confirmed=activity.filter(({r})=>r.quickbooks_number).length;
@@ -13651,7 +13660,7 @@ return;
       }catch(err){button.disabled=false;feedback('Unable to save numbering plan: '+(err.message||err),true);}
     };
     $('qbhRefresh').onclick=()=>refresh();
-    $('qbhSearch').oninput=draw;$('qbhFilter').onchange=draw;
+    $('qbhActivitySearch').oninput=draw;$('qbhSearch').oninput=draw;$('qbhFilter').onchange=draw;
     $('qbhPOSearch').oninput=draw;$('qbhPOFilter').onchange=draw;
     $('qbhExport').onclick=()=>{
       if(!invoices.some(r=>r.handoff_status==='prepared_for_review')){feedback('Prepare an invoice before exporting the handoff CSV.',true);return;}
@@ -13956,7 +13965,13 @@ return;
       {id:'settings',icon:'⚙️',label:'Accounting Settings',description:'Expense categories and receipt controls.'}
     ];
     if(isHub){
-      makeHubCards(workspaceBody.querySelector('#pdsAcctHubCards'),sections.map(x=>({...x,open:()=>x.id==='employees'?renderEmployeesView(true):renderAccountingView(x.id)})));
+      const groups=[['Reports & payments',['overview','receivables','qb-paid','payables','manual-ledger']],['Documents & inventory',['receipts','vault','stock']],['People & settings',['employees','settings']]];
+      const cards=workspaceBody.querySelector('#pdsAcctHubCards');
+      for(const [title,ids] of groups){
+        const heading=document.createElement('h3');heading.textContent=title;
+        const entries=document.createElement('div');cards.append(heading,entries);
+        makeHubCards(entries,ids.map(id=>({...sections.find(x=>x.id===id),open:()=>id==='employees'?renderEmployeesView(true):renderAccountingView(id)})));
+      }
       try{const alerts=await fetchJSON('/pds-van-stock');const qty=Number(alerts.alerts?.warehouse||0);if(qty){const target=[...workspaceBody.querySelectorAll('button')].find(b=>b.textContent.includes('Inventory & Receiving'));if(target){const flag=document.createElement('strong');flag.textContent=` ⚠ ${qty} to reorder`;flag.style.color='#a94d00';target.append(flag);}}}catch(_){}
     }else{
       accountingNav(section);
@@ -14595,7 +14610,7 @@ return;
 
   function openTimecardEditor(item, refreshFn) {
     openDrawer("Edit Time Card", async (drawerBody, overlay) => {
-      const selfOnly = currentUser && ["tech", "lead"].includes(String(currentUser.role || ""));
+      const selfOnly = currentUser && ["tech", "lead", "hybrid"].includes(String(currentUser.role || ""));
       const selfName = (currentUser && (currentUser.name || currentUser.username)) ? String(currentUser.name || currentUser.username) : "";
       const ownerName = String(item.technician_name || item.employee_name || item.employee || "").trim();
       const canEdit = !selfOnly || (activePlatform === "pds" && !!item.employee_id) || ownerName.toLowerCase() === selfName.toLowerCase();
@@ -14765,7 +14780,7 @@ return;
         ? await fetchJSON('/timecards/staff').then(r => r.staff).catch(() => [])
         : employees;
       const tcSel = form.querySelector("#tc_employee");
-      const selfOnly = currentUser && ["tech", "lead"].includes(String(currentUser.role || ""));
+      const selfOnly = currentUser && ["tech", "lead", "hybrid"].includes(String(currentUser.role || ""));
       const selfName = (currentUser && (currentUser.name || currentUser.username)) ? String(currentUser.name || currentUser.username) : "";
       const current = tcSel.value;
       if (selfOnly) {
@@ -14923,20 +14938,19 @@ return;
 
 
 
-  function renderPayrollView(reportPinVerified=false) {
+  function renderPayrollView(reportPinVerified=false,host=null) {
     // Require an actual server-confirmed unlock, never a truthy click event.
     if(reportPinVerified !== true){ensurePdsOfficeReportPin("Payroll", true).then(ok=>{if(ok)renderPayrollView(true)});return;}
     setNavActive(navDataCenter);
     setActiveChip("Office Flow");
-    setWorkspace("Payroll");
+    if(!host)setWorkspace("Payroll");
     clearWorkspaceActions();
 
     const exportBtn = document.createElement("button");
     exportBtn.className = "btn btn-orange";
     exportBtn.textContent = "Export Crew Payroll";
-    workspaceActions.appendChild(exportBtn);
-
     const root = document.createElement("div");
+    (host?root:workspaceActions).appendChild(exportBtn);
 
     const controls = document.createElement("div");
     controls.className = "grid2 payroll-period-controls";
@@ -15496,8 +15510,7 @@ return;
     if (startInput) startInput.addEventListener("change", refresh);
     if (endInput) endInput.addEventListener("change", refresh);
 
-    workspaceBody.innerHTML = "";
-    workspaceBody.appendChild(root);
+    (host||workspaceBody).replaceChildren(root);
     refresh();
   }
 
@@ -15527,7 +15540,7 @@ return;
       if(accessForRole(currentUser?.role).payroll){
         const payroll = document.createElement('button');
         payroll.className='btn';payroll.textContent='Payroll';
-        payroll.onclick=()=>renderPayrollView();
+        payroll.dataset.tab='payroll';payroll.onclick=async()=>{if(await ensurePdsOfficeReportPin('Payroll',true)&&root.isConnected){activeTab='payroll';renderActiveTab();}};
         tabs.append(payroll);
       }
       tabs.append(btnRollUp, btnTax, btnEstimator);
@@ -16285,7 +16298,9 @@ return;
       activeTab="tax";renderActiveTab();
     }
     btnTax.onclick=openTax;
-    async function renderActiveTab() { body.dataset.reportTab=activeTab;setTab(); monthBar.style.display=activeTab==="tax"?"none":"flex";
+    async function renderActiveTab() { body.dataset.reportTab=activeTab;setTab(); monthBar.style.display=['tax','payroll'].includes(activeTab)?'none':'flex';
+      const pay=tabs.querySelector('[data-tab=payroll]');if(pay)pay.className=activeTab==='payroll'?'btn btn-orange':'btn';
+      if(activeTab==='payroll')return renderPayrollView(true,body);
       if(activeTab==="tax")return window.PdsSalesTax.mount(body,fetchJSON,monthKey(currentMonth),()=>ensurePdsOfficeReportPin("Sales Tax"),initialPeriod,unlockReportsAccounting,currentUser?.role==="office_admin");
        if (activeTab==="rollup") return renderRollUpTab(); if (activeTab==="estimator") return renderEstimatorTab(); return renderDashboardTab(); }
     if (!leadEstimatorOnly) btnDashboard.addEventListener("click",()=>{activeTab="dashboard";renderActiveTab();});
@@ -16744,11 +16759,11 @@ function renderEmployeesView(fromAccounting=false) {
       <div><div class="label">Username</div><input class="input" id="e_username" placeholder="Defaults to full name" /></div>
       <div><div class="label">Role</div>
         <select class="input" id="e_role">
-          <option value="tech">tech</option>
+          <option value="tech">Technician</option>
           <option value="lead">Lead</option>
-            <option value="hybrid">Hybrid · field lead &amp; purchasing</option>
-          <option value="office">office</option>
-          <option value="office_admin">office_admin</option>
+            <option value="hybrid">Hybrid</option>
+          <option value="office">Office</option>
+          <option value="office_admin">Office Admin</option>
         </select>
       </div>
       <div><div class="label">Phone</div><input class="input" id="e_phone" placeholder="Used for default PIN if left blank" /></div>
@@ -16861,11 +16876,11 @@ function renderEmployeesView(fromAccounting=false) {
           roleSel.className = "input";
           roleSel.style.maxWidth = "180px";
           roleSel.innerHTML = `
-            <option value="tech">tech</option>
+            <option value="tech">Technician</option>
             <option value="lead">Lead</option>
-            <option value="hybrid">Hybrid · field lead &amp; purchasing</option>
-            <option value="office">office</option>
-            <option value="office_admin">office_admin</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="office">Office</option>
+            <option value="office_admin">Office Admin</option>
           `;
           roleSel.value = u.role || "tech";
 
@@ -19334,15 +19349,25 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     ]);
     const anchor=el('pdsAccountingSettingsBack');
     const group=document.createElement('details');group.className='card';
-    group.innerHTML='<summary>Expense categories</summary><p class="hint">Categories available when coding receipts and expenses.</p><input class="input" type="search" aria-label="Find expense category" placeholder="Find a category"><ul></ul><form><label>New category <input class="input" required maxlength="100"></label> <button class="btn">Add category</button></form><p role="status"></p>';
+    group.innerHTML='<summary>Expense categories</summary><p class="hint">Authorized receipt spending by category. Renaming changes future choices. Prior receipts keep their original category.</p><label>Spending month <input type="month" class="input"></label><input class="input" type="search" aria-label="Find expense category" placeholder="Find a category"><ul></ul><form><label>New category <input class="input" required maxlength="100"></label> <button class="btn">Add category</button></form><p role="status"></p>';
     anchor.before(group);
     const search=group.querySelector('[type=search]'),list=group.querySelector('ul'),form=group.querySelector('form'),status=group.querySelector('[role=status]');
-    let names=[];
-    const draw=()=>{list.replaceChildren();for(const name of names.filter(n=>n.toLowerCase().includes(search.value.trim().toLowerCase())).sort((a,b)=>a.localeCompare(b))){
-      const li=document.createElement('li');li.textContent=name;list.append(li);
+    const month=group.querySelector('[type=month]');month.value=yyyyMmDd(new Date()).slice(0,7);
+    let names=[],receipts=[];
+    const draw=()=>{list.replaceChildren();
+      const totals=new Map(PDSReview635.allocations(receipts.filter(r=>!r.deleted_at&&(!r.document_type||r.document_type==='Receipt')&&r.authorization_status==='Authorized'&&String(r.date||'').startsWith(month.value))));
+      for(const name of [...new Set([...names,...totals.keys()])].filter(n=>n.toLowerCase().includes(search.value.trim().toLowerCase())).sort((a,b)=>a.localeCompare(b))){
+      const li=document.createElement('li');li.style.cssText='display:flex;align-items:center;gap:1rem;border-bottom:1px solid #d9e1df;padding:.45rem 0';
+      const label=document.createElement('span');label.textContent=name;label.style.flex='1';
+      const amount=document.createElement('strong');amount.textContent=((totals.get(name)||0)/100).toLocaleString('en-US',{style:'currency',currency:'USD'});li.append(label,amount);
+      if(names.includes(name)){const edit=document.createElement('button');edit.className='btn';edit.textContent='Rename';edit.onclick=async()=>{
+        const value=prompt('Rename category for future receipts',name)?.trim();if(!value||value===name)return;
+        try{names=(await fetchJSON('/accounting/expense-category',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:value,previous:name})})).items;draw();}catch(e){status.textContent=e.message;}
+      };li.append(edit);}list.append(li);
     }if(!list.childElementCount)list.textContent='No matching categories.';};
     search.oninput=draw;
-    group.ontoggle=async()=>{if(group.open)try{names=(await fetchJSON('/receipts/categories')).items||[];draw();}catch(e){status.textContent=e.message;}};
+    month.onchange=draw;
+    group.ontoggle=async()=>{if(group.open)try{const [cats,spent]=await Promise.all([fetchJSON('/receipts/categories'),fetchJSON('/receipts')]);names=cats.items||[];receipts=spent.items||[];draw();}catch(e){status.textContent=e.message;}};
     form.onsubmit=async e=>{e.preventDefault();const value=form.querySelector('input').value.trim();if(!value)return;
       const button=form.querySelector('button');button.disabled=true;
       try{const data=await fetchJSON('/accounting/expense-category',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:value})});
@@ -21019,7 +21044,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
 
     let chosenMonth='';
     async function refresh() {
-      const selfOnly = currentUser && ["tech", "lead"].includes(String(currentUser.role || ""));
+      const selfOnly = currentUser && ["tech", "lead", "hybrid"].includes(String(currentUser.role || ""));
       const selfName = (currentUser && (currentUser.name || currentUser.username)) ? String(currentUser.name || currentUser.username) : "";
       const [employees, requestsRaw] = await Promise.all([apiListEmployees().catch(() => []), apiListTimeOff({ limit: 500, ...(selfOnly && selfName ? { employee_name: selfName } : {}) }).catch(() => [])]);
       const requests = requestsRaw;

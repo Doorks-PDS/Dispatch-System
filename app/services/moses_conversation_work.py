@@ -114,7 +114,7 @@ def completion(request, t, m, job, commit):
                 "name", ""
             )
         from app.services.pds_trade_terms import families
-        explicit=families(m)
+        explicit=families("man door" if wait=="door_type" and m.strip(" .!?").casefold()=="mandor" else m)
         if len(explicit)==1:
             d["door_type"]=explicit[0]
         for door in (() if explicit else DOOR_TYPES):
@@ -125,6 +125,9 @@ def completion(request, t, m, job, commit):
             d["door_type"] = job["door_type"]
         clocks = [time_value(x[0]) for x in CLOCK.finditer(m)]
         if len(clocks) == 2:
+            if clocks[1]<clocks[0] and not re.search(r'overnight|next (?:day|morning)',m,re.I):
+                d.pop('time_in',None);d.pop('time_out',None)
+                return ask(t,'time_in','The end time reads earlier than the start. What were both times, including AM or PM?')
             d.update(time_in=clocks[0], time_out=clocks[1])
         if (
             not d.get("date")

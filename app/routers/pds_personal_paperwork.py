@@ -67,12 +67,16 @@ def pending(request, user, person, ledger, today, snapshot=None):
         start = max(start, joined.date())
     stores = request.app.state
     jobs = records("jobs",stores.calendar_store.path,"PDS dispatches","jobs")
+    ids = {v for v in (person.get('id'), person.get('login_user_id'), user.get('id')) if v}
+    names = {str(v).strip().casefold() for v in (person.get('name'),user.get('name')) if v}
     completed = {}
     for job in jobs:
         if job.get("id"):
             completed[job["id"]] = {
                 (f.get("date") or f.get("form_date"), saved_form_kind(job, f))
                 for f in job.get("completion_forms") or [] if isinstance(f, dict)
+                and (f.get('technician_id') in ids if f.get('technician_id') else
+                     str(f.get('technician_name') or '').strip().casefold() in names)
             }
     skipped = {(r["job_id"],r["visit_id"],r["date"]) for r in ledger["skipped"] if r["employee_id"]==person["id"]}
     tasks = []
@@ -83,7 +87,7 @@ def pending(request, user, person, ledger, today, snapshot=None):
         if (not start.isoformat()<=day<today.isoformat()
                 or str(visit.get("source","")).upper().startswith("LEGACY")
                 or str(visit.get("status","")).lower() in {"cancelled","canceled"}
-                or person["id"] not in primary_visit(visit)["employee_ids"]
+                or not ids.intersection(primary_visit(visit)["employee_ids"])
                 or (day, form_kind) in completed.get(visit.get("id"),set()) or key in skipped):
             continue
         try:
@@ -92,6 +96,7 @@ def pending(request, user, person, ledger, today, snapshot=None):
             continue
         slot=visit_slot(visit)
         tasks.append(dict(kind="form",form_kind=form_kind,date=day,job_id=key[0],visit_id=key[1],number=visit.get("job_number",""),
+                          address=visit.get("address",""),description=visit.get("description",""),
                           customer=visit.get("customer",""),slot=slot["visit_label"],
                           order=slot.get("visit_order") or 0))
     if (user.get("role") or person.get("role") or request.state.auth_role) not in FIELD_ROLES:

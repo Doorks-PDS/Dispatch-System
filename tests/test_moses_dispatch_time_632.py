@@ -210,7 +210,7 @@ def test_personal_paperwork_matches_visit_date_and_tracks_missed_visits(office,m
         store.update_job(job["id"],{"assigned_employee_ids":["d","alfredo"],"status":"Complete","stop_order":str(order)})
     form=dict(date="2026-12-02",door_type="Storefront Door",technician_name="Alfredo Lemus",
               time_in="07:00",time_out="08:15",tech_notes="Adjusted and tested.")
-    store.add_completion_form(one["id"],form)
+    store.add_completion_form(one["id"],dict(form, technician_name="Drew Hill"))
     store.add_completion_form(two["id"],dict(form,date="2026-12-01"))
     missing=work.reminders(req)["items"]
     assert [x["kind"] for x in missing]==["form","timecard"]

@@ -72,20 +72,45 @@
     update();
     return update;
   }
-  function attachField(card, parts, notes, intent, fetchJSON) {
-    if (!parts) return;
-    const host=el('div');parts.after(host);
-    const read=()=>[parts.value,notes?.value].filter(Boolean).join('\n');
-    const update=panel(host,{read,intent:()=>intent,fetchJSON,showUnmatched:true,
-      has:(p,g)=>g.line.endsWith('['+p.id+']') || parts.value.split('\n').some(l=>l.startsWith(g.line+' · Catalog:')&&l.endsWith('['+p.id+']')),
-      select:(p,g)=>{
-        const clean=g.line.replace(/\s*· Catalog: [^\n]+ \[[^\]]+\]$/,'');
-        const entry=clean+' · Catalog: '+p.code+' ['+p.id+']';
-        const lines=parts.value.split('\n'), index=lines.findIndex(l=>l.trim()===g.line||l.trim().startsWith(clean+' · Catalog:'));
-        if(index>=0) lines[index]=entry;else lines.push(entry);
-        parts.value=lines.filter((l,i)=>i||l).join('\n');parts.dispatchEvent(new Event('input',{bubbles:true}));
-      }});
-    parts.addEventListener('input',update); notes?.addEventListener('input',update);
+  const selections=new WeakMap();
+  function savedText(parts){
+    const pins=selections.get(parts)||new Map();
+    return parts.value.trim().split('\n').map(line=>pins.get(line)||line).join('\n');
   }
-  window.PdsFieldParts={source,panel,attachField};
+  function attachField(card,parts,notes,intent,fetchJSON){
+    if(!parts)return;
+    parts.rows=2;parts.style.minHeight='3rem';
+    const pick=el('select');pick.className='input';pick.hidden=true;
+    pick.setAttribute('aria-label','Matching catalog parts');parts.after(pick);
+    const pins=new Map();selections.set(parts,pins);
+    let timer,sequence=0;
+    parts.oninput=()=>{
+      const seq=++sequence;clearTimeout(timer);pick.hidden=true;
+      const lines=parts.value.split('\n');
+      for(const label of pins.keys())if(!lines.includes(label))pins.delete(label);
+      const query=lines.filter(l=>l.trim()&&!pins.has(l)).join('\n');
+      if(!query.trim())return;
+      timer=setTimeout(async()=>{
+        try{
+          const data=await fetchJSON(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({notes:query,intent,refine:false})});
+          if(seq!==sequence)return;
+          pick.replaceChildren(new Option('Select a matching catalog part…',''));
+          const choices=[];
+          for(const group of data.groups)for(const part of group.options){
+            choices.push({group,part});pick.add(new Option(part.code+' — '+part.description,String(choices.length)));
+          }
+          pick.hidden=!choices.length;
+          pick.onchange=()=>{
+            const choice=choices[Number(pick.value)-1];if(!choice)return;
+            const {part,group}=choice,lines=parts.value.split('\n');
+            const index=lines.findIndex(l=>l.trim()===group.line.trim());if(index<0)return;
+            const label=group.line+' · '+part.code;
+            pins.set(label,group.line+' · Catalog: '+part.code+' ['+part.id+']');lines[index]=label;
+            parts.value=lines.join('\n');parts.dispatchEvent(new Event('input',{bubbles:true}));
+          };
+        }catch{pick.hidden=true;}
+      },300);
+    };
+  }
+  window.PdsFieldParts={source,panel,attachField,savedText};
 })();

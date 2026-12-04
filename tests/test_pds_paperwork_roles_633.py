@@ -232,3 +232,21 @@ def test_hybrid_supplier_email_needs_confirmation_and_role(tmp_path, monkeypatch
     assert delivery.decide(req, "pds", proposal["id"], True)["sent"]
     assert len(transmissions)==1 and transmissions[0].startswith(b"%PDF")
     assert delivery.history(req, "pds", "po1")[0]["state"] == "sent"
+
+
+@pytest.mark.parametrize("kind", ["dispatch", "sales_lead"])
+def test_each_scheduled_crew_member_owes_their_own_form(office, monkeypatch, kind):
+    req, job, _ = office
+    monkeypatch.setattr(work, "office_today", lambda: date(2026, 12, 3))
+    store = req.app.state.calendar_store
+    store.update_job(job["id"], {"kind": kind, "assigned_employee_ids": ["j", "steven"]})
+    def owes_form():
+        return any(t.get("job_id") == job["id"] for t in work.reminders(req)["items"])
+    assert owes_form()
+    store.add_completion_form(job["id"], dict(date="2026-12-02", technician_name="Jason Office",
+        door_type="Storefront Door", time_in="08:00", time_out="09:00",
+        form_kind="recommendation" if kind == "sales_lead" else "completion"))
+    assert not owes_form()
+    req.state.auth_role = "tech"
+    req.state.auth_user = {"id":"steven", "name":"Steven Carpenter"}
+    assert owes_form()

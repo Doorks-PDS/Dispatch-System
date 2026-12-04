@@ -192,7 +192,15 @@ def add_expense_category(request: Request, payload: dict, x_api_key: Optional[st
     path = _categories_path(request)
     with file_transaction(path):
         items = get_categories(request, x_api_key)['items']
-        if name.casefold() not in {item.casefold() for item in items}:
+        if 'previous' in payload:
+            previous = payload['previous']
+            if previous not in items:
+                raise HTTPException(409, 'Category changed. Reopen the list.')
+            if any(item != previous and item.casefold()==name.casefold() for item in items):
+                raise HTTPException(409, 'That category already exists.')
+            items = [name if item==previous else item for item in items]
+            atomic_write_text(path, json.dumps(items, indent=2))
+        elif name.casefold() not in {item.casefold() for item in items}:
             if len(items) >= 100:
                 raise HTTPException(422, 'The category list is full.')
             items = [*items, name]

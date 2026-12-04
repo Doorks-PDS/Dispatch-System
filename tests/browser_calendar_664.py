@@ -274,9 +274,8 @@ def check(base, chrome, screenshots):
                 page.screenshot(path=str(screenshots/('PDS-'+('Lead' if role=='lead' else 'Technician')+'-Calendar.png')))
             if role=='tech':
                 page.set_viewport_size(dict(width=1024,height=768))
-                aligned()
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
-                assert rail.bounding_box()['x']>page.locator('.cal-grid').bounding_box()['x']
+                assert rail.bounding_box()['y']>=page.locator('.cal-grid').bounding_box()['y']+page.locator('.cal-grid').bounding_box()['height']-1
                 row=rail.locator('article').filter(has_text='Ash Street Offices')
                 page.once('dialog',lambda d:d.dismiss());row.get_by_text('Didn’t visit').click()
                 assert row.is_visible()
