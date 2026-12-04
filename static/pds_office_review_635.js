@@ -112,19 +112,32 @@
     if(rate && !rows.some(l=>freight(l)&&Number(l.rate)>0))suggestions.push({code:'FREIGHT',qty:1,rate,label:'Add $'+rate+' estimated freight',reasons});
     return {suggestions,notes};
   }
-  async function reviewEstimate(lines,lookup) {
+  async function reviewEstimate(lines,lookup,kind="estimate",askFreight=true,requiredFreight=false) {
+    if(kind==='invoice' && !askFreight && !requiredFreight)return [];
     const parts=lines.filter(l=>l.kind==='part'&&Number(l.qty)>0);
     const terms=[...new Set(parts.map(l=>l.code||l.description).filter(Boolean))];
     const catalog=new Map();
     await Promise.all(terms.map(async q=>{
       try{for(const p of await lookup({q,limit:150}))catalog.set(p.id,p);}catch{/* Missing evidence is shown as stock unverified. */}
     }));
-    const {suggestions,notes}=estimateChecks(lines,[...catalog.values()]);
+    const checks=estimateChecks(lines,[...catalog.values()]);
+    const suggestions=checks.suggestions.filter(s=>s.code==='FREIGHT'?askFreight:kind==='estimate');
+    const notes=askFreight?checks.notes:[];
+    if(requiredFreight && !suggestions.some(s=>s.code==='FREIGHT'))suggestions.push({code:'FREIGHT',qty:1,rate:null});
+    if(notes.length && !suggestions.some(s=>s.code==='FREIGHT') && !lines.some(l=>Number(l.qty)*Number(l.rate)>0 && /freight|shipping/i.test(l.code+' '+l.description))){
+      suggestions.push({code:'FREIGHT',qty:1,rate:null});
+    }
     if(!suggestions.length&&!notes.length)return [];
     return new Promise(resolve=>{
-      const d=el('dialog',null,'pds635-review pds-charge-flags');const title=el('h3','⚑ Estimate flags');d.setAttribute('aria-label','Review estimate');
+      const d=el('dialog',null,'pds635-review pds-charge-flags');const title=el('h3','Review before saving');d.setAttribute('aria-label','Review '+kind);
       d.append(title);const picks=[];
+      let amount=null, freight=null;
       for(const s of suggestions){
+        if(s.code==='FREIGHT'){
+          freight=s;amount=el('input');amount.type='number';amount.min='.01';amount.step='.01';amount.required=true;amount.className='input';amount.value=s.rate??'';
+          const label=el('label','Add freight? Enter the shipping charge ($)');label.append(amount);d.append(label);
+          continue;
+        }
         const label=el('label',null,'pds635-choice'), cb=el('input');cb.type='checkbox';cb.checked=true;
         label.append(cb,document.createTextNode(s.label));d.append(label);picks.push([cb,s]);
       }
@@ -137,9 +150,23 @@
       }
       function close(value){d.close();d.remove();resolve(value);}
       const controls=el('div',null,'pds635-actions');
-      if(picks.length)controls.append(button('Apply selected and save',()=>close(picks.filter(([cb])=>cb.checked).map(([,s])=>s))));
-      controls.append(button('Save as entered',()=>close([])),button('Back to estimate',()=>close(null)));
+      const selected=()=>picks.filter(([cb])=>cb.checked).map(([,s])=>s);
+      if(freight)controls.append(button('Add freight and continue',()=>{if(amount.reportValidity())close([...selected(),{...freight,rate:amount.valueAsNumber}]);}));
+      if(picks.length&&!freight)controls.append(button('Apply selected and save',()=>close(selected())));
+
+      if(!requiredFreight)controls.append(button(freight?'Continue without freight':'Save as entered',()=>close(freight?selected():[])));
+      controls.append(button('Back to '+kind,()=>close(null)));
       d.oncancel=event=>{event.preventDefault();close(null);};d.append(controls);document.body.append(d);d.showModal();
+    });
+  }
+  function confirmValue(amount,threshold){
+    const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+    return new Promise(resolve=>{
+      const d=el('dialog',null,'pds635-review pds-charge-flags');d.setAttribute('aria-label','Review estimate total');
+      d.append(el('h3','Review estimate total'),el('p',usd.format(amount)+' including tax exceeds your '+usd.format(threshold)+' review threshold.'));
+      function finish(value){d.close();d.remove();resolve(value);}
+      const controls=el('div',null,'pds635-actions');controls.append(button('Back to estimate',()=>finish(false)),button('Save estimate',()=>finish(true)));d.append(controls);
+      d.oncancel=e=>{e.preventDefault();finish(false);};document.body.append(d);d.showModal();
     });
   }
   async function teamPanel(card, editors){
@@ -227,7 +254,7 @@
     }
     return [...totals].sort((a,b)=>b[1]-a[1]);
   }
-  const api={charge,allocations,receiptEditor,estimateChecks,reviewEstimate,teamPanel};
+  const api={charge,allocations,receiptEditor,estimateChecks,reviewEstimate,confirmValue,teamPanel};
   if(typeof window!=='undefined')window.PDSReview635=api;
   if(typeof module!=='undefined')module.exports=api;
 })();

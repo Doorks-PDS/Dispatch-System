@@ -13,3 +13,8 @@
   .pds-calendar-task-dialog form{grid-template-columns:repeat(2,minmax(0,1fr))}
   .pds-calendar-task-dialog :is(h3,p,.pds635-actions,[data-field=title],[data-field=notes]){grid-column:1/-1}
 }
+.pds-charge-flags{width:min(27rem,calc(100% - 2rem));box-sizing:border-box;padding:1.25rem}
+.pds-charge-flags h3{margin:0 0 .75rem}
+.pds-charge-flags label:has(input[type=number]){display:grid;gap:.45rem}
+.pds-charge-flags details,.pds-charge-flags .pds635-actions{margin-top:.85rem}
+.pds-charge-flags .pds635-actions{display:flex;flex-wrap:wrap;gap:.45rem}

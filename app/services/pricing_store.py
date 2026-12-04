@@ -1,8 +1,10 @@
 from pathlib import Path
 import json
+from app.services.file_transaction import transactional, atomic_write_text
 from app.services.storage import get_writable_data_dir
 
 DEFAULTS = {
+    "document_flags": {"freight": True, "estimate_threshold": 5000.0},
     "trip": 190,
     "fuel": 20,
     "labor": 190,
@@ -127,8 +129,9 @@ class PricingStore:
             data["tax_cities"] = [dict(x) for x in DEFAULTS["tax_cities"]]
         return data
 
+    @transactional
     def save(self, data):
         current = self.load() if self.path.exists() else dict(DEFAULTS)
         if isinstance(data, dict):
             current.update(data)
-        self.path.write_text(json.dumps(current, indent=2))
+        atomic_write_text(self.path, json.dumps(current, indent=2))

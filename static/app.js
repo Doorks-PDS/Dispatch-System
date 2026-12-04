@@ -18304,6 +18304,27 @@ function serializeDocItems(items, laborOnly) {
         dom.customer.dispatchEvent(new Event('change'));
       }
       const account=window.PdsEstimateDefaults.customerTerms(dom,customers,editDoc?.customer_id||matchedCustomer?.id,Boolean(editDoc||invoiceSource||ctx.mosesOfficeDraft?.editor?.terms||ctx.standaloneEstimate?.terms));
+      if(activePlatform==='pds' && isOfficeUser()){
+        const saveTerms=document.createElement('button');saveTerms.type='button';saveTerms.className='btn';
+        saveTerms.textContent='Save as customer default';
+        const label=dom.terms.closest('label'),group=document.createElement('div');
+        label.before(group);group.append(label,saveTerms);
+        const sync=()=>{
+          const selected=customers.find(c=>c.id===account.id());
+          saveTerms.hidden=!selected || !dom.terms.value || selected.payment_terms===dom.terms.value;
+          saveTerms.title=selected?'Save payment terms for '+selected.company_name:'Select a saved customer';
+        };
+        saveTerms.onclick=async()=>{
+          const selected=customers.find(c=>c.id===account.id()),terms=dom.terms.value;
+          if(!selected || !terms)return;
+          saveTerms.disabled=true;
+          try{const saved=await apiUpdateCustomer(selected.id,{payment_terms:terms});selected.payment_terms=saved.payment_terms;showDoorksToast('Payment terms saved for '+selected.company_name);}
+          catch(error){alert(error.message);}
+          finally{saveTerms.disabled=false;sync();}
+        };
+        for(const event of ['input','change'])card.addEventListener(event,sync);
+        queueMicrotask(sync);
+      }
       if(ctx.standaloneEstimate?.terms)window.PdsEstimateDefaults.setTerms(dom.terms,ctx.standaloneEstimate.terms);
       if(!editDoc && !job && !dom.work.value.trim())dom.work.value=workTemplates[docType];
       if(!editDoc && !dom.ship.value.trim())dom.ship.value=billingOf(billingCustomer());
@@ -18423,10 +18444,6 @@ function serializeDocItems(items, laborOnly) {
         if (ctx?.mosesDraft && (ctx.mosesDraft.parts_review === 'hold' || ctx.mosesDraft.freight_review === 'hold')) {
           alert('Moses marked parts or freight ON HOLD. Resolve the hold in Moses Drafts before generating an estimate.');return;
         }
-        if (ctx?.mosesDraft && ctx.mosesDraft.freight_review === 'required' &&
-            !items.some(it => String(it.code || '').toUpperCase() === 'FREIGHT' && Number(it.qty || 0) > 0 && Number(it.rate || 0) > 0)) {
-          alert('Freight is required. Add and price the freight surcharge before generating this estimate.');return;
-        }
         if ((ctx?.mosesDraft || ctx.standaloneEstimate) && items.some(it => it.kind === 'part' && Number(it.qty || 0) > 0 && Number(it.rate || 0) <= 0)) {
           alert('One or more Moses catalog parts have no verified selling price. Review and price each part before generating the estimate.');return;
         }
@@ -18437,12 +18454,20 @@ function serializeDocItems(items, laborOnly) {
       if(!draftCheck){alert('Shared document draft validation is unavailable. Please reload.');return;}
       if(!draftCheck.valid){alert(draftCheck.errors.join("\n"));return;}
       assertMosesDocumentScope();
-      if(docType==='estimate' && activePlatform==='pds'){
-        const decision=await PDSReview635.reviewEstimate(enteredDocItems(),apiListParts);
+      if(activePlatform==='pds'){
+        const flags=pricing.document_flags||{freight:true,estimate_threshold:5000};
+        const requiredFreight=ctx?.mosesDraft?.freight_review==='required' && !items.some(it=>String(it.code).toUpperCase()==='FREIGHT' && Number(it.qty)>0 && Number(it.rate)>0);
+        const decision=await PDSReview635.reviewEstimate(enteredDocItems(),apiListParts,docType,flags.freight,requiredFreight);
+
         if(decision===null)return;
         for(const change of decision){
           const def=commonCharges.find(option=>option.code===change.code);
           if(def)insertItem({...def,qty:change.qty,rate:change.rate??def.rate});
+        }
+        if(docType==='estimate' && flags.estimate_threshold!=null){
+          const totals=window.DoorksSharedTicket.calculateDocumentTotals(enteredDocItems(),Number(getCurrentTaxRateValue()));
+          const amount=Number((totals.subtotal+totals.tax).toFixed(2));
+          if(amount>flags.estimate_threshold && !await PDSReview635.confirmValue(amount,flags.estimate_threshold))return;
         }
         assertMosesDocumentScope();
       }
@@ -19212,6 +19237,17 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       {icon:'👥',label:'Customer & Contact Directory',description:'Review business contacts used in estimates, invoices and approved notifications.',open:()=>renderCustomersView()},
       {icon:'📎',label:'Business Documents',description:'Upload categorized records without issuing a numbered document.',open:()=>renderDocumentVault('pds','',renderPdsBusinessSettingsHub,'business')}
     ]);
+    if(isOfficeUser()){
+      const form=document.createElement('form');form.className='card';
+      form.innerHTML='<h3>Document save reminders</h3><label><input name="freight" type="checkbox"> Ask about freight for parts that may need shipping</label><p><label>Flag estimates over ($, including tax)<input class="input" type="number" name="threshold" min="0" max="999999999" step=".01" placeholder="Off"></label></p><button type="submit" class="btn" disabled>Save reminders</button> <small role="status"></small>';
+      el('pdsBusinessSettingsBack').before(form);
+      const {freight,threshold}=form.elements,save=form.querySelector('button'),info=form.querySelector('small');
+      apiGetPricing().then(p=>{freight.checked=p.document_flags.freight;threshold.value=p.document_flags.estimate_threshold??'';save.disabled=false;}).catch(err=>info.textContent=err.message);
+      form.onsubmit=async e=>{e.preventDefault();save.disabled=true;
+        try{await fetchJSON('/pricing/document-flags',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({freight:freight.checked,estimate_threshold:threshold.value===''?null:threshold.valueAsNumber})});info.textContent='Reminders saved.';}
+        catch(err){info.textContent=err.message;}finally{save.disabled=false;}
+      };
+    }
     el('pdsBusinessSettingsBack').onclick=renderEstimatePage;
   }
 

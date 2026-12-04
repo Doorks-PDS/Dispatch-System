@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Request
 from typing import Any, Dict
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StrictBool
 
 router = APIRouter()
 
@@ -26,3 +26,15 @@ def update_pricing(data: PricingUpdate, request: Request):
         request.app.state.require_key(None)
     request.app.state.pricing_store.save(data.dict())
     return {"ok": True}
+
+class DocumentFlags(BaseModel):
+    freight: StrictBool
+    estimate_threshold: float | None = Field(ge=0, le=999999999, allow_inf_nan=False)
+
+
+@router.put("/pricing/document-flags")
+def update_document_flags(data: DocumentFlags, request: Request):
+    from app.routers.pds_scheduling import _dispatcher
+    _dispatcher(request)
+    request.app.state.pricing_store.save({"document_flags": data.model_dump()})
+    return data
