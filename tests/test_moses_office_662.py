@@ -161,3 +161,29 @@ def test_directory_choices_follow_the_selected_account(desk):
     with pytest.raises(HTTPException) as blocked:
         chat.intake_directory(req,"Alexandria Properties")
     assert blocked.value.status_code==403
+
+
+@pytest.mark.parametrize('spoken', [
+    "Move the foresight sports job number 1126–44 to today's date Mozza send message",
+    "Move the four Saint sports job number 1126–44 Today's date",
+])
+def test_spoken_number_reschedule_then_cancel(desk, spoken):
+    req,_ = desk
+    store=req.app.state.calendar_store
+    job=store.create_job({'customer':'Foresight Sports','job_number':'1126-44','date':'2026-11-11'})
+    thread=Dialog(req)
+    review=thread.turn(spoken)
+    assert review.get('task_decision') and 'Foresight Sports' in review['answer']
+    assert '2026-11-11' in review['answer']
+    thread.turn('Cancel this task')
+    assert store.get_job(job['id'])['date']=='2026-11-11'
+
+
+def test_spoken_move_retains_number_on_numeric_day(desk):
+    req,_=desk
+    thread=Dialog(req)
+    thread.turn("Move the foresight sports job number 1126–442 to today's date Mozza send message")
+    reply=thread.turn("11/11/26")
+    assert '1126-442' in reply['answer'] and '2026-11-11' in reply['answer']
+    reply=thread.turn("no its on 11/11/26 and I want to move it to today's date")
+    assert '1126-442' in reply['answer'] and '2026-11-11' in reply['answer']

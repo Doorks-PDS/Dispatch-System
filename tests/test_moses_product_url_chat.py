@@ -62,3 +62,25 @@ def test_url_reader_error_does_not_create_or_claim_success(monkeypatch):
     moses_agent.answer(request('pds'), 'Read URL', [])
     assert captured['result']['ok'] is False
     assert captured['result']['saved'] is False
+
+
+def test_reader_preserves_variant_query_and_extracts_product_from_large_page(monkeypatch):
+    import httpx
+    import socket
+    url = 'https://supplier.example/product?sku=311S'
+    product = {'@type': 'Product', 'sku': '311S', 'manufacturer': {'name': 'IDC'},
+               'name': 'Overhead concealed door closer', 'image': {'contentUrl': '/images/311s.jpg'}}
+    html = '<script type="application/ld+json">' + json.dumps(product) + '</script>' + ' ' * 2_500_000
+
+    def supplier(req):
+        assert str(req.url) == url
+        return httpx.Response(200, headers={'content-type': 'text/html'}, content=html.encode())
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(supplier), **kw))
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda *a, **kw: [(0, 0, 0, '', ('8.8.8.8', 443))])
+    result = asyncio.run(moses.part_from_url(request('pds'), {'url': url + '#details'}))
+    fields = result['fields']
+    assert (fields['part_number'], fields['manufacturer']) == ('311S', 'IDC')
+    assert fields['description'] == product['name']
+    assert fields['image_url'] == 'https://supplier.example/images/311s.jpg'

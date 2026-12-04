@@ -19,6 +19,19 @@ DESTINATION = re.compile(r"\s+(?:to|onto|for)\s+(?=(?:" + schedule.DAY.pattern +
 OFFICE = {"person": "", "label": "PDS"}
 
 
+def normalize_move_text(text):
+    text = re.sub(r"(?<=\d)[–—‑−](?=\d)", "-", text)
+    text = re.sub(r"\b(?:mozza|moses|mosesson|nosy)\s+send message[.! ]*$", "", text, flags=re.I)
+    text = re.sub(r"\btoday['’]s date\b", "today", text, flags=re.I)
+    def calendar_date(match):
+        month, day, year = map(int, match.groups())
+        try:
+            return date(year + 2000 if year < 100 else year, month, day).isoformat()
+        except ValueError:
+            return match.group()
+    return re.sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})\b", calendar_date, text).strip()
+
+
 def is_move(text):
     match = COMMAND.match(text)
     if not match or re.search(r"\b(?:if|unless|instead of|don't|do not|email|remind|invoice|estimate|stock|parts)\b", text, re.I):
@@ -86,6 +99,7 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         task["finished"] = True
         return f"Moved {d['customer']} · #{d['number']} from {d['source']} to {d['destination']}."
 
+    message = normalize_move_text(message)
     wait = task.get("wait")
     if wait and YES.fullmatch(message):
         return task["last_question"]
@@ -94,11 +108,24 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         split = DESTINATION.search(command)
         source = command[:split.start()] if split else command
         target = command[split.end():] if split else ""
+        # Dictation often omits "to" before the destination.
+        if not split:
+            trailing = re.search(r"\s+(today|tomorrow)[.! ]*$", source, re.I)
+            if trailing and not re.search(r"\b(?:on|from)\s*$", source[:trailing.start()], re.I):
+                source, target = source[:trailing.start()], trailing[1]
         d["source"] = parse_day(source, "source")
         d["destination"] = parse_day(target, "destination") if dates_only(target) else ""
         number = schedule.NUMBER.search(source)
         d["filter_number"] = number[1] if number else ""
         d["site"] = site_name(schedule.NUMBER.sub("", source).replace("#", ""))
+        if number:
+            d["site"] = ""
+            if not d["source"] and not re.search(r"\b(?:on|from)\s+\d", source, re.I):
+                job = request.app.state.calendar_store.get_by_job_number(number[1])
+                if job:
+                    days = {v["date"] for v in [primary_visit(job), *(job.get("schedule_visits") or [])] if v.get("date")}
+                    if len(days) == 1:
+                        d["source"] = next(iter(days))
         d.pop("selected", None)
         d.pop("context_job", None)
         referring_to_ticket = re.match(r"^(?:this|that|the open|the current) (?:job|visit|ticket|dispatch|appointment|stop)\b|^it\b", source, re.I)
@@ -125,6 +152,10 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         d["filter_number"] = number[1] if number else ""
         d["site"] = site_name(schedule.NUMBER.sub("", message).replace("#", ""))
         d["source"] = parse_day(message, "source")
+    elif wait in {"source","visit"} and (split := DESTINATION.search(message)) and parse_day(message[:split.start()], "source") and dates_only(message[split.end():]):
+        d["source"] = parse_day(message[:split.start()], "source")
+        d["destination"] = parse_day(message[split.end():], "destination")
+        d.pop("selected", None)
     elif wait == "source":
         d["source"] = parse_day(message, "source")
     elif wait == "destination" or (task.get("review") and dates_only(message)):
@@ -139,7 +170,7 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
             d["selected"] = choices[index]
         else:
             number = schedule.NUMBER.search(message)
-            new_site = site_name(message)
+            new_site = "" if dates_only(message) else site_name(message)
             if number or new_site:
                 d["filter_number"] = number[1] if number else ""
                 d["site"] = "" if number else new_site

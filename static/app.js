@@ -1333,6 +1333,7 @@
   let apiKey = "";
   let currentUser = null;
   let pendingPinUser = null;
+  window.pdsCurrentStaff=()=>currentUser;
 
   const STATUSES = ["Sales Lead", "Dispatch", "Scheduled", "Quote", "Quote Sent", "Parts on Order", "Complete/Quote", "Complete", "Done", "Cancelled"];
   const JOB_STATUS_OPTIONS = ["Dispatch", "Scheduled", "Quote", "Parts on Order", "Complete/Quote", "Complete", "Cancelled"];
@@ -1508,7 +1509,7 @@
       try { data = JSON.parse(txt); } catch {}
       if (!res.ok) {
         const msg = (data && (data.detail || data.error)) ? (data.detail || data.error) : (txt || `HTTP ${res.status}`);
-        if (res.status === 401) {
+        if (res.status === 401 && !(currentUser && window.PdsResume?.check())) {
           currentUser = null;
           applyRoleAccess(null);
           updateLoginUi();
@@ -4665,7 +4666,7 @@
     try { data = JSON.parse(txt); } catch {}
     if (!res.ok) {
       const msg = (data && (data.detail || data.error)) ? (data.detail || data.error) : (txt || `HTTP ${res.status}`);
-      if (res.status === 401) {
+      if (res.status === 401 && !(currentUser && window.PdsResume?.check())) {
         currentUser = null;
         applyRoleAccess(null);
         updateLoginUi();
@@ -6159,7 +6160,7 @@ function isApprovedEstimateJob(job, monthPrefix = "") {
     if(serviceOnly){
       let autoSite='', lastCompany='', requestId=0;
       const save=document.createElement('button'); save.type='button';save.className='btn';
-      save.textContent='Save jobsite to customer';options.before(save);
+      save.textContent='Save jobsite to customer';save.style.marginBlock='8px';options.before(save);
       input.addEventListener('doorks:address-selected',()=>{autoSite=input.value;});
       save.onclick=async()=>{
         const address=input.value.trim(), customer=company();
@@ -9995,14 +9996,13 @@ function renderAttachmentSection(titleText, items, options = {}) {
     }
 
     async function openNewDispatch(defaultDate, initialStatus="Dispatch") {
-      let customers = [];
-      let contacts = [];
-      let knownAddresses = [];
-      try { customers = await apiListCustomers(); } catch (e) { customers = []; }
-      try { contacts = await apiListContacts(); } catch (e) { contacts = []; }
-      try { knownAddresses = await apiListAddresses({ limit: 1500 }); } catch (e) { knownAddresses = []; }
-
-      openDrawer(initialStatus==="Sales Lead"?"New Sales Lead":"New Dispatch", (container, overlay) => {
+      openDrawer(initialStatus==="Sales Lead"?"New Sales Lead":"New Dispatch", async (container, overlay) => {
+        container.textContent='Loading intake…';
+        const [customers,contacts,knownAddresses]=await Promise.all([
+          apiListCustomers().catch(()=>[]),apiListContacts().catch(()=>[]),
+          apiListAddresses({limit:1500}).catch(()=>[])
+        ]);
+        if(!overlay.isConnected)return;
         const customerListId = `cust-${Math.random().toString(36).slice(2)}`;
         const contactListId = `cont-${Math.random().toString(36).slice(2)}`;
 
@@ -10190,7 +10190,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           clearTimeout(newJobContactTimer);
           newJobContactTimer = setTimeout(() => refreshNewJobContacts(false), 150);
         });
-        refreshNewJobContacts(false);
+        renderNewJobContacts();
         const existingAddresses = customers.map(c => c.address || c.site_address || c.job_address || "").filter(Boolean);
         const addressInput = row1.querySelector("#nj_address");
         const cityInput = row1b.querySelector("#nj_city");
@@ -10383,7 +10383,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         }
 
 
-        row0.querySelector("#nj_date").value = defaultDate;
+        row0.querySelector("#nj_date").value = activePlatform==='pds'?'':defaultDate;
         const newJobNumberInput = row4.querySelector("#nj_job_number");
         // Intake type controls numbering independently of the workflow status.
         const intakeKind=()=> (activePlatform==='pds'?initialStatus:stSel.value)==='Sales Lead'?'sales_lead':'dispatch';
@@ -10408,7 +10408,23 @@ function renderAttachmentSection(titleText, items, options = {}) {
             if(officeVoice.busy){alert('Finish the office note recording before saving.');return;}
             const status = stSel.value;
             const manualJobNumber = newJobNumberInput.value.trim();
-            if(!row0.querySelector('#nj_date').value){alert('Choose a calendar date.');return;}
+            const dayField=row0.querySelector('#nj_date');
+            if(!dayField.value && (status==='Scheduled' || activePlatform!=='pds')){
+              alert('Choose a visit date.');dayField.focus();return;
+            }
+            if(!dayField.value && taskOffice && ['Dispatch','Sales Lead'].includes(status)){
+              const choice=await new Promise(resolve=>{
+                const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Schedule this visit?');
+                const title=document.createElement('h3');title.textContent='Schedule this visit?';dialog.append(title);
+                for(const [label,value] of [['Yes, choose a date','schedule'],['No, save to Open Work','save'],['Keep editing','edit']]){
+                  dialog.append(window.PDSCalendarTasks.btn(label,()=>{dialog.close(value);}));
+                }
+                dialog.onclose=()=>{resolve(dialog.returnValue);dialog.remove();};
+                overlay.append(dialog);dialog.showModal();
+              });
+              if(choice==='schedule'){stSel.value='Scheduled';syncIntake();dayField.focus();return;}
+              if(choice!=='save')return;
+            }
             if(newJobNumberInput.required && !manualJobNumber){alert('Job # is required for dispatch.');newJobNumberInput.focus();return;}
             if(status==='Scheduled' && !stopOrder.reportValidity())return;
             if(status==='Parts on Order' && linkOrder.checked && !poReference.value.trim()){alert('Enter the PDS PO number to link.');poReference.focus();return;}
@@ -12254,7 +12270,7 @@ return;
           <div style="margin-top:10px;"><div class="label">Supplier Rate (optional)</div><input class="input" id="part_supplier_rate" type="number" step="0.01" min="0" value="${escapeHtml(String(part.supplier_rate??''))}" /></div>
           <div style="margin-top:10px;"><label><input id="part_core_required" type="checkbox" ${part.core_return_required?'checked':''}/> Core return required</label></div>
           <div style="margin-top:10px;"><div class="label">Core charge if not returned ($, internal only)</div><input class="input" id="part_core_charge" type="number" min="0" max="100000" step="0.01" placeholder="Optional" value="${escapeHtml(String(part.core_charge??''))}" /></div>
-          <div style="margin-top:10px;"><label><input id="part_store_inquiry_only" type="checkbox" ${part.store_inquiry_only?'checked':''}/> Inquiry only (disable shopping cart)</label></div>
+          <details class="pds-form-tool" style="margin:12px 0"><summary class="btn">Shipping &amp; storefront</summary><div style="margin-top:10px;"><label><input id="part_store_inquiry_only" type="checkbox" ${part.store_inquiry_only?'checked':''}/> Inquiry only (disable shopping cart)</label></div>
           <div style="margin-top:10px;"><div class="hint">Automatic door components are inquiry-only regardless of these settings.</div></div>
           <div class="grid2" style="margin-top:10px;gap:10px">
             <div><div class="label">Packed weight (lb)</div><input class="input" id="part_ship_weight" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_weight_lb??''))}" /></div>
@@ -12262,11 +12278,14 @@ return;
             <div><div class="label">Package width (in)</div><input class="input" id="part_ship_width" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_width_in??''))}" /></div>
             <div><div class="label">Package height (in)</div><input class="input" id="part_ship_height" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_height_in??''))}" /></div>
           </div>
-          <div style="margin-top:10px;"><div class="label">Supplier Quote # (optional)</div><input class="input" id="part_quote_number" placeholder="DCI Quote 12345" value="${escapeHtml(part.supplier_quote_number||'')}" /></div>
+          </details><div style="margin-top:10px;"><div class="label">Supplier Quote # (optional)</div><input class="input" id="part_quote_number" placeholder="DCI Quote 12345" value="${escapeHtml(part.supplier_quote_number||'')}" /></div>
           <div style="margin-top:10px;"><div class="label">Product Website URL</div><input class="input" id="part_product_url" type="url" placeholder="https://supplier.com/product" value="${escapeHtml(part.product_url || "")}" /></div>
           <div style="margin-top:10px;"><div class="label">Photo URL</div><input class="input" id="part_image_url" placeholder="https://... or uploaded photo" value="${escapeHtml(part.image_url || "")}" /></div>
           <img id="part_photo_preview" alt="Part image preview" style="max-width:200px;max-height:140px;object-fit:contain;display:none" />
         `;
+        const coreRequired=wrap.querySelector('#part_core_required'),coreCharge=wrap.querySelector('#part_core_charge');
+        const syncCore=()=>{coreCharge.parentElement.hidden=!coreRequired.checked;};
+        coreRequired.addEventListener('change',syncCore);syncCore();
         wrap.querySelector('#part_store_segment').value=['commercial','residential','both'].includes(part.store_segment)?part.store_segment:'commercial';
         const categorySelect=wrap.querySelector('#part_store_category');
         const savedCategory=String(part.category||'');
@@ -12284,13 +12303,14 @@ return;
         wrap.querySelector('#part_image_url').addEventListener('input',showPhoto);showPhoto();
         const website=document.createElement('div');website.style.cssText='display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap';
         website.innerHTML='<button type="button" class="btn" id="part_url_read">✨ Moses — Read Product URL</button><span class="hint" id="part_url_status"></span>';
-        wrap.appendChild(website);
-        const partDraft=document.createElement('section');partDraft.className='card';partDraft.style.cssText='padding:10px;display:grid;gap:8px;margin-top:10px';partDraft.hidden=true;wrap.append(partDraft);
+        wrap.querySelector('#part_product_url').parentElement.after(website);
+        const partDraft=document.createElement('section');partDraft.className='card';partDraft.style.cssText='padding:10px;display:grid;gap:8px;margin-top:10px';partDraft.hidden=true;website.after(partDraft);
         website.querySelector('#part_url_read').onclick=async()=>{
           const url=wrap.querySelector('#part_product_url').value.trim(),status=website.querySelector('#part_url_status');
           if(!url){status.textContent='Enter an HTTPS product URL first';return;}
           status.textContent='Reading public product page…';partDraft.hidden=true;partDraft.replaceChildren();
           try{
+            website.querySelector('#part_url_read').disabled=true;
             const result=await fetchJSON('/moses/part-from-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
             const rows=[['manufacturer','#part_mfg','Manufacturer'],['part_number','#part_item','Part #'],['description','#part_desc','Description'],['supplier','#part_supplier','Supplier'],['image_url','#part_image_url','Photo URL']];
             let count=0;const header=document.createElement('strong');header.textContent='Moses Website Suggestions — Review';partDraft.append(header);
@@ -12304,7 +12324,7 @@ return;
               showPhoto();status.textContent='Suggestions applied. Check all values before saving.';
             };partDraft.append(apply);partDraft.hidden=false;status.textContent='Review suggested fields. '+(result.source||'');}
             else{status.textContent='No usable catalog details found. Fill the form manually or upload a photo.';}
-          }catch(err){status.textContent='Website intake could not read this supplier: '+(err.message||err)+'. Enter details manually.';}
+          }catch(err){status.textContent='Website intake could not read this supplier: '+(err.message||err)+'. Enter details manually.';}finally{website.querySelector('#part_url_read').disabled=false;}
         };
         const upload=document.createElement('label');upload.style.cssText='display:grid;gap:5px;margin-top:10px';upload.textContent='Upload Part Photo (JPG, PNG, WEBP; max 5 MB)';const input=document.createElement('input');input.type='file';input.accept='.jpg,.jpeg,.png,.webp';upload.append(input);wrap.append(upload);input.onchange=async()=>{const file=input.files?.[0];if(!file)return;const status=website.querySelector('#part_url_status');if(file.size>5*1024*1024){status.textContent='Photo is larger than 5 MB';return;}try{const fd=new FormData();fd.append('file',file);const r=await fetch('/moses/part-image/pds',{method:'POST',body:fd,credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.detail||'Upload failed');wrap.querySelector('#part_image_url').value=d.url;showPhoto();status.textContent='Photo uploaded. Save the part to link it.';}catch(e){status.textContent='Photo upload failed: '+e.message;}};
         const references = document.createElement('section');
@@ -12350,7 +12370,7 @@ return;
             ship_width_in: wrap.querySelector("#part_ship_width").value.trim(),
             ship_height_in: wrap.querySelector("#part_ship_height").value.trim(),
             core_return_required: wrap.querySelector("#part_core_required").checked,
-            core_charge: wrap.querySelector("#part_core_charge").value.trim(),
+            core_charge: coreRequired.checked?coreCharge.value.trim():"",
             store_inquiry_only: wrap.querySelector("#part_store_inquiry_only").checked,
             supplier_quote_number: wrap.querySelector("#part_quote_number").value.trim(),
             supplier_quote_id: part.supplier_quote_id || "",
@@ -17769,7 +17789,7 @@ function serializeDocItems(items, laborOnly) {
           <label>Prepared by<select class="input" id="doc_completed_by"><option value="">-- Select employee --</option></select></label>
           <div><label for="doc_tax_rate_select">Sales tax % *</label><select class="input" id="doc_tax_rate_select"><option value="">-- Select city / rate --</option></select>
             <input class="input" aria-label="Custom sales tax percent" id="doc_tax_rate_custom" type="number" min="0" step="0.001" placeholder="Enter custom tax %" style="margin-top:6px;display:none">
-            <button type="button" class="btn" id="doc_tax_lookup">Look up jobsite tax</button><div class="hint" id="doc_tax_rate_hint" aria-live="polite">Choose a rate or enter a jobsite address.</div></div>
+            <div class="hint" id="doc_tax_rate_hint" aria-live="polite">Choose a rate or enter a jobsite address.</div></div>
           <label>Terms *<select class="input" id="doc_terms"></select></label>
         </div>
         <div class="grid2 billing-parties" style="margin-top:12px; align-items:start;">
@@ -18417,12 +18437,9 @@ function serializeDocItems(items, laborOnly) {
       syncBill(false);
       const priorExemption=(editDoc||invoiceSource||ctx?.mosesOfficeDraft?.editor)?.tax_exemption;
       if(['tribal','government'].includes(priorExemption)){dom.taxRateSelect.value=priorExemption;dom.taxRateCustom.style.display='none';}
-      const taxLookup=card.querySelector('#doc_tax_lookup');
-      taxLookup.hidden=activePlatform!=='pds';
       if(activePlatform==='pds') {
-        const tax=window.PdsEstimateDefaults.addressTax(dom,fetchJSON,setTaxRateValue,updateTotals,Boolean(getCurrentTaxRateValue()),
+        window.PdsEstimateDefaults.addressTax(dom,fetchJSON,setTaxRateValue,updateTotals,Boolean(getCurrentTaxRateValue()),
           ()=>!editDoc || !!editDoc.service_address || !!job?.address || siteConfirmed);
-        taxLookup.onclick=tax.retry;
       }
       if(ctx.standaloneEstimate && !matchedCustomer && review.customers?.length){
         const select=document.createElement('select');select.className='input';select.setAttribute('aria-label','Match saved customer');

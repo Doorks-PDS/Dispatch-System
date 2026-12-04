@@ -192,8 +192,8 @@ async def part_from_url(request: Request, payload: dict):
         raise HTTPException(403, 'Switch to the requested workspace first')
     url = str(payload.get('url') or '').strip()
     parsed = urlsplit(url)
-    # Marketing query parameters are not needed for product metadata.
-    url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, '', ''))
+    # Supplier catalogs may use the query string to select a product or variant.
+    url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ''))
     parsed = urlsplit(url)
     if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.port not in (None,443) or len(url)>1500:
         raise HTTPException(400, 'Enter a public HTTPS product URL')
@@ -216,9 +216,9 @@ async def part_from_url(request: Request, payload: dict):
                     raise HTTPException(400,'URL does not point to an HTML product page')
                 chunks=[];size=0
                 async for chunk in resp.aiter_bytes():
-                    size+=len(chunk)
-                    if size>2_500_000:break  # large Shopify pages: parse bounded initial HTML rather than rejecting
-                    chunks.append(chunk)
+                    chunks.append(chunk[:2_500_000-size])
+                    size+=len(chunks[-1])
+                    if size>=2_500_000:break
         html=b''.join(chunks).decode('utf-8','replace')
     except httpx.HTTPError as exc:
         # Shopify exposes a smaller public product JSON document on some stores.
@@ -279,13 +279,17 @@ async def part_from_url(request: Request, payload: dict):
             if not isinstance(obj,dict):continue
             if isinstance(obj.get('@graph'),list):stack.extend(obj['@graph'])
             if 'Product' not in str(obj.get('@type','')):continue
-            brand=obj.get('brand') or ''
+            brand=obj.get('brand') or obj.get('manufacturer') or ''
             fields['manufacturer']=clean_text(brand.get('name','') if isinstance(brand,dict) else (brand if isinstance(brand,str) else ''))[:160]
             fields['part_number']=str(obj.get('mpn') or obj.get('sku') or '')[:160]
             fields['description']=clean_text(obj.get('description') or obj.get('name') or description)[:1500]
             photo=obj.get('image') or image
             if isinstance(photo,list):photo=next(iter(photo),'')
-            if isinstance(photo,str) and photo.startswith('https://'):fields['image_url']=photo[:1500]
+            if isinstance(photo,dict):photo=photo.get('url') or photo.get('contentUrl')
+            if isinstance(photo,str) and photo:
+                from urllib.parse import urljoin
+                absolute=urljoin(url,photo)
+                if absolute.startswith('https://'):fields['image_url']=absolute[:1500]
             break
     # SECLOCK's public catalog does not publish Product JSON-LD on every page.
     # Its visible product name, description and image still make a useful draft;

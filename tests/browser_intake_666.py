@@ -5,6 +5,7 @@ from browser_calendar_664 import SERVER
 from browser_moses_office_662 import run_fixture
 
 REGISTER = """
+s.calendar_store.create_job({'customer':'Foresight Sports','job_number':'1126-44','date':'2026-11-11'})
 orders=Path(s.data_dir)/'pds_purchase_orders'/'records.json'
 rows=json.loads(orders.read_text())
 rows.append(dict(id='qa-order',po_number='PO-00882',vendor='QA Supply',status='Ordered',total='98.75',customer='Harbor Square Properties'))
@@ -27,9 +28,10 @@ def check(base, chrome, screenshots):
             page.get_by_role('button',name='New Intake',exact=True).click()
             page.get_by_role('button',name=kind,exact=True).click()
             return page.locator('.pds-office-intake')
-        def create(card):
+        def create(card, unscheduled=False):
             with page.expect_response(lambda r:r.url.endswith('/calendar/jobs') and r.request.method=='POST') as reply:
                 card.get_by_role('button',name='Save',exact=True).click()
+                if unscheduled: page.get_by_role('button', name='No, save to Open Work').click()
             data=reply.value.json()
             assert reply.value.ok,data
             card.wait_for(state='detached')
@@ -39,12 +41,23 @@ def check(base, chrome, screenshots):
         card=new('New Dispatch')
         card.locator('#nj_customer').fill('Open Intake Fixture')
         card.locator('#nj_job_number').fill('INT-101')
-        card.locator('#nj_date').fill('2026-12-09')
-        opened=create(card)
+        assert card.locator('#nj_date').input_value()==''
+        assert http.post(base+'/auth/logout').ok
+        page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
+        shield=page.get_by_role('dialog',name='Tablet session')
+        shield.get_by_text('Your session expired.',exact=False).wait_for(timeout=5000)
+        assert http.post(base+'/auth/login',data={'username':'officerailqa','password':'localtest-only-662'}).ok
+        assert http.post(base+'/auth/login-pin',data={'pin':'8341'}).ok
+        shield.get_by_role('button',name='Check session').click()
+        shield.wait_for(state='hidden',timeout=5000)
+        assert card.locator('#nj_job_number').input_value()=='INT-101'
+        opened=create(card, unscheduled=True)
+        assert not opened.get('date')
         assert queue('INT-101')[0]['id']==opened['id']
         card=new('New Sales Lead')
         card.locator('#nj_customer').fill('Marina Intake')
-        card.get_by_label('Status',exact=True).select_option('Scheduled')
+        card.get_by_role('button',name='Save',exact=True).click()
+        page.get_by_role('button',name='Yes, choose a date').click()
         card.get_by_label('Visit date',exact=True).fill('2026-12-09')
         card.get_by_label('Avery Field',exact=True).check()
         card.get_by_label('Morgan Field',exact=True).check()
@@ -65,7 +78,7 @@ def check(base, chrome, screenshots):
         card.get_by_label('Link this existing PDS').check()
         if screenshots:page.screenshot(path=str(screenshots/'PDS-Parts-Intake.png'))
         parts=create(card)
-        assert parts['po_number']=='CUSTOMER-21' and parts['parts_order']['po_number']=='PO-00882' and not queue('INT-102')
+        assert parts['po_number']=='CUSTOMER-21' and parts['parts_order']['po_number']=='PO-00882' and queue('INT-102')[0]['id']==parts['id']
         po=next(r for r in http.get(base+'/pds-purchase-orders').json()['items'] if r.get('id')=='qa-order')
         assert po['job_id']==parts['id'] and po['work_order_number']=='INT-102' and po['total']=='98.75'
         for day in ['', '2026-12-09']:
@@ -99,6 +112,9 @@ def check(base, chrome, screenshots):
         assert draft['task_decision'] and 'Open work' in draft['answer'] and not queue('closer arms')
         assert 'in Open work' in say('yes confirm')['answer']
         assert len(queue('closer arms'))==1
+        review=say("Move the four Saint sports job number 1126–44 Today's date")
+        assert review.get('task_decision') and 'Foresight Sports' in review['answer'] and '2026-11-11' in review['answer']
+        assert 'Canceled' in say('Cancel this task')['answer']
         assert not errors,errors
         print('Passed intake through the browser: open dispatch, scheduled two-person lead, linked PO and separate customer reference, undated task and timed assigned task.')
         browser.close()

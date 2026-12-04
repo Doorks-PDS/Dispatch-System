@@ -8,8 +8,8 @@ window.PdsDocumentBrief = (() => {
     const prompt=el('input');prompt.className='input';prompt.placeholder='Ask about these visits…';prompt.maxLength=900;
     prompt.setAttribute('aria-label','Ask Moses about these forms');
     const send=button('Ask Moses',()=>{});send.type='submit';chat.append(prompt,send);
-    const disclosure=el('details');disclosure.className='doc-brief-disclosure';
-    const caption=el('summary','Moses · Field paperwork');
+    const disclosure=el('details');disclosure.className='doc-brief-disclosure pds-form-tool';
+    const caption=el('summary','✦ Moses · Field paperwork');caption.className='btn';
     const review=el('div'),status=el('div');
     review.className='doc-brief-content';
     review.append(chat,history,summary);

@@ -84,7 +84,8 @@ def auth_me(request: Request):
     user = getattr(request.state, "auth_user", None)
     if not user:
         return {"logged_in": False, "user": None, "roles": ROLES}
-    return {"logged_in": True, "user": _sanitize(user), "roles": ROLES}
+    return {"logged_in": True, "user": _sanitize(user), "roles": ROLES,
+            "active_platform": request.session.get("active_platform", "pds")}
 
 
 @router.post("/login")

@@ -536,7 +536,8 @@ class CalendarStore:
 
         kind = str(payload.get("kind") or "dispatch").strip().lower()
         date = str(payload.get("date") or "").strip()
-        if not date:
+        if not date and not (desk_key and kind in {"dispatch","sales_lead"} and
+                             (payload.get("status") or "Dispatch") in {"Dispatch","Sales Lead","Parts on Order"}):
             raise ValueError("Missing date")
 
         default_status = "Sales Lead" if kind == "sales_lead" else "Dispatch"

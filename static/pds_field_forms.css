@@ -40,3 +40,5 @@
 .pds-estimate-reminders p { display:flex; flex-wrap:wrap; gap:12px; }
 .pds-estimate-reminders p label { display:grid; gap:4px; flex:1 1 160px; }
 .pds-estimate-reminders button { justify-self:start; }
+dialog[aria-label="Tablet session"]::backdrop {background:#ebefef}
+dialog[aria-label="Tablet session"] .btn {margin:4px}
