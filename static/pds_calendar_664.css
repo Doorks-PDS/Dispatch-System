@@ -82,3 +82,46 @@
 .pds-office-ticket .pds-scheduler-toggle {display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:4px 9px;background:#eef4f1;color:#315a47;border:1px solid #c2d6c9}
 .pds-office-ticket .pds-scheduler-toggle[aria-expanded=true] {background:#daeae0}
 .pds-ticket-schedule .pds-visit-editor {margin:0 0 12px}
+
+/* Share column sizes between the month toolbar and the calendar below it. */
+.pds-calendar-layout,.pds-planner-toolbar {--pds-rail-width:clamp(190px,18vw,274px);--pds-planner-gap:14px}
+.pds-rail-heading {display:flex;align-items:center;gap:5px;padding:10px 12px}
+.pds-calendar-rail>summary.pds-rail-heading {display:list-item}
+.pds-expand-work {margin-inline-start:auto}
+.pds-rail-heading .pds-rail-count {margin-left:2px}
+.pds-work-read-button {color:#305442;background:#eaf2ec;border-color:#c1d2c6}
+.pds-work-read {max-height:9rem;overflow:auto;padding:6px 8px;border-left:2px solid #98b29e;background:#f5f8f5;overflow-wrap:anywhere}
+.pds-work-read[hidden],.pds-more-visits[hidden] {display:none}
+.pds-work-read p {margin:0 0 .4em;font-size:.79rem;font-weight:400}.pds-work-read p:last-child {margin:0}
+.pds-work-read strong {display:block}
+.pds-expanded-work .pds-rail-list {max-height:none;overflow:visible}
+.pds-expanded-work .pds-rail-card {padding:12px}
+.pds-expanded-work .pds-rail-card .pds-rail-title {font-size:1rem}
+.pds-expanded-work .pds-rail-street {white-space:normal}
+.pds-expanded-work .pds-rail-refs {display:flex;flex-wrap:wrap;gap:3px 12px}
+.pds-expanded-work .pds-rail-controls {justify-content:flex-start}
+.pds-work-description {font-size:.87rem;margin:2px 0;line-height:1.4;overflow-wrap:anywhere}
+.pds-calendar-month-controls {display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:6px}
+.pds-planner-toolbar .pds-calendar-switch {justify-self:center;align-self:center;width:max-content}
+.pds-more-visits {align-self:flex-start;flex:none;color:#3f5664;background:transparent;border:0;padding:1px 0;font:inherit;font-weight:600;font-size:.72rem;line-height:1.2;cursor:pointer;text-decoration:underline}
+.pds-calendar-layout .cal-items {gap:3px}
+.pds-calendar-layout .cal-item {padding:3px 5px;line-height:1.25}
+@media(min-width:768px){
+ body[data-platform=pds] .workspace .calendar-top.pds-planner-toolbar,.pds-calendar-layout {display:grid;grid-template-columns:minmax(0,1fr) var(--pds-rail-width);column-gap:var(--pds-planner-gap)}
+ body[data-platform=pds] .workspace .pds-planner-toolbar .cal-month {min-width:0!important}
+ .pds-calendar-layout .cal-cell {height:clamp(195px,24vh,275px)}
+ body[data-platform=pds] .workspace:has(.pds-office-month) {overflow:clip}
+ .pds-office-month>.pds-calendar-rail {position:sticky;top:84px}
+ .pds-office-month>.pds-calendar-rail .pds-rail-list {max-height:min(63vh,calc(100vh - 280px))}
+}
+@media(min-width:768px) and (max-width:1060px){
+ .pds-calendar-layout,.pds-planner-toolbar {--pds-rail-width:162px;--pds-planner-gap:6px}
+}
+@media(max-width:767px){
+ .pds-calendar-month-controls {justify-content:center}
+ body[data-platform=pds] .workspace .pds-calendar-layout .cal-cell {height:clamp(130px,20vh,165px)}
+ body[data-platform=pds] .workspace .pds-calendar-layout .cal-weekend .cal-cell {height:auto}
+ .pds-calendar-layout>section.pds-calendar-rail .pds-rail-list {max-height:23vh}
+ .pds-calendar-rail .pds-rail-heading {padding:7px 10px}
+ .pds-expanded-work .pds-rail-list {max-height:none}
+}

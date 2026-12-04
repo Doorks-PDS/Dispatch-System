@@ -9556,16 +9556,26 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     intakeActions.append(btnNew);
     top.append(intakeActions);
     const taskOffice=activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role);
-    if(taskOffice)intakeActions.append(window.PDSCalendarTasks.btn('Ready to schedule',()=>{
+    function openReadyToSchedule(filters={}){
       window.PDSOfficePanels('Ready to schedule',async body=>{
+        const requestsHost=document.createElement('div');body.append(requestsHost);
         let revision=0;
-        async function load(){
+        const expanded=window.PdsCalendarRail.mount({host:body,office:true,expanded:true,filters,
+          fetchJSON,statusPill,scope:()=>window.MosesOffice613.scopeToken(),refresh:refreshAll,
+          openJob:async (row,openCrew=false)=>{
+            const full=await apiGetJob(row.id);
+            if(body.isConnected)window.PDSOfficePanels('Job Details',child=>renderJobDetails(child,full,
+              {openCrew,afterSave:refreshAll,afterDelete:refreshAll}));
+          }
+        });
+        async function refreshAll(){await Promise.all([loadRequests(),expanded.load(),refresh()]);}
+        async function loadRequests(){
           const token=++revision;
-          const result=await fetchJSON('/moses-action-center/pds/ready-to-schedule');
+          let requests;
+          try{requests=await fetchJSON('/pds-office/customer-requests');}
+          catch{if(body.isConnected && token===revision)requestsHost.textContent='Customer schedule changes could not be loaded.';return;}
           if(!body.isConnected || token!==revision)return;
-          body.replaceChildren();
-          const requests=await fetchJSON('/pds-office/customer-requests');
-          if(!body.isConnected || token!==revision)return;
+          requestsHost.replaceChildren();
           for(const req of requests.items){
             const row=document.createElement('article');row.className='pds649-queue-card';
             const title=document.createElement('strong');title.textContent='Schedule change · '+req.customer;
@@ -9573,39 +9583,21 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             const actions=document.createElement('div');actions.className='pds649-actions';
             actions.append(window.PDSCalendarTasks.btn('Open ticket',async()=>{
               const full=await apiGetJob(req.job_id);
-              window.PDSOfficePanels('Review schedule change',child=>renderJobDetails(child,full,{openCrew:true,afterSave:async()=>{await load();await refresh();}}));
+              window.PDSOfficePanels('Review schedule change',child=>renderJobDetails(child,full,{openCrew:true,afterSave:async()=>{await refreshAll();}}));
             }));
             for(const [label,status] of [['Mark reviewed','Reviewed by dispatch'],['Decline','Declined by dispatch']]){
               actions.append(window.PDSCalendarTasks.btn(label,async()=>{
-                try{await fetchJSON('/pds-office/customer-requests/'+encodeURIComponent(req.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});await load();}
+                try{await fetchJSON('/pds-office/customer-requests/'+encodeURIComponent(req.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});await refreshAll();}
                 catch(e){alert(e.message);}
               }));
             }
-            row.append(title,detail,actions);body.append(row);
-          }
-          if(!result.items.length&&!requests.items.length)body.textContent='No dispatch tickets waiting for a crew.';
-          for(const job of result.items){
-            const row=document.createElement('article');row.className='pds649-queue-card';
-            const title=document.createElement('strong');title.textContent=job.customer||'Dispatch';
-            const site=document.createElement('span');site.textContent=[job.job_number,job.address].filter(Boolean).join(' · ');
-            async function ticket(schedule){
-              const full=await apiGetJob(job.id);
-              if(!body.isConnected)return;
-              window.PDSOfficePanels('Job Details',child=>{
-                renderJobDetails(child,full,{openCrew:schedule,afterSave:async()=>{await load();await refresh();},afterDelete:load});
-                if(schedule){const plan=child.querySelector('.pds-visit-editor');plan?.scrollIntoView({block:'center'});}
-              });
-            }
-            const buttons=document.createElement('div');buttons.className='pds649-actions';
-            for(const [label,schedule] of [['Open ticket',false],['▦ Schedule',true]]){
-              buttons.append(window.PDSCalendarTasks.btn(label,()=>ticket(schedule).catch(e=>alert(e.message))));
-            }
-            row.append(title,site,buttons);body.append(row);
+            row.append(title,detail,actions);requestsHost.append(row);
           }
         }
-        await load();
+        await Promise.all([loadRequests(),expanded.load()]);
       });
-    }));
+    }
+    if(taskOffice)intakeActions.append(window.PDSCalendarTasks.btn('Ready to schedule',()=>openReadyToSchedule()));
 
     const grid = document.createElement("div");
     grid.className = "cal-grid";
@@ -9627,14 +9619,19 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         renderCalendarView(cur);
       });
       toggle.classList.add('pds-calendar-switch');
-      intakeActions.append(toggle);
+      if(planner){
+        const controls=document.createElement('div');controls.className='pds-calendar-month-controls';
+        controls.append(left,intakeActions);
+        top.classList.add('pds-planner-toolbar');
+        top.append(controls,toggle);
+      }else intakeActions.append(toggle);
     }
     let rail=null;
     if(planner && (taskOffice || fieldCalendar)){
       const layout=document.createElement('div');
       layout.className='pds-calendar-layout '+(taskOffice?'pds-office-month':'pds-field-month');
       layout.append(grid);root.append(layout);
-      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,fetchJSON,refresh,
+      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,fetchJSON,refresh,openExpanded:openReadyToSchedule,
         scope:()=>window.MosesOffice613.scopeToken(),
         openInbox:()=>renderNotificationsView(),statusPill,
         paperworkCard:(task,load)=>personalPaperworkCard(task,load,true),
@@ -9775,7 +9772,14 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         cell.appendChild(dayNum);
         cell.appendChild(items);
         cell.title = `${total} scheduled item${total === 1 ? '' : 's'} — click to view full day`;
-        visibleDayCells.push({ items, jobs: [...items.querySelectorAll('.cal-item')] });
+        const weekendHalf=officePlanner && (day.getDay()===6 || day.getDay()===0);
+        let overflow=null;
+        if(rail && total){
+          overflow=window.PDSCalendarTasks.btn('',e=>{e.stopPropagation();openDailySchedule(dt);});
+          overflow.className='pds-more-visits';overflow.hidden=true;cell.append(overflow);
+          overflow.setAttribute('aria-label','Show all '+total+' visits on '+dt);
+        }
+        visibleDayCells.push({items,jobs:[...items.querySelectorAll('.cal-item')],overflow,total,weekendHalf});
 
         cell.addEventListener("click", () => openDailySchedule(dt));
         rail?.bindDay(cell,dt);
@@ -9791,7 +9795,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       // Never clip a partial pill; clicking the date still opens every saved job.
       // Approved time-off markers take priority over regular job pills.
       const fitCalendarItems = () => {
-        for (const { items, jobs } of visibleDayCells) {
+        for (const {items,jobs,overflow,total,weekendHalf} of visibleDayCells) {
+          if(overflow)overflow.hidden=true;
           for (const pill of items.querySelectorAll('.pds-cal-timeoff')) {
             // Prefer the full comma-separated list if it fits the visible date cell.
             const names=pill.dataset.allNames||'';
@@ -9811,7 +9816,13 @@ Notes: ${job.parts_order.notes || ""}</div>`;
           const markerHeight = markers.reduce((sum, item) => sum + item.getBoundingClientRect().height + gap, 0);
           const rowHeight = Math.ceil(jobs[0].getBoundingClientRect().height);
           const rowSpace = rowHeight + gap;
-          const capacity = rowSpace > 0 ? Math.max(0, Math.floor((available - markerHeight + gap) / rowSpace)) : jobs.length;
+          let capacity = rowSpace > 0 ? Math.max(0, Math.floor((available - markerHeight + gap) / rowSpace)) : jobs.length;
+          if(weekendHalf)capacity=Math.min(capacity,2);
+          if(overflow && total>Math.min(jobs.length,capacity)){
+            overflow.textContent='+'+total+' more';overflow.hidden=false;
+            if(rowSpace>0)capacity=Math.min(capacity,Math.max(0,Math.floor((items.clientHeight-markerHeight+gap)/rowSpace)));
+            overflow.textContent='+'+(total-Math.min(jobs.length,capacity))+' more';
+          }
           jobs.forEach((item, index) => { item.hidden = index >= capacity; });
         }
       };

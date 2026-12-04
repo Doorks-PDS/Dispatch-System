@@ -1,12 +1,14 @@
 """Unplaced PDS dispatch work for the office month calendar."""
 import json
+import logging
+from collections import defaultdict
 from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app.routers import pds_calendar_tasks as tasks
+from app.routers import pds_calendar_tasks as tasks, pds_purchase_orders as purchase_orders
 from app.routers.pds_scheduling import _dispatcher
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.job_history import editor_fields
@@ -22,6 +24,7 @@ def queue_items(request):
         if awaits_calendar_date(job):
             rows.append(dict(id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
                              number=job.get("job_number", ""), address=job.get("address", ""),
+                             contact=job.get("contact") or job.get("contact_name") or "", description=(job.get("description") or job.get("job_notes") or "")[:500],
                              status=job.get("status"), estimate=job.get("estimate_number") or job.get("sent_quote_number") or "",
                              sent_estimate=job.get("sent_quote_number") or "", invoice=job.get("invoice_number") or "",
                              customer_po=job.get("po_number") or "", previous=job.get("date", ""), revision=0))
@@ -33,8 +36,9 @@ def queue_items(request):
 
 
 def searchable_text(row):
-    return " ".join(str(row.get(key) or "") for key in
-                    ("title", "number", "address", "estimate", "sent_estimate", "invoice", "customer_po", "kind")).casefold().replace("_", " ")
+    base = " ".join(str(row.get(key) or "") for key in
+                    ("title", "number", "address", "estimate", "sent_estimate", "invoice", "customer_po", "kind", "contact")).casefold().replace("_", " ")
+    return " ".join([base, *[n.casefold() for n in row.get("supplier_pos", [])]])
 
 
 @router.get("")
@@ -43,7 +47,23 @@ def listing(request: Request, q: str = Query("", max_length=150),
             offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
     words = q.casefold().lstrip("#").split()
     rows = []
-    for row in queue_items(request):
+    candidates = queue_items(request)
+    orders_by_job = defaultdict(list)
+    if kind != "task":
+        records_path, _ = purchase_orders._paths(request, create=False)
+        try:
+            records = purchase_orders._read(records_path, [])
+            for order in records if isinstance(records, list) else []:
+                if not isinstance(order, dict):
+                    continue
+                job_id, number = order.get("job_id"), order.get("po_number")
+                if isinstance(job_id, str) and isinstance(number, str) and number and number not in orders_by_job[job_id]:
+                    orders_by_job[job_id].append(number)
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning("Supplier PO references unavailable for the calendar queue")
+    for row in candidates:
+        if row["kind"] != "task":
+            row["supplier_pos"] = orders_by_job.get(row["id"], [])
         if kind and row["kind"] != kind:
             continue
         text = searchable_text(row)

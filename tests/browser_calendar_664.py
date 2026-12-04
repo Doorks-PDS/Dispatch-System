@@ -14,7 +14,7 @@ paperwork.office_today=lambda:date(2026,12,3)
 path=paperwork.initialize(s.data_dir)
 path.write_text(json.dumps(dict(start='2026-12-02',skipped=[])))
 staff={}
-for role,name in [('tech','Avery Field'),('lead','Morgan Field'),('hybrid','Parker Field'),('office','Jamie Office')]:
+for role,name in [('tech','Avery Field'),('lead','Morgan Field'),('hybrid','Parker Field'),('office','Jamie Office'),('office_admin','Taylor Office')]:
  u=s.users_store.create_user(username=role+'railqa',name=name,email=role+'@example.test',role=role,password='localtest-only-662',pin='8341',active=True)
  staff[role]=u['id']
 data=s.users_store._load()
@@ -26,7 +26,10 @@ def job(name,site,day,kind='dispatch',crew=None,order='',time='',note='',**extra
   s.calendar_store.update_job(j['id'],dict(assigned_employee_ids=crew,published_stop_order=order,published_visit_time=time,crew_note=note))
  return j
 team=[staff['lead'],staff['tech'],staff['hybrid']]
-job('Harbor Square Properties','112 Maple Drive, San Diego','2026-12-01',estimate_number='RE00301',po_number='HSP-504')
+maple=job('Harbor Square Properties','112 Maple Drive, San Diego','2026-12-01',estimate_number='RE00301',po_number='HSP-504',contact='Jamie Fielding',description='West entrance closer leaks oil. Check both entry doors.')
+orders=Path(s.data_dir)/'pds_purchase_orders'
+orders.mkdir(exist_ok=True)
+(orders/'records.json').write_text(json.dumps([dict(job_id=maple['id'],po_number='PO-00421')]))
 job('Harbor Square Properties','221 Bay Road, San Diego','2026-12-01','sales_lead',invoice_number='JS00501')
 job('Cedar Point Market','417 Cedar Avenue','2026-12-02')
 job('Pacific Medical Offices','79 Coast Boulevard','2026-12-03','sales_lead')
@@ -37,7 +40,11 @@ job('North Park Market','312 Juniper Lane','2026-12-02','sales_lead',crew=[staff
 job('Valley Center','19 Sample St','2026-12-03',crew=[staff['tech']],order='2',time='14:00')
 for i in range(15):
  job(['Bayview Office Park','Pacific Glassworks','Canyon Village','Parkside Center','Mesa Business Park'][i%5],f'{100+i} Oak Avenue','2026-12-'+str(4+i).zfill(2),crew=team)
-for i in range(100):
+for name in ['Mesa Center','Seaside Market','Alta Plaza','Westside Commons','Bayshore Center','Summit Offices','College Square','Oak Point']:
+ job(name,'19 Oak Street','2026-12-02',status='Scheduled')
+for i in range(5):
+ job('Weekend Office '+str(i+1),'22 Park Lane','2026-12-05',status='Scheduled')
+for i in range(105):
  job('Warehouse Annex '+str(i+1),f'{400+i} Trade Street','2026-12-21')
 records={}
 for title,day,assignee in [('Get sign-off at Marina Commons','','lead'),('Collect signed delivery slip','','tech'),('Verify cylinder finish','2026-12-04','hybrid')]:
@@ -64,7 +71,7 @@ def check(base, chrome, screenshots):
             page.locator('.pds-calendar-rail').wait_for()
             return ctx,page
         ctx,page=signin('office')
-        rail=page.locator('.pds-calendar-rail')
+        rail=page.locator('.pds-calendar-layout > .pds-calendar-rail')
         search=rail.get_by_role('searchbox')
         rail.get_by_role('button',name='Show more').wait_for()
         assert rail.locator('article').count()==16
@@ -72,6 +79,30 @@ def check(base, chrome, screenshots):
         page.wait_for_function("document.querySelectorAll('.pds-calendar-rail article').length===32")
         assert page.locator('.cal-dow').all_text_contents()==['Sat / Sun','Mon','Tue','Wed','Thu','Fri']
         assert page.locator('.cal-weekend').first.locator('.cal-cell').evaluate_all('(a)=>a.map(e=>e.dataset.date)')==['2026-11-28','2026-11-29']
+        def aligned():
+            rail_box=rail.bounding_box()
+            toggle_box=page.get_by_role('button',name='Standard calendar').bounding_box()
+            assert abs((rail_box['x']+rail_box['width']/2)-(toggle_box['x']+toggle_box['width']/2))<3,(rail_box,toggle_box)
+            grid_box=page.locator('.cal-grid').bounding_box()
+            for action in page.locator('.pds-calendar-intake button:visible').all():
+                box=action.bounding_box()
+                assert box['x']>=grid_box['x']-2 and box['x']+box['width']<=grid_box['x']+grid_box['width']+2
+        aligned()
+        crowded=page.locator('.cal-cell[data-date="2026-12-21"]')
+        weekend=page.locator('.cal-cell[data-date="2026-12-05"]')
+        crowded.locator('.pds-more-visits:visible').wait_for()
+        visible=crowded.locator('.cal-item:visible').count()
+        assert visible>=6 and crowded.locator('.pds-more-visits').inner_text()==f'+{105-visible} more', (visible,crowded.inner_text())
+        assert weekend.locator('.cal-item:visible').count()==2
+        crowded.scroll_into_view_if_needed()
+        assert 75<=rail.bounding_box()['y']<200,rail.bounding_box()
+        print(f'Office desktop displayed {visible} of 105 weekday visits; weekend displayed 2.',flush=True)
+        crowded.locator('.pds-more-visits').click()
+        daily=page.locator('.drawer').last
+        daily.get_by_text('105 visits',exact=False).first.wait_for()
+        daily.get_by_role('button',name='Next',exact=True).click()
+        daily.locator('.pds-day-pages').get_by_text('Page 2',exact=False).wait_for()
+        daily.get_by_role('button',name='Close Daily Schedule',exact=False).click()
         rail.locator('.pds-rail-list').evaluate('(e)=>e.scrollTop=0')
         page.evaluate('window.scrollTo(0,0)')
         if screenshots:
@@ -97,8 +128,39 @@ def check(base, chrome, screenshots):
         search.fill('RE00301')
         card=rail.locator('article').filter(has_text='112 Maple Drive')
         card.wait_for()
+        assert not card.get_by_role('button',name='Choose date').count()
+        quick=card.get_by_role('button',name='Moses Quick Read',exact=False)
+        with page.expect_response(lambda r:r.url.endswith('/quick-read')) as reading:quick.click()
+        assert reading.value.ok
+        card.locator('.pds-work-read').get_by_text('West entrance closer leaks oil.',exact=False).wait_for()
+        if screenshots:
+            page.get_by_text('Request completed',exact=True).first.wait_for(state='hidden',timeout=12000)
+            page.screenshot(path=str(screenshots/'PDS-Open-Work-Quick-Read.png'))
+        quick.click()
+        assert not card.locator('.pds-work-read').is_visible()
         card.locator('summary').click()
         assert 'HSP-504' in card.inner_text()
+        rail.get_by_role('button',name='Expand Open work',exact=False).click()
+        expanded=page.locator('.pds-expanded-work')
+        rich=expanded.locator('article').filter(has_text='112 Maple Drive')
+        rich.get_by_text('Contact · Jamie Fielding').wait_for()
+        assert expanded.get_by_role('searchbox').input_value()=='RE00301'
+        for label in ['Dispatch','Estimate RE00301','Supplier PO PO-00421','Customer PO HSP-504','West entrance closer leaks oil.']:
+            assert label in rich.inner_text()
+        assert rich.get_attribute('draggable')=='false'
+        rich.get_by_role('button',name='Moses Quick Read',exact=False).click()
+        rich.locator('.pds-work-read').get_by_text('West entrance closer leaks oil.',exact=False).wait_for()
+        if screenshots:
+            expanded.get_by_role('searchbox').fill('Harbor Square')
+            expanded.locator('article').filter(has_text='221 Bay Road').wait_for()
+            rich.get_by_role('button',name='Moses Quick Read',exact=False).click()
+            rich.locator('.pds-work-read').get_by_text('West entrance closer leaks oil.',exact=False).wait_for()
+            page.get_by_text('Request completed',exact=True).first.wait_for(state='hidden',timeout=12000)
+            page.screenshot(path=str(screenshots/'PDS-Ready-To-Schedule.png'))
+        rich.get_by_role('button',name='Open ticket',exact=True).click()
+        page.get_by_role('button',name='Close Job Details').click()
+        assert rich.is_visible()
+        page.get_by_role('button',name='Close Ready to schedule').click()
         card.get_by_role('button',name='Harbor Square Properties').click()
         plain=page.locator('.drawer').last
         plain.get_by_role('button',name='Scheduler',exact=True).wait_for()
@@ -143,7 +205,10 @@ def check(base, chrome, screenshots):
         search.fill('Harbor Square')
         rail.get_by_label('Work type').select_option('sales_lead')
         card=rail.locator('article').filter(has_text='221 Bay Road')
-        card.get_by_role('button',name='Choose date').click()
+        card.wait_for()
+        page.get_by_role('button',name='Ready to schedule',exact=True).click()
+        expanded.get_by_role('searchbox').fill('221 Bay')
+        expanded.locator('article').filter(has_text='221 Bay Road').get_by_role('button',name='Schedule',exact=True).click()
         picker=page.get_by_role('dialog',name='Choose a date')
         picker.get_by_label('Calendar date').fill('2026-12-05')
         with page.expect_response(lambda r:'/calendar-queue/' in r.url and r.request.method=='PUT') as placed:picker.get_by_text('Save date').click()
@@ -154,6 +219,7 @@ def check(base, chrome, screenshots):
         assert editor.get_by_label('Notify customer').get_attribute('aria-expanded')=='false'
         drawer.get_by_role('button',name='Close Job Details').click()
 
+        page.get_by_role('button',name='Close Ready to schedule').click()
         rail.get_by_text('No matching open work.').wait_for()
         page.get_by_role('button',name='Next month').click()
         page.get_by_role('button',name='Standard calendar').click()
@@ -166,19 +232,36 @@ def check(base, chrome, screenshots):
         page.reload(wait_until='domcontentloaded')
         rail.wait_for()
         assert rail.get_attribute('open') is None
-        rail.locator('summary').first.click()
+        assert rail.evaluate('e=>e.tagName')=='SECTION' and search.is_visible()
         search.fill('Get sign-off')
-        rail.locator('article').filter(has_text='Get sign-off').get_by_role('button',name='Choose date').click()
+        rail.locator('article').filter(has_text='Get sign-off').get_by_role('button',name='Schedule',exact=True).click()
         picker.get_by_label('Calendar date').fill('2026-12-10')
         with page.expect_response(lambda r:'/calendar-queue/' in r.url and r.request.method=='PUT') as saved:picker.get_by_text('Save date').click()
         assert saved.value.ok
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         ctx.close()
+        ctx,page=signin('office_admin',1024,768)
+        rail=page.locator('.pds-calendar-layout > .pds-calendar-rail')
+        rail.get_by_role('button',name='Show more').wait_for()
+        aligned()
+        assert rail.locator('article[draggable=true]').count()==16
+        page.set_viewport_size(dict(width=390,height=844))
+        busy=page.locator('.cal-cell[data-date="2026-12-21"]')
+        busy.locator('.pds-more-visits:visible').wait_for()
+        assert busy.locator('.cal-item:visible').count()>2
+        assert rail.get_by_role('searchbox').is_visible() and page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+        if screenshots:
+            page.evaluate('window.scrollTo(0,0)')
+            page.get_by_text('Request completed',exact=True).first.wait_for(state='hidden',timeout=12000)
+            page.screenshot(path=str(screenshots/'PDS-Office-Mobile.png'))
+        ctx.close()
         for role in ('lead','tech','hybrid'):
             ctx,page=signin(role)
-            rail=page.locator('.pds-calendar-rail')
+            rail=page.locator('.pds-calendar-layout > .pds-calendar-rail')
             rail.get_by_role('button',name='Marina Commons',exact=True).wait_for()
             rail.get_by_text('Missing timecard',exact=True).wait_for()
+            aligned()
+            assert not rail.locator('[draggable=true]').count()
             assert 'First job · 7:30 AM' in rail.inner_text() and 'Flexible order' in rail.inner_text()
             assert page.locator('.cal-dow').count()==7 and ctx.request.get(base+'/pds-scheduling/calendar-queue').status==403
             assert rail.get_by_role('button',name='Valley Center').count()==int(role=='tech')
@@ -187,6 +270,7 @@ def check(base, chrome, screenshots):
                 page.screenshot(path=str(screenshots/('PDS-'+('Lead' if role=='lead' else 'Technician')+'-Calendar.png')))
             if role=='tech':
                 page.set_viewport_size(dict(width=1024,height=768))
+                aligned()
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                 assert rail.bounding_box()['x']>page.locator('.cal-grid').bounding_box()['x']
                 row=rail.locator('article').filter(has_text='Ash Street Offices')

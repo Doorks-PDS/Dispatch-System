@@ -154,3 +154,19 @@ def test_scheduled_lead_retains_number_kind_and_history_and_can_reopen(sites):
     assert not primary_visit(saved)["employee_ids"]
     store.update_job(job["id"],{"status":"Sales Lead"})
     assert any(r["id"]==job["id"] for r in queue.queue_items(req))
+
+
+def test_expanded_work_has_site_specific_references(sites):
+    import json
+    req, (maple, bay) = sites
+    req.app.state.calendar_store.update_job(maple["id"], {"contact": "Jamie Fielding", "description": "West entrance closer leaks."})
+    path, _ = queue.purchase_orders._paths(req)
+    path.write_text(json.dumps([{"job_id": maple["id"], "po_number": "VPO-42"},
+                                {"job_id": bay["id"], "po_number": "VPO-52"},
+                                {"job_id": maple["id"], "po_number": "VPO-42"}, None]))
+    row, = queue.listing(req, "Fielding VPO-42", None, 0, 16)["items"]
+    assert (row["id"], row["customer_po"], row["supplier_pos"]) == (maple["id"], "AP504", ["VPO-42"])
+    assert row["description"] == "West entrance closer leaks."
+    assert queue.listing(req, "Fielding VPO-52", None, 0, 16)["total"] == 0
+    path.write_text("{")
+    assert queue.listing(req, "Fielding", None, 0, 16)["items"][0]["id"] == maple["id"]

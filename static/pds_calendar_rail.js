@@ -18,10 +18,13 @@ window.PdsCalendarRail = (() => {
     last.setDate(last.getDate()+(firstWeekday+6-last.getDay())%7);
     return [first,last];
   }
-  function mount({host,office,fetchJSON,openJob,openInbox,statusPill,paperworkCard,refresh,scope}) {
-    const details=el('details','','pds-calendar-rail'), summary=el('summary'), count=el('span','','pds-rail-count');
-    details.open=!matchMedia('(max-width:767px)').matches;
-    summary.append(el('strong',office?'Open work':'My day'),count);details.append(summary);
+  function mount({host,office,fetchJSON,openJob,openInbox,statusPill,paperworkCard,refresh,scope,expanded=false,openExpanded,filters={}}) {
+    const details=el(office?'section':'details','','pds-calendar-rail');
+    const summary=el(office?'header':'summary','','pds-rail-heading'), count=el('span','','pds-rail-count');
+    if(!office)details.open=!matchMedia('(max-width:767px)').matches;
+    if(expanded)details.classList.add('pds-expanded-work');
+    const title=el('strong',expanded?'Waiting to schedule':office?'Open work':'My day');
+    summary.append(title,count);details.append(summary);
     const body=el('div','','pds-rail-body'), content=el('div','','pds-rail-list'), status=el('div','','pds-rail-status');
     status.setAttribute('role','status');details.append(body);host.append(details);
     const search=el('input');search.type='search';search.placeholder='Customer, street or reference';search.setAttribute('aria-label','Search open work');
@@ -29,7 +32,14 @@ window.PdsCalendarRail = (() => {
     for(const [value,label] of Object.entries({'':'All work',...titles})){
       const opt=el('option',label);opt.value=value;filter.append(opt);
     }
-    if(office)body.append(el('p','Drag to schedule, or choose a date.','pds-rail-hint'),search,filter);
+    if(office){
+      search.value=filters.q||'';filter.value=filters.kind||'';
+      if(!expanded){
+        const expand=button('Expand',()=>openExpanded({q:search.value,kind:filter.value}),'pds-rail-action pds-expand-work');
+        expand.setAttribute('aria-label','Expand Open work into Ready to schedule');summary.append(expand);
+      }
+      body.append(search,filter);
+    }
     body.append(status,content);
     let serial=0, dragging=null, saving=false, offset=0, timer;
     const identity=scope();
@@ -70,8 +80,35 @@ window.PdsCalendarRail = (() => {
         if(await place(row,date.value))dialog.close();else {message.textContent=status.textContent;save.disabled=false;}};
       document.body.append(dialog);dialog.showModal();date.focus();
     }
+    function quickRead(item,row){
+      const box=el('div','','pds-work-read');box.hidden=true;
+      box.id='queue-read-'+crypto.randomUUID();box.setAttribute('role','status');
+      let loaded=false,pending=false;
+      const toggle=button('✦ Moses Quick Read',async()=>{
+        box.hidden=!box.hidden;toggle.setAttribute('aria-expanded',String(!box.hidden));
+        if(box.hidden || pending || loaded)return;
+        pending=true;box.textContent='Reading ticket…';
+        try{
+          const data=await fetchJSON('/calendar/jobs/'+encodeURIComponent(row.id)+'/quick-read');
+          if(!active()||!item.isConnected)return;
+          const sections=data.sections||[];
+          const work=sections.filter(section=>['Requested work','Field notes','Recommendation'].includes(section.label));
+          const selected=(work.length?work:sections).filter(section=>section.text).slice(0,3);
+          box.replaceChildren();
+          for(const section of selected){
+            const line=el('p');line.append(el('strong',section.label+' '),document.createTextNode(section.text));
+            box.append(line);
+          }
+          if(!selected.length)box.textContent='No work description or field notes on file.';
+          loaded=true;
+        }catch(err){box.textContent=err.message||'Quick Read unavailable. Close and reopen to try again.';}
+        finally{pending=false;}
+      },'pds-rail-action pds-work-read-button');
+      toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',box.id);
+      return {toggle,box};
+    }
     function card(row){
-      const item=el('article','','pds-rail-card');item.dataset.kind=row.kind;item.draggable=true;
+      const item=el('article','','pds-rail-card');item.dataset.kind=row.kind;item.draggable=!expanded;
       const open=button(row.title,async()=>{
         if(!active())return;
         try{if(row.kind==='task')window.PDSCalendarTasks.view(row.task,true,refresh);else await openJob(row);}
@@ -79,21 +116,33 @@ window.PdsCalendarRail = (() => {
       },'pds-rail-title');
       const meta=el('div','','pds-rail-meta');meta.append(row.kind==='task'?el('span',titles.task):statusPill(row.status),el('small',row.number?'#'+row.number:''));
       const handle=el('span','⠿','pds-rail-grip');handle.title='Drag to a calendar day';handle.setAttribute('aria-hidden','true');
-      meta.prepend(handle);item.append(meta,open);
+      if(!expanded)meta.prepend(handle);item.append(meta,open);
       if(row.address){
-        const street=el('small',row.address.split(',')[0]);street.title=row.address;street.className='pds-rail-street';item.append(street);
+        const street=el('small',expanded?row.address:row.address.split(',')[0]);street.title=row.address;street.className='pds-rail-street';item.append(street);
       }
-      const refs=[['Estimate',row.estimate],['Sent estimate',row.sent_estimate!==row.estimate && row.sent_estimate],['Invoice',row.invoice],['Customer PO',row.customer_po]].filter(([,v])=>v);
+      if(expanded && row.contact)item.append(el('small','Contact · '+row.contact));
+      const description=row.kind==='task'?row.task.notes:row.description;
+      if(expanded && description)item.append(el('p',description,'pds-work-description'));
+      const refs=[['Estimate',row.estimate],['Sent estimate',row.sent_estimate!==row.estimate && row.sent_estimate],['Invoice',row.invoice],['Supplier PO',(row.supplier_pos||[]).join(', ')],['Customer PO',row.customer_po]].filter(([,v])=>v);
       if(refs.length){
-        const ref=el('details','','pds-rail-refs');ref.append(el('summary','References'));
+        const ref=el(expanded?'div':'details','','pds-rail-refs');if(!expanded)ref.append(el('summary','References'));
         for(const [label,value] of refs)ref.append(el('small',label+' '+value));
         item.append(ref);
       }
       const actions=el('div','','pds-rail-controls');
       if(row.previous){const day=new Date(row.previous+'T12:00:00');actions.append(el('small','On '+day.toLocaleDateString('en-US',{month:'short',day:'numeric'})));}
-      actions.append(button('Choose date',()=>picker(row),'pds-rail-action'));item.append(actions);
-      item.ondragstart=e=>{if(saving){e.preventDefault();return;}dragging=row;e.dataTransfer.setData('text/plain',row.id);e.dataTransfer.effectAllowed='move';};
-      item.ondragend=()=>{dragging=null;host.querySelectorAll('.pds-drop-day').forEach(n=>n.classList.remove('pds-drop-day'));};
+      if(expanded || row.kind==='task'){
+        if(expanded)actions.append(button(row.kind==='task'?'Open task':'Open ticket',()=>open.click(),'pds-rail-action'));
+        actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
+      }
+      if(row.kind!=='task'){
+        const read=quickRead(item,row);
+        actions.append(read.toggle);item.append(actions,read.box);
+      }else item.append(actions);
+      if(!expanded){
+        item.ondragstart=e=>{if(saving){e.preventDefault();return;}dragging=row;e.dataTransfer.setData('text/plain',row.id);e.dataTransfer.effectAllowed='move';};
+        item.ondragend=()=>{dragging=null;host.querySelectorAll('.pds-drop-day').forEach(n=>n.classList.remove('pds-drop-day'));};
+      }
       return item;
     }
     async function load(more=false){
