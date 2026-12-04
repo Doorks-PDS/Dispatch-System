@@ -29,7 +29,7 @@
       !target.button.closest('[hidden], details:not([open])') && target.button.getClientRects().length > 0 &&
       (!target.active || target.active()));
   }
-  function mount({host, dock, allowed, scope, context, busy, submit, confirmReview, onListening, onQuickDraft, defaultField}) {
+  function mount({host, dock, allowed, scope, context, busy, submit, confirmReview, onListening, onQuickDraft, defaultField, revealChat}) {
     const Speech=window.SpeechRecognition || window.webkitSpeechRecognition;
     const button=document.createElement('button');
     const indicator=document.createElement('button');
@@ -118,6 +118,12 @@
     function valid() {
       return capture && capture.context===context() && visible(capture.target) && owner===scope() && !document.hidden && allowed();
     }
+    function beginWake() {
+      revealChat?.();
+      const target=activeField();
+      if(!visible(target) || blocked(target)) return false;
+      begin(target);return true;
+    }
     function begin(target) {
       capture={text:'', target, context:context(), paused:false, tail:''};
       startedAt=Date.now();
@@ -191,9 +197,7 @@
         if (!match) return;
         lastHey=false;
         text=incoming.slice(match.index+match[0].length);
-        const target=activeField();
-        if (!visible(target) || blocked(target)) return;
-        begin(target);
+        if (!beginWake()) return;
       }
       if (!valid()) {discard();return;}
       if (capture.paused) {
@@ -274,8 +278,7 @@
               if(!interim) break;
               heardSpeech=true;failures=0;
               if(!capture && wake.test((lastHey?'hey ':'')+interim)) {
-                const target=activeField();
-                if(visible(target) && !blocked(target)) {interimWake=true;begin(target);}
+                if(beginWake()) interimWake=true;
               }
               if(capture && !capture.paused) {
                 const text=[capture.text,previewText(interim)].filter(Boolean).join(' ');

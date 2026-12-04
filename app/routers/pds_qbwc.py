@@ -239,6 +239,38 @@ def masters_index(request: Request, kind: MasterKind='customers', term: str=''):
     return JSONResponse(masters.browse(request,kind,term[:160]), headers=PRIVATE)
 
 
+class PartMatch(SelectedEntry):
+    revision: str = Field(min_length=64, max_length=64)
+    previous: str = Field(max_length=64)
+
+
+@router.get('/parts/{local}/match')
+def find_part_match(local: str, request: Request, term: str = ''):
+    with directory.profile(request, require_catalog=False) as (_, record), directory.connection(request) as db:
+        value = masters.source(request, 'parts', local)
+        run = items.status(record).get('run')
+        if not run:
+            raise HTTPException(409, 'Read the Desktop item list first.')
+        previous = directory.link_row(db, directory.company_scope(record), 'parts', local)
+        result = dict(run=run, previous=previous, revision=masters.source_revision(value))
+    result['items'] = items.search(request, term[:160], 'line', run)
+    return JSONResponse(result, headers=PRIVATE)
+
+
+@router.post('/parts/link')
+def link_part(payload: PartMatch, request: Request):
+    with directory.profile(request, require_catalog=False) as (_, record), directory.connection(request) as db:
+        value = masters.source(request, 'parts', payload.local)
+        if items.status(record).get('run') != payload.run or masters.source_revision(value) != payload.revision:
+            raise HTTPException(409, 'The part or Desktop list changed. Review the match again.')
+        row = db.execute("SELECT id,name FROM desktop_items WHERE run=? AND id=? AND category='line'",
+                         (payload.run, payload.remote)).fetchone()
+        if not row:
+            raise HTTPException(409, 'Choose an active QuickBooks item.')
+        saved = directory.save_link(request, db, record, 'parts', payload.local, row, payload.previous)
+    return JSONResponse(saved, headers=PRIVATE)
+
+
 @router.post('/masters')
 def master_add(request: Request, payload: MasterRequest):
     if not payload.confirm:

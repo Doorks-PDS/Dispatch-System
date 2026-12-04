@@ -1081,6 +1081,13 @@
         document.body.dataset.platform==='sdc' && currentUser.role==='office_admin'),
       scope:()=>window.MosesOffice613.scopeToken(),
       context:()=>JSON.stringify([thread,version,quickView(),panel.hidden]),
+      revealChat:()=>{
+        if(panel.hidden){
+          launch.click();
+          if(panel.classList.contains('moses-action-view'))document.getElementById('mosesActionCenterBtn')?.click();
+          input.focus({preventScroll:true});
+        }
+      },
       defaultField:()=>panel.hidden?null:input,
       busy:target=>send.disabled || chatVoice.busy || quickTalk.recording() || (!target && (!!pickedFile || !!input.value.trim())) ||
         (!panel.hidden && panel.classList.contains('moses-action-view')),
@@ -12087,6 +12094,33 @@ return;
     refresh();
   }
 
+  function directoryQuickBooks(host,kind) {
+    if(activePlatform!=='pds' || currentUser?.role!=='office_admin')return;
+    const details=document.createElement('details'), summary=document.createElement('summary');
+    summary.textContent='QuickBooks connections';details.append(summary);host.append(details);
+    details.ontoggle=async()=>{
+      if(!details.open || details.dataset.loaded)return;
+      details.dataset.loaded='yes';
+      details.replaceChildren(summary);
+      const master=document.createElement('div'),payment=document.createElement('div');
+      details.append(master);
+      const tools=window.pdsDesktopRecords(master,payment,fetchJSON);
+      try{
+        const state=await fetchJSON('/pds-quickbooks/status');
+        tools.update(state.desktop);
+        if(master.hidden){details.append(' Verify your company in QuickBooks Hub to review links.');return;}
+        const type=master.querySelector('[data-kind]');type.value=kind;type.dispatchEvent(new Event('change'));
+        master.querySelector('[data-search]').requestSubmit();
+        if(kind!=='parts'){
+          const accounts=document.createElement('div');summary.after(accounts);
+          const match=window.pdsDesktopMatches(accounts,fetchJSON,async()=>master.querySelector('[data-search]').requestSubmit());
+          match.update(state.desktop);
+          const selector=accounts.querySelector('select[aria-label="Doorks record type"]');
+          if(selector){selector.value=kind;selector.dispatchEvent(new Event('change'));}
+        }
+      }catch(err){master.replaceChildren(document.createTextNode(err.message));delete details.dataset.loaded;}
+    };
+  }
   function renderPartsListView(seedPart = null) {
     setNavActive(navPartsList);
     setActiveChip("Work Flow");
@@ -12098,6 +12132,7 @@ return;
     const card = document.createElement("div");
     card.className = "card";
     card.innerHTML = `<div class="pds-parts-intro" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 style="margin:0">Parts List</h3><div class="hint">Browse parts, check pricing and stock, and open technical documents.</div></div><div class="pds-parts-intro-actions"><button class="btn" type="button" id="pds_parts_import">Import Parts / Customers</button><button class="btn" type="button" id="parts_back_hub">← Business Hub</button></div></div>`;
+    directoryQuickBooks(card,"parts");
     card.querySelector("#parts_back_hub").onclick = () => renderEstimatePage();
     card.querySelector('#pds_parts_import').onclick=()=>window.open('/pds/import','_blank','noopener');
 
@@ -16213,6 +16248,7 @@ function renderCustomersView() {
     header.style.cssText="max-width:1160px;margin:auto;padding:20px";
     header.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h2 style="margin:0">Customers & Contacts</h2><p class="hint">Customer directory, contact people and saved locations.</p></div><button type="button" class="btn" id="pdsCustomerHubBack">← Business Hub</button></div><div id="pdsCustomerCards"></div>`;
 
+    directoryQuickBooks(header,"customers");
     const tabs = document.createElement("div");
     tabs.style.display = "flex";
     tabs.style.gap = "8px";
@@ -19010,6 +19046,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const add=document.createElement('button');add.className='btn btn-orange';add.textContent='+ Vendor';
     const back=document.createElement('button');back.className='btn';back.textContent='← Directory';back.onclick=renderCustomersView;
     actions.append(add,back);head.append(title,actions);root.append(head);
+    directoryQuickBooks(root,"vendors");
     const search=document.createElement('input');search.className='input';search.type='search';search.placeholder='Search company, trade, contact, license';root.append(search);
     const status=document.createElement('small');status.setAttribute('role','status');root.append(status);
     const list=document.createElement('div');list.style.cssText='display:grid;gap:8px';root.append(list);workspaceBody.replaceChildren(root);
@@ -19036,6 +19073,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
   async function renderPdsVendorHub(returnToCustomers=false){
     setWorkspace('PDS — Suppliers');clearWorkspaceActions();
     workspaceBody.innerHTML='<div class="card" style="max-width:1160px;margin:auto"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><h2>Suppliers</h2><p class="hint">Supplier profiles and purchase order relationships.</p></div><button class="btn" id="pdsSuppliersBack">← Business Hub</button></div><div id="pdsSuppliersCards"></div><section id="pdsSupplierEditor" hidden style="margin-top:16px"><button class="btn" id="pdsSupplierHome">← Suppliers</button><div class="card" style="margin-top:12px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h3>Supplier Directory</h3><button class="btn btn-orange" id="pdsSupplierNew" type="button">+ New Supplier</button></div><input class="input" id="pdsSupplierSearch" placeholder="Search suppliers, contacts, phone, email or status…" style="width:100%;box-sizing:border-box;margin:12px 0"><div id="pdsSupplierList"></div><div id="pdsSupplierFormWrap" hidden style="margin-top:18px"><h3 id="pdsSupplierFormHeading">New Supplier</h3><button class="btn" type="button" id="pdsSupplierCancel">Cancel</button><form id="pdsSupplierForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px"></form></div><p id="pdsSupplierMessage" class="hint"></p></div></section></div>';
+    directoryQuickBooks(workspaceBody.querySelector('.card'),"suppliers");
     el('pdsSuppliersBack').onclick=()=>returnToCustomers?renderCustomersView():renderEstimatePage();
     const cards=el('pdsSuppliersCards'),section=el('pdsSupplierEditor');
     const home=()=>{cards.hidden=false;section.hidden=true;};

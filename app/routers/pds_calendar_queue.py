@@ -12,7 +12,8 @@ from app.routers import pds_calendar_tasks as tasks, pds_purchase_orders as purc
 from app.routers.pds_scheduling import _dispatcher
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.job_history import editor_fields
-from app.services.pds_visit_slot import awaits_calendar_date
+from app.services.pds_visit_slot import awaits_calendar_date, parts_on_order
+from app.services.pds_open_work_value import enrich, rank
 
 router = APIRouter(prefix="/pds-scheduling/calendar-queue", tags=["pds-scheduling"])
 
@@ -20,9 +21,10 @@ router = APIRouter(prefix="/pds-scheduling/calendar-queue", tags=["pds-schedulin
 def queue_items(request):
     _dispatcher(request)
     rows = []
-    for job in request.app.state.calendar_store.list_jobs():
-        if awaits_calendar_date(job):
-            rows.append(dict(id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
+    jobs = request.app.state.calendar_store.list_jobs()
+    for job in jobs:
+        if awaits_calendar_date(job) or parts_on_order(job):
+            rows.append(dict(bucket="parts_on_order" if parts_on_order(job) else job.get("kind","dispatch"), created_at=job.get("created_at"), id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
                              number=job.get("job_number", ""), address=job.get("address", ""),
                              contact=job.get("contact") or job.get("contact_name") or "", description=(job.get("description") or job.get("job_notes") or "")[:500],
                              status=job.get("status"), estimate=job.get("estimate_number") or job.get("sent_quote_number") or "",
@@ -30,9 +32,10 @@ def queue_items(request):
                              customer_po=job.get("po_number") or "", previous=job.get("date", ""), revision=0))
     for task in tasks.read(tasks.path_for(request)).values():
         if not (task.get("date") or task.get("repeat_months") or task.get("done") or task.get("deleted")):
-            rows.append(dict(id=task["id"], kind="task", title=task["title"], number=task.get("job_number", ""),
+            rows.append(dict(bucket="task", created_at=task.get("created_at"), id=task["id"], kind="task", title=task["title"], number=task.get("job_number", ""),
                              address="", previous="", revision=task["revision"], task=tasks.view(task,"")))
-    return sorted(rows, key=lambda r:(r["previous"] or "9999", r["title"].casefold(), r["id"]))
+    enrich(request, jobs, rows)
+    return sorted(rows, key=rank)
 
 
 def searchable_text(row):
@@ -43,7 +46,7 @@ def searchable_text(row):
 
 @router.get("")
 def listing(request: Request, q: str = Query("", max_length=150),
-            kind: Literal["dispatch", "sales_lead", "task"] | None = None,
+            kind: Literal["dispatch", "sales_lead", "parts_on_order", "task"] | None = None,
             offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
     words = q.casefold().lstrip("#").split()
     rows = []
@@ -64,7 +67,7 @@ def listing(request: Request, q: str = Query("", max_length=150),
     for row in candidates:
         if row["kind"] != "task":
             row["supplier_pos"] = orders_by_job.get(row["id"], [])
-        if kind and row["kind"] != kind:
+        if kind and row["bucket"] != kind:
             continue
         text = searchable_text(row)
         if all(word in text for word in words):
@@ -74,6 +77,7 @@ def listing(request: Request, q: str = Query("", max_length=150),
 
 class Placement(BaseModel):
     kind: Literal["dispatch","sales_lead","task"]
+    expected_status: str | None = None
     day: date
     expected_ticket: tuple[str, str, str] | None = None
     previous: str = Field(default="", max_length=10)
@@ -99,9 +103,17 @@ def place(record_id: str, data: Placement, request: Request):
             atomic_write_text(path,json.dumps(rows))
     else:
         try:
-            request.app.state.calendar_store.place_queue_ticket(record_id, data.previous, day, editor_fields(request), data.kind, data.expected_ticket)
+            request.app.state.calendar_store.place_queue_ticket(record_id, data.previous, day, editor_fields(request), data.kind, data.expected_ticket, data.expected_status)
         except KeyError as exc:
             raise HTTPException(404,"Ticket no longer available.") from exc
         except ValueError as exc:
             raise HTTPException(409,str(exc)) from exc
     return {"day":day}
+
+@router.post("/{record_id}/reopen")
+def reopen(record_id: str, request: Request):
+    _dispatcher(request)
+    try:
+        return request.app.state.calendar_store.reopen_parts_ticket(record_id, editor_fields(request))
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(409, "This ticket changed. Refresh Open work.") from exc

@@ -78,12 +78,12 @@ def catalog_state(db, record, kind, local, name):
     if existing:
         if kind == "parts":
             found = db.execute(
-                "SELECT 1 FROM desktop_items WHERE run=? AND id=?",
+                "SELECT name FROM desktop_items WHERE run=? AND id=?",
                 (items.status(record).get("run", ""), existing),
             ).fetchone()
         else:
             found = db.execute(
-                "SELECT 1 FROM names WHERE run=? AND id=? AND entity=?",
+                "SELECT json_extract(data,'$.name') FROM names WHERE run=? AND id=? AND entity=?",
                 (directory.summary(record)["run"], existing, KINDS[kind]),
             ).fetchone()
         if not found:
@@ -91,7 +91,7 @@ def catalog_state(db, record, kind, local, name):
                 "review",
                 "The previously linked Desktop record is absent from the current active list. Review the existing match.",
             )
-        return "linked", "Already linked to Desktop."
+        return "linked", "QuickBooks · " + found[0]
     queue = record.get("master_queue", {}).get(queue_key(scope, kind, local))
     if queue and queue["state"] not in ("blocked", "rejected"):
         return queue["state"], queue["detail"]

@@ -691,8 +691,21 @@ class CalendarStore:
             self._save(data)
 
     @transactional
-    def place_queue_ticket(self, job_id, previous, day, actor, kind, expected_ticket=None):
-        from app.services.pds_visit_slot import awaits_calendar_date
+    def reopen_parts_ticket(self, job_id, actor):
+        from app.services.pds_visit_slot import parts_on_order
+        data = self._load()
+        job = next((j for j in data['jobs'] if j['id'] == job_id), None)
+        if not job or not parts_on_order(job):
+            raise ValueError("Ticket is no longer waiting on parts")
+        status = "Sales Lead" if job.get("kind") == "sales_lead" else "Dispatch"
+        self._apply_job_update(data, job_id, {**actor, "status": status})
+        job["calendar_queue_reopened"] = True
+        self._save(data)
+        return {"status": status}
+
+    @transactional
+    def place_queue_ticket(self, job_id, previous, day, actor, kind, expected_ticket=None, expected_status=None):
+        from app.services.pds_visit_slot import awaits_calendar_date, parts_on_order
         data = self._load()
         job = next((j for j in data["jobs"] if j["id"] == job_id), None)
         if job is None:
@@ -704,7 +717,9 @@ class CalendarStore:
             raise ValueError("The customer, site or job number changed. Review the ticket again.")
         if job.get("calendar_queue_placed_date") == day and job.get("date") == day and job.get("status") == "Scheduled":
             return job
-        if not awaits_calendar_date(job) or job.get("date") != previous:
+        if ((expected_status is not None and job.get("status") != expected_status)
+                or not (awaits_calendar_date(job) or (parts_on_order(job) and expected_status == "Parts on Order"))
+                or job.get("date") != previous):
             raise ValueError("The ticket's schedule or status changed. Refresh the queue.")
         self._apply_job_update(data, job_id, {**actor, "date": day, "scheduled_date": day, "status": "Scheduled"})
         job["calendar_queue_placed_date"] = day
@@ -929,6 +944,8 @@ class CalendarStore:
             j["status"] = _normalize_status(j.get("status"), default_status)
 
         new_status = str(j.get("status") or "")
+        if new_status != old_status or any(k in payload for k in ("scheduled_date","assigned_employee_ids","stop_order","scheduled_time")):
+            j.pop("calendar_queue_reopened", None)
         if new_status != old_status and new_status in {"Dispatch", "Sales Lead", "New"}:
             j.pop("calendar_queue_placed_date", None)
         if old_status == "Quote Sent" and new_status in {"Dispatch", "Parts on Order", "Complete/Quote", "Complete", "Done"}:

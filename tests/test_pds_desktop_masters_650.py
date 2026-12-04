@@ -523,3 +523,23 @@ def test_lead_select_existing_duplicate_name_and_changed_lead(client, ready, tmp
     assert done.is_success and done.json()["status"] == "needs_match"
     assert calendar.get_job(lead["id"])["customer_id"] == customer["id"]
     assert begin(client, auth)[1] == "100"
+
+
+def test_link_existing_part_from_parts_list(client, ready, tmp_path):
+    auth, local = seed(client, ready, tmp_path, 'parts')
+    assert client.post(BASE+'/items/read', json={'confirm': True}).is_success
+    ticket,_ = begin(client,auth)
+    rs = response(send(client,ticket),iteratorRemainingCount='0',statusSeverity='Info')
+    element(rs,'ItemNonInventoryRet',{'ListID':'qb-950','FullName':'Hardware:Closer 950'})
+    assert accept(client,ticket,rs)=='100'
+    close(client,ticket)
+    url=BASE+'/parts/test/match'
+    result=client.get(url,params={'term':'950'}).json()
+    assert result['items'][0]['id']=='qb-950' and result['previous']==''
+    payload=dict(local=local['local'],remote='qb-950',run=result['run'],revision=result['revision'],previous='')
+    assert client.post(BASE+'/parts/link',json=payload,headers={'office-role':'tech'}).status_code==403
+    assert client.post(BASE+'/parts/link',json={**payload,'revision':'0'*64}).status_code==409
+    assert client.post(BASE+'/parts/link',json=payload).is_success
+    assert client.get(url).json()['previous']=='qb-950'
+    part=client.get(BASE+'/masters',params={'kind':'parts','term':'950'}).json()['items'][0]
+    assert part['status']=='linked' and 'Hardware:Closer 950' in part['detail']

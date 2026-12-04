@@ -72,9 +72,16 @@ def lacks_crew_and_slot(job):
                     job.get("scheduled_time"),job.get("stop_order"),job.get("planned_employee_id"),
                     job.get("planned_employee_ids")))
 
+def parts_on_order(job):
+    return (job.get("status") == "Parts on Order" and job.get("kind","dispatch") in ("dispatch","sales_lead")
+            and not str(job.get("source") or "").upper().startswith("LEGACY"))
+
+
 def awaits_calendar_date(job):
     if job.get("calendar_queue_placed_date") or str(job.get("source") or "").upper().startswith("LEGACY"):
         return False
+    if job.get("calendar_queue_reopened") and job.get("status") in ("Dispatch","Sales Lead"):
+        return True
     if job.get("scheduled_date") and job["scheduled_date"] != job.get("date"):
         return False
     status = str(job.get("status") or "").strip().casefold()

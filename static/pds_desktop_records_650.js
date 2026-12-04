@@ -201,6 +201,36 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
       };
       row.append(review);
     }
+    if (!history && kind.value==='parts') {
+      const match=element('button','Match existing item','btn');match.type='button';
+      match.onclick=()=>{
+        match.disabled=true;
+        const form=element('form'),input=element('input'),list=element('div');
+        input.value=item.name;input.type='search';input.className='input';input.setAttribute('aria-label','QuickBooks item search');
+        const find=element('button','Find QuickBooks item','btn');find.type='submit';form.append(input,find,list);row.append(form);
+        let serial=0;
+        form.onsubmit=async event=>{
+          event.preventDefault();const current=++serial;list.replaceChildren();
+          try{
+            const data=await fetchJSON(base+'parts/'+encodeURIComponent(item.id)+'/match?term='+encodeURIComponent(input.value));
+            if(current!==serial || !row.isConnected)return;
+            for(const remote of data.items){
+              const choose=element('button',remote.name,'btn');choose.type='button';choose.disabled=remote.id===data.previous;
+              choose.onclick=async()=>{
+                if(!confirm('Link '+item.name+' to '+remote.name+' in QuickBooks?'))return;
+                choose.disabled=true;
+                try{await post('parts/link',{local:item.id,run:data.run,remote:remote.id,previous:data.previous,revision:data.revision});await search('Saved QuickBooks link.');}
+                catch(error){message.textContent=error.message;choose.disabled=false;}
+              };
+              list.append(choose);
+            }
+            if(!data.items.length)list.textContent='No matching QuickBooks items.';
+          }catch(error){list.textContent=error.message;}
+        };
+        form.requestSubmit();
+      };
+      row.append(match);
+    }
     return row;
   }
   async function search(done='') {

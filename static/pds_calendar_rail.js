@@ -1,6 +1,6 @@
 window.PdsCalendarRail = (() => {
   const base = '/pds-scheduling/calendar-queue';
-  const titles = {dispatch:'Dispatch',sales_lead:'Sales lead',task:'Task'};
+  const titles = {dispatch:'Dispatch',sales_lead:'Sales lead',parts_on_order:'Parts on Order',task:'Task'};
   function el(tag, text='', cls='') {
     const node=document.createElement(tag);
     if(text)node.textContent=text;
@@ -53,7 +53,7 @@ window.PdsCalendarRail = (() => {
       saving=true;
       try{
         await fetchJSON(base+'/'+encodeURIComponent(row.id),{method:'PUT',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({kind:row.kind,previous:row.previous,revision:row.revision,day,
+          body:JSON.stringify({kind:row.kind,previous:row.previous,revision:row.revision,expected_status:row.status,day,
             expected_ticket:row.kind==='task'?null:[row.title,row.address,row.number]})});
         if(active()){
           try{await refresh();}catch{ /* The placement is already saved. */ }
@@ -135,7 +135,19 @@ window.PdsCalendarRail = (() => {
       }
       const actions=el('div','','pds-rail-controls');
       if(row.previous){const day=new Date(row.previous+'T12:00:00');actions.append(el('small','On '+day.toLocaleDateString('en-US',{month:'short',day:'numeric'})));}
-      if(expanded || row.kind==='task'){
+      if(Number.isFinite(row.estimate_total)){
+        const value=el('small',new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(row.estimate_total),'pds-estimate-value');
+        value.title='Linked estimate total including sales tax';value.setAttribute('aria-label',value.title+' '+value.textContent);actions.append(value);
+      }
+      if(row.bucket==='parts_on_order'){
+        const label=row.kind==='sales_lead'?'Return to Sales Lead':'Return to Dispatch';
+        actions.append(button(label,async event=>{
+          event.currentTarget.disabled=true;
+          try{await fetchJSON(base+'/'+encodeURIComponent(row.id)+'/reopen',{method:'POST'});await refresh();await load();}
+          catch(err){await load();status.textContent=err.message;}
+        },'pds-rail-action'));
+      }
+      if(expanded || row.kind==='task' || row.bucket==='parts_on_order'){
         if(expanded)actions.append(button(row.kind==='task'?'Open task':'Open ticket',()=>open.click(),'pds-rail-action'));
         actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
       }
