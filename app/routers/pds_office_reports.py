@@ -36,18 +36,13 @@ def access(request: Request):
 @router.post("/unlock")
 def unlock(payload: PinInput, request: Request):
     uid = _office(request)
-    now = int(time.time())
-    block_until = int(request.session.get("pds_office_report_block_until") or 0)
-    if block_until > now:
-        raise HTTPException(429, "Too many attempts. Try again later.")
+    from app.services import login_guard
+    login_guard.check(request,uid,"office-report")
     expected = os.getenv("PDS_OFFICE_REPORT_PIN", "2005")
-    if not hmac.compare_digest(payload.pin, expected):
-        attempts = int(request.session.get("pds_office_report_failures") or 0) + 1
-        request.session["pds_office_report_failures"] = attempts
-        if attempts >= 5:
-            request.session["pds_office_report_block_until"] = now + 300
-            request.session["pds_office_report_failures"] = 0
+    if not hmac.compare_digest(payload.pin.encode(), expected.encode()):
+        login_guard.failure(request,uid,"office-report")
         raise HTTPException(403, "Incorrect PIN")
+    login_guard.success(request,uid,"office-report")
     request.session["pds_office_report_user"] = uid
     request.session.pop("pds_office_report_failures", None)
     request.session.pop("pds_office_report_block_until", None)

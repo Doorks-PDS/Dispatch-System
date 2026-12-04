@@ -18,7 +18,7 @@ from app.services.pds_sick_leave import directory, office_today
 OFFICE = {"office", "office_admin"}
 ROLES = OFFICE | {"tech", "lead"}
 YES = re.compile(
-    r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|confirm(?:ed)?|approve(?:d)?|go ahead|do it|looks good|please (?:do|send|save)|save(?: it)?|send(?: it)?|file(?: it)?|record(?: it)?|submit(?: it)?)(?:[, ]+(?:please|go ahead|do it|send it|save it|record it|submit it|file it|that's right))*[.! ]*",
+    r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|confirm(?:ed)?|approve(?:d)?|go ahead|do it|looks good|please (?:do|send|save)|save(?: it)?|send(?: it)?|file(?: it)?|record(?: it)?|submit(?: it)?)(?:[, ]+(?:confirm|please|go ahead|do it|send it|save it|record it|submit it|file it|that's right))*[.! ]*",
     re.I,
 )
 NUMBERS = dict(
@@ -172,7 +172,7 @@ def intent(message):
     ):
         return "update"
     if re.search(
-        r"\b(?:complete|do|create|fill|file|write|finish|start|prepare|submit|record|need|make)\b",
+        r"\b(?:help me(?: with)?|complete|do|create|fill|file|write|finish|start|prepare|submit|record|need|make)\b",
         s,
     ) and re.search(r"\b(?:completion|recommendation) (?:form|report)\b", s):
         return "form"
@@ -504,6 +504,11 @@ def handle(request, payload):
     upload = getattr(ctx,"attachment_id","")
     original = m
     fingerprint = original + ("\0"+upload if upload else "")
+    edits = getattr(ctx,"draft_edits",{})
+    if edits:
+        if original != "Review my changes" or not ctx.version or upload:
+            raise HTTPException(422,"Submit field changes for review.")
+        fingerprint += "\0"+json.dumps(edits,sort_keys=True)
     m = spoken.own_words(m)
     m = spoken.leading_hesitations(m)
     if not m or spoken.quoted_only(m):
@@ -572,6 +577,11 @@ def handle(request, payload):
                 "task_version": 0,
             }
         t = state.get("task")
+        if edits:
+            from app.services import moses_draft_card
+            moses_draft_card.apply(t,edits,request)
+            kind = t["kind"]
+            m = ""
         # While composing a customer email, factual jobsite observations can mention
         # deliveries, dates, addresses or estimates without requesting a second task.
         email_observation = bool(not steps and t and t["kind"]=="update" and t.get("wait")=="body" and
@@ -947,8 +957,9 @@ def handle(request, payload):
                 elif t["kind"] == "reception_intake":
                     from app.services.moses_reception_intake import advance as reception
                     answer=reception(request,t,m,confirm)
-                    if confirm:
-                        navigation=[{"target":"job","job_id":t["job"],"label":"Open dispatch ticket"}]
+                    if confirm and t.get("finished"):
+                        schedule_changed=True
+                        navigation=[{"target":"job","job_id":t["job"],"label":"Open ticket"}] if t.get("job") else [{"target":"calendar","label":"Open calendar"}]
                 elif t["kind"] == "reminder_notes":
                     from app.services.moses_reminder_notes import advance as prepare_reminders
                     answer=prepare_reminders(request,t,m,confirm)
@@ -1123,6 +1134,10 @@ def handle(request, payload):
             response["dispatch_office"]=True
         if schedule_changed:
             response["schedule_changed"]=True
+        from app.services.moses_draft_card import card
+        draft = card(t)
+        if draft:
+            response["field_draft"] = draft
         if t:
             response["active_task"]=True
         if choices:

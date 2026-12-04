@@ -53,6 +53,12 @@ class BatchReview(BaseModel):
     documents: list[BatchDocument] = Field(min_length=1, max_length=100)
 
 
+@router.post('/reconcile-sent')
+def reconcile_sent(request: Request):
+    from app.services.pds_sent_handoffs import reconcile
+    return reconcile(request)
+
+
 @router.post('/prepare-batch')
 def prepare_batch(payload: BatchReview, request: Request):
     from app.services import pds_desktop_batch

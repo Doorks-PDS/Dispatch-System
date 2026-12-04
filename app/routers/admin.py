@@ -146,19 +146,22 @@ def _convert_contacts_csv(file_bytes: bytes, data_dir: Path) -> list[dict]:
     return items
 
 @router.get("/pending")
-def get_pending_tricks():
+def get_pending_tricks(request: Request):
+    _require_admin(request)
     pending = get_pending()
     return {"count": len(pending), "pending": pending}
 
 
 @router.get("/approved")
-def get_approved_tricks():
+def get_approved_tricks(request: Request):
+    _require_admin(request)
     approved = get_approved()
     return {"count": len(approved), "approved": approved}
 
 
 @router.post("/approve")
-def approve_pending_trick(pending_id: str):
+def approve_pending_trick(pending_id: str, request: Request):
+    _require_admin(request)
     result = approve_pending(pending_id)
     if not result.get("ok"):
         raise HTTPException(status_code=404, detail=result.get("error") or "Pending trick not found")

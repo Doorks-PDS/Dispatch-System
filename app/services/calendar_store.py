@@ -986,7 +986,7 @@ class CalendarStore:
         raise KeyError("Job not found")
 
     @transactional
-    def add_completion_form(self, job_id: str, payload: Dict[str, Any], *, command_id="", editor=None) -> Dict[str, Any]:
+    def add_completion_form(self, job_id: str, payload: Dict[str, Any], *, command_id="", editor=None, assisting=False) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -1102,6 +1102,9 @@ class CalendarStore:
                 "attachments": [],
             }
 
+            if assisting:
+                form["assisted_on_site"] = True
+                form["attested_by_user_id"] = (editor or {}).get("last_modified_by", "")
             j.setdefault("completion_forms", [])
             if command_id:
                 form["moses_command"] = command_id

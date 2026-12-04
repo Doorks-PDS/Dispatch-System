@@ -14,6 +14,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.services.workspace_session import WorkspaceSessionMiddleware
+from app.services import staff_sessions
 from pydantic import BaseModel
 from starlette.responses import FileResponse
 
@@ -98,16 +99,14 @@ UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 
-TECH_KEYS = {os.getenv("DOORKS_TECH_KEY", "tech123")}
-OFFICE_KEYS = {os.getenv("DOORKS_OFFICE_KEY", "office123")}
+TECH_KEYS = {os.getenv("DOORKS_TECH_KEY")}
+OFFICE_KEYS = {os.getenv("DOORKS_OFFICE_KEY")}
 CURRENT_AUTH = ContextVar("doorks_current_auth", default=None)
 SEED_ADMIN = {
     "username": "Jason Brewster",
     "name": "Jason Brewster",
     "email": "Jason@prioritydoors.com",
     "role": "office_admin",
-    "password_hash": "pbkdf2_sha256$260000$9Ndx9ecZVvwzWHfsaoh6ng==$1ldgeJrA9FNeQeAvFgneKJbj2sk0cDmSEGFcu4IFCLQ=",
-    "pin_hash": "pbkdf2_sha256$260000$wC6Oaof4bpcfdwZJg4vp5A==$f9CG0olKcfslD6xlTV6Tl2tbvDhaFLnO4TQMUfUH+3s=",
 }
 
 
@@ -133,7 +132,7 @@ def require_key(x_api_key: Optional[str], request: Optional[Request] = None) -> 
                 user_id = str(session.get("user_id") or "").strip()
                 if user_id:
                     raw = app.state.users_store.get_by_id(user_id)
-                    if raw and raw.get("active", True):
+                    if staff_sessions.valid(session,raw):
                         role = effective_role(raw.get("role") or "tech")
             except Exception:
                 role = None
@@ -220,7 +219,13 @@ app.state.door_compiler = DoorCompiler(app.state.calendar_store, app.state.door_
 app.router.add_event_handler("startup", app.state.door_compiler.start)
 app.router.add_event_handler("shutdown", app.state.door_compiler.stop)
 app.state.pricing_store = PricingStore(PROJECT_ROOT)
-app.state.users_store.ensure_seed_user(**SEED_ADMIN)
+# An existing office directory is authoritative, including admin resets and deactivations.
+if not app.state.users_store.list_users():
+    from app.services.user_store import hash_secret
+    initial_password = os.getenv("DOORKS_BOOTSTRAP_ADMIN_PASSWORD", "")
+    initial_pin = os.getenv("DOORKS_BOOTSTRAP_ADMIN_PIN", "")
+    if len(initial_password) >= 12 and len(initial_pin) == 4 and initial_pin.isascii() and initial_pin.isdigit():
+        app.state.users_store.ensure_seed_user(**SEED_ADMIN, password_hash=hash_secret(initial_password), pin_hash=hash_secret(initial_pin))
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -313,6 +318,8 @@ from app.routers.moses_pds_sms import router as moses_pds_sms_router
 app.include_router(moses_pds_sms_router)
 from app.routers.pds_schedule_notifications import router as pds_schedule_notifications_router
 app.include_router(pds_schedule_notifications_router)
+from app.routers.pds_phone_intake import router as pds_phone_intake_router
+app.include_router(pds_phone_intake_router)
 
 
 class AuthContextMiddleware(BaseHTTPMiddleware):
@@ -324,7 +331,7 @@ class AuthContextMiddleware(BaseHTTPMiddleware):
             user_id = str(session.get("user_id") or "").strip()
             if user_id:
                 raw = request.app.state.users_store.get_by_id(user_id)
-                if raw and raw.get("active", True):
+                if staff_sessions.valid(session, raw):
                     user = {
                         "id": raw.get("id", ""),
                         "username": raw.get("username", ""),
@@ -335,6 +342,8 @@ class AuthContextMiddleware(BaseHTTPMiddleware):
                         "created_at": raw.get("created_at", ""),
                     }
                     role = effective_role(user.get("role") or "tech")
+                else:
+                    request.session.clear()
         except Exception:
             user = None
             role = None
@@ -355,9 +364,9 @@ class AuthContextMiddleware(BaseHTTPMiddleware):
 app.add_middleware(AuthContextMiddleware)
 app.add_middleware(
     WorkspaceSessionMiddleware,
-    secret_key=os.getenv("DOORKS_SESSION_SECRET", "doorks-local-dev-secret-jason-2026"),
+    secret_key=staff_sessions.signing_key(DATA_DIR),
     same_site="lax",
-    https_only=False,
+    https_only=os.getenv("RENDER","").lower()=="true" or os.getenv("DOORKS_HTTPS_ONLY","").lower()=="true",
     max_age=60 * 60 * 12,
 )
 
@@ -480,7 +489,7 @@ def atlas_chat(payload: ChatRequest, x_api_key: Optional[str] = Header(default=N
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "doorks", "version": "6.6.0"}
+    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "6.61"}
 
 # PRIO Coin admin-only *prototype*: browser-session illustration, not financial records.
 @app.get('/pds/prio-coin-preview', response_class=HTMLResponse, include_in_schema=False)

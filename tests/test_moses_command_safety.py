@@ -396,41 +396,38 @@ def test_full_application_session_auth_and_sdc_isolation(tmp_path, monkeypatch):
     This test is intended to run inside the complete Doorks repository. It
     never uses production storage or a real user account.
     """
-    import base64
     import importlib
-    import os
-    from itsdangerous import TimestampSigner
     from fastapi.testclient import TestClient
+    from app.services.user_store import UsersStore
 
     app_main = importlib.import_module('main')
     original_store = app_main.app.state.users_store
     original_dir = app_main.app.state.data_dir
-    class FakeUsers:
-        def get_by_id(self, user_id):
-            if user_id == 'admin':
-                return {'id': 'admin', 'username': 'integration-test', 'role': 'office_admin', 'active': True}
-            if user_id == 'tech':
-                return {'id': 'tech', 'username': 'integration-test-tech', 'role': 'tech', 'active': True}
-            return None
+    monkeypatch.setenv("DOORKS_DATA_DIR",str(tmp_path))
+    store=UsersStore(tmp_path)
+    for username,role in (("admin","office_admin"),("tech","tech")):
+        store.create_user(username=username,name=username,email="",role=role,password="local-fixture-only",pin="4321")
 
-    def session_cookie(user_id, platform):
-        raw = base64.b64encode(json.dumps({'user_id': user_id, 'active_platform': platform}).encode())
-        secret = os.getenv('DOORKS_SESSION_SECRET', 'doorks-local-dev-secret-jason-2026')
-        return TimestampSigner(secret).sign(raw).decode()
+    def login(client,user):
+        client.cookies.clear()
+        assert client.post("/auth/login",json={"username":user,"password":"local-fixture-only"}).status_code==200
+        assert client.post("/auth/login-pin",json={"pin":"4321"}).status_code==200
 
     try:
-        app_main.app.state.users_store = FakeUsers()
+        app_main.app.state.users_store = store
         app_main.app.state.data_dir = str(tmp_path)
         with TestClient(app_main.app) as client:
             assert client.get('/moses-command/tasks').status_code == 401
             for user_id, platform in [('tech', 'sdc'), ('admin', 'pds')]:
-                client.cookies.clear()
-                client.cookies.set('session', session_cookie(user_id, platform))
+                login(client,user_id)
+                if platform=='sdc':
+                    assert client.post('/platforms/switch',json={'platform':'sdc'}).status_code==403
                 assert client.get('/moses-command/tasks').status_code == 403
                 assert client.post('/moses-command/tasks', json={
                     'capability': 'Marketing', 'title': 'Unauthorized attempt'}).status_code == 403
             client.cookies.clear()
-            client.cookies.set('session', session_cookie('admin', 'sdc'))
+            login(client,'admin')
+            assert client.post('/platforms/switch',json={'platform':'sdc'}).status_code==200
             response = client.post('/moses-command/tasks', json={
                 'capability': 'Marketing', 'title': 'Safe integration test',
                 'instructions': 'Do not send anything.'})

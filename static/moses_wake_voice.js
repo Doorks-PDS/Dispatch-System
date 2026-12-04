@@ -29,7 +29,7 @@
       !target.button.closest('[hidden], details:not([open])') && target.button.getClientRects().length > 0 &&
       (!target.active || target.active()));
   }
-  function mount({host, dock, allowed, scope, context, busy, submit, onListening, onQuickDraft, defaultField}) {
+  function mount({host, dock, allowed, scope, context, busy, submit, confirmReview, onListening, onQuickDraft, defaultField}) {
     const Speech=window.SpeechRecognition || window.webkitSpeechRecognition;
     const button=document.createElement('button');
     const indicator=document.createElement('button');
@@ -242,7 +242,11 @@
         rec.lang='en-US';rec.continuous=true;rec.interimResults=true;session=rec;
         let cursor=0, lastFinal='', heardSpeech=false;
         const began=Date.now();
-        function finalResult(raw) {
+        function finalResult(raw, final=true) {
+          if(final && (!capture || interimWake && !capture.text) &&
+             /^(?:hey[ ,]+moses[ ,]+)?yes[ ,]+confirm[.! ]*$/i.test(raw.trim()) && confirmReview?.()) {
+            endSession();discard();schedule();return;
+          }
           interim='';
           if(interimWake) {
             // Replay the corrected wake result with its original target and context.
@@ -261,7 +265,7 @@
           if (blocked(capture?.target || activeField()) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {discard();endSession();return;}
           if(capture && !valid()){discard();endSession();return;}
           // Some mobile engines deliver a replacement one-result list for each new phrase.
-          if(cursor===1 && e.resultIndex===0 && e.results.length===1 &&
+          if(cursor>=1 && e.resultIndex===0 && e.results.length===1 &&
              (!e.results[0].isFinal || e.results[0][0].transcript!==lastFinal)) cursor=0;
           for (let i=Math.max(cursor,e.resultIndex);i<e.results.length && rec===session;i++) {
             const result=e.results[i];
@@ -294,7 +298,7 @@
           if(capture && (!valid() || blocked(capture.target) || window.speechSynthesis?.speaking || window.speechSynthesis?.pending)) discard();
           // A natural end can be the only completion signal on a phone. Keep the
           // last hypothesis across a restart. An explicit abort never reaches here.
-          if(interim && capture) finalResult(interim);
+          if(interim && capture) finalResult(interim,false);
           interim='';interimWake=false;session=null;
           if(!capture && !sending)set('Listening for “Hey Moses”.');
           if (!heardSpeech && !capture && Date.now()-began<1000 && ++failures>=3) off('The browser ended listening. Tap Hey Moses to try again.');

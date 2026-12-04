@@ -20,6 +20,7 @@ class MosesJobContext(BaseModel):
 
 
 class MosesTaskContext(BaseModel):
+    draft_edits: dict[str,str] = Field(default_factory=dict,max_length=12)
     attachment_id: str = Field(default="",pattern=r"^(?:[a-f0-9]{32})?$")
     visit_id: str = Field(default="",max_length=80,pattern=r"^[A-Za-z0-9_-]*$")
     part_id: str = Field(default="",max_length=160)
@@ -1530,9 +1531,37 @@ def update_supplier_flag(job_id:str,payload:SupplierPricingFlag,request:Request)
     return disposition(request,job_id,payload.action,payload.reason,payload.signature)
 
 
+@router.get('/pds/chat-schedule')
+def chat_schedule(request: Request, day: str, mode: Literal["day","week"]="day", person: str="", page: int=0):
+    from datetime import date
+    from app.services import moses_schedule_lookup as schedule
+    from app.routers.pds_scheduling import _identity, _people, _current_employee_id
+    user, role = _identity(request)
+    if role not in {"office","office_admin"}:
+        own = _current_employee_id(request, user)
+        if person and person != own:
+            raise HTTPException(403, "Only your assigned visits are available.")
+        person = own
+    names = {row["id"]:row["name"] for row in _people(request)}
+    if person and person not in names:
+        raise HTTPException(404, "Employee is unavailable.")
+    try:
+        anchor = date.fromisoformat(day)
+        if not 1900 <= anchor.year <= 2100:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(422, "Choose a valid schedule date.")
+    return schedule.schedule_card(request, anchor, mode, {"person":person,"label":names.get(person,"PDS")}, page=page)
+
+
 @router.post('/chat')
 def chat(payload: Message, request: Request):
     platform = allowed(request)
+    if platform == 'pds':
+        from app.services.moses_document_preview import lookup
+        result = lookup(request, payload.message, getattr(payload.job_context, "job_id", "") or getattr(payload.task_context, "job_id", ""))
+        if result:
+            return {**result, "workspace":platform, "read_only":True, "matches":[], "navigation":[]}
     if platform == 'sdc' and payload.message.lstrip().lower().startswith('review saved sdc order '):
         selected = re.search(r'\(exact order ID:\s*([\w.-]{1,100})\)', payload.message, re.IGNORECASE)
         if selected:

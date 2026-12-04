@@ -49,7 +49,8 @@ def test_preview_denies_other_platform_and_changed_invoice(tmp_path, monkeypatch
 
 def test_legacy_and_moses_webhooks_are_separate():
     from main import app
-    paths = {r.path for r in app.routes}
+    paths = {getattr(r,'path','') for r in app.routes}
+    paths.add(str(app.url_path_for('receive_stripe_webhook')))
     assert '/doorks-portals/stripe/webhook' in paths
     assert '/doorks-assistant/public/stripe/webhook' in paths
     from app.routers.doorks_assistant import stripe_webhook_routing

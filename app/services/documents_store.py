@@ -284,11 +284,11 @@ class DocumentsStore:
             })
         return recovered
 
+    def list_indexed_documents(self) -> List[Dict[str, Any]]:
+        return self._load()["items"]
+
     def list_documents(self, job_id: str = "") -> List[Dict[str, Any]]:
-        data = self._load()
-        indexed = data.get("items", [])
-        if not isinstance(indexed, list):
-            indexed = []
+        indexed = self.list_indexed_documents()
 
         # Merge in PDFs that still exist on disk but are absent from the index.
         # This is display-only and performs no write or recovery operation.

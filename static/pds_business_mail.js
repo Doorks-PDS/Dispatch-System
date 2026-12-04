@@ -72,7 +72,7 @@
     };
     return {close};
   }
-  function mount(host,fetchJSON,back,requestedId,voiceRecording){
+  function mount(host,fetchJSON,back,requestedId,voiceRecording,openAccounting){
     const root=element('div','','pds-mail');
     host.replaceChildren(root);
     root.innerHTML=`<header><h2>Business email</h2><div class="mail-actions"><button type="button" class="btn mail-mobile" data-jump>View activity</button><button type="button" class="btn" data-back>← Business Hub</button></div></header>
@@ -284,9 +284,12 @@
       top.append(element('small',titleCase(row.kind)||'Email'),badge);
       summary.append(top,element('strong',row.subject||row.reference||'Email activity'),element('span',row.to||'Recipient unavailable','mail-ticket-to'),element('time',activityTime(row.at)));
       const detail=element('div','','mail-ticket-detail');
-      for(const [label,value] of [['Sent by',row.staff_name || 'Sender not recorded'],['From',row.sender],['To',row.to],['CC',row.cc],['Reference',row.reference],['Provider ID',row.provider_id]]){
+      for(const [label,value] of [['Sent by',row.staff_name || 'Sender not recorded'],['From',row.sender],['To',row.to],['CC',row.cc],['Reference',row.reference],['Accounting',row.accounting_review],['Provider ID',row.provider_id]]){
         if(!value)continue;
         const line=element('div','','mail-meta');line.append(element('strong',label),element('span',value));detail.append(line);
+      }
+      if(openAccounting && row.accounting_review && row.accounting_number){
+        detail.append(button('Open QuickBooks review',()=>openAccounting(row.kind,row.accounting_number)));
       }
       detail.append(element('p',row.body||'Message text was not recorded.','mail-body'));
       ticket.append(summary,detail);q('activity').append(ticket);

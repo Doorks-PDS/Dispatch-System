@@ -97,7 +97,7 @@ def _content_fingerprint(snapshot):
         # Historical snapshots did not store the body. Never synthesize one and
         # present it as the copy that was previously approved or sent.
         return None
-    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients', 'tax_record', 'portal_contacts', 'covers_followup'}
+    recipient_fields = {'to', 'to_recipients', 'cc', 'cc_recipients', 'tax_record', 'accounting_source_hash', 'portal_contacts', 'covers_followup'}
     return _fingerprint({key: value for key, value in snapshot.items()
                          if key not in recipient_fields})
 
@@ -364,7 +364,8 @@ def _snapshot(request, kind, number, recipients=None, *, service_note=""):
         followup['recommendation_key'] = key
         if kind == 'estimate' and (recipients or {}).get('covers_followup') is True:
             followup['covers_followup'] = True
-    return {**followup, **({'quickbooks_number': qb_number, 'source_pdf_sha256': hashlib.sha256(pdf_path.read_bytes()).hexdigest()} if qb_number else {}),
+    return {**followup, **({'accounting_source_hash': desktop.source_hash('invoice', doc)} if kind == 'invoice' else {}),
+            **({'quickbooks_number': qb_number, 'source_pdf_sha256': hashlib.sha256(pdf_path.read_bytes()).hexdigest()} if qb_number else {}),
             **({'tax_record': tax_record} if tax_record else {}),
             'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
             'filename': filename, 'job_id': str(job.get('id') or ''),
@@ -490,9 +491,13 @@ def propose(request, kind, number, recipients=None, *, service_note=""):
                and r.get('state') == 'sent' for r in rows):
             raise HTTPException(409, 'This saved document was already accepted by Resend; review delivery history before any new send')
         fp = _fingerprint(snap)
-        legacy_fp = _fingerprint({k: v for k, v in snap.items() if k != 'tax_record'})
-        prior = next((r for r in rows if r.get('state') in ('pending', 'sent') and (
-            r.get('fingerprint') == fp or ('tax_record' not in r.get('snapshot', {}) and r.get('fingerprint') == legacy_fp))), None)
+        def matches_prior(row):
+            if row.get('fingerprint') == fp:
+                return True
+            old = row.get('snapshot', {})
+            missing = {'tax_record', 'accounting_source_hash'} - old.keys()
+            return bool(missing) and row.get('fingerprint') == _fingerprint({k:v for k,v in snap.items() if k not in missing})
+        prior = next((r for r in rows if r.get('state') in ('pending', 'sent') and matches_prior(r)), None)
         if prior:
             if prior.get('state') == 'pending' and getattr(request.state, 'auth_role', None) in ('tech', 'lead') and prior.get('requested_by') != _actor(request):
                 raise HTTPException(409, 'Another employee has an active approval for this document')
@@ -647,6 +652,8 @@ def decide(request, proposal_id, approve):
             'cc': snap.get('cc_recipients') or [],
         }, **({'service_note':snap['service_note']} if snap.get('service_note') else {}))
         # Older pending reviews predate the jobsite tax snapshot.
+        if 'accounting_source_hash' not in snap:
+            fresh.pop('accounting_source_hash', None)
         if 'tax_record' not in snap:
             fresh.pop('tax_record', None)
         if _fingerprint(fresh) != row['fingerprint']:
@@ -720,9 +727,13 @@ def decide(request, proposal_id, approve):
             logging.getLogger(__name__).exception('PDS document sent but job status sync failed')
             row['status_sync'] = 'needs_review'
         _save(path, rows)
-        return {'state': 'sent', 'sent': True, 'provider_message_id': provider_id,
-                'delivery_status': 'accepted_by_provider',
-                'status_sync': row['status_sync'], 'job_status': row.get('job_status')}
+    result = {'state': 'sent', 'sent': True, 'provider_message_id': provider_id,
+              'delivery_status': 'accepted_by_provider', 'status_sync': row['status_sync'],
+              'job_status': row.get('job_status')}
+    if snap['kind'] == 'invoice':
+        from app.services.pds_sent_handoffs import after_send
+        result['accounting_review'] = after_send(request, 'invoice', row)
+    return result
 
 
 def _delivery_events(request, provider_ids):

@@ -111,10 +111,12 @@ def suggestions(db, record, ledger, kind, lines):
     history = {}
     different_choices = {}
     posts = sorted((p for p in ledger["items"].values() if p.get("state") == "created"
-                    and p.get("scope") == scope and p["kind"] == kind),
+                    and p.get("scope") == scope and p.get("kind") in ("invoice", "supplier_po")),
                    key=lambda p: p.get("received_at", ""))
     for post in posts:
         for line in post["values"]["lines"]:
+            if post["kind"] != kind and (not line.get("local_id") or not run):
+                continue
             name = line["item"]
             if identifier := post.get("ids", {}).get("item:" + name):
                 identity = line_identity(line)
@@ -129,6 +131,9 @@ def suggestions(db, record, ledger, kind, lines):
             active = db.execute("SELECT name FROM desktop_items WHERE run=? AND id=? AND category='line'", (run, linked)).fetchone() if linked else None
             if active:
                 line["match"] = dict(id=linked, name=active["name"], reason="Approved catalog link")
+                continue
+            if linked:
+                line["ambiguous"] = True
                 continue
         if previous:
             identifier, name = previous

@@ -1,8 +1,10 @@
 from __future__ import annotations
+import time
 
 from app.services.pds_roles import ACCOUNT_ROLES
 from typing import Any, Dict, Optional
 
+from app.services import staff_sessions
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from app.services import login_guard
@@ -98,7 +100,7 @@ def auth_login(payload: LoginRequest, request: Request):
     login_guard.success(request,payload.username)
     request.session.clear()
     user_id = str(raw_user.get("id", ""))
-    request.session["pending_user_id"] = user_id
+    staff_sessions.begin(request.session,raw_user,pending=True)
 
     if str(raw_user.get("pin_hash") or "").strip():
         return {"ok": True, "requires_pin": True, "user": _sanitize(raw_user)}
@@ -118,6 +120,10 @@ def auth_login_pin(payload: PinRequest, request: Request):
     pending_user_id = str(request.session.get("pending_user_id") or "").strip()
     if not pending_user_id:
         raise HTTPException(status_code=401, detail="Username/password step expired. Please start over.")
+    raw = store.get_by_id(pending_user_id)
+    if not staff_sessions.valid(request.session, raw, pending=True):
+        request.session.clear()
+        raise HTTPException(401, "Sign in again before entering the PIN.")
     login_guard.check(request,pending_user_id,"pin")
     user = store.verify_pin(pending_user_id, payload.pin)
     if not user:
@@ -128,6 +134,14 @@ def auth_login_pin(payload: PinRequest, request: Request):
     request.session["user_id"] = user.get("id", "")
     request.session["active_platform"] = "pds"
     return {"ok": True, "user": user}
+
+
+@router.post("/activity")
+def staff_activity(request: Request):
+    if not getattr(request.state,"auth_user",None):
+        raise HTTPException(401, "Sign in to continue.")
+    request.session["staff_active_at"] = int(time.time())
+    return {"ok":True}
 
 
 @router.post("/logout")
@@ -195,6 +209,8 @@ def update_password(user_id: str, payload: PasswordUpdateRequest, request: Reque
         raise HTTPException(status_code=400, detail=str(e))
     if not item:
         raise HTTPException(status_code=404, detail="User not found")
+    login_guard.unlock(request,item["username"])
+    login_guard.unlock(request,user_id)
     return {"ok": True, "item": _sanitize(item)}
 
 
@@ -210,6 +226,8 @@ def update_pin(user_id: str, payload: PinUpdateRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(e))
     if not item:
         raise HTTPException(status_code=404, detail="User not found")
+    login_guard.unlock(request,item["username"])
+    login_guard.unlock(request,user_id)
     return {"ok": True, "item": _sanitize(item)}
 
 

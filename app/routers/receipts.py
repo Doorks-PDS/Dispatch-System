@@ -345,8 +345,13 @@ def get_receipt_file(request: Request, receipt_id: str, x_api_key: Optional[str]
     target = base / Path(item["stored_file"]).name
     if not target.is_file():
         raise HTTPException(404, "Receipt file missing")
-    return FileResponse(target, headers={"Cache-Control": "private, no-store"}, media_type=mimetypes.guess_type(str(target))[0] or "application/octet-stream", filename=item["filename"],
-                        content_disposition_type="inline" if request.query_params.get("inline") == "1" and target.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} else "attachment")
+    extension = target.suffix.lower()
+    previewable = extension in {".png", ".jpg", ".jpeg", ".webp"}
+    if extension == ".pdf" and request.query_params.get("inline") == "1":
+        with target.open("rb") as stream:
+            previewable = stream.read(5) == b"%PDF-"
+    return FileResponse(target, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options":"nosniff"}, media_type=mimetypes.guess_type(str(target))[0] or "application/octet-stream", filename=item["filename"],
+                        content_disposition_type="inline" if request.query_params.get("inline") == "1" and previewable else "attachment")
 
 @router.post("/extract")
 async def extract_receipt(request: Request, file: UploadFile = File(...), x_api_key: Optional[str] = Header(default=None)):

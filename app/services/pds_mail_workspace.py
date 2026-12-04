@@ -115,7 +115,16 @@ def activity(request, start, end):
     accounts[actor] = viewer.get("name") or viewer.get("username") or ""
     private_folders = {sha256(key.encode()).hexdigest(): key for key in accounts}
 
-    def add(kind, state, at, provider, snap, reference="", staff_id="", staff_name=""):
+    from app.services import pds_quickbooks_bridge as qb, pds_quickbooks_purchase_orders as qb_po
+    handoffs = {}
+    if office:
+        try:
+            for label, path in (("Invoice", qb._ledger_path(request)), ("Purchase order", qb_po._path(request))):
+                handoffs[label] = qb._load(path)["items"]
+        except (HTTPException, OSError):
+            pass  # Email history stays available if a handoff ledger needs repair.
+
+    def add(kind, state, at, provider, snap, reference="", staff_id="", staff_name="", accounting_receipt=None):
         if (
             state
             not in (
@@ -155,9 +164,21 @@ def activity(request, start, end):
             if len(matches) == 1:
                 staff_id = matches[0]
         staff_label = staff_name or accounts.get(staff_id)
+        accounting = {}
+        if office and accounting_receipt and kind in ("Invoice", "Purchase order"):
+            from app.services.pds_sent_handoffs import qualifies
+            if qualifies("invoice" if kind == "Invoice" else "supplier_po", accounting_receipt):
+                prior = handoffs.get(kind, {}).get(snap.get("number")) or {}
+                if prior.get("email_receipt_id") == accounting_receipt["id"]:
+                    label = "Entered QuickBooks review"
+                elif prior:
+                    label = "Previously prepared · check current version"
+                else:
+                    label = "Check QuickBooks review"
+                accounting = dict(accounting_review=label, accounting_number=snap.get("number"))
         rows.append(
             dict(
-                kind=kind,
+                kind=kind, **accounting,
                 subject=snap.get("subject") or kind,
                 to=addresses(snap.get("to_recipients") or snap.get("to")),
                 cc=addresses(snap.get("cc_recipients") or snap.get("cc")),
@@ -189,7 +210,7 @@ def activity(request, start, end):
             row.get("completed_at") or row.get("decided_at"),
             row.get("provider_message_id"),
             s,
-            s.get("quickbooks_number") or s.get("number"), staff_id=row.get("decided_by") or "",
+            s.get("quickbooks_number") or s.get("number"), staff_id=row.get("decided_by") or "", accounting_receipt=row,
         )
     if pds_roles.may_purchase(request, "pds"):
         from app.routers import pds_supplier_quotes as rfq
@@ -202,7 +223,7 @@ def activity(request, start, end):
                 row.get("completed_at") or row.get("decided_at"),
                 row.get("provider_message_id"),
                 s,
-                s.get("number"), staff_id=row.get("decided_by") or "",
+                s.get("number"), staff_id=row.get("decided_by") or "", accounting_receipt=row,
             )
         for row in rfq._read(rfq._folder(request) / "requests.json"):
             add(

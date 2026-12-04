@@ -290,18 +290,22 @@ def test_actual_main_integrates_retirement_before_dispatch(tmp_path, monkeypatch
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
-    actual_role = {"value": "office_admin"}
-    module.app.state.users_store = SimpleNamespace(get_by_id=lambda identifier: {
-        "id": identifier, "username": "Fixture admin", "name": "Fixture admin", "role": actual_role["value"], "active": True})
+    store=module.app.state.users_store
+    for name in ("qa-backup","qa-admin"):
+        account=store.create_user(username=name,name=name,email="",role="office_admin",password="retirement-test-only",pin="4321")
+    @module.app.get("/fixture/legacy-selection")
+    def legacy_selection(request:Request):
+        request.session["active_platform"]="doorks"
+        return {"ok":True}
     routes = {getattr(route, "path", "") for route in module.app.routes}
     assert "/doorks-portals/stripe/webhook" in routes
     assert not any(path.startswith(("/doorks-accounting/", "/doorks-workflow/", "/doorks-operations/")) for path in routes)
     assert not any(path.startswith("/doorks-portals/") and path != "/doorks-portals/stripe/webhook" for path in routes)
     assert not any(path.startswith("/workspaces/doorks/jobs/") for path in routes)
-    encoded = base64.b64encode(json.dumps({"user_id": "u-fixture", "active_platform": "doorks"}).encode())
-    cookie = TimestampSigner("actual-main-retirement-test").sign(encoded).decode()
     with TestClient(module.app) as actual:
-        actual.cookies.set("session", cookie)
+        assert actual.post("/auth/login",json={"username":"qa-admin","password":"retirement-test-only"}).status_code==200
+        assert actual.post("/auth/login-pin",json={"pin":"4321"}).status_code==200
+        assert actual.get("/fixture/legacy-selection").status_code==200
         result = actual.post("/doorks-assistant/chat", json={"message": "Save a change"})
         assert result.status_code == 409 and result.json()["reload_required"] is True
         assert actual.get("/platforms/current").json()["available"] == ["pds", "sdc"]
@@ -316,7 +320,7 @@ def test_actual_main_integrates_retirement_before_dispatch(tmp_path, monkeypatch
         assert actual.get("/accounting/access").status_code == 403
         # The real authentication middleware reloads current roles; an old SDC
         # session cannot retain private access after a user's role is changed.
-        actual_role["value"] = "office"
+        store.update_user(account["id"],role="office")
         assert actual.get("/workspaces/sdc/purchase_orders").status_code == 403
         assert actual.get("/document-vault/sdc").status_code == 403
         assert actual.get("/pds-purchase-orders/receiving/sdc").status_code == 403

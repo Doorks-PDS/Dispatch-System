@@ -8,7 +8,11 @@ class WorkspaceSessionMiddleware(SessionMiddleware):
     def __init__(self, app, **options):
         async def remember_session(scope, receive, send):
             if scope["type"] == "http":
-                scope["session_on_entry"] = deepcopy(scope["session"])
+                session = scope["session"]
+                scope["session_on_entry"] = deepcopy(dict(session))
+                if session and (scope.get("path")=="/ui" or (b"sec-fetch-mode",b"navigate") in scope.get("headers",())):
+                    # Starlette writes changed sessions only. Preserve foreground renewal.
+                    session.update(dict(session))
             await app(scope, receive, send)
 
         super().__init__(remember_session, **options)

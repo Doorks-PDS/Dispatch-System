@@ -45,4 +45,4 @@ def test_payroll_navigation_requires_real_pin_confirmation_not_mouse_event():
     # The server verifies the PIN: it is never compared in front-end Javascript.
     server = (ROOT / 'app/routers/pds_office_reports.py').read_text()
     assert 'os.getenv("PDS_OFFICE_REPORT_PIN", "2005")' in server
-    assert 'hmac.compare_digest(payload.pin, expected)' in server
+    assert 'hmac.compare_digest(payload.pin.encode(), expected.encode())' in server

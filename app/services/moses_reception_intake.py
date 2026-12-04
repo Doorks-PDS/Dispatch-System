@@ -7,7 +7,7 @@ from app.services.job_history import editor_fields
 from app.services.moses_office_documents import exact_words
 from app.services.pds_conversation_tasks import ask, office_today, review
 
-COMMAND = re.compile(r"^(?:(?:okay|hey|moses|please|can you|could you|let['’]s)[, ]+)*(?:open|log|start|take|create|make|enter)\s+(?:up\s+)?(?:a\s+|the\s+|this\s+)?(?:new\s+)?(?:service call|dispatch ticket|service ticket|reception intake|job(?! (?:description|note|status|number)))\b",re.I)
+COMMAND = re.compile(r"^(?:(?:okay|hey|moses|please|can you|could you|let['’]s)[, ]+)*(?:open|log|start|take|create|make|enter)\s+(?:up\s+)?(?:a\s+|the\s+|this\s+)?(?:new\s+)?(?:service call|dispatch(?: ticket)?|service ticket|reception intake|sales lead|task|intake|job(?! (?:description|note|status|number)))\b",re.I)
 LABELS = {"customer":"customer","company":"customer","jobsite":"address","address":"address","contact":"contact",
           "caller":"contact","callback":"phone","phone":"phone","email":"email","issue":"job_notes","problem":"job_notes",
           "description":"job_notes","request":"job_notes"}
@@ -46,19 +46,48 @@ def advance(request, task, message, confirm):
         raise HTTPException(403,"PDS office access is required for reception intake.")
     fields=task["fields"]
     fields.setdefault("date",office_today().isoformat())
+    from app.services import moses_schedule_lookup as schedule
+    command = COMMAND.match(message)
+    if not task.get("entry_kind"):
+        task["entry_kind"] = ("task" if command and re.search(r"\btask$",command[0],re.I)
+            else "sales_lead" if command and re.search(r"sales lead$",command[0],re.I)
+            else "choose" if command and re.search(r"new intake$",command[0],re.I) else "dispatch")
+    if task["entry_kind"] == "choose":
+        selected = {"dispatch":"dispatch","sales lead":"sales_lead","task":"task"}.get(message.casefold())
+        if not selected:
+            task["choices"]=[{"text":label,"label":label} for label in ("Dispatch","Sales lead","Task")]
+            return ask(task,"kind","What came in?")
+        task["entry_kind"]=selected
+        message=""
+    if task["entry_kind"] == "task":
+        return calendar_task(request,task,message,confirm,command)
+    lead = task["entry_kind"] == "sales_lead"
     if confirm:
+        directory=getattr(request.app.state,"crm_store",None)
+        if directory:
+            matches=[row for row in directory.list_customers() if str(row.get("company_name") or "").strip().casefold() == fields["customer"].strip().casefold()]
+            if len(matches)==1 and matches[0].get("id"):
+                fields["customer_id"]=matches[0]["id"]
         editor=editor_fields(request)
-        job=request.app.state.calendar_store.create_job({**fields,**editor,"kind":"dispatch",
+        job=request.app.state.calendar_store.create_job({**fields,**editor,"kind":task["entry_kind"],
             "created_by":editor["last_modified_by"],"created_by_name":editor["last_modified_by_name"]},intake_id=task["id"])
         task.update(finished=True,job=job["id"])
-        return f"Created dispatch #{job['job_number']} for {job['customer']}. The office can now assign the visit."
+        return f"Created {'sales lead' if lead else 'dispatch'} #{job['job_number']} for {job['customer']}. The office can now assign the visit."
     from app.services import moses_schedule_lookup as schedule
     from app.services.pds_conversation_tasks import YES
     if YES.fullmatch(message) and task.get("wait"):
         return task.get("last_question") or "Please give the missing ticket detail."
     day=schedule.day_from(message)
     if day: fields["date"]=day
-    new=correction(message) or extract(message)
+    stated_days=schedule.DAY.findall(message)
+    if stated_days and not day:
+        revised=re.split(r"\b(?:actually|sorry|i mean|make that|scratch that)\b",message,flags=re.I)
+        corrected=schedule.day_from(revised[-1]) if len(revised)>1 else ""
+        if corrected:
+            fields["date"]=corrected
+        else:
+            fields["date"]=""
+    new=correction(message) or (extract(message) if message else {})
     if COMMAND.match(message):
         body=message[COMMAND.match(message).end():]
         # Spoken labels end at the next label, so keep punctuation inside street addresses.
@@ -74,12 +103,26 @@ def advance(request, task, message, confirm):
             if match:
                 field={"job number":"job_number","job description":"job_notes","description":"job_notes"}.get(match[1].lower(),match[1].lower())
                 new[field]=match[2].strip(" .")
+        # Dictation may arrive without punctuation, or with a correction in the same breath.
+        spoken=re.compile(r"(?:^|[.,; ]+)(?:(?:and|actually|sorry)\s+)*(?:the |our |their )?(customer name|jobsite address|job description|callback number|contact|address|issue|problem|phone|email)\s+(?:is(?: now)?|will be|should be)\s+",re.I)
+        labels=list(spoken.finditer(body))
+        if labels:
+            first=body[:labels[0].start()]
+            company=re.search(r"\bfor\s+(.+)",first,re.I)
+            if company and not schedule.DAY.search(company[1]) and not re.search(r"[:=]",company[1]):
+                new["customer"]=company[1].strip(" ,.")
+            for i,match in enumerate(labels):
+                value=body[match.end():labels[i+1].start() if i+1<len(labels) else None]
+                value=re.split(r"[,.; ]+\b(?:put it on|schedule (?:it|this) (?:on|for))\b",value,flags=re.I)[0]
+                value=re.sub(r"[,.; ]+(?:actually|sorry|and|but)$","",value.strip(" ,.;"),flags=re.I)
+                key={"customer name":"customer","jobsite address":"address","job description":"job_notes","callback number":"phone"}.get(match[1].lower(),LABELS.get(match[1].lower()))
+                if value and key:new[key]=value.strip(" ,.;")
         number=schedule.NUMBER.search(body)
         if number and re.search(r"\bjob number\s*#?\s*"+re.escape(number[1]),body,re.I):
             new["job_number"]=number[1]
 
     waiting=task.get("wait","")
-    if not new and not COMMAND.match(message) and not day and (
+    if message and not new and not COMMAND.match(message) and not day and (
             task.get("review") or waiting=="correction") and not re.fullmatch(r"(?:review|repeat|show)(?: it| the ticket)?[.!?]*",message,re.I):
         return ask(task,"correction","Which detail should I change? For example, say “the address is 68 Main Street” or “the contact is Dana.” Say “review the ticket” to see it again.")
     if waiting in NEEDED and not new and not COMMAND.match(message):
@@ -87,7 +130,7 @@ def advance(request, task, message, confirm):
             question = "What needs service?" if waiting == "job_notes" else "What is "+NEEDED[waiting]+"?"
             return ask(task, waiting, question+" You can also say “the address is” or “the contact is” followed by the correction.")
         new={waiting:message.strip()}
-    if not new:
+    if not new and message:
         # A unique, explicitly named customer can be recognized without model access.
         names=[c["company_name"] for c in request.app.state.crm_store.list_customers()
                if c.get("company_name") and re.search(r"(?<!\w)"+re.escape(c["company_name"])+r"(?!\w)",message,re.I)]
@@ -115,10 +158,52 @@ def advance(request, task, message, confirm):
     missing=next((k for k in NEEDED if not fields.get(k)),None)
     if missing:
         return ask(task,missing,"What needs service?" if missing=="job_notes" else "What is "+NEEDED[missing]+" for this service call?")
+    if not fields.get("date"):
+        return ask(task,"date","Which date should I put on this ticket?")
     values=[f"{fields['customer']} · {fields['address']}",fields["job_notes"]]
     if fields.get("job_number"):
         values.insert(0,"Job #"+fields["job_number"])
     contact=" · ".join(fields[k] for k in ("contact","phone","email") if fields.get(k))
     if contact:
         values.append(contact)
-    return review(task,"Create an unassigned dispatch ticket dated "+fields["date"]+"?\n"+"\n".join(values))
+    return review(task,("Create a sales lead dated " if lead else "Create an unassigned dispatch ticket dated ")+fields["date"]+"?\n"+"\n".join(values))
+
+
+def calendar_task(request,task,message,confirm,command):
+    from app.routers.pds_calendar_tasks import TaskEdit, save
+    from app.services import moses_schedule_lookup as schedule
+    from app.services.pds_conversation_tasks import employee
+    fields=task["fields"]
+    if confirm:
+        save(TaskEdit(id=task["id"],date=fields["date"],title=fields["title"],
+                      notes=fields.get("notes",""),employee_id=fields.get("employee_id","")),request)
+        task["finished"]=True
+        return f"Created calendar task {fields['title']} for {fields['date']}."
+    day=schedule.day_from(message)
+    if day:
+        fields["date"]=day
+    text=message[command.end():].strip(" .,;:") if command else message
+    labels=re.compile(r"(?:^|[.;,]\s*|\s+)(?:the )?(title|notes?|assignee)\s*(?::|is |to )\s*",re.I)
+    matches=list(labels.finditer(text))
+    for index,match in enumerate(matches):
+        key=match[1].casefold()
+        fields["notes" if key.startswith("note") else key]=text[match.end():matches[index+1].start() if index+1<len(matches) else None].strip(" .;,")
+    if not matches and (command or task.get("wait")=="title"):
+        title=schedule.DAY.sub("",text)
+        title=re.sub(r"^(?:to |for |called )|(?:\s+on|\s+for)\s*$","",title,flags=re.I).strip(" ,.")
+        if title: fields["title"]=title
+    if not fields.get("date"):
+        return ask(task,"date","What date is the task for?")
+    if not fields.get("title"):
+        return ask(task,"title","What should the calendar task say?")
+    if len(fields["title"])>160:
+        return ask(task,"title","Shorten the task title to 160 characters.")
+    if task.get("wait")=="assignee" and text and not matches:
+        fields["assignee"]=text
+    fields.pop("employee_id",None)
+    if fields.get("assignee"):
+        found,_=employee(request,fields["assignee"])
+        if not found:
+            return ask(task,"assignee","Which employee should receive the task? Use their full name or clear the assignee.")
+        fields.update(assignee=found["name"],employee_id=found["id"])
+    return review(task,f"Create calendar task · {fields['date']} · {fields.get('assignee') or 'Unassigned'}\n"+fields["title"]+("\n"+fields["notes"] if fields.get("notes") else ""))

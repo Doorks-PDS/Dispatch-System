@@ -333,7 +333,11 @@ def decide(request, platform, proposal_id, approve):
                 followup = pds_sent_orders.apply(request, row)
             except (OSError, ValueError, HTTPException):
                 followup = 'The email was accepted. Review the PO and its linked dispatch before retrying the status update.'
-        return {'state':'sent','sent':True,'proposal_id':proposal_id,'recipient':snap['to'], 'followup':followup}
+    result = {'state':'sent','sent':True,'proposal_id':proposal_id,'recipient':snap['to'], 'followup':followup}
+    if platform == 'pds':
+        from app.services.pds_sent_handoffs import after_send
+        result['accounting_review'] = after_send(request, 'supplier_po', row)
+    return result
 
 def history(request, platform, record_id):
     # Past delivery records remain viewable when outbound sending is disabled.

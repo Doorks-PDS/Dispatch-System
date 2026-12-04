@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'), vm=require('node:vm'), path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../static/moses_wake_voice.js'),'utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({native=true,check=async()=>'available', field=false}={}) {
+function fixture({native=true,check=async()=>'available', field=false,confirmReview}={}) {
   class El extends EventTarget {
     constructor(){super();this.children=[];this.attrs={};}
     append(...items){this.children.push(...items);}
@@ -28,7 +28,7 @@ function fixture({native=true,check=async()=>'available', field=false}={}) {
   vm.runInNewContext(source,{window,document,Date,Promise,Event,setTimeout:f=>{timers.set(++counter,f);return counter;},clearTimeout:id=>timers.delete(id)});
   if(field) window.MosesWakeVoice.bind({button:mic,textarea:area,action,status});
   const handle=window.MosesWakeVoice.mount({host,dock,allowed:()=>true,scope:()=>account,context:()=>version,
-    defaultField:()=>field?area:null,busy:()=>working,submit:async m=>{posted.push(m);}});
+    confirmReview,defaultField:()=>field?area:null,busy:()=>working,submit:async m=>{posted.push(m);}});
   const [toggle,hint]=host.children,[indicator]=dock.children;
   const feed=(...parts)=>{
     const rec=opened.at(-1);
@@ -198,4 +198,18 @@ test('stop chat holds the note until explicitly resumed or sent',async()=>{
   const f=fixture({field:true});await f.toggle.onclick();const rec=f.opened[0];
   for(const s of ['hey Moses check the rail','Moses stop chat','do not include','hey Moses resume. Check the door.','Moses send message'])result(rec,s,true);
   await settle();assert.equal(f.area.value,'check the rail Check the door.');assert.equal(f.actions(),1);
+});
+
+test('only a standalone final yes confirm can activate the current review',async()=>{
+  let approvals=0;
+  const f=fixture({confirmReview:()=>{approvals++;return true;}});
+  await f.toggle.onclick();
+  f.feed('yes','the customer said yes confirm');
+  assert.equal(approvals,0);
+  const rec=f.opened.at(-1);
+  rec.onresult({resultIndex:0,results:[{0:{transcript:'yes confirm'},isFinal:false}]});
+  assert.equal(approvals,0);
+  f.feed('yes, confirm.');
+  assert.equal(approvals,1);
+  assert.deepEqual(f.posted,[]);
 });

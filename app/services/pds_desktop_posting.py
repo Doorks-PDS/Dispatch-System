@@ -215,6 +215,36 @@ def review(request, kind, number):
         )
 
 
+def remember_parts(request, kind, number, payload):
+    from app.services import pds_desktop_masters as masters
+    with directory.profile(request) as (_, record):
+        source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
+        run = items.status(record).get("run")
+        if not payload.confirm or payload.token != review_token(check) or not run or run != payload.item_run:
+            raise HTTPException(409, "Reopen the current document and QuickBooks item list.")
+        lines = layout(kind, source, check)["lines"]
+        if len(lines) != len(payload.item_ids):
+            raise HTTPException(409, "Document lines changed. Reopen the review.")
+        catalog = {str(part["id"]) for part in masters.sources(request, "parts")}
+        saved = {}
+        with directory.connection(request) as db:
+            for line, remote in zip(lines, payload.item_ids):
+                if not remote:
+                    continue
+                local = line.get("local_id")
+                if not local or local not in catalog:
+                    raise HTTPException(409, "Select a current Doorks catalog part before saving a match.")
+                target = db.execute("SELECT id,name FROM desktop_items WHERE run=? AND id=? AND category='line'",
+                                    (run, remote)).fetchone()
+                if not target:
+                    raise HTTPException(409, "The selected QuickBooks item is no longer active.")
+                directory.save_link(request, db, record, "parts", local, target, "")
+                saved[local] = remote
+            if not saved:
+                raise HTTPException(422, "Choose a QuickBooks item for a Doorks catalog part.")
+        return {"saved": len(saved)}
+
+
 def enqueue(request, kind, number, payload):
     key = kind + ":" + number
     with directory.profile(request) as (_, record):

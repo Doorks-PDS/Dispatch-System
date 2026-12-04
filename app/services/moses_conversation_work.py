@@ -78,6 +78,7 @@ def completion(request, t, m, job, commit):
     d = t["fields"]
     wait = t.get("wait")
     lead = job.get("kind") == "sales_lead"
+    t["lead_form"] = lead
     note = "recommendations" if lead else "tech_notes"
     if not commit:
         parts_key = "parts_required" if lead else "parts_used"
@@ -147,6 +148,8 @@ def completion(request, t, m, job, commit):
             r"\b(?:keep (?:the )?status|still in progress|not complete)\b", m, re.I
         ):
             d.pop("status_update", None)
+        if t.get("helper"):
+            d["date"] = t["helper"]["day"]
         for key, question in (
             ("technician_name", "Who performed the work?"),
             ("date", "What date was the visit?"),
@@ -165,7 +168,10 @@ def completion(request, t, m, job, commit):
         ):
             if not d.get(key):
                 return ask(t, key, question)
-        if d["time_in"] == d["time_out"]:
+        if t.get("helper"):
+            d["date"] = t["helper"]["day"]
+            d.pop("status_update", None)
+        if not d.get("time_out") or d["time_in"] == d["time_out"]:
             return ask(
                 t, "time_in", "Time in and out are the same. What were both times?"
             )
@@ -195,10 +201,13 @@ def completion(request, t, m, job, commit):
     store=request.app.state.calendar_store
     with file_transaction(store.path):
         latest=store.get_job(job["id"])
-        if (not visible_job(request,latest) or latest.get("status")!=d["job_status"]
+        from app.services.moses_assisting_tech import confirmed
+        helper = bool(t.get("helper"))
+        authorized = confirmed(request,t,latest) if helper else visible_job(request,latest)
+        if (not authorized or latest.get("status")!=d["job_status"]
                 or latest.get("kind")!=d["kind"] or not current_target(request,t)):
             raise HTTPException(409,"This visit or its crew changed. Review the form again before filing.")
-        row=store.add_completion_form(job["id"],d,command_id=t["id"],editor=editor_fields(request))
+        row=store.add_completion_form(job["id"],d,command_id=t["id"],editor=editor_fields(request),assisting=helper)
     return f"Filed the {'recommendation' if lead else 'completion'} form on job #{job['job_number']}. Form {row['id']}. Job status: {row['status_update']}."
 
 
@@ -779,6 +788,16 @@ def advance(request, t, m, pointer, commit):
             return document(request,t,m if t.get("wait")!="job" else " ".join(t["inputs"]),None,commit)
     if kind == "stock":
         return stock(request, t, m, commit)
+    if kind == "form" and (t.get("helper") or not t.get("job")):
+        from app.services.moses_assisting_tech import resolve
+        helper = resolve(request,t,m,pointer)
+        if helper is not None:
+            job, question = helper
+            if not job:
+                return question
+            if not commit and not t.get("fields",{}).get("technician_name"):
+                m = t["inputs"][0]
+            return completion(request,t,m,job,commit)
     was_waiting = t.get("wait") == "job"
     if t.get("job") and t.get("schedule_ref"):
         from app.services.moses_schedule_lookup import current_target

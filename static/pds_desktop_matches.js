@@ -257,6 +257,15 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
           const items = data.lines.map(line => picker(
             'QuickBooks item for '+(line.description || line.code || line.suggested)+' ('+line.quantity+' × $'+line.rate+')',
             line.match || (!catalog.run && line.suggested ? {name:line.suggested} : null), 'line', 159, line.code || line.suggested || line.description, line.ambiguous));
+          if(catalog.run && data.lines.some(line=>line.local_id)){
+            const saveParts=action('Save part matches',async()=>{
+              const ids=items.map((input,index)=>data.lines[index].local_id ? input.dataset.itemId || '' : '');
+              const result=await post(url+'/part-matches',{confirm:true,token:data.token,item_run:catalog.run,item_ids:ids});
+              info.textContent=result.saved+' catalog part '+(result.saved===1?'match saved':'matches saved')+' for invoices and purchase orders.';
+            });
+            saveParts.title='Remember selected catalog items for this QuickBooks company.';
+            form.append(saveParts);
+          }
           const taxable = kind === 'invoice' && data.lines.some(line => line.taxable);
           const exempt = kind === 'invoice' && data.lines.some(line => !line.taxable);
           const taxItem = taxable && picker('QuickBooks sales tax item at '+data.tax_rate+'%', saved?.tax_item?{name:saved.tax_item,id:saved.tax_item_id,reason:'Previously used'}:null, 'tax', 31);

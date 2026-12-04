@@ -712,7 +712,10 @@
       if(workspace===mosesWorkspace && chatScope===identity)return;
       chatScope=identity;mosesWorkspace=workspace;resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();
     }
-    async function submitMosesTurn(decision,compact=false,spoken=false){if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
+    async function submitMosesTurn(decision,compact=false,spoken=false,draftEdits=null){if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
+      if (/^(?:yes|yes[, ]+confirm|confirm)[.! ]*$/i.test(decision||input.value.trim()) && history.querySelector('.moses-draft-card[data-dirty="true"] input:not(:disabled)')) {
+        voiceStatus.textContent='Review your field changes before confirming.';return;
+      }
       const fileChoice=decision?null:pickedFile;
       const question=decision||input.value.trim()||(fileChoice?'Attach this document':'');if(!question||send.disabled)return;
       if(question.length>6000){voiceStatus.textContent='Send up to 6,000 characters at a time.';return;}
@@ -722,7 +725,7 @@
       const context=compact?window.MosesOffice613.quickJobContext():window.MosesOffice613.taskJobContext();
       const taskJob=context.job_id||'', visitId=context.visit_id||'', partId=visiblePartId();
       if(fileChoice&&(fileChoice.scope!==requestScope||workspace!=='pds')){clearChatFile();voiceStatus.textContent='Choose the file again in this workspace.';return;}
-      if(!pendingTurn||pendingTurn.file!==fileChoice||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.visitId!==visitId||pendingTurn.partId!==partId)pendingTurn={text:question,job:taskJob,visitId,partId,file:fileChoice,id:taskId()};
+      if(!pendingTurn||pendingTurn.file!==fileChoice||pendingTurn.edits!==JSON.stringify(draftEdits)||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.visitId!==visitId||pendingTurn.partId!==partId)pendingTurn={edits:JSON.stringify(draftEdits),text:question,job:taskJob,visitId,partId,file:fileChoice,id:taskId()};
       const currentThread=thread;
       if(!decision){input.value='';input.dispatchEvent(new Event('input'))}add('You',question+(fileChoice?' · '+fileChoice.raw.name:''));send.disabled=true;setMosesMode('thinking');try{
         if(fileChoice&&!fileChoice.id){
@@ -732,9 +735,15 @@
           fileChoice.id=upload.id;fileChoice.thread=thread;
         }
         if(fileChoice&&fileChoice.thread!==thread){clearChatFile();throw Error('Choose the attachment again in this conversation.');}
-        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,attachment_id:fileChoice?.id||'',job_id:taskJob,visit_id:visitId,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:compact?{job_id:taskJob}:(window.MosesOffice613?.jobContext()||{})})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;
+        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,draft_edits:draftEdits||{},attachment_id:fileChoice?.id||'',job_id:taskJob,visit_id:visitId,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:compact?{job_id:taskJob}:(window.MosesOffice613?.jobContext()||{})})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;
         if ((r.updated_dispatch || r.schedule_changed) && !r.task_decision && /^(Updated |Scheduled |Created )/.test(r.answer || '') && style.value !== 'standard') {
           r.answer = (style.value === 'explicit' ? 'Hell yeah. ' : 'All set. ') + r.answer;
+        }
+        if (Number.isInteger(r.task_version) && r.task_version!==version) {
+          for (const old of history.querySelectorAll('.moses-draft-card')) {
+            old.open=false;
+            old.querySelectorAll('input,textarea,select,button').forEach(node=>{node.disabled=true;});
+          }
         }
         if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response',r);
         if(r.updated_dispatch){
@@ -780,6 +789,7 @@
               await submitMosesTurn(answer);
               if(version===offeredVersion)for(const el of controls.children)el.disabled=false;
             };
+            if(answer==='yes' && r.field_draft) button.dataset.voiceReview='true';
             controls.append(button);
           }
           reply.append(controls);
@@ -812,7 +822,24 @@
           reply.append(open);
           if(r.reopen_estimate && !compact) await open.onclick();
         }
-        if (r.schedule_title && r.visit_lines && r.matches?.length) {
+        if (r.field_draft) {
+          if (panel.hidden && compact) launch.click();
+          const offered=version;
+          const current=()=>currentThread===thread && offered===version && requestScope===window.MosesOffice613.scopeToken() && document.body.dataset.platform==='pds';
+          window.PdsMosesCards.draft(reply,r.field_draft,current,edits=>submitMosesTurn('Review my changes',false,false,edits));
+        }
+        if (r.document_cards) window.PdsMosesCards.documents(reply,r.document_cards);
+        if (r.schedule_card) {
+          const readButton = reply.querySelector('.moses-read-reply');
+          // Keep pending-task controls and the spoken reply while replacing the duplicate plain-text itinerary.
+          const actions = Array.from(reply.querySelectorAll('.moses-review-actions'));
+          reply.replaceChildren(replyMarker('schedule'));
+          const isCurrent = () => currentThread === thread && requestScope === window.MosesOffice613?.scopeToken() && document.body.dataset.platform === 'pds';
+          window.PdsMosesCards.schedule(reply,r.schedule_card,fetchJSON,isCurrent,(row,trigger) =>
+            document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,visit_id:row.visit_id,day:row.date,fromSchedule:true,fromChat:true,trigger,scope:requestScope}})));
+          reply.append(...actions);
+          if(readButton)reply.append(readButton);
+        } else if (r.schedule_title && r.visit_lines && r.matches?.length) {
           const readButton = reply.querySelector('.moses-read-reply');
           const heading = document.createElement('strong');heading.textContent=r.schedule_title;
           reply.replaceChildren(replyMarker('schedule'),heading);
@@ -1014,6 +1041,13 @@
     });
     handsFree=window.MosesWakeVoice.mount({
       host:orbText,dock:quickTalk.dock,onQuickDraft:quickTalk.wakeDraft,
+      confirmReview:()=>{
+        const approval=history.querySelector('.moses-review-actions [data-voice-review="true"]:not(:disabled)');
+        if (!approval || panel.hidden || input.value.trim() || pickedFile || document.querySelector('dialog[open]') ||
+            chatScope!==window.MosesOffice613.scopeToken() || send.disabled) return false;
+        approval.click();
+        return true;
+      },
       onListening:active=>{if(active)setMosesMode('listening');else if(orb.dataset.mode==='listening' && !chatVoice.busy)setMosesMode('idle');},
       allowed:()=>!!currentUser && !launch.hidden && (document.body.dataset.platform==='pds' ||
         document.body.dataset.platform==='sdc' && currentUser.role==='office_admin'),
@@ -12724,7 +12758,7 @@ return;
         </nav>
         <section class="qbh-section" data-qbh-panel="invoices">
           <div class="qbh-section-head"><div><div class="qbh-kicker">CUSTOMER BILLING</div><h3>Invoice handoff</h3>
-              <p>Prepare an emailed invoice or review its saved PDF and prepare it without email.</p></div>
+              <p>Emailed customer invoices enter review automatically. You can also review a saved PDF before sending.</p></div>
             <button class="btn qbh-export" type="button" id="qbhExport">↓ Export review CSV</button></div>
           <div class="qbh-toolbar"><input id="qbhSearch" class="input" type="search" placeholder="Search invoice, customer or job #" aria-label="Search QuickBooks invoices" />
             <select id="qbhFilter" class="input" aria-label="Filter invoice review status"><option value="all">All statuses</option><option value="ready">Ready</option><option value="prepared">Prepared</option><option value="needs_review">Needs review</option></select></div>
@@ -13590,7 +13624,13 @@ return;
         await refresh(false);feedback('QuickBooks edition saved. No accounting transactions were created.');
       }catch(err){feedback(err.message||'Unable to save QuickBooks setup.',true);btn.disabled=false;}
     };
+    let recoveryNotice='';
+    try{
+      const recovery=await fetchJSON('/pds-quickbooks/reconcile-sent',{method:'POST'});
+      if(recovery.needs_review)recoveryNotice=recovery.needs_review+' emailed document(s) need individual review.';
+    }catch(err){recoveryNotice='Could not check previously sent documents. '+err.message;}
     await refresh(false);
+    if(recoveryNotice && $('qbhFeedback'))feedback(recoveryNotice,true);
   }
 
   function pdsAccountingPeriod() {
@@ -16622,6 +16662,12 @@ function renderEmployeesView(fromAccounting=false) {
           btnRow.appendChild(editUser);
           btnRow.appendChild(resetPw);
           btnRow.appendChild(resetPin);
+          const unlock = document.createElement('button'); unlock.className='btn'; unlock.textContent='Unlock sign-in';
+          unlock.onclick=async()=>{
+            try { await fetchJSON('/auth/users/'+encodeURIComponent(u.id)+'/unlock',{method:'POST'}); unlock.textContent='Sign-in unlocked'; }
+            catch(err){alert(err.message || String(err));}
+          };
+          btnRow.appendChild(unlock);
           btnRow.appendChild(toggle);
           if (!(u.role === "office_admin" && String(u.username || "").toLowerCase() === "jason brewster")) btnRow.appendChild(del);
 
@@ -18870,7 +18916,15 @@ function openEstimateDrawer(job, container = null, ctx = null) {
   }
   function renderBusinessEmail(id=''){
     setNavActive(primaryEstimateNav);setActiveChip('Office Flow');setWorkspace('Business Email');clearWorkspaceActions();
-    window.PdsBusinessMail.mount(workspaceBody,fetchJSON,renderEstimatePage,id,voiceRecording);
+    const openAccounting=currentUser?.role==='office_admin' ? async(kind,number)=>{
+      await renderQuickBooksHub();
+      if(activePlatform!=='pds'||currentUser?.role!=='office_admin')return;
+      const isInvoice=kind==='Invoice';
+      workspaceBody.querySelector('[data-qbh-tab="'+(isInvoice?'invoices':'purchase-orders')+'"]')?.click();
+      const search=workspaceBody.querySelector(isInvoice?'#qbhSearch':'#qbhPOSearch');
+      if(search){search.value=number;search.dispatchEvent(new Event('input'));search.focus();}
+    } : null;
+    window.PdsBusinessMail.mount(workspaceBody,fetchJSON,renderEstimatePage,id,voiceRecording,openAccounting);
   }
   function customerPortalCard() {
     if (activePlatform !== 'pds' || !['office', 'office_admin'].includes(currentUser?.role)) return [];

@@ -181,6 +181,18 @@ class PostingRequest(BaseModel):
     exempt_code: str = Field(default='', max_length=3)
 
 
+class PartMatches(BaseModel):
+    confirm: StrictBool
+    token: str = Field(min_length=64, max_length=64)
+    item_run: str = Field(min_length=1, max_length=32)
+    item_ids: list[str] = Field(min_length=1, max_length=152)
+
+
+@router.post('/posting/{kind}/{number}/part-matches')
+def remember_part_matches(kind: DocumentKind, number: str, payload: PartMatches, request: Request):
+    return JSONResponse(posting.remember_parts(request, kind, number, payload), headers=PRIVATE)
+
+
 @router.get('/posting/{kind}/{number}')
 def review_posting(kind: DocumentKind, number: str, request: Request):
     return JSONResponse(posting.review(request,kind,number), headers=PRIVATE)

@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app.routers.pds_scheduling import _current_employee_id, _identity, _people
 from app.services.pds_sick_leave import office_today
-from app.services.pds_visit_slot import ORDINALS, instruction_lines, scheduled_visits, visit_slot
+from app.services.pds_visit_slot import ORDINALS, instruction_lines, primary_visit, scheduled_visits, visit_slot
 
 WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
 MONTHS = "january february march april may june july august september october november december".split()
@@ -17,6 +17,18 @@ MINE = re.compile(r"\b(?:my|mine|assigned to me|i(?:'m)?|am i)\b", re.I)
 SCHEDULE = re.compile(r"\b(?:schedul\w*|calendar|stops?|route|itinerary|jobs?|visits?|dispatches|assignments?|booked|heading|headed|working|going|on (?:the )?books)\b", re.I)
 DETAIL = re.compile(r"\b(?:address|where|what time|when|who|crew|contact|phone|directions?)\b", re.I)
 OTHER = re.compile(r"\b(?:invoice|estimate|quote|proposal|payment|sick|out of office|time off|vacation|parts|stock|weather|holiday|reminders?|text|email|send|reschedule|move|assign|cancel|remove|delete)\b", re.I)
+
+
+RELATIVE_WEEK = re.compile(r"\b(?:in\s+)?(one|two|three|four|[1-9]\d?)\s+weeks?(?:\s+(?:from now|out|ahead))?\b", re.I)
+WEEK_VIEW = re.compile(r"\b(?:(this|next|last) week(?:'s)?|week of|weekly (?:calendar|schedule)|(?:calendar|schedule) for the week)\b", re.I)
+
+
+def relative_anchor(text):
+    match = RELATIVE_WEEK.search(text)
+    if match:
+        n = {"one":1, "two":2, "three":3, "four":4}.get(match[1].lower())
+        return office_today() + timedelta(weeks=n if n else int(match[1]))
+    return None
 
 
 def day_from(text):
@@ -56,8 +68,10 @@ def day_from(text):
 
 
 def lookup_intent(text, previous=None):
-    if OTHER.search(text) or re.search(r"\b(?:next|this|last) (?:week|month)\b", text, re.I):
+    if OTHER.search(text):
         return False
+    if WEEK_VIEW.search(text) or RELATIVE_WEEK.search(text):
+        return bool(SCHEDULE.search(text) and not re.match(r"^(?:please )?(?:schedule|book|put|set|change)\s+(?!for|this|next|last)", text, re.I))
     day = DAY.search(text)
     if day:
         return bool(SCHEDULE.search(text) or DETAIL.search(text) or re.search(
@@ -94,7 +108,7 @@ def scope_for(request, text, prior=None):
     return ({"person": "", "label": "PDS"} if crew or not prior else prior), ""
 
 
-def visits(request, day, scope):
+def visits(request, day, scope, end=None):
     user, role = _identity(request)
     if role not in {"office", "office_admin"} and scope.get("person") != _current_employee_id(request, user):
         raise HTTPException(403, "Only your assigned visits are available.")
@@ -112,7 +126,7 @@ def visits(request, day, scope):
     selected = []
     # Old records can omit the optional secondary-visit collection.
     for job in scheduled_visits(jobs):
-        if job.get("date") != day or not job.get("id") or str(job.get("source","")).upper().startswith("LEGACY"):
+        if not day <= str(job.get("date") or "") <= (end or day) or not job.get("id") or str(job.get("source","")).upper().startswith("LEGACY"):
             continue
         if str(job.get("status","")).casefold() in {"canceled","cancelled"}:
             continue
@@ -122,10 +136,13 @@ def visits(request, day, scope):
         row = {key: str(job.get(key) or "") for key in ("id","visit_id","job_number","customer","address","date","status","contact","phone")}
         row.update(visit_slot(job), crew=[names[i] for i in crew if i in names],
                    tentative=bool(job.get("assignment_tentative")), assigned=bool(crew))
+        if role in {"office","office_admin"}:
+            snap = primary_visit(job)
+            row["visit_snapshot"] = {k:v for k,v in snap.items() if k != "id"}
         if scope.get("person"):
             row["instructions"] = instruction_lines(job, scope["person"])
         selected.append(row)
-    return sorted(selected, key=lambda r: (r["visit_sort"], r["customer"].casefold(), r["job_number"]))
+    return sorted(selected, key=lambda r: (r["date"], r["visit_sort"], r["customer"].casefold(), r["job_number"]))
 
 
 def mentions_customer(text, row):
@@ -216,9 +233,40 @@ def label(day, scope):
     return f"{scope['label']} · {dt:%A, %B} {dt.day}"
 
 
+CARD_SIZE = 30
+
+
+def schedule_card(request, anchor, mode, scope, rows=None, page=0):
+    first = anchor - timedelta(days=anchor.weekday()) if mode == "week" else anchor
+    last = first + timedelta(days=6) if mode == "week" else first
+    when = label(first.isoformat(), scope)
+    if mode == "week":
+        when += f" – {last:%b} {last.day}"
+    if rows is None:
+        rows = visits(request, first.isoformat(), scope, last.isoformat())
+    page = max(0, min(page, max(0, len(rows)-1) // CARD_SIZE))
+    offset = page * CARD_SIZE
+    return {"title":when, "day":first.isoformat(), "mode":mode, "person":scope["person"],
+            "total":len(rows), "page":page, "size":CARD_SIZE, "visits":rows[offset:offset+CARD_SIZE]}
+
+
 def lookup(request, text, previous=None):
     previous = previous or {}
-    day = day_from(text) if DAY.search(text) else previous.get("day")
+    week = WEEK_VIEW.search(text)
+    date_ref = day_from(text)
+    anchor = relative_anchor(text)
+    if week:
+        offset = {"next":1, "last":-1}.get((week[1] or "").lower(), 0)
+        if not date_ref and not anchor and re.search(r"\bweek of\b", text, re.I):
+            return {"answer":"Which date should I use for that week?", "matches":[]}, previous
+        start = date.fromisoformat(date_ref) if date_ref else anchor or office_today() + timedelta(weeks=offset)
+        scope, error = scope_for(request, text, previous.get("scope"))
+        if error:
+            return {"answer":error,"matches":[]}, previous
+        card = schedule_card(request, start, "week", scope)
+        return {"answer":card["title"]+" · "+str(card["total"])+" visits", "schedule_card":card,
+                "matches":[], "schedule_title":card["title"]}, {"day":card["day"], "scope":scope}
+    day = anchor.isoformat() if anchor else date_ref if DAY.search(text) else previous.get("day")
     if not day:
         return {"answer":"Which day should I check?", "matches":[]}, previous
     scope, error = scope_for(request, text, previous.get("scope"))
@@ -249,8 +297,13 @@ def lookup(request, text, previous=None):
     title = label(day, scope)
     memo = {"day":day,"scope":scope,"choices":all_ids}
     memo["options"] = [[r["id"],r["visit_id"]] for r in chosen]
+    view = {"schedule_card":schedule_card(request, date.fromisoformat(day), "day", scope, rows=chosen)} if (date_ref or anchor) and len(chosen)==len(all_ids) and not explicit else {}
+    if view and len(chosen) > CARD_SIZE:
+        card = view["schedule_card"]
+        memo["choices"] = memo["options"] = [[r["id"],r["visit_id"]] for r in card["visits"]]
+        return {**view, "answer":f"{title} · {len(chosen)} visits.", "schedule_title":title, "matches":[]}, memo
     if not chosen:
-        return {"answer":f"{title}\nNo matching visits on the schedule.", "matches":[],
+        return {**view, "answer":f"{title}\nNo matching visits on the schedule.", "matches":[],
                 "schedule_title":title, "visit_lines":[]}, memo
     if len(chosen) == 1:
         row = chosen[0]
@@ -264,7 +317,7 @@ def lookup(request, text, previous=None):
         details = ["\n".join([f"{i}. {line(row)}", *row.get("instructions", [])]) for i, row in enumerate(chosen, 1)]
     if changed:
         title = "The schedule changed. " + title
-    return {"answer":title+"\n"+"\n".join(details), "matches":chosen, "schedule_title":title, "visit_lines":details}, memo
+    return {**view, "answer":title+"\n"+"\n".join(details), "matches":chosen, "schedule_title":title, "visit_lines":details}, memo
 
 
 def task_reference(request, task, text, context=None):

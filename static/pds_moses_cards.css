@@ -1,0 +1,38 @@
+body[data-platform=pds] .topbar .topbar-inner > .brand {
+  font-family:system-ui, sans-serif!important;font-weight:750;letter-spacing:-.035em;line-height:1.12;
+}
+body[data-platform=pds] .topbar .brand::before {
+  content:"";display:inline-block;vertical-align:-.12em;width:.85em;height:1em;margin-right:.28em;
+  background:currentColor;mask:url('/static/pds-entry-mark.svg') center/contain no-repeat;
+}
+@media(max-width:400px) {
+  body[data-platform=pds] .topbar .brand::before{display:none}
+}
+.moses-inline-schedule,.moses-inline-document{margin-block:.45rem;min-width:0;white-space:normal}
+.moses-card-controls{display:flex;align-items:center;gap:.3rem;margin:.45rem 0}
+.moses-card-controls .btn{min-height:34px;padding:.25rem .65rem}
+.moses-card-controls [aria-pressed=true]{border-color:#99520c;background:#ffeedc}
+.moses-inline-schedule details,.moses-inline-document{padding:.5rem .65rem;background:var(--card,#fff);border:1px solid #ccd5d7;border-radius:.6rem;margin-block:.35rem;overflow-wrap:anywhere}
+.moses-inline-schedule summary,.moses-inline-document summary{cursor:pointer;font-weight:650}
+.moses-inline-schedule details[open] summary,.moses-inline-document[open] summary{margin-bottom:.4rem}
+.moses-inline-schedule details .btn,.moses-inline-document .btn{margin-top:.4rem}
+.moses-inline-document img,.moses-inline-document iframe{display:block;width:100%;max-height:320px;object-fit:contain;margin-top:.4rem}
+.moses-inline-document iframe{height:280px;border:0}
+.moses-card-edit {display:grid;gap:.5rem;margin-top:.65rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.moses-card-edit label{min-width:0;font-size:.85rem}.moses-card-edit input{width:100%;box-sizing:border-box;display:block}
+.moses-card-edit label:nth-child(4),.moses-card-edit small{grid-column:1/-1}
+@media(max-width:470px) {
+  body[data-platform=pds].pds-platform-picker:not(.doorks-logged-out) .topbar-inner > .brand {
+    white-space:normal;line-height:1.05;text-wrap:balance;
+  }
+}
+
+.moses-draft-card { margin: .65rem 0; padding:.7rem; border:1px solid #cedbd9; border-radius:.65rem; background:#f7faf9; color:#182e30; }
+.moses-draft-card summary {cursor:pointer;font-weight:700;}
+.moses-draft-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.65rem;padding-top:.6rem;}
+.moses-draft-fields label {display:grid;gap:.2rem;font-size:.85rem;font-weight:600;align-content:start;min-width:0;}
+.moses-draft-fields :is(input,select,textarea) {font:inherit;color:#102a2b;background:white;padding:.45rem;min-width:0;width:100%;box-sizing:border-box;border:1px solid #aebebb;border-radius:.35rem;}
+.moses-draft-fields textarea {min-height:4rem;resize:vertical;}
+.moses-draft-fields button {grid-column:1/-1;justify-self:start;}
+.moses-draft-dialog {width:min(54rem,94vw);max-height:88dvh;overflow:auto;padding:1.2rem;border:1px solid #aebebb;border-radius:.8rem;}
+.moses-draft-dialog::backdrop {background:rgb(20 35 34 / 55%);}

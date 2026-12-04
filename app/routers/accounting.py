@@ -144,7 +144,13 @@ async def unlock(request:Request,x_api_key:Optional[str]=Header(None)):
     data=await request.json()
     provided=str(data.get('pin',''))
     expected=os.getenv('DOORKS_ACCOUNTING_PIN','1776')
-    if not hmac.compare_digest(provided,expected):raise HTTPException(403,'Incorrect Accounting PIN')
+    from app.services import login_guard
+    uid=request.state.auth_user["id"]
+    login_guard.check(request,uid,"accounting")
+    if not hmac.compare_digest(provided.encode(),expected.encode()):
+        login_guard.failure(request,uid,"accounting")
+        raise HTTPException(403,"Incorrect Accounting PIN")
+    login_guard.success(request,uid,"accounting")
     request.session['accounting_pin_user']=str(request.state.auth_user.get('id'))
     return {'ok':True}
 
