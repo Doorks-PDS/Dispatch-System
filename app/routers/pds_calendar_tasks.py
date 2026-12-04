@@ -38,6 +38,7 @@ class TaskEdit(BaseModel):
     notes: str = Field(default="", max_length=1600)
     employee_id: str = ""
     revision: int = Field(default=0, ge=0)
+    time: str = Field(default="", pattern=r"^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$")
     stop_order: int | None = Field(default=None, ge=1, le=99)
     repeat_months: int = Field(default=0, ge=0, le=120)
     until: date | None = None
@@ -129,6 +130,10 @@ def save(data: TaskEdit, request: Request):
             content.update(employee_id=old.get("employee_id",""), assignee=old.get("assignee",""))
         if old and "notes" not in supplied:
             content["notes"]=old.get("notes","")
+        if "time" in data.model_fields_set or old.get("time"):
+            content["time"]=data.time if "time" in data.model_fields_set else old["time"]
+            if content["time"] and not data.date:
+                raise HTTPException(422, "Choose a date for the task time.")
         if "stop_order" in data.model_fields_set or "stop_order" in old:
             content["stop_order"] = data.stop_order if "stop_order" in data.model_fields_set else old["stop_order"]
         if interval or old.get("repeat_months"):

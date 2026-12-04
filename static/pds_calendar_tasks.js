@@ -11,7 +11,12 @@ window.PDSCalendarTasks=(()=>{
     if(start && end){q.set('date_from',start);q.set('date_to',end);}
     return request(base+'?'+q).then(data=>data.items);
   };
-  const label=r=>[r.title,r.job_number && '#'+r.job_number,r.assignee||'Unassigned'].filter(Boolean).join(' · ');
+  function formatTime(value){
+    if(!value)return '';
+    const [hour,minute]=value.split(':');
+    return (Number(hour)%12 || 12)+':'+minute+(Number(hour)<12?' AM':' PM');
+  }
+  const label=r=>[r.title,formatTime(r.time),r.job_number && '#'+r.job_number,r.assignee||'Unassigned'].filter(Boolean).join(' · ');
   function header(title, dialog) {
     const head=el('header');head.className='pds-task-head';
     const close=btn('×',()=>dialog.close());
@@ -24,7 +29,7 @@ window.PDSCalendarTasks=(()=>{
     dlg.setAttribute('aria-label','Saved task');
     const details=el('dl');details.className='pds-task-details';
     for(const [name,value] of [['Date',row.date || 'Ready to schedule'],['Assigned to',row.assignee||'Unassigned'],
-      ['Stop',row.stop_order],['Job',row.job_number],['Repeat',row.repeat_months && 'Every '+row.repeat_months+' month(s)'],
+      ['Arrival time',formatTime(row.time)],['Stop',row.stop_order],['Job',row.job_number],['Repeat',row.repeat_months && 'Every '+row.repeat_months+' month(s)'],
       ['Through',row.until],['Instructions',row.notes]]){
       if(value)details.append(el('dt',name),el('dd',value));
     }
@@ -52,7 +57,8 @@ window.PDSCalendarTasks=(()=>{
     form.append(header(row?.repeat_months ? 'Edit recurring task' : row?'Edit task':'New task',dlg));
     const title=field('title','Task','input',row?.title);title.required=true;title.maxLength=160;
     const day=field('date',row?.repeat_months?'Series start':'Date (optional)','input','');day.type='date';
-    const today=new Date();day.value=row ? row.series_start || row.date || '' : [today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+    day.value=row?.series_start || row?.date || '';
+    const time=field('time','Time (optional)','input','');time.type='time';time.value=row?.time || '';
     const order=field('stop_order','Stop order (optional)','input',row?.stop_order);
     order.type='number';order.min='1';order.max='99';order.step='1';
     const frequency=field('repeat_months','Frequency','select','');
@@ -64,7 +70,7 @@ window.PDSCalendarTasks=(()=>{
     function sync(){
       const custom=frequency.value==='-1';
       const repeats=frequency.value!=='0';
-      day.required=repeats;
+      day.required=repeats || !!time.value;
       months.parentElement.hidden=!custom;
       months.disabled=!office || !custom;
       months.required=custom;
@@ -72,7 +78,7 @@ window.PDSCalendarTasks=(()=>{
       until.disabled=!office || !repeats;
       until.min=day.value;
     }
-    frequency.onchange=day.oninput=sync;sync();
+    frequency.onchange=day.oninput=time.oninput=sync;sync();
     field('job_number','Related job # (optional)','input',row?.job_number);
     const staff=field('employee_id','Assigned to','select','');staff.append(new Option(row?.assignee||'Unassigned',row?.employee_id||''));
     field('notes','Instructions','textarea',row?.notes).maxLength=1600;
@@ -111,5 +117,5 @@ window.PDSCalendarTasks=(()=>{
       staff.value=row?.employee_id||'';save.disabled=false;
     }catch(e){feedback.textContent=e.message;}
   }
-  return {list,view,edit,label,btn};
+  return {list,view,edit,label,btn,formatTime};
 })();

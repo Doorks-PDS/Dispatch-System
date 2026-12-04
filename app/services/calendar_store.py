@@ -528,7 +528,8 @@ class CalendarStore:
         return self._next_dispatch_job_number(data, date_yyyy_mm_dd)
 
     @transactional
-    def create_job(self, payload: Dict[str, Any], *, intake_id: str = '', intake_digest: str = '') -> Dict[str, Any]:
+    def create_job(self, payload: Dict[str, Any], *, intake_id: str = '', intake_digest: str = '',
+                   desk_key: str = '', desk_digest: str = '') -> Dict[str, Any]:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -544,6 +545,12 @@ class CalendarStore:
         if intake_id:
             previous = next((job for job in jobs if job.get("reception_intake_id") == intake_id), None)
             if previous:
+                return previous
+        if desk_key:
+            previous = next((job for job in jobs if job.get("desk_intake_key") == desk_key), None)
+            if previous:
+                if previous.get("desk_intake_digest") != desk_digest:
+                    raise ValueError("This intake was already saved with different details. Open its ticket to edit.")
                 return previous
         job_id = uuid.uuid4().hex
 
@@ -615,6 +622,13 @@ class CalendarStore:
             "updated_at": created_at,
         }
 
+        if desk_key:
+            job.update(desk_intake_key=desk_key, desk_intake_digest=desk_digest)
+        if payload.get("supplier_po_reference"):
+            job["parts_order"]["po_number"] = payload["supplier_po_reference"]
+        if payload.get("initial_visit") is not None:
+            visit = {**payload["initial_visit"], "date": date}
+            job.update(self._visit_updates(job, "primary", visit, primary_visit(job)))
         if intake_id:
             job["reception_intake_id"] = intake_id
             if intake_digest:

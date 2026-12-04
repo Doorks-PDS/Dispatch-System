@@ -7,6 +7,8 @@ from uuid import UUID
 from app.services.pds_job_pages import calendar_days, page_of
 from starlette.concurrency import run_in_threadpool
 
+import hashlib
+import json
 import mimetypes
 import os
 from pathlib import Path
@@ -14,7 +16,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, File, Header, HTTPException, Request, UploadFile, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/calendar", tags=["calendar"])
 
@@ -65,7 +67,18 @@ def _safe_completion_attachment_path(request: Request, job_id: str, form_id: str
     return path
 
 
+class IntakeVisit(BaseModel):
+    employee_ids: list[str] = Field(default_factory=list, max_length=30)
+    time: str = Field(default="", pattern=r"^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$")
+    order: int | None = Field(default=None, ge=1, le=99)
+    crew_note: str = Field(default="", max_length=600)
+
+
 class JobCreate(BaseModel):
+    intake_request_id: UUID | None = None
+    initial_visit: IntakeVisit | None = None
+    supplier_po_reference: str = Field(default="", max_length=100)
+    link_supplier_po: bool = False
     kind: str
     date: str
     status: Optional[str] = None
@@ -233,13 +246,57 @@ def _site_billing_email(request, value):
 def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     _site_billing_email(request,payload.invoice_email)
+    from app.routers import pds_scheduling as scheduling
+    from app.routers import pds_purchase_orders as orders
+
+    fields = payload.model_dump(exclude={"initial_visit", "intake_request_id", "supplier_po_reference", "link_supplier_po"})
+    request_key = ""
+    digest = ""
+    if payload.intake_request_id:
+        user, _ = scheduling._identity(request)
+        request_key = f"{user['id']}:{payload.intake_request_id}"
+        original = payload.model_dump(mode="json", exclude={"created_by", "last_modified_by"})
+        digest = hashlib.sha256(json.dumps(original, sort_keys=True).encode()).hexdigest()
+    visit = payload.initial_visit
+    if visit is not None:
+        scheduling._dispatcher(request)
+        try:
+            CalendarDate.fromisoformat(payload.date)
+        except ValueError:
+            raise HTTPException(422, "Choose a valid visit date.")
+        if payload.status != "Scheduled":
+            raise HTTPException(422, "Choose Scheduled to assign a visit at intake.")
+        active = {p["id"] for p in scheduling.assignable_staff(request, field_only=True)["staff"]}
+        if len(set(visit.employee_ids)) != len(visit.employee_ids) or set(visit.employee_ids) - active:
+            raise HTTPException(422, "Choose active technicians from the crew list.")
+        fields["initial_visit"] = dict(employee_ids=visit.employee_ids, time=visit.time,
+                                       order=str(visit.order or ""), crew_note=visit.crew_note.strip())
+    reference = payload.supplier_po_reference.strip()
+    if reference or payload.link_supplier_po:
+        scheduling._identity(request)
+        if payload.status != "Parts on Order":
+            raise HTTPException(422, "Supplier PO references at intake require Parts on Order.")
+        fields["supplier_po_reference"] = reference
+    editor = editor_fields(request)
+    if editor:
+        fields.update(editor, created_by=editor["last_modified_by"], created_by_name=editor["last_modified_by_name"])
+
+    def save_ticket():
+        store = _store(request)
+        if request_key:
+            return store.create_job(fields, desk_key=request_key, desk_digest=digest)
+        return store.create_job(fields)
+
     try:
-        fields = payload.dict()
-        editor = editor_fields(request)
-        if editor:
-            fields.update(editor, created_by=editor["last_modified_by"], created_by_name=editor["last_modified_by_name"])
-        job = _store(request).create_job(fields)
+        if payload.link_supplier_po:
+            if not request_key or not reference:
+                raise HTTPException(422, "Enter the PDS PO number before linking.")
+            job = orders.link_new_intake(request, fields, request_key, save_ticket)
+        else:
+            job = save_ticket()
         return {"ok": True, "job": display_jobs(request, [job])[0]}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -406,8 +463,6 @@ def quick_read(request: Request, job_id: str):
     job = get_job(request, job_id, None)["job"]
     return {"job_id": job_id, "sections": summarize(job, photo_links=True)}
 
-
-from pydantic import Field
 
 
 class BriefSelection(BaseModel):

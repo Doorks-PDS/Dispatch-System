@@ -1173,7 +1173,7 @@
       const btn = document.createElement("button");
       btn.className = "navbtn";
       btn.id = "navAllJobs";
-      btn.innerHTML = `<span>All Jobs</span><small>Current + Legacy</small>`;
+      btn.innerHTML = `<span>All Jobs</span><small>Search Job History</small>`;
       if (navCustomers) jobsNavCol.insertBefore(btn, navCustomers);
       else jobsNavCol.appendChild(btn);
       navAllJobs = btn;
@@ -1186,7 +1186,7 @@
       const btn = document.createElement("button");
       btn.className = "navbtn";
       btn.id = "navFormsSignOff";
-      btn.innerHTML = `<span>Sign Off</span><small>PDF + Signature</small>`;
+      btn.innerHTML = `<span>Sign Off</span><small>Customer Signatures</small>`;
       if (navFormsTimeCard) formsNavCol.insertBefore(btn, navFormsTimeCard);
       else if (navTakeoffs) formsNavCol.insertBefore(btn, navTakeoffs);
       else formsNavCol.appendChild(btn);
@@ -1265,7 +1265,7 @@
     if (businessHubBtn) {
       const labels = businessHubBtn.querySelectorAll("span, small");
       if (labels[0]) labels[0].textContent = "Business Hub";
-      if (labels[1]) labels[1].textContent = "Estimates / Invoices / POs";
+      if (labels[1]) labels[1].textContent = "Sales & Purchasing";
     }
     // PDS Job Flow: Job Flow, To-Do List, All Jobs, Business Hub,
     // Customers, Door Records, Parts List.
@@ -1285,7 +1285,7 @@
   navPrioCoinPreview.type = 'button';
   navPrioCoinPreview.className = 'navbtn';
   navPrioCoinPreview.id = 'navPrioCoinPreview';
-  navPrioCoinPreview.innerHTML = '<span>PRIO Coin</span><small>Admin Trials</small>';
+  navPrioCoinPreview.innerHTML = '<span>PRIO Coin</span><small>Admin Fund Preview</small>';
   navPrioCoinPreview.hidden = true;
   if (pdsOfficeCol) pdsOfficeCol.appendChild(navPrioCoinPreview);
   navPrioCoinPreview.addEventListener('click', () => {
@@ -5430,7 +5430,7 @@ async function apiListForms() {
     setVisible(document.getElementById('navTechnicalLibrary'), activePlatform === 'pds' && ['office_admin','office','lead','tech'].includes(role));
     setVisible(navDoorLogs, !!role && perms.parts);
     setVisible(navToDoList, activePlatform !== 'pds' && !!role && ["office", "office_admin", "admin"].includes(String(role || "")));
-    setVisible(navMyAssignments, !!role && ['tech', 'lead', 'office', 'office_admin', 'admin'].includes(String(role || '')) && activePlatform === 'pds');
+    setVisible(navMyAssignments, !!role && ['tech', 'lead', 'hybrid', 'office', 'office_admin', 'admin'].includes(String(role || '')) && activePlatform === 'pds');
     setVisible(navPricingSettings, !!role && perms.estimates);
   }
 
@@ -8367,11 +8367,12 @@ function renderAttachmentSection(titleText, items, options = {}) {
     if (job.parts_order && Object.values(job.parts_order).some(v => String(v || "").trim())) {
       const poCard = document.createElement("div");
       poCard.style.marginTop = "10px";
-      poCard.innerHTML = `<div class="label">Parts on Order</div><div class="field" style="white-space:pre-wrap;">Supplier: ${job.parts_order.supplier || ""}
-PO #: ${job.parts_order.po_number || ""}
-Order Date: ${job.parts_order.order_date || ""}
-Expected Arrival: ${job.parts_order.expected_arrival_date || ""}
-Notes: ${job.parts_order.notes || ""}</div>`;
+      const heading=document.createElement('div');heading.className='label';heading.textContent='Parts on Order';
+      const info=document.createElement('div');info.className='field';info.style.whiteSpace='pre-wrap';
+      info.textContent=[['Supplier',job.parts_order.supplier],['Supplier PO #',job.parts_order.po_number],
+        ['Order date',job.parts_order.order_date],['Expected arrival',job.parts_order.expected_arrival_date],['Notes',job.parts_order.notes]]
+        .filter(([,value])=>value).map(([label,value])=>label+' · '+value).join('\n');
+      poCard.append(heading,info);
       card.appendChild(poCard);
     }
     card.appendChild(renderAttachmentSection(job.kind === "sales_lead" ? "Lead Attachments" : "Job Attachments", job.attachments || [], {
@@ -9597,7 +9598,6 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         await Promise.all([loadRequests(),expanded.load()]);
       });
     }
-    if(taskOffice)intakeActions.append(window.PDSCalendarTasks.btn('Ready to schedule',()=>openReadyToSchedule()));
 
     const grid = document.createElement("div");
     grid.className = "cal-grid";
@@ -9611,6 +9611,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
     try { layoutPreference=localStorage.getItem(prefKey) || layoutPreference; } catch {}
     const planner=layoutPreference!=='standard';
     const officePlanner=taskOffice && planner;
+    if(taskOffice && !planner)intakeActions.append(window.PDSCalendarTasks.btn('Ready to schedule',()=>openReadyToSchedule()));
     if(taskOffice || fieldCalendar){
       const toggle=window.PDSCalendarTasks.btn(planner?'Standard calendar':taskOffice?'Office planner':'My day view',()=>{
         const next=planner?'standard':'planner';
@@ -9631,7 +9632,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
       const layout=document.createElement('div');
       layout.className='pds-calendar-layout '+(taskOffice?'pds-office-month':'pds-field-month');
       layout.append(grid);root.append(layout);
-      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,fetchJSON,refresh,openExpanded:openReadyToSchedule,
+      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
         scope:()=>window.MosesOffice613.scopeToken(),
         openInbox:()=>renderNotificationsView(),statusPill,
         paperworkCard:(task,load)=>personalPaperworkCard(task,load,true),
@@ -9957,12 +9958,14 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         const row0 = document.createElement("div");
         row0.className = "grid2";
         row0.innerHTML = `
-          <div><div class="label">Status</div><select class="input" id="nj_status"></select></div>
-          <div><div class="label">Date</div><input class="input" id="nj_date" type="date" /></div>
+          <div><label class="label" for="nj_status">Status</label><select class="input" id="nj_status"></select></div>
+          <div><label class="label" for="nj_date">Calendar date</label><input class="input" id="nj_date" type="date" /></div>
         `;
 
         const stSel = row0.querySelector("#nj_status");
-        ["Dispatch", "Sales Lead"].forEach(s => {
+        const intakeStatuses=activePlatform==='pds'
+          ? [initialStatus,...(taskOffice?['Scheduled']:[]),'Parts on Order'] : ['Dispatch','Sales Lead'];
+        intakeStatuses.forEach(s => {
           const opt = document.createElement("option");
           opt.value = s;
           opt.textContent = s;
@@ -9970,6 +9973,40 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         });
         stSel.value = initialStatus;
 
+        const orderFields=document.createElement('div');
+        orderFields.className='pds-intake-fields';orderFields.hidden=true;
+        const poReference=document.createElement('input');
+        poReference.className='input';poReference.maxLength=100;
+        const poLabel=document.createElement('label');poLabel.textContent='Supplier / PDS PO # (optional)';poLabel.append(poReference);
+        const linkOrder=document.createElement('input');linkOrder.type='checkbox';
+        const linkLabel=document.createElement('label');linkLabel.className='pds-intake-choice';
+        linkLabel.append(linkOrder,'Link this existing PDS purchase order to the ticket');
+        orderFields.append(poLabel);
+        if(taskOffice)orderFields.append(linkLabel);
+        const visitFields=document.createElement('div');
+        visitFields.className='pds-intake-fields';visitFields.hidden=true;
+        const roster=document.createElement('fieldset'), legend=document.createElement('legend');
+        legend.textContent='Technicians';roster.append(legend);
+        const crewOptions=document.createElement('div');crewOptions.className='pds-intake-crew';roster.append(crewOptions);
+        visitFields.innerHTML='<div class="grid2"><label>Arrival time (optional)<input class="input" type="time"></label><label>Stop order (optional)<input class="input" type="number" min="1" max="99" step="1" placeholder="1 = first job"></label></div><label>Crew note (optional)<input class="input" maxlength="600"></label>';
+        const [visitTime,stopOrder,crewNote]=visitFields.querySelectorAll('input');
+        visitFields.prepend(roster);
+        let rosterLoading=false, rosterLoaded=false;
+        async function loadCrew(){
+          if(rosterLoading || rosterLoaded)return;
+          rosterLoading=true;crewOptions.textContent='Loading technicians…';
+          try{
+            const result=await fetchJSON('/pds-scheduling/assignable-staff?field_only=true');
+            crewOptions.replaceChildren();
+            for(const person of result.staff){
+              const option=document.createElement('input');option.type='checkbox';option.value=person.id;
+              const label=document.createElement('label');label.className='pds-intake-choice';label.append(option,person.name);crewOptions.append(label);
+            }
+            if(!result.staff.length)crewOptions.textContent='No active technicians. You can schedule the date now and assign crew later.';
+            rosterLoaded=true;
+          }catch{crewOptions.replaceChildren('Technicians could not load. ',window.PDSCalendarTasks.btn('Retry',loadCrew));}
+          finally{rosterLoading=false;}
+        }
         const row1 = document.createElement("div");
         row1.className = "grid2";
         row1.innerHTML = `
@@ -10154,7 +10191,6 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             const po=card.querySelector('#nj_po');
             if(po&&customerReference&&!po.value.trim()){po.value=customerReference;po.dispatchEvent(new Event('input',{bubbles:true}));}
             const internalNumber=card.querySelector('#nj_job_number');
-            if(internalNumber){internalNumber.required=true;internalNumber.placeholder='Enter PDS job number';}
             const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
             let filled=0;
             for(const [key,selector] of Object.entries(mapping)){
@@ -10165,7 +10201,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             if(String(fields.job_notes||'').trim()&&!ta.value.trim()){ta.value=String(fields.job_notes).trim();filled++;}
             aiPanel.querySelector('[data-moses-field-review]')?.remove();
             const msg=document.createElement('div');msg.dataset.mosesFieldReview='true';msg.className='hint';msg.style.marginTop='8px';
-            msg.textContent=filled+' details prefilled. Type your own PDS Job #; verify customer and address below before saving.';
+            msg.textContent=filled+' details prefilled. '+(internalNumber?.required?'Enter your PDS job number. ':'')+'Verify the customer and address before saving.';
             aiPanel.querySelector('div')?.append(msg);
             statusBox.textContent='Moses prefilled '+filled+' empty fields. No job has been saved.';
             if(!window.MosesIdentityReview?.mount)throw Error('Moses customer search unavailable; refresh and retry.');
@@ -10192,7 +10228,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
         aiPanel.classList.add('pds-moses-intake');
         aiPanel.querySelector('summary').textContent='✨ Moses — Read or Dictate';
         card.appendChild(aiPanel);
-        card.appendChild(section('Dispatch & scheduling','Choose the job type and service date.',row0));
+        card.appendChild(section('Dispatch & scheduling','Choose the starting status and calendar date.',row0,visitFields,orderFields));
         card.appendChild(section('Customer & service location','Select existing customers and contacts or add new records.',row1,row1b,row2,row3,addWrap));
         card.appendChild(section('Work details & references','Add the job number, customer reference numbers, notes and attachments.',row4,notes));
         actions.classList.add('pds-office-intake-actions');
@@ -10293,22 +10329,39 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
         row0.querySelector("#nj_date").value = defaultDate;
         const newJobNumberInput = row4.querySelector("#nj_job_number");
-        // Dispatch job numbers are manual now. No auto-fill is applied.
-
+        // Intake type controls numbering independently of the workflow status.
+        const intakeKind=()=> (activePlatform==='pds'?initialStatus:stSel.value)==='Sales Lead'?'sales_lead':'dispatch';
+        function syncIntake(){
+          const scheduled=stSel.value==='Scheduled';
+          visitFields.hidden=!scheduled;
+          orderFields.hidden=stSel.value!=='Parts on Order';
+          const manual=intakeKind()==='dispatch' && !scheduled;
+          newJobNumberInput.required=manual;
+          newJobNumberInput.placeholder=manual?'PDS job number — enter manually':'Next available number if blank';
+          row0.querySelector('label[for=nj_date]').textContent=scheduled?'Visit date':'Calendar date';
+          if(scheduled)loadCrew();
+        }
+        stSel.addEventListener('change',syncIntake);syncIntake();
+        const intakeKey=activePlatform==='pds' && currentUser ? crypto.randomUUID() : null;
+        let savedTicket=null;
         btnCancel.addEventListener("click", () => overlay.remove());
-
         btnSave.addEventListener("click", async () => {
+          if(btnSave.disabled)return;
+          btnSave.disabled=true;
           try {
             if(officeVoice.busy){alert('Finish the office note recording before saving.');return;}
             const status = stSel.value;
-            const manualJobNumber = row4.querySelector("#nj_job_number").value.trim();
-            if (status !== "Sales Lead" && !manualJobNumber) {
-              alert("Job # is required for dispatch.");
-              row4.querySelector("#nj_job_number").focus();
-              return;
-            }
+            const manualJobNumber = newJobNumberInput.value.trim();
+            if(!row0.querySelector('#nj_date').value){alert('Choose a calendar date.');return;}
+            if(newJobNumberInput.required && !manualJobNumber){alert('Job # is required for dispatch.');newJobNumberInput.focus();return;}
+            if(status==='Scheduled' && !stopOrder.reportValidity())return;
+            if(status==='Parts on Order' && linkOrder.checked && !poReference.value.trim()){alert('Enter the PDS PO number to link.');poReference.focus();return;}
             const payload = {
-              kind: status === "Sales Lead" ? "sales_lead" : "dispatch",
+              kind: intakeKind(),
+              ...(intakeKey?{intake_request_id:intakeKey}:{}),
+              ...(status==='Scheduled'?{initial_visit:{employee_ids:[...crewOptions.querySelectorAll('input:checked')].map(input=>input.value),
+                time:visitTime.value,order:stopOrder.value?Number(stopOrder.value):null,crew_note:crewNote.value}}:{}),
+              ...(status==='Parts on Order'?{supplier_po_reference:poReference.value.trim(),link_supplier_po:linkOrder.checked}:{}),
               date: row0.querySelector("#nj_date").value,
               status,
               customer: row1.querySelector("#nj_customer").value.trim(),
@@ -10321,7 +10374,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
               email: row3.querySelector("#nj_email").value.trim(),
               ...(row3.querySelector("#nj_billing_email")?.value.trim() ? {invoice_email:row3.querySelector("#nj_billing_email").value.trim()} : {}),
               office_notes: row3.querySelector("#nj_office_notes").value.trim(),
-              job_number: (typeof manualJobNumber !== "undefined" ? manualJobNumber : row4.querySelector("#nj_job_number").value.trim()),
+              job_number: manualJobNumber,
               po_number: row4.querySelector("#nj_po").value.trim(),
               estimate_number: row4.querySelector("#nj_est").value.trim(),
               invoice_number: row4.querySelector("#nj_inv").value.trim(),
@@ -10329,7 +10382,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             };
             const matches=customers.filter(c=>c.id && normalizeText(c.company_name)===normalizeText(payload.customer));
             if(matches.length===1)payload.customer_id=matches[0].id;
-            const created = await apiCreateJob(payload);
+            const created = savedTicket || await apiCreateJob(payload);
+            savedTicket=created;
             const files = row4.querySelector("#nj_files").files;
             if (created && created.id && files && files.length) {
               await apiUploadJobAttachments(created.id, files);
@@ -10337,8 +10391,8 @@ Notes: ${job.parts_order.notes || ""}</div>`;
             overlay.remove();
             await refresh();
           } catch (e) {
-            alert(e.message || String(e));
-          }
+            alert((savedTicket?'Ticket '+savedTicket.job_number+' was saved. ':'')+(e.message||String(e)));
+          }finally{btnSave.disabled=false;}
         });
       });
     }
@@ -10464,7 +10518,7 @@ Notes: ${job.parts_order.notes || ""}</div>`;
 
   function renderMyAssignments() {
     pdsWorkflowPolish();
-    if (!currentUser || !['tech','lead','office','office_admin','admin'].includes(String(currentUser.role || ''))) return;
+    if (!currentUser || !['tech','lead','hybrid','office','office_admin','admin'].includes(String(currentUser.role || ''))) return;
     setNavActive(navMyAssignments);
     setActiveChip('Work Flow');
     setWorkspace('To-Do List');

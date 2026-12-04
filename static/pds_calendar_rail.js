@@ -40,6 +40,10 @@ window.PdsCalendarRail = (() => {
       }
       body.append(search,filter);
     }
+    if(!office){
+      const expand=button('Expand',event=>{event.preventDefault();event.stopPropagation();openExpanded();},'pds-rail-action pds-expand-work');
+      expand.setAttribute('aria-label','Expand My day into my to-do list');summary.append(expand);
+    }
     body.append(status,content);
     let serial=0, dragging=null, saving=false, offset=0, timer;
     const identity=scope();
@@ -192,7 +196,7 @@ window.PdsCalendarRail = (() => {
           for(const row of rows)content.append(paperworkCard(row,load));
           for(const task of errands){
             const item=el('article','','pds-rail-card');item.dataset.kind='task';
-            const meta=el('div','','pds-rail-meta');meta.append(el('span','Task'),el('small',task.date||'No date'));
+            const meta=el('div','','pds-rail-meta');meta.append(el('span','Task'),el('small',[task.date||'No date',window.PDSCalendarTasks.formatTime(task.time)].filter(Boolean).join(' · ')));
             item.append(meta,button(task.title,()=>window.PDSCalendarTasks.view(task,false,refresh),'pds-rail-title'));
             content.append(item);
           }

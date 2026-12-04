@@ -125,3 +125,11 @@
  .pds-calendar-rail .pds-rail-heading {padding:7px 10px}
  .pds-expanded-work .pds-rail-list {max-height:none}
 }
+
+.pds-intake-fields {display:grid;gap:10px;margin-top:10px}
+.pds-intake-fields[hidden] {display:none}
+.pds-intake-fields fieldset {border:1px solid #d6ded9;border-radius:8px;margin:0;padding:8px;min-width:0}
+.pds-intake-crew {display:flex;flex-wrap:wrap;gap:6px 14px;max-height:9rem;overflow:auto}
+.pds-office-intake .pds-intake-choice {display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.pds-office-intake .pds-intake-choice input {width:auto;min-height:0;margin:0}
+.pds-calendar-rail>summary .pds-expand-work {float:right}

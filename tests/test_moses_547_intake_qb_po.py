@@ -67,6 +67,7 @@ function review(internal, existingPo) {
     '#nj_contact':new Element('input','Staff-entered contact'), '#nj_phone':new Element(),
     '#nj_email':new Element('input','staff@example.com'), '#nj_office_notes':new Element(),
   };
+  inputs['#nj_job_number'].required=true; // Ordinary dispatch intake requires its manual number.
   let identityMounts=0, matchMounts=0;
   const fields={contact:'Extracted contact',phone:' 555-0100 ',email:'extracted@example.com',
     office_notes:' Leave at reception ',job_notes:' Check closer '};

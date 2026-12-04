@@ -46,7 +46,6 @@ def advance(request, task, message, confirm):
     if not user.get("id") or request.state.auth_role not in {"office","office_admin"} or request.session.get("active_platform")!="pds":
         raise HTTPException(403,"PDS office access is required for reception intake.")
     fields=task["fields"]
-    fields.setdefault("date",office_today().isoformat())
     from app.services import moses_schedule_lookup as schedule
     command = COMMAND.match(message)
     if not task.get("entry_kind"):
@@ -62,6 +61,7 @@ def advance(request, task, message, confirm):
         message=""
     if task["entry_kind"] == "task":
         return calendar_task(request,task,message,confirm,command)
+    fields.setdefault("date",office_today().isoformat())
     lead = task["entry_kind"] == "sales_lead"
     if confirm:
         # The operator approves the exact fields in the reviewed draft.
@@ -188,14 +188,19 @@ def calendar_task(request,task,message,confirm,command):
     from app.services.pds_conversation_tasks import employee
     fields=task["fields"]
     if confirm:
-        save(TaskEdit(id=task["id"],date=fields["date"],title=fields["title"],
+        save(TaskEdit(id=task["id"],date=fields.get("date") or None,title=fields["title"],
                       notes=fields.get("notes",""),employee_id=fields.get("employee_id","")),request)
         task["finished"]=True
-        return f"Created calendar task {fields['title']} for {fields['date']}."
+        when="for "+fields["date"] if fields.get("date") else "in Open work"
+        return f"Created calendar task {fields['title']} {when}."
     day=schedule.day_from(message)
     if day:
         fields["date"]=day
     text=message[command.end():].strip(" .,;:") if command else message
+    open_date=re.search(r"(?:^|[,;. ]+)(?:(?:but |and )?(?:leave|keep) (?:it |that |this )?)?(?:unscheduled|undated|without a date|no date(?: yet)?|in (?:the )?open work)(?: for now)?[. !]*$",text,re.I)
+    if open_date:
+        fields["date"]=""
+        text=text[:open_date.start()].rstrip(" ,;.")
     labels=re.compile(r"(?:^|[.;,]\s*|\s+)(?:the )?(title|notes?|assignee)\s*(?::|is |to )\s*",re.I)
     matches=list(labels.finditer(text))
     for index,match in enumerate(matches):
@@ -205,8 +210,6 @@ def calendar_task(request,task,message,confirm,command):
         title=schedule.DAY.sub("",text)
         title=re.sub(r"^(?:to |for |called )|(?:\s+on|\s+for)\s*$","",title,flags=re.I).strip(" ,.")
         if title: fields["title"]=title
-    if not fields.get("date"):
-        return ask(task,"date","What date is the task for?")
     if not fields.get("title"):
         return ask(task,"title","What should the calendar task say?")
     if len(fields["title"])>160:
@@ -219,4 +222,5 @@ def calendar_task(request,task,message,confirm,command):
         if not found:
             return ask(task,"assignee","Which employee should receive the task? Use their full name or clear the assignee.")
         fields.update(assignee=found["name"],employee_id=found["id"])
-    return review(task,f"Create calendar task · {fields['date']} · {fields.get('assignee') or 'Unassigned'}\n"+fields["title"]+("\n"+fields["notes"] if fields.get("notes") else ""))
+    when=fields.get("date") or "Open work · no date"
+    return review(task,f"Create calendar task · {when} · {fields.get('assignee') or 'Unassigned'}\n"+fields["title"]+("\n"+fields["notes"] if fields.get("notes") else ""))

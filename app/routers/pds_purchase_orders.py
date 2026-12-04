@@ -400,6 +400,47 @@ def create_order(payload: POInput, request: Request):
         # work_order, never by overwriting the customer's reference.
         return record
 
+def link_new_intake(request, fields, request_key, save_ticket):
+    """Claim exactly one existing order. Retrying finishes an interrupted ticket-to-PO link."""
+    from app.services.doorks_po_lock import po_write_lock
+
+    _office_guard(request)
+    _purchasing_guard(request)
+    actor = _actor(request)
+    def normalized(value):
+        return " ".join(str(value or "").split()).casefold()
+
+    with po_write_lock(request, "pds"), _lock:
+        path, _ = _paths(request, create=False)
+        records = _read(path, [])
+        matches = [po for po in records if normalized(po.get("po_number")) == normalized(fields["supplier_po_reference"])]
+        if len(matches) != 1:
+            raise HTTPException(409, "No unique PDS order matches that number. Check it or save as a supplier reference only.")
+        po = matches[0]
+        owner = po.get("job_id")
+        if owner:
+            existing = request.app.state.calendar_store.get_job(owner)
+            if not existing or existing.get("desk_intake_key") != request_key:
+                raise HTTPException(409, "That PDS purchase order already belongs to another ticket.")
+        if not owner and any(normalized(po.get(k)) and normalized(po[k]) != normalized(fields.get("job_number"))
+                             for k in ("work_order_number", "work_order")):
+            raise HTTPException(409, "That purchase order has a different work order number.")
+        if po.get("customer") and normalized(po["customer"]) != normalized(fields.get("customer")):
+            raise HTTPException(409, "The purchase order customer differs from the ticket customer.")
+        if normalized(po.get("status")) in {"cancelled", "canceled", "rejected", "archived"}:
+            raise HTTPException(409, "This purchase order is closed or cancelled.")
+        job = save_ticket()
+        if not owner:
+            po.update(job_id=job["id"], work_order=job["job_number"], work_order_number=job["job_number"],
+                      customer=po.get("customer") or job["customer"], updated_at=datetime.now(timezone.utc).isoformat(),
+                      updated_by=actor["name"], updated_by_id=actor["id"])
+            try:
+                _write(path, records)
+            except OSError as error:
+                raise HTTPException(503, f"Ticket {job['job_number']} was saved. Retry Save to finish the PO link.") from error
+        return job
+
+
 @router.patch('/{record_id}')
 def update_order(record_id: str, payload: POInput, request: Request):
     _purchasing_guard(request)
