@@ -191,7 +191,7 @@ def resolve_form_file(form_id: str) -> Tuple[Path, str]:
     raise HTTPException(status_code=404, detail="Form not found")
 
 
-app = FastAPI(title="Doorks", version="6.7.0")
+app = FastAPI(title="Doorks", version="6.7.0", telemetry={"logs": False})
 
 app.state.project_root = str(PROJECT_ROOT)
 app.state.repo_data_dir = str(REPO_DATA_DIR)
