@@ -117,7 +117,8 @@ def site_name(text):
     text = re.sub(r"\b(?:sales lead|job|visit|dispatch|ticket|appointment|stop)\b(?:\s+that(?:['’]s| is))?", " ", text, flags=re.I)
     text = re.sub(r"['’]s(?:\s+date)?\b", " ", text, flags=re.I)
     text = re.sub(r"^(?:\s*(?:the|that|this|on|from|for|at|to)\b)+|(?:\s+(?:is|that's|scheduled|currently|on|from|for|at))+(?:\s*)$", "", text.strip(" ,!.?"), flags=re.I)
-    return " ".join(text.strip(" ,!.?").split())
+    name = " ".join(text.strip(" ,!.?").split())
+    return "" if name.casefold() in {"a","an","one"} else name
 
 
 def dates_only(text):
@@ -180,6 +181,17 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
                     days = {v["date"] for v in [primary_visit(job), *(job.get("schedule_visits") or [])] if v.get("date")}
                     if len(days) == 1:
                         d["source"] = next(iter(days))
+        # Repeating the named customer or number continues the same move. A newly
+        # identified ticket starts with its own dates and must be reviewed again.
+        same_target = bool((number and number[1] == prior.get("filter_number")) or
+                           (d["site"] and d["site"].casefold() == (prior.get("site") or "").casefold() and not prior.get("filter_number")))
+        if same_target:
+            if not target:
+                d["destination"] = prior.get("destination","")
+            if not schedule.DAY.search(source) and not NAMED_DATE.search(source):
+                d["source"] = prior.get("source") or d["source"]
+        task.pop("job",None)
+        d.pop("choices",None)
         d.pop("selected", None)
         d.pop("context_job", None)
         referring_to_ticket = re.match(r"^(?:this|that|the open|the current) (?:job|visit|ticket|dispatch|appointment|stop)\b|^it\b", source, re.I)

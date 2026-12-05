@@ -5,6 +5,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 import hashlib
+import logging
 import os
 import re
 
@@ -102,6 +103,10 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
     next_day=local_day if when and str(when) not in history else next((d for d in dates if d>local_day),local_day+timedelta(days=1) if due else None)
     today=local_day
     r = dict(number=number, office_paid=office_paid, payment_history=paid_events, closed=office_paid, days_left=(next_day-today).days if next_day else None, customer_id=customer_id, customer_enabled=choices.get(customer_id) is True, customer=snap.get('customer') or doc.get('customer'), terms=doc.get('terms') or '',
+             job_id=doc.get('job_id') or '', job_number=doc.get('job_number') or '',
+             source_estimate=doc.get('source_estimate_number') or '',
+             external_estimate_id=doc.get('external_estimate_id') or '',
+             external_estimate_number=doc.get('external_estimate_number') or '', jobsite=doc.get('service_address') or '',
              due_in=(due-local_day).days if due else None, invoice_date=doc.get("date") or str(sent or ""),
              sent=str(sent or ''), due=str(due or ''), balance=None, qb_number=ref.get('quickbooks_number',''),
              to=snap.get('to_recipients') or ([snap['to']] if snap.get('to') else []), cc=snap.get('cc_recipients') or [],
@@ -116,6 +121,10 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
         return r, None
     amount = Decimal(str(balance['balance']))
     r.update(balance=str(amount), as_of=balance['as_of'], payments=balance.get('payments') or [])
+    from app.services.pds_desktop_masters import INVOICE_PAY_URL
+    link = balance.get('pay_url') or ''
+    if amount > 0 and INVOICE_PAY_URL.fullmatch(link):
+        r['payment_url'] = link
     if amount <= 0:
         r.update(closed=True,status='Paid' if balance.get('settled_amount') and balance.get('payments') else 'No balance due',next_date='')
         return r, None
@@ -149,6 +158,55 @@ def evaluate(request, record, number, actions, config, now, refs, balances, choi
     return details(request,record,number,actions,config,now,refs.get('invoice:'+number,{}),b,party,choices)
 
 
+def link_estimates(rows, documents, jobs):
+    from collections import defaultdict
+    from app.services.pds_open_work_value import native_total
+    jobs_by_number = defaultdict(list)
+    for job in jobs:
+        if job.get('job_number') and job.get('id'):
+            jobs_by_number[str(job['job_number']).strip()].append(job)
+
+    def saved_job(doc):
+        if doc.get('job_id'):
+            return doc['job_id']
+        matches = jobs_by_number.get(str(doc.get('job_number') or '').strip(), ())
+        if len(matches) == 1:
+            job = matches[0]
+            if doc.get('customer_id') and job.get('customer_id'):
+                return job['id'] if doc['customer_id'] == job['customer_id'] else ''
+            name = str(doc.get('customer') or '').strip().casefold()
+            if name and name == str(job.get('customer') or '').strip().casefold():
+                return job['id']
+        return ''
+
+    by_job, by_number = defaultdict(list), {}
+    for doc in documents:
+        number = str(doc.get('number') or '')
+        if (doc.get('type') != 'estimate' or doc.get('platform') not in (None, '', 'pds')
+                or not re.fullmatch(r'RE[0-9]+', number) or doc.get('filename') != number + '.pdf'):
+            continue
+        by_number[number] = doc
+        job_id = saved_job(doc)
+        if job_id:
+            by_job[job_id].append(doc)
+    for row in rows:
+        row['job_id'] = saved_job(row)
+        source = row['source_estimate']
+        candidates = list(by_job.get(row['job_id'], ()))
+        if source in by_number and by_number[source] not in candidates:
+            candidates.append(by_number[source])
+        row['estimates'] = []
+        for doc in candidates:
+            if row['customer_id'] and doc.get('customer_id'):
+                same_customer = row['customer_id'] == doc['customer_id']
+            else:
+                name = (doc.get('customer') or '').strip().casefold()
+                same_customer = bool(name and name == (row['customer'] or '').strip().casefold())
+            if same_customer:
+                row['estimates'].append(dict(number=doc['number'], total=native_total(doc),
+                                             source=doc['number'] == source))
+
+
 def status(request,record):
     settings=qb._load(ledger(request))['items']
     config=dict(settings.get(directory.company_scope(record),{})) if record else {}
@@ -161,6 +219,9 @@ def status(request,record):
         if key.startswith('invoice:'):
             issued.setdefault(key.split(':',1)[1],[])
     rows=[evaluate(request,record,n,actions,config,now,refs,balances,settings.get('customer_opt_ins',{}))[0] for n,actions in issued.items()]
+    if rows:
+        calendar = getattr(request.app.state, 'calendar_store', None)
+        link_estimates(rows, request.app.state.documents_store.list_indexed_documents(), calendar.list_jobs() if calendar else [])
     events=mail._delivery_events(request,{h['provider_id'] for r in rows for h in r['history'] if h.get('provider_id')})
     for r in rows:
         for h in r['history']:
@@ -177,9 +238,96 @@ def configure(request,record,enabled):
         qb._save(path,data)
 
 
-def send_after_sync(request,scope,number):
+def reminder_copy(row):
+    reference = f"PDS invoice {row['number']} (QuickBooks #{row['qb_number']})"
+    topic = {'Past due': 'Past due', 'Due today': 'Due today'}.get(row['status'], 'Payment reminder')
+    balance = row.get('balance')
+    if balance is None or row['status'] == 'Refresh balance':
+        intro = f"We’re following up on {reference}."
+    else:
+        intro = f"The remaining balance on {reference} is ${Decimal(str(balance)):,.2f}."
+    due = row.get('due')
+    if due:
+        when = row.get('due_in')
+        timing = 'was due' if when is not None and when < 0 else 'is due'
+        day = datetime.fromisoformat(due)
+        intro += f" Payment {timing} on {day:%B} {day.day}, {day.year}."
+    payment = ('Pay this invoice online: ' + row['payment_url'] if row.get('payment_url')
+               else 'Online payment is pending for this invoice. Please reply to this email or contact our office for payment options.')
+    body = (f"Hello,\n\n{intro} A copy of the invoice is attached.\n\n{payment}\n\n"
+            "If you’ve already sent payment, please reply with the payment date or reference so we can match it.\n\n"
+            "Thank you,\nPriority Door Systems")
+    return f"{topic} · {row['number']} · QuickBooks #{row['qb_number']}", body
+
+
+REMINDER_HOUR = 7
+OFFICE_COPIES = ('invoice@prioritydoors.com', 'office@prioritydoors.com')
+
+
+def morning_batch(request):
+    """Read the last verified Desktop balances even if no connector session is open at seven."""
     from app.services import pds_qbwc as desktop
-    from app.services.moses_email_transport import ready, send_resend_attachment, EmailNotSentError
+    if os.getenv('MOSES_PDS_DOCUMENT_SEND_ENABLED', '').lower() != 'true' or not ledger(request).is_file():
+        return
+    if datetime.now(timezone.utc).astimezone(PACIFIC).hour != REMINDER_HOUR or qb._mode(request) != 'desktop':
+        return
+    record = qb._load(desktop._path(request))['items']
+    if not record.get('verified_at') or not desktop._origin() or record.get('origin') != desktop._origin():
+        return
+    scope = directory.company_scope(record)
+    settings = qb._load(ledger(request))['items']
+    if not settings.get(scope, {}).get('enabled') or not any(settings.get('customer_opt_ins', {}).values()):
+        return
+    _, balances = references(request, record)
+    for number in balances:
+        try:
+            _send_due_invoice(request, scope, number)
+        except Exception:
+            logging.getLogger(__name__).exception("Automatic reminder review failed for %s", number)
+
+
+def seconds_until_morning(now):
+    local = now.astimezone(PACIFIC)
+    target = local.replace(hour=REMINDER_HOUR, minute=0, second=0, microsecond=0)
+    if target <= local:
+        target += timedelta(days=1)
+    return (target.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds()
+
+
+def install_reminder_clock(app):
+    import asyncio
+    from types import SimpleNamespace
+
+    async def clock():
+        request = SimpleNamespace(app=app)
+        while True:
+            now = datetime.now(timezone.utc)
+            if now.astimezone(PACIFIC).hour == REMINDER_HOUR:
+                try:
+                    await asyncio.to_thread(morning_batch, request)
+                except Exception:
+                    logging.getLogger(__name__).exception("Automatic invoice reminder batch unavailable")
+                now = datetime.now(timezone.utc)
+            await asyncio.sleep(seconds_until_morning(now))
+
+    async def start():
+        app.state.invoice_reminder_clock = asyncio.create_task(clock())
+
+    async def stop():
+        task = app.state.invoice_reminder_clock
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    app.router.add_event_handler('startup', start)
+    app.router.add_event_handler('shutdown', stop)
+
+
+def _send_due_invoice(request,scope,number):
+    from app.services import pds_qbwc as desktop
+    from app.services.moses_email_transport import ready, merged_cc, send_resend_attachment, EmailNotSentError
     if os.getenv('MOSES_PDS_DOCUMENT_SEND_ENABLED','').lower()!='true' or qb._mode(request)!='desktop':
         return
     path=ledger(request)
@@ -219,26 +367,16 @@ def send_after_sync(request,scope,number):
         if not content or digest not in (refs['invoice:'+number].get('pdf_hash'),refs['invoice:'+number].get('numbered_pdf_sha256')):
             return
         ready(snap['from'])
-        topic={'Past due':'Past due','Due today':'Due today','Open':'Upcoming due date'}[row['status']]
-        timing = {'Past due': 'was due on '+row['due'], 'Due today': 'is due today',
-                  'Open': 'is due on '+row['due']}[row['status']]
-        message=dict(to=row['to'], cc=row['cc'], reply_to=snap['reply_to'],
-                     subject=f"{topic} · PDS invoice {number} · QuickBooks #{row['qb_number']}",
-                     text=(f"Hello,\n\nOur records show a remaining balance of ${row['balance']} on "
-                           f"Priority Door Systems invoice {number} (QuickBooks #{row['qb_number']}). "
-                           f"Payment {timing}. A copy of the invoice is attached.\n\n"
-                           "If you’ve already sent payment, please reply with the payment date or reference "
-                           "so our office can match it. Thank you.\n\nPriority Door Systems"))
-        link=balances[number].get('pay_url')
-        if link and re.fullmatch(r'https://connect\.intuit\.com/portal/app/CommerceNetwork/view/[A-Za-z0-9_-]+(?:\?[A-Za-z0-9_&=%.-]+)?',link):
-            message['text']+='\n\nPay this invoice: '+link
+        subject, body = reminder_copy(row)
+        copies = merged_cc(row['to'], row['cc'], OFFICE_COPIES)
+        message = dict(to=row['to'], cc=row['cc'], reply_to=snap['reply_to'], subject=subject, text=body)
         message['from']=snap['from']
-        entry=dict(at=now.isoformat(),state='Sending',to=row['to'],cc=row['cc'],subject=message['subject'])
+        entry=dict(at=now.isoformat(),state='Sending',to=row['to'],cc=copies,subject=message['subject'])
         config.setdefault('history',{}).setdefault(number,{})[day]=entry
         qb._save(path,data)
         key=hashlib.sha256(f'{scope}|{number}|{day}'.encode()).hexdigest()
         try:
-            entry['provider_id']=send_resend_attachment(message,content,number+'.pdf','application/pdf',idempotency_key=key)
+            entry['provider_id']=send_resend_attachment(message,content,number+'.pdf','application/pdf',idempotency_key=key, extra_cc=OFFICE_COPIES)
             entry['state']='Accepted'
         except EmailNotSentError:
             entry['state']='Not sent'

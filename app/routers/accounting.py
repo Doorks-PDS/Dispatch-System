@@ -173,6 +173,19 @@ def invoice_register(request: Request, x_api_key: Optional[str] = Header(None)):
     return {'invoices': accounting_invoice_register(request)}
 
 
+@router.get('/reports/linked-invoices')
+def linked_invoices(request: Request, x_api_key: Optional[str] = Header(None)):
+    from app.services import pds_desktop_references as references, pds_invoice_tracker as tracker
+    require_office(request, x_api_key)
+    record = references.profile(request)
+    if not record:
+        return {'connected': False, 'items': []}
+    fields = ('number', 'customer', 'qb_number', 'closed', 'balance', 'payments', 'invoice_date')
+    rows = tracker.status(request, record)['invoices']
+    return {'connected': True, 'items': [{key: row.get(key) for key in fields}
+                                        for row in rows if row['qb_number']]}
+
+
 @router.get('/quickbooks-paid')
 def quickbooks_paid(request: Request, x_api_key: Optional[str] = Header(None)):
     from app.services.pds_paid_invoices import paid_records

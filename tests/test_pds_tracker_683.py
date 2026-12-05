@@ -49,7 +49,9 @@ def test_invoice_reminders_from_balance_receipts(client,ready,tmp_path,monkeypat
     number,fields=confirmed(client,ready,'invoice')
     portal_row=client.get(BASE+'/tracker').json()['invoices'][0]
     assert portal_row['number']==number and portal_row['qb_number']=='683' and not portal_row['sent'] and not portal_row['next_date']
-    now=datetime.now(timezone.utc)
+    now=datetime(2026,12,4,7,0,tzinfo=tracker.PACIFIC).astimezone(timezone.utc)
+    from app.services import pds_desktop_directory as directory
+    monkeypatch.setattr(directory,'now',lambda:now.isoformat())
     class Clock(datetime):
         @classmethod
         def now(cls,tz=None):return now
@@ -62,10 +64,16 @@ def test_invoice_reminders_from_balance_receipts(client,ready,tmp_path,monkeypat
     monkeypatch.setenv('MOSES_PDS_DOCUMENT_SEND_ENABLED','true')
     monkeypatch.setattr(transport,'ready',lambda *_:None)
     sent=[]
-    def capture(message,content,filename,mime,*,idempotency_key):
-        sent.append((message,content,idempotency_key))
-        return 'provider-'+str(len(sent))
-    monkeypatch.setattr(transport,'send_resend_attachment',capture)
+    from test_moses_resend_body_607 import OfflineReply
+    import base64
+    monkeypatch.setenv("RESEND_API_KEY","re_offline")
+    def capture(req, timeout):
+        message=json.loads(req.data)
+        sent.append((message,base64.b64decode(message["attachments"][0]["content"]),req.get_header("Idempotency-key")))
+        return OfflineReply({"id":"provider-"+str(len(sent))})
+    monkeypatch.setattr(transport,'urlopen',capture)
+    from types import SimpleNamespace
+    background=SimpleNamespace(app=client.app)
     def sync(amount):
         ticket,_=begin(client,auth)
         rs=response(send(client,ticket),statusSeverity='Info')
@@ -75,9 +83,11 @@ def test_invoice_reminders_from_balance_receipts(client,ready,tmp_path,monkeypat
         assert accept(client,ticket,rs)=='100'
         close(client,ticket)
     sync('57.75')
+    tracker.morning_batch(background)
     assert not sent
     enable(client,'reminders')
     sync('57.75')
+    tracker.morning_batch(background)
     assert not sent  # A 6.83 global opt-in does not enroll any customer.
     policy=BASE+'/reminder-customers/'+ready[1]['id']
     assert client.get(policy).json()=={'enabled':False}
@@ -86,30 +96,43 @@ def test_invoice_reminders_from_balance_receipts(client,ready,tmp_path,monkeypat
     setting=BASE+'/reminder-invoices/'+number
     assert client.put(setting,json={'enabled':False}).is_success
     sync('57.75')
+    tracker.morning_batch(background)
     assert not sent
     assert client.put(setting,json={'enabled':True}).is_success
     mark=BASE+'/tracker/office-payment/'+number
     assert client.put(mark,json={'paid':True}).is_success
     sync('57.75')
+    tracker.morning_batch(background)
     assert not sent
     assert client.get(BASE+'/tracker').json()['invoices'][0]['closed']
     assert client.put(mark,json={'paid':False}).is_success
-    sync('57.75');sync('57.75')
+    now-=timedelta(minutes=1)
+    sync('57.75')
+    tracker.morning_batch(background)
+    assert not sent
+    # Without another connector session, the clock picks up the 06:59 balance at 07:00.
+    now+=timedelta(minutes=1)
+    tracker.morning_batch(background)
+    tracker.morning_batch(background)
+    sync('57.75')
     assert len(sent)==1 and sent[0][1]==pdf and '57.75' in sent[0][0]['text']
     assert 'QuickBooks #683' in sent[0][0]['subject'] and 'QuickBooks #683' in sent[0][0]['text']
-    assert sent[0][0]['to']==snap['to_recipients'] and sent[0][0]['cc']==snap['cc_recipients']
+    assert sent[0][0]['to']==snap['to_recipients'] and sent[0][0]['cc']==[*snap['cc_recipients'],*tracker.OFFICE_COPIES]
+    assert client.get(BASE+'/tracker').json()['invoices'][0]['history'][0]['cc']==sent[0][0]['cc']
     now+=timedelta(days=16)
-    # Advance both the tracker and verified Desktop snapshot clock.
-    from app.services import pds_desktop_directory as directory
-    monkeypatch.setattr(directory,'now',lambda:now.isoformat())
+    tracker.morning_batch(background)
+    assert len(sent)==1  # Stale balance.
     assert client.put(policy,json={'enabled':False}).is_success
     sync('57.75')
     assert len(sent)==1
     assert client.put(policy,json={'enabled':True}).is_success
     sync('57.75');sync('57.75')
+    assert len(sent)==1  # Connector refresh alone is never a send trigger.
+    tracker.morning_batch(background)
     assert len(sent)==2 and 'Past due' in sent[-1][0]['subject']
     now+=timedelta(days=1)
     sync('0')
+    tracker.morning_batch(background)
     row=client.get(BASE+'/tracker').json()['invoices'][0]
     assert row['status']=='Paid' and len(sent)==len(row['history'])==2
 

@@ -1,6 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 global.window = {};
+require('../static/pds_office_review_635.js');
 require('../static/pds_financial_report.js');
 
 const inDecember = date => date.startsWith('2026-12');
@@ -27,4 +28,13 @@ test('a missing source differs from a loaded empty register',()=>{
   assert.equal(totals.incoming,null);
   assert.equal(totals.expenses,0);
   assert.equal(totals.ar,0);
+});
+
+test('a split receipt keeps discounts and the unallocated remainder in the correct categories',()=>{
+  const receipt={vendor:'Mixed Supply',date:'2026-12-02',authorization_status:'Authorized',amount:52.25,category:'Parts',
+    expense_lines:[{description:'Arm',amount:40},{description:'Drill bit',category:'Tools',amount:12},
+                   {description:'Tool discount',category:'Tools',amount:-2}]};
+  const {totals,entries}=window.PDSFinancialReport.summarize({receipts:[receipt]},inDecember);
+  assert.equal(totals.expenses,5225);
+  assert.deepEqual(entries.map(e=>[e.category,e.amount]),[['Parts',4225],['Tools',1000]]);
 });

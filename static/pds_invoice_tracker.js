@@ -43,7 +43,8 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     const notice=el('p','','qbh-muted');notice.setAttribute('role','status');
     const tools=el('div','','qbh-toolbar');
     const reminders=window.pdsReminderSwitch('Automatic invoice reminders',data.enabled,value=>change('reminders',value));
-    const receiving=window.pdsReminderSwitch('Post completed item receipts to Desktop',data.receiving,value=>change('receiving',value));
+    reminders.title='Automatic invoice reminders run at 7:00 AM Pacific';
+    const receiving=window.pdsReminderSwitch('Sync fully received POs to QuickBooks',data.receiving,value=>change('receiving',value));
     for(const control of [reminders,receiving])control.querySelector('input').disabled=!data.connected;
     if(fixedMode!=='po')tools.append(reminders);
     if(fixedMode!=='invoice')tools.append(receiving);
@@ -54,7 +55,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     const invoicesButton=button('Invoices',()=>select('invoice'));
     const poButton=button('Purchase orders',()=>select('po'));
     nav.append(invoicesButton,poButton);
-    body.append(el('h3',activity?'Document history':mode==='po'?'Awaiting parts':'QuickBooks receivables'));
+    if(activity)body.append(el('h3','Document history'));
     if(!fixedMode)body.append(nav);
     const metrics=el('div','','pds-tracker-metrics');body.append(metrics);
     let amounts=[],reportError='';
@@ -68,6 +69,29 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     const rows=el('div','','qbh-invoices'),orders=el('div','','qbh-invoices');
     if(!onlyNumber)body.append(search);
     body.append(rows,orders);
+    function pdfButton(name,url,meta=[]){
+      const title=button(name,()=>window.PDSOfficePanels(name,panel=>{
+        if(meta.length)panel.append(el('p',meta.join(' · ')));
+        const link=el('a','Open PDF','btn');link.href=url;link.target='_blank';link.rel='noopener';panel.append(link);
+        const frame=el('iframe');frame.title=name;frame.className='pds-tracker-document';frame.src=url;panel.append(frame);
+      }));
+      title.className='pds-tracker-title';
+      return title;
+    }
+    function documentTitle(row,kind){
+      const invoice=kind==='invoice';
+      const name=[row.number,invoice?row.customer:row.supplier].filter(Boolean).join(' · ');
+      const url=invoice?'/documents/download/'+encodeURIComponent(row.number+'.pdf')+'?inline=1':
+        '/pds-purchase-orders/'+encodeURIComponent(row.po_id)+'/document.pdf';
+      const reference=invoice?row.qb_number:row.reference;
+      return pdfButton(name,url,[reference?'QuickBooks #'+reference:'',row.job_number?'Job #'+row.job_number:'',row.jobsite,row.description].filter(Boolean));
+    }
+    function jobButton(r){
+      const label=r.job_number?'Job #'+r.job_number:'Open job';
+      if(!r.job_id)return r.job_number?el('span',label):null;
+      const job=button(label,()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:r.job_id,trigger:job}})));
+      return job;
+    }
     function select(value){
       mode=host.dataset.trackerMode=value;
       invoicesButton.setAttribute('aria-pressed',String(mode==='invoice'));poButton.setAttribute('aria-pressed',String(mode==='po'));
@@ -78,15 +102,56 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     }
     function draw(){
       rows.replaceChildren();orders.replaceChildren();metrics.replaceChildren();
+      const periodLabel={month:'Monthly',year:'Annual',custom:'Selected period',all:'All-time'}[window.__doorksAcctPeriod?.mode]||'Monthly';
       const linked=data.invoices.filter(r=>r.qb_number);
       const open=linked.filter(r=>!r.closed);
       const near=r=>r.due_in!=null && r.due_in>=0 && r.due_in<=2;
       const late=r=>r.due_in!=null && r.due_in<0;
       const currency=n=>n.toLocaleString('en-US',{style:'currency',currency:'USD'});
       const total=(items,field)=>items.reduce((sum,r)=>sum+Math.round(Number(r[field]||0)*100),0)/100;
-      function tile(label,value,members){
+      const invoices=new Map(linked.map(r=>[r.number,r]));
+      const verifiedAmounts=new Map(amounts.filter(r=>r.calculation_verified).map(r=>[r.number,r]));
+      function tile(label,value,members,measure='Balance due',field='balance'){
         metrics.append(button(label+' · '+value,()=>window.PDSOfficePanels(label,panel=>{
-          for(const r of members)panel.append(el('p',[r.number,r.customer||r.supplier,r.amount!=null?currency(Number(r.amount)):'',r.date||'',r.due?'Due '+r.due:''].filter(Boolean).join(' · ')));
+          const header=el('div','','pds-breakdown-heading');
+          header.append(el('strong',String(value)),el('span',members.length+' '+(members.length===1?'entry':'entries')));
+          panel.append(header);
+          for(const entry of members){
+            const invoice=fixedMode==='invoice',r=invoice?invoices.get(entry.number):entry;
+            const card=el('article','','pds-breakdown-ticket');
+            card.append(documentTitle(r,invoice?'invoice':'po'));
+            const facts=el('dl');
+            function fact(term,value){
+              if(value==null || value==='')return;
+              facts.append(el('dt',term),el('dd',String(value)));
+            }
+            if(invoice){
+              const saved=verifiedAmounts.get(r.number);
+              const primary=field==='balance'?r.balance:entry[field];
+              fact(measure,primary==null?'Awaiting sync':currency(Number(primary)));
+              if(field==='amount')fact('Payment date',entry.date);
+              if(saved){
+                fact('Invoice total',currency(Number(saved.total)));
+                fact('Before tax',currency(Number(saved.subtotal)));
+                if(field!=='tax')fact('Sales tax',currency(Number(saved.tax)));
+              }
+              if(field!=='balance')fact('Balance due',r.balance==null?'Awaiting sync':currency(Number(r.balance)));
+              fact('QuickBooks invoice',r.qb_number);fact('Status',r.status);fact('Due date',r.due);
+            }else{
+              fact('Remaining',r.outstanding);fact('Ordered',r.ordered);fact('Received',r.received);fact('QuickBooks PO',r.reference);
+            }
+            card.append(facts);
+            if(r.jobsite)card.append(el('small',r.jobsite));
+            const related=el('div','','pds-ticket-actions'),job=jobButton(r);
+            if(job)related.append(job);
+            for(const estimate of r.estimates||[]){
+              const name=(estimate.source?'Source estimate ':'Job estimate ')+estimate.number+(estimate.total==null?'':' · '+currency(estimate.total));
+              related.append(pdfButton(name,'/documents/download/'+encodeURIComponent(estimate.number+'.pdf')+'?inline=1'));
+            }
+            if(r.external_estimate_id)related.append(pdfButton('Uploaded estimate '+(r.external_estimate_number||''),'/document-vault/pds/'+encodeURIComponent(r.external_estimate_id)+'/file?inline=true'));
+            if(related.childElementCount)card.append(related);
+            panel.append(card);
+          }
           if(!members.length)panel.append(el('p','No matching documents.'));
         })));
       }
@@ -97,19 +162,15 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         tile('Due within 2 days',open.filter(near).length,open.filter(near));
         tile('Past due',open.filter(late).length,open.filter(late));
         const unpaidUnknown=open.filter(r=>r.balance==null);
-        if(unpaidUnknown.length)tile('Awaiting balance sync',unpaidUnknown.length,unpaidUnknown);
+        if(unpaidUnknown.length)tile('Awaiting sync',unpaidUnknown.length,unpaidUnknown);
         const payments=linked.flatMap(r=>(r.payments||[]).filter(p=>window.__doorksAcctInPeriod(p.date))
           .map(p=>({number:r.number,customer:r.customer,amount:p.amount,date:p.date})));
-        tile('Period payments received',currency(total(payments,'amount')),payments);
+        tile(periodLabel+' payments received',currency(total(payments,'amount')),payments,'Payment received','amount');
         const ids=new Set(linked.map(r=>r.number));
         const period=amounts.filter(r=>ids.has(r.number)&&r.calculation_verified&&window.__doorksAcctInPeriod(r.date));
         if(reportError)metrics.append(el('p',reportError));
         else{
-          tile('Period billed before tax',currency(total(period,'subtotal')),period);
-          tile('Period sales tax billed',currency(total(period,'tax')),period);
-          const dates=new Set(period.map(r=>r.number));
-          const due=verified.filter(r=>dates.has(r.number));
-          tile('Period invoices still owed',currency(total(due,'balance')),due);
+          tile(periodLabel+' sales tax billed',currency(total(period,'tax')),period,'Sales tax billed','tax');
         }
       }else if(fixedMode==='po' && !activity){
         const awaiting=data.orders.filter(r=>!r.closed);
@@ -122,7 +183,8 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         if(onlyNumber && r.number!==onlyNumber || !activity && r.closed)continue;
         if(![r.number,r.qb_number,r.customer,r.status].join(' ').toLowerCase().includes(term))continue;
         const card=el('article','','qbh-batch-card');
-        const title=el('strong',r.number+' · '+r.customer);
+        const title=documentTitle(r,'invoice');
+        const actions=el('div','','pds-ticket-actions');
         card.append(title,el('div',[r.status,r.balance==null?'':'$'+r.balance,r.qb_number?'QB '+r.qb_number:''].filter(Boolean).join(' · ')),
           el('small',[r.terms,r.sent?'Sent '+r.sent:'',r.due?'Due '+r.due:'',r.as_of?'Last sync '+new Date(r.as_of).toLocaleString():''].filter(Boolean).join(' · ')));
         if(!r.closed && fixedMode==='invoice' && near(r))card.append(el('strong',r.due_in===0?'⚑ Due today':'⚑ Due in '+r.due_in+'d'));
@@ -132,19 +194,21 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             try{const result=await fetchJSON(path+'/'+encodeURIComponent(r.number)+'/reminder-draft',{method:'POST'});openMail(result.id);}
             catch(err){notice.textContent=err.message;draft.disabled=false;}
           });
-          card.append(draft);
+          actions.append(draft);
         }
         if(!r.closed){
           const active=data.enabled && r.customer_enabled && !r.paused;
-          const countdown=!active?'Reminders off':!r.to.length?'No invoice email':!r.next_date?'Review terms':
+          const countdown=!active?'':!r.to.length?'No invoice email':!r.next_date?'Review terms':
             r.days_left===0?'Reminder due today':'Next reminder in '+r.days_left+'d';
-          card.append(el('small',countdown+(active && r.next_date?' · '+r.next_date:'')));
+          const state=el('span',active?'Reminders on':'Reminders off','pds-reminder-badge');
+          state.dataset.enabled=String(active);card.append(state);
+          if(countdown)card.append(el('small',countdown+(r.next_date && r.to.length?' · '+r.next_date:'')));
         }
         if(!activity){
           const controls=el('div','','pds-reminder-controls');
           window.pdsInvoiceReminderControls(controls,fetchJSON,r,reload);card.append(controls);
         }
-        card.append(button('Details & history',()=>window.PDSOfficePanels(r.number,host=>{
+        actions.prepend(button('Details & history',()=>window.PDSOfficePanels(r.number,host=>{
           host.append(el('h3',r.customer),el('p',r.status+' · '+(r.due?'Due '+r.due:'No due date recorded')));
           if(r.to.length)host.append(el('p','To '+r.to.join(', ')+(r.cc.length?' · CC '+r.cc.join(', '):'')));
           if(r.sent)host.append(el('p','Invoice emailed · '+r.sent));
@@ -160,12 +224,12 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
               }catch(err){action.disabled=false;host.append(el('p',err.message));}
             });host.append(action);
           }
-        })));rows.append(card);
+        })));card.append(actions);rows.append(card);
       }
       for(const r of (fixedMode==='invoice'?[]:data.orders)){
         if(onlyNumber && r.number!==onlyNumber || !activity && r.closed)continue;
         if(![r.number,r.reference,r.local,r.status,r.supplier].join(' ').toLowerCase().includes(term))continue;
-        const card=el('article','','qbh-batch-card');card.append(el('strong',r.number+' · '+r.supplier),el('span','QB '+r.reference+' · '+r.receiving_status+' · Desktop '+r.status));
+        const card=el('article','','qbh-batch-card');card.append(documentTitle(r,'po'),el('span','QB '+r.reference+' · '+r.receiving_status+' · Desktop '+r.status));
         card.append(button('Receiving details',()=>window.PDSOfficePanels(r.number,host=>{
           host.append(el('h3',r.supplier),el('p','Ordered '+r.ordered+' · Received '+r.received+' · Outstanding '+r.outstanding));
           for(const h of r.history)host.append(el('p',[h.created_at?.slice(0,10),h.quantity+' received',h.reference].filter(Boolean).join(' · ')));

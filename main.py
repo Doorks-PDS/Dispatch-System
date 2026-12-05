@@ -218,6 +218,8 @@ app.state.door_logs_store = DoorLogsStore(PROJECT_ROOT)
 app.state.door_compiler = DoorCompiler(app.state.calendar_store, app.state.door_logs_store)
 app.router.add_event_handler("startup", app.state.door_compiler.start)
 app.router.add_event_handler("shutdown", app.state.door_compiler.stop)
+from app.services.pds_invoice_tracker import install_reminder_clock
+install_reminder_clock(app)
 app.state.pricing_store = PricingStore(PROJECT_ROOT)
 # An existing office directory is authoritative, including admin resets and deactivations.
 if not app.state.users_store.list_users():
@@ -494,7 +496,7 @@ def atlas_chat(payload: ChatRequest, x_api_key: Optional[str] = Header(default=N
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "6.86"}
+    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "6.88"}
 
 # PRIO Coin admin-only *prototype*: browser-session illustration, not financial records.
 @app.get('/pds/prio-coin-preview', response_class=HTMLResponse, include_in_schema=False)

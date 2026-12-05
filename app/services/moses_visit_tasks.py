@@ -272,7 +272,7 @@ def standalone(request, task, message):
         raise HTTPException(403,"Office access is required to start a standalone estimate.")
     d=task['fields']
     raw = task["inputs"][0]
-    original = estimate_request(raw)
+    original = re.sub(r"\s+for (?:me|us)[?.!]*$", "", estimate_request(raw), flags=re.I)
     terms = re.search(r"\bnet[- ]?(\d{1,3})\b",raw,re.I)
     if terms:
         d.setdefault("terms", "Net " + terms[1])
@@ -283,7 +283,11 @@ def standalone(request, task, message):
     customer = re.search(r"\b(?:estimate|quote|proposal)\s+for\s+(?:(?:the\s+)?(?:customer|custer|client)\s+)?(.+?)(?=[,.]?\s+(?:the\s+)?(?:site\s+)?address\b|\s+at\s+\d|[,;]?\s+to\s+"+action+r"\b|[.!?]?$)", original, re.I)
     address = re.search(r"(?:\b(?:site\s+)?address\s*(?:is\b|:)\s*|\bat\s+(?=\d))(.+?)(?=\s*[,;.]?\s+to\s+" + action + r"\b|[.!?]?$)", original, re.I)
     if customer and not re.match(action+r"\b", customer[1], re.I):
-        d.setdefault("customer", customer[1].strip(" .,;:"))
+        from app.services.moses_document_request import SCOPE_BREAK, party
+        parts=SCOPE_BREAK.split(customer[1],maxsplit=1)
+        name=party(parts[0])
+        if name:d.setdefault("customer",name)
+        if len(parts)==2:d.setdefault("scope",parts[1].strip(" ."))
     if address:
         d.setdefault("address", address[1].strip(" .,;:"))
     named = named_scope_estimate(original, request)
@@ -294,12 +298,11 @@ def standalone(request, task, message):
         d.setdefault("scope", scope[1].strip(" .,"))
     if d.get("address") and d.get("scope"):
         d["scope"] = re.split(r"\s+at\s+(?=\d)|[.;]\s*(?:the )?(?:site )?address\b", d["scope"], maxsplit=1, flags=re.I)[0]
-    if task.get("wait") == "standalone_customer":
-        d["customer"] = message.strip().rstrip("!?").strip()
-    elif task.get("wait") == "standalone_scope":
-        d["scope"] = message.strip(" .")
+    if task.get("wait") in ("standalone_customer", "standalone_scope"):
+        from app.services.moses_document_request import billing_reply
+        billing_reply(d,message,task["wait"])
     if not d.get("customer"):
-        return ask(task, "standalone_customer", "I can start an estimate without a job ticket. What customer name should appear on it?")
+        return ask(task, "standalone_customer", "Which customer is this estimate for?")
     if not d.get("scope"):
         return ask(task, "standalone_scope", f"What work should the estimate for {d['customer'].rstrip('.')} cover?")
     # A model followed by a garbled second name can describe one device or two.

@@ -667,6 +667,7 @@ def list_receiving(platform:str,request:Request):
                               'Partially Received' if received > 0 else 'Pending')
             result.append({"po_id":po.get("id"),"po_number":po.get("po_number"),
                            "supplier":po.get("vendor") or po.get("supplier"),
+                           "job_id":po.get("job_id") or "", "job_number":po.get("work_order_number") or po.get("work_order") or "",
                            "description":po.get("description"),"ordered":ordered,
                            "received":received,"outstanding":max(0,round(ordered-received,4)),
                            "receiving_status":receipt_status,"status":po_status})

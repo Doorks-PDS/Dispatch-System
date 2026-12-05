@@ -50,7 +50,73 @@ def door_answer(request, message, upload):
     return dict(answer=answer,navigation=[dict(target="door_records",label="Open Door Records",query=" ".join(query))])
 
 
+def workflow_help(message, role):
+    """Answer questions about using a form before interpreting its nouns as a work order."""
+    text = " ".join(message.lower().replace("’", "'").split()).strip(" .?!")
+    text = re.sub(r"^(?:(?:hey moses|moses|um|uh|hey|so|okay|quick question|please)[, ]+)+", "", text)
+    text = re.sub(r"^(?:(?:can|could) you (?:please )?(?:tell me|explain|remind me)|do you know|i was wondering) ", "", text)
+    if not re.match(r"^(?:how|where|when|who|what|can i|can we|could i|could we|do i|do we|does|is there|walk me through|explain)\b", text):
+        return None
+    # A question about a particular document or customer needs its actual record.
+    if re.search(r"\b(?:JS\d+|RE\d+|PO-?\d+|\d{4}-\d+|did|was|were|has been|this customer's)\b", text, re.I):
+        return None
+    office = role in {"office", "office_admin"}
+    target, label = "", ""
+    if re.search(r"\b(?:invoice|payment|past.due|overdue)\b", text) and "reminder" in text:
+        if re.search(r"\b(?:who|copied|copies|cc|cc'd|recipient)\b", text):
+            answer = ("Automatic reminders go to the invoice recipients. Doorks keeps the original CCs "
+                      "and copies invoice@prioritydoors.com and office@prioritydoors.com.")
+        elif re.search(r"\b(?:disable|stop|pause|enable|turn|off|opt out)\b", text):
+            answer = ("In Accounts Receivable, find the invoice ticket. "
+                      "You can pause that invoice or change reminders for the whole customer.")
+        elif re.search(r"\b(?:when|time|often|automatic|automatically|work|schedule|sent)\b", text):
+            answer = ("Automatic invoice reminders run at 7:00 AM Pacific on eligible days. "
+                      "The customer must be opted in and QuickBooks must show a recent unpaid balance.")
+        else:
+            return None
+        if office:
+            target, label = "accounts_receivable", "Open Accounts Receivable"
+    elif re.search(r"\breceipts?\b", text) and re.search(r"\b(?:split|charges?|items?|categor\w*|break down|breakdown|allocate)\b", text):
+        answer = ("In Receipt Upload, choose the overall expense category. Tap ✦ Moses to read the receipt, "
+                  "then review each charge and change its category if needed. Any remaining amount stays "
+                  "in the overall category. The office authorizes the receipt before it counts as spending.")
+        target, label = "receipt_upload", "Open Receipt Upload"
+    elif re.search(r"\b(?:invoice|estimate|proposal|purchase order|po)\b", text) and re.search(
+        r"\b(?:without (?:a |an |any )?(?:job|ticket)|need (?:a |an )?(?:job|ticket)|standalone|no job ticket)\b", text
+    ):
+        purchase = bool(re.search(r"\b(?:purchase order|po)\b", text))
+        answer = ("A job ticket is optional. To start a purchase order, give Moses the supplier and items."
+                  if purchase else "A job ticket is optional. To start a draft, give Moses the customer and the work to include.")
+    elif re.search(r"\b(?:job|ticket|visit)s?\b", text) and re.search(r"\b(?:move|reschedule)\b", text) and re.match(
+        r"^(?:how (?:can|do|would|should) (?:i|we)|how to|walk me through|explain how)", text
+    ):
+        answer = ("Give Moses the customer or job number, the current visit date and its new date. "
+                  "Moses shows the proposed move for confirmation. You can also open the visit on the calendar.")
+        target, label = "calendar", "Open Calendar"
+    elif re.match(r"^where (?:do|can|should) (?:i|we) ", text) and re.search(r"\b(?:unpaid|outstanding|overdue) invoices?\b", text):
+        answer = "The Accounts Receivable page in Accounting Hub shows unpaid linked invoices, balances and due dates."
+        if office:
+            target, label = "accounts_receivable", "Open Accounts Receivable"
+    elif re.search(r"\b(?:time ?cards?|completion forms?|recommendation forms?|takeoffs?)\b", text) and (
+        re.search(r"\bmoses\b", text) or re.match(r"(?:how (?:can|do|should) i|where (?:can|do) i) (?:fill|dictate|record)", text)
+    ):
+        if re.search(r"\btime ?cards?\b", text):
+            target, label = "time_card", "Open Time Card"
+            answer = "Open Time Card and tap ✦ Moses. Say your start, finish and lunch times, tap Fill times, then check the entries and save."
+        elif "takeoff" in text:
+            answer = "Open Takeoffs and tap ✦ Moses. Enter the measurements or attach the drawing, then review the proposed fields and save."
+        else:
+            answer = ("Open the form for the visit in your To-Do List. Tap ✦ Moses and describe the door, "
+                      "time on site, work, parts and recommendations. Review the entries before saving.")
+    else:
+        return None
+    return dict(answer=answer, navigation=[dict(target=target, label=label)] if target else [])
+
+
 def answer(request, message, upload):
+    help_reply = workflow_help(message, request.state.auth_role) if not upload else None
+    if help_reply:
+        return help_reply
     if re.search(r"\b(?:door records?|opening records?|door history|service history (?:of|for) (?:the |this )?(?:door|opening))\b",message,re.I):
         return door_answer(request,message,upload)
     if upload:

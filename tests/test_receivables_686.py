@@ -33,3 +33,16 @@ def test_manual_reminder_draft_and_confirmation(client, ready, monkeypatch):
     assert not data['enabled']
     client.put(BASE + '/tracker/office-payment/' + number, json={'paid':True})
     assert client.post(url).status_code == 409
+
+
+def test_reminder_wording_and_payment_link():
+    from app.services.pds_invoice_tracker import reminder_copy
+    row=dict(number='JS00042',qb_number='1042',balance='850.00',status='Open',due='2026-12-15',due_in=11)
+    subject,body=reminder_copy(row)
+    assert subject=='Payment reminder · JS00042 · QuickBooks #1042'
+    assert 'December 15, 2026' in body and '$850.00' in body and 'contact our office' in body
+    row.update(status='Past due',due_in=-1,payment_url='https://connect.intuit.com/portal/app/CommerceNetwork/view/example')
+    subject,body=reminder_copy(row)
+    assert subject.startswith('Past due') and 'was due' in body and row['payment_url'] in body
+    row.update(status='Refresh balance',balance='999')
+    assert '$999' not in reminder_copy(row)[1]

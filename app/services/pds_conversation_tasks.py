@@ -85,7 +85,13 @@ def suggested_intent(message):
     return kind,fields
 
 
+from app.services import moses_document_request as document_request
+
+
 def intent(message):
+    creation = document_request.explicit_kind(message)
+    if creation:
+        return creation
     from app.routers.timeoff import holiday_command
     if holiday_command(message):
         return "holiday"
@@ -485,24 +491,6 @@ def sick(request, t, m, commit):
     ) + f" {label}. {row['status'].capitalize()} sick leave · request {row['id']}."
 
 
-def standalone_requested(task, message, open_job, request=None):
-    if task.get("standalone"):
-        return True
-    if re.search(r"\b(?:standalone|(?:no|without) (?:a )?job(?: number| ticket)?|don.t have a job number)\b",message,re.I):
-        return True
-    from app.services.moses_visit_tasks import named_scope_estimate, WORK
-    customer_first = re.search(r"\b(?:estimate|quote|proposal) for (?!this |that |the job |job |ticket )(.+?)\s+to\s+" + WORK + r"\b", message, re.I)
-    if not open_job and not task.get("job") and not schedule.NUMBER.search(message) and (named_scope_estimate(message, request) or customer_first):
-        return True
-    if (request is None or request.state.auth_role in {"office","office_admin"}) and not (open_job or task.get("job") or schedule.NUMBER.search(message) or schedule.DAY.search(message)):
-        named = re.search(r"\b(?:estimate|quote|proposal) for (.+?)[.!?]*$",message,re.I)
-        if named and not re.search(r"\b(?:job|visit|ticket|appointment|dispatch|recommendation|this|that)\b",named[1],re.I):
-            return True
-    explicit_customer = re.search(r"\bnew (?:estimate|quote|proposal) for (?!this |the current |the open |the job |job |ticket )", message, re.I)
-    return bool(re.search(r"\bnew (?:estimate|quote|proposal)\b",message,re.I) and not (task.get("job") or (open_job and not explicit_customer)
-                or schedule.NUMBER.search(message) or schedule.DAY.search(message)))
-
-
 def handle(request, payload):
     ctx = payload.task_context
     m = clean(payload.message)
@@ -734,8 +722,11 @@ def handle(request, payload):
             kind="business_email"
         if t and t["kind"]=="delivery" and upload and kind=="attachment":
             kind="delivery"
-        reopen = re.fullmatch(r"(?:please )?(?:open|show|review)(?: me)? (?:the |that |my )?(?:estimate|quote)(?: draft)?[.!?]?", m, re.I)
-        last_card = state.get("last", {}).get("standalone_estimate")
+        previous_answer=state.get("last", {})
+        card_kind="invoice" if previous_answer.get("standalone_invoice") else "estimate"
+        last_card=previous_answer.get("standalone_"+card_kind)
+        names="invoice" if card_kind=="invoice" else "(?:estimate|quote)"
+        reopen=re.fullmatch(r"(?:please )?(?:open|show|review)(?: me)? (?:the |that |my )?"+names+r"(?: draft)?[.!?]?",m,re.I)
         revision = re.fullmatch(r"(?:please )?(?:change|set|update|correct) (?:the )?(customer(?: name)?|(?:site )?address|terms|scope)(?: (?:to|is)|:)\s+(.+)", m, re.I)
         revision = revision or re.fullmatch(r"(?:the |jobsite |site )?(address|terms)(?: is| are|:)\s+(.+)",m,re.I)
         augmented = spoken.refine_scope(m,last_card["scope"]) if last_card and not kind else None
@@ -747,13 +738,14 @@ def handle(request, payload):
                 field = revision[1].lower()
                 key = "customer" if field.startswith("customer") else "address" if "address" in field else "terms" if field == "terms" else "scope"
                 card[key] = revision[2].strip()
-            answer = {"answer": "\n".join(filter(None, [f"Estimate for {card['customer']}", card.get("address"), card["scope"]])),
-                      "standalone_estimate": card, "reopen_estimate": bool(reopen),
+            answer = {"answer": "\n".join(filter(None, [f"{card_kind.title()} draft for {card['customer']}", card.get("address"), card["scope"]])),
+                      "standalone_"+card_kind: card, "reopen_"+card_kind: bool(reopen),
                       "workspace": "pds", "task_version": state["version"]+1, "navigation": [], "matches": []}
-            from app.services import pds_estimate_intake as intake
-            details = state["last"].get("estimate_review") if reopen else None
-            answer["estimate_review"] = details or intake.review_details(request, card)
-            answer["answer"] = intake.summary(card, answer["estimate_review"])
+            if card_kind=="estimate":
+                from app.services import pds_estimate_intake as intake
+                details = previous_answer.get("estimate_review") if reopen else None
+                answer["estimate_review"] = details or intake.review_details(request, card)
+                answer["answer"] = intake.summary(card, answer["estimate_review"])
             state.update(last=answer, version=answer["task_version"])
             state["receipts"][ctx.turn] = {"input": fingerprint, "response": answer}
             state["receipts"] = dict(list(state["receipts"].items())[-12:])
@@ -781,8 +773,6 @@ def handle(request, payload):
             r"(?:please )?(?:schedule|move|reschedule) (?:it|that visit) (?:for|to) (.+)", m, re.I))
         if move_correction:
             kind = ""
-        if t and t["kind"] == kind == "move" and not moves.refers_to_pending_move(m):
-            t = None
         if t and t["kind"] == kind == "schedule" and (dispatch_request.is_assignment(m) or dispatch_request.NOTE_COMMAND.match(m)):
             # A complete new command supersedes the prior crew, order and shortlist.
             t = None
@@ -792,6 +782,8 @@ def handle(request, payload):
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
         schedule_answer = t and t["kind"] in {"calendar_placement", "warranty_callback", "schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_account", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
+        if t and t.get("standalone") and t.get("wait") and not re.match(r"^(?:what|who|show|when|list)\b",m,re.I):
+            schedule_answer=True
         if t and t.get("wait")=="job" and (schedule.DAY.search(m) or not re.match(r"^(?:who|what|where|show|list)\b",m,re.I)):
             schedule_answer=True
         if lookup and not dialogue.WHY.fullmatch(m) and not dialogue.RECAP.fullmatch(m) and not dialogue.CANCEL.fullmatch(m) and not answering_email and not schedule_answer and (not t or t.get("wait") != "job" or not schedule.DAY.search(m) and not state.get("schedule")):
@@ -882,6 +874,7 @@ def handle(request, payload):
         cancel = bool(dialogue.CANCEL.fullmatch(m))
         mail_draft_id = None
         mail_matches = []
+        invoice_editor = None
         standalone_card = None
         office_card = None
         sources = []
@@ -1067,11 +1060,17 @@ def handle(request, payload):
                 elif t["kind"] == "schedule":
                     from app.services.moses_visit_tasks import schedule_crew
                     answer=schedule_crew(request,t,m,confirm)
-                elif t["kind"] == "estimate" and standalone_requested(t,m,ctx.job_id,request):
+                elif t["kind"] in {"estimate","invoice","purchase_order"} and document_request.use_editor(t,m,ctx.job_id):
                     from app.services.moses_visit_tasks import standalone
                     t["standalone"]=True
                     t.pop("job",None)
-                    answer=standalone(request,t,m)
+                    if t["kind"]=="estimate":
+                        answer=standalone(request,t,m)
+                    elif t["kind"]=="invoice":
+                        answer=document_request.standalone_invoice(request,t,m)
+                        invoice_editor=t.pop("standalone_invoice",None)
+                    else:
+                        answer=document_request.standalone_po(request,t,m)
                 elif t["kind"] in {"sales_tax", "tax_calculation", "employee_activity"}:
                     from app.services.moses_data_center import answer as data_center_answer
                     answer, navigation = data_center_answer(request,t["kind"],m,t)
@@ -1196,6 +1195,8 @@ def handle(request, payload):
             response["task_decision"]=spoken.decision(t)
         if switched:
             response["answer"] += f"\nSay “resume {dialogue.TASK_NAMES.get(previous_kind, previous_kind)}” to return to your previous task."
+        if invoice_editor:
+            response["standalone_invoice"]=invoice_editor
         if standalone_card:
             from app.services import pds_estimate_intake as intake
             response["standalone_estimate"]=standalone_card

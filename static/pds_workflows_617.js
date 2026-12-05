@@ -404,7 +404,7 @@
     const controls=node('div','','pds-day-reminders'),mic=node('button','','btn'),apply=node('button','Fill times','btn');
     const transcript=node('textarea','','input');transcript.rows=2;transcript.placeholder='Start, finish and lunch times';transcript.setAttribute('aria-label','Spoken time card');
     const status=node('small','','hint');status.setAttribute('role','status');
-    const summary=node('summary','✦ Moses Assistant','btn');
+    const summary=node('summary','✦ Moses','btn pds-moses-tool');summary.title='Fill time card';
     const body=node('div','','pds-dictation-body');
     controls.append(mic,apply);body.append(controls,transcript,status);host.append(summary,body);
     const recorder=record({button:mic,textarea:transcript,status,controls,action:apply,active:()=>host.isConnected && host.open,idleLabel:'Dictate time card',readyLabel:'Record more',onState:mode=>{apply.disabled=!['idle','ready'].includes(mode);}});

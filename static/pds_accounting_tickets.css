@@ -31,3 +31,8 @@
 .pds-ledger-filters>div:first-child label {font-size:13px}
 .pds-ledger-filters>div:first-child label[hidden] {display:none}
 .pds-ledger-filters>div:first-child .input {width:auto;max-width:100%;font-size:13px;min-height:32px}
+.pds-report-tile{white-space:normal;text-align:left;padding:10px 12px}
+.pds-report-tile strong{display:block;font-size:1.2rem;font-variant-numeric:tabular-nums}
+.pds-report-tile small{display:block;color:#526358}
+.pds-period-modes{display:flex;flex-wrap:wrap;gap:.25rem}
+.pds-period-modes button[aria-pressed=true]{background:#e8f0ed;border-color:#91aea0;color:#224537}

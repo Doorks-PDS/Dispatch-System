@@ -80,6 +80,13 @@ class ResendBody607Tests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, status)
         self.assertEqual(len(self.calls), before)
 
+    def test_automatic_copies_fit_alongside_a_full_original_recipient_list(self):
+        recipients=['one@example.test', 'two@example.test']
+        copies=[f'cc{i}@example.test' for i in range(10)]
+        internal=('invoice@prioritydoors.com','office@prioritydoors.com')
+        self.send({**self.message, 'to':recipients, 'cc':copies}, extra_cc=internal)
+        self.assertEqual(json.loads(self.calls[-1].data)['cc'],[*copies,*internal])
+
     def test_multiline_body_reaches_provider_unchanged_with_attachment_and_idempotency(self):
         for text in (self.message['text'], 'First paragraph.\r\n\r\nSecond paragraph.',
                      'Line one\n\tIndented detail — café', 'Single line stays valid.'):

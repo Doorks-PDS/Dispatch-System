@@ -424,18 +424,17 @@ def confirmed_ref(request, record, number):
     return ref
 
 
+INVOICE_PAY_URL = re.compile(r"https://connect\.intuit\.com/portal/app/CommerceNetwork/view/[A-Za-z0-9_-]+(?:\?[A-Za-z0-9_&=%.-]+)?")
+
+
 def setup_invoice(request, number, pay_url):
     from app.services import pds_qbwc as desktop
 
     number = clean(number, 48).upper()
-    if pay_url:
-        if not re.fullmatch(
-            r"https://connect\.intuit\.com/portal/app/CommerceNetwork/view/[A-Za-z0-9_-]+(?:\?[A-Za-z0-9_&=%.-]+)?",
-            pay_url,
-        ):
-            raise HTTPException(
-                422, "Paste the invoice-specific QuickBooks Pay Now link from the issued invoice."
-            )
+    if pay_url and not INVOICE_PAY_URL.fullmatch(pay_url):
+        raise HTTPException(
+            422, "Paste the invoice-specific QuickBooks Pay Now link from the issued invoice."
+        )
     with directory.profile(request) as (path, record):
         ref = confirmed_ref(request, record, number)
         doc = request.app.state.documents_store.get_document(number + ".pdf") or {}
@@ -753,7 +752,6 @@ def consume(request, record, session, response, hresult):
                        settled_amount=settled_amount(ret, amount, payments))
             from app.services.pds_materials_deposit import apply_payment
             apply_payment(request, record, row)
-            request.state.invoice_balance_refreshed=(row["scope"],row["number"])
         else:
             lid = ret.findtext("ListID")
             if (

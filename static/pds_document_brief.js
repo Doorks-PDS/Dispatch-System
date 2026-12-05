@@ -12,11 +12,12 @@ window.PdsDocumentBrief = (() => {
     review.className='doc-brief-content';
     review.append(chat,history,summary);
     let renderPaperwork=null;
-    const disclosure=button('✦ Moses · Field paperwork',()=>{
+    const disclosure=button('✦ Moses',()=>{
       window.PDSOfficePanels('Moses · Field paperwork',panel=>panel.append(review));
       if(!ready)refresh();
       else if(renderPaperwork)renderPaperwork();
     });
+    disclosure.classList.add('pds-moses-tool');disclosure.title='Review field paperwork';
     disclosure.setAttribute('aria-haspopup','dialog');
     host.append(status,billing,disclosure);
     function selection(){

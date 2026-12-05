@@ -55,7 +55,7 @@ def check(base,chrome,shots):
         p.get_by_role('button',name='Reported labor & parts').click()
         expect(p.locator('.drawer').last).to_contain_text('Crew · 2 hr')
         p.locator('.drawer-close').last.click()
-        p.get_by_role('button',name='Moses · Field paperwork',exact=False).click()
+        p.get_by_title('Review field paperwork',exact=True).click()
         expect(p.locator('.drawer').last).to_contain_text('Sam Service')
         expect(p.locator('.drawer').last).not_to_contain_text('threshold')
         p.locator('.drawer-close').last.click()

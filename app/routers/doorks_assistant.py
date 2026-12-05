@@ -1572,6 +1572,11 @@ def chat_schedule(request: Request, day: str, mode: Literal["day","week"]="day",
 def chat(payload: Message, request: Request):
     platform = allowed(request)
     if platform == 'pds':
+        if not payload.task_context:
+            from app.services.pds_office_review import workflow_help
+            guide = workflow_help(payload.message, request.state.auth_role)
+            if guide:
+                return {**guide, "read_only": True, "workspace": platform, "matches": []}
         if re.fullmatch(r"(?:what (?:phone|call) requests came in|(?:open|show|review|list)(?: me)? (?:the |our |recent |confirmed )*(?:moses receptionist|phone requests|phone intake|caller requests|receptionist desk))[?!. ]*", payload.message.strip(), re.I):
             from app.routers.pds_phone_intake import office_status
             status = office_status(request)

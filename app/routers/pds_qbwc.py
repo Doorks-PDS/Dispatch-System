@@ -78,11 +78,8 @@ async def service(request: Request):
         xml = await run_in_threadpool(desktop.exchange, request, bytes(data))
     except (ParseError, ValueError):
         raise HTTPException(400, 'Invalid Web Connector request') from None
-    from starlette.background import BackgroundTask
-    from app.services.pds_invoice_tracker import send_after_sync
-    refreshed=getattr(request.state,'invoice_balance_refreshed',None)
-    task=BackgroundTask(send_after_sync,request,*refreshed) if refreshed else None
-    return Response(xml, media_type='text/xml', headers=PRIVATE, background=task)
+    return Response(xml, media_type='text/xml', headers=PRIVATE)
+
 
 DirectoryKind = Literal['customers', 'suppliers', 'vendors']
 DocumentKind = Literal['invoice', 'supplier_po']
@@ -441,11 +438,7 @@ def reminder_draft(number: str, request: Request):
         raise HTTPException(413, 'Invoice exceeds the email attachment limit.')
     ident = uuid4().hex
     file = mail.files.save(request, ident, filename, path.read_bytes())
-    subject = f"Payment reminder · QuickBooks #{reference} · PDS {number}"
-    body = f"Hello,\n\nWe’re following up on QuickBooks invoice #{reference} (PDS {number})."
-    if row['due']:
-        body += f" The due date is {row['due']}."
-    body += " A copy is attached. Please let us know if you have any questions.\n\nPriority Door Systems"
+    subject, body = invoices.reminder_copy(row)
     draft = mail.Draft(to='; '.join(row['to']), cc='; '.join(row['cc']),
                        subject=subject, body=body, attachment_ids=[file['id']])
     return {'id': mail.save(request, ident, draft, reminder={

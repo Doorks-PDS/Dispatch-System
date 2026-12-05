@@ -55,6 +55,7 @@ def check(base,chrome,screenshots):
         p.get_by_role('button',name='Preview readback').click()
         expect(p.locator('[data-readback]')).to_contain_text('Ask for caller, callback')
         expect(p.locator('[data-readback]')).to_contain_text('Practice only. No ticket created.')
+        p.get_by_role('button',name='Close Practice a call').click()
         p.get_by_role('button',name='Business Hub',exact=False).first.click()
         for _ in range(2):p.get_by_text('Customers & Contacts',exact=True).filter(visible=True).last.click()
         p.get_by_role('button',name='Open customer Billing Fixture').click()

@@ -52,3 +52,18 @@ dialog[aria-label="Tablet session"] .btn {margin:4px}
 
 .pds-van-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-top: .6rem; }
 .pds-van-actions > button { flex: 0 1 auto; width: auto; margin: 0; }
+
+/* Shared entry point for form assistance, including native disclosure controls. */
+.btn.pds-moses-tool, .pds-office-intake summary.btn.pds-moses-tool {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: fit-content; min-height: 44px; padding: 0 14px;
+  border: 1px solid #d46b19; border-radius: 9px;
+  background: #ff923f; color: #321901; font-weight: 700;
+  list-style: none; cursor: pointer; white-space: nowrap;
+}
+.btn.pds-moses-tool:hover, details[open] > .btn.pds-moses-tool {background: #f0822d}
+.btn.pds-moses-tool:focus-visible {outline: 3px solid #215f8a; outline-offset: 2px}
+summary.pds-moses-tool::-webkit-details-marker {display: none}
+.pds-receipt-charges {margin: 14px 0; padding: 12px; border: 1px solid #d8e1db; border-radius: 10px}
+.pds-receipt-charges header {display: flex; gap: 12px; align-items: center; justify-content: space-between}
+.pds-receipt-charges p:empty {display: none}

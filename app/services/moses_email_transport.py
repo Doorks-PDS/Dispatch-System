@@ -122,7 +122,18 @@ def delivery_receipt(result):
     return {'transport': 'smtp', 'delivery_status': 'submitted_to_provider'}
 
 
-def send_resend_attachment(message, attachment, filename, mime, *, idempotency_key):
+def merged_cc(to, copies, extra=()):
+    seen = {addr.strip().casefold() for addr in to}
+    result = []
+    for addr in (*copies, *extra):
+        key = addr.strip().casefold()
+        if key and key not in seen:
+            result.append(addr.strip())
+            seen.add(key)
+    return result
+
+
+def send_resend_attachment(message, attachment, filename, mime, *, idempotency_key, extra_cc=()):
     """Send a published original through Resend after approved portal validations.
 
     Returns provider acceptance ID, not inbox delivery. The caller passes a stable
@@ -191,7 +202,8 @@ def send_resend_attachment(message, attachment, filename, mime, *, idempotency_k
     cc_recipients = addresses(message.get('cc', []), 'CC')
     if len(recipients) + len(cc_recipients) > 12:
         raise EmailNotSentError(422, 'Too many email recipients')
-    cc_recipients = [x for x in cc_recipients if x.casefold() not in {r.casefold() for r in recipients}]
+    # Additional server-configured copies are independent of the composer's recipient slots.
+    cc_recipients = merged_cc(recipients, cc_recipients, addresses(list(extra_cc), 'CC'))
     reply_to = header('reply_to')
     if not _email(reply_to) or _email(reply_to) != reply_to:
         raise EmailNotSentError(422, 'Invalid Reply-To')
