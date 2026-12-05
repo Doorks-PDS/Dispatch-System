@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import logging
 import os
 from app.services.pds_roles import effective_role
 from pathlib import Path
@@ -36,6 +37,7 @@ except Exception:
         _resolve_form_path = None  # type: ignore
     _get_form_path = None  # type: ignore
 
+from app.services.pds_job_log import office_day as job_log_office_day
 from app.services.calendar_store import CalendarStore
 from app.services.legacy_store import LegacyStore
 from app.routers.pds_purchase_orders import router as pds_purchase_orders_router
@@ -201,6 +203,8 @@ app.state.require_key = require_key
 app.state.calendar_store = CalendarStore(PROJECT_ROOT)
 app.state.legacy_store = LegacyStore(PROJECT_ROOT)
 app.state.calendar_store.legacy_store = app.state.legacy_store
+logging.getLogger("uvicorn.error").info("PDS Job Log next dispatch number: %s",
+    app.state.calendar_store.preview_next_job_number("dispatch", job_log_office_day()))
 app.state.notifications_store = NotificationsStore(PROJECT_ROOT)
 app.state.timecards_store = TimeCardsStore(PROJECT_ROOT)
 app.state.employees_store = EmployeesStore(PROJECT_ROOT)
@@ -498,7 +502,7 @@ def atlas_chat(payload: ChatRequest, x_api_key: Optional[str] = Header(default=N
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "6.93"}
+    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "6.94"}
 
 # PRIO Coin admin-only *prototype*: browser-session illustration, not financial records.
 @app.get('/pds/prio-coin-preview', response_class=HTMLResponse, include_in_schema=False)

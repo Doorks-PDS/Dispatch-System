@@ -3,10 +3,11 @@ import csv
 import hashlib
 import json
 import re
+from uuid import UUID
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 
-from app.routers.pds_scheduling import _dispatcher
+from app.routers.pds_scheduling import _dispatcher, _identity
 from app.services import pds_job_log as log
 
 
@@ -18,6 +19,13 @@ def valid_month(month):
     if not re.fullmatch(r"20[0-9]{2}-(?:0[1-9]|1[0-2])", value):
         raise HTTPException(422, "Choose a month between 2000 and 2099.")
     return value
+
+
+@router.post("/reserve/{intake_id}")
+def reserve(request: Request, intake_id: UUID):
+    user, _ = _identity(request)
+    key = f"{user['id']}:{intake_id}"
+    return {"job_number": request.app.state.calendar_store.reserve_dispatch_number(key)}
 
 
 @router.get("")

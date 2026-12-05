@@ -1,4 +1,8 @@
 """Monthly PDS dispatch register. Stored atomically with the ticket and number counter."""
+from collections import Counter
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import csv
 import io
 import re
@@ -21,35 +25,107 @@ def month_of(number, fallback):
 
 def snapshot(job):
     keys = ("customer", "customer_id", "caller_name", "caller_contact_id", "contact", "contact_id", "address", "created_by")
-    return {**{k: job.get(k, "") for k in keys}, "job_number": job["job_number"],
-            "description": job.get("job_notes") or job.get("description", ""),
-            "entered_by": job.get("created_by_name") or job.get("created_by", "")}
+    row = {k: str(job.get(k) or "").strip() for k in keys}
+    row.update(job_number=job["job_number"], description=job.get("job_notes") or job.get("description") or "",
+               entered_by=job.get("created_by_name") or row["created_by"])
+    if not row["caller_name"]:
+        row.update(caller_name=row["contact"], caller_contact_id=row["contact_id"])
+    return row
 
 
-def record(data, job):
+def entry_key(log, job):
+    number = reference(job["job_number"]) or job["job_number"]
+    entry = log.get(number)
+    if not entry or entry.get("job_id") == job["id"]:
+        return number
+    return f"{number}:{job['id']}"
+
+
+def record(data, job, day=None):
+    log = data.setdefault("job_log", {})
     number = job["job_number"]
-    day = office_day()
-    data.setdefault("job_log", {})[reference(number) or number] = {
-        **snapshot(job), "job_id": job["id"], "month": month_of(number, day),
-        "logged_date": day, "source": "dispatch"}
+    if day is None:
+        day = office_day()
+    log[entry_key(log, job)] = {**snapshot(job), "job_id": job["id"], "month": month_of(number, day),
+                                "logged_date": day, "source": "dispatch"}
+
+
+def intake_date(job):
+    for key in ("created_at", "date"):
+        try:
+            when = datetime.fromisoformat(str(job.get(key) or ""))
+        except ValueError:
+            continue
+        if when.tzinfo:
+            when = when.astimezone(ZoneInfo("America/Los_Angeles"))
+        return when.date().isoformat()
+    return ""
+
+
+def compile_current(data):
+    """Backfill from actual calendar tickets, without allocating or renumbering jobs."""
+    log = data.setdefault("job_log", {})
+    candidates = []
+    for job in data["jobs"]:
+        if not isinstance(job, dict) or not job.get("id") or not job.get("job_number"):
+            continue
+        if (job.get("platform") or "pds") != "pds" or (job.get("kind") or "dispatch") != "dispatch":
+            continue
+        if not reference(job["job_number"]) and not intake_date(job):
+            continue
+        candidates.append(job)
+    numbers = Counter(reference(j["job_number"]) or j["job_number"] for j in candidates)
+    for job in candidates:
+        number = reference(job["job_number"]) or job["job_number"]
+        job["pds_register"] = True
+        if not job.get("caller_name") and job.get("contact"):
+            job.update(caller_name=job["contact"], caller_contact_id=job.get("contact_id") or "")
+        previous = log.get(number, {})
+        if previous.get("source") == "csv" and numbers[number] == 1:
+            # A single matching ticket can open from the original worksheet row.
+            log[number] = {**previous, "job_number": job["job_number"], "job_id": job["id"], "source": "dispatch",
+                           "csv_fields": {k: v for k, v in previous.items() if k in COLUMNS}}
+        key = entry_key(log, job)
+        if key not in log:
+            record(data, job, intake_date(job))
+    return len(candidates)
+
+
+def live_snapshot(entry, job):
+    fresh = snapshot(job)
+    for key, value in entry.get("csv_fields", {}).items():
+        if not fresh.get(key) and key != "logged_date":
+            fresh[key] = value
+    return fresh
 
 
 def entries(data, month):
     jobs = {job["id"]: job for job in data["jobs"] if job.get("id")}
-    rows = []
+    groups = {}
     for entry in data.get("job_log", {}).values():
         if entry["month"] != month:
             continue
         row = dict(entry)
         job = jobs.get(entry.get("job_id"))
-        if job and job.get("job_number") == entry["job_number"] and job.get("kind") == "dispatch":
-            row.update(snapshot(job), status=job.get("status", ""))
+        if job and job.get("job_number") == entry["job_number"] and (job.get("kind") or "dispatch") == "dispatch":
+            row.update(live_snapshot(row, job), status=job.get("status", ""))
         else:
             row.pop("job_id", None)
-        rows.append(row)
+        if not row.get("caller_name") and row.get("contact"):
+            row.update(caller_name=row["contact"], caller_contact_id=row.get("contact_id", ""))
+        number = reference(row["job_number"]) or row["job_number"]
+        groups.setdefault(number, []).append(row)
+    rows = []
+    for same_number in groups.values():
+        # Old records can share a number. Keep every original ticket accessible under one reference.
+        same_number.sort(key=lambda r: (bool(r.get("job_id")), r.get("logged_date") or ""), reverse=True)
+        first, *others = same_number
+        if others:
+            first["other_records"] = others
+        rows.append(first)
     def sequence(row):
         standard = reference(row["job_number"])
-        return int(standard.split("-")[1]) if standard else 0
+        return (int(standard.split("-")[1]) if standard else 0, row.get("logged_date") or "", row.get("job_number") or "")
     return sorted(rows, key=sequence, reverse=True)
 
 

@@ -315,7 +315,8 @@ def update_job(request: Request, job_id: str, payload: JobUpdate, x_api_key: Opt
     if 'invoice_email' in payload.model_fields_set:
         _site_billing_email(request, payload.invoice_email or '')
     try:
-        job = _store(request).update_job(job_id, {**payload.dict(exclude_unset=True), **editor_fields(request)})
+        job = _store(request).update_job(job_id, {**payload.dict(exclude_unset=True), **editor_fields(request),
+            "_pds_update": request.session.get("active_platform") == "pds"})
         return {"ok": True, "job": display_jobs(request, [job])[0]}
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")

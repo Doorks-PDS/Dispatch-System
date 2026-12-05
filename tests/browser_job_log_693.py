@@ -1,11 +1,16 @@
-"""Exercise the office handoff from the worksheet to live dispatch on desktop and phone."""
+"""Exercise compiled history and reserved dispatch numbers on desktop and phone."""
 from browser_moses_office_662 import FIXTURE_SERVER, run_fixture, sync_playwright
 from playwright.sync_api import expect
 
 SERVER = FIXTURE_SERVER.replace("import uvicorn", """import uvicorn
 from app.services import pds_job_log
 pds_job_log.office_day=lambda:'2026-12-05'
-""")
+""").replace("uvicorn.run(app,", """s.calendar_store.create_job(dict(kind='dispatch',date='2026-12-01',job_number='1226-23',customer='Earlier customer',contact='J Morgan',job_notes='Repair closer'))
+data=s.calendar_store._load()
+data.pop('job_log_compiled',None)
+s.calendar_store._save(data)
+s.calendar_store._ensure_schema()
+uvicorn.run(app,""")
 
 
 def check(base, chrome, screenshots):
@@ -24,42 +29,36 @@ def check(base, chrome, screenshots):
         page.get_by_role("button",name="Job Log",exact=True).click()
         root=page.locator(".jl-page")
         expect(root.get_by_text("December 2026")).to_be_visible()
-        root.get_by_text("Import starting CSV").click()
-        box=page.locator(".jl-import")
-        box.get_by_label("Starting job log CSV").set_input_files({"name":"dec.csv","mimeType":"text/csv",
-            "buffer":b"Job #,Customer,Description,Called in by,Entered by\n12-26-041,Example Properties,Check closer,J Morgan,R Lee\n"})
-        expect(box.get_by_text("1 job to import",exact=False)).to_be_visible()
-        box.get_by_role("button",name="Complete one-time import").click()
-        expect(box.get_by_text("Import complete")).to_be_visible()
-        page.locator(".drawer-close:visible").last.click()
-        expect(root.get_by_text("Next #1226-42")).to_be_visible()
-        expect(root.get_by_role("button",name="Import starting CSV")).to_be_hidden()
-        root.get_by_role("button",name="1226-41").click()
+        expect(root.get_by_role("button",name="Import starting CSV")).to_have_count(0)
+        expect(root.get_by_text("Next #1226-24")).to_be_visible()
+        refs=root.locator("tbody tr td:first-child button").all_text_contents()
+        assert refs==["1226-23","1226-2","1226-1"], refs
+        root.get_by_role("button",name="1226-23").click()
         expect(page.locator(".jl-details")).to_contain_text("J Morgan")
-        expect(page.get_by_role("button",name="Open dispatch ticket")).to_have_count(0)
+        expect(page.get_by_role("button",name="Open dispatch ticket")).to_be_visible()
         page.locator(".drawer-close:visible").last.click()
         root.get_by_role("button",name="← Calendar").click()
         page.get_by_role("button",name="New Intake",exact=True).click()
         page.get_by_role("button",name="New Dispatch",exact=True).click()
         intake=page.locator(".pds-office-intake")
         intake.locator("#nj_customer").fill("Alexandria Properties")
-        intake.get_by_label("Called in by",exact=True).fill("Dana Example")
-        intake.get_by_label("Use caller as on-site contact").check()
-        expect(intake.locator("#nj_contact")).to_have_value("Dana Example")
+        expect(intake.locator("#nj_job_number")).to_have_value("1226-24")
+        assert intake.locator("#nj_job_number").evaluate("el=>el.readOnly")
+        expect(intake.get_by_label("Called in by",exact=True)).to_be_hidden()
         intake.locator("#nj_contact").fill("Site Manager")
-        expect(intake.get_by_label("Use caller as on-site contact")).not_to_be_checked()
-        assert not intake.locator("#nj_job_number").evaluate("el=>el.required")
+        intake.get_by_label("Different caller").check()
+        intake.get_by_label("Called in by",exact=True).fill("Dana Example")
         intake.get_by_role("button",name="Save",exact=True).click()
         intake.get_by_role("button",name="Save to Open Work").click()
         expect(intake).to_have_count(0)
         page.locator("#navEstimateInvoice").evaluate("b=>b.click()")
         page.locator("#pdsBusinessCards").get_by_text("Job Log",exact=True).click()
-        expect(root.get_by_text("Next #1226-43")).to_be_visible()
+        expect(root.get_by_text("Next #1226-25")).to_be_visible()
         for width in (1440,390,320):
             page.set_viewport_size({"width":width,"height":900})
             assert root.evaluate("el=>el.scrollWidth<=el.clientWidth+2"),width
             assert root.locator("table").bounding_box()["width"]<=width
-        root.get_by_role("button",name="1226-42").click()
+        root.get_by_role("button",name="1226-24").click()
         info=page.locator(".jl-details")
         expect(info).to_contain_text("Site Manager")
         expect(info).to_contain_text("Jason QA")
@@ -68,19 +67,23 @@ def check(base, chrome, screenshots):
         page.locator(".drawer-close:visible").last.click()
         page.get_by_role("button",name="Open dispatch ticket").click()
         expect(page.locator(".pds-office-ticket").last).to_contain_text("Alexandria Properties")
+        page.locator(".pds-office-ticket").last.get_by_role("button",name="Edit",exact=True).click()
+        expect(page.locator("#ej_job_number")).to_have_value("1226-24")
+        assert page.locator("#ej_job_number").evaluate("el=>el.readOnly")
+        page.locator(".drawer-close:visible").last.click()
         page.locator(".drawer-close:visible").last.click()
         page.locator(".drawer-close:visible").last.click()
         root.get_by_label("Next month").click()
         expect(root.get_by_text("January 2027")).to_be_visible()
         expect(root.get_by_text("Next #0127-1")).to_be_visible()
         root.get_by_label("Previous month").click()
-        expect(root.get_by_role("button",name="1226-41")).to_be_visible()
+        expect(root.get_by_role("button",name="1226-23")).to_be_visible()
         root.get_by_role("button",name="← Business Hub").click()
         page.locator("#headerCalendarBtn").evaluate("b=>b.click()")
         expect(page.locator("#workspaceActions").get_by_role("button",name="Job Log")).to_be_visible()
         assert not errors,errors
         browser.close()
-        print("Verified one-time import, monthly numbering, caller/contact links, desktop and mobile dispatch.")
+        print("Verified monthly compilation, read-only numbering, caller override and linked tickets on desktop and phone.")
 
 
 if __name__=="__main__":

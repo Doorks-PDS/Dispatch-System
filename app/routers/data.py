@@ -1,5 +1,5 @@
 from __future__ import annotations
-from app.services.job_history import display_jobs
+from app.services.job_history import display_jobs, editor_fields
 from app.services import pds_desktop_references, pds_service_history
 from decimal import Decimal, InvalidOperation
 
@@ -288,6 +288,7 @@ def promote_legacy_job(
     date: Optional[str] = None,
     kind: Optional[str] = None,
     job_number: Optional[str] = None,
+    intake_id: uuid.UUID | None = None,
 ):
     _require_key(request, x_api_key)
     legacy = _legacy(request)
@@ -311,7 +312,18 @@ def promote_legacy_job(
         "office_notes": row.get("work_performed") or "",
         "job_number": str(job_number or "").strip(),
     }
-    job = cal.create_job(payload)
+    desk_key = ""
+    if request.session.get("active_platform") == "pds":
+        from app.routers.pds_scheduling import _identity
+        user, _ = _identity(request)
+        editor = editor_fields(request)
+        payload.update(pds_register=True, created_by=user["id"], created_by_name=editor.get("last_modified_by_name",""))
+        if intake_id:
+            desk_key = f"{user['id']}:{intake_id}"
+    try:
+        job = cal.create_job(payload, desk_key=desk_key, desk_digest=f"legacy:{record_id}:{payload['kind']}:{payload['date']}")
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from error
     return {"ok": True, "job": job}
 
 

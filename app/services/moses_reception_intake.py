@@ -110,6 +110,7 @@ def advance(request, task, message, confirm):
         # The operator approves the exact fields in the reviewed draft.
         editor=editor_fields(request)
         from app.services.pds_job_log import directory_links
+        fields.pop("job_number", None)
         directory_links(getattr(request.app.state, "crm_store", None), fields)
         job=request.app.state.calendar_store.create_job({**fields,**editor,"pds_register":True,"kind":task["entry_kind"],
             "created_by":editor["last_modified_by"],"created_by_name":editor["last_modified_by_name"]},intake_id=task["id"])
@@ -222,6 +223,8 @@ def advance(request, task, message, confirm):
     named = re.search(r"\b(?:call from|phone with)\s+([\w’'-]+(?: [\w’'-]+){0,2}?)(?=[,.;]| at | from | who | about | said |$)", message, re.I)
     if named:
         new.setdefault("caller_name", named[1].strip())
+    new.pop("job_number", None)
+    fields.pop("job_number", None)
     owners=[]
     if is_call_relay(message) or new.get("caller_name") or new.get("contact") or (waiting=="customer" and fields.get("contact")):
         probe=dict(fields,**new)
@@ -252,7 +255,7 @@ def advance(request, task, message, confirm):
     values=[f"{fields['customer']} · {fields['address']}",fields["job_notes"]]
     if fields.get("job_number"):
         values.insert(0,"Job #"+fields["job_number"])
-    if fields.get("caller_name"):
+    if fields.get("caller_name") and directory.key(fields["caller_name"]) != directory.key(fields.get("contact")):
         values.append("Called in by " + fields["caller_name"])
     contact=" · ".join(fields[k] for k in ("contact","phone","email") if fields.get(k))
     if contact:

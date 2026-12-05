@@ -4552,8 +4552,24 @@
     return data.jobs || [];
   }
 
-  async function apiPromoteLegacyJob(recordId, dateValue, jobNumber = "") {
+  function reserveIntakeNumber(input, key) {
+    input.readOnly=true;
+    input.value='';
+    input.placeholder='Assigning job number…';
+    let pending;
+    function ready() {
+      if(!pending)pending=fetchJSON('/pds-job-log/reserve/'+encodeURIComponent(key),{method:'POST'})
+        .then(result=>{input.value=result.job_number;return result.job_number;})
+        .catch(error=>{pending=null;input.placeholder='Retry on save';throw error;});
+      return pending;
+    }
+    ready().catch(()=>{});
+    return ready;
+  }
+
+  async function apiPromoteLegacyJob(recordId, dateValue, jobNumber = "", intakeKey = "") {
     const qs = new URLSearchParams();
+    if (intakeKey) qs.set("intake_id",intakeKey);
     if (dateValue) qs.set("date", dateValue);
     if (String(jobNumber || "").trim()) qs.set("job_number", String(jobNumber || "").trim());
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
@@ -4602,12 +4618,14 @@
 
       const dateInput = card.querySelector("#legacy_import_date");
       const numInput = card.querySelector("#legacy_import_job_number");
+      const key=activePlatform==='pds'?crypto.randomUUID():'';
+      const assigned=key?reserveIntakeNumber(numInput,key):null;
 
       save.addEventListener("click", async () => {
         try {
           const cleanedDate = String(dateInput.value || "").trim() || defaultDate;
-          const cleanedNumber = String(numInput.value || "").trim();
-          const created = await apiPromoteLegacyJob(job.id, cleanedDate, cleanedNumber);
+          const cleanedNumber = assigned?await assigned():numInput.value.trim();
+          const created = await apiPromoteLegacyJob(job.id, cleanedDate, cleanedNumber,key);
           overlay.remove();
           if (typeof onDone === "function") await onDone(created);
         } catch (e) {
@@ -7494,13 +7512,17 @@ function renderAttachmentSection(titleText, items, options = {}) {
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;"><button class="btn btn-orange" id="fq_save">Create Job + Move Original to Done</button><button class="btn" id="fq_cancel">Cancel</button></div>
       `;
       drawerBody.appendChild(card);
+      const input=card.querySelector("#fq_job");
+      const key=activePlatform==='pds'?crypto.randomUUID():'';
+      const assigned=key?reserveIntakeNumber(input,key):null;
       card.querySelector("#fq_cancel").addEventListener("click", () => overlay.remove());
       card.querySelector("#fq_save").addEventListener("click", async () => {
-        const jobNumber = card.querySelector("#fq_job").value.trim();
-        if (!jobNumber) { alert("Job # is required."); card.querySelector("#fq_job").focus(); return; }
         try {
+          const jobNumber=assigned?await assigned():input.value.trim();
+          if(!jobNumber){alert("Job # is required.");input.focus();return;}
           const created = await apiCreateJob({
             kind: "dispatch", status: "Dispatch", date: card.querySelector("#fq_date").value, job_number: jobNumber,
+            ...(key?{intake_request_id:key}:{}),
             customer: card.querySelector("#fq_customer").value.trim(), address: card.querySelector("#fq_address").value.trim(),
             contact: card.querySelector("#fq_contact").value.trim(), phone: card.querySelector("#fq_phone").value.trim(), email: card.querySelector("#fq_email").value.trim(),
             po_number: card.querySelector("#fq_po").value.trim(), estimate_number: card.querySelector("#fq_est").value.trim(),
@@ -8211,19 +8233,14 @@ function renderAttachmentSection(titleText, items, options = {}) {
         btnTurnToJob.textContent = "Turn to Job";
         btnTurnToJob.addEventListener("click", async () => {
           try {
-            const manualJobNumber = prompt("Enter Job # for this dispatch:");
-            if (manualJobNumber === null) return;
-            const cleanJobNumber = String(manualJobNumber || "").trim();
-            if (!cleanJobNumber) {
-              alert("Job # is required to turn a sales lead into a dispatch.");
-              return;
+            const updates={kind:"dispatch",status:"Dispatch"};
+            if(activePlatform!=='pds'){
+              const number=prompt("Enter Job # for this dispatch:");
+              if(!number?.trim())return;
+              updates.job_number=number.trim();
             }
-            if (!confirm(`Turn this Sales Lead into Dispatch Job #${cleanJobNumber}?`)) return;
-            const updated = await apiUpdateJob(job.id, {
-              kind: "dispatch",
-              status: "Dispatch",
-              job_number: cleanJobNumber
-            });
+            if(!confirm("Turn this sales lead into a dispatch job?"))return;
+            const updated=await apiUpdateJob(job.id,updates);
             renderJobDetails(container, updated, ctx);
             if (ctx && ctx.afterSave) await ctx.afterSave();
             refreshBadges();
@@ -8607,6 +8624,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         <div><div class="label">Customer</div><input class="input" id="ej_customer" list="${customerListId}" /></div>
       `;
       rowJob.querySelector("#ej_job_number").value = job.job_number || "";
+      rowJob.querySelector("#ej_job_number").readOnly = activePlatform==='pds' || !!job.pds_register;
       rowJob.querySelector("#ej_customer").value = job.customer || "";
 
       const row1 = document.createElement("div");
@@ -10173,8 +10191,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const row2 = document.createElement("div");
         row2.className = "grid2";
         row2.innerHTML = `
-          ${activePlatform==='pds' && initialStatus!=='Sales Lead' ? `<div class="jl-intake-caller"><label for="nj_caller">Called in by</label><input class="input" id="nj_caller" maxlength="240" list="${contactListId}" placeholder="Caller name"><label><input type="checkbox" id="nj_same_contact"> Use caller as on-site contact</label></div>` : ''}
-          <div><label class="label" for="nj_contact">On-site contact</label><input class="input" id="nj_contact" list="${contactListId}" placeholder="Contact name" /></div>
+          <div><label class="label" for="nj_contact">On-site contact</label><input class="input" id="nj_contact" list="${contactListId}" placeholder="Contact name" />
+          ${activePlatform==='pds' && initialStatus!=='Sales Lead' ? `<label class="jl-different"><input type="checkbox" id="nj_different_caller" aria-controls="nj_caller_wrap" aria-expanded="false"> Different caller</label>
+            <div id="nj_caller_wrap" hidden><label class="label" for="nj_caller">Called in by</label><input class="input" id="nj_caller" maxlength="240" list="${contactListId}" placeholder="Caller name"></div>` : ''}</div>
           <div><div class="label">Phone</div><input class="input" id="nj_phone" placeholder="Phone" /></div>
         `;
 
@@ -10245,15 +10264,13 @@ function renderAttachmentSection(titleText, items, options = {}) {
         });
         const newJobCustomerInput = row1.querySelector("#nj_customer");
         const newJobContactInput = row2.querySelector("#nj_contact");
-        const callerInput=row2.querySelector('#nj_caller'),sameContact=row2.querySelector('#nj_same_contact');
-        function copyCaller(){
-          if(!sameContact?.checked)return;
-          newJobContactInput.value=callerInput.value;
-          fillDispatchContact();
-        }
-        callerInput?.addEventListener('input',copyCaller);
-        sameContact?.addEventListener('change',copyCaller);
-        newJobContactInput.addEventListener('input',()=>{if(sameContact)sameContact.checked=false;});
+        const callerInput=row2.querySelector('#nj_caller'),differentCaller=row2.querySelector('#nj_different_caller');
+        differentCaller?.addEventListener('change',()=>{
+          const expanded=differentCaller.checked;
+          row2.querySelector('#nj_caller_wrap').hidden=!expanded;
+          differentCaller.setAttribute('aria-expanded',String(expanded));
+          if(expanded)callerInput.focus();else callerInput.value='';
+        });
         const newJobPhoneInput = row2.querySelector("#nj_phone");
         const newJobEmailInput = row3.querySelector("#nj_email");
         const newJobContactList = card.querySelector(`#${contactListId}`);
@@ -10358,12 +10375,21 @@ function renderAttachmentSection(titleText, items, options = {}) {
             const po=card.querySelector('#nj_po');
             if(po&&customerReference&&!po.value.trim()){po.value=customerReference;po.dispatchEvent(new Event('input',{bubbles:true}));}
             const internalNumber=card.querySelector('#nj_job_number');
-            const mapping={caller_name:'#nj_caller',contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
+            const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
             let filled=0;
             for(const [key,selector] of Object.entries(mapping)){
               const value=String(fields[key]||'').trim(),target=card.querySelector(selector);
               if(!target||!value||String(target.value||'').trim())continue;
               target.value=value;target.dispatchEvent(new Event('input',{bubbles:true}));filled++;
+            }
+            const caller=String(fields.caller_name||'').trim(), different=card.querySelector('#nj_different_caller');
+            if(caller && different){
+              const site=card.querySelector('#nj_contact'), other=card.querySelector('#nj_caller');
+              if(!site.value.trim() && !different.checked){
+                site.value=caller;site.dispatchEvent(new Event('change',{bubbles:true}));filled++;
+              }else if(site.value.trim().toLowerCase()!==caller.toLowerCase() && !other.value.trim()){
+                different.checked=true;different.dispatchEvent(new Event('change'));other.value=caller;filled++;
+              }
             }
             if(String(fields.job_notes||'').trim()&&!ta.value.trim()){ta.value=String(fields.job_notes).trim();filled++;}
             aiPanel.querySelector('[data-moses-field-review]')?.remove();
@@ -10510,6 +10536,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
         }
         stSel.addEventListener('change',syncIntake);syncIntake();
         const intakeKey=activePlatform==='pds' && currentUser ? crypto.randomUUID() : null;
+        const assigned=intakeKey && intakeKind()==='dispatch'?reserveIntakeNumber(newJobNumberInput,intakeKey):null;
+        if(activePlatform==='pds')newJobNumberInput.readOnly=true;
         let savedTicket=null,saveUndated=false;
         btnCancel.addEventListener("click", () => overlay.remove());
         btnSave.addEventListener("click", async () => {
@@ -10518,7 +10546,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           try {
             if(officeVoice.busy){alert('Finish the office note recording before saving.');return;}
             const status = stSel.value;
-            const manualJobNumber = newJobNumberInput.value.trim();
+            const manualJobNumber = assigned?await assigned():newJobNumberInput.value.trim();
             const dayField=row0.querySelector('#nj_date');
             if(!dayField.value && (status==='Scheduled' || activePlatform!=='pds')){
               alert('Choose a visit date.');dayField.focus();return;
@@ -10562,7 +10590,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
               city: "",
               state: "",
               zip: "",
-              ...(callerInput?.value.trim()?{caller_name:callerInput.value.trim()}:{}),
+              ...(differentCaller?.checked && callerInput.value.trim()?{caller_name:callerInput.value.trim()}:{}),
               contact: row2.querySelector("#nj_contact").value.trim(),
               phone: row2.querySelector("#nj_phone").value.trim(),
               email: row3.querySelector("#nj_email").value.trim(),

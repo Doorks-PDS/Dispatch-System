@@ -2,7 +2,7 @@
 from datetime import date, time
 from fastapi import HTTPException
 
-INTAKE = ("customer","address","caller_name","contact","phone","email","date","job_notes")
+INTAKE = ("customer","address","contact","caller_name","phone","email","date","job_notes")
 TASK = ("title","date","notes","assignee")
 TIMECARD = ("date","start","end","lunch_taken","lunch_start","lunch_end","notes")
 COMPLETION = ("date","door_type","door_location","time_in","time_out","tech_notes","parts_used","additional_recommendations")
@@ -62,5 +62,7 @@ def apply(task, edits, request):
         from app.services.moses_intake_directory import clear_links
         clear_links(task, normalized)
         task["edited_intake_fields"] = list(normalized)
+    if "contact" in normalized and "caller_name" not in normalized and task["fields"].get("caller_name") == task["fields"].get("contact"):
+        task["fields"].pop("caller_name", None)
     task["fields"].update(normalized)
     task.update(wait="",review=False)

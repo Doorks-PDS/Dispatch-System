@@ -43,7 +43,9 @@ def check(base, chrome, screenshots):
             return http.get(base+'/pds-scheduling/calendar-queue',params={'q':term}).json()['items']
         card=new('New Dispatch')
         card.locator('#nj_customer').fill('Open Intake Fixture')
-        card.locator('#nj_job_number').fill('INT-101')
+        page.wait_for_function("document.querySelector('#nj_job_number')?.value")
+        open_number=card.locator('#nj_job_number').input_value()
+        assert card.locator('#nj_job_number').evaluate('el=>el.readOnly')
         assert card.locator('#nj_date').input_value()==''
         assert http.post(base+'/auth/logout').ok
         page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
@@ -53,10 +55,10 @@ def check(base, chrome, screenshots):
         assert http.post(base+'/auth/login-pin',data={'pin':'8341'}).ok
         shield.get_by_role('button',name='Check session').click()
         shield.wait_for(state='hidden',timeout=5000)
-        assert card.locator('#nj_job_number').input_value()=='INT-101'
+        assert card.locator('#nj_job_number').input_value()==open_number
         opened=create(card, unscheduled=True)
         assert not opened.get('date')
-        assert queue('INT-101')[0]['id']==opened['id']
+        assert queue(open_number)[0]['id']==opened['id']
         card=new('New Sales Lead')
         card.locator('#nj_customer').fill('Marina Intake')
         card.get_by_role('button',name='Save',exact=True).click()
@@ -76,16 +78,18 @@ def check(base, chrome, screenshots):
         assert lead['published_stop_order']=='1' and lead['published_visit_time']=='08:15' and not queue('Marina Intake')
         card=new('New Dispatch')
         card.locator('#nj_customer').fill('Harbor Square Properties')
-        card.locator('#nj_job_number').fill('INT-102')
+        page.wait_for_function("document.querySelector('#nj_job_number')?.value")
+        parts_number=card.locator('#nj_job_number').input_value()
+        assert card.locator('#nj_job_number').evaluate('el=>el.readOnly')
         card.locator('#nj_po').fill('CUSTOMER-21')
         card.get_by_label('Status',exact=True).select_option('Parts on Order')
         card.get_by_label('Supplier / PDS PO # (optional)').fill('PO-00882')
         card.get_by_label('Link this existing PDS').check()
         if screenshots:page.screenshot(path=str(screenshots/'PDS-Parts-Intake.png'))
         parts=create(card)
-        assert parts['po_number']=='CUSTOMER-21' and parts['parts_order']['po_number']=='PO-00882' and queue('INT-102')[0]['id']==parts['id']
+        assert parts['po_number']=='CUSTOMER-21' and parts['parts_order']['po_number']=='PO-00882' and queue(parts_number)[0]['id']==parts['id']
         po=next(r for r in http.get(base+'/pds-purchase-orders').json()['items'] if r.get('id')=='qa-order')
-        assert po['job_id']==parts['id'] and po['work_order_number']=='INT-102' and po['total']=='98.75'
+        assert po['job_id']==parts['id'] and po['work_order_number']==parts_number and po['total']=='98.75'
         for day in ['', '2026-12-09']:
             title='Intake task '+(day or 'undated')
             new('New Task')
@@ -96,7 +100,7 @@ def check(base, chrome, screenshots):
                 dlg.get_by_label('Date (optional)',exact=True).fill(day)
                 dlg.get_by_label('Time (optional)').fill('14:30')
                 dlg.get_by_label('Assigned to').select_option(label='Avery Field')
-                dlg.get_by_label('Related job # (optional)').fill('INT-101')
+                dlg.get_by_label('Related job # (optional)').fill(open_number)
             with page.expect_response(lambda r:r.url.endswith('/paperwork/tasks') and r.request.method=='POST') as reply:
                 dlg.get_by_role('button',name='Save task').click()
             assert reply.value.ok,reply.value.text()

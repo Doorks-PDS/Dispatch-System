@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import csv
 import hashlib
 import tempfile
@@ -364,8 +365,19 @@ class CalendarStore:
             if changed:
                 cur["jobs"] = jobs
 
-        if changed:
+        needs_log = not cur.get("job_log_compiled") or len(jobs) != original_count
+        if needs_log:
+            included = job_log.compile_current(cur)
+            cur["job_log_compiled"] = True
+        if changed or needs_log:
             _write_json(self.path, cur)
+        if needs_log:
+            month = job_log.office_day()[:7]
+            rows = job_log.entries(cur, month)
+            periods = {r["month"] for r in cur["job_log"].values() if r.get("month")}
+            logging.getLogger("uvicorn.error").info(
+                "PDS Job Log compiled %d current tickets across %d months; %s has %d entries, highest %s.",
+                included, len(periods), month, len(rows), rows[0]["job_number"] if rows else "none")
         self._schema_revision = self.listing_revision()
 
     def listing_revision(self):
@@ -420,9 +432,10 @@ class CalendarStore:
             if isinstance(job, dict) and (not exclude_id or job.get("id") != exclude_id):
                 value = str(job.get("job_number") or "").strip()
                 yield job_log.reference(value) or value
-        for number, row in data.get("job_log", {}).items():
+        yield from data.get("dispatch_reservations", {}).values()
+        for row in data.get("job_log", {}).values():
             if not exclude_id or row.get("job_id") != exclude_id:
-                yield number
+                yield job_log.reference(row["job_number"]) or row["job_number"]
         legacy = getattr(self, "legacy_store", None)
         if legacy:
             for job in legacy.records:
@@ -527,7 +540,8 @@ class CalendarStore:
         rows = job_log.entries(data, month)
         query = search.casefold().strip()
         fields = ("job_number", "customer", "description", "caller_name", "contact", "address", "entered_by")
-        filtered = [row for row in rows if not query or any(query in row.get(k, "").casefold() for k in fields)]
+        filtered = [row for row in rows if not query or
+                    any(query in str(item.get(k) or "").casefold() for item in (row, *row.get("other_records", [])) for k in fields)]
         return {"month": month, "total": len(rows), "matched": len(filtered), "rows": filtered[offset:offset + limit],
                 "next_number": self._next_dispatch_job_number(data, month + "-01"),
                 "setup": data.get("job_log_setup")}
@@ -539,7 +553,8 @@ class CalendarStore:
         setup = data.get("job_log_setup")
         if setup and setup["fingerprint"] != fingerprint:
             raise ValueError("The one-time CSV setup has already been completed.")
-        rows = [row for row in parsed["rows"] if row["job_number"] not in log]
+        reserved = set(data.get("dispatch_reservations", {}).values())
+        rows = [row for row in parsed["rows"] if row["job_number"] not in log and row["job_number"] not in reserved]
         duplicates = len(parsed["rows"]) - len(rows) + parsed["repeats"]
         result = {"headers": parsed["headers"], "mapping": parsed["mapping"], "errors": parsed["errors"],
                   "add": len(rows), "duplicates": duplicates, "sample": rows[:5]}
@@ -553,6 +568,20 @@ class CalendarStore:
             data["job_log_setup"] = setup
             self._save(data)
         return {**result, "setup": setup}
+
+    @transactional
+    def reserve_dispatch_number(self, desk_key):
+        if not desk_key:
+            raise ValueError("An intake ID is required.")
+        data = self._load()
+        saved = next((j for j in data["jobs"] if j.get("desk_intake_key") == desk_key), None)
+        if saved:
+            return saved["job_number"]
+        reservations = data.setdefault("dispatch_reservations", {})
+        if desk_key not in reservations:
+            reservations[desk_key] = self._next_dispatch_job_number(data, job_log.office_day())
+            self._save(data)
+        return reservations[desk_key]
 
     @transactional
     def preview_next_job_number(self, kind: str, date_yyyy_mm_dd: str) -> str:
@@ -591,6 +620,14 @@ class CalendarStore:
         job_id = uuid.uuid4().hex
 
         manual_job_number = str(payload.get("job_number") or "").strip()
+        reserved = data.get("dispatch_reservations", {}).get(desk_key) if desk_key else None
+        if reserved:
+            if kind != "dispatch" or (manual_job_number and manual_job_number != reserved):
+                raise ValueError("The job number assigned to this intake cannot be changed.")
+            del data["dispatch_reservations"][desk_key]
+            manual_job_number = reserved
+        elif payload.get("pds_register") and manual_job_number:
+            raise ValueError("Doorks assigns the job number automatically.")
         if manual_job_number:
             if self._job_number_exists(data, manual_job_number):
                 raise ValueError(f"Job number already exists: {manual_job_number}")
@@ -674,6 +711,8 @@ class CalendarStore:
             for key in ("caller_name", "caller_contact_id"):
                 if payload.get(key):
                     job[key] = str(payload[key]).strip()
+            if not job.get("caller_name") and job.get("contact"):
+                job.update(caller_name=job["contact"], caller_contact_id=job.get("contact_id") or "")
             if kind == "dispatch":
                 job_log.record(data, job)
         jobs.append(job)
@@ -941,6 +980,15 @@ class CalendarStore:
                            "published_visit_time": visit["time"], "published_stop_order": visit["order"]}
 
 
+        if payload.get("_pds_update"):
+            j["pds_register"] = True
+        if j.get("pds_register"):
+            if "job_number" in payload and str(payload["job_number"] or "").strip() != str(old_number or ""):
+                raise ValueError("The assigned job number cannot be changed.")
+            if old_kind == "dispatch" and payload.get("kind", "dispatch") != "dispatch":
+                raise ValueError("An issued dispatch must keep its job number.")
+            if old_kind == "sales_lead" and payload.get("kind") == "dispatch":
+                payload = {**payload, "job_number": self._next_dispatch_job_number(data, job_log.office_day())}
         if str(payload.get("kind") or "").strip() == "dispatch" and str(j.get("kind") or "") == "sales_lead":
             incoming_job_number = str(payload.get("job_number") or "").strip()
             if not incoming_job_number:
@@ -1047,9 +1095,10 @@ class CalendarStore:
             if old_kind != j["kind"] or old_number != j["job_number"]:
                 job_log.record(data, j)
             else:
-                entry = data.get("job_log", {}).get(job_log.reference(old_number) or old_number)
+                log = data.get("job_log", {})
+                entry = log.get(job_log.entry_key(log, j))
                 if entry and entry.get("job_id") == j["id"]:
-                    entry.update(job_log.snapshot(j))
+                    entry.update(job_log.live_snapshot(entry, j))
         jobs[idx] = j
         return j
 

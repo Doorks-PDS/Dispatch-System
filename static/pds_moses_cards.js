@@ -371,6 +371,7 @@
     box.append(expand,form,dialog);
     dialog.addEventListener('close',()=>{box.insertBefore(form,dialog);expand.focus();});
     box.open = !reply.querySelector('.moses-review-actions [data-voice-review]');
+    const sameContact=String(data.values.caller_name||'').trim().toLowerCase()===String(data.values.contact||'').trim().toLowerCase();
     for (const [key,value] of Object.entries(data.values)) {
       const label = el('label',labels[key]);
       const options = key === 'door_type' ? ['Automatic Door','Man Door','Storefront Door','Herculite Door','Roll Up','Glass','Roll/Swing Gate','Other'] :
@@ -380,6 +381,14 @@
       if (field.tagName === 'INPUT') field.type = key === 'date' ? 'date' : ['start','end','time_in','time_out','lunch_start','lunch_end'].includes(key) ? 'time' : 'text';
       field.name=key;field.value=String(value || '');field.maxLength=key==='title'?160:1200;
       label.append(field);form.append(label);
+      if(key==='caller_name' && ['dispatch','sales_lead'].includes(data.kind)){
+        const different=el('label','Different caller','jl-different');
+        const toggle=el('input');toggle.type='checkbox';different.prepend(toggle);label.before(different);
+        toggle.checked=!!value && !sameContact;
+        label.hidden=!toggle.checked;
+        if(label.hidden)field.value='';
+        toggle.addEventListener('change',()=>{label.hidden=!toggle.checked;if(toggle.checked)field.focus();else field.value='';sync();});
+      }
       if (['dispatch','sales_lead'].includes(data.kind) && ['customer','address','contact'].includes(key)) {
         const list=el('datalist');list.id='moses-'+key+'-'+(++nextListId);
         field.setAttribute('list',list.id);label.append(list);
@@ -428,7 +437,7 @@
     }
     const review = el('button','Review changes','btn btn-orange');
     review.type='submit';review.disabled=true;
-    const changed = ()=>Object.fromEntries([...new FormData(form)].filter(([key,value])=>!autoCleared.has(key) && value!==String(data.values[key]||'')));
+    const changed = ()=>Object.fromEntries([...new FormData(form)].filter(([key,value])=>!autoCleared.has(key) && value!==String((key==='caller_name' && sameContact?'':data.values[key])||'')));
     function sync(){
       const dirty=Object.keys(changed()).length>0;
       review.disabled=!dirty;
