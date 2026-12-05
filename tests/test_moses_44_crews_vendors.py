@@ -57,7 +57,7 @@ def test_service_vendor_directory_is_separate_from_supplier_records(tmp_path):
 def test_moses_launcher_draft_drawer_and_vendor_ui():
     app=(ROOT/'static/app.js').read_text()
     drafts=(ROOT/'static/moses_drafts.js').read_text()
-    assert "batchBtn.textContent='✦ Moses'" in app
+    assert "batchBtn.textContent='Moses'" in app
     assert "document.getElementById('workspaceMosesBubble')" in app
     assert "async function openPdsJobFlowWorkQueue()" in app
     assert "checkbox.checked = crewIds.includes(person.id)" in (ROOT/"static/pds_dispatch_visits.js").read_text()

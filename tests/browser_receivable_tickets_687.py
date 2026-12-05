@@ -62,7 +62,8 @@ def check(base,chrome,screenshots):
                 assert ticket.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
             close()
         p.get_by_role('button',name='Overview & Tax',exact=False).last.click()
-        for label,value in [('Linked invoice balances','$75.00'),('Linked invoice payments','$25.00'),('Tax billed on linked invoices','$0.00')]:
+        p.get_by_text('Tax comparison for QuickBooks-linked invoices',exact=True).click()
+        for label,value in [('Unpaid on linked QuickBooks invoices','$75.00'),('Payments received · QuickBooks','$25.00'),('PDS tax on QuickBooks-linked invoices','$0.00')]:
             tile=p.get_by_role('button',name=label,exact=False)
             expect(tile).to_contain_text(value)
             tile.click();expect(drawer).to_contain_text('JS00680');close()

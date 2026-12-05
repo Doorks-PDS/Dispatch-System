@@ -13,12 +13,19 @@
   const sourceLabels = {invoices:'Invoice register', receipts:'Receipt register', bills:'Supplier bills',
     payments:'Payment register', receivables:'Manual receivables', desktop:'QuickBooks Desktop'};
   const labels = {
-    sales:['Issued sales before tax','invoices'], tax:['Sales tax on issued invoices','invoices'],
-    taxable:['Taxable invoice lines','invoices'], nontaxable:['Non-taxable invoice lines','invoices'],
-    expenses:['Authorized receipt spending','receipts'], bills:['Supplier bills entered','bills'],
-    incoming:['Manually recorded payments received','payments'], outgoing:['Payments sent','payments'],
-    qb_ar:['Linked invoice balances','desktop'], qb_incoming:['Linked invoice payments','desktop'], qb_tax:['Tax billed on linked invoices','desktop'],
-    ar:['Manual receivable balances','receivables'], ap:['Open supplier balances','bills']
+    sales:['Sales before tax','invoices','Subtotal of verified PDS invoices accepted for email delivery, by invoice date.'],
+    tax:['Sales tax billed','invoices','Sales tax on those same invoices, by invoice date.'],
+    taxable:['Taxable sales','invoices','The portion of invoiced sales marked taxable.'],
+    nontaxable:['Nontaxable sales','invoices','The remainder of invoiced sales before tax.'],
+    expenses:['Authorized receipt expenses','receipts','Office-authorized receipts, by receipt date.'],
+    bills:['Supplier bills entered','bills','Supplier bills entered in the period, by bill date.'],
+    incoming:['Payments received · manual register','payments','Incoming payments by payment date in the manual register.'],
+    outgoing:['Payments sent · manual register','payments','Outgoing payments by payment date in the manual register.'],
+    qb_ar:['Unpaid on linked QuickBooks invoices','desktop','Latest reported balance on open, linked invoices across all dates.'],
+    qb_incoming:['Payments received · QuickBooks','desktop','Payments reported for linked QuickBooks invoices, by payment date.'],
+    qb_tax:['PDS tax on QuickBooks-linked invoices','desktop','Calculated in Doorks for linked invoices dated in the period. Some may have been issued outside Doorks.'],
+    ar:['Manual receivables outstanding','receivables','Current balances on invoices in the manual receivables register.'],
+    ap:['Supplier bills outstanding','bills','Current balances on supplier bills across all dates.']
   };
   function summarize(sources, inPeriod) {
     const totals = {}, entries = [], review = [];
@@ -127,11 +134,10 @@
     const report=summarize(sources,inPeriod);
     const area=element('section',''); area.className='pds-financial-report';host.prepend(area);
     const head=element('div','',area);head.className='pds-report-heading';
-    element('h3','Sales, tax & cash activity',head);
+    element('h3','Financial overview',head);
     const csv=element('button','Export report CSV',head);csv.className='btn pds-export';csv.type='button';
     csv.onclick=()=>download(report,period,missing);
     if(missing.length) element('p','Unavailable for this session: '+missing.map(k=>sourceLabels[k]).join(', ')+'.',area).setAttribute('role','status');
-    const grid=element('div','',area);grid.className='pds-report-grid';
     function showMetrics(keys,parent) {
       for (const key of keys) {
         const title=labels[key][0], control=element('button','',parent);
@@ -139,6 +145,7 @@
         element('small',title,control);
         const val=report.totals[key];element('strong',val==null?'Unavailable':money(val),control);
         control.onclick=()=>window.PDSOfficePanels(title,panel=>{
+          element('p',labels[key][2],panel);
           const rows=report.entries.filter(e=>e.metric===key);
           if(!rows.length)element('p',val==null?'Source unavailable.':'No entries.',panel);
           for(const row of rows){
@@ -158,9 +165,26 @@
         });
       }
     }
-    showMetrics(['sales','taxable','nontaxable','tax','qb_tax','qb_incoming','expenses','bills','incoming','outgoing'],grid);
-    element('h4','Outstanding balances today',area);
-    const current=element('div','',area);current.className='pds-report-grid';showMetrics(['qb_ar','ar','ap'],current);
+    function section(title, keys, note, parent=area) {
+      const section=element('section','',parent);
+      element('h4',title,section);
+      if(note)element('p',note,section).className='hint';
+      const grid=element('div','',section);grid.className='pds-report-grid';
+      showMetrics(keys,grid);
+      return section;
+    }
+    function breakdown(parent,title,keys) {
+      const details=element('details','',parent);
+      element('summary',title,details);
+      const grid=element('div','',details);grid.className='pds-report-grid';
+      showMetrics(keys,grid);
+    }
+    const issued=section('Invoices issued this period',['sales','tax'],'Based on verified invoices emailed through Doorks, by invoice date.');
+    breakdown(issued,'Taxable and nontaxable sales',['taxable','nontaxable']);
+    section('Payments this period',['qb_incoming','incoming','outgoing'],'QuickBooks and manual registers can include the same payment.');
+    section('Purchases this period',['expenses','bills'],'Receipts show authorized spending. Bills are grouped by bill date.');
+    section('Latest outstanding balances',['qb_ar','ar','ap'],'Balances use the latest saved records across all dates.');
+    breakdown(area,'Tax comparison for QuickBooks-linked invoices',['qb_tax']);
     if (report.review.length) {
       const review=element('button','Needs review ('+report.review.length+')',area);review.type='button';review.className='btn';
       review.onclick=()=>window.PDSOfficePanels('Needs review',panel=>{

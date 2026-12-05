@@ -77,7 +77,7 @@ def workflow_help(message, role):
         if office:
             target, label = "accounts_receivable", "Open Accounts Receivable"
     elif re.search(r"\breceipts?\b", text) and re.search(r"\b(?:split|charges?|items?|categor\w*|break down|breakdown|allocate)\b", text):
-        answer = ("In Receipt Upload, choose the overall expense category. Tap ✦ Moses to read the receipt, "
+        answer = ("In Receipt Upload, choose the overall expense category. Tap Moses to read the receipt, "
                   "then review each charge and change its category if needed. Any remaining amount stays "
                   "in the overall category. The office authorizes the receipt before it counts as spending.")
         target, label = "receipt_upload", "Open Receipt Upload"
@@ -102,11 +102,11 @@ def workflow_help(message, role):
     ):
         if re.search(r"\btime ?cards?\b", text):
             target, label = "time_card", "Open Time Card"
-            answer = "Open Time Card and tap ✦ Moses. Say your start, finish and lunch times, tap Fill times, then check the entries and save."
+            answer = "Open Time Card and tap Moses. Say your start, finish and lunch times, tap Fill times, then check the entries and save."
         elif "takeoff" in text:
-            answer = "Open Takeoffs and tap ✦ Moses. Enter the measurements or attach the drawing, then review the proposed fields and save."
+            answer = "Open Takeoffs and tap Moses. Enter the measurements or attach the drawing, then review the proposed fields and save."
         else:
-            answer = ("Open the form for the visit in your To-Do List. Tap ✦ Moses and describe the door, "
+            answer = ("Open the form for the visit in your To-Do List. Tap Moses and describe the door, "
                       "time on site, work, parts and recommendations. Review the entries before saving.")
     else:
         return None

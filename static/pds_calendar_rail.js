@@ -89,7 +89,7 @@ window.PdsCalendarRail = (() => {
       box.id='queue-read-'+crypto.randomUUID();box.setAttribute('role','status');
       let loaded=false,pending=false;
       const compactParts=row.bucket==='parts_on_order' && !expanded;
-      const toggle=button(compactParts?'✦ Moses':'✦ Moses Quick Read',async()=>{
+      const toggle=button(compactParts?'Moses':'Moses Quick Read',async()=>{
         box.hidden=!box.hidden;toggle.setAttribute('aria-expanded',String(!box.hidden));
         if(box.hidden || pending || loaded)return;
         pending=true;box.textContent='Reading ticket…';

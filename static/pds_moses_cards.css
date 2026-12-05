@@ -6,7 +6,7 @@ body[data-platform=pds] .topbar .brand::before {
   background:currentColor;mask:url('/static/pds-entry-mark.svg') center/contain no-repeat;
 }
 @media(max-width:400px) {
-  body[data-platform=pds] .topbar .brand::before{display:none}
+  body[data-platform=pds] .topbar .brand::before{width:.75em;height:.9em;margin-right:.2em}
 }
 .moses-inline-schedule,.moses-inline-document{margin-block:.45rem;min-width:0;white-space:normal}
 .moses-card-controls{display:flex;align-items:center;gap:.3rem;margin:.45rem 0}

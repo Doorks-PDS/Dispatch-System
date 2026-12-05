@@ -404,11 +404,17 @@
     const controls=node('div','','pds-day-reminders'),mic=node('button','','btn'),apply=node('button','Fill times','btn');
     const transcript=node('textarea','','input');transcript.rows=2;transcript.placeholder='Start, finish and lunch times';transcript.setAttribute('aria-label','Spoken time card');
     const status=node('small','','hint');status.setAttribute('role','status');
-    const summary=node('summary','✦ Moses','btn pds-moses-tool');summary.title='Fill time card';
+    const button=node('button','Moses','btn pds-moses-tool');
+    button.type='button';button.title='Fill time card';
+    host.id='moses-timecard-'+crypto.randomUUID();host.hidden=true;
+    button.setAttribute('aria-controls',host.id);button.setAttribute('aria-expanded','false');
     const body=node('div','','pds-dictation-body');
-    controls.append(mic,apply);body.append(controls,transcript,status);host.append(summary,body);
-    const recorder=record({button:mic,textarea:transcript,status,controls,action:apply,active:()=>host.isConnected && host.open,idleLabel:'Dictate time card',readyLabel:'Record more',onState:mode=>{apply.disabled=!['idle','ready'].includes(mode);}});
-    host.addEventListener('toggle',()=>{if(!host.open){recorder.stop();recorder.pausePlayback();}});
+    controls.append(mic,apply);body.append(controls,transcript,status);host.append(body);
+    const recorder=record({button:mic,textarea:transcript,status,controls,action:apply,active:()=>host.isConnected && !host.hidden,idleLabel:'Dictate time card',readyLabel:'Record more',onState:mode=>{apply.disabled=!['idle','ready'].includes(mode);}});
+    button.onclick=()=>{
+      host.hidden=!host.hidden;button.setAttribute('aria-expanded',String(!host.hidden));
+      if(host.hidden){recorder.stop();recorder.pausePlayback();}
+    };
     apply.onclick=async()=>{
       if(!transcript.value.trim()){status.textContent='Record or enter your times first.';return;}
       apply.disabled=true;
@@ -423,7 +429,7 @@
         status.textContent=filled.length?'Review '+filled.join(', ')+' before saving.':'Include AM, PM or a 24-hour time.';
       }catch(err){status.textContent=err.message;}finally{apply.disabled=false;}
     };
-    return {clear(){recorder.reset();transcript.value='';status.textContent='';},get busy(){return recorder.busy;}};
+    return {button,clear(){recorder.reset();transcript.value='';status.textContent='';},get busy(){return recorder.busy;}};
   }
   function scopes(host, forms, previous, source, jobId, api) {
     let index=previous?.index||0;

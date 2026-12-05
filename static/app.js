@@ -2384,7 +2384,7 @@
       let record=null;
       try{const r=await fetchJSON('/workspaces/doorks/inventory');record=(r.items||[]).find(x=>String(x.part_number||x.sku||'').trim().toLowerCase()===String(part.sku).trim().toLowerCase());}catch(e){}
       for(const [key,label] of fields){const wrap=document.createElement('label');wrap.style.cssText='display:grid;gap:5px;font-weight:600';wrap.textContent=label;const input=key==='description'||key==='notes'?document.createElement('textarea'):document.createElement('input');input.className='input';input.style.cssText='width:100%;box-sizing:border-box;min-height:42px;padding:10px';if(input.tagName==='TEXTAREA')input.rows=3;input.value=String(record?.[key]||part[key]||'');input.name=key;wrap.append(input);form.append(wrap);values[key]=input;}
-      const aiBox=document.createElement('details');aiBox.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:12px;background:#f7faf8';aiBox.innerHTML='<summary class="btn pds-moses-tool" title="Fill part from product website">✦ Moses</summary><p class="hint">Paste a public manufacturer or supplier product-page URL. Review all suggested values before saving.</p><input class="input" type="url" placeholder="https://manufacturer.com/product/..." style="width:100%"><button type="button" class="btn" style="margin-top:8px">Read Product Page</button><p class="hint" role="status"></p>';form.prepend(aiBox);
+      const aiBox=document.createElement('details');aiBox.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:12px;background:#f7faf8';aiBox.innerHTML='<summary class="btn pds-moses-tool" title="Fill part from product website">Moses</summary><p class="hint">Paste a public manufacturer or supplier product-page URL. Review all suggested values before saving.</p><input class="input" type="url" placeholder="https://manufacturer.com/product/..." style="width:100%"><button type="button" class="btn" style="margin-top:8px">Read Product Page</button><p class="hint" role="status"></p>';form.prepend(aiBox);
       const aiInput=aiBox.querySelector('input'),aiButton=aiBox.querySelector('button'),aiStatus=aiBox.querySelector('[role=status]');aiButton.onclick=async()=>{aiButton.disabled=true;aiStatus.textContent='Reading product page…';try{const r=await fetchJSON('/moses/part-from-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:aiInput.value})});const d=r.fields||{};for(const k of ['manufacturer','description','supplier','image_url'])if(d[k]&&values[k])values[k].value=d[k];if(d.part_number&&form._newSku)form._newSku.value=d.part_number;if(d.part_number&&part.sku&&d.part_number.toLowerCase()!==String(part.sku).toLowerCase())aiStatus.textContent='Suggested part number: '+d.part_number+' (this record remains '+part.sku+'). Verify before saving.';else aiStatus.textContent='Draft populated. Review details and prices before saving.';showPhoto();}catch(e){aiStatus.textContent='Could not read page: '+e.message;}finally{aiButton.disabled=false;}};
       const uploadWrap=document.createElement('label');uploadWrap.style.cssText='display:grid;gap:6px;font-weight:600';uploadWrap.textContent='Or Upload Product Photo (JPG, PNG, WEBP; max 5 MB)';const uploadInput=document.createElement('input');uploadInput.type='file';uploadInput.accept='image/jpeg,image/png,image/webp';uploadInput.className='input';uploadWrap.append(uploadInput);form.append(uploadWrap);const uploadStatus=document.createElement('p');uploadStatus.className='hint';form.append(uploadStatus);uploadInput.onchange=async()=>{const file=uploadInput.files?.[0];if(!file)return;if(file.size>5*1024*1024){uploadStatus.textContent='Maximum file size is 5 MB.';return;}uploadStatus.textContent='Uploading photo…';try{const fd=new FormData();fd.append('file',file);const r=await fetch('/moses/part-image',{method:'POST',body:fd,credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.detail||'Upload failed');values.image_url.value=d.url;showPhoto();uploadStatus.textContent='Photo uploaded. Save the part to link it.';}catch(e){uploadStatus.textContent='Upload failed: '+e.message;}};
       const preview=document.createElement('img');preview.style.cssText='max-width:100%;max-height:210px;object-fit:contain;border-radius:10px';preview.alt='Part photo';const showPhoto=()=>{const u=values.image_url.value.trim();preview.hidden=!(/^(https:\/\/|\/moses\/part-image\/)/i.test(u));if(!preview.hidden)preview.src=u;};values.image_url.onchange=showPhoto;showPhoto();form.append(preview);
@@ -2488,7 +2488,7 @@
   function attachDoorksMoses(host,kind,applyDraft){
     if(!host)return;
     const details=document.createElement('details');details.style.cssText='margin:12px 0;border:1px solid #cbd5e1;border-radius:12px;padding:14px;background:#f8fafc';
-    const summary=document.createElement('summary');summary.style.cssText='cursor:pointer;font-weight:800';summary.className='btn pds-moses-tool';summary.textContent='✦ Moses';summary.title='Draft '+(kind==='purchase_order'?'purchase order':kind);details.append(summary);
+    const summary=document.createElement('summary');summary.style.cssText='cursor:pointer;font-weight:800';summary.className='btn pds-moses-tool';summary.textContent='Moses';summary.title='Draft '+(kind==='purchase_order'?'purchase order':kind);details.append(summary);
     const hint=document.createElement('p');hint.className='hint';hint.textContent='Describe the job, parts, quantities, prices, customer or supplier. Moses prepares a draft; review and apply it before saving. Existing fields are not automatically overwritten.';details.append(hint);
     const notes=document.createElement('textarea');notes.className='input';notes.rows=4;notes.style.width='100%';notes.placeholder='Example: Customer ABC, job 123, replace two closers, 3 hours single tech labor, trip and fuel…';details.append(notes);
     const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:10px 0';details.append(actions);
@@ -3042,7 +3042,7 @@
               input.className='input';input.style.cssText='width:100%;box-sizing:border-box';input.value=item[key]??'';input.name=key;completionInputs[key]=input;label.append(input);completionForm.append(label);}
             // Guided completion: field groups follow the technician through the job.
             const moses=document.createElement('details');moses.style.cssText='grid-column:1/-1;border:1px solid #d9dee7;border-radius:12px;background:white;padding:12px';
-            const mosesTitle=document.createElement('summary');mosesTitle.className='btn pds-moses-tool';mosesTitle.title='Fill completion form';mosesTitle.textContent='✦ Moses';mosesTitle.style.cssText='cursor:pointer;font-weight:800';moses.append(mosesTitle);
+            const mosesTitle=document.createElement('summary');mosesTitle.className='btn pds-moses-tool';mosesTitle.title='Fill completion form';mosesTitle.textContent='Moses';mosesTitle.style.cssText='cursor:pointer;font-weight:800';moses.append(mosesTitle);
             const mosesHint=document.createElement('p');mosesHint.className='hint';mosesHint.textContent='Record or type your visit notes. Moses fills in the form for you to review before saving.';moses.append(mosesHint);
             const transcript=document.createElement('textarea');transcript.className='input';transcript.rows=4;transcript.placeholder='Describe work performed, parts used, and recommendations…';transcript.style.width='100%';moses.append(transcript);
             const mosesControls=document.createElement('div');mosesControls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';const record=document.createElement('button');record.type='button';record.className='btn';record.textContent='Start Recording';const fill=document.createElement('button');fill.type='button';fill.className='btn';fill.textContent=fieldDraftLabel;mosesControls.append(record,fill);moses.append(mosesControls);
@@ -3529,7 +3529,7 @@
     const drawer=document.createElement('aside');drawer.id='doorksExpenseGeneratorDrawer';drawer.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(680px,100vw);overflow:auto;background:#fff;z-index:10020;padding:24px;box-sizing:border-box;box-shadow:-12px 0 55px #0004';
     const header=document.createElement('div');header.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:10px';const title=document.createElement('h2');title.textContent='New '+(kind==='receipts'?'Receipt':'Statement');const close=document.createElement('button');close.className='btn';close.textContent='Close';close.onclick=()=>drawer.remove();header.append(title,close);drawer.append(header);
     const status=document.createElement('p');status.className='hint';status.setAttribute('role','status');drawer.append(status);
-    const moses=document.createElement('details');moses.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:14px;margin:12px 0;background:#f8fafc';const summary=document.createElement('summary');summary.className='btn pds-moses-tool';summary.textContent='✦ Moses';summary.title='Read '+(kind==='receipts'?'receipt':'statement');summary.style.cssText='font-weight:800;cursor:pointer';moses.append(summary);const hint=document.createElement('p');hint.className='hint';hint.textContent='Upload a PDF or image. Moses suggests fields; review before saving.';moses.append(hint);const upload=document.createElement('input');upload.type='file';upload.accept='.pdf,.png,.jpg,.jpeg,.webp';moses.append(upload);drawer.append(moses);
+    const moses=document.createElement('details');moses.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:14px;margin:12px 0;background:#f8fafc';const summary=document.createElement('summary');summary.className='btn pds-moses-tool';summary.textContent='Moses';summary.title='Read '+(kind==='receipts'?'receipt':'statement');summary.style.cssText='font-weight:800;cursor:pointer';moses.append(summary);const hint=document.createElement('p');hint.className='hint';hint.textContent='Upload a PDF or image. Moses suggests fields; review before saving.';moses.append(hint);const upload=document.createElement('input');upload.type='file';upload.accept='.pdf,.png,.jpg,.jpeg,.webp';moses.append(upload);drawer.append(moses);
     const form=document.createElement('form');form.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:16px';drawer.append(form);
     const fieldNames=kind==='receipts'?['vendor','date','amount','category','receipt_number','card_last4','employee','notes']:['document_type','issuer','period_start','period_end','amount','category','transaction_summary','notes'];
     const inputs={};for(const key of fieldNames){const label=document.createElement('label');label.style.cssText='display:grid;gap:5px;font-weight:700;text-transform:capitalize';label.textContent=key.replaceAll('_',' ');const input=['notes','transaction_summary'].includes(key)?document.createElement('textarea'):document.createElement('input');input.className='input';input.style.width='100%';input.style.boxSizing='border-box';if(['date','period_start','period_end'].includes(key))input.type='date';if(key==='amount'){input.type='number';input.step='any';}input.name=key;label.append(input);form.append(label);inputs[key]=input;}
@@ -7768,7 +7768,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       <label>Document # (optional)<input class="input" name="receipt_number"></label>
       <label data-job-receipt-amount>Receipt Amount ($)<input class="input" name="amount" type="number" min="0" step="0.01" required></label>
       <label>Photo / PDF<input class="input" type="file" name="file" accept="image/*,application/pdf" required></label>
-      </div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button class="btn pds-moses-tool" type="button" data-ai-read title="Read document">✦ Moses</button></div>
+      </div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button class="btn pds-moses-tool" type="button" data-ai-read title="Read document">Moses</button></div>
       <label>Notes<textarea class="input" name="notes" rows="3" placeholder="Purpose, shipment, parts or other details"></textarea></label>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn btn-orange" type="submit">Save ${type}</button><button class="btn" type="button" data-cancel>Cancel</button></div><p class="hint" role="status" data-status></p>`;
     if(type==='Receipt'){
@@ -9291,7 +9291,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       // Moses: one transcript, then OpenAI proposes structured form fields for review.
       const speechPanel=document.createElement("details");speechPanel.className="pds-form-tool";
       speechPanel.style.marginBottom="12px";
-      const speechTitle=document.createElement("summary");speechTitle.className="btn pds-moses-tool";speechTitle.title="Fill field paperwork";speechTitle.textContent="✦ Moses";speechPanel.appendChild(speechTitle);
+      const speechTitle=document.createElement("summary");speechTitle.className="btn pds-moses-tool";speechTitle.title="Fill field paperwork";speechTitle.textContent="Moses";speechPanel.appendChild(speechTitle);
       const speechHint=document.createElement("p");speechHint.className="hint";
       speechHint.textContent="Say when you arrived and left, what you found, and any parts used. For example, “8:15 AM to 10:30 AM.” Review before saving.";speechPanel.appendChild(speechHint);
       const transcript=document.createElement("textarea");transcript.className="input";transcript.rows=4;transcript.placeholder="Speak or type your full job description here...";transcript.setAttribute("aria-label","Voice transcript");speechPanel.appendChild(transcript);
@@ -10349,7 +10349,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           block.append(heading,description,...elements);return block;
         };
         aiPanel.classList.add('pds-moses-intake');
-        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='✦ Moses';intakeMoses.title='Read or dictate intake details';
+        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='Moses';intakeMoses.title='Read or dictate intake details';
         card.appendChild(aiPanel);
         card.appendChild(section('Dispatch & scheduling','Choose the starting status and calendar date.',row0,visitFields,orderFields));
         card.appendChild(section('Customer & service location','Select existing customers and contacts or add new records.',row1,row1b,row2,row3,addWrap));
@@ -12020,11 +12020,10 @@ return;
     // and quote assignments. This does not automatically send or change records.
     if(activePlatform==='pds'&&['office_admin','office','lead'].includes(String(currentUser?.role||''))) {
       const batchBar=document.createElement('div');batchBar.style.cssText='display:flex;align-items:center;gap:8px;margin:4px 0 12px';
-      const batchBtn=document.createElement('button');batchBtn.type='button';batchBtn.className='btn btn-orange';
-      batchBtn.textContent='✦ Moses';batchBtn.setAttribute('aria-label','Moses — Job Flow assistant');
-      batchBtn.title='Moses: quotes, invoices, parts and assignments';
-      batchBtn.style.cssText='min-width:98px;height:40px;border-radius:11px;font-size:14px;padding:0 12px';
-      batchBtn.title='Open quotes, invoices and parts requiring office action';batchBtn.style.cssText='background:linear-gradient(135deg,#f97316,#e55d16);box-shadow:0 5px 16px #f9731633;border-radius:12px;font-weight:800;letter-spacing:.01em';batchBtn.onclick=()=>openPdsJobFlowWorkQueue();
+      const batchBtn=document.createElement('button');batchBtn.type='button';batchBtn.className='btn pds-moses-tool';
+      batchBtn.textContent='Moses';batchBtn.setAttribute('aria-label','Moses — Job Flow assistant');
+      batchBtn.title='Open quotes, invoices and parts requiring office action';
+      batchBtn.onclick=()=>openPdsJobFlowWorkQueue();
       batchBar.append(batchBtn);root.appendChild(batchBar);
     }
     root.appendChild(tabsRow);
@@ -12038,7 +12037,7 @@ return;
   }
 
   function quickReadButton(j,sourceLabel){
-    return window.PDSCalendarTasks.btn('✦ Moses quick read',event=>{
+    const button=window.PDSCalendarTasks.btn('Moses quick read',event=>{
           event.stopPropagation();
           window.PDSOfficePanels('Moses quick read',async body=>{
             body.textContent='Reading ticket…';
@@ -12065,7 +12064,8 @@ return;
             if(!sections.length)body.append('No description or field notes have been recorded.');
           });
         });
-
+    button.classList.add("moses-quick-read");
+    return button;
   }
 
   function renderAllJobsView(searchTerm = "", archiveId = "") {
@@ -12384,7 +12384,7 @@ return;
         const showPhoto=()=>{const url=wrap.querySelector('#part_image_url').value.trim();const valid=/^https:\/\//i.test(url)||url.startsWith('/moses/part-image/pds/');preview.style.display=valid?'block':'none';if(valid)preview.src=url;};
         wrap.querySelector('#part_image_url').addEventListener('input',showPhoto);showPhoto();
         const website=document.createElement('div');website.style.cssText='display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap';
-        website.innerHTML='<button type="button" class="btn pds-moses-tool" id="part_url_read" title="Read product URL">✦ Moses</button><span class="hint" id="part_url_status"></span>';
+        website.innerHTML='<button type="button" class="btn pds-moses-tool" id="part_url_read" title="Read product URL">Moses</button><span class="hint" id="part_url_status"></span>';
         const urlInput=wrap.querySelector('#part_product_url');
         const urlGroup=document.createElement('div');urlGroup.className='pds-url-tool';
         urlInput.before(urlGroup);urlGroup.append(urlInput,website.querySelector('button'));
@@ -13177,14 +13177,14 @@ return;
           <div class="qbh-section-head"><div><h3>Invoices</h3></div>
             <button class="btn qbh-export" type="button" id="qbhExport">↓ Export review CSV</button></div>
           <div class="qbh-toolbar"><input id="qbhSearch" class="input" type="search" placeholder="Search invoice, customer or job #" aria-label="Search QuickBooks invoices" />
-            <select id="qbhFilter" class="input" aria-label="Filter invoice review status"><option value="all">All statuses</option><option value="ready">Ready</option><option value="prepared">Prepared</option><option value="needs_review">Needs review</option></select></div>
+            <select id="qbhFilter" class="input" aria-label="Filter invoice review status"><option value="all">All statuses</option><option value="ready">Ready</option><option value="prepared">Prepared</option><option value="needs_review">Needs review</option><option value="waiting">Queued / waiting</option><option value="confirmed">Confirmed</option></select></div>
           <div class="qbh-invoices" id="qbhInvoiceRows" aria-live="polite">Loading invoices…</div>
         </section>
         <section class="qbh-section" data-qbh-panel="purchase-orders" hidden>
           <div class="qbh-section-head"><div><h3>Purchase orders</h3></div>
             <button class="btn qbh-export" type="button" id="qbhPOExport">↓ Export PO review</button></div>
           <div class="qbh-toolbar"><input id="qbhPOSearch" class="input" type="search" placeholder="Search PO, supplier, customer or job #" aria-label="Search QuickBooks supplier POs" />
-            <select id="qbhPOFilter" class="input" aria-label="Filter supplier PO review status"><option value="all">All statuses</option><option value="ready">Ready</option><option value="prepared">Prepared</option><option value="needs_review">Needs review</option></select></div>
+            <select id="qbhPOFilter" class="input" aria-label="Filter supplier PO review status"><option value="all">All statuses</option><option value="ready">Ready</option><option value="prepared">Prepared</option><option value="needs_review">Needs review</option><option value="waiting">Queued / waiting</option><option value="confirmed">Confirmed</option></select></div>
           <div class="qbh-invoices" id="qbhPORows" aria-live="polite">Loading purchase orders…</div>
 
         </section>
@@ -13395,12 +13395,22 @@ return;
       workspaceBody.querySelectorAll('[data-qbh-panel]').forEach(panel=>{panel.hidden=panel.dataset.qbhPanel!==value;});
       if(state)draw();
     }
-    function badge(row) {
-      if(row.handoff_status==='changed_since_preparation')return ['Changed','review'];
-      if(row.quickbooks_number)return ['Number confirmed','ready'];
-      if(row.handoff_status==='prepared_for_review')return ['Prepared','prepared'];
-      if(row.ready)return ['Ready','ready'];
-      return ['Needs review','review'];
+    function handoffStage(row,kind) {
+      const key=kind+':'+row.number;
+      const receipt=state?.desktop?.postings?.[key], check=state?.desktop?.number_checks?.[key];
+      if(row.quickbooks_number || check?.state==='confirmed')return {rank:3,label:'Confirmed in QuickBooks'};
+      if(receipt?.retry_check_id)return {rank:0,label:'Review retry'};
+      if(receipt?.state==='blocked'||receipt?.state==='uncertain')return {rank:0,label:'Review posting'};
+      if(receipt?.state==='created'||check?.state==='matched')return {rank:0,label:'Confirm QuickBooks number'};
+      if(check?.state==='review')return {rank:0,label:'Review number match'};
+      if(receipt?.state==='queued'||receipt?.state==='issued'||check?.state==='queued')
+        return {rank:2,label:receipt?.state==='issued'?'Awaiting QuickBooks receipt':check?.state==='queued'?'Number check queued':'Queued for QuickBooks'};
+      if(row.handoff_status==='changed_since_preparation')return {rank:0,label:'Review changed document'};
+      if(row.handoff_status==='prepared_for_review'){
+        if(state?.desktop?.verified_at && !row.matched_account)return {rank:0,label:kind==='supplier_po'?'Match supplier':'Match customer'};
+        return {rank:1,label:row.matched_account?'Ready to queue':'Prepared for review'};
+      }
+      return row.ready?{rank:1,label:'Ready to prepare'}:{rank:0,label:'Needs review'};
     }
     function recordCard(row,kind,activity=false,afterAction=()=>refresh(false)) {
       const wrap=node('article','qbh-invoice');
@@ -13410,7 +13420,10 @@ return;
       const meta=[kind==='po'?('Supplier PO · '+(row.order_status||'Draft')):invoiceLabel,row.job_number?'Job '+row.job_number:'No linked job',row.date].filter(Boolean).join(' · ');
       details.append(node('small','qbh-muted',meta));
       if(row.quickbooks_number)details.append(node('strong','','QuickBooks #'+row.quickbooks_number));
-      const [status,style]=badge(row);main.append(details,node('span','qbh-tag qbh-tag-'+style,status));
+      const docKind=kind==='po'?'supplier_po':'invoice';
+      const stage=handoffStage(row,docKind);
+      const tag=node('span','qbh-tag qbh-tag-'+['review','ready','prepared','ready'][stage.rank],stage.label);
+      wrap.dataset.priority=String(stage.rank);main.append(details,tag);
       const end=node('div','qbh-invoice-end');
       end.append(node('strong','qbh-amount',money(row.total)));
       const withoutEmail=kind==='invoice'&&row.can_prepare_without_email===true;
@@ -13440,7 +13453,6 @@ return;
         end.append(btn);
       }
       wrap.append(main,end);
-      const docKind=kind==='po'?'supplier_po':'invoice';
       const key=docKind+':'+row.number;
       const receipt=state?.desktop?.postings?.[key];
       const other=node('details','qbh-record-other'),more=node('summary','','More actions');
@@ -13479,10 +13491,8 @@ return;
         }
       }
       if(receipt || row.quickbooks_number) {
-        const labels={created:'Created in QuickBooks',issued:'Awaiting QuickBooks receipt',uncertain:'Check in QuickBooks',
-          blocked:'Posting needs review',queued:'Queued for QuickBooks',cancelled:'Prepared'};
-        main.lastElementChild.textContent=row.quickbooks_number?'QuickBooks #'+row.quickbooks_number:
-          (receipt.retry_check_id?'Ready to review retry':labels[receipt.state] || status)+(receipt.reference?' #'+receipt.reference:'');
+        if(row.quickbooks_number)tag.textContent='QuickBooks #'+row.quickbooks_number;
+        else if(receipt?.reference)tag.textContent=stage.label+' #'+receipt.reference;
         if(receipt && row.handoff_status!=='prepared_for_review') wrap.append(node('small','qbh-muted',receipt.message));
       }
       if(activity)wrap.append(node('small','qbh-muted','Prepared '+(row.prepared_at?new Date(row.prepared_at).toLocaleString():'—')+(row.quickbooks_number?' · Number confirmed':receipt?'':' · Not synced')));
@@ -13492,13 +13502,15 @@ return;
     }
     function filteredRows(rows,search,filter,kind) {
       return rows.filter(r=>{
-        const prepared=r.handoff_status==='prepared_for_review';
-        if(filter==='prepared'&&!prepared)return false;
-        if(filter==='ready'&&(!r.ready||prepared))return false;
-        if(filter==='needs_review'&&r.ready&&r.handoff_status!=='changed_since_preparation')return false;
+        const rank=handoffStage(r,kind).rank;
+        if(filter==='prepared'&&r.handoff_status!=='prepared_for_review')return false;
+        if(filter==='ready'&&rank!==1)return false;
+        if(filter==='needs_review'&&rank!==0)return false;
+        if(filter==='waiting'&&rank!==2)return false;
+        if(filter==='confirmed'&&rank!==3)return false;
         const receipt=state.desktop?.postings?.[kind+':'+r.number];
         return [r.number,r.quickbooks_number,receipt?.state==='created'?receipt.reference:'',r.customer,r.vendor,r.job_number,r.order_status].join(' ').toLowerCase().includes(search);
-      });
+      }).sort((a,b)=>handoffStage(a,kind).rank-handoffStage(b,kind).rank);
     }
     function paintList(host,rows,kind,activity=false){
       host.replaceChildren();
@@ -13519,7 +13531,6 @@ return;
       invoices.filter(r=>r.handoff_status==='prepared_for_review'||state.desktop?.postings?.['invoice:'+r.number]).forEach(r=>activity.push({r,kind:'invoice'}));
       purchaseOrders.filter(r=>r.handoff_status==='prepared_for_review'||state.desktop?.postings?.['supplier_po:'+r.number]).forEach(r=>activity.push({r,kind:'po'}));
       if(current==='activity'){
-        activity.sort((a,b)=>String(b.r.prepared_at||'').localeCompare(String(a.r.prepared_at||'')));
         const host=$('qbhActivityRows');host.replaceChildren();
         if(!invoices.length&&!purchaseOrders.length)host.append(node('p','qbh-empty','No invoice or supplier PO handoffs prepared yet.'));
         else {
@@ -13544,7 +13555,7 @@ return;
       const confirmed=activity.filter(({r})=>r.quickbooks_number).length;
       $('qbhPrepared').textContent=String(activity.length-confirmed);
       $('qbhPrepared').nextElementSibling.textContent=confirmed ? confirmed+' with a confirmed QuickBooks number' : 'Awaiting QuickBooks number';
-      $('qbhNeedsReview').textContent=String(invoices.filter(r=>!r.ready).length+purchaseOrders.filter(r=>!r.ready).length);
+      $('qbhNeedsReview').textContent=String(invoices.filter(r=>handoffStage(r,'invoice').rank===0).length+purchaseOrders.filter(r=>handoffStage(r,'supplier_po').rank===0).length);
       $('qbhInvoiceTabCount').textContent=String(invoices.length);
       $('qbhPOTabCount').textContent=String(purchaseOrders.length);
     }
@@ -14203,7 +14214,7 @@ return;
       {id:'settings',icon:'⚙️',label:'Accounting Settings',description:'Expense categories and receipt controls.'}
     ];
     if(isHub){
-      const groups=[['Reports & payments',['overview','receivables','qb-paid','payables','manual-ledger']],['Documents & inventory',['receipts','vault','stock']],['People & settings',['employees','settings']]];
+      const groups=[['Reports & payments',['overview','receivables','payables','manual-ledger']],['Documents & inventory',['receipts','qb-paid','vault','stock']],['People & settings',['employees','settings']]];
       const cards=workspaceBody.querySelector('#pdsAcctHubCards');
       for(const [title,ids] of groups){
         const heading=document.createElement('h3');heading.textContent=title;
@@ -14370,7 +14381,7 @@ return;
         const uploadBox=document.createElement("div");uploadBox.className="card";uploadBox.style.margin="12px 0";uploadBox.style.display="none";
 
         const uploadForm=document.createElement("form");uploadForm.style.marginTop="12px";
-        uploadForm.innerHTML=`<div class="grid2"><label>Type<select class="input" name="document_type"><option value="Receipt">Receipt</option><option value="Packing Slip">Packing Slip</option></select></label><label>Related Job #<input class="input" name="job_number"></label><label>Related PO #<input class="input" name="po_number"></label><label>Date<input class="input" type="date" name="date" required></label><label>Employee<input class="input" name="employee" required></label><label>Vendor<input class="input" name="vendor" required></label><label>Amount ($)<input class="input" type="number" min="0" step="0.01" name="amount" required></label><label>Card last 4<input class="input" name="card_last4" maxlength="4" pattern="[0-9]{4}"></label><label>Receipt / Slip #<input class="input" name="receipt_number"></label><label>Category<select class="input" name="category"></select></label></div><label>Notes<textarea class="input" name="notes" rows="2"></textarea></label><label>Photo / PDF<input class="input" type="file" name="file" accept="image/*,application/pdf" required></label><button type="button" class="btn pds-moses-tool" data-receipt-read title="Read receipt or packing slip">✦ Moses</button><p class="hint" role="status" data-receipt-status></p><button class="btn btn-orange" type="submit">Save Receipt</button>`;
+        uploadForm.innerHTML=`<div class="grid2"><label>Type<select class="input" name="document_type"><option value="Receipt">Receipt</option><option value="Packing Slip">Packing Slip</option></select></label><label>Related Job #<input class="input" name="job_number"></label><label>Related PO #<input class="input" name="po_number"></label><label>Date<input class="input" type="date" name="date" required></label><label>Employee<input class="input" name="employee" required></label><label>Vendor<input class="input" name="vendor" required></label><label>Amount ($)<input class="input" type="number" min="0" step="0.01" name="amount" required></label><label>Card last 4<input class="input" name="card_last4" maxlength="4" pattern="[0-9]{4}"></label><label>Receipt / Slip #<input class="input" name="receipt_number"></label><label>Category<select class="input" name="category"></select></label></div><label>Notes<textarea class="input" name="notes" rows="2"></textarea></label><label>Photo / PDF<input class="input" type="file" name="file" accept="image/*,application/pdf" required></label><button type="button" class="btn pds-moses-tool" data-receipt-read title="Read receipt or packing slip">Moses</button><p class="hint" role="status" data-receipt-status></p><button class="btn btn-orange" type="submit">Save Receipt</button>`;
         uploadBox.appendChild(uploadForm);host.appendChild(uploadBox);
         PDSReview635.receiptEditor(uploadForm);
         const receiptStatus=uploadForm.querySelector('[data-receipt-status]');
@@ -14560,7 +14571,7 @@ return;
         </div>
         <div class="label">Notes</div><textarea class="input" name="notes" rows="2"></textarea>
         <div class="label">Document Photo / PDF</div><input class="input" type="file" name="file" accept="image/*,application/pdf" required />
-        <details class="pds-form-tool"><summary class="btn pds-moses-tool" title="Read a receipt or packing slip">✦ Moses</summary>
+        <details class="pds-form-tool"><summary class="btn pds-moses-tool" title="Read a receipt or packing slip">Moses</summary>
           <button type="button" class="btn" id="receipt_ai_read">Read with AI</button>
           <div class="hint" id="receipt_scan_status" role="status"></div>
         </details>
@@ -14735,7 +14746,7 @@ return;
           <label>Takeoff Type <select class="input" name="takeoff_type" required></select></label>
         </div>
         <details class="pds-form-tool" style="margin:12px 0">
-          <summary class="btn pds-moses-tool" title="Fill takeoff measurements">✦ Moses</summary>
+          <summary class="btn pds-moses-tool" title="Fill takeoff measurements">Moses</summary>
           <p class="hint">Record your field notes, type them, or attach a drawing. Moses can fill empty measurements from the details you provide.</p>
           <textarea class="input" name="ai_notes" rows="3" placeholder="Example: Pair hollow metal doors, 6 foot wide, 7 foot tall, right active, 1-3/4 inch thick..."></textarea>
           <input class="input" name="ai_file" type="file" accept="application/pdf,image/*" style="margin:8px 0">
@@ -15098,7 +15109,7 @@ return;
       }
     }
 
-    const voiceBox=document.createElement('details');voiceBox.className='pds-form-tool';
+    const voiceBox=document.createElement('div');
     const timeVoice=activePlatform==='pds'?window.PdsWork617.timecard(voiceBox,form,voiceRecording,fetchJSON):null;
     btnSave.addEventListener("click", async () => {
       if(timeVoice?.busy){alert('Finish the recording before saving the time card.');return;}
@@ -15155,8 +15166,13 @@ return;
     filterWrap.querySelector("#tc_filter").addEventListener("change", refresh);
 
     const leaveHeader=document.createElement('header');leaveHeader.className='pds-timeoff-head';
-    root.append(leaveHeader);mountLeaveActions(leaveHeader,refresh,form.querySelector('#tc_date'));
-    if(timeVoice)root.appendChild(voiceBox);
+    root.append(leaveHeader);
+    const leaveActions=mountLeaveActions(leaveHeader,refresh,form.querySelector('#tc_date'));
+    if(timeVoice){
+      (leaveActions||leaveHeader).append(timeVoice.button);
+      leaveHeader.classList.add('pds-timecard-actions');
+      root.appendChild(voiceBox);
+    }
     root.appendChild(form);
     root.appendChild(notes);
     root.appendChild(actions);
@@ -17661,10 +17677,10 @@ function renderEmployeesView(fromAccounting=false) {
         });
       }
       const tools=document.createElement('section');tools.className='card';tools.style.cssText='display:grid;gap:8px;padding:12px;background:#f7f9fc';
-      const head=document.createElement('strong');head.textContent='✨ Moses — Website / Photo Intake';
+      const head=document.createElement('strong');head.textContent='Website / Photo Intake';
       const note=document.createElement('small');note.className='hint';note.textContent='Read public product metadata, inspect suggestions, then choose Apply. Website lookup never saves a record or changes pricing.';
       const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
-      const read=document.createElement('button');read.type='button';read.className='btn pds-moses-tool';read.title='Read product URL';read.textContent='✦ Moses';
+      const read=document.createElement('button');read.type='button';read.className='btn pds-moses-tool';read.title='Read product URL';read.textContent='Moses';
       const upload=document.createElement('input');upload.type='file';upload.accept='.png,.jpg,.jpeg,.webp';upload.setAttribute('aria-label','Upload part photo');upload.style.maxWidth='230px';
       const urlInput=form.elements.product_url,urlGroup=document.createElement('div');
       urlGroup.className='pds-url-tool';urlInput.before(urlGroup);urlGroup.append(urlInput,read);
@@ -18250,7 +18266,7 @@ function serializeDocItems(items, laborOnly) {
           <div class="label">Description Source</div>
           <div class="pds-doc-source-controls">
             <select class="input" id="doc_source_form" aria-label="Choose saved completion or recommendation form"></select>
-            <button type="button" class="btn pds-moses-tool" id="doc_auto_fill" title="Generate a description from the selected form">✦ Moses</button>
+            <button type="button" class="btn pds-moses-tool" id="doc_auto_fill" title="Generate a description from the selected form">Moses</button>
           </div>
         </div>
         <div class="card pds-doc-item-tools" style="padding:12px; margin-top:12px;">
@@ -21049,7 +21065,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     editor.open=intake===true;
     // Moses-assisted door record intake is draft-only; no door is saved until Save Door Record.
     const doorAi=document.createElement('details');doorAi.className='card';doorAi.style.cssText='padding:12px;margin:14px 0';
-    const doorAiTitle=document.createElement('summary');doorAiTitle.style.cssText='cursor:pointer;font-weight:750';doorAiTitle.className='btn pds-moses-tool';doorAiTitle.title='Fill door intake';doorAiTitle.textContent='✦ Moses';doorAi.append(doorAiTitle);
+    const doorAiTitle=document.createElement('summary');doorAiTitle.style.cssText='cursor:pointer;font-weight:750';doorAiTitle.className='btn pds-moses-tool';doorAiTitle.title='Fill door intake';doorAiTitle.textContent='Moses';doorAi.append(doorAiTitle);
     const doorAiForm=document.createElement('div');doorAiForm.style.cssText='display:grid;gap:9px;margin-top:12px';
     const aiNotes=document.createElement('textarea');aiNotes.className='input';aiNotes.rows=4;aiNotes.maxLength=16000;aiNotes.placeholder='Describe the opening, dictate your notes, or paste field observations…';
     aiNotes.setAttribute('aria-label','Door intake notes');
@@ -21618,6 +21634,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     }),window.PDSCalendarTasks.btn('🎄 Holiday',()=>{
       window.PdsHolidays.open(review,fetchJSON,day(),{},saved);
     }));
+    return actions;
   }
 
   function renderTimeOffView() {

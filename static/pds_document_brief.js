@@ -12,7 +12,7 @@ window.PdsDocumentBrief = (() => {
     review.className='doc-brief-content';
     review.append(chat,history,summary);
     let renderPaperwork=null;
-    const disclosure=button('✦ Moses',()=>{
+    const disclosure=button('Moses',()=>{
       window.PDSOfficePanels('Moses · Field paperwork',panel=>panel.append(review));
       if(!ready)refresh();
       else if(renderPaperwork)renderPaperwork();

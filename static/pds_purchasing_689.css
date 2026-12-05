@@ -49,17 +49,44 @@
 .job-file-controls span {flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;text-align:center}
 .job-file-controls button {min-width:34px;min-height:34px;padding:0;font-size:22px}
 .job-file-controls [hidden],.part-supplier-list[hidden] {display:none}
+:root {--moses-orange:#f97316;--moses-light:#fb923c}
+body[data-platform=pds] {--moses-orange:var(--orange);--moses-light:var(--orange2)}
 .btn.pds-moses-tool,.pds-office-intake summary.btn.pds-moses-tool {
-  position:relative;display:inline-flex;align-items:center;justify-content:center;gap:4px;
-  color:white!important;background:#ac410b linear-gradient(125deg,#ac410b 5%,#ab3c07 50%,#963207);
-  min-height:37px;box-sizing:border-box;padding:7px 13px 7px 14px;
-  border:1px solid #ac410c;border-radius:12px;box-shadow:inset 0 1px #ffffff55,0 2px 5px #79330726;
-  font-weight:700;line-height:1.2;letter-spacing:.01em;transition:background .14s,box-shadow .14s,transform .14s;
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  background:var(--moses-orange) linear-gradient(180deg,var(--moses-light),var(--moses-orange));
+  color:#26180f;font-weight:750;line-height:1.2;min-height:38px;padding:7px 12px;
+  border:1px solid #c65f14;border-radius:10px;box-shadow:inset 0 1px #ffffff52;
+  transition:box-shadow .14s,transform .14s;
 }
-.btn.pds-moses-tool::before {content:"✧";position:absolute;top:4px;left:8px;font-size:9px;line-height:1;pointer-events:none;color:#ffecce}
-.btn.pds-moses-tool:hover,details[open]>.btn.pds-moses-tool {background:#ab400c linear-gradient(125deg,#ab400c,#923106);box-shadow:0 0 0 2px #ef8e3529,0 3px 7px #7232052b}
+:is(.pds-moses-tool,.moses-quick-read,.pds-work-read-button)::before {
+  content:"";display:inline-block;width:1.18em;height:1em;flex:none;vertical-align:-.08em;
+  background:currentColor;mask:url('/static/moses-summit.svg') center/contain no-repeat;
+}
+:is(.moses-quick-read,.pds-work-read-button)::before {margin-inline-end:.3em}
+.btn.pds-moses-tool:hover,.btn.pds-moses-tool[aria-expanded=true],details[open]>.btn.pds-moses-tool {
+  background:var(--moses-orange) linear-gradient(180deg,var(--moses-light),var(--moses-orange));
+  box-shadow:inset 0 0 0 1px #9e450e55,0 2px 5px #943e091c;
+}
 .btn.pds-moses-tool:active {transform:translateY(1px)}
 .btn.pds-moses-tool:focus-visible {outline:3px solid #2e6892;outline-offset:2px}
+.moses-quick-dock #workspaceMosesBubble {
+  color:#341b0e!important;text-shadow:none;background:#ffcf9e linear-gradient(160deg,#ffe4c7,#ffbf81)!important;
+  border:1px solid #dd914b!important;box-shadow:0 2px 9px #7a350e36,inset 0 1px #fffa!important;
+}
+.moses-quick-dock .moses-quick-orb {background:#fff1df;border-color:#eaa96d}
+.moses-quick-dock .moses-orb,#workspaceMosesPanel .moses-orb {
+  background:radial-gradient(circle at 32% 25%,#fff6df 0%,#ffd596 20%,#ff9c4d 48%,#ed7225 74%,#c95117 100%);
+  box-shadow:inset -2px -3px 5px #b94e1744,0 0 0 2px #ffc793;
+}
+.moses-quick-dock .moses-orb:after,#workspaceMosesPanel .moses-orb:after {border-color:#ef995d99}
+.pds-timecard-actions .holiday-actions {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.pds-timecard-actions .holiday-actions>.btn {box-sizing:border-box;min-height:40px;padding:6px 10px;font-size:14px}
+[id^=moses-timecard-]:not([hidden]) {margin-block:8px 12px}
+#receipt_submit_form>.pds-form-tool {margin-block:4px 14px}
+@media(max-width:480px) {
+  .pds-timecard-actions .holiday-actions {width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pds-timecard-actions .holiday-actions>.btn {width:100%;min-width:0;padding:5px 3px;font-size:13px}
+}
 @media(prefers-reduced-motion:reduce){.btn.pds-moses-tool {transition:none;transform:none}}
 .pds-phone-desk .phone-head h2 {margin:12px 0 2px}
 .phone-queues {display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin:14px 0}
@@ -78,3 +105,9 @@
   #upoEditor.billing-po-editor #upoForm {padding-bottom:82px}
   #upoEditor.billing-po-editor #upoSave {scroll-margin-block:80px}
 }
+
+.pds-financial-report>section,.pds-financial-report>details {margin-block:16px}
+.pds-financial-report h4 {margin:0 0 4px}
+.pds-financial-report section>.hint {margin:0 0 8px}
+.pds-financial-report details {margin-top:10px}
+.pds-financial-report details>summary {width:fit-content;padding:6px 0;color:#4b433d;cursor:pointer;font-weight:650}
