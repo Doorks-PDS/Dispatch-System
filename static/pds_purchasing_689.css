@@ -51,13 +51,13 @@
 .job-file-controls [hidden],.part-supplier-list[hidden] {display:none}
 .btn.pds-moses-tool,.pds-office-intake summary.btn.pds-moses-tool {
   position:relative;display:inline-flex;align-items:center;justify-content:center;gap:4px;
-  color:white!important;background:linear-gradient(125deg,#ac410b 5%,#ab3c07 50%,#963207);
+  color:white!important;background:#ac410b linear-gradient(125deg,#ac410b 5%,#ab3c07 50%,#963207);
   min-height:37px;box-sizing:border-box;padding:7px 13px 7px 14px;
   border:1px solid #ac410c;border-radius:12px;box-shadow:inset 0 1px #ffffff55,0 2px 5px #79330726;
   font-weight:700;line-height:1.2;letter-spacing:.01em;transition:background .14s,box-shadow .14s,transform .14s;
 }
 .btn.pds-moses-tool::before {content:"✧";position:absolute;top:4px;left:8px;font-size:9px;line-height:1;pointer-events:none;color:#ffecce}
-.btn.pds-moses-tool:hover,details[open]>.btn.pds-moses-tool {background:linear-gradient(125deg,#ab400c,#923106);box-shadow:0 0 0 2px #ef8e3529,0 3px 7px #7232052b}
+.btn.pds-moses-tool:hover,details[open]>.btn.pds-moses-tool {background:#ab400c linear-gradient(125deg,#ab400c,#923106);box-shadow:0 0 0 2px #ef8e3529,0 3px 7px #7232052b}
 .btn.pds-moses-tool:active {transform:translateY(1px)}
 .btn.pds-moses-tool:focus-visible {outline:3px solid #2e6892;outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.btn.pds-moses-tool {transition:none;transform:none}}
