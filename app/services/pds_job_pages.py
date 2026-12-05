@@ -40,7 +40,7 @@ def calendar_days(request):
             return cache[1]
         days = defaultdict(list)
         fields = ("id", "visit_id", "customer", "kind", "job_number", "status", "address")
-        for visit in scheduled_visits(snapshot[1]):
+        for visit in scheduled_visits(snapshot[1], calendar_only=True):
             if visit.get("date"):
                 days[visit["date"]].append({key: visit.get(key) or "" for key in fields})
         request.app.state.calendar_day_index = (snapshot, days)

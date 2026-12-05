@@ -304,6 +304,34 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
             }
             summary.append(name,edit);group.before(summary);summary.hidden=true;
             if(trusted(line.match))showMatch(line.match.name);
+            if(!line.match && line.can_remember){
+              const state=node('small',line.master_detail||'','qbh-muted');
+              const creating=['queued','issued','created'].includes(line.master_status);
+              group.after(state);
+              if(!creating){
+                const setup=node('div',undefined,'qbd-edit');setup.hidden=true;
+                const choose=action('Create item in QuickBooks',async()=>{setup.hidden=!setup.hidden;if(!setup.hidden)qbName.focus();});
+                function entry(label,control){const field=node('label',label);field.append(control);setup.append(field);return control;}
+                const type=entry('Doorks item type',node('select',undefined,'input'));
+                for(const [value,title] of [['part','Part'],['service','Service'],['quote','Quoted item']])type.add(new Option(title,value));
+                type.value=line.source_type||'part';type.disabled=Boolean(line.source_type);
+                const mapping=node('small','','qbh-muted');setup.append(mapping);
+                const qbName=entry('QuickBooks item name',node('input',undefined,'input'));
+                qbName.value=(line.code||line.description||'').slice(0,31);qbName.maxLength=31;
+                const income=entry('Sales income account',node('input',undefined,'input'));
+                const expense=entry('Purchase expense account',node('input',undefined,'input'));
+                type.onchange=()=>{mapping.textContent=type.value==='service'?'QuickBooks type · Service':'QuickBooks type · Non-inventory Part';};type.onchange();
+                const queue=action('Approve item for next sync',async()=>{
+                  if(!qbName.value.trim() || !income.value.trim() || ((type.value!=='service'||kind==='supplier_po') && !expense.value.trim())){
+                    state.textContent='Enter the item name and the applicable QuickBooks accounts.';return;
+                  }
+                  await post(url+'/create-item',{confirm:true,token:data.token,item_run:catalog.run,index,item_type:type.value,
+                    name:qbName.value.trim(),income_account:income.value.trim(),expense_account:expense.value.trim()});
+                  setup.hidden=true;choose.hidden=true;input.disabled=true;state.textContent='Item queued. Reopen the review after the next Web Connector update.';
+                });
+                setup.append(queue);state.after(choose,setup);
+              }else input.disabled=true;
+            }
             if(!line.can_remember)return;
             input.addEventListener('pds-item-selected',async e=>{
               if(pendingLinks.has(index))return;
@@ -311,25 +339,11 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
               try{
                 const saved=await post(url+'/line-match',{index,token:data.token,item_run:catalog.run,item_id:e.detail.id,previous:line.stored_match_id||''});
                 line.stored_match_id=saved.id;line.match={...saved,reason:'Previously used'};
-                showMatch(saved.name);info.textContent='Match saved for future documents.';
+                showMatch(saved.name);info.textContent=line.document_line_key?'Match saved for this document line.':'Match saved for future documents.';
               }catch(error){input.dataset.itemId='';input.value='';info.textContent=error.message;}
               finally{input.disabled=false;pendingLinks.delete(index);}
             });
           });
-          if(data.lines.some(line=>!line.match)){
-            const manage=action('Link or create a missing item',async()=>{
-              if(area.querySelector('[data-inline-master]')){area.querySelector('[data-inline-master]').remove();return;}
-              const panel=node('section');panel.dataset.inlineMaster='';area.insertBefore(panel,info);
-              const tools=window.pdsDesktopRecords(panel,node('div'),fetchJSON);
-              const latest=await fetchJSON('/pds-quickbooks/status');
-              if(!panel.isConnected)return;
-              tools.update(latest.desktop);
-              const kind=panel.querySelector('[data-kind]');kind.value='parts';kind.dispatchEvent(new Event('change'));
-              panel.querySelector('[data-term]').value=data.lines.find(l=>!l.match)?.code||'';
-              panel.querySelector('[data-search]').requestSubmit();
-            });
-            form.append(manage);
-          }
           if(catalog.run && data.lines.some(line=>line.local_id)){
             const saveParts=action('Save part matches',async()=>{
               const ids=items.map((input,index)=>data.lines[index].local_id ? input.dataset.itemId || '' : '');
@@ -352,6 +366,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
           form.onsubmit = async event => {
             event.preventDefault();
             if(submit.disabled || pendingLinks.size) return;
+            if(items.some(input=>input.disabled && !input.dataset.itemId)){info.textContent='Wait for the item sync, then reopen this review.';return;}
             submit.disabled = true;
             try {
               await post(url,{confirm:true,save_returned_number:true,token:data.token,items:items.map(input=>input.value.trim()),

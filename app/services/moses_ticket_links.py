@@ -13,7 +13,7 @@ def remember(request, rows):
         if isinstance(row, dict) and row.get("id"):
             known[str(row["id"])] = {
                 key: str(row.get(key) or "")[:240]
-                for key in ("id", "job_number", "customer", "status", "date")
+                for key in ("id", "job_number", "customer", "status", "date", "address", "description")
             }
 
 

@@ -12,8 +12,8 @@ def test_large_month_and_full_day_pages_include_dated_return_visits(ctx):
     store = request.app.state.calendar_store
     request.app.state.require_key = lambda _: "office"
     day = date(2027, 2, 16)
-    jobs = [dict(sample, id=str(i), customer=f"Building {i}", date=day.isoformat()) for i in range(5105)]
-    jobs.append(dict(sample, id="older", date="2001-01-01", schedule_visits=[
+    jobs = [dict(sample, status="Scheduled", id=str(i), customer=f"Building {i}", date=day.isoformat()) for i in range(5105)]
+    jobs.append(dict(sample, status="Scheduled", id="older", date="2001-01-01", schedule_visits=[
         dict(id="return", date=day.isoformat(), time="09:00", employee_ids=[], order="1")]))
     store._save(dict(store._base_schema(), jobs=jobs))
     month = calendar.month_overview(request, date(2027,2,1), date(2027,3,6), None)["days"]

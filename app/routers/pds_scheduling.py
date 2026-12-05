@@ -329,6 +329,24 @@ class VisitChange(VisitNotes):
     expected: VisitSnapshot | None = None
 
 
+class RouteOrder(BaseModel):
+    day: date
+    origin: tuple[str,str]
+    destination: tuple[str,str]
+    after: bool = False
+    approval: str = Field(default="",pattern=r"^(?:[a-f0-9]{64})?$")
+
+
+@router.post('/route-order')
+def route_order(change: RouteOrder, request: Request):
+    _dispatcher(request)
+    try:
+        return request.app.state.calendar_store.reorder_crew_route(change.day.isoformat(),change.origin,change.destination,
+                         change.after,change.approval,editor_fields(request))
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
+
+
 @router.put('/jobs/{job_id}/visits/{visit_id}')
 def save_visit(job_id: str, visit_id: str, payload: VisitChange, request: Request):
     _dispatcher(request)
@@ -431,7 +449,7 @@ def office_week(request: Request, start: str):
     if not isinstance(jobs, list):
         raise HTTPException(503, 'PDS dispatch data unavailable')
     output=[]
-    for job in scheduled_visits(jobs):
+    for job in scheduled_visits(jobs, calendar_only=True):
         if not isinstance(job, dict) or not job.get('id'):
             continue
         if str(job.get('source') or '').upper().startswith('LEGACY'):
@@ -470,7 +488,7 @@ def my_jobs(request: Request, day: str = ''):
             raise HTTPException(422, 'Date must be YYYY-MM-DD')
     jobs = request.app.state.calendar_store.list_jobs()
     found = []
-    for job in scheduled_visits(jobs):
+    for job in scheduled_visits(jobs, calendar_only=bool(day)):
         if not isinstance(job, dict):
             continue
         assigned = list(dict.fromkeys((job.get('assigned_employee_ids') or []) + (job.get('assigned_technician_ids') or [])))

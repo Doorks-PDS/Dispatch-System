@@ -27,7 +27,7 @@ if not s.users_store.get_by_username('officeqa'):
  for address,opening in [('10 Test St, Suite 1','Door 10'),('10 Test Street, Suite 1','Door 2'),('10 Test Street, Suite 2','Rear entrance')]:
   s.door_logs_store.create({'customer':'Test Property Group','address':address,'door_location':opening,'door_type':'Storefront','model':'Fixture model'})
  for name in ['Futuristics Machine','Lloyd Pest Control']:
-  s.calendar_store.create_job({'customer':name,'date':'2026-12-07','address':'24 Test Drive'})
+  s.calendar_store.create_job({'customer':name,'date':'2026-12-07','status':'Scheduled','address':'24 Test Drive'})
 uvicorn.run(app,host='127.0.0.1',port=int(__import__("sys").argv[1]),log_level='warning')
 """
 
@@ -133,17 +133,19 @@ def check(base, chrome, screenshots):
         if screenshots:page.screenshot(path=str(screenshots/'receptionist-desktop.png'))
         page.get_by_role('button',name='Door Records',exact=False).first.click()
         directory=page.locator('#dl_list')
-        directory.locator('summary').filter(has_text='Test Property Group').click()
-        site=directory.locator('details.pds-door-branch').filter(has=page.locator('summary strong',has_text='10 Test St, Suite 1')).last
-        site.locator('summary').first.click()
+        account=directory.get_by_role('button',name='Test Property Group 3 openings')
+        account.click()
+        drawer=page.locator('.drawer').last
+        site=drawer.locator('section').filter(has=page.get_by_role('heading',name='10 Test St, Suite 1',exact=True)).last
         site.locator('.jobrow-name').first.wait_for()
-        assert site.locator('.jobrow-name').all_text_contents()==['Door 2','Door 10'], site.inner_text()
-        assert 'Rear entrance' not in site.inner_text()
+        assert site.locator('.jobrow-name').all_text_contents()==['Door 2','Door 10'],site.inner_text()
         site.get_by_role('button',name='Edit',exact=True).first.click()
         assert page.locator('#dl_location').input_value()=='Door 2'
-        page.locator('#dl_editor > summary').click()
+        page.locator('#dl_add').click()
         page.locator('#dl_search').fill('Rear entrance')
-        directory.get_by_text('Rear entrance',exact=True).wait_for()
+        directory.get_by_role('button',name='Test Property Group 1 opening').click()
+        page.locator('.drawer').last.get_by_text('Rear entrance',exact=True).wait_for()
+        page.locator('.drawer').last.locator('.drawer-close').click()
         if screenshots:page.screenshot(path=str(screenshots/'door-records-desktop.png'))
         page.get_by_role('button',name='All Jobs',exact=False).first.click()
         quick=page.locator('.pds-all-job-read').first

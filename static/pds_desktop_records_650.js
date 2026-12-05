@@ -2,7 +2,7 @@
 window.pdsDesktopRecords = function (master, payment, fetchJSON) {
   'use strict';
   const base = '/pds-quickbooks/desktop/';
-  const kinds = {customers:'Customer', suppliers:'Purchasing supplier', vendors:'Service vendor', parts:'Part or service'};
+  const kinds = {customers:'Customer', suppliers:'Purchasing supplier', vendors:'Service vendor', parts:'Part, service or supplier quote'};
   const labels = {
     available:'Available to add', new:'Available to add', missing:'Available to add', unlinked:'Available to add', ready:'Available to add',
     queued:'Queued', created:'Created in QuickBooks', linked:'Linked', review:'Review match',
@@ -165,7 +165,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
     asset.disabled=!inventory; asset.required=inventory;
     if (!inventory) asset.value='';
     $(master,'asset-label').hidden=!inventory;
-    $(master,'inventory-choice').hidden=!item || service;
+    $(master,'inventory-choice').hidden=!item || service || item.item_type==='quote';
     $(master,'part-fields').hidden=$(master,'rates').hidden=!item;
     $(master,'price').value=item?.price ?? '';
     $(master,'cost').value=item?.cost ?? '';
@@ -175,6 +175,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
     let note='The connector checks the QuickBooks name before adding this record.';
     if (item) note='Use the full income and purchase account names from QuickBooks.';
     if (inventory) note='Use the exact income, cost of goods sold and inventory asset account names. Enter any opening quantity and value in QuickBooks Desktop.';
+    if (item?.item_type==='quote') note='This supplier quote stays in Doorks. QuickBooks will receive a Non-inventory Part.';
     if (service) note='For a service performed by PDS staff, leave the expense account blank for sales only. Enter a purchase expense account if you also buy this service from a vendor.';
     $(master,'note').textContent=note;
   }

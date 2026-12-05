@@ -37,6 +37,42 @@ def dates(text):
     return result
 
 
+def leave_form_fields(text, names):
+    """Draft editable fields for the existing request form, without creating a request."""
+    from app.services.pds_conversation_tasks import digits
+    from app.services import moses_reminder_notes
+    fields, questions = {}, []
+    note = re.search(r"\b(?:notes?|reason)(?:\s+is)?\s*[:=,]\s*(.+)|\bbecause\s+(.+)", text, re.I)
+    if note:
+        fields["notes"] = (note[1] or note[2]).strip()
+        text = text[:note.start()]
+    if names:
+        people = [{"name": name} for name in names if name.strip()]
+        tokens = re.findall(r"\b" + moses_reminder_notes.name_pattern(people) + r"\b", text, re.I)
+        matched = {name for name in names for word in tokens if word.casefold() in {name.casefold(), name.split()[0].casefold()}}
+        if len(matched) == 1:
+            fields["employee"] = matched.pop()
+        elif matched:
+            questions.append("Choose the employee for this request.")
+    found = dates(text)
+    if 1 <= len(found) <= 2 and all(found) and found[0] <= found[-1] and (
+            len(found) == 1 or re.search(r"\b(?:to|through|thru|until)\b|\s[–-]\s", text, re.I)):
+        fields.update(start=found[0], end=found[-1])
+    else:
+        questions.append("Choose the first and last date.")
+    unpaid = re.search(r"\b(?:unpaid|without (?:using )?pto|no pto|(?:don['’]t|do not) (?:use|take) (?:my )?pto)\b", text, re.I)
+    if unpaid:
+        fields.update(use_pto=False, pto_hours=0)
+    elif re.search(r"\b(?:pto|paid time off)\b", text, re.I):
+        fields["use_pto"] = True
+        hours = re.findall(r"\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b", digits(text), re.I)
+        if len(hours) == 1 and float(hours[0]) > 0 and not re.search(r"per day|each day|a day", text, re.I):
+            fields["pto_hours"] = float(hours[0])
+        else:
+            questions.append("Enter the total PTO hours.")
+    return {"fields": fields, "questions": questions}
+
+
 def card_recipient(text, waiting):
     # Only interpret an employee in a recipient clause or a response to the employee prompt.
     # Keep dates, shift hours and free-text notes out of the name matcher.

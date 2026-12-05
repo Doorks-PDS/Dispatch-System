@@ -108,7 +108,7 @@ def scope_for(request, text, prior=None):
     return ({"person": "", "label": "PDS"} if crew or not prior else prior), ""
 
 
-def visits(request, day, scope, end=None):
+def visits(request, day, scope, end=None, *, calendar_only=False):
     user, role = _identity(request)
     if role not in {"office", "office_admin"} and scope.get("person") != _current_employee_id(request, user):
         raise HTTPException(403, "Only your assigned visits are available.")
@@ -125,7 +125,7 @@ def visits(request, day, scope, end=None):
         raise HTTPException(503, "The PDS schedule is unavailable.")
     selected = []
     # Old records can omit the optional secondary-visit collection.
-    for job in scheduled_visits(jobs):
+    for job in scheduled_visits(jobs, calendar_only=calendar_only):
         if not day <= str(job.get("date") or "") <= (end or day) or not job.get("id") or str(job.get("source","")).upper().startswith("LEGACY"):
             continue
         if str(job.get("status","")).casefold() in {"canceled","cancelled"}:
@@ -134,6 +134,7 @@ def visits(request, day, scope, end=None):
         if scope.get("person") and scope["person"] not in crew:
             continue
         row = {key: str(job.get(key) or "") for key in ("id","visit_id","job_number","customer","address","date","status","kind","contact","phone")}
+        row["description"]=str(job.get("description") or job.get("job_notes") or "")[:300]
         row.update(visit_slot(job), crew=[names[i] for i in crew if i in names],
                    tentative=bool(job.get("assignment_tentative")), assigned=bool(crew))
         if role in {"office","office_admin"}:
@@ -243,7 +244,7 @@ def schedule_card(request, anchor, mode, scope, rows=None, page=0):
     if mode == "week":
         when += f" – {last:%b} {last.day}"
     if rows is None:
-        rows = visits(request, first.isoformat(), scope, last.isoformat())
+        rows = visits(request, first.isoformat(), scope, last.isoformat(), calendar_only=True)
     page = max(0, min(page, max(0, len(rows)-1) // CARD_SIZE))
     offset = page * CARD_SIZE
     return {"title":when, "day":first.isoformat(), "mode":mode, "person":scope["person"],
@@ -272,7 +273,7 @@ def lookup(request, text, previous=None):
     scope, error = scope_for(request, text, previous.get("scope"))
     if error:
         return {"answer":error, "matches":[]}, previous
-    rows = visits(request, day, scope)
+    rows = visits(request, day, scope, calendar_only=True)
     # An explicitly requested visit starts a new selection within this person's schedule.
     requested = re.search(r"\b(?:show(?: me)?|find|look up|open|where(?: is|'s))\s+(?:the\s+)?([\w &’'-]+?)\s+(?:job|visit|ticket)\b", text, re.I)
     site = requested[1].strip() if requested else ""

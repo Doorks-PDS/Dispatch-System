@@ -96,6 +96,7 @@
 
   let quickTalk, handsFree;
   function installWorkspaceMoses(){
+    if(window.PdsMosesCards?.embedded())return;
     if(document.getElementById('workspaceMosesBubble'))return;
     const launch=document.createElement('button');launch.id='workspaceMosesBubble';launch.type='button';launch.textContent='Moses';launch.setAttribute('aria-label','Open Moses assistant');launch.style.cssText='position:fixed;right:24px;bottom:22px;z-index:11000;background:#395c3e;color:white;border:0;border-radius:28px;padding:14px 18px;box-shadow:0 5px 24px #0004;font-weight:800;cursor:pointer';
     launch.hidden=true;launch.style.display='none'; // Never show Moses on the login page.
@@ -654,30 +655,24 @@
     function clearChatFile(){pickedFile=null;if(fileLabel){fileLabel.hidden=true;fileLabel.textContent='';}}
     function resetTask(){clearChatFile();thread=taskId();version=0;pendingTurn=null;}
     let mosesTurns=[],mosesWorkspace=document.body.dataset.platform||'',mosesLastAction=null;
-    const mosesJobCards=(groups, fallback=[])=>{
+    const mosesJobCards=(groups, fallback=[],replyHost=null)=>{
       const cardScope=window.MosesOffice613.scopeToken();
       const results=document.createElement('section');results.className='moses-job-results';
       results.style.cssText='display:grid;gap:10px;margin:10px 0';
       const addCard=(row, groupName)=>{
-        const card=document.createElement('article');card.style.cssText='border:1px solid #d8e3dc;background:#fff;border-radius:12px;padding:12px;display:grid;gap:7px';
-        const top=document.createElement('div');top.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap';
-        const name=document.createElement('strong');name.textContent=row.customer||row.name||'Saved job';
-        const status=document.createElement('span');status.textContent=row.status||groupName||'Open';status.style.cssText='border-radius:999px;background:#eef3f5;padding:4px 9px;font-size:12px';
-        top.append(name,status);card.append(top);
-        const meta=document.createElement('small');meta.textContent=[row.job_number?'Job #'+row.job_number:'',row.date||'',row.address||''].filter(Boolean).join(' • ');card.append(meta);
-        if(mosesWorkspace==='pds'){
-          const info=[Array.isArray(row.crew)?row.crew.join(', '):'',row.contact].filter(Boolean);
-          if(info.length){const detail=document.createElement('small');detail.className='moses-ticket-subtitle';detail.textContent=info.join(' · ');card.append(detail);}
-        }
-        const actions=document.createElement('div');actions.className='moses-ticket-actions';
-        const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='Open job ticket';
-        if(mosesWorkspace==='pds'){
-          if(row.id && (!row.type || row.type==='jobs')) {
-            view.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,fromChat:true,trigger:view,scope:cardScope}}));
-            actions.append(view);
+        const pdsTicket=mosesWorkspace==='pds' && (!row.type || row.type==='jobs');
+        const card=pdsTicket ? window.PdsMosesCards.ticket({...row,status:row.status||groupName},(visit,trigger)=>
+          document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:visit.id,fromChat:true,trigger,scope:cardScope}}))) : document.createElement('article');
+        let actions=card.querySelector('.moses-ticket-actions');
+        if(!pdsTicket){
+          card.style.cssText='border:1px solid #d8e3dc;background:#fff;border-radius:12px;padding:12px;display:grid;gap:7px';
+          const label=document.createElement('strong');label.textContent=row.customer||row.name||'Saved record';
+          const meta=document.createElement('small');meta.textContent=[row.job_number,row.status,row.date,row.address].filter(Boolean).join(' · ');
+          card.append(label,meta);actions=document.createElement('div');actions.className='moses-ticket-actions';
+          if(mosesWorkspace!=='pds'){
+            const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='Open job ticket';
+            view.onclick=()=>{panel.hidden=true;renderAllJobsView(row.job_number||row.customer||row.name||'');};actions.append(view);
           }
-        }else{
-          view.onclick=()=>{panel.hidden=true;renderAllJobsView(row.job_number||row.customer||row.name||'');};actions.append(view);
         }
         if(row.can_prepare_estimate && row.id && mosesWorkspace==='pds'){
           const estimate=document.createElement('button');estimate.type='button';estimate.className='btn btn-orange';estimate.textContent='Prepare Estimate';
@@ -708,7 +703,7 @@
           for(const row of group.jobs||[])addCard(row,group.label);
         }
       }else for(const row of fallback)addCard(row,'');
-      history.append(results);history.scrollTop=history.scrollHeight;
+      (replyHost || history).append(results);history.scrollTop=history.scrollHeight;
     };
     send.onclick=()=>submitMosesTurn();
     document.addEventListener('pds-paperwork-start',event=>{
@@ -763,12 +758,36 @@
           r.answer = (style.value === 'explicit' ? 'Hell yeah. ' : 'All set. ') + r.answer;
         }
         if (Number.isInteger(r.task_version) && r.task_version!==version) {
+          for(const pick of history.querySelectorAll('[data-moses-select-ticket]'))pick.disabled=true;
           for (const old of history.querySelectorAll('.moses-draft-card')) {
             old.open=false;
             old.querySelectorAll('input,textarea,select,button').forEach(node=>{node.disabled=true;});
           }
         }
-        if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.answer||'No response',r);
+        if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.ticket_view?.prompt || r.display_answer || r.answer || 'No response',r);
+        if(r.workspace_card && workspace==='pds'){
+          const current=()=>currentThread===thread && requestScope===window.MosesOffice613?.scopeToken() && document.body.dataset.platform==='pds';
+          window.PdsMosesCards.workspace(reply,r.workspace_card,current);
+        }
+        if(r.ticket_view && workspace==='pds'){
+          const offered=version;
+          const current=()=>currentThread===thread && requestScope===window.MosesOffice613?.scopeToken() && document.body.dataset.platform==='pds';
+          for(const row of r.ticket_view.cards || []){
+            const open=(item,trigger)=>{if(current())document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:item.id,visit_id:item.visit_id,fromChat:true,trigger,scope:requestScope}}));};
+            const select=row.select_text ? async button=>{
+              if(!current() || offered!==version || send.disabled || chatVoice.busy)return;
+              button.disabled=true;
+              try{await submitMosesTurn(row.select_text);}finally{button.disabled=offered!==version;}
+            } : null;
+            reply.append(window.PdsMosesCards.ticket(row,open,select));
+          }
+          if(r.ticket_view.coverage){
+            const coverage=document.createElement('details'),label=document.createElement('summary'),body=document.createElement('div');
+            label.textContent='Crew coverage';body.textContent=r.ticket_view.coverage;coverage.append(label,body);reply.append(coverage);
+          }
+          const read=reply.querySelector('.moses-read-reply');
+          if(read){read.textContent='Read ticket details';read.onclick=()=>say(r.answer,true);reply.append(read);}
+        }
         if(r.updated_dispatch){
           document.querySelectorAll('[data-moses-document-job],[data-moses-ticket-id]').forEach(card=>{
             if(card.dataset.mosesScope===requestScope && (card.dataset.mosesDocumentJob||card.dataset.mosesTicketId)===r.updated_dispatch.id)
@@ -799,7 +818,7 @@
             };controls.append(upload);
           }
           const options=r.task_decision?[['yes',r.task_decision.approve],['no',r.task_decision.decline]]:[];
-          for(const choice of taskChoices)options.push([choice.text,choice.label]);
+          for(const choice of taskChoices)if(!choice.ticket_option || !r.ticket_view)options.push([choice.text,choice.label]);
           for(const [answer,label] of options){
             const button=document.createElement('button');button.type='button';
             button.className=answer==='yes'?'btn btn-orange':'btn';button.textContent=label;
@@ -871,15 +890,9 @@
           const readButton = reply.querySelector('.moses-read-reply');
           const heading = document.createElement('strong');heading.textContent=r.schedule_title;
           reply.replaceChildren(replyMarker('schedule'),heading);
-          for (const [i, text] of r.visit_lines.entries()) {
-            const visit=r.matches[i];
-            const line=document.createElement(visit?'button':'div');
-            line.textContent=text;
-            if(visit){
-              line.type='button';line.className='moses-schedule-stop';
-              line.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:visit.id,visit_id:visit.visit_id,day:visit.date,fromSchedule:true,fromChat:true,trigger:line,scope:requestScope}}));
-            }
-            reply.append(line);
+          for(const visit of r.matches){
+            reply.append(window.PdsMosesCards.ticket(visit,(row,trigger)=>
+              document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,visit_id:row.visit_id,day:row.date,fromSchedule:true,fromChat:true,trigger,scope:requestScope}}))));
           }
           if(readButton)reply.append(readButton);
         }
@@ -890,7 +903,7 @@
           const review=document.createElement('div');history.append(review);
           await window.PdsHolidays.open(review,fetchJSON,officeDayFormat.format(new Date()),r.holiday_draft,()=>currentView?.refresh?.());
         }
-        if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);if(!compact)say(window.MosesSpokenText.playback(r.answer || 'No response',r).text,false,false,spokenRequest);for(const proposal of r.action_proposals||[]){
+        if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);if(!compact)say(r.ticket_view?.prompt || window.MosesSpokenText.playback(r.answer || 'No response',r).text,false,false,spokenRequest);for(const proposal of r.action_proposals||[]){
           showAction(proposal,reply);
           if(proposal?.butler_action && /^[a-f0-9]{32}$/.test(String(proposal.id||'')))
             mosesLastAction={kind:proposal.butler_action,proposal_id:proposal.id,workspace};
@@ -918,8 +931,14 @@
         for(const draft of r.document_drafts||[])window.MosesOffice613?.appendDraftCard(history,draft);
         for(const proposal of r.job_proposals||[])window.MosesOffice613?.appendJobProposal?.(history,proposal);
         for(const plan of r.work_plans||[])window.MosesOffice613?.appendWorkPlan?.(history,plan);
-        if(!r.schedule_title && ((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length)))mosesJobCards(r.queue_cards,r.matches||[]);
-        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{if(document.body.dataset.platform!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+        if(!r.schedule_title && ((r.queue_cards&&r.queue_cards.length)||(r.matches&&r.matches.length)))mosesJobCards(r.queue_cards,r.matches||[],reply);
+        for(const n of r.navigation||[]){const button=document.createElement('button');button.className='btn';button.textContent=n.label;button.onclick=()=>{if(document.body.dataset.platform!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;const related={receptionist:'receptionist',quickbooks:'quickbooks',time_card:'timecard',time_off:'time-off',accounts_receivable:'receivables',receipt_upload:'receipts',estimates:'estimates',invoices:'invoices',customers:'customers',supplier_bills:'bills',door_records:'door-records'};
+          if(workspace==='pds' && related[n.target] && !n.query && !n.intake && !n.period && Object.keys(n).every(k=>['target','label'].includes(k))){
+            button.disabled=true;
+            window.PdsMosesCards.workspace(reply,{key:related[n.target],title:n.label},()=>currentThread===thread && requestScope===window.MosesOffice613?.scopeToken());
+            return;
+          }
+          if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{actions[n.target]?.()}catch(e){console.error('Navigation failed',e)}};history.append(button)}
         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
         if(r.paperwork_changed){
           document.querySelector('[data-personal-paperwork]')?.dispatchEvent(new Event('refresh-paperwork'));
@@ -11515,6 +11534,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
           controls.append(action('Ready for Estimate',()=>updateRequest(row,'ready_for_estimate',{note:'Supplier quote reviewed for estimate'}),true));
         }
         if(row.status==='send_uncertain')card.append(make('small','Resend outcome unknown — check provider records. Do not resend.','hint'));
+        if(currentUser?.role==='office_admin' && ['quote_received','ready_for_estimate'].includes(row.status) && row.supplier_quote_number && row.supplier_cost!=null)
+            controls.append(action('QuickBooks item',()=>openQuotedDesktopPart(row)));
         if(row.status==='ready_for_estimate')controls.append(action('Add to Parts List',()=>renderPartsListView({id:'',item_type:'part',Item:row.supplier_name+' Quote '+row.supplier_quote_number,Description:row.description,supplier:row.supplier_name,supplier_id:row.supplier_id,supplier_rate:row.supplier_rate??row.supplier_cost??'',supplier_quote_number:row.supplier_quote_number,supplier_quote_id:row.id})));
         if(['draft','awaiting_supplier','quote_received','ready_for_estimate'].includes(row.status)){
           controls.append(action('Close Request',()=>{
@@ -12597,6 +12618,8 @@ return;
               updateQuote(row,'quote_received',{supplier_quote_number:number.trim(),supplier_cost:price.trim()?Number(price):null,lead_time:lead.trim(),note:'Supplier pricing recorded for office review'});
             }));
           }
+          if(currentUser?.role==='office_admin' && ['quote_received','ready_for_estimate'].includes(row.status) && row.supplier_quote_number && row.supplier_cost!=null)
+            buttons.append(quoteAction('QuickBooks item',()=>openQuotedDesktopPart(row)));
           if(row.supplier_quote_number){
             buttons.append(quoteAction('Add to Parts List',()=>openPartEditor({id:'',item_type:'part',Item:row.supplier_name+' Quote '+row.supplier_quote_number,Description:row.description,supplier:row.supplier_name,supplier_id:row.supplier_id,supplier_rate:row.supplier_cost??'',supplier_quote_number:row.supplier_quote_number,supplier_quote_id:row.id})));
             if(row.supplier_cost!=null&&row.status==='quote_received')buttons.append(quoteAction('Ready for Estimate',()=>updateQuote(row,'ready_for_estimate',{note:'Quote reviewed for estimating'}),true));
@@ -13094,6 +13117,18 @@ return;
     await renderQuickBooksHub();
     if (activePlatform === 'pds') workspaceBody.querySelector('[data-qbh-tab="'+section+'"]')?.click();
   });
+  function openQuotedDesktopPart(row){
+    window.PDSOfficePanels('QuickBooks item · '+row.supplier_quote_number,async body=>{
+      const state=await fetchJSON('/pds-quickbooks/status');
+      if(!state.desktop?.verified_at || state.desktop.setup_issue){body.textContent='Verify the company in QuickBooks Hub → Setup first.';return;}
+      const master=document.createElement('section');body.append(master);
+      const tools=window.pdsDesktopRecords(master,document.createElement('div'),fetchJSON);
+      tools.update(state.desktop);
+      const kind=master.querySelector('[data-kind]');kind.value='parts';kind.dispatchEvent(new Event('change'));
+      master.querySelector('[data-term]').value=row.supplier_name+' Quote '+row.supplier_quote_number;
+      master.querySelector('[data-search]').requestSubmit();
+    });
+  }
   function offerSavedHandoff(kind,number){
     if(activePlatform!=='pds' || currentUser?.role!=='office_admin' || !number || !['invoice','supplier_po'].includes(kind))return;
     openDrawer(number+' · QuickBooks',host=>{
@@ -15819,9 +15854,9 @@ return;
     monthBar.style.justifyContent = "space-between";
     monthBar.style.alignItems = "center";
     monthBar.style.margin = "12px 0";
-    const prevBtn = document.createElement("button"); prevBtn.className = "btn"; prevBtn.innerHTML = "&larr; Prev Month";
+    const prevBtn = document.createElement("button"); prevBtn.className = "btn"; prevBtn.innerHTML = "&larr;<span> Prev Month</span>";prevBtn.setAttribute("aria-label","Previous month");
     const monthText = document.createElement("div"); monthText.style.fontWeight = "1000"; monthText.style.fontSize = "18px";
-    const nextBtn = document.createElement("button"); nextBtn.className = "btn"; nextBtn.innerHTML = "Next Month &rarr;";
+    const nextBtn = document.createElement("button"); nextBtn.className = "btn"; nextBtn.innerHTML = "<span>Next Month </span>&rarr;";nextBtn.setAttribute("aria-label","Next month");
     monthBar.append(prevBtn, monthText, nextBtn);
 
     const body = document.createElement("div");
@@ -15835,6 +15870,7 @@ return;
     const monthKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
     const monthPretty = d => d.toLocaleDateString(undefined,{month:"long", year:"numeric"});
     const setTab = () => {
+      root.dataset.tab=activeTab;
       root.classList.toggle("is-document-activity", activeTab === "estimator");
       [[btnDashboard,"dashboard"],[btnRollUp,"rollup"],[btnTax,"tax"],[btnEstimator,"estimator"]].forEach(([b,k]) => {
         b.className = activeTab===k ? "btn btn-orange" : "btn";
@@ -19220,6 +19256,54 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
     return pdsCompactPhotoViewer(files,'Job attachment photos');
   }
 
+  function helperFormDate(value) {
+    if (!value) return "";
+    const s = String(value || "").slice(0, 10);
+    const parts = s.split("-");
+    if (parts.length === 3) return `${parts[1]}/${parts[2]}/${parts[0]}`;
+    return s;
+  }
+
+  function formSummaryHtml(form, typeLabel) {
+    const rows = [];
+    const addRow = (label, value) => {
+      const clean = String(value || "").trim();
+      if (clean) rows.push(`<div style="margin-top:8px;"><div class="label">${label}</div><div style="white-space:pre-wrap; font-weight:800;">${escapeHtml(clean)}</div></div>`);
+    };
+
+    addRow("Date", helperFormDate(form.date || form.form_date || form.created_at));
+    addRow("Tech", form.technician_name);
+    addRow("Door Type", form.door_type);
+    addRow("Door Location", form.door_location);
+    addRow("Time In", formatTime12(form.time_in));
+    addRow("Time Out", formatTime12(form.time_out));
+
+    if (typeLabel === "Recommendation") {
+      addRow("Recommendations", form.recommendations || form.additional_recommendations || form.tech_notes);
+      addRow("Parts Required", form.parts_required);
+      addRow("Time Required", form.time_required);
+      addRow("Ready to Quote", form.ready_to_quote ? "Yes" : "");
+    } else {
+      addRow("Time Onsite", form.time_onsite_hours ? `${form.time_onsite_hours} hour(s)` : "");
+      addRow("Tech Notes", form.tech_notes);
+      addRow("Parts Used", form.parts_used);
+      addRow("Additional Recommendations", form.additional_recommendations || form.recommendations);
+    }
+
+    return `
+      <div class="jobrow" style="align-items:stretch;">
+        <div class="jobrow-top">
+          <div>
+            <div class="jobrow-name">${typeLabel} Form${form.date ? ` — ${escapeHtml(helperFormDate(form.date))}` : ""}</div>
+            <div class="hint">${escapeHtml([form.door_location, form.door_type].filter(Boolean).join(" • ") || "No door/location entered")}</div>
+          </div>
+          ${form.ready_to_quote ? `<div class="badge">Ready to Quote</div>` : ""}
+        </div>
+        <div style="margin-top:8px;">${rows.join("") || `<div class="hint">No details saved on this form.</div>`}</div>
+      </div>
+    `;
+  }
+
   function openEstimateInvoiceHelper(job = null, initialType = "estimate", container = null, ctx = null) {
     ctx = { ...(ctx || {}), documentEditorState: ctx?.documentEditorState || { expanded: false } };
     // Keep edits to existing saved docs direct; helper is only for new job estimate/invoice.
@@ -19231,14 +19315,6 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
       if(ctx?.mosesJobFlow)overlay.style.zIndex=String(Math.max(11250,Number(overlay.style.zIndex||0)));
       const pricing = await apiGetPricing().catch(() => ({ trip:175, fuel:20, labor:175, crew_labor:235, tax:7.75 }));
       const forms = [...(job?.completion_forms || []),...(job?.recommendation_forms || []).map(f=>({...f,form_kind:'recommendation'}))];
-
-      function helperFormDate(value) {
-        if (!value) return "";
-        const s = String(value || "").slice(0, 10);
-        const parts = s.split("-");
-        if (parts.length === 3) return `${parts[1]}/${parts[2]}/${parts[0]}`;
-        return s;
-      }
 
       function isRecommendationForm(form) {
         return !!(form && (
@@ -19253,46 +19329,6 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
         const type = isRecommendationForm(form) ? "Recommendation" : "Completion";
         const details = [helperFormDate(form.date || form.form_date || form.created_at), form.technician_name || "", form.door_location || "", form.door_type || ""].filter(Boolean).join(" • ");
         return `${type} Form ${idx + 1}${details ? ` — ${details}` : ""}`;
-      }
-
-      function formSummaryHtml(form, typeLabel) {
-        const rows = [];
-        const addRow = (label, value) => {
-          const clean = String(value || "").trim();
-          if (clean) rows.push(`<div style="margin-top:8px;"><div class="label">${label}</div><div style="white-space:pre-wrap; font-weight:800;">${escapeHtml(clean)}</div></div>`);
-        };
-
-        addRow("Date", helperFormDate(form.date || form.form_date || form.created_at));
-        addRow("Tech", form.technician_name);
-        addRow("Door Type", form.door_type);
-        addRow("Door Location", form.door_location);
-        addRow("Time In", formatTime12(form.time_in));
-        addRow("Time Out", formatTime12(form.time_out));
-
-        if (typeLabel === "Recommendation") {
-          addRow("Recommendations", form.recommendations || form.additional_recommendations || form.tech_notes);
-          addRow("Parts Required", form.parts_required);
-          addRow("Time Required", form.time_required);
-          addRow("Ready to Quote", form.ready_to_quote ? "Yes" : "");
-        } else {
-          addRow("Time Onsite", form.time_onsite_hours ? `${form.time_onsite_hours} hour(s)` : "");
-          addRow("Tech Notes", form.tech_notes);
-          addRow("Parts Used", form.parts_used);
-          addRow("Additional Recommendations", form.additional_recommendations || form.recommendations);
-        }
-
-        return `
-          <div class="jobrow" style="align-items:stretch;">
-            <div class="jobrow-top">
-              <div>
-                <div class="jobrow-name">${typeLabel} Form${form.date ? ` — ${escapeHtml(helperFormDate(form.date))}` : ""}</div>
-                <div class="hint">${escapeHtml([form.door_location, form.door_type].filter(Boolean).join(" • ") || "No door/location entered")}</div>
-              </div>
-              ${form.ready_to_quote ? `<div class="badge">Ready to Quote</div>` : ""}
-            </div>
-            <div style="margin-top:8px;">${rows.join("") || `<div class="hint">No details saved on this form.</div>`}</div>
-          </div>
-        `;
       }
 
       function renderReferencePanel(kind) {
@@ -21008,7 +21044,10 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     card.innerHTML = `
       <h3>Door Records</h3>
       <div><input type="search" class="input" id="dl_search" aria-label="Search openings" placeholder="Customer, site, opening, serial number or service history"></div>
-      <details class="pds635-details" id="dl_editor"><summary>Add an opening</summary>
+      <div class="pds649-actions"><button type="button" class="btn" id="dl_add" aria-controls="dl_editor">Add an opening</button>
+        <button type="button" id="dl_moses" class="btn pds-moses-tool" aria-label="Moses opening intake" aria-controls="dl_editor">Moses</button>
+        <button type="button" class="btn" id="dl_print">Print results</button></div>
+      <section id="dl_editor" hidden>
       <div class="grid2" style="margin-top:12px;">
         <div style="position:relative;"><div class="label">Customer</div><input class="input" id="dl_customer" list="dl_customer_list" autocomplete="off" /><datalist id="dl_customer_list"></datalist><div id="dl_customer_results" style="display:none; position:absolute; left:0; right:0; top:100%; z-index:20; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:6px;"></div></div>
         <div><div class="label">Address</div><input class="input" id="dl_address" /></div>
@@ -21030,15 +21069,15 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         <button class="btn" id="dl_clear">Clear</button>
 
       </div>
-      </details><button class="btn" id="dl_print">Print results</button>
+      </section>
       <div id="dl_list" style="display:grid; gap:8px; margin-top:12px;"></div>
     `;
     card.classList.add('pds635-door');
     if (['office', 'office_admin'].includes(currentUser?.role)) {
       const compile = document.createElement('button');
       compile.type = 'button'; compile.className = 'btn';
-      compile.textContent = 'Moses opening history';
-      card.querySelector('h3').after(compile);
+      compile.textContent = 'Review service history';
+      card.querySelector('#dl_print').before(compile);
       compile.onclick = () => openDrawer('Moses opening history', body => {
         let page = 0;
         async function show() {
@@ -21073,10 +21112,17 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     }
     const editor=card.querySelector('#dl_editor'),photoInput=card.querySelector('#dl_photos');
     card.querySelector('#dl_search').value=typeof initialSearch==='string'?initialSearch:'';
-    editor.open=intake===true;
+    const addOpening=card.querySelector('#dl_add'),moses=card.querySelector('#dl_moses');
+    function showEditor(visible, assisted=false) {
+      editor.hidden=!visible;doorAi.hidden=!assisted;
+      addOpening.setAttribute('aria-expanded',String(visible));
+      moses.setAttribute('aria-expanded',String(visible && assisted));
+      if(visible)(assisted?aiNotes:card.querySelector('#dl_customer')).focus();
+    }
+    addOpening.onclick=()=>showEditor(editor.hidden);
+    moses.onclick=()=>showEditor(true,editor.hidden || doorAi.hidden);
     // Moses-assisted door record intake is draft-only; no door is saved until Save Door Record.
-    const doorAi=document.createElement('details');doorAi.className='card';doorAi.style.cssText='padding:12px;margin:14px 0';
-    const doorAiTitle=document.createElement('summary');doorAiTitle.style.cssText='cursor:pointer;font-weight:750';doorAiTitle.className='btn pds-moses-tool';doorAiTitle.title='Fill door intake';doorAiTitle.textContent='Moses';doorAi.append(doorAiTitle);
+    const doorAi=document.createElement('div');doorAi.className='card';doorAi.style.cssText='padding:12px;margin:14px 0';
     const doorAiForm=document.createElement('div');doorAiForm.style.cssText='display:grid;gap:9px;margin-top:12px';
     const aiNotes=document.createElement('textarea');aiNotes.className='input';aiNotes.rows=4;aiNotes.maxLength=16000;aiNotes.placeholder='Describe the opening, dictate your notes, or paste field observations…';
     aiNotes.setAttribute('aria-label','Door intake notes');
@@ -21089,7 +21135,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const apply=document.createElement('button');apply.type='button';apply.className='btn btn-orange';apply.textContent='Apply Reviewed Fields';apply.disabled=true;
     const aiStatus=document.createElement('p');aiStatus.className='hint';aiStatus.setAttribute('role','status');
     const review=document.createElement('pre');review.style.cssText='background:#f6f8fa;padding:12px;border-radius:9px;white-space:pre-wrap;word-break:break-word';review.hidden=true;
-    window.MosesWakeVoice?.bind({button:voice,textarea:aiNotes,status:aiStatus,action:preview,active:()=>doorAi.open});
+    window.MosesWakeVoice?.bind({button:voice,textarea:aiNotes,status:aiStatus,action:preview,active:()=>!editor.hidden && !doorAi.hidden});
     let suggested=null;
     preview.onclick=async()=>{if(!aiNotes.value.trim()&&!aiFile.files?.length){aiStatus.textContent='Type, dictate or upload a source first.';return;}
       const data=new FormData();data.append('notes_text',aiNotes.value);if(aiFile.files?.[0])data.append('file',aiFile.files[0]);
@@ -21104,13 +21150,14 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         if(input.value.trim()&&!confirm('Replace existing '+name.replaceAll('_',' ')+' with the reviewed Moses suggestion?'))continue;
         input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}
       aiStatus.textContent='Suggestions applied locally. Review and select Save Door Record when ready.';};
-    aiNotes.value=sourceText||'';doorAi.open=intake===true;
+    aiNotes.value=sourceText||'';
     const keep=elDoorKeep();
     function elDoorKeep(){const label=document.createElement('label'),checkbox=document.createElement('input');checkbox.type='checkbox';label.append(checkbox,' Save source photo with opening');return label;}
     aiFile.onchange=()=>{keep.firstChild.checked=!!aiFile.files?.[0]?.type.startsWith('image/');suggested=null;apply.disabled=true;review.hidden=true;};
     if(sourceFile){const transfer=new DataTransfer();transfer.items.add(sourceFile);aiFile.files=transfer.files;aiFile.dispatchEvent(new Event('change'));}
     aiActions.append(voice,preview,apply);doorAiForm.append(aiNotes,aiFile,keep,aiActions,aiStatus,review);doorAi.append(doorAiForm);
-    card.querySelector('#dl_save').parentElement.before(doorAi);
+    editor.prepend(doorAi);
+    showEditor(intake===true,intake===true);
     root.appendChild(card);
     workspaceBody.innerHTML = "";
     workspaceBody.appendChild(root);
@@ -21138,7 +21185,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     }
     function fillForm(item) {
       editId = item && item.id ? item.id : "";
-      editor.querySelector("summary").textContent=editId?"Edit opening":"Add an opening";
+      addOpening.textContent=editId?"Edit opening":"Add an opening";
       card.querySelector("#dl_weight").value=item?.door_weight||"";
       photoInput.value=aiFile.value=aiNotes.value="";suggested=null;apply.disabled=true;review.hidden=true;aiStatus.textContent="";keep.firstChild.checked=false;
       card.querySelector("#dl_customer").value = item?.customer || "";
@@ -21174,21 +21221,21 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         alert(e.message || String(e));
       }
     }
-    const expandedDoors = new Map();
     let doorIdentities = new Map();
-    function renderList() {
+    function renderList(printTarget=null) {
       const q = String(card.querySelector("#dl_search").value || "").trim().toLowerCase();
-      list.innerHTML = "";
+      const output=printTarget instanceof HTMLElement?printTarget:list;
+      output.replaceChildren();
       const filtered = allLogs.filter(item => matches(item, q));
-      if (!filtered.length) { list.innerHTML = `<div class="hint">No door records found.</div>`; return; }
-      window.PdsDoorDirectory.render(list, filtered, item => {
+      if (!filtered.length) { output.innerHTML = `<div class="hint">No door records found.</div>`; return; }
+      window.PdsDoorDirectory.render(output, filtered, item => {
         const row = document.createElement("div");
         row.className = "jobrow";
         const history = (Array.isArray(item.history) ? item.history.slice() : []).sort((a, b) => String(b.date || b.created_at || "").localeCompare(String(a.date || a.created_at || "")));
         const historyHtml = history.length ? history.map((entry, index) => `
           <div style="border-top:1px solid #e5e7eb; padding:10px 0; margin-top:${index ? 0 : 8}px;">
             <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-              <strong>${escapeHtml((entry.source_type === "job_scope" ? "Requested work · " : "") + (entry.date || "Service visit"))}</strong>
+              <strong>${escapeHtml((entry.source_type === "job_scope" ? "Requested work · " : entry.source_type === "recommendation_form" ? "Recommendation · " : entry.source_type === "completion_form" ? "Completion form · " : "Service record · ") + (entry.date || "Service visit"))}</strong>
               <span class="badge">${escapeHtml(entry.job_number || "No Job #")}</span>
             </div>
             <div class="hint">Technician: ${escapeHtml(entry.technician || "—")}</div>
@@ -21204,22 +21251,41 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           <div class="hint">${escapeHtml([item.manufacturer,item.model && "Model "+item.model,item.serial_number && "Serial "+item.serial_number].filter(Boolean).join(" · "))}</div>
           <div class="hint">${escapeHtml([item.door_weight,item.last_service_date&&"Last serviced "+item.last_service_date,item.last_technician].filter(Boolean).join(" · "))}</div>
           ${item.notes?`<p>${escapeHtml(item.notes)}</p>`:""}
-          <details style="margin-top:8px;"><summary style="cursor:pointer; font-weight:800;">Service History (${history.length})</summary>${historyHtml}</details>`;
+          <section><h4>Service history (${history.length})</h4>${historyHtml}</section>`;
         row.querySelectorAll("button[data-door-history-index]").forEach(btn => {
           btn.addEventListener("click", () => openDoorHistoryJob(history[Number(btn.dataset.doorHistoryIndex)]));
         });
+        for(const btn of row.querySelectorAll('[data-door-history-index]')){
+          const entry=history[Number(btn.dataset.doorHistoryIndex)];
+          if(!entry.completion_form_id)continue;
+          const label=entry.source_type==='recommendation_form'?'Recommendation':'Completion';
+          const view=window.PDSCalendarTasks.btn('Open '+label.toLowerCase()+' form',()=>{
+            window.PDSOfficePanels(label+' form',async body=>{
+              const job=await apiGetJob(entry.job_id);
+              const form=(job.completion_forms||[]).find(item=>String(item.id)===String(entry.completion_form_id));
+              if(!form){body.textContent='The linked form is no longer on this job.';return;}
+              body.innerHTML=formSummaryHtml(form,label);body.append(pdsFormPhotoCarousel(job.id,form));
+              for(const file of form.attachments||[]){
+                if(!file.filename||isImageFilename(file.filename))continue;
+                const link=document.createElement('a');link.href=buildCompletionAttachmentUrl(job.id,form.id,file.filename);
+                link.textContent=file.filename;link.target='_blank';link.rel='noopener';body.append(link);
+              }
+            });
+          });
+          btn.after(view);
+        }
         const actions = document.createElement("div");
         actions.style.display = "flex"; actions.style.gap = "8px"; actions.style.marginTop = "8px";
-        const edit = document.createElement("button"); edit.className = "btn"; edit.textContent = "Edit"; edit.addEventListener("click", ()=> fillForm(item));
-        const del = document.createElement("button"); del.className = "btn"; del.textContent = "Delete"; del.addEventListener("click", async ()=> { if (!confirm("Delete this door record and its linked history?")) return; await apiDeleteDoorLog(item.id); await load(); });
-        edit.onclick=()=>{editor.open=true;editor.scrollIntoView({block:'start'});};
+        const edit = document.createElement("button"); edit.className = "btn"; edit.textContent = "Edit";
+        const del = document.createElement("button"); del.className = "btn"; del.textContent = "Delete"; del.addEventListener("click", async ()=> { if (!confirm("Delete this door record and its linked history?")) return; await apiDeleteDoorLog(item.id); row.closest(".overlay")?.querySelector(".drawer-close")?.click(); await load(); });
+        edit.onclick=()=>{row.closest('.overlay')?.querySelector('.drawer-close')?.click();fillForm(item);showEditor(true);editor.scrollIntoView({block:'start'});};
         const photos=document.createElement('div');photos.className='pds635-photos';
         for(const photo of item.photos||[]){
           const a=document.createElement('a');a.href='/door-logs/'+encodeURIComponent(item.id)+'/photos/'+encodeURIComponent(photo.id);a.target='_blank';a.rel='noopener';
           const image=document.createElement('img');image.src=a.href;image.alt=photo.name||'Opening photo';image.loading='lazy';a.append(image);photos.append(a);
         }
         row.append(photos);actions.append(edit, del); row.appendChild(actions); return row;
-      }, expandedDoors, q, doorIdentities);
+      }, doorIdentities, window.PDSOfficePanels, output!==list);
     }
     let customers = [];
     function hideCustomerResults() {
@@ -21302,13 +21368,17 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           const data=new FormData();data.append('file',file);
           await fetchJSON('/door-logs/'+encodeURIComponent(editId)+'/photos',{method:'POST',body:data});
         }
-        clearForm();editor.open=false;await load();
+        clearForm();showEditor(false);await load();
       }catch(error){alert((saved?'Opening saved. Photo upload needs attention. Retry Save to finish. ':'Could not save opening. ')+error.message);}
       finally{save.disabled=false;}
     });
     card.querySelector("#dl_clear").addEventListener("click", clearForm);
     card.querySelector("#dl_search").addEventListener("input", renderList);
-    card.querySelector("#dl_print").addEventListener("click", ()=> window.print());
+    card.querySelector("#dl_print").addEventListener("click", ()=> {
+      const printRoot=document.createElement('div');printRoot.className='door-print-results';
+      renderList(printRoot);card.append(printRoot);
+      try{window.print();}finally{printRoot.remove();}
+    });
     load();
   }
 
@@ -21690,7 +21760,33 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       </div>
     `;
 
-    mountLeaveActions(formCard.querySelector('header'), refresh);
+    const header=formCard.querySelector('header');
+    const leaveActions=mountLeaveActions(header,refresh);
+    if(leaveActions){
+      header.classList.add('pds-timecard-actions');
+      const assist=document.createElement('section');assist.className='card';assist.hidden=true;
+      const words=document.createElement('textarea');words.className='input';words.maxLength=4000;
+      words.placeholder='Describe the dates, PTO hours and reason';words.setAttribute('aria-label','Time off dictation');
+      const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.className='hint';
+      const apply=window.PDSCalendarTasks.btn('Fill request',async()=>{
+        if(!words.value.trim())return words.focus();
+        if(apply.disabled)return;apply.disabled=true;
+        try{
+          const result=await fetchJSON('/pds-scheduling/paperwork/time-off-draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:words.value.trim()})});
+          for(const [key,value] of Object.entries(result.fields)){
+            const input=formCard.querySelector('#tor_'+key);
+            if(!input || input.disabled)continue;
+            if(key==='use_pto')input.checked=value;else input.value=value;
+          }
+          feedback.textContent=[...result.questions,'Review the fields, then submit your request.'].join(' ');
+        }catch(error){feedback.textContent=error.message;}finally{apply.disabled=false;}
+      });
+      const moses=window.PDSCalendarTasks.btn('Moses',()=>{
+        assist.hidden=!assist.hidden;moses.setAttribute('aria-expanded',String(!assist.hidden));if(!assist.hidden)words.focus();
+      });
+      moses.classList.add('pds-moses-tool');moses.setAttribute('aria-expanded','false');
+      leaveActions.append(moses);assist.append(words,apply,feedback);header.after(assist);recordFieldNotes(words,'Dictate request');
+    }
 
     const listCard = document.createElement("div");
     listCard.className = "card";
@@ -23348,7 +23444,11 @@ function renderSaddlebackView() {
   if (navDataCenter)
   if (navDataCenter) navDataCenter.addEventListener("click", renderDataCenterView);
   if (navAccounting) {const label=navAccounting.querySelector('span');if(label)label.textContent='Accounting Hub';}
-  if (navAccounting) navAccounting.addEventListener("click", async () => { try { await fetchJSON("/accounting/lock", {method:"POST"}); } catch (e) { console.warn("Accounting lock",e); } await renderAccountingView("hub"); });
+  async function enterAccounting(section="hub"){
+    await fetchJSON("/accounting/lock",{method:"POST"});
+    await renderAccountingView(section);
+  }
+  if(navAccounting)navAccounting.addEventListener("click",()=>enterAccounting().catch(e=>alert("Could not open Accounting: "+e.message)));
   navReceptionist?.addEventListener("click",renderPdsReceptionist);
   if (navQuickBooks) navQuickBooks.addEventListener("click", renderQuickBooksHub);
   if (navPayroll) navPayroll.addEventListener("click", () => renderPayrollView());
@@ -23385,7 +23485,15 @@ function renderSaddlebackView() {
     applyRoleAccess(currentUser ? currentUser.role : null);
     updateLoginUi();
     if (!currentUser) {
-      showLoggedOutSplash();
+      if(window.PdsMosesCards.embedded())document.body.textContent='Sign in to Doorks and reopen this workspace.';
+      else showLoggedOutSplash();
+      return;
+    }
+    if(window.PdsMosesCards.embedded()){
+      const workspace=await fetchJSON('/platforms/current').catch(()=>null);
+      if(workspace?.platform!=='pds'){document.body.textContent='Open this workspace from PDS.';return;}
+      showPlatformShell('pds');
+      await window.PdsMosesCards.mountWorkspace(fetchJSON,enterAccounting);
       return;
     }
     await initializePlatform();

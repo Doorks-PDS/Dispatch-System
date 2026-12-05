@@ -83,7 +83,7 @@ def daily_stops(request, day):
             by_login.setdefault(person["login_user_id"], []).append(person["id"])
     aliases = {key: ids[0] for key, ids in by_login.items() if len(ids) == 1}
 
-    for j in scheduled_visits(request.app.state.calendar_store.list_jobs()):
+    for j in scheduled_visits(request.app.state.calendar_store.list_jobs(), calendar_only=True):
         if str(j.get("date") or "") != day or j.get("assignment_tentative") is True or str(j.get("source") or "").upper().startswith("LEGACY"):
             continue
         if str(j.get("status") or "").strip().lower() in {"cancelled","canceled"}:

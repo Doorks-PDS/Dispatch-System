@@ -26,6 +26,7 @@ def split(message, intent):
     if re.search(r"\band then (?:for|move|reschedule)\b",message,re.I):
         message=assignments(message)
     message=re.sub(r"\bAnd then I (?:want|need) to (?:add|create) another job\b", "and then create a new job",message,flags=re.I)
+    message=re.sub(r"\b(?:and )?(?:once|when|after) we(?:['’]re| are) (?:done|finished) (?:with (?:the|that) (?:board|schedule)|scheduling)[, ]+(?=(?:please )?(?:show|list|draft|prepare|create|check|calculate)\b)", " and separately ", message, flags=re.I)
     if not JOIN.search(message) or re.search(r'["“”]|\b(?:if|unless|depending on|only after|don.t|do not)\b', message,re.I):
         return []
     clauses=[s.strip(" ,. ;") for s in JOIN.split(message)]

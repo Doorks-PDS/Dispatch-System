@@ -197,6 +197,22 @@ class LineMatch(BaseModel):
     previous: str = Field(default='', max_length=64)
 
 
+class CreateLineItem(BaseModel):
+    token: str = Field(min_length=64, max_length=64)
+    item_run: str = Field(min_length=1, max_length=32)
+    index: int = Field(ge=0, lt=152)
+    item_type: Literal["part", "service", "quote"]
+    name: str = Field(min_length=1, max_length=31)
+    income_account: str = Field(min_length=1, max_length=159)
+    expense_account: str = Field(default="", max_length=159)
+    confirm: Literal[True]
+
+
+@router.post('/posting/{kind}/{number}/create-item')
+def create_line_item(kind: DocumentKind, number: str, payload: CreateLineItem, request: Request):
+    return JSONResponse(posting.create_line_item(request, kind, number, payload), headers=PRIVATE)
+
+
 @router.post('/posting/{kind}/{number}/line-match')
 def remember_line_match(kind: DocumentKind, number: str, payload: LineMatch, request: Request):
     return JSONResponse(posting.remember_line(request,kind,number,payload),headers=PRIVATE)

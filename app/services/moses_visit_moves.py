@@ -128,6 +128,7 @@ def dates_only(text):
 
 
 def advance(request, task, message, commit, open_job="", open_visit=""):
+    from app.services.moses_ticket_cards import present
     from app.services.pds_conversation_tasks import YES, ask, review
 
     scheduler._dispatcher(request)
@@ -309,6 +310,8 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         tokens = {w for w in re.findall(r"[a-z]+", label.casefold()) if len(w) >= 4}
         candidates = [r for r in alternatives if tokens.intersection(re.findall(r"[a-z]+",r["customer"].casefold()))] if not d.get("filter_number") else []
         d["choices"] = [[r["id"],r["visit_id"]] for r in candidates[:8]]
+        if candidates:
+            present(task,"Which visit did you mean?",candidates[:8])
         if len(candidates) == 1:
             return ask(task,"visit","Did you mean " + schedule.line(candidates[0]) + "?")
         if candidates:
@@ -316,6 +319,7 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         return ask(task, "visit", f"I couldn’t find {label} on {d['source']}. Give me the customer or job number and its current day.")
     if len(rows) > 1 or not any(d.get(key) for key in ("selected", "site", "filter_number", "context_job")):
         d["choices"] = [[r["id"], r["visit_id"]] for r in rows]
+        present(task,"Which visit should I move?",rows[:30])
         return ask(task, "visit", f"Which visit on {d['source']}?\n" +
                    "\n".join(f"{n}. {schedule.line(r)}" for n, r in enumerate(rows, 1)))
     row = rows[0]
@@ -333,5 +337,6 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         return ask(task, "destination", f"This ticket already has a visit on {dest}. Which new date should I use?")
     d.update(visit_id=row["visit_id"], customer=row["customer"], number=row["job_number"],
              expected={k: visit[k] for k in ("date", "employee_ids", "order", "time")})
+    present(task,"Save this change to the schedule?",[{**row,"source":"Proposed move","previous_date":d["source"],"date":dest}])
     return review(task, f"Move {row['customer']} · #{row['job_number']}\n{d['source']} → {dest}\n" +
                   (" and ".join(row["crew"]) or "No crew assigned") + " · " + row["visit_label"])

@@ -78,6 +78,8 @@ def test_same_day_email_envelope_revisions(dispatch,monkeypatch):
 
 def test_unknown_site_stale_visit_and_permissions(dispatch):
     req,irvine,medical=dispatch
+    for job in (irvine,medical):
+        req.app.state.calendar_store.update_job(job["id"],{"status":"Scheduled"})
     assert "isn’t listed" in Conversation(req).send(UPDATE.replace("Tri-City Medical","Unknown Clinic"))
     c=Conversation(req)
     assert "1126-67" in c.send("What's on our schedule tomorrow?")

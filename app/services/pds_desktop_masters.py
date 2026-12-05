@@ -29,6 +29,16 @@ def sources(request, kind):
     return directory.local_rows(request, kind)
 
 
+def quoted_parts(request):
+    from app.routers import pds_supplier_quotes as quotes
+    rows = quotes._read(quotes._folder(request) / "requests.json")
+    return [dict(id="rfq-" + r["id"], item_type="quote", supplier_quote_id=r["id"],
+                 part_number=r["supplier_name"] + " Quote " + r["supplier_quote_number"],
+                 description=r["description"], supplier_rate=r["supplier_cost"])
+            for r in rows if r.get("id") and not r.get("discarded_at") and r.get("supplier_quote_number")
+            and r.get("status") in {"quote_received", "ready_for_estimate"} and r.get("supplier_cost") is not None]
+
+
 def fields(row, kind):
     if kind == "parts":
         return dict(
@@ -37,6 +47,7 @@ def fields(row, kind):
             price=row.get("price"),
             cost=row.get("supplier_rate"),
             entity="ItemService" if row.get("item_type") == "service" else "ItemNonInventory",
+            **({"quote_id": row["supplier_quote_id"]} if row.get("item_type") == "quote" else {}),
         )
     return dict(
         name=directory.local_name(row, kind),
@@ -50,12 +61,19 @@ def fields(row, kind):
     )
 
 
+def line_fields(line, kind, item_type):
+    return dict(name=line.get("code") or line.get("suggested") or line["description"], description=line["description"],
+                entity="ItemService" if item_type == "service" else "ItemNonInventory",
+                price=line["rate"] if kind == "invoice" else None, cost=line["rate"] if kind == "supplier_po" else None)
+
+
 def source_revision(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 def source(request, kind, local):
-    matches = [r for r in sources(request, kind) if r.get("id") == local]
+    rows = quoted_parts(request) if kind == "parts" and local.startswith("rfq-") else sources(request, kind)
+    matches = [r for r in rows if r.get("id") == local]
     if len(matches) != 1:
         raise HTTPException(409, "Select a current Doorks record with a unique ID.")
     return fields(matches[0], kind)
@@ -128,7 +146,8 @@ def browse(request, kind, term):
     ) as db:
         scope = directory.company_scope(record)
         matches = []
-        for row in sources(request, kind):
+        rows = sources(request, kind)
+        for row in (quoted_parts(request) + rows if kind == "parts" else rows):
             local, name = row.get("id"), fields(row, kind)["name"]
             if local and name and term.casefold() in name.casefold():
                 status, detail = catalog_state(db, record, kind, local, name)
@@ -161,7 +180,7 @@ def checked_fields(raw, kind, name, income_account, expense_account, asset_accou
     name = clean(name, 31 if kind == "parts" else 41)
     if ":" in name:
         raise HTTPException(422, "Choose a top-level name without a colon.")
-    if inventory and (kind != "parts" or raw["entity"] == "ItemService"):
+    if inventory and (kind != "parts" or raw["entity"] == "ItemService" or raw.get("quote_id")):
         raise HTTPException(422, "Inventory tracking applies to physical catalog parts.")
     if kind != "parts":
         caps = {"email": 1023, "phone": 21, "city": 31, "state": 21, "postal": 13}
@@ -584,7 +603,15 @@ def transmit(request, record, session):
         session["stage"] = "master_check_requested"
     else:
         try:
-            current = source(request, row["kind"], row["local"])
+            if row.get("origin"):
+                line = posting.master_line(request, record, row["origin"])
+                current = line_fields(line, row["origin"]["kind"], row["source_type"])
+                with directory.connection(request) as db:
+                    if db.execute("SELECT 1 FROM desktop_charge_matches WHERE company=? AND identity=?",
+                                  (row["scope"], row["line_identity"])).fetchone():
+                        raise ValueError("The office already linked this line. Review the saved match.")
+            else:
+                current = source(request, row["kind"], row["local"])
             if current != row["source"]:
                 raise ValueError("The Doorks record changed. Review it again.")
         except (HTTPException, ValueError) as exc:
@@ -776,6 +803,13 @@ def consume(request, record, session, response, hresult):
                 if directory.link_row(db, row["scope"], row["kind"], row["local"]) != lid:
                     raise ValueError("The returned entry is linked elsewhere. Reconcile in Desktop.")
                 if row["kind"] == "parts":
+                    if row.get("line_identity"):
+                        saved = db.execute("SELECT remote FROM desktop_charge_matches WHERE company=? AND identity=?",
+                                           (row["scope"], row["line_identity"])).fetchone()
+                        if saved and saved["remote"] != lid:
+                            raise ValueError("The line match changed. Reconcile the returned item in QuickBooks.")
+                        db.execute("INSERT OR IGNORE INTO desktop_charge_matches VALUES (?,?,?,?,?)",
+                                   (row["scope"], row["line_identity"], lid, row["actor"], directory.now()))
                     run = items.status(record).get("run")
                     canon = items.key(row["name"])
                     if run:

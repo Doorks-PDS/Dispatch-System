@@ -22,7 +22,7 @@ from app.services.storage import (
 
 
 from app.services.file_transaction import transactional
-from app.services.pds_visit_slot import awaits_crew, primary_visit, scheduled_visits
+from app.services.pds_visit_slot import awaits_crew, open_work_bucket, primary_visit, scheduled_visits
 
 
 class FieldFormConflict(ValueError):
@@ -821,7 +821,9 @@ class CalendarStore:
             else:
                 extras.append(requested)
             updates = {"schedule_visits": extras}
-        if not (moving_date or editing_notes) and requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
+        if visit_id=="primary" and not editing_notes and open_work_bucket(job) and (moving_date or requested["employee_ids"]):
+            updates["status"]="Scheduled"
+        elif not (moving_date or editing_notes) and requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
             updates["status"] = "Scheduled"
         if all(job.get(key) == value for key, value in updates.items()):
             return {}
@@ -1000,6 +1002,58 @@ class CalendarStore:
         return j
 
     @transactional
+    def reorder_crew_route(self, day, origin, destination, after, approval, editor):
+        """Preview or apply a route reorder against the same locked calendar snapshot."""
+        from app.services.moses_dispatch_board import conflicts, occurrences
+        from app.services.pds_visit_slot import visit_slot
+        data=self._load()
+        pool={(j["id"],v["id"]):(j,v) for j,v in occurrences(data["jobs"]) if v["date"]==day
+              and not (v["id"]=="primary" and (open_work_bucket(j) or j.get("assignment_tentative")))}
+        source,target=pool.get(origin),pool.get(destination)
+        if not source or not target or origin==destination:
+            raise ValueError("These stops changed. Refresh the schedule.")
+        crew=set(source[1]["employee_ids"])
+        if not crew or set(target[1]["employee_ids"])!=crew:
+            raise ValueError("Choose two stops on the same day with the same assigned crew.")
+        lane=[key for key,(_,v) in pool.items() if set(v["employee_ids"])==crew]
+        if len(lane)>99:
+            raise ValueError("This route exceeds the supported 99 stop positions.")
+        def sort_key(key):
+            job,visit=pool[key]
+            slot=visit_slot({"published_stop_order":visit["order"],"published_visit_time":visit["time"]})
+            return (slot["visit_sort"],str(job.get("customer","")).casefold(),job.get("job_number",""),key)
+        lane.sort(key=sort_key)
+        lane.remove(origin)
+        lane.insert(lane.index(destination)+int(after),origin)
+        plan=[]
+        for n,key in enumerate(lane,1):
+            job,visit=pool[key]
+            plan.append(dict(job=key[0],visit=key[1],number=job.get("job_number") or job["id"],
+                             customer=job.get("customer",""),expected=visit,fields={**visit,"order":str(n)}))
+        overlaps=conflicts(data["jobs"],day,plan)
+        digest=hashlib.sha256(json.dumps([plan,overlaps],sort_keys=True).encode()).hexdigest()
+        result=dict(digest=digest,stops=[{"number":r["number"],"customer":r["customer"],"order":r["fields"]["order"]} for r in plan],
+                    overlaps=[f"#{a} and #{b}" for _,a,b in overlaps])
+        if not approval:
+            return result
+        if approval!=digest:
+            raise ValueError("This route changed after preview. Refresh and review it again.")
+        for row in plan:
+            job,visit=pool[(row["job"],row["visit"])]
+            order=row["fields"]["order"]
+            if visit["order"]==order:
+                continue
+            if visit["id"]=="primary":
+                updates={"published_stop_order":order}
+                if not job.get("scheduled_date") or job["scheduled_date"]==day:
+                    updates["stop_order"]=order
+            else:
+                updates={"schedule_visits":[{**v,"order":order} if v["id"]==visit["id"] else v for v in job["schedule_visits"]]}
+            self._apply_job_update(data,job["id"],{**updates,**editor})
+        self._save(data)
+        return {**result,"saved":True}
+
+    @transactional
     def save_dispatch_board(self, plan, day, reviewed_conflicts, operation, editor):
         """Apply a reviewed set of visits to one calendar snapshot and save it once."""
         from app.services.moses_dispatch_board import conflicts, job_signature
@@ -1019,8 +1073,12 @@ class CalendarStore:
             if not visit or visit != row["expected"]:
                 raise ValueError("A visit changed after review. Review the board again.")
             updates = self._visit_updates(job, visit["id"], row["fields"], row["expected"])
+            if row.get("from_open_work") and visit["id"] == "primary":
+                updates["status"] = "Scheduled"
             if updates:
                 self._apply_job_update(data, job["id"], {**updates, **editor})
+                if row.get("from_open_work") and visit["id"] == "primary":
+                    job["calendar_queue_placed_date"] = day
         data["board_operations"] = [*receipts[-255:], operation]
         self._save(data)
 
@@ -1441,7 +1499,7 @@ class CalendarStore:
     ) -> List[Dict[str, Any]]:
         jobs = self.list_jobs()
         if include_visits:
-            jobs = list(scheduled_visits(jobs))
+            jobs = list(scheduled_visits(jobs, calendar_only=True))
 
         if date_from:
             jobs = [j for j in jobs if str(j.get("date") or "") >= date_from]

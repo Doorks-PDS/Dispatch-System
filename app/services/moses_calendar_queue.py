@@ -44,6 +44,7 @@ def advance(request, task, message, confirm):
         detail = "Kept the task’s assignee." if row["kind"] == "task" else "Review crew and arrival time in the scheduler."
         verb = "Placed" if row["kind"] == "task" else "Marked as Scheduled:"
         return f"{verb} {row['title']} on {data['day']}. {detail}"
+    from app.services.moses_ticket_cards import present, queue_card
     rows = queue.queue_items(request)
     if task["kind"] == "calendar_queue_list":
         task["finished"] = True
@@ -53,6 +54,7 @@ def advance(request, task, message, confirm):
             rows = [r for r in rows if r['bucket'] == 'dispatch']
         if not rows:
             return "No matching open work." if PARTS_QUERY.search(message) else "Open work is clear."
+        present(task,f"{len(rows)} open work item(s) to place."+(" Showing the first five." if len(rows)>5 else ""),[queue_card(r) for r in rows[:5]])
         preview = "\n".join(label(row) for row in rows[:5])
         return f"{len(rows)} open work item(s) to place.\n{preview}" + ("\nOpen the calendar to search the rest." if len(rows)>5 else "")
     rows = [row for row in rows if not (row.get("task") or {}).get("repeat_months")]
@@ -83,6 +85,7 @@ def advance(request, task, message, confirm):
         data.pop("selected",None)
         if len(matches) != 1:
             if matches:
+                present(task,"Which site should I place? Give me the job number or street.",[queue_card(r) for r in matches[:6]])
                 data["shortlist"] = [r["id"] for r in matches]
                 return ask(task,"site","Which site should I place? Give me the job number or street.\n"+"\n".join(label(r) for r in matches[:6]))
             return ask(task,"site","I couldn’t match that open work. Which customer, street, or ticket number should I look for?")

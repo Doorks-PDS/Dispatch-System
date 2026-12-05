@@ -233,6 +233,9 @@ def schedule_crew(request, task, message, commit):
     slot=schedule.visit_slot({'published_stop_order':change.get('order',visit['order']),'published_visit_time':visit['time']})['visit_label']
     d.update(change=change,visit_id=row['visit_id'],customer=row['customer'],slot=slot)
     details = "".join("\n" + line for line in note_summary)
+    from app.services.moses_ticket_cards import present
+    present(task,"Save this crew assignment?",[{**row,"source":"Proposed visit","date":day,"visit_label":slot,
+                 "crew":[d["names"]],"instructions":note_summary}])
     return review(task,f"{row['customer']} · #{row['job_number']} · {day}\nCrew: {d['names']}\n{slot}{details}")
 
 

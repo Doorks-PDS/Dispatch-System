@@ -12,7 +12,7 @@ from app.routers import pds_calendar_tasks as tasks, pds_purchase_orders as purc
 from app.routers.pds_scheduling import _dispatcher
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.job_history import editor_fields
-from app.services.pds_visit_slot import awaits_calendar_date, parts_on_order
+from app.services.pds_visit_slot import open_work_bucket
 from app.services.pds_sick_leave import office_today
 from app.services.pds_open_work_value import enrich, rank
 
@@ -24,8 +24,9 @@ def queue_items(request):
     rows = []
     jobs = request.app.state.calendar_store.list_jobs()
     for job in jobs:
-        if awaits_calendar_date(job) or parts_on_order(job):
-            rows.append(dict(bucket="parts_on_order" if parts_on_order(job) else job.get("kind","dispatch"), created_at=job.get("created_at"), id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
+        bucket = open_work_bucket(job)
+        if bucket:
+            rows.append(dict(bucket=bucket, created_at=job.get("created_at"), id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
                              number=job.get("job_number", ""), address=job.get("address", ""),
                              contact=job.get("contact") or job.get("contact_name") or "", description=(job.get("description") or job.get("job_notes") or "")[:500],
                              status=job.get("status"), estimate=job.get("estimate_number") or job.get("sent_quote_number") or "",

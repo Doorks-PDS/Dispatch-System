@@ -101,7 +101,9 @@ def intent(message):
         return "reception_intake"
     if COMMAND.match(message) and not re.match(r"^(?:please )?open (?:the |this |that )?(?:job|ticket|dispatch)\b", message, re.I):
         return "reception_intake"
-    from app.services import moses_calendar_queue
+    from app.services import moses_calendar_queue, moses_ticket_selection
+    if moses_ticket_selection.query(message) is not None:
+        return "dispatch_board"
     calendar_intent = moses_calendar_queue.intent(message)
     if calendar_intent:
         return calendar_intent
@@ -635,6 +637,9 @@ def handle(request, payload):
             kind = "qb_reference"
         if t and t["kind"]=="dispatch_board":
             from app.services.moses_dispatch_board import COVERAGE, NEXT_ROW
+            if t["fields"].get("ticket_search") or t["fields"].get("reviewed_ticket"):
+                if kind in {"","move","schedule","calendar_placement","crew"}:
+                    kind="dispatch_board"
             if COVERAGE.search(m) or NEXT_ROW.fullmatch(m.strip()):
                 kind="dispatch_board"
         if t and t["kind"] == "reception_intake":
@@ -788,6 +793,8 @@ def handle(request, payload):
         lookup = not kind and schedule.lookup_intent(m, state.get("schedule"))
         answering_email = t and t["kind"] == "update" and re.match(r"^(?:tell|let|say|message|body)\b",m,re.I)
         schedule_answer = t and t["kind"] in {"calendar_placement", "warranty_callback", "schedule", "move", "return_visit", "skills", "personal_leave", "personal_timecard", "ticket_po", "ticket_contact", "ticket_account", "ticket_detail", "employee_activity"} and not re.match(r"^(?:who|what|where|show|list|is|does)\b", m, re.I)
+        if t and t["kind"]=="dispatch_board" and (kind=="dispatch_board" or t["fields"].get("ticket_search")):
+            schedule_answer=True
         if t and t.get("standalone") and t.get("wait") and not re.match(r"^(?:what|who|show|when|list)\b",m,re.I):
             schedule_answer=True
         if t and t.get("wait")=="job" and (schedule.DAY.search(m) or not re.match(r"^(?:who|what|where|show|list)\b",m,re.I)):
@@ -891,6 +898,7 @@ def handle(request, payload):
         changed_part = None
         calendar_office=False
         bill_private=False
+        ticket_view=None
         preview_rows=[]
         csv_download=""
         choices=[]
@@ -1141,6 +1149,7 @@ def handle(request, payload):
                 sources=t.pop("sources",[])
                 t["last_question"]=answer
                 changed_part = t.pop("catalog_changed", None)
+                ticket_view=t.pop("ticket_view",None)
                 choices=t.pop("choices",[])
                 if t.get("schedule_number"):
                     choices.append({"label":"Schedule visit","text":"Plan return visit for job #"+t["schedule_number"]})
@@ -1165,6 +1174,8 @@ def handle(request, payload):
         }
         if bill_private:
             response["private_accounting"]=True
+        if ticket_view:
+            response["ticket_view"]=ticket_view
         if preview_rows:
             response["crew_previews"]=preview_rows
         if csv_download:

@@ -153,7 +153,7 @@ def test_purchase_order_and_invoice_previews_use_saved_references(ctx):
 def test_large_chat_schedule_exposes_every_visit_without_saving_thousands_in_chat(ctx,monkeypatch):
     req,_=ctx
     monkeypatch.setattr(schedule,'office_today',lambda:date(2026,12,3))
-    jobs=[{'id':f'v{n:04}','job_number':str(n),'customer':f'Building {n:04}','date':'2026-12-04'} for n in range(65)]
+    jobs=[{'id':f'v{n:04}','job_number':str(n),'customer':f'Building {n:04}','status':'Scheduled','date':'2026-12-04'} for n in range(65)]
     req.app.state.calendar_store.path.write_text(__import__('json').dumps({'jobs':jobs}))
     first=assistant.chat(Conversation(req).payload("What's on the schedule tomorrow?"),req)
     assert len(first['schedule_card']['visits'])==30 and len(first['answer'])<100 and first['matches']==[]

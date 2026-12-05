@@ -84,7 +84,8 @@ def run_case(folder, family, i, monkey, trace):
         date=visit_day,job_number=number,address=address,email=fixture_email,job_notes='Inspect the service entrance.'))
     store.update_job(job['id'],dict(assigned_employee_ids=['d'],status='Complete' if family=='invoice labor' else 'Scheduled'))
     other=store.create_job(dict(customer='Copper Training Annex',kind='dispatch',date=visit_day,
-                                job_number='0824-390',address='2 Example St',job_notes='Unrelated visit.'))
+                                job_number='0824-390',address='2 Example St',job_notes='Unrelated visit.',
+                                status='Scheduled' if family=='schedule detail' else 'Dispatch'))
     if family in {'technician access','completion form','recommendation form'}:
         req.state.auth_role='tech'
         req.state.auth_user={'name':'Drew Hill','id':'u-d'}

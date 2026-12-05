@@ -34,39 +34,32 @@
     return Array.from(customers.values()).sort((a,b) => names.compare(a.label,b.label));
   }
 
-  function render(list, records, opening, expanded, search, known) {
-    function branch(parent, path, label, count, initial, fill) {
-      const details = document.createElement('details'), summary = document.createElement('summary');
-      const name = document.createElement('strong'), tally = document.createElement('span'), body = document.createElement('div');
-      details.className = 'pds-door-branch';
-      name.textContent = label;
-      tally.textContent = count;
-      summary.append(name,tally);
-      details.append(summary,body);
-      parent.append(details);
-      const id = JSON.stringify(path);
-      let mounted = false;
-      const populate = () => { if (!mounted) { fill(body); mounted = true; } };
-      details.open = expanded.get(id) ?? initial;
-      if (details.open) populate();
-      details.ontoggle = () => {
-        if (!details.isConnected) return;
-        expanded.set(id,details.open);
-        if (details.open) populate();
-      };
-    }
-    const customers = group(records, known);
-    for (const c of customers) {
-      const sites = Array.from(c.sites.values()).sort((a,b) => names.compare(a.label,b.label));
-      branch(list,[c.id],c.label,c.count + (c.count===1?' opening':' openings'),!!search && customers.length===1,body => {
+  function render(list, records, opening, known, openPanel, printing=false) {
+    for (const customer of group(records, known)) {
+      const sites = Array.from(customer.sites.values()).sort((a,b) => names.compare(a.label,b.label));
+      function contents(body) {
         for (const site of sites) {
-          branch(body,[c.id,site.id],site.label,site.records.length + (site.records.length===1?' opening':' openings'),!!search && sites.length===1,doors => {
-            const sorted = site.records.slice().sort((a,b) => names.compare(a.door_location||a.door_id||'',b.door_location||b.door_id||'') ||
-              names.compare(a.door_type||'',b.door_type||'') || names.compare(a.door_id||'',b.door_id||''));
-            for (const record of sorted) doors.append(opening(record));
-          });
+          const section = document.createElement('section'), heading = document.createElement('h3');
+          heading.textContent = site.label;
+          section.append(heading);
+          const sorted = site.records.slice().sort((a,b) => names.compare(a.door_location||a.door_id||'', b.door_location||b.door_id||'') ||
+            names.compare(a.door_type||'',b.door_type||'') || names.compare(a.door_id||'',b.door_id||''));
+          for (const record of sorted) section.append(opening(record));
+          body.append(section);
         }
-      });
+      }
+      if (printing) {
+        const heading=document.createElement('h2');heading.textContent=customer.label;
+        list.append(heading);contents(list);continue;
+      }
+      const button = document.createElement('button');
+      button.type = 'button';button.className = 'btn pds-door-account';
+      const name = document.createElement('strong'), count = document.createElement('span');
+      name.textContent = customer.label;
+      count.textContent = customer.count + (customer.count === 1 ? ' opening' : ' openings');
+      button.append(name, count);
+      button.onclick = () => openPanel(customer.label, contents);
+      list.append(button);
     }
   }
   window.PdsDoorDirectory = {group, render, identities};

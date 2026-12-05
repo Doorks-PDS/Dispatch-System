@@ -3,9 +3,10 @@ from app.services.pds_roles import FIELD_ROLES
 import json
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.routers.pds_scheduling import _identity, _current_employee_id, _person
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.pds_document_activity import _records, _when
@@ -127,6 +128,58 @@ def reminders(request: Request):
     return {"items":pending(request,user,person,state(path),office_today())}
 
 
+def document_work(job):
+    status = job.get("status")
+    if status in {"Quote", "Complete/Quote", "To Be Quoted"}:
+        yield "estimate", job.get("quote_assigned_to")
+    if status in {"To Be Invoiced", "Complete", "Complete/Quote"} and not job.get("invoice_number") and job.get("kind") != "sales_lead":
+        yield "invoice", job.get("invoice_assigned_to", job.get("invoice_assignee") or job.get("office_assigned_to"))
+
+
+def work_statuses():
+    from app.services.calendar_store import STATUSES
+    return [s for s in STATUSES if s not in {"Additional Work", "Complete/Additional Work", "Sales Lead"}]
+
+
+class DocumentWorkChange(BaseModel):
+    kind: Literal["estimate", "invoice"]
+    previous_owner: str = Field(max_length=200)
+    previous_status: str = Field(max_length=80)
+    employee_id: str | None = Field(default=None, max_length=160)
+    status: str | None = Field(default=None, max_length=80)
+
+
+@router.post("/team/jobs/{job_id}")
+def change_document_work(job_id: str, data: DocumentWorkChange, request: Request):
+    from app.routers.pds_scheduling import _dispatcher, _people
+    from app.services.job_history import editor_fields
+    _dispatcher(request)
+    changes = {}
+    if data.employee_id is not None:
+        people = _people(request)
+        person = next((p for p in people if p["id"] == data.employee_id), None)
+        if not person:
+            raise HTTPException(422, "Choose a current employee.")
+        unique_name = sum(p["name"].casefold() == person["name"].casefold() for p in people) == 1
+        changes["quote_assigned_to" if data.kind == "estimate" else "invoice_assigned_to"] = person["name"] if unique_name else person["id"]
+    if data.status is not None:
+        if data.status not in work_statuses():
+            raise HTTPException(422, "Choose a current job status.")
+        changes["status"] = data.status
+    if not changes:
+        raise HTTPException(422, "Choose an owner or status.")
+    store = request.app.state.calendar_store
+    with file_transaction(store.path):
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(404, "Job no longer exists.")
+        owners = dict(document_work(job))
+        if data.kind not in owners or job.get("status") != data.previous_status or (owners[data.kind] or "") != data.previous_owner:
+            raise HTTPException(409, "This to-do changed. Reopen the list to review it.")
+        store.update_job(job_id, {**changes, **editor_fields(request)})
+    return {"ok": True}
+
+
 @router.get("/team")
 def team(request: Request):
     from app.routers.pds_scheduling import _dispatcher, _people
@@ -144,22 +197,37 @@ def team(request: Request):
     shared = []
     for job in jobs:
         status = job.get("status")
-        assignments = []
-        if status in {"Quote", "Complete/Quote"}:
-            assignments.append(("estimate", job.get("quote_assigned_to")))
-        if status in {"To Be Invoiced","Complete","Complete/Quote"} and not job.get("invoice_number") and job.get("kind") != "sales_lead":
-            assignments.append(("invoice", job.get("invoice_assigned_to", job.get("invoice_assignee") or job.get("office_assigned_to"))))
-        for kind, assignee in assignments:
+        for kind, assignee in document_work(job):
             key = str(assignee or "").strip().casefold()
             matches = [p for p in people if key and key in {p["id"].casefold(), p["name"].casefold(),
                        p["name"].split()[0].casefold(), "".join(w[0] for w in p["name"].split()).casefold()}]
-            task = {"kind":kind,"job_id":job.get("id"),"number":job.get("job_number"),"customer":job.get("customer")}
+            task = dict(kind=kind, job_id=job.get("id"), number=job.get("job_number"), customer=job.get("customer"),
+                        status=status, owner=assignee or "", address=job.get("address"),
+                        description=(job.get("description") or job.get("job_notes") or "")[:240],
+                        reference=job.get("estimate_number" if kind == "estimate" else "invoice_number"))
             (tasks[matches[0]["id"]] if len(matches)==1 else shared).append(task)
     for row in errands.listing(request)["items"]:
         group=tasks.get(row["employee_id"],shared)
         group.append({**row,"kind":"task","customer":row["title"]})
     groups = [{"employee_id":p["id"],"name":p["name"],"tasks":tasks[p["id"]]} for p in people if tasks[p["id"]]]
-    return {"date":today.isoformat(),"groups":sorted(groups,key=lambda row:row["name"]),"shared":shared}
+    return {"date":today.isoformat(),"groups":sorted(groups,key=lambda row:row["name"]),"shared":shared,
+            "owners":[{"id":p["id"],"name":p["name"]} for p in people], "statuses":work_statuses()}
+
+
+class LeaveDictation(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/time-off-draft")
+def time_off_draft(data: LeaveDictation, request: Request):
+    from app.routers.pds_scheduling import _people
+    from app.services.moses_personal_time import leave_form_fields
+    user, role = _identity(request)
+    names = [p["name"] for p in _people(request, include_unlinked=True)] if role in {"office", "office_admin"} else []
+    result = leave_form_fields(data.text, names)
+    if not names and role not in {"office", "office_admin"}:
+        result["fields"]["employee"] = user.get("name") or user.get("username")
+    return result
 
 
 class Resolution(BaseModel):

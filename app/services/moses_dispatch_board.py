@@ -11,7 +11,7 @@ from app.services import pds_crew_reminders as reminders
 from app.services.job_history import editor_fields
 from app.services.moses_visit_tasks import crew_member
 from app.services.pds_conversation_tasks import ask, language_fields, review
-from app.services.pds_visit_slot import ORDINALS, primary_visit
+from app.services.pds_visit_slot import ORDINALS, open_work_bucket, primary_visit
 
 CARDINALS = "one two three four five six seven eight nine ten".split()
 RANKS = {**dispatch.STOP_NUMBERS, **dict(zip(CARDINALS, range(1,11)))}
@@ -48,6 +48,9 @@ def coverage(request, day, people, plan=()):
         if (job["id"],visit["id"]) in touched:
             continue
         ref=f"#{job.get('job_number') or job['id']} {job.get('customer','')}"
+        if visit["id"]=="primary" and open_work_bucket(job):
+            open_jobs.append(ref)
+            continue
         if visit["date"]==day:
             ids=visit.get("employee_ids") or []
             if ids and not (visit["id"]=="primary" and job.get("assignment_tentative")):
@@ -77,8 +80,8 @@ def coverage(request, day, people, plan=()):
         elif person["id"] not in booked:
             available.append(person["name"])
     def listing(title,entries):
-        shown=entries[:8]
-        return title+": "+(", ".join(shown) if shown else "none")+(f" (+{len(entries)-8} more)" if len(entries)>8 else "")
+        shown=entries[:20]
+        return title+": "+(", ".join(shown) if shown else "none")+(f" (+{len(entries)-20} more)" if len(entries)>20 else "")
     return "\n".join([listing("Already scheduled",schedule),listing("Needs scheduling",open_jobs),
                       listing("Field staff without a stop or recorded leave",available),listing("Recorded leave",away)])
 
@@ -118,7 +121,7 @@ def people_words(text):
     who=re.fullmatch(r"tech(?:nician)?s?\s+([a-z]|[1-9]\d?|"+'|'.join(notes.NUMBER_WORDS)+r")\s+(?:and|&)\s+(?:tech(?:nician)?\s+)?([a-z]|[1-9]\d?|"+'|'.join(notes.NUMBER_WORDS)+r")",text,re.I)
     if who:
         return ["Tech "+who[1],"Tech "+who[2]]
-    return [w.strip(" .,:") for w in re.split(r"\s*(?:,\s*(?:and\s+)?|\band\b|&)\s*",text) if w.strip(" .,:")]
+    return [w.strip(" .,:") for w in re.split(r"\s*(?:,\s*(?:and\s+)?|\band\b|&|/)\s*",text) if w.strip(" .,:")]
 
 
 def assignment(line):
@@ -230,6 +233,8 @@ def conflicts(jobs,day,plan):
     touched={(r["job"],r["visit"]) for r in plan}
     occupied=defaultdict(list)
     for j,v in occurrences(jobs):
+        if v["id"]=="primary" and open_work_bucket(j):
+            continue
         if (j["id"],v["id"]) not in touched and v["date"]==day and not (v["id"]=="primary" and j.get("assignment_tentative")):
             for person in v["employee_ids"]:
                 occupied[person].append((v.get("order"),v.get("time"),j.get("job_number") or j["id"]))
@@ -246,6 +251,8 @@ def conflicts(jobs,day,plan):
 
 def candidates(jobs,row,day):
     options=list(occurrences(jobs))
+    if row.get("choice"):
+        return [(j,v) for j,v in options if [j["id"],v["id"]] == row["choice"]]
     num=dates.NUMBER.search(row["site"])
     if num:
         # A ticket number accompanied by another condition or a second number needs clarification.
@@ -279,16 +286,18 @@ def review_board(request,task):
     f=task["fields"]; day=f["day"]
     jobs=request.app.state.calendar_store.list_jobs()
     people=scheduling._people(request); names={p["id"]:p["name"] for p in people}
+    from app.services.moses_ticket_cards import job_card, present
+    ticket_cards=[]
     plan=[]; summaries=[]; note_ops=[]
     visited=set()
     for n,op in enumerate(f["ops"]):
         if op["type"]=="note":
             note_ops.append((op,len(plan)-1,n))
             continue
-        if not op.get("order"):
+        if not op.get("order") and not op.get("optional_order"):
             f["pending"]={"field":"stop_order","op":n}
             return ask(task,"board_field","Which stop should "+op["site"]+" be for "+", ".join(op["crew"])+"?")
-        if not 1<=int(op["order"])<=99:
+        if op.get("order") and not 1<=int(op["order"])<=99:
             raise ValueError("Choose a stop between 1 and 99.")
         workers=op["crew"]
         if [w.casefold() for w in workers] in (["same crew"],["their"],["his"],["her"],["them"],["both of them"],["they"]):
@@ -307,8 +316,6 @@ def review_board(request,task):
             f["pending"]={"field":"crew","op":n}
             return ask(task,"board_field","Who should work "+op["site"]+"?")
         options=candidates(jobs,op,day)
-        if op.get("choice"):
-            options=[(j,v) for j,v in options if [j["id"],v["id"]]==op["choice"]]
         if len(options)!=1:
             f["pending"]={"field":"site","op":n,"options":[[j["id"],v["id"]] for j,v in options]}
             task["choices"]=[dict(text=str(i),label=f"#{j['job_number']} · {v['date']} · {j['customer']}") for i,(j,v) in enumerate(options[:12],1)]
@@ -328,17 +335,26 @@ def review_board(request,task):
         desired=dict(date=day,employee_ids=ids,order=op["order"],time=op.get("time") or v["time"],
                      technician_notes={k:n for k,n in v.get("technician_notes",{}).items() if k in ids},
                      crew_note=v.get("crew_note",""))
-        plan.append(dict(job=j["id"],visit=v["id"],number=str(j["job_number"]),signature=job_signature(j),expected=v,fields=desired,op=n))
+        unplaced = v["id"] == "primary" and bool(open_work_bucket(j))
+        plan.append(dict(from_open_work=unplaced,job=j["id"],visit=v["id"],number=str(j["job_number"]),signature=job_signature(j),expected=v,fields=desired,op=n))
         previous=", ".join(names.get(i,i) for i in v["employee_ids"])
         crew=", ".join(names[i] for i in ids)
         text=f"#{j['job_number']} · {j['customer']} · {j.get('address') or 'address unrecorded'}\n"
-        text+=f"{ORDINALS[int(op['order'])-1]+' job' if int(op['order'])<=10 else 'Stop '+op['order']} · {crew}"
+        position = int(op.get("order") or 0)
+        slot = ORDINALS[position-1]+" job" if 1<=position<=10 else f"Stop {position}" if position else "Open stop order"
+        text+=f"{slot} · {crew}"
         if desired["time"]:
             text+=" · "+desired["time"]
-        if v["date"]!=day:
+        if unplaced and op.get("ticket_lookup"):
+            text+=" · From Open Work to "+day
+        elif v["date"]!=day:
             text+=" · Move from "+(v["date"] or "undated")+" to "+day
         if previous and set(v["employee_ids"])!=set(ids):
             text+=" · Previous crew: "+previous
+        ticket=job_card(j,v,names)
+        ticket.update(source="Proposed visit",date=day,crew=[names[i] for i in ids],visit_label=" · ".join(filter(None,[slot,desired["time"]])),
+                      previous_date=v["date"] if not unplaced and v["date"]!=day else "",origin="Open Work" if unplaced else "")
+        ticket_cards.append(ticket)
         summaries.append([text])
     if not plan:
         crew=f.get("current_crew") or []
@@ -385,7 +401,8 @@ def review_board(request,task):
     warnings=conflicts(jobs,day,plan)
     off=absence_warnings(request,day,names,plan)
     f.update(plan=plan,conflicts=warnings,off=off,phase="save")
-    summary="\n".join(f"{i}. "+"\n".join(lines) for i,lines in enumerate(summaries,1))
+    summary=(f"{len(plan)} visits · {len({p for row in plan for p in row['fields']['employee_ids']})} technicians\n" if len(plan)>=4 else "")
+    summary+="\n".join(f"{i}. "+"\n".join(lines) for i,lines in enumerate(summaries,1))
     for ident,a,b in warnings:
         summary+=f"\nCheck overlap: {names.get(ident,ident)} on #{a} and #{b}."
     for name in off:
@@ -394,6 +411,12 @@ def review_board(request,task):
         summary+="\nAfter saving, review individual "+("email and text" if len(f["channels"])==2 else "text" if f["channels"]==["sms"] else "email")+" reminders."
     if f.get("limited_audience"):
         summary+="\nSelect the individual recipients in Weekly Dispatch after saving."
+    for ticket,row in zip(ticket_cards,plan):
+        details=row["fields"]
+        ticket["instructions"]=[line for line in [details.get("crew_note",""), *[names.get(k,k)+": "+v for k,v in details.get("technician_notes",{}).items()]] if line]
+    banner=["Save the schedule for "+day+"?", *[s for s in summary.splitlines() if s.startswith(("Check overlap:","Approved time off:","After saving,","Select the individual"))]]
+    present(task,"\n".join(banner),ticket_cards)
+    task["ticket_view"]["coverage"]=coverage(request,day,people,plan)
     return review(task,"Save the schedule for "+day+"?\n"+summary+"\n"+coverage(request,day,people,plan))
 
 
@@ -417,6 +440,17 @@ def add_instructions(fields, message, people):
     shorthand=re.findall(r"\btech [a-z]\b",message,re.I)
     speakers=[*people,*({"name":name} for name in shorthand)]
     name=notes.name_pattern(speakers)
+    # A crew change in a continuous dictation must start a new group before its stops and notes.
+    separator = r"(?:\s*[,;]\s*|\s+)(?:(?:and\s+)?then\s+|and\s+)?"
+    crew = name + r"(?:\s*(?:&|/|\band\b)\s*" + name + r")*"
+    pair = name + r"(?:\s*(?:&|/|\band\b)\s*" + name + r")+"
+    header = (r"(?P<header>(?:pair(?: up)?|group|team up|put)\s+" + crew + r"\s+(?:together|as a crew)|" +
+              pair + r"\s+(?:(?:are|will be|are going to be)\s+)?(?:working|riding|paired|teamed up)\s+together)"
+              r"(?=\s|[.,;]|$)")
+    if not re.search(r"\b(?:if|unless|don['’]t|do not|maybe|might)\b", message, re.I):
+        message = re.sub(separator + r"(?:(?:next crew|next team|next up|after that)\s*[:,]?\s*)?" + header,
+                         lambda m: ". " + m["header"], message, flags=re.I)
+        message = re.sub(separator + r"(?=(?:their|his|her)\s+(?:" + SLOT + r"\s+(?:is|at|will be)|(?:crew )?note (?:is|to send them is))\b)", ". ", message, flags=re.I)
     message=re.sub(r"(?:,\s*(?:and (?:then )?)?|\s+and then\s+)(?="+name+r"\s*,?\s+(?:"+notes.VERB+r")\b)",". ",message,flags=re.I)
     message=re.sub(r"\s+(?:and (?:then )?|then )(?=(?:their |his |her )?"+SLOT+r"\s+(?:is|at|for|will be)\b)",". ",message,flags=re.I)
     message=re.sub(r"(?:[,;:]\s*|\s+and (?:then )?)(?=(?:send(?: out)?|preview|prepare|draft)\s+(?:(?:the|their|crew)\s+)*(?:reminders?|schedule emails?)\b)",". ",message,flags=re.I)
@@ -560,6 +594,19 @@ def advance(request,task,message,confirm):
     f.setdefault("ops",[])
     f.setdefault("channels",["email"])
     people=scheduling._people(request)
+    from app.services import moses_ticket_selection as tickets
+    if not confirm and f.get("phase") != "send":
+        fresh=tickets.query(message)
+        reviewed=f.get("reviewed_ticket")
+        if reviewed and fresh is None and tickets.correction(message):
+            index=reviewed["index"]
+            if index<len(f["ops"]) and f["ops"][index].get("choice")==reviewed["state"]["selected"]:
+                f["ops"].pop(index)
+                f["ticket_search"]=reviewed["state"]
+                f.pop("reviewed_ticket",None)
+        if fresh is not None or f.get("ticket_search") is not None:
+            f.pop("phase",None)
+            return tickets.advance(request,task,message,people,fresh)
     if f.get("phase")=="send":
         if not confirm and not REVIEW.fullmatch(message) and not re.fullmatch(r"(?:please )?(?:preview|refresh|review) (?:the |my )?(?:individual |crew )?reminders[.! ]*",message,re.I):
             return ask(task,"board_preview","Your schedule is saved. Say “preview” to check the current reminders, or cancel.")

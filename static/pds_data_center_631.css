@@ -62,3 +62,15 @@
   .pds-data-center>.pds-data-center-month .btn {width:auto;min-width:0;flex:0 1 auto}
   .pds-data-center.is-document-activity>.pds-data-center-month>div {order:0;flex-basis:auto}
 }
+
+@media (max-width: 768px) {
+  .pds-data-center[data-tab="dashboard"] > .pds-data-center-month {display:grid!important;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:.25rem}
+  .pds-data-center[data-tab="dashboard"] > .pds-data-center-month > div {text-align:center;white-space:nowrap}
+  .pds-data-center[data-tab="dashboard"] > .pds-data-center-month > button {justify-self:start;max-width:100%;padding-inline:.35rem}
+  .pds-data-center[data-tab="dashboard"] > .pds-data-center-month > button:last-child {justify-self:end}
+}
+
+@media (max-width:480px) {
+  .pds-data-center[data-tab="dashboard"] > .pds-data-center-month button span {display:none}
+  .pds-data-center[data-tab="dashboard"] > .pds-data-center-month button {min-height:44px;width:44px}
+}

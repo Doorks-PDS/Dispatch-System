@@ -27,12 +27,15 @@ def instruction_lines(visit, employee_id):
     return [prefix + text for prefix, text in (("Crew: ", common), ("For you: ", personal)) if text]
 
 
-def scheduled_visits(jobs):
+def scheduled_visits(jobs, *, calendar_only=False):
     """Project dated visits only for schedule consumers. Keep the ticket identity."""
     for job in jobs:
         if not isinstance(job, dict):
             continue
-        yield {**job, 'visit_id': 'primary'}
+        if calendar_only and str(job.get("status","")).casefold() in {"canceled","cancelled"}:
+            continue
+        if not calendar_only or primary_on_calendar(job):
+            yield {**job, 'visit_id': 'primary'}
         for visit in job.get('schedule_visits', []):
             ids = visit['employee_ids']
             yield {
@@ -66,9 +69,9 @@ def awaits_crew(job):
     return lacks_crew_and_slot(job)
 
 
-def lacks_crew_and_slot(job):
+def lacks_crew_and_slot(job, *, primary_only=False):
     visit = primary_visit(job)
-    return not any((visit["employee_ids"],visit["time"],visit["order"], job.get("schedule_visits"),
+    return not any((visit["employee_ids"],visit["time"],visit["order"], (not primary_only and job.get("schedule_visits")),
                     job.get("scheduled_time"),job.get("stop_order"),job.get("planned_employee_id"),
                     job.get("planned_employee_ids")))
 
@@ -88,4 +91,27 @@ def awaits_calendar_date(job):
     kind = job.get("kind", "dispatch")
     eligible = (kind == "dispatch" and status in {"dispatch", "new"}
                 or kind == "sales_lead" and status in {"sales lead", "new"})
-    return eligible and lacks_crew_and_slot(job)
+    return eligible and lacks_crew_and_slot(job, primary_only=True)
+
+
+def open_work_bucket(job):
+    """The primary ticket can await placement while a separate return visit is booked."""
+    if parts_on_order(job):
+        return "parts_on_order"
+    if awaits_calendar_date(job):
+        return job.get("kind") or "dispatch"
+    return ""
+
+
+def primary_on_calendar(job):
+    if not job.get("date") or open_work_bucket(job):
+        return False
+    status=str(job.get("status") or "").casefold()
+    if status in {"canceled","cancelled"}:
+        return False
+    visit=primary_visit(job)
+    return bool(status in {"scheduled","in progress"} or job.get("calendar_queue_placed_date")
+                or visit["employee_ids"] or visit["time"] or visit["order"]
+                or job.get("scheduled_date")==job["date"] or job.get("completion_forms")
+                or any(isinstance(h,dict) and "Scheduled" in (h.get("from"),h.get("to")) for h in job.get("status_history") or [])
+                or str(job.get("source","")).upper().startswith("LEGACY") and status in {"complete","done","invoiced"})

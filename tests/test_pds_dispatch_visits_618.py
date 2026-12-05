@@ -63,7 +63,7 @@ def test_visits_move_independently_across_month_with_different_staff(records):
 def test_calendar_only_save_no_crew_or_time_and_concurrent_visits(records):
     req,store,j=records
     j=save(req,j,'primary',expected=primary_visit(j),date='2026-12-02')
-    assert j['status']=='Dispatch' and not j['assigned_employee_ids']
+    assert j['status']=='Scheduled' and not j['assigned_employee_ids']
     def add(day):
         return save(req,j,uuid4().hex,date=day,employee_ids=['Drew','Jason'])
     with ThreadPoolExecutor(2) as pool:list(pool.map(add,['2026-12-03','2026-12-04']))

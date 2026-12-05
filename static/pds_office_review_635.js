@@ -221,8 +221,10 @@
     const endpoint='/pds-scheduling/paperwork';
     const post=body=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const kind=t=>({form:t.form_kind==='recommendation'?'Recommendation form':'Completion form',timecard:'Time card',estimate:'Estimate',invoice:'Invoice',task:'Task'}[t.kind] || 'To-do');
+    let owners=[], statuses=[];
     async function read(){
       const data=await request(endpoint+'/team');
+      owners=data.owners||[];statuses=data.statuses||[];
       const groups=[...data.groups];
       if(data.shared.length)groups.push({employee_id:'',name:'Needs an owner',tasks:data.shared});
       const count=groups.reduce((n,group)=>n+group.tasks.length,0);
@@ -262,6 +264,29 @@
                   try{await fn(event);}catch(error){feedback.textContent=error.message||String(error);}finally{btn.disabled=false;}
                 });actions.append(btn);}
                 if(task.job_id)actions.append(button('Open job',e=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:task.job_id,trigger:e.currentTarget}}))));
+                if(task.kind==='estimate'||task.kind==='invoice'){
+                  const badge=el('span',kind(task),'pds-work-kind '+task.kind);
+                  row.prepend(badge);
+                  const detail=el('div',[task.address,task.status,task.reference].filter(Boolean).join(' · '),'hint');
+                  actions.before(detail);
+                  if(task.description)actions.before(el('p',task.description));
+                  const owner=el('select',null,'input'),status=el('select',null,'input');
+                  owner.setAttribute('aria-label','Assign '+kind(task));status.setAttribute('aria-label','Job status');
+                  owner.add(new Option('Choose owner',''));
+                  for(const p of owners)owner.add(new Option(p.name,p.id));
+                  owner.value=group.employee_id;
+                  for(const value of new Set([task.status,...statuses]))status.add(new Option(value,value));
+                  status.value=task.status;
+                  actions.append(owner,status);
+                  add('Save changes',async()=>{
+                    const change={kind:task.kind,previous_owner:task.owner,previous_status:task.status};
+                    if(owner.value && owner.value!==group.employee_id)change.employee_id=owner.value;
+                    if(status.value!==task.status)change.status=status.value;
+                    if(!change.employee_id && !change.status){feedback.textContent='Choose an owner or change the status.';return;}
+                    await request(endpoint+'/team/jobs/'+encodeURIComponent(task.job_id),post(change));
+                    await refresh();
+                  });
+                }
                 if(task.kind==='task'){
                   add('Edit task',()=>window.PDSCalendarTasks.edit(task,true,refresh));
                   add('Mark complete',async()=>{

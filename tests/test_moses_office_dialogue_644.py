@@ -55,7 +55,9 @@ def test_crew_replacement_preserves_other_member_and_order(dispatch):
 
 
 def test_named_schedule_followup_and_missing_site(dispatch):
-    req, _, _ = dispatch
+    req, one, two = dispatch
+    for job in (one,two):
+        req.app.state.calendar_store.update_job(job["id"],{"status":"Scheduled"})
     c = Conversation(req)
     c.send("What's on our schedule tomorrow?")
     specific = c.send("The Irvine Company one.")

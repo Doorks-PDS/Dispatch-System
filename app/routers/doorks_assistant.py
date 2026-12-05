@@ -1568,10 +1568,22 @@ def chat_schedule(request: Request, day: str, mode: Literal["day","week"]="day",
     return schedule.schedule_card(request, anchor, mode, {"person":person,"label":names.get(person,"PDS")}, page=page)
 
 
+@router.get('/pds/chat-workspaces/{key}')
+def chat_workspace(key: str, request: Request):
+    from app.services.moses_workspaces import spec
+    if allowed(request)!="pds":
+        raise HTTPException(403,"Open this workspace from PDS.")
+    return spec(key,request.state.auth_role)
+
+
 @router.post('/chat')
 def chat(payload: Message, request: Request):
     platform = allowed(request)
     if platform == 'pds':
+        from app.services.moses_workspaces import requested
+        native=requested(payload.message,request.state.auth_role)
+        if native:
+            return native
         if not payload.task_context:
             from app.services.pds_office_review import workflow_help
             guide = workflow_help(payload.message, request.state.auth_role)
@@ -1648,7 +1660,7 @@ def chat(payload: Message, request: Request):
         lines.extend(f"{row['customer']} · #{row['job_number']}" for row in rows[:12])
         if len(rows) > 12:
             lines.append("Open Ready to schedule in the Action Center for the complete list.")
-        return {"answer":"\n".join(lines), "workspace":"pds", "matches":rows[:12], "read_only":True}
+        return {"answer":"\n".join(lines), "display_answer":lines[0], "workspace":"pds", "matches":rows[:12], "read_only":True}
     if platform == 'pds' and payload.task_context:
         from app.services.pds_conversation_tasks import handle
         response = handle(request,payload)

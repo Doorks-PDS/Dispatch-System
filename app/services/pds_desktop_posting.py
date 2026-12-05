@@ -85,6 +85,16 @@ def layout(kind, source, check):
                 taxable=invoice and bool(item.get("taxable", True)),
             )
         )
+        line = lines[-1]
+        quote_id = str(item.get("supplier_quote_id") or "")
+        if quote_id:
+            line["supplier_quote_id"] = quote_id
+            line["quote_key"] = "quote:" + numbers.digest(json.dumps([quote_id, line["code"], description]).encode())
+        line["source_type"] = ("quote" if quote_id or item.get("supplier_quote_number") or item.get("item_type") in {"quote", "supplier_quote"}
+                               else "service" if (item.get("item_type") or item.get("kind")) == "service" else "")
+        if not items.reusable_key(line):
+            # A generic one-off line can be linked on this reviewed document only.
+            line["document_line_key"] = "document:" + numbers.digest(json.dumps([kind, check["version"], len(lines)-1]).encode())
     if not invoice:
         for field in ("tax", "shipping"):
             value = qb._money(source.get(field))
@@ -127,6 +137,38 @@ def layout(kind, source, check):
         expected=str(source.get("needed_by") or "") if not invoice else "",
         ship_to=text_field(source.get("ship_to"), 205, "ship/bill to address"),
     )
+
+
+def document_layout(request, record, kind, source, check):
+    """Resolve a priced quote to its existing Item List link, including later catalog conversions."""
+    from collections import Counter
+    from app.services import pds_desktop_masters as masters
+    values = layout(kind, source, check)
+    lines = values["lines"]
+    typed_quotes = [line for line in lines if not line.get("local_id") and " quote " in str(line.get("code") or "").casefold()]
+    if not typed_quotes and not any(line.get("local_id") or line.get("supplier_quote_id") for line in lines):
+        return values
+    quoted = masters.quoted_parts(request) if typed_quotes else []
+    for line in typed_quotes:
+        same = [q for q in quoted if q["part_number"].casefold() == line["code"].strip().casefold()]
+        if len(same) == 1:
+            line.update(supplier_quote_id=same[0]["supplier_quote_id"], source_type="quote")
+            line["local_id"] = same[0]["id"]
+    catalog = {str(row["id"]): row for row in masters.sources(request, "parts")} if any(l.get("local_id") for l in lines) else {}
+    quote_counts = Counter(p["supplier_quote_id"] for p in catalog.values() if p.get("supplier_quote_id"))
+    scope = directory.company_scope(record)
+    with directory.connection(request) as db:
+        for line in lines:
+            local = line.get("local_id")
+            part = catalog.get(local, {})
+            quote = part.get("supplier_quote_id") or line.get("supplier_quote_id")
+            if part:
+                line["source_type"] = ("service" if part.get("item_type") == "service" else "quote" if quote or part.get("supplier_quote_number") else "part")
+            if quote and quote_counts[quote] <= 1 and line.get("source_type") != "service":
+                quote_local = "rfq-" + str(quote)
+                if (not local or not directory.link_row(db, scope, "parts", local)) and directory.link_row(db, scope, "parts", quote_local):
+                    line["local_id"] = quote_local
+    return values
 
 
 def review_token(check):
@@ -198,10 +240,20 @@ def review(request, kind, number):
                 409, "In Numbering, choose QuickBooks assigns the number for this document type."
             )
         source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
-        values = layout(kind, source, check)
+        values = document_layout(request, record, kind, source, check)
         with directory.connection(request) as db:
             ledger=qb._load(journal(request))
             items.suggestions(db, record, ledger, kind, values["lines"])
+            from app.services import pds_desktop_masters as masters
+            for line in values["lines"]:
+                identity = items.reusable_key(line)
+                if identity:
+                    local = line.get("local_id") or "line-" + numbers.digest(identity.encode())
+                    key = masters.queue_key(directory.company_scope(record), "parts", local)
+                    pending = record.get("master_queue", {}).get(key)
+                    if pending:
+                        line["master_status"] = pending["state"]
+                        line["master_detail"] = pending["detail"]
             saved=saved_settings(db,record,ledger,kind,check,values)
             party = directory.reviewed_target(
                 db,
@@ -227,7 +279,7 @@ def remember_parts(request, kind, number, payload):
         run = items.status(record).get("run")
         if not payload.confirm or payload.token != review_token(check) or not run or run != payload.item_run:
             raise HTTPException(409, "Reopen the current document and QuickBooks item list.")
-        lines = layout(kind, source, check)["lines"]
+        lines = document_layout(request, record, kind, source, check)["lines"]
         if len(lines) != len(payload.item_ids):
             raise HTTPException(409, "Document lines changed. Reopen the review.")
         catalog = {str(part["id"]) for part in masters.sources(request, "parts")}
@@ -237,7 +289,7 @@ def remember_parts(request, kind, number, payload):
                 if not remote:
                     continue
                 local = line.get("local_id")
-                if not local or local not in catalog:
+                if not local or (local not in catalog and not local.startswith("rfq-")):
                     raise HTTPException(409, "Select a current Doorks catalog part before saving a match.")
                 target = db.execute("SELECT id,name FROM desktop_items WHERE run=? AND id=? AND category='line'",
                                     (run, remote)).fetchone()
@@ -250,11 +302,58 @@ def remember_parts(request, kind, number, payload):
         return {"saved": len(saved)}
 
 
+def master_line(request, record, origin):
+    source, check = numbers.source_and_check(request, record, origin["kind"], origin["number"], include_references=True)
+    lines = document_layout(request, record, origin["kind"], source, check)["lines"]
+    if origin["token"] != review_token(check) or origin["index"] >= len(lines):
+        raise HTTPException(409, "The source document changed. Reopen the review.")
+    return lines[origin["index"]]
+
+
+def create_line_item(request, kind, number, payload):
+    from app.services import pds_desktop_masters as masters, pds_qbwc as desktop
+    origin = dict(kind=kind, number=number, index=payload.index, token=payload.token)
+    with directory.profile(request) as (path, record), directory.connection(request) as db:
+        if items.status(record).get("run") != payload.item_run:
+            raise HTTPException(409, "The QuickBooks item list changed. Reopen the review.")
+        line = master_line(request, record, origin)
+        identity = items.reusable_key(line)
+        if not identity:
+            raise HTTPException(422, "Choose an item or service line.")
+        scope = directory.company_scope(record)
+        local = line.get("local_id") or "line-" + numbers.digest(identity.encode())
+        if line.get("local_id"):
+            raw = masters.source(request, "parts", local)
+        else:
+            if line["source_type"] and line["source_type"] != payload.item_type:
+                raise HTTPException(409, "Keep the item type from the source document.")
+            raw = masters.line_fields(line, kind, payload.item_type)
+            if db.execute("SELECT 1 FROM desktop_charge_matches WHERE company=? AND identity=?", (scope, identity)).fetchone():
+                raise HTTPException(409, "This line already has a saved match.")
+        if kind == "supplier_po" and not payload.expense_account.strip():
+            raise HTTPException(422, "Enter the purchase expense account for this item.")
+        name, accounts = masters.checked_fields(raw, "parts", payload.name, payload.income_account, payload.expense_account, "", False)
+        queue_id = masters.queue_key(scope, "parts", local)
+        for label in {name, raw["name"]}:
+            status, detail = masters.catalog_state(db, record, "parts", local, label)
+            if status == "queued":
+                prior = record["master_queue"][queue_id]
+                if prior["name"] == name and prior["accounts"] == accounts and prior["entity"] == raw["entity"]:
+                    return {"status": status}
+            if status != "available":
+                raise HTTPException(409, detail)
+        masters.queue_entry(request, record, "parts", local, raw, name, accounts, False)
+        if not line.get("local_id"):
+            record["master_queue"][queue_id].update(origin=origin, line_identity=identity, source_type=payload.item_type)
+        desktop._store(path, record)
+        return {"status": "queued"}
+
+
 def remember_line(request, kind, number, payload):
     from app.services import pds_desktop_masters as masters
     with directory.profile(request) as (_, record):
         source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
-        lines = layout(kind, source, check)["lines"]
+        lines = document_layout(request, record, kind, source, check)["lines"]
         run = items.status(record).get("run")
         if not run or run != payload.item_run or payload.token != review_token(check) or payload.index >= len(lines):
             raise HTTPException(409, "The document or QuickBooks catalog changed. Reopen the review.")
@@ -270,7 +369,7 @@ def remember_line(request, kind, number, payload):
                 raise HTTPException(409, "This item is no longer active in QuickBooks.")
             if line.get("local_id"):
                 local=str(line["local_id"])
-                if local not in {str(part["id"]) for part in masters.sources(request,"parts")}:
+                if not local.startswith("rfq-") and local not in {str(part["id"]) for part in masters.sources(request,"parts")}:
                     raise HTTPException(409, "The Doorks catalog part changed.")
                 directory.save_link(request,db,record,"parts",local,target,payload.previous)
             else:
@@ -303,7 +402,7 @@ def enqueue(request, kind, number, payload):
         source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
         if not payload.confirm or payload.token != review_token(check):
             raise HTTPException(409, "Reopen the posting review for the current document and account.")
-        values = layout(kind, source, check)
+        values = document_layout(request, record, kind, source, check)
         if getattr(payload, "use_saved_matches", False):
             with directory.connection(request) as db:
                 items.suggestions(db, record, ledger, kind, values["lines"])

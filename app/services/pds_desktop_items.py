@@ -96,6 +96,8 @@ def line_identity(line):
     # Older posted handoffs have only the original suggested name and description.
     if line.get("local_id"):
         return "part:" + str(line["local_id"])
+    if line.get("quote_key") or line.get("document_line_key"):
+        return line.get("quote_key") or line["document_line_key"]
     code = key(line.get("code") or line.get("suggested"))
     standard_code={"trip charge":"code:trip","fuel surcharge":"code:fuel",
                    "crew labor":"service:crew","crew tech labor":"service:crew",
@@ -120,7 +122,9 @@ def line_identity(line):
 
 def reusable_key(line):
     identity = line_identity(line)
-    return identity if line.get("local_id") or identity.startswith(("code:", "service:")) else ""
+    if line.get("local_id"):
+        return identity
+    return line.get("quote_key") or (identity if identity.startswith(("code:", "service:")) else line.get("document_line_key", ""))
 
 
 def suggestions(db, record, ledger, kind, lines):
