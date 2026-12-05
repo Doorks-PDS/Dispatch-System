@@ -418,6 +418,41 @@ def tracker(request: Request):
     return JSONResponse(result,headers=PRIVATE)
 
 
+@router.post('/tracker/{number}/reminder-draft')
+def reminder_draft(number: str, request: Request):
+    from uuid import uuid4
+    from app.services import pds_business_mail as mail, pds_desktop_numbers as numbers
+    from app.services import pds_invoice_tracker as invoices, pds_desktop_references as references
+    from app.services import pds_quickbooks_bridge as qb
+
+    qb._admin(request, mutation=True)
+    if not qb.INVOICE_RE.fullmatch(number):
+        raise HTTPException(404, 'Invoice unavailable.')
+    record = references.profile(request)
+    rows = invoices.status(request, record)['invoices']
+    row = next((item for item in rows if item['number'] == number), None)
+    if not row or row['closed'] or not row['qb_number']:
+        raise HTTPException(409, 'Refresh Accounts Receivable before creating a reminder.')
+    filename = number + '.pdf'
+    path, reference = numbers.invoice_attachment(request, filename)
+    if reference != row['qb_number'] or not path.is_file():
+        raise HTTPException(409, 'Review the linked invoice PDF.')
+    if path.stat().st_size > mail.MAX_FILE_BYTES:
+        raise HTTPException(413, 'Invoice exceeds the email attachment limit.')
+    ident = uuid4().hex
+    file = mail.files.save(request, ident, filename, path.read_bytes())
+    subject = f"Payment reminder · QuickBooks #{reference} · PDS {number}"
+    body = f"Hello,\n\nWe’re following up on QuickBooks invoice #{reference} (PDS {number})."
+    if row['due']:
+        body += f" The due date is {row['due']}."
+    body += " A copy is attached. Please let us know if you have any questions.\n\nPriority Door Systems"
+    draft = mail.Draft(to='; '.join(row['to']), cc='; '.join(row['cc']),
+                       subject=subject, body=body, attachment_ids=[file['id']])
+    return {'id': mail.save(request, ident, draft, reminder={
+        'number': number, 'reference': reference, 'scope': directory.company_scope(record)
+    })['id']}
+
+
 @router.post('/tracker')
 def configure_tracker(payload: TrackerSetting,request: Request):
     from app.services import pds_invoice_tracker as invoices

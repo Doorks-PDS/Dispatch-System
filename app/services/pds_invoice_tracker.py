@@ -102,6 +102,7 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
     next_day=local_day if when and str(when) not in history else next((d for d in dates if d>local_day),local_day+timedelta(days=1) if due else None)
     today=local_day
     r = dict(number=number, office_paid=office_paid, payment_history=paid_events, closed=office_paid, days_left=(next_day-today).days if next_day else None, customer_id=customer_id, customer_enabled=choices.get(customer_id) is True, customer=snap.get('customer') or doc.get('customer'), terms=doc.get('terms') or '',
+             due_in=(due-local_day).days if due else None, invoice_date=doc.get("date") or str(sent or ""),
              sent=str(sent or ''), due=str(due or ''), balance=None, qb_number=ref.get('quickbooks_number',''),
              to=snap.get('to_recipients') or ([snap['to']] if snap.get('to') else []), cc=snap.get('cc_recipients') or [],
              history=sorted(history.values(), key=lambda h:h['at'], reverse=True), status='Office marked paid' if office_paid else 'Awaiting sync',
@@ -114,7 +115,7 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
             and numbers.source_hash('invoice',doc) == ref.get('source_hash')):
         return r, None
     amount = Decimal(str(balance['balance']))
-    r.update(balance=str(amount), as_of=balance['as_of'])
+    r.update(balance=str(amount), as_of=balance['as_of'], payments=balance.get('payments') or [])
     if amount <= 0:
         r.update(closed=True,status='Paid' if balance.get('settled_amount') and balance.get('payments') else 'No balance due',next_date='')
         return r, None
@@ -219,8 +220,15 @@ def send_after_sync(request,scope,number):
             return
         ready(snap['from'])
         topic={'Past due':'Past due','Due today':'Due today','Open':'Upcoming due date'}[row['status']]
-        message=dict(to=row['to'],cc=row['cc'],reply_to=snap['reply_to'],subject=f"{topic} · PDS invoice {number}",
-                     text=f"Hello,\n\nInvoice {number} has a remaining balance of ${row['balance']}. Its due date is {row['due']}. A copy of your invoice is attached. Please reply with any questions.\n\nPriority Door Systems")
+        timing = {'Past due': 'was due on '+row['due'], 'Due today': 'is due today',
+                  'Open': 'is due on '+row['due']}[row['status']]
+        message=dict(to=row['to'], cc=row['cc'], reply_to=snap['reply_to'],
+                     subject=f"{topic} · PDS invoice {number} · QuickBooks #{row['qb_number']}",
+                     text=(f"Hello,\n\nOur records show a remaining balance of ${row['balance']} on "
+                           f"Priority Door Systems invoice {number} (QuickBooks #{row['qb_number']}). "
+                           f"Payment {timing}. A copy of the invoice is attached.\n\n"
+                           "If you’ve already sent payment, please reply with the payment date or reference "
+                           "so our office can match it. Thank you.\n\nPriority Door Systems"))
         link=balances[number].get('pay_url')
         if link and re.fullmatch(r'https://connect\.intuit\.com/portal/app/CommerceNetwork/view/[A-Za-z0-9_-]+(?:\?[A-Za-z0-9_&=%.-]+)?',link):
             message['text']+='\n\nPay this invoice: '+link
@@ -250,3 +258,32 @@ def mark_paid(request,number,paid):
         if bool(events and events[-1]['paid'])!=paid:
             events.append(dict(paid=paid,actor=who,at=datetime.now(timezone.utc).isoformat()))
             qb._save(path,data)
+
+def record_manual(request, message, state):
+    """Keep manually reviewed mail in the same daily ledger as automatic reminders."""
+    from app.services import pds_desktop_references
+    reminder = message['invoice_reminder']
+    number, scope = reminder['number'], reminder['scope']
+    path = ledger(request)
+    with qb._lock(path):
+        data = qb._load(path)
+        if state == 'Sending':
+            qb._admin(request, mutation=True)
+            record = pds_desktop_references.profile(request)
+            if not record or directory.company_scope(record) != scope:
+                raise HTTPException(409, 'The linked QuickBooks company changed.')
+            rows = status(request, record)['invoices']
+            row = next((r for r in rows if r['number'] == number), None)
+            if not row or row['closed'] or row['qb_number'] != reminder['reference']:
+                raise HTTPException(409, 'Refresh the invoice before sending a reminder.')
+            current, reference = numbers.invoice_attachment(request, number + '.pdf')
+            if reference != reminder['reference'] or not any(
+                a['sha256'] == numbers.digest(current.read_bytes()) for a in message['attachments']
+            ):
+                raise HTTPException(409, 'The verified invoice must be attached.')
+        history = data['items'].setdefault(scope, {}).setdefault('history', {}).setdefault(number, {})
+        history['manual-' + message['id']] = dict(
+            at=datetime.now(timezone.utc).isoformat(), state=state, subject=message['subject'],
+            to=message['to'], cc=message['cc'], provider_id=message.get('provider_id', '')
+        )
+        qb._save(path, data)

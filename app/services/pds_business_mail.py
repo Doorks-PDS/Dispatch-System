@@ -119,7 +119,7 @@ def attachments(request, keys, *, contents=False):
     return result
 
 
-def save(request, ident, draft):
+def save(request, ident, draft, *, reminder=None):
     path = path_for(request, ident)
     to = _mailboxes(draft.to, field='To')
     cc = [x for x in _mailboxes(draft.cc, field='CC') if x.casefold() not in {y.casefold() for y in to}]
@@ -135,6 +135,8 @@ def save(request, ident, draft):
             return row
         if row['version'] != draft.version:
             raise HTTPException(409, 'This draft changed. Reopen it before editing or sending.')
+        if reminder:
+            row['invoice_reminder'] = reminder
         row.update(fields, version=draft.version + 1)
         persist(path, row)
         return row
@@ -164,13 +166,21 @@ def submit(request, ident, version):
         outgoing.update(text=row['body'], attachments=parts)
         user = request.state.auth_user
         row.update(sent_by=str(user['id']), sent_by_name=user.get('name') or user.get('username') or '')
+        reminder = row.get('invoice_reminder')
+        if reminder:
+            from app.services import pds_invoice_tracker as tracker
+            tracker.record_manual(request, row, 'Sending')
         row['status'] = 'needs_review'
         persist(path, row)
         try:
             result = transport.send_resend(outgoing, idempotency_key=f'pds-business-{ident}-{version}')
             receipt = transport.delivery_receipt(result)
         except Exception as exc:
+            if reminder:
+                tracker.record_manual(request, row, 'Check delivery')
             raise HTTPException(502, 'Provider acceptance is uncertain. Check Resend before retrying this message.') from exc
         row.update(status='submitted', provider_id=receipt['provider_message_id'])
         persist(path, row)
+        if reminder:
+            tracker.record_manual(request, row, 'Accepted')
         return row
