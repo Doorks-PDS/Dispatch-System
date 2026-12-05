@@ -50,6 +50,7 @@ def test_unstructured_caller_and_correction(office):
     c.send("yes")
     new=next(j for j in req.app.state.calendar_store.list_jobs() if j.get("contact")=="Dana Rivera")
     assert new["customer"]==company["company_name"] and new["email"]=="dana@example.test"
+    assert new["caller_name"]=="Dana Rivera" and new["caller_contact_id"]==new["contact_id"]
 
 
 def test_shared_caller_needs_only_company(office):

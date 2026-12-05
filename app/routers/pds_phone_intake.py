@@ -83,8 +83,10 @@ def intake(payload: IntakeCall, request: Request, authorization: str = Header(de
     actor = {"created_by":"pds-phone", "created_by_name":"Moses · phone",
              "last_modified_by":"pds-phone", "last_modified_by_name":"Moses · phone"}
     digest = hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    links = directory_ids(request, fields)
     job = request.app.state.calendar_store.create_job(
-        {**fields, **directory_ids(request, fields), **actor, "date":office_today().isoformat()},
+        {**fields, **links, **actor, "pds_register": True, "caller_name": fields.get("contact", ""),
+         "caller_contact_id": links.get("contact_id", ""), "date":office_today().isoformat()},
         intake_id=key, intake_digest=digest)
     # Subsequent corrections or a second site on the same call require office follow-up.
     original = job.get("reception_intake_digest")

@@ -120,7 +120,7 @@ def test_linked_workspaces_respect_role_and_request(office):
     from app.services.moses_workspaces import requested, spec, VIEWS
     from app.routers.doorks_assistant import chat_workspace
     req,*_=office
-    assert len(VIEWS)==18
+    assert "job-log" in VIEWS and requested("open the job log","office")["workspace_card"]["key"]=="job-log"
     assert requested("Show me the parts list in chat","office")["workspace_card"]["key"]=="parts"
     assert requested("Open the invoices for the customer at 4040 Town Center Drive","office") is None
     with pytest.raises(HTTPException):

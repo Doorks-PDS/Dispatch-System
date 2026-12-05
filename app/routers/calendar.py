@@ -75,6 +75,7 @@ class IntakeVisit(BaseModel):
 
 
 class JobCreate(BaseModel):
+    caller_name: str = Field(default="", max_length=240)
     intake_request_id: UUID | None = None
     initial_visit: IntakeVisit | None = None
     supplier_po_reference: str = Field(default="", max_length=100)
@@ -256,6 +257,8 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
         user, _ = scheduling._identity(request)
         request_key = f"{user['id']}:{payload.intake_request_id}"
         original = payload.model_dump(mode="json", exclude={"created_by", "last_modified_by"})
+        if not original.get("caller_name"):
+            original.pop("caller_name", None)
         digest = hashlib.sha256(json.dumps(original, sort_keys=True).encode()).hexdigest()
     visit = payload.initial_visit
     if visit is not None:
@@ -280,6 +283,11 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
     editor = editor_fields(request)
     if editor:
         fields.update(editor, created_by=editor["last_modified_by"], created_by_name=editor["last_modified_by_name"])
+
+    if request.session.get("active_platform") == "pds":
+        from app.services.pds_job_log import directory_links
+        fields["pds_register"] = True
+        directory_links(getattr(request.app.state, "crm_store", None), fields)
 
     def save_ticket():
         store = _store(request)

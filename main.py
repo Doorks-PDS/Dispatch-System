@@ -327,6 +327,8 @@ from app.routers.pds_phone_intake import router as pds_phone_intake_router
 app.include_router(pds_phone_intake_router)
 from app.routers.pds_calendar_queue import router as pds_calendar_queue_router
 app.include_router(pds_calendar_queue_router)
+from app.routers.pds_job_log import router as pds_job_log_router
+app.include_router(pds_job_log_router)
 
 
 class AuthContextMiddleware(BaseHTTPMiddleware):
@@ -496,7 +498,7 @@ def atlas_chat(payload: ChatRequest, x_api_key: Optional[str] = Header(default=N
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "6.92"}
+    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "6.93"}
 
 # PRIO Coin admin-only *prototype*: browser-session illustration, not financial records.
 @app.get('/pds/prio-coin-preview', response_class=HTMLResponse, include_in_schema=False)

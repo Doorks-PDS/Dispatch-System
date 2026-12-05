@@ -352,8 +352,8 @@
   function draft(reply, data, current, sendEdits, loadCustomers, lookup) {
     const names = {dispatch:'Dispatch',sales_lead:'Sales lead',task:'Calendar task',personal_timecard:'Timecard',form:'Field paperwork'};
     if (!names[data.kind]) return;
-    const labels = {customer:'Customer',address:'Jobsite address',contact:'Contact',phone:'Callback number',email:'Email',
-      date:'Date',job_notes:'Service requested',title:'Task',notes:'Notes',assignee:'Assigned to',start:'Shift start',end:'Shift end',
+    const labels = {customer:'Customer',address:'Jobsite address',contact:'On-site contact',phone:'Callback number',email:'Email',
+      caller_name:'Called in by',date:'Date',job_notes:'Service requested',title:'Task',notes:'Notes',assignee:'Assigned to',start:'Shift start',end:'Shift end',
       lunch_taken:'Lunch taken',lunch_start:'Lunch start',lunch_end:'Lunch end',door_type:'Door type',door_location:'Door location',
       time_in:'Time on site',time_out:'Time off site',tech_notes:'Work performed',parts_used:'Parts used',
       additional_recommendations:'Additional recommendations',recommendations:'Recommendations',parts_required:'Parts required'};

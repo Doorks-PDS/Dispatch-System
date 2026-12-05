@@ -10,7 +10,7 @@ from app.services.pds_conversation_tasks import ask, office_today, review
 
 COMMAND = re.compile(r"^(?:(?:okay|hey|moses|please|can you|could you|let['’]s)[, ]+)*(?:(?:open|log|start|take|create|make|enter)\s+(?:up\s+)?(?:a\s+|the\s+|this\s+)?(?:new\s+)?|(?:the |a )?new\s+)(?:service call|dispatch(?: ticket)?|service ticket|reception intake|sales lead|task|intake|job(?! (?:description|note|status|number)))\b",re.I)
 LABELS = {"customer":"customer","company":"customer","jobsite":"address","address":"address","contact":"contact",
-          "caller":"contact","callback":"phone","phone":"phone","email":"email","issue":"job_notes","problem":"job_notes",
+          "caller":"caller_name","on-site contact":"contact","onsite contact":"contact","callback":"phone","phone":"phone","email":"email","issue":"job_notes","problem":"job_notes",
           "description":"job_notes","request":"job_notes"}
 FIELDS = re.compile(r"(?:^|[.;,]\s*|\s+)\b("+"|".join(LABELS)+r")\s*[:=]\s*",re.I)
 NEEDED = {"customer":"the customer name", "address":"the jobsite address","job_notes":"what needs service"}
@@ -65,7 +65,7 @@ def extract(message):
         return {LABELS[m[1].lower()]:message[m.end():matches[i+1].start() if i+1<len(matches) else None].strip(" .;,")
                 for i,m in enumerate(matches)}
     fields=exact_words(message,"Extract only explicitly supplied fields for a service call: customer (company), address "
-                       "(jobsite), job_notes (reported problem), contact (caller), phone (callback number) and email.")
+                       "(jobsite), job_notes (reported problem), caller_name (who called), contact (on-site contact), phone (callback number) and email.")
     return {k:v for k,v in fields.items() if k in LABELS.values()}
 
 
@@ -109,7 +109,9 @@ def advance(request, task, message, confirm):
     if confirm:
         # The operator approves the exact fields in the reviewed draft.
         editor=editor_fields(request)
-        job=request.app.state.calendar_store.create_job({**fields,**editor,"kind":task["entry_kind"],
+        from app.services.pds_job_log import directory_links
+        directory_links(getattr(request.app.state, "crm_store", None), fields)
+        job=request.app.state.calendar_store.create_job({**fields,**editor,"pds_register":True,"kind":task["entry_kind"],
             "created_by":editor["last_modified_by"],"created_by_name":editor["last_modified_by_name"]},intake_id=task["id"])
         task.update(finished=True,job=job["id"])
         return f"Created {'sales lead' if lead else 'dispatch'} #{job['job_number']} for {job['customer']}. The office can now assign the visit."
@@ -214,12 +216,25 @@ def advance(request, task, message, confirm):
         site=re.search(r"\b(?:at|address is|jobsite is)\s+(\d+\s+.+?)(?=\s*[,.;]\s*(?:(?:he|she|they)\s+(?:said|says?)|the (?:door|gate))\b|[.;]\s+|$)",message,re.I)
         if site and not new.get("address"):
             new["address"]=site[1].strip(" .,")
+    onsite = re.search(r"\bon[- ]?site contact(?: is| will be|:|=)\s*([^,;.]+)", message, re.I)
+    if onsite:
+        new["contact"] = onsite[1].strip()
+    named = re.search(r"\b(?:call from|phone with)\s+([\w’'-]+(?: [\w’'-]+){0,2}?)(?=[,.;]| at | from | who | about | said |$)", message, re.I)
+    if named:
+        new.setdefault("caller_name", named[1].strip())
     owners=[]
-    if is_call_relay(message) or new.get("contact") or (waiting=="customer" and fields.get("contact")):
+    if is_call_relay(message) or new.get("caller_name") or new.get("contact") or (waiting=="customer" and fields.get("contact")):
         probe=dict(fields,**new)
+        if new.get("caller_name"):
+            probe["contact"] = new["caller_name"]
         owners=caller_details(request,message,probe)
-        for key in ("contact","customer"):
-            if probe.get(key):new[key]=probe[key]
+        if probe.get("customer"):
+            new["customer"] = probe["customer"]
+        if probe.get("contact"):
+            if new.get("caller_name") or (is_call_relay(message) and not onsite):
+                new["caller_name"] = probe["contact"]
+            if not new.get("contact") and not fields.get("contact"):
+                new["contact"] = probe["contact"]
     changes = {k:v[:1200] for k,v in new.items() if v}
     directory.clear_links(task, changes)
     fields.update(changes)
@@ -237,6 +252,8 @@ def advance(request, task, message, confirm):
     values=[f"{fields['customer']} · {fields['address']}",fields["job_notes"]]
     if fields.get("job_number"):
         values.insert(0,"Job #"+fields["job_number"])
+    if fields.get("caller_name"):
+        values.append("Called in by " + fields["caller_name"])
     contact=" · ".join(fields[k] for k in ("contact","phone","email") if fields.get(k))
     if contact:
         values.append(contact)

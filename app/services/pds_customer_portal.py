@@ -484,6 +484,8 @@ def submit(request, p, data):
                     email=email,
                     address=address,
                     job_notes=details,
+                    pds_register=True,
+                    caller_name=email,
                     created_by="customer-portal",
                     created_by_name="Customer portal",
                 ),

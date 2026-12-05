@@ -9700,6 +9700,13 @@ function renderAttachmentSection(titleText, items, options = {}) {
     intakeActions.append(btnNew);
     top.append(intakeActions);
     const taskOffice=activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role);
+    if(taskOffice){
+      const logButton=window.PDSCalendarTasks.btn('Job Log',()=>renderPdsJobLog(()=>renderCalendarView(cur),'← Calendar'));
+      logButton.classList.add('jl-calendar-log');
+      intakeActions.append(logButton);
+      const mobileLog=window.PDSCalendarTasks.btn('Job Log',()=>renderPdsJobLog(()=>renderCalendarView(cur),'← Calendar'));
+      mobileLog.classList.add('jl-mobile-shortcut');workspaceActions.append(mobileLog);
+    }
     function openReadyToSchedule(filters={}){
       window.PDSOfficePanels('Ready to schedule',async body=>{
         const requestsHost=document.createElement('div');body.append(requestsHost);
@@ -10166,7 +10173,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const row2 = document.createElement("div");
         row2.className = "grid2";
         row2.innerHTML = `
-          <div><div class="label">Contact</div><input class="input" id="nj_contact" list="${contactListId}" placeholder="Contact name" /></div>
+          ${activePlatform==='pds' && initialStatus!=='Sales Lead' ? `<div class="jl-intake-caller"><label for="nj_caller">Called in by</label><input class="input" id="nj_caller" maxlength="240" list="${contactListId}" placeholder="Caller name"><label><input type="checkbox" id="nj_same_contact"> Use caller as on-site contact</label></div>` : ''}
+          <div><label class="label" for="nj_contact">On-site contact</label><input class="input" id="nj_contact" list="${contactListId}" placeholder="Contact name" /></div>
           <div><div class="label">Phone</div><input class="input" id="nj_phone" placeholder="Phone" /></div>
         `;
 
@@ -10181,7 +10189,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const row4 = document.createElement("div");
         row4.className = "grid2";
         row4.innerHTML = `
-          <div><div class="label">Job #</div><input class="input" id="nj_job_number" required placeholder="PDS job number — enter manually" /></div>
+          <div><div class="label">Job #</div><input class="input" id="nj_job_number" placeholder="Assigned when saved" /></div>
           <div><div class="label">Customer PO / Work Order #</div><input class="input" id="nj_po" placeholder="PO #" /></div>
           <div><div class="label">Estimate #</div><input class="input" id="nj_est" placeholder="Estimate #" /></div>
           <div><div class="label">Invoice #</div><input class="input" id="nj_inv" placeholder="Invoice #" /></div>
@@ -10237,6 +10245,15 @@ function renderAttachmentSection(titleText, items, options = {}) {
         });
         const newJobCustomerInput = row1.querySelector("#nj_customer");
         const newJobContactInput = row2.querySelector("#nj_contact");
+        const callerInput=row2.querySelector('#nj_caller'),sameContact=row2.querySelector('#nj_same_contact');
+        function copyCaller(){
+          if(!sameContact?.checked)return;
+          newJobContactInput.value=callerInput.value;
+          fillDispatchContact();
+        }
+        callerInput?.addEventListener('input',copyCaller);
+        sameContact?.addEventListener('change',copyCaller);
+        newJobContactInput.addEventListener('input',()=>{if(sameContact)sameContact.checked=false;});
         const newJobPhoneInput = row2.querySelector("#nj_phone");
         const newJobEmailInput = row3.querySelector("#nj_email");
         const newJobContactList = card.querySelector(`#${contactListId}`);
@@ -10335,13 +10352,13 @@ function renderAttachmentSection(titleText, items, options = {}) {
             const result=await response.json();if(!response.ok)throw Error(result.detail||"AI extraction failed");
             if(!aiPanel.isConnected)return;
             const fields=result.fields||{};
-            // pdsDispatchOneReview: copy only into empty fields. User always supplies the internal PDS Job #.
+            // pdsDispatchOneReview: fill empty fields and keep the internal number independent.
             // A customer's job/work order/PO number is its external reference and goes into PO #.
             const customerReference=String(fields.po_number||fields.purchase_order_number||fields.work_order_number||fields.customer_job_number||fields.job_number||'').trim();
             const po=card.querySelector('#nj_po');
             if(po&&customerReference&&!po.value.trim()){po.value=customerReference;po.dispatchEvent(new Event('input',{bubbles:true}));}
             const internalNumber=card.querySelector('#nj_job_number');
-            const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
+            const mapping={caller_name:'#nj_caller',contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
             let filled=0;
             for(const [key,selector] of Object.entries(mapping)){
               const value=String(fields[key]||'').trim(),target=card.querySelector(selector);
@@ -10485,9 +10502,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
           const scheduled=stSel.value==='Scheduled';
           visitFields.hidden=!scheduled;
           orderFields.hidden=stSel.value!=='Parts on Order';
-          const manual=intakeKind()==='dispatch' && !scheduled;
+          const manual=activePlatform!=='pds' && intakeKind()==='dispatch' && !scheduled;
           newJobNumberInput.required=manual;
-          newJobNumberInput.placeholder=manual?'PDS job number — enter manually':'Next available number if blank';
+          newJobNumberInput.placeholder=manual?'Enter job number':'Assigned when saved';
           row0.querySelector('label[for=nj_date]').textContent=scheduled?'Visit date':'Calendar date';
           if(scheduled)loadCrew();
         }
@@ -10545,6 +10562,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
               city: "",
               state: "",
               zip: "",
+              ...(callerInput?.value.trim()?{caller_name:callerInput.value.trim()}:{}),
               contact: row2.querySelector("#nj_contact").value.trim(),
               phone: row2.querySelector("#nj_phone").value.trim(),
               email: row3.querySelector("#nj_email").value.trim(),
@@ -10566,6 +10584,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             }
             overlay.remove();
             await refresh();
+            if(taskOffice && created.kind==='dispatch')pdsSaveNotice('Saved · Job #'+created.job_number,'success');
           } catch (e) {
             alert((savedTicket?'Ticket '+savedTicket.job_number+' was saved. ':'')+(e.message||String(e)));
           }finally{btnSave.disabled=false;saveUndated=false;}
@@ -20051,6 +20070,29 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     el('pdsAccountingSettingsBack').onclick=()=>renderAccountingView('hub');
   }
 
+  function renderPdsJobLog(back=renderEstimatePage,backLabel='← Business Hub'){
+    setNavActive(primaryEstimateNav);setActiveChip('Office Flow');setWorkspace('Job Log');clearWorkspaceActions();
+    const refresh=window.PdsJobLog.mount(workspaceBody,{api:fetchJSON,back,backLabel,
+      job:(id,reload)=>window.PDSOfficePanels('Dispatch ticket',async body=>{
+        try{const full=await apiGetJob(id);if(body.isConnected)renderJobDetails(body,full,{afterSave:reload,afterDelete:reload});}
+        catch(e){body.textContent=e.message;}
+      }),
+      directory:(field,id,customerId)=>window.PDSOfficePanels(field==='customer'?'Customer':'Contact',async body=>{
+        try{
+          const records=field==='customer'?await apiListCustomers():await apiListContacts({customer_id:customerId});
+          if(!body.isConnected)return;
+          const item=records.find(r=>r.id===id);
+          if(!item){body.textContent='This directory record is no longer available.';return;}
+          const heading=document.createElement('h3');heading.textContent=item.name||item.company_name;body.append(heading);
+          for(const key of ['company_name','title','address','city','state','zip_code','cell_phone','phone_number','email']){
+            if(!item[key] || item[key]===heading.textContent)continue;
+            const line=document.createElement('p');line.textContent=item[key];body.append(line);
+          }
+        }catch(e){body.textContent=e.message;}
+      })});
+    currentView={refresh};
+  }
+
   function renderEstimatePage() {
     setNavActive(primaryEstimateNav);
     setActiveChip("Office Flow");
@@ -20103,6 +20145,9 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       {icon:'📦',label:'Purchase Orders',description:'Track orders with suppliers.',open:()=>btnPO.click()},
     ]);
     businessGroup('Directories & settings',[
+      ...(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? [{
+        icon:'▤',label:'Job Log',description:'Monthly dispatch numbers, callers and job details.',open:()=>renderPdsJobLog()
+      }] : []),
       {icon:'👥',label:'Customers & Contacts',description:'Customer sites and contacts.',open:()=>renderCustomersView()},
       {icon:'🏢',label:'Suppliers',description:'Supplier contacts and terms.',open:()=>renderPdsVendorHub()},
       {icon:'🧰',label:'Parts List',description:'Search parts, prices and preferred suppliers.',open:()=>renderPartsListView()},

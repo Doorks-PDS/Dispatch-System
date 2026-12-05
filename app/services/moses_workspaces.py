@@ -7,6 +7,7 @@ STAFF = OFFICE | {"tech", "lead", "hybrid"}
 
 # Navigation uses the same buttons and hub cards as the full PDS application.
 VIEWS = {
+    "job-log": ("Job Log","navEstimateInvoice","Job Log",OFFICE),
     "estimates": ("Estimates","navEstimateInvoice","Estimates",OFFICE),
     "invoices": ("Invoices","navEstimateInvoice","Invoices",OFFICE),
     "orders": ("Purchase orders","navEstimateInvoice","Purchase Orders",OFFICE),
@@ -27,6 +28,7 @@ VIEWS = {
     "technical": ("Technical library","navTechnicalLibrary","",OFFICE | {"tech","lead"}),
 }
 ALIASES = {
+    "job log":"job-log","dispatch log":"job-log",
     "purchase orders":"orders","pos":"orders","parts list":"parts","parts catalog":"parts","vendor list":"suppliers",
     "supplier directory":"suppliers","customer directory":"customers","contacts":"customers","document library":"documents",
     "door records":"door-records","door logs":"door-records","receipt upload":"receipts","time card":"timecard",

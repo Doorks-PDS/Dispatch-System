@@ -41,9 +41,9 @@ global.fetch=()=>{throw Error('Review must not save or send a request');};
 """
 
 
-def test_document_intake_requires_manual_pds_number_and_review_before_save():
+def test_document_intake_assigns_an_internal_number_and_preserves_review():
     js = (ROOT / 'static/app.js').read_text()
-    assert 'id="nj_job_number" required' in js
+    assert 'id="nj_job_number" placeholder="Assigned when saved"' in js
     assert 'Customer PO / Work Order #' in js
     assert 'pdsDispatchOneReview' in js
     assert 'window.MosesIdentityReview.fillDispatch' in js

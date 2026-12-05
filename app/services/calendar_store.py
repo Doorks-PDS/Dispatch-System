@@ -21,6 +21,7 @@ from app.services.storage import (
 )
 
 
+from app.services import pds_job_log as job_log
 from app.services.file_transaction import transactional
 from app.services.pds_visit_slot import awaits_crew, open_work_bucket, primary_visit, scheduled_visits
 
@@ -417,11 +418,16 @@ class CalendarStore:
     def _reserved_numbers(self, data, exclude_id=""):
         for job in data.get("jobs", []):
             if isinstance(job, dict) and (not exclude_id or job.get("id") != exclude_id):
-                yield str(job.get("job_number") or "").strip()
+                value = str(job.get("job_number") or "").strip()
+                yield job_log.reference(value) or value
+        for number, row in data.get("job_log", {}).items():
+            if not exclude_id or row.get("job_id") != exclude_id:
+                yield number
         legacy = getattr(self, "legacy_store", None)
         if legacy:
             for job in legacy.records:
-                yield str(job.get("job_number") or "").strip()
+                value = str(job.get("job_number") or "").strip()
+                yield job_log.reference(value) or value
 
     def _next_dispatch_job_number(self, data: Dict[str, Any], date_yyyy_mm_dd: str) -> str:
         try:
@@ -512,12 +518,41 @@ class CalendarStore:
         target = str(job_number or "").strip()
         if not target:
             return False
-        def canonical(value):
-            prefix, dash, suffix = value.partition("-")
-            if dash and len(prefix) == 4 and prefix.isdigit() and suffix.isascii() and suffix.isdigit():
-                return (prefix, int(suffix))
-            return value
-        return any(canonical(num) == canonical(target) for num in self._reserved_numbers(data, exclude_id))
+        canonical = job_log.reference(target) or target
+        return canonical in self._reserved_numbers(data, exclude_id)
+
+    @transactional
+    def monthly_job_log(self, month, search, offset, limit):
+        data = self._load()
+        rows = job_log.entries(data, month)
+        query = search.casefold().strip()
+        fields = ("job_number", "customer", "description", "caller_name", "contact", "address", "entered_by")
+        filtered = [row for row in rows if not query or any(query in row.get(k, "").casefold() for k in fields)]
+        return {"month": month, "total": len(rows), "matched": len(filtered), "rows": filtered[offset:offset + limit],
+                "next_number": self._next_dispatch_job_number(data, month + "-01"),
+                "setup": data.get("job_log_setup")}
+
+    @transactional
+    def seed_job_log(self, parsed, month, fingerprint, actor, commit):
+        data = self._load()
+        log = data.setdefault("job_log", {})
+        setup = data.get("job_log_setup")
+        if setup and setup["fingerprint"] != fingerprint:
+            raise ValueError("The one-time CSV setup has already been completed.")
+        rows = [row for row in parsed["rows"] if row["job_number"] not in log]
+        duplicates = len(parsed["rows"]) - len(rows) + parsed["repeats"]
+        result = {"headers": parsed["headers"], "mapping": parsed["mapping"], "errors": parsed["errors"],
+                  "add": len(rows), "duplicates": duplicates, "sample": rows[:5]}
+        if commit and not setup:
+            if "job_number" not in parsed["mapping"] or not parsed["rows"] or parsed["errors"]:
+                raise ValueError("Resolve the preview before completing setup.")
+            for row in rows:
+                log[row["job_number"]] = row
+            setup = {"month": month, "fingerprint": fingerprint, "entered_by": actor,
+                     "date": job_log.office_day(), "added": len(rows), "duplicates": duplicates}
+            data["job_log_setup"] = setup
+            self._save(data)
+        return {**result, "setup": setup}
 
     @transactional
     def preview_next_job_number(self, kind: str, date_yyyy_mm_dd: str) -> str:
@@ -563,7 +598,7 @@ class CalendarStore:
         elif kind == "sales_lead":
             job_number = self._next_sales_lead_number(data)
         else:
-            job_number = self._next_dispatch_job_number(data, date)
+            job_number = self._next_dispatch_job_number(data, job_log.office_day() if payload.get("pds_register") else date)
 
         created_at = _now_iso()
         created_by = str(payload.get("created_by") or "").strip()
@@ -634,6 +669,13 @@ class CalendarStore:
             job["reception_intake_id"] = intake_id
             if intake_digest:
                 job["reception_intake_digest"] = intake_digest
+        if payload.get("pds_register"):
+            job["pds_register"] = True
+            for key in ("caller_name", "caller_contact_id"):
+                if payload.get(key):
+                    job[key] = str(payload[key]).strip()
+            if kind == "dispatch":
+                job_log.record(data, job)
         jobs.append(job)
         self._save(data)
         return job
@@ -882,6 +924,7 @@ class CalendarStore:
             raise KeyError("Job not found")
 
         j = jobs[idx]
+        old_number = j.get("job_number")
         old_status = str(j.get("status") or "")
         old_kind = str(j.get("kind") or "dispatch")
         if "date" in payload and payload["date"] != j.get("date"):
@@ -908,6 +951,8 @@ class CalendarStore:
         for field in ("contact","address"):
             if identity_changed or (field in payload and payload[field] != j.get(field)):
                 j.pop(field + "_id", None)
+        if identity_changed:
+            j.pop("caller_contact_id", None)
         if identity_changed and payload.get("invoice_email") in (None, j.get("invoice_email")):
             j.pop("invoice_email", None)
             if "invoice_email" in payload:
@@ -998,6 +1043,13 @@ class CalendarStore:
         self._backfill_approved(j)
 
         _touch_job(j, payload)
+        if j.get("pds_register") and j["kind"] == "dispatch":
+            if old_kind != j["kind"] or old_number != j["job_number"]:
+                job_log.record(data, j)
+            else:
+                entry = data.get("job_log", {}).get(job_log.reference(old_number) or old_number)
+                if entry and entry.get("job_id") == j["id"]:
+                    entry.update(job_log.snapshot(j))
         jobs[idx] = j
         return j
 
