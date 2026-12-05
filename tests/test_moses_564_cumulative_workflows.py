@@ -39,7 +39,7 @@ def test_po_editor_prefills_once_and_matches_verified_job_and_supplier_cost():
 
 def test_receipt_ai_remains_active_and_authorization_is_prominent():
     text = _app()
-    assert "uploadForm.elements.file.addEventListener(\"change\",async()=>" in text
+    assert 'uploadForm.elements.file.addEventListener("change",readOfficeReceipt)' in text
     assert 'const response=await fetch("/receipts/extract"' in text
     assert 'uploadReceipt.textContent="Upload Receipt / Read with AI"' not in text
     assert "pendingAction.textContent='🔔 Authorize ('" in text

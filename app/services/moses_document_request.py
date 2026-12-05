@@ -2,6 +2,7 @@
 import re
 from fastapi import HTTPException
 
+from app.services.moses_business_mail import RFQ_REQUEST
 from app.services.pds_roles import may_purchase
 
 CREATE = re.compile(
@@ -17,7 +18,7 @@ SCOPE_BREAK = re.compile(r"(?:[.;]\s+|,\s*|\s+(?:to|for)\s+)(?=(?:we\s+|technici
 
 def explicit_kind(text):
     match = CREATE.match(text)
-    if not match:
+    if not match or RFQ_REQUEST.match(text):
         return ''
     kind = match['type'].lower()
     if kind in {'estimate', 'proposal', 'quote'}:
@@ -54,7 +55,9 @@ def use_editor(task, message, open_job):
 
 def party(text):
     text = re.sub(r"^(?:(?:it.s|it is|for|use|from|the customer is|the supplier is|the vendor is)\s+)+", "", text.strip(), flags=re.I)
-    value = text.strip(" .?!,;")
+    value = text.strip(" ?!,;")
+    if not re.search(r"\b(?:Co|Inc|Corp|Ltd|L\.L\.C|L\.P)\.$", value, re.I):
+        value = value.rstrip(".")
     if NO_JOB.fullmatch(value):
         return ''
     return '' if value.casefold() in {'me','us','please','the customer','the supplier'} else value
@@ -63,6 +66,12 @@ def party(text):
 def billing_reply(fields, text, wait):
     """Accept a party and a work description together, or in either order."""
     explicit_party = re.search(r"\b(?:customer|client|account)\s*(?:is\s+|:\s*)(.+)", text, re.I)
+    clarification = re.sub(r"^(?:i|we|there is|there's)\s+", "", text.strip(), flags=re.I)
+    if not explicit_party and NO_JOB.match(clarification) and JOB.search(clarification):
+        # A missing ticket is a clarification, but the same reply can also name the customer.
+        explicit_party = re.search(r"\b(?:it(?:'s| is)|(?:the |this )?(?:estimate|invoice) is) for\s+(.+)", text, re.I)
+        if not explicit_party:
+            return
     if explicit_party:
         text = explicit_party[1]
     starts_with_work = re.match(r"(?:we |technicians? |the technicians? |(?:furnish|install|replace|adjust|repair|inspect|remove|supply|fix)\b)", text.strip(), re.I)

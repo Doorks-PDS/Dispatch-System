@@ -302,7 +302,7 @@ def standalone(request, task, message):
         from app.services.moses_document_request import billing_reply
         billing_reply(d,message,task["wait"])
     if not d.get("customer"):
-        return ask(task, "standalone_customer", "Which customer is this estimate for?")
+        return ask(task, "standalone_customer", "What customer name should I put on the estimate?")
     if not d.get("scope"):
         return ask(task, "standalone_scope", f"What work should the estimate for {d['customer'].rstrip('.')} cover?")
     # A model followed by a garbled second name can describe one device or two.
