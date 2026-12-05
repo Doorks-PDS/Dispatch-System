@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from math import isfinite
 from pathlib import Path
+from urllib.parse import quote
 import logging
 import re
 
@@ -54,7 +55,10 @@ def enrich(request, jobs, rows):
             continue
         row = by_id.get(doc['job_id']) if doc.get('job_id') else by_number.get(str(doc.get('job_number') or '').strip().casefold())
         if row:
-            candidates[row['id']].append((str(doc.get('number') or '').casefold(), native_total(doc)))
+            identifier = str(doc.get('number') or '')
+            filename = str(doc.get('filename') or '')
+            url = '/documents/download/' + quote(filename,safe='') + '?inline=1' if filename == identifier + '.pdf' and Path(filename).name == filename else ''
+            candidates[row['id']].append((identifier.casefold(), native_total(doc), url, identifier))
     folder, index = document_vault.paths(request, 'pds')
     for doc in document_vault.read(index):
         row = by_number.get(str(doc.get('job_number') or '').strip().casefold())
@@ -69,13 +73,16 @@ def enrich(request, jobs, rows):
                 value = printed_total(path, stat.st_mtime_ns, stat.st_size)
             except OSError:
                 pass
-        candidates[row['id']].append((str(doc.get('document_number') or '').casefold(), float(value) if value is not None else None))
+        identifier = str(doc.get('document_number') or '')
+        url = '/document-vault/pds/' + quote(str(doc['id']),safe='') + '/file?inline=true' if doc.get('id') and doc.get('attachment') else ''
+        candidates[row['id']].append((identifier.casefold(), float(value) if value is not None else None, url, identifier))
     for key, options in candidates.items():
         row = by_id[key]
         preferred = str(row.get('sent_estimate') or row.get('estimate') or '').casefold()
         selected = [option for option in options if preferred and option[0] == preferred] or options
-        if len(set(selected)) == 1 and selected[0][1] is not None:
+        if len({(ref, amount) for ref, amount, _, _ in selected}) == 1 and selected[0][1] is not None:
             row['estimate_total'] = selected[0][1]
+            row['estimate_sources'] = [dict(number=ref, url=url) for url,ref in dict.fromkeys((r[2], r[3]) for r in selected)]
 
 
 def rank(row):

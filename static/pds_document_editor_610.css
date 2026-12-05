@@ -114,3 +114,7 @@
 .pds-print-switch::before {content:'';display:block;width:14px;height:14px;background:white;border-radius:50%}
 .pds-print-switch:checked {background:#286552}.pds-print-switch:checked::before {transform:translateX(13px)}
 .pds-print-switch:focus-visible {outline:2px solid #1473ac;outline-offset:2px}
+
+.billing-editor .pds-private-pricing {display:block;color:#445c51;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+.billing-editor .doc-part-field {max-width:100%;min-width:0}
+.billing-editor .doc-part-field input {flex:1 1 0;min-width:0}

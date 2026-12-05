@@ -524,6 +524,7 @@ class DocumentsStore:
             "filename": filename,
             "path": str(path),
             "job_id": str(payload.get("job_id") or ""),
+            **({"platform": payload["platform"]} if payload.get("platform") else {}),
             "customer": str(payload.get("customer") or ""),
             "customer_id": str(payload.get("customer_id") or ""),
             "address": str(payload.get("address") or ""),

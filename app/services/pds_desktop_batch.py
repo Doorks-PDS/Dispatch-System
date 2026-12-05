@@ -25,17 +25,20 @@ def prepare(request, review):
             path = qb._ledger_path(request) if kind == 'invoice' else po._path(request)
             with qb._lock(path):
                 ledger = qb._load(path)
-                rows = qb._rows(request, handoffs=ledger['items']) if kind == 'invoice' else po._rows(request)
+                rows = qb._rows(request, handoffs=ledger['items']) if kind == 'invoice' else po._rows(request, handoffs=ledger['items'])
                 changed = False
                 for entry in entries:
                     number = entry.number
                     row = rows.get(number)
                     prior = ledger['items'].get(number)
+                    manual = bool(getattr(entry, 'without_email', False))
+                    version = row.get('document_version' if manual and kind == 'invoice' else 'fingerprint') if row else None
                     if kind + ':' + number in existing:
                         result = 'Existing QuickBooks activity'
-                    elif not row or row['fingerprint'] != entry.fingerprint:
+                    elif (not row or version != entry.fingerprint
+                          or (manual and row['ready'] and not row.get('prepared_without_email'))):
                         result = 'Source changed since preview'
-                    elif not row['ready'] or (kind == 'invoice' and not row['resend_accepted']):
+                    elif not row['ready'] and not (manual and row.get('can_prepare_without_email')):
                         result = 'Requires individual review'
                     elif prior:
                         result = ('Already prepared' if prior.get('fingerprint') == entry.fingerprint
@@ -43,6 +46,8 @@ def prepare(request, review):
                     else:
                         ledger['items'][number] = (qb.prepared_entry(request, entry.fingerprint)
                                                    if kind == 'invoice' else po.prepared_entry(request, row))
+                        if manual and row.get('can_prepare_without_email'):
+                            ledger['items'][number]['basis'] = ('office_review_without_email' if kind == 'invoice' else 'office_confirmed_order')
                         changed = True
                         result = 'Prepared'
                     outcomes.append({'kind': kind, 'number': number, 'result': result})

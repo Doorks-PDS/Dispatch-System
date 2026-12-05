@@ -58,6 +58,7 @@
 
   const navDataCenter = el("navDataCenter");
   const navAccounting = el("navAccounting");
+  const navReceptionist = el("navReceptionist");
   const navQuickBooks = el("navQuickBooks");
   const navPayroll = el("navPayroll");
   const navEmployees = el("navEmployees");
@@ -1291,7 +1292,7 @@
   const pdsOfficeCol=navDataCenter?.parentElement;
   // Visible PDS Job Flow order: Job Flow, To-Do List, All Jobs, Technical Library, Door Records.
   if(pdsJobCol) [navJobFlow,navMyAssignments,navAllJobs,navTechnicalLibrary,navDoorLogs].forEach(b=>{if(b)pdsJobCol.appendChild(b);});
-  if(pdsOfficeCol) [navDataCenter,navEstimateInvoice||navEstimatePage,navAccounting,navQuickBooks,navPayroll,navDataUpload].forEach(b=>{if(b)pdsOfficeCol.appendChild(b);});
+  if(pdsOfficeCol) [navDataCenter,navEstimateInvoice||navEstimatePage,navAccounting,navQuickBooks,navReceptionist,navPayroll,navDataUpload].forEach(b=>{if(b)pdsOfficeCol.appendChild(b);});
   // PDS-only PRIO trial workspace. No payroll or real-money actions.
   const navPrioCoinPreview = document.createElement('button');
   navPrioCoinPreview.type = 'button';
@@ -1457,7 +1458,7 @@
     [
       navFormsTimeCard, navFormsTimeOff, navTakeoffs, navFormsSignOff, navFormsReceipts,
       navJobFlow, navToDoList, navAllJobs, navPartsList, navDoorLogs, navEstimatePage, navInvoicePage, navEstimateInvoice, navCustomers, navContacts,
-      navDataCenter, navAccounting, navQuickBooks, navPayroll, navEmployees, navPricingSettings, navDataUpload, navSaddleback,
+      navDataCenter, navAccounting, navQuickBooks, navReceptionist, navPayroll, navEmployees, navPricingSettings, navDataUpload, navSaddleback,
       navNotifications, navAtlas, navMoses
     ].filter(Boolean).forEach(b => b.classList.toggle("navbtn-active", b === btn));
   }
@@ -5475,6 +5476,7 @@ async function apiListForms() {
     setVisible(navDataCenter, !!role && perms.dataCenter);
     setVisible(navAccounting, role === "office" || role === "office_admin");
     setVisible(navQuickBooks, role === "office_admin" && activePlatform === "pds");
+    setVisible(navReceptionist, activePlatform==="pds" && ["office","office_admin"].includes(role));
     setVisible(navPayroll, false);
     setVisible(navEmployees, false); // Available through Accounting Hub
     setVisible(navDataUpload, role === "office_admin" && !!perms.dataUpload);
@@ -7966,7 +7968,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
                 document.dispatchEvent(new Event('pds-job-work-changed'));await ctx?.afterSave?.();refreshBadges();
               }catch(error){dateNote.textContent=error.message;move.disabled=false;}
             });
-            move.classList.add('pds-scheduler-toggle');dateGroup.append(move);
+            move.classList.add('pds-scheduler-toggle');statusRow.insertBefore(move,statusNote);
+            dateGroup.style.flexBasis='100%';
           }
         }
         dateGroup.append(dateNote);
@@ -10429,7 +10432,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         }
         stSel.addEventListener('change',syncIntake);syncIntake();
         const intakeKey=activePlatform==='pds' && currentUser ? crypto.randomUUID() : null;
-        let savedTicket=null;
+        let savedTicket=null,saveUndated=false;
         btnCancel.addEventListener("click", () => overlay.remove());
         btnSave.addEventListener("click", async () => {
           if(btnSave.disabled)return;
@@ -10443,17 +10446,27 @@ function renderAttachmentSection(titleText, items, options = {}) {
               alert('Choose a visit date.');dayField.focus();return;
             }
             if(!dayField.value && taskOffice && ['Dispatch','Sales Lead'].includes(status)){
-              const choice=await new Promise(resolve=>{
-                const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Schedule this visit?');
-                const title=document.createElement('h3');title.textContent='Schedule this visit?';dialog.append(title);
-                for(const [label,value] of [['Yes, choose a date','schedule'],['No, save to Open Work','save'],['Keep editing','edit']]){
-                  dialog.append(window.PDSCalendarTasks.btn(label,()=>{dialog.close(value);}));
+              if(!saveUndated && !savedTicket){
+                if(!card.querySelector('.pds-intake-schedule-choice')){
+                  const prompt=document.createElement('section');prompt.className='pds-intake-schedule-choice';
+                  prompt.setAttribute('role','group');prompt.setAttribute('aria-label','Schedule this visit?');
+                  const title=document.createElement('strong');title.textContent='Schedule this visit?';prompt.append(title);
+                  const choices=document.createElement('div');prompt.append(choices);
+                  for(const [label,value] of [['Choose a date','schedule'],['Save to Open Work','save'],['Keep editing','edit']]){
+                    const action=window.PDSCalendarTasks.btn(label,()=>{
+                      prompt.remove();
+                      if(value==='schedule'){stSel.value='Scheduled';syncIntake();dayField.focus();}
+                      else if(value==='save'){saveUndated=true;btnSave.click();}
+                      else btnSave.focus();
+                    });
+                    if(value==='save')action.classList.add('btn-orange');
+                    choices.append(action);
+                  }
+                  actions.before(prompt);
+                  choices.firstElementChild.focus();
                 }
-                dialog.onclose=()=>{resolve(dialog.returnValue);dialog.remove();};
-                overlay.append(dialog);dialog.showModal();
-              });
-              if(choice==='schedule'){stSel.value='Scheduled';syncIntake();dayField.focus();return;}
-              if(choice!=='save')return;
+                return;
+              }
             }
             if(newJobNumberInput.required && !manualJobNumber){alert('Job # is required for dispatch.');newJobNumberInput.focus();return;}
             if(status==='Scheduled' && !stopOrder.reportValidity())return;
@@ -10494,7 +10507,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             await refresh();
           } catch (e) {
             alert((savedTicket?'Ticket '+savedTicket.job_number+' was saved. ':'')+(e.message||String(e)));
-          }finally{btnSave.disabled=false;}
+          }finally{btnSave.disabled=false;saveUndated=false;}
         });
       });
     }
@@ -12694,6 +12707,14 @@ return;
         const card=document.createElement("div");card.className="card";const cap=document.createElement("div");cap.className="hint";cap.textContent=label;const val=document.createElement("h2");val.textContent="$"+value.toFixed(2);card.append(cap,val);stats.appendChild(card);
       }
       host.appendChild(stats);
+      if(activePlatform==='pds' && currentUser?.role==='office_admin'){
+        const tracker=document.createElement('button');tracker.className='btn';tracker.textContent='Invoice reminder tracker';tracker.onclick=openTracker;host.append(tracker);
+        fetchJSON('/pds-quickbooks/desktop/tracker').then(data=>{
+          if(!tracker.isConnected)return;
+          const count=data.invoices.filter(row=>row.status==='Past due').length;
+          if(count)tracker.textContent='Invoice reminder tracker · '+count+' past due';
+        }).catch(()=>{});
+      }
       const caution=document.createElement("p");caution.className="hint";caution.textContent="These balances reflect manually entered Accounting records, not automatically reconciled Doorks invoices or bank payments.";host.appendChild(caution);
     }
     // Section-specific dashboards use saved records, not unverified AI extraction previews.
@@ -13016,10 +13037,13 @@ return;
 
   document.addEventListener('moses-open-quickbooks', async event => {
     const section = event.detail;
-    if (activePlatform !== 'pds' || currentUser?.role !== 'office_admin' || !['invoices','purchase-orders','activity'].includes(section)) return;
+    if (activePlatform !== 'pds' || currentUser?.role !== 'office_admin' || !['invoices','purchase-orders','activity','tracker'].includes(section)) return;
     await renderQuickBooksHub();
     if (activePlatform === 'pds') workspaceBody.querySelector('[data-qbh-tab="'+section+'"]')?.click();
   });
+  function openTracker(){
+    document.dispatchEvent(new CustomEvent('moses-open-quickbooks',{detail:'tracker'}));
+  }
   async function renderQuickBooksHub() {
     if (activePlatform !== 'pds' || currentUser?.role !== 'office_admin') return;
     setNavActive(navQuickBooks);
@@ -13030,10 +13054,10 @@ return;
       <div class="qbh-shell">
         <header class="qbh-hero">
           <div class="qbh-hero-copy">
-            <h2>QuickBooks connection</h2>
+            <h2>QuickBooks Desktop</h2>
           </div>
           <div class="qbh-hero-actions"><span class="qbh-connection"><span class="qbh-status-dot"></span>Not connected</span>
-            <button type="button" class="btn" data-qbh-setup>Connection setup</button>
+            <button type="button" class="btn" data-qbh-setup>Setup</button>
             <button type="button" class="btn qbh-refresh" id="qbhRefresh" aria-label="Refresh QuickBooks Hub">↻ Refresh</button></div>
         </header>
         <div class="qbh-metrics" aria-label="QuickBooks overview">
@@ -13046,38 +13070,40 @@ return;
           <div class="qbh-setup-actions"><button type="button" class="btn btn-orange" data-prepare>Prepare all ready</button>
             <button type="button" class="btn" data-queue>Queue saved matches</button></div>
           <span role="status" class="qbh-muted"></span>
-          <details hidden><summary>Documents to review</summary><ul></ul></details>
+          <button type="button" class="btn" data-results hidden>View batch results</button>
+          <section class="qbh-workbench" data-workbench hidden role="region"></section>
         </section>
         <nav class="qbh-tabs" aria-label="QuickBooks Hub sections">
           <button type="button" data-qbh-tab="invoices" aria-selected="true">Invoices <span id="qbhInvoiceTabCount" class="qbh-tab-count">—</span></button>
           <button type="button" data-qbh-tab="purchase-orders" aria-selected="false">Purchase Orders <span id="qbhPOTabCount" class="qbh-tab-count">—</span></button>
           <button type="button" data-qbh-tab="activity" aria-selected="false">Activity</button>
+          <button type="button" data-qbh-tab="tracker" aria-selected="false">Tracker</button>
           <details class="qbh-settings"><summary>Settings</summary><div><button type="button" data-qbh-tab="numbering" aria-selected="false">Numbering <span id="qbhNumberingCount" class="qbh-tab-count">3</span></button>
           <button type="button" data-qbh-tab="payments" aria-selected="false">Payments &amp; fees</button>
           <button type="button" data-qbh-tab="setup" aria-selected="false">Connection setup</button></div></details>
         </nav>
-        <section class="qbh-section" data-qbh-panel="invoices">
-          <div class="qbh-section-head"><div><div class="qbh-kicker">CUSTOMER BILLING</div><h3>Invoice handoff</h3>
-              <p>Emailed customer invoices enter review automatically. You can also review a saved PDF before sending.</p></div>
+        <section class="qbh-section" aria-label="Invoice handoff" data-qbh-panel="invoices">
+          <div class="qbh-section-head"><div><h3>Invoices</h3></div>
             <button class="btn qbh-export" type="button" id="qbhExport">↓ Export review CSV</button></div>
           <div class="qbh-toolbar"><input id="qbhSearch" class="input" type="search" placeholder="Search invoice, customer or job #" aria-label="Search QuickBooks invoices" />
             <select id="qbhFilter" class="input" aria-label="Filter invoice review status"><option value="all">All statuses</option><option value="ready">Ready</option><option value="prepared">Prepared</option><option value="needs_review">Needs review</option></select></div>
           <div class="qbh-invoices" id="qbhInvoiceRows" aria-live="polite">Loading invoices…</div>
         </section>
         <section class="qbh-section" data-qbh-panel="purchase-orders" hidden>
-          <div class="qbh-section-head"><div><div class="qbh-kicker">SUPPLIER PURCHASING</div><h3>Purchase order handoff</h3>
-              <p>Supplier POs use purchase costs, verified jobs and order status—not the customer's PO number. Manually ordered POs qualify too.</p></div>
+          <div class="qbh-section-head"><div><h3>Purchase orders</h3></div>
             <button class="btn qbh-export" type="button" id="qbhPOExport">↓ Export PO review</button></div>
           <div class="qbh-toolbar"><input id="qbhPOSearch" class="input" type="search" placeholder="Search PO, supplier, customer or job #" aria-label="Search QuickBooks supplier POs" />
             <select id="qbhPOFilter" class="input" aria-label="Filter supplier PO review status"><option value="all">All statuses</option><option value="ready">Ready</option><option value="prepared">Prepared</option><option value="needs_review">Needs review</option></select></div>
           <div class="qbh-invoices" id="qbhPORows" aria-live="polite">Loading purchase orders…</div>
-          <p class="qbh-footnote">Supplier POs are purchasing commitments. Supplier bills, payments, stock receipts and customer PO numbers remain separate.</p>
+
         </section>
         <section class="qbh-section" data-qbh-panel="activity" hidden>
           <div class="qbh-section-head"><div><div class="qbh-kicker">AUDIT TRAIL</div><h3>Handoff activity</h3>
             <p>Review prepared invoices, purchase orders and confirmed QuickBooks numbers.</p></div></div>
+          <div id="qbhDocumentHistory"></div>
           <input id="qbhActivitySearch" class="input" type="search" placeholder="Search invoice, PO, customer or job" aria-label="Search QuickBooks activity"><div id="qbhActivityRows" class="qbh-invoices" aria-live="polite"></div>
         </section>
+        <section class="qbh-section" data-qbh-panel="tracker" id="qbhTracker" hidden></section>
         <section class="qbh-section" data-qbh-panel="numbering" hidden>
           <div class="qbh-section-head"><div><div class="qbh-kicker">DOCUMENT NUMBERS</div><h3>Keep Doorks and QuickBooks matched</h3>
             <p>Doorks numbers stay on your estimates, invoices, supplier POs, PDFs and job tickets. Choose how to request the corresponding number in QuickBooks once the account is connected.</p></div></div>
@@ -13102,13 +13128,19 @@ return;
           <p class="qbh-footnote">To pass a processing fee to a customer, check whether Intuit offers surcharging for your merchant account. QuickBooks sets the available rates. <a href="https://quickbooks.intuit.com/learn-support/en-us/help-article/process-credit-card-payments/add-surcharge-customer-invoice-payments-quickbooks/L6Sg9UWf9_US_en_US" target="_blank" rel="noopener">Intuit surcharge eligibility and setup</a></p>
         </section>
         <section class="qbh-section" data-qbh-panel="setup" hidden>
-          <div class="qbh-section-head"><div><div class="qbh-kicker">CONNECTION</div><h3>Connection setup</h3>
-            <p>Select the PDS edition. Saving it won't authorize access, sync records or create transactions.</p></div></div>
+          <div class="qbh-section-head"><h3>QuickBooks setup</h3></div>
+          <div id="qbhSetupViews" class="qbh-setup-views" role="group" aria-label="Setup tools" hidden>
+            <button class="btn" type="button" data-hub-view="matches">Account matches</button>
+            <button class="btn" type="button" data-hub-view="records">New records</button>
+            <button class="btn" type="button" data-hub-view="billing">Billing contacts</button>
+            <button class="btn" type="button" data-hub-view="connection">Web Connector</button>
+          </div>
+          <div data-setup-view="connection">
           <div class="qbh-setup-status"><span class="qbh-status-dot"></span><strong id="qbhEditionSummary">Not set</strong><span id="qbhSyncSummary">Not connected · auto sync off</span></div>
-          <div class="qbh-setup-grid"><button type="button" class="qbh-edition" data-qbh-edition="online"><span class="qbh-edition-icon">☁</span><strong>QuickBooks Online</strong><small>Intuit OAuth and API sync after company authorization; requires supported plan for purchase orders.</small><span class="qbh-edition-check">Select Online</span></button>
-            <button type="button" class="qbh-edition" data-qbh-edition="desktop"><span class="qbh-edition-icon">▣</span><strong>QuickBooks Desktop</strong><small>Windows Web Connector, scheduled exchange and a supported company-file version.</small><span class="qbh-edition-check">Select Desktop</span></button></div>
+          <div class="qbh-setup-grid"><button type="button" class="qbh-edition" data-qbh-edition="online"><span class="qbh-edition-icon">☁</span><strong>QuickBooks Online</strong><span class="qbh-edition-check">Select Online</span></button>
+            <button type="button" class="qbh-edition" data-qbh-edition="desktop"><span class="qbh-edition-icon">▣</span><strong>QuickBooks Desktop</strong><span class="qbh-edition-check">Select Desktop</span></button></div>
           <div class="qbh-setup-actions"><button type="button" class="btn btn-orange" id="qbhSaveEdition">Save edition</button><span class="qbh-muted" id="qbhSetupStatus" role="status">No connection or transactions will be created.</span></div>
-          <div class="qbh-connection-note" id="qbhBillingImport"></div>
+
           <div class="qbh-connection-note" id="qbhDesktop" hidden>
             <h4>Office Web Connector</h4>
             <p id="qbhDesktopStatus" role="status"></p>
@@ -13131,8 +13163,7 @@ return;
               <button type="button" class="btn" id="qbhDesktopReset">Reset connector password</button>
               <button type="button" class="btn" id="qbhDesktopDisconnect">Disconnect</button>
             </div>
-            <div id="qbhDesktopDirectory" class="qbh-connection-note" hidden></div>
-            <div id="qbhNewRecord" class="qbh-connection-note" hidden></div>
+
           </div>
           <div id="qbhOnlineTools">
           <div class="qbh-connection-note"><strong>QuickBooks Online connection checks</strong>
@@ -13213,7 +13244,7 @@ return;
             </div>
             <div id="qbhTrialResult" class="qbh-muted" role="status">The report is read-only. First prepare an unchanged document in the handoff queue.</div>
           </div>
-          <div class="qbh-connection-note"><strong>Tomorrow's QuickBooks launchpad · 5.83</strong>
+          <div class="qbh-connection-note"><strong>Connection checks and trial export</strong>
             <p>Run a safe connection preflight and export one prepared invoice/PO trial packet. The packet uses approved PDS IDs and flags missing tax, terms and provider checks. <b>It cannot post to QuickBooks.</b></p>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0">
               <button type="button" class="btn" id="qbhSetupPreflight">Check setup</button>
@@ -13230,7 +13261,10 @@ return;
           </div>
           <div class="qbh-connection-note"><strong>Before enabling synchronization</strong><p id="qbhNextStep">Select the edition to see the next connection step.</p>
             <div class="qbh-muted" id="qbhSyncReadiness">Checking invoice and PO readiness…</div>
-            <div class="qbh-muted">Match customers and suppliers, tax classifications and expense items. Confirm duplicate detection and perform a single supervised test before turning on any automatic sync.</div></div>
+          </div></div>
+          <div data-setup-view="matches" hidden><div id="qbhDesktopDirectory" class="qbh-connection-note" hidden></div></div>
+          <div data-setup-view="records" hidden><div id="qbhNewRecord" class="qbh-connection-note" hidden></div></div>
+          <div data-setup-view="billing" hidden><div id="qbhBillingImport" class="qbh-connection-note"></div></div>
         </section>
         <p class="qbh-feedback" id="qbhFeedback" role="status" aria-live="polite"></p>
       </div>`;
@@ -13240,15 +13274,36 @@ return;
       if(value!==undefined)out.textContent=String(value); return out;
     };
     const money = value => {const n=Number(value);return Number.isFinite(n)?n.toLocaleString('en-US',{style:'currency',currency:'USD'}):'—';};
-    const updateBatch=window.mountPdsDesktopBatch(document.getElementById("qbhBatch"),fetchJSON,refresh);
+    const updateBatch=window.mountPdsDesktopBatch(document.getElementById("qbhBatch"),fetchJSON,refresh,({kind,row},body,onChange)=>{
+      const scope=state.desktop.company_scope;
+      function render(){
+        if(!body.isConnected)return;
+        body.replaceChildren();
+        const current=(kind==='invoice'?invoices:purchaseOrders).find(doc=>doc.number===row.number);
+        if(scope!==state.desktop?.company_scope || !current){
+          body.textContent='Refresh the handoff for the current QuickBooks company.';return;
+        }
+        const card=recordCard(current,kind==='invoice'?'invoice':'po',false,async()=>{
+          await refresh(false);render();
+        });
+        body.append(card);
+        onChange(current,state.desktop?.postings?.[kind+':'+row.number]);
+        if(!current.matched_account)card.querySelector('[data-match-account]')?.click();
+      }
+      render();
+    });
     let invoices=[],purchaseOrders=[],state=null,numbering=null,numberPolicies=null,feePlan=null,connection=null,readiness=null,selectedEdition='not_selected';
     function feedback(message,error=false) {const e=$('qbhFeedback');e.textContent=message||'';e.classList.toggle('qbh-error',error);}
     function tab(value) {
+      workspaceBody.querySelector('.qbh-shell').dataset.currentTab=value;
+      if(value==='activity')window.pdsInvoiceTracker($('qbhDocumentHistory'),fetchJSON,null,true);
+      if(value==='tracker')window.pdsInvoiceTracker($('qbhTracker'),fetchJSON,()=>renderPoReceiving('pds',()=>openTracker()));
       if (value !== 'setup') clearConnectorPassword();
       const settings=workspaceBody.querySelector('.qbh-settings');
       if(settings)settings.open=['numbering','payments','setup'].includes(value);
       workspaceBody.querySelectorAll('[data-qbh-tab]').forEach(btn=>btn.setAttribute('aria-selected',String(btn.dataset.qbhTab===value)));
       workspaceBody.querySelectorAll('[data-qbh-panel]').forEach(panel=>{panel.hidden=panel.dataset.qbhPanel!==value;});
+      if(state)draw();
     }
     function badge(row) {
       if(row.handoff_status==='changed_since_preparation')return ['Changed','review'];
@@ -13257,7 +13312,7 @@ return;
       if(row.ready)return ['Ready','ready'];
       return ['Needs review','review'];
     }
-    function recordCard(row,kind,activity=false) {
+    function recordCard(row,kind,activity=false,afterAction=()=>refresh(false)) {
       const wrap=node('article','qbh-invoice');
       const main=node('div','qbh-invoice-main'),details=node('div','qbh-invoice-details');
       details.append(node('strong','qbh-number',row.number),node('span','qbh-customer',kind==='po'?(row.vendor||'Supplier missing'):(row.customer||'Customer missing')));
@@ -13289,7 +13344,7 @@ return;
             {invoice_number:row.number,fingerprint:withoutEmail?row.document_version:row.fingerprint,confirm:true,without_email:withoutEmail};
           try{const result=await fetchJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
             feedback(result.duplicate?'Already prepared; no duplicate created.':row.number+' prepared locally. Nothing was synced to QuickBooks.');
-            await refresh(false);
+            await afterAction();
           }catch(err){feedback('Unable to prepare '+row.number+': '+(err.message||err),true);btn.disabled=false;}
         };
         end.append(btn);
@@ -13298,28 +13353,39 @@ return;
       const docKind=kind==='po'?'supplier_po':'invoice';
       const key=docKind+':'+row.number;
       const receipt=state?.desktop?.postings?.[key];
+      const other=node('details','qbh-record-other'),more=node('summary','','More actions');
+      other.append(more);
       if(kind==='invoice' && !activity && !row.quickbooks_number){
         const remove=node('button','btn','Delete from Doorks');
-        remove.type='button';remove.onclick=()=>deletePdsInvoice(row.filename,row.number,row.customer,remove,()=>refresh(false),row.displayed_at);
-        end.append(remove);
+        remove.type='button';remove.onclick=()=>deletePdsInvoice(row.filename,row.number,row.customer,remove,afterAction,row.displayed_at);
+        other.append(remove);
       }
       if(prepareOnReview){
         const route=kind==='po'?'prepare-po':'prepare-invoice';
         const payload={confirm:true,fingerprint:row.fingerprint,[kind==='po'?'po_number':'invoice_number']:row.number};
         desktopTools.postingControls(wrap,row,docKind,receipt,()=>fetchJSON('/pds-quickbooks/'+route,{
-          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}));
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),afterAction);
       }
       if(state?.desktop?.verified_at && row.handoff_status==='prepared_for_review') {
         if(row.matched_account) details.append(node('strong','qbh-matched',(kind==='po'?'Supplier matched':'Customer matched')+' · '+row.matched_account));
         if(!row.quickbooks_number) {
           if(!row.matched_account) {
             const match=node('button','btn',kind==='po'?'Match supplier':'Match customer');
-            match.type='button';match.onclick=()=>{tab('setup');return desktopTools.open(kind==='po'?'suppliers':'customers',kind==='po'?row.vendor:row.customer);};
-            end.append(match);
+            match.type='button';match.dataset.matchAccount='';match.setAttribute('aria-expanded','false');
+            const box=node('div','qbh-inline-match');box.hidden=true;
+            let picker;
+            match.onclick=()=>{
+              box.hidden=!box.hidden;match.setAttribute('aria-expanded',String(!box.hidden));
+              if(box.hidden || picker)return;
+              picker=window.pdsDesktopMatches(box,fetchJSON,afterAction,true);
+              picker.update(state.desktop);
+              picker.open(kind==='po'?'suppliers':'customers',kind==='po'?row.vendor:row.customer,row.local_account_id);
+            };
+            end.append(match);wrap.append(box);
           }
           const check=state.desktop.number_checks?.[key];
-          if(!['queued','matched'].includes(check?.state) || receipt) desktopTools.postingControls(wrap,row,docKind,receipt);
-          if(!['queued','created'].includes(receipt?.state)) desktopTools.numberControls(wrap,row,docKind,check);
+          if(!['queued','matched'].includes(check?.state) || receipt) desktopTools.postingControls(wrap,row,docKind,receipt,null,afterAction);
+          if(!['queued','created'].includes(receipt?.state)) desktopTools.numberControls(check ? wrap : other,row,docKind,check,afterAction);
         }
       }
       if(receipt || row.quickbooks_number) {
@@ -13331,6 +13397,7 @@ return;
       }
       if(activity)wrap.append(node('small','qbh-muted','Prepared '+(row.prepared_at?new Date(row.prepared_at).toLocaleString():'—')+(row.quickbooks_number?' · Number confirmed':receipt?'':' · Not synced')));
       else if(row.needs_review?.length)wrap.append(node('small','qbh-reasons',row.needs_review.join(' · ')));
+      if(other.childElementCount>1)wrap.append(other);
       return wrap;
     }
     function filteredRows(rows,search,filter,kind) {
@@ -13350,20 +13417,27 @@ return;
     }
     function draw(){
       updateBatch(state,invoices,purchaseOrders);
-      const inv=filteredRows(invoices,String($('qbhSearch').value||'').trim().toLowerCase(),$('qbhFilter').value,'invoice');
-      const pos=filteredRows(purchaseOrders,String($('qbhPOSearch').value||'').trim().toLowerCase(),$('qbhPOFilter').value,'supplier_po');
-      paintList($('qbhInvoiceRows'),inv,'invoice');paintList($('qbhPORows'),pos,'po');
+      const current=workspaceBody.querySelector('.qbh-shell').dataset.currentTab||'invoices';
+      if(current==='invoices'){
+        const rows=filteredRows(invoices,$('qbhSearch').value.trim().toLowerCase(),$('qbhFilter').value,'invoice');
+        paintList($('qbhInvoiceRows'),rows,'invoice');
+      }else if(current==='purchase-orders'){
+        const rows=filteredRows(purchaseOrders,$('qbhPOSearch').value.trim().toLowerCase(),$('qbhPOFilter').value,'supplier_po');
+        paintList($('qbhPORows'),rows,'po');
+      }
       const activity=[];
       invoices.filter(r=>r.handoff_status==='prepared_for_review'||state.desktop?.postings?.['invoice:'+r.number]).forEach(r=>activity.push({r,kind:'invoice'}));
       purchaseOrders.filter(r=>r.handoff_status==='prepared_for_review'||state.desktop?.postings?.['supplier_po:'+r.number]).forEach(r=>activity.push({r,kind:'po'}));
-      activity.sort((a,b)=>String(b.r.prepared_at||'').localeCompare(String(a.r.prepared_at||'')));
-      const host=$('qbhActivityRows');host.replaceChildren();
-      if(!activity.length)host.append(node('p','qbh-empty','No invoice or supplier PO handoffs prepared yet.'));
-      else {
-        const query=$('qbhActivitySearch').value.trim().toLowerCase();
-        const matches=activity.filter(x=>filteredRows([x.r],query,'',x.kind==='po'?'supplier_po':'invoice').length);
-        if(!matches.length)host.append(node('p','qbh-empty','No matching activity.'));
-        matches.forEach(x=>host.append(recordCard(x.r,x.kind,true)));
+      if(current==='activity'){
+        activity.sort((a,b)=>String(b.r.prepared_at||'').localeCompare(String(a.r.prepared_at||'')));
+        const host=$('qbhActivityRows');host.replaceChildren();
+        if(!activity.length)host.append(node('p','qbh-empty','No invoice or supplier PO handoffs prepared yet.'));
+        else {
+          const query=$('qbhActivitySearch').value.trim().toLowerCase();
+          const matches=activity.filter(x=>filteredRows([x.r],query,'',x.kind==='po'?'supplier_po':'invoice').length);
+          if(!matches.length)host.append(node('p','qbh-empty','No matching activity.'));
+          matches.forEach(x=>host.append(recordCard(x.r,x.kind,true)));
+        }
       }
       $('qbhReady').textContent=String(invoices.filter(r=>r.ready&&r.handoff_status!=='prepared_for_review').length);
       $('qbhPOReady').textContent=String(purchaseOrders.filter(r=>r.ready&&r.handoff_status==='not_prepared').length);
@@ -13565,9 +13639,23 @@ return;
     };
     let verifiedWhenPasswordIssued = '';
     let displayedDesktopFile = null;
+    let setupView='';
+    function showSetupView(){
+      const desktop=state?.desktop;
+      const configured=selectedEdition==='desktop' && desktop?.verified_at && !desktop.setup_issue;
+      $('qbhSetupViews').hidden=!configured;
+      const view=configured?(setupView||'matches'):'connection';
+      for(const panel of workspaceBody.querySelectorAll('[data-setup-view]'))panel.hidden=panel.dataset.setupView!==view;
+      for(const btn of $('qbhSetupViews').children)btn.setAttribute('aria-pressed',String(btn.dataset.hubView===view));
+    }
+    for(const btn of $('qbhSetupViews').children)btn.onclick=()=>{
+      setupView=btn.dataset.hubView;if(setupView!=='connection')clearConnectorPassword();showSetupView();
+    };
     function drawDesktop(){
       const desktop = state?.desktop;
       const selected = selectedEdition === 'desktop';
+      workspaceBody.querySelector('.qbh-hero-copy h2').textContent=selected?'QuickBooks Desktop':selectedEdition==='online'?'QuickBooks Online':'QuickBooks connection';
+      showSetupView();
       $('qbhDesktop').hidden = !selected;
       billingTools.update(selected ? desktop : null);
       desktopTools.update(selected ? desktop : null);
@@ -16484,6 +16572,57 @@ function renderCustomersView() {
       await renderAddressesTab();
     }
 
+    function profileFields(host, entries){
+      const list=document.createElement('dl');list.className='pds654-details';
+      for(const [label,value] of entries){
+        const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');
+        dt.textContent=label;dd.textContent=value||'Not entered';row.append(dt,dd);list.append(row);
+      }
+      host.append(list);
+    }
+    function customerProfile(customer, contacts, refresh){
+      window.PDSOfficePanels(customer.company_name,async host=>{
+        const group=title=>{const h=document.createElement('h3');h.textContent=title;host.append(h);};
+        group('Account & billing');
+        if(activePlatform==='pds' && currentUser?.role==='office_admin' && customer.id){
+          const controls=document.createElement('div');controls.className='pds-reminder-controls';host.append(controls);
+          fetchJSON('/pds-quickbooks/desktop/reminder-customers/'+encodeURIComponent(customer.id)).then(result=>{
+            controls.append(window.pdsCustomerReminderSwitch(fetchJSON,customer.id,result.enabled,customer.company_name));
+          }).catch(err=>{controls.textContent=err.message;});
+        }
+        const account=document.createElement('div');host.append(account);
+        const drawAccount=()=>{account.replaceChildren();profileFields(account,[['Main phone',customer.phone_number],['Main email',customer.email],['Invoice email (AP)',customer.invoice_email],
+          ['Invoice CC',customer.invoice_cc],['Bill-to address',customer.billing_address],['Terms',customer.payment_terms],['Notes',customer.notes]]);};drawAccount();
+        const company=customer.company_name,owner={company_name:company,customer_id:customer.id};
+        function addForm(label,fields,save,done,initial=null){
+          const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=label;
+          const form=document.createElement('form');form.hidden=true;
+          for(const [key,title,type] of fields){
+            const field=document.createElement('label');field.textContent=title;
+            const input=document.createElement('input');input.className='input';input.name=key;input.type=type||'text';input.required=!initial && key===fields[0][0];input.value=initial?.[key]||'';field.append(input);form.append(field);
+          }
+          const submit=document.createElement('button');submit.type='submit';submit.className='btn btn-orange';submit.textContent='Save';
+          const status=document.createElement('small');status.setAttribute('role','status');form.append(submit,status);
+          button.onclick=()=>{form.hidden=!form.hidden;if(!form.hidden){if(initial)for(const [key] of fields)form.elements[key].value=initial[key]||'';form.querySelector('input').focus();}};
+          form.onsubmit=async event=>{event.preventDefault();submit.disabled=true;
+            const data=Object.fromEntries(new FormData(form));
+            try{await save(initial?data:{...data,...owner});done(data);form.reset();form.hidden=true;await refresh();}
+            catch(error){status.textContent=error.message||'Could not save';}finally{submit.disabled=false;}
+          };host.append(button,form);
+        }
+        addForm('Edit billing',[['invoice_email','Invoice email (AP)','email'],['invoice_cc','Invoice CC'],['billing_address','Bill-to address'],['payment_terms','Terms']],
+          data=>apiUpdateCustomer(customer.id,data),data=>{Object.assign(customer,data);drawAccount();},customer);
+        group('Contacts');const people=document.createElement('div');host.append(people);
+        const person=c=>profileFields(people,[[c.name,[c.title,c.email,c.phone_number,c.cell_phone].filter(Boolean).join(' · ')]]);
+        contacts.forEach(person);addForm('Add contact',[['name','Name'],['email','Email','email'],['phone_number','Phone','tel']],apiCreateContact,person);
+        group('Locations');const sites=document.createElement('div');host.append(sites);
+        if(customer.address)profileFields(sites,[['Account address',[customer.address,customer.city,customer.state,customer.zip_code].filter(Boolean).join(', ')]]);
+        const site=r=>profileFields(sites,[[r.label||'Jobsite',r.address]]);
+        addForm('Add address',[['address','Street address'],['label','Location name']],apiCreateAddress,site);
+        try{const response=await fetchJSON('/crm/customers/'+encodeURIComponent(customer.id)+'/locations');response.items.forEach(site);}
+        catch(error){sites.append(document.createTextNode('Could not load saved locations.'));}
+      });
+    }
     async function renderGroupedCustomersTab() {
       body.replaceChildren();
       const loading=document.createElement('p');loading.className='hint';loading.textContent='Loading customers & contacts…';body.append(loading);
@@ -16496,14 +16635,18 @@ function renderCustomersView() {
       body.append(panel);
       const list=panel.querySelector('#pdsGroupedList'),search=panel.querySelector('#pdsGroupedSearch');
       const normalized=value=>String(value||'').trim().toLowerCase();
-      const contactsByCompany=new Map();
-      for(const contact of contacts){const key=normalized(contact.company_name);if(!contactsByCompany.has(key))contactsByCompany.set(key,[]);contactsByCompany.get(key).push(contact)}
+      const counts=new Map(),byId=new Map(),byName=new Map();
+      for(const c of customers){const k=normalized(c.company_name);counts.set(k,(counts.get(k)||0)+1);}
+      for(const contact of contacts){
+        const key=contact.customer_id||normalized(contact.company_name),map=contact.customer_id?byId:byName;
+        if(!map.has(key))map.set(key,[]);map.get(key).push(contact);
+      }
       function draw(){
         const q=normalized(search.value);list.replaceChildren();
         const used=new Set();let shown=0;let matched=0;
         for(const customer of customers){
           const company=String(customer.company_name||'').trim();
-          const related=contactsByCompany.get(normalized(company))||[];
+          const related=[...(byId.get(customer.id)||[]),...(counts.get(normalized(company))===1?(byName.get(normalized(company))||[]):[])];
           related.forEach(contact=>used.add(contact));
           const filteredContacts=q?related.filter(contact=>[contact.name,contact.phone_number,contact.cell_phone,contact.email].some(value=>normalized(value).includes(q))):related;
           if(q&&![company,customer.address,customer.phone_number,customer.email].some(value=>normalized(value).includes(q))&&!filteredContacts.length)continue;
@@ -16514,20 +16657,10 @@ function renderCustomersView() {
           const edit=document.createElement('button');edit.type='button';edit.className='btn';edit.textContent='Edit Customer';edit.onclick=()=>editCustomer(customer,renderGroupedCustomersTab);
           top.append(title,edit);card.append(top);
           const meta=document.createElement('div');meta.className='hint';meta.textContent=[customer.address,customer.phone_number,customer.email,customer.payment_terms].filter(Boolean).join(' · ');card.append(meta);
-          const heading=document.createElement('div');heading.className='label';heading.style.marginTop='12px';heading.textContent='Contacts ('+related.length+')';card.append(heading);
-          const visible=q&&filteredContacts.length?filteredContacts:related;
-          for(const contact of visible){
-            const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 0;border-top:1px solid #edf0f3;flex-wrap:wrap';
-            const who=document.createElement('div');const name=document.createElement('strong');name.textContent=contact.name||'Unnamed contact';const details=document.createElement('div');details.className='hint';details.textContent=[contact.phone_number||contact.cell_phone,contact.email].filter(Boolean).join(' · ');who.append(name,details);
-            const button=document.createElement('button');button.type='button';button.className='btn';button.textContent='Edit';button.onclick=()=>editContact(contact,customers,renderGroupedCustomersTab);
-            row.append(who,button);card.append(row);
-          }
-          const add=document.createElement('button');add.type='button';add.className='btn';add.style.marginTop='10px';add.textContent='+ Contact';
-          add.onclick=async()=>{
-            const name=(prompt('Contact name:')||'').trim();if(!name)return;
-            const phone=(prompt('Phone (optional):')||'').trim();const email=(prompt('Email (optional):')||'').trim();
-            try{await apiCreateContact({name,company_name:company,phone_number:phone,email});await renderGroupedCustomersTab();}catch(error){alert(error.message||String(error));}
-          };card.append(add);list.append(card);
+          const view=document.createElement('button');view.type='button';view.className='btn';
+          view.onclick=()=>customerProfile(customer,related,renderGroupedCustomersTab);title.replaceWith(view);view.textContent=company||'Unnamed customer';view.setAttribute('aria-label','Open customer '+company);
+          list.append(card);
+
         }
         const others=contacts.filter(contact=>!used.has(contact)&&(!q||[contact.name,contact.company_name,contact.phone_number,contact.email].some(value=>normalized(value).includes(q))));
         if(others.length&&shown<60){const card=document.createElement('div');card.className='card';const title=document.createElement('h3');title.textContent='Other Contacts ('+others.length+')';card.append(title);
@@ -17534,7 +17667,7 @@ function renderEmployeesView(fromAccounting=false) {
       const preview = await request(base + "/preview");
       row("Document", preview.number);
       row("Customer", preview.customer);
-      row("Job", preview.job_number);
+      if(preview.job_number)row("Job", preview.job_number);
       row("Service address", preview.site_address || "Not saved");
       row("From", preview.from);
       row("Reply-To", preview.reply_to);
@@ -17689,7 +17822,7 @@ function renderEmployeesView(fromAccounting=false) {
               if(printAfter.checked)print.click();
             }
             printChoice.hidden=true;
-            status.textContent = "Email accepted. " + (result.status_sync === "verified" ? "Job status: "+result.job_status+"." : "⚑ Check job status.");
+            status.textContent = result.status_sync==='not_applicable' ? "Email accepted." : "Email accepted. " + (result.status_sync === "verified" ? "Job status: "+result.job_status+"." : "⚑ Check job status.");
             if(result.job_status==='Quote')status.textContent+=' ⚑ Estimate needed for the remaining work.';
             try{await refreshOpenDocumentTickets(doc.job_id||options.job?.id);}
             catch{status.textContent+=' Reopen the job to refresh the ticket.';}
@@ -17712,7 +17845,7 @@ function renderEmployeesView(fromAccounting=false) {
       const mismatch=String(error.message||error).includes('Linked job number mismatch');
       status.textContent = "Cannot send this document: " + String(error.message || error) +
         (mismatch ? '. The linked estimate/invoice PDF must be corrected and saved first.'
-          : '. Verify the saved job contact, PDF linkage, and Resend enablement.');
+          : '. Check the saved PDF and recipient in the email review.');
       if(mismatch){
         const edit=document.createElement('button');edit.type='button';edit.className='btn';
         edit.textContent='View/Edit Linked Document';
@@ -17761,8 +17894,8 @@ function renderEmployeesView(fromAccounting=false) {
           const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
           actions.append(buildButton('View/Edit',async()=>{
             try{
-              const job=await apiGetJob(item.job_id);
-              if(String(job?.id||'')!==String(item.job_id))throw Error('Job linkage not verified');
+              const job=item.job_id?await apiGetJob(item.job_id):null;
+              if(item.job_id && String(job?.id||'')!==String(item.job_id))throw Error('Job linkage not verified');
               const docs=await apiListDocuments();
               const doc=(docs||[]).find(d=>String(d.number||'').toUpperCase()===String(item.number||'').toUpperCase()&&String(d.type||'').toLowerCase()===item.kind);
               if(!doc)throw Error('Saved document not found');
@@ -18143,6 +18276,29 @@ function serializeDocItems(items, laborOnly) {
         {code:'FREIGHT', description:'Freight Surcharge', rate:0, kind:'fee', taxable:false, icon:'📦'},
       ];
       const filterCharges=q=>commonCharges.filter(p=>!q || `${p.code} ${p.description}`.toLowerCase().includes(q.toLowerCase()));
+      // Editor-only values. Document line items are also used for email and PDF output.
+      const costByPart=new Map();
+      function cachePart(part){if(part?.id)costByPart.set(String(part.id),Promise.resolve(part));}
+      function showLinePricing(tr,line){
+        const note=document.createElement('small');note.className='pds-private-pricing';tr.cells[1].append(note);
+        const id=String(line.catalog_part_id||'');
+        if(!id)return;
+        if(!costByPart.has(id)){
+          const lookup=apiListParts({q:line.code,limit:50}).then(rows=>rows.find(p=>String(p.id)===id)).catch(()=>null);
+          costByPart.set(id,lookup);
+        }
+        costByPart.get(id).then(part=>{
+          const cost=part?.supplier_rate;
+          function update(){
+            if(String(line.catalog_part_id||'')!==id){note.textContent='';return;}
+            const sell=Number(line.rate),basis=Number(cost);
+            const known=cost!=null && cost!=='' && Number.isFinite(basis);
+            note.textContent='Internal cost '+(known?'$'+money(basis):'unavailable')+' · Sell $'+money(sell)
+              +(known && sell>0?' · Gross margin '+((sell-basis)/sell*100).toFixed(1)+'%':'');
+          }
+          update();tr.addEventListener('input',update);
+        });
+      }
       function insertItem(data){
         const next=createDocLineItem(data);
         const blank=items.findIndex(it=>!String(it.code||'').trim() && !String(it.description||'').trim());
@@ -18150,7 +18306,7 @@ function serializeDocItems(items, laborOnly) {
         dom.partLookup.value=''; dom.partResults.replaceChildren(); renderItems();
       }
       function renderPartLookupResults(results,q=''){
-        currentPartResults=Array.isArray(results)?results:[];
+        currentPartResults=Array.isArray(results)?results:[];currentPartResults.forEach(cachePart);
         dom.partLookup.dataset.catalogPartId=q && currentPartResults.length===1 ? currentPartResults[0].id : '';
         dom.partResults.replaceChildren();
         const choices=[...filterCharges(q).map(p=>({item:p,charge:true})),...currentPartResults.slice(0,12).map(p=>({item:p,charge:false}))];
@@ -18171,9 +18327,10 @@ function serializeDocItems(items, laborOnly) {
         // Built-in charges can always be selected; catalog results come from the saved PDS Parts List.
         try{const parts=await apiListParts({q:q||'',limit:q?25:10});if(generation!==lookupGeneration || dom.partLookup.value.trim()!==q)return;renderPartLookupResults(parts,q);}catch{if(generation===lookupGeneration && dom.partLookup.value.trim()===q)renderPartLookupResults([],q);}
       }
-      function addPartToItems(part){if(part)dom.partLookup.dataset.catalogPartId=part.id||'';if(part)insertItem({catalog_part_id:part.id,code:part.Item||part.part_number||'',description:part.Description||part.description||'',qty:1,rate:Number(part.Price??part.price??0),kind:part.item_type==='service'?'service':'part',taxable:part.item_type!=='service'});}
+      function addPartToItems(part){cachePart(part);if(part)dom.partLookup.dataset.catalogPartId=part.id||'';if(part)insertItem({catalog_part_id:part.id,code:part.Item||part.part_number||'',description:part.Description||part.description||'',qty:1,rate:Number(part.Price??part.price??0),kind:part.item_type==='service'?'service':'part',taxable:part.item_type!=='service'});}
       attachPdsPartPicker(dom.partLookup,addPartToItems);
       function selectCatalogLine(line,part){
+        cachePart(part);
         Object.assign(line,createDocLineItem({catalog_part_id:part.id,code:part.Item||part.part_number||'',
           description:part.Description||part.description||'',qty:line.qty??1,rate:Number(part.Price??part.price??0),
           kind:part.item_type==='service'?'service':'part',taxable:part.item_type!=='service'}));
@@ -18198,7 +18355,7 @@ function serializeDocItems(items, laborOnly) {
           for(const choice of [...filterCharges(q).map(item=>({item,charge:true})),...catalog.slice(0,6).map(item=>({item,charge:false}))].slice(0,7)){
             const btn=document.createElement('button');btn.type='button';btn.className='pds-doc-suggestion';btn.setAttribute('role','option');
             btn.textContent=choice.charge?choice.item.description+' · $'+money(choice.item.rate):(choice.item.Item||'Part')+' — '+(choice.item.Description||'')+' · $'+money(choice.item.Price);
-            btn.onclick=()=>{if(choice.charge){Object.assign(line,createDocLineItem(choice.item));renderItems();}else selectCatalogLine(line,choice.item);};
+            btn.onclick=()=>{if(choice.charge){delete line.catalog_part_id;Object.assign(line,createDocLineItem(choice.item));renderItems();}else selectCatalogLine(line,choice.item);};
             results.append(btn);
           }
         },200);
@@ -18227,6 +18384,7 @@ function serializeDocItems(items, laborOnly) {
           if(event.key==='Escape'){event.preventDefault();const field=result.closest('td').querySelector('input');result.remove();field?.focus();}
           if(event.key==='ArrowDown'&&result.firstChild){event.preventDefault();(event.target.nextElementSibling?.matches('[role=option]')?event.target.nextElementSibling:result.firstChild).focus();}
         });
+        showLinePricing(tr,item);
         attachPdsPartPicker(tr.querySelector('[data-k="code"]'),part=>selectCatalogLine(item,part));
         if(ctx?.mosesOfficeDraft){
           const showLineTotal=()=>{tr.querySelector('[data-k="line_total"]').textContent=item.qty===null||item.rate===null?'Needs review':'$'+money(Number(item.qty)*Number(item.rate));};
@@ -19335,9 +19493,13 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const draw=()=>{list.replaceChildren();const q=search.value.trim().toLowerCase();const shown=records.filter(r=>fields.some(([k])=>String(r[k]||'').toLowerCase().includes(q)));
       for(const item of shown){const card=document.createElement('article');card.className='card';card.style.cssText='padding:12px;display:grid;gap:7px';const name=document.createElement('strong');name.textContent=item.name+(item.active===false?' · Inactive':'');const details=document.createElement('small');details.textContent=[item.vendor_type,item.trade,item.contact,item.phone].filter(Boolean).join(' · ');
         const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;gap:7px';const edit=document.createElement('button');edit.className='btn';edit.textContent='Edit';edit.onclick=()=>editor(item);
-        const view=document.createElement('button');view.className='btn';view.textContent='Details';const info=document.createElement('div');info.style.cssText='white-space:pre-wrap;font-size:13px';info.hidden=true;info.textContent=fields.filter(([k])=>item[k]).map(([k,label])=>label+': '+item[k]).join('\n');view.onclick=()=>{info.hidden=!info.hidden};
+        const view=document.createElement('button');view.className='btn';view.textContent='Details';view.onclick=()=>window.PDSOfficePanels(item.name,body=>{
+          const dl=document.createElement('dl');dl.className='pds654-details';
+          for(const [key,label] of fields){if(!item[key])continue;const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=item[key];line.append(dt,dd);dl.append(line);}
+          body.append(dl);
+        });
         const active=document.createElement('button');active.className='btn';active.textContent=item.active===false?'Reactivate':'Deactivate';active.onclick=async()=>{if(!confirm(active.textContent+' '+item.name+'?'))return;try{await fetchJSON('/pds-purchase-orders/service-vendors/'+encodeURIComponent(item.id)+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:item.active===false})});await refresh()}catch(err){status.textContent=err.message||String(err)}};
-        row.append(view,edit,active);card.append(name,details,row,info);list.append(card)}if(!shown.length)list.textContent='No matching vendors.'};
+        row.append(view,edit,active);card.append(name,details,row);list.append(card)}if(!shown.length)list.textContent='No matching vendors.'};
     const refresh=async()=>{try{records=(await fetchJSON('/pds-purchase-orders/service-vendors')).items||[];status.textContent=records.length+' vendors';draw()}catch(err){status.textContent='Vendor directory unavailable: '+(err.message||err)}};
     add.onclick=()=>editor(null);search.oninput=draw;await refresh();
   }
@@ -19437,19 +19599,35 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     }}];
   }
   async function renderPdsReceptionist(){
-    setWorkspace('Moses Receptionist');clearWorkspaceActions();
+    if(activePlatform!=='pds'||!['office','office_admin'].includes(currentUser?.role))return;
+    setNavActive(navReceptionist);setWorkspace('Receptionist Hub');clearWorkspaceActions();
     workspaceBody.innerHTML=`<section class="card pds-phone-desk">
       <button class="btn" data-back>← Business Hub</button>
-      <p role="status">Checking phone intake…</p>
+      <h3>Moses phone intake</h3><p role="status">Checking phone intake…</p>
       <details class="pds-phone-setup"><summary>Phone setup &amp; practice calls</summary><div>
         <p>Let your office phones ring first. Your carrier can confirm whether unanswered calls can forward to a Retell number. Choose a separate direct line for human transfers.</p>
         <p>Start with a browser rehearsal. Then call the pilot number from a phone to check transfers and voicemail.</p>
         <div class="pds-phone-links"><a class="btn" href="/pds-phone/starter.zip" download>Download starter kit</a><a href="https://dashboard.retellai.com/" target="_blank" rel="noopener">Open Retell ↗</a></div>
-      </div></details><h3>Recent confirmed calls</h3>
+      </div></details><details><summary>Practice a call</summary>
+      <form data-rehearsal><label>Caller’s message<textarea class="input" rows="3" required minlength="3" maxlength="2500" placeholder="Customer: Harbor Offices. Address: 200 Test Road. Issue: Main entry sticks."></textarea></label>
+      <button class="btn" type="submit">Preview readback</button><p data-readback role="status" style="white-space:pre-line"></p></form></details>
+      <h3>Recent confirmed calls</h3>
       <input class="input" type="search" data-find aria-label="Filter recent calls" placeholder="Find a customer or job number" hidden><div data-calls></div></section>`;
     const card=workspaceBody.firstElementChild;
     card.querySelector('[data-back]').onclick=renderEstimatePage;
     const status=card.querySelector('[role=status]');
+    const practice=card.querySelector('[data-rehearsal]');
+    practice.onsubmit=async event=>{
+      event.preventDefault();const output=practice.querySelector('[data-readback]'),button=practice.querySelector('button');
+      const names={customer:'Customer',address:'Jobsite',contact:'Caller',phone:'Callback',job_notes:'Service requested'};
+      button.disabled=true;output.textContent='Reading caller details…';
+      try{
+        const reply=await fetchJSON('/pds-phone/office-rehearsal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:practice.querySelector('textarea').value})});
+        const lines=Object.entries(reply.readback).map(([key,value])=>names[key]+' · '+value);
+        lines.push(reply.missing.length?'Ask for '+reply.missing.map(key=>names[key].toLowerCase()).join(', ')+'.':'Ready for caller confirmation.');
+        output.textContent=lines.join('\n')+'\nPractice only. No ticket created.';
+      }catch(error){output.textContent=error.message||'Practice unavailable.';}finally{button.disabled=false;}
+    };
     try{
       const info=await fetchJSON('/pds-phone/status');
       if(!card.isConnected)return;
@@ -22854,6 +23032,7 @@ function renderSaddlebackView() {
   if (navDataCenter) navDataCenter.addEventListener("click", renderDataCenterView);
   if (navAccounting) {const label=navAccounting.querySelector('span');if(label)label.textContent='Accounting Hub';}
   if (navAccounting) navAccounting.addEventListener("click", async () => { try { await fetchJSON("/accounting/lock", {method:"POST"}); } catch (e) { console.warn("Accounting lock",e); } await renderAccountingView("hub"); });
+  navReceptionist?.addEventListener("click",renderPdsReceptionist);
   if (navQuickBooks) navQuickBooks.addEventListener("click", renderQuickBooksHub);
   if (navPayroll) navPayroll.addEventListener("click", () => renderPayrollView());
   if (navEmployees) navEmployees.addEventListener("click", renderEmployeesView);

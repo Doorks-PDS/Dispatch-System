@@ -135,17 +135,18 @@ def review_token(check):
 
 def saved_settings(db, record, ledger, kind, check, values):
     run = items.status(record).get("run")
-    if not run or any((line.get("match") or {}).get("reason") not in ("Previously used", "Approved catalog link") for line in values["lines"]):
+    if not run or any(not ((line.get("match") or {}).get("reason") in ("Previously used", "Approved catalog link")
+                           or (line.get("match") or {}).get("verified_code")) for line in values["lines"]):
         return None
     scope = directory.company_scope(record)
-    candidates = [
+    history = [
         post for post in ledger["items"].values()
         if post.get("state") == "created" and post.get("txn") and post.get("reference")
         and post.get("scope") == scope and post.get("kind") == kind
-        and post.get("check", {}).get("party") == check["party"]
     ]
+    candidates = [post for post in history if post.get("check", {}).get("party") == check["party"]]
     if kind == "supplier_po":
-        return {} if candidates else None
+        return {} if candidates or all(line["match"].get("id") for line in values["lines"]) else None
     payers = db.execute("SELECT COUNT(*) FROM links WHERE company=? AND kind='customers' AND remote=?",
                         (scope, check["party"])).fetchone()[0]
     if payers > 1:
@@ -154,11 +155,15 @@ def saved_settings(db, record, ledger, kind, check, values):
 
     settings = set()
     flags = {line["taxable"] for line in values["lines"]}
+    # These two verified Desktop names are company-wide. A non-taxable invoice
+    # can reuse them for another matched payer without inferring any tax rate.
+    if flags == {False} and not candidates and payers <= 1:
+        candidates = history
     for prior in candidates:
         old = prior["values"]
         if old.get("source_terms", old.get("terms", "")) != values["terms"]:
             continue
-        if {line.get("taxable") for line in old["lines"]} != flags:
+        if not flags.issubset({line.get("taxable") for line in old["lines"]}):
             continue
         tax_name = tax_id = ""
         if True in flags:
@@ -180,7 +185,7 @@ def saved_settings(db, record, ledger, kind, check, values):
             tax_name = tax["name"]
         if False in flags and not old.get("exempt_code"):
             continue
-        settings.add((old.get("terms", ""), tax_name, tax_id, old.get("taxable_code", ""), old.get("exempt_code", "")))
+        settings.add((old.get("terms", ""), tax_name, tax_id, old.get("taxable_code", "") if True in flags else "", old.get("exempt_code", "") if False in flags else ""))
     if len(settings) != 1:
         return None
     return dict(zip(("terms", "tax_item", "tax_item_id", "taxable_code", "exempt_code"), settings.pop()))
@@ -609,7 +614,7 @@ def add_xml(post, seq):
     add_text(doc, "IsToBeEmailed", "false")
     if invoice:
         ref(doc, "CustomerSalesTaxCodeRef", ids.get("taxable_code") or ids["exempt_code"])
-    if values.get("references"):
+    if values.get("references") or (invoice and values.get("job")):
         if values["job"] and len(values["job"]) <= (29 if invoice else 25):
             add_text(doc, "Other" if invoice else "Other1", values["job"])
         if not invoice and len(post["number"]) <= 29:
@@ -627,6 +632,17 @@ def add_xml(post, seq):
         add_text(item, "Rate", format(rate, ".2f") if rate == rate.quantize(CENT) else line["rate"])
         if invoice:
             ref(item, "SalesTaxCodeRef", ids["taxable_code" if line["taxable"] else "exempt_code"])
+    if invoice:
+        # Description-only lines carry no price, quantity or item mapping.
+        refs = [f'Doorks invoice {post["number"]}']
+        if values.get("job"):
+            refs.append(f'Work order / job {values["job"]}')
+        body = " · ".join(refs)
+        if values.get("work", "").strip():
+            body += "\n" + values["work"].strip()
+        for offset in range(0, len(body), 4095):
+            note = ET.SubElement(doc, "InvoiceLineAdd")
+            add_text(note, "Desc", text_field(body[offset:offset+4095], 4095, "invoice description"))
     for field in [
         "TxnID",
         "RefNumber",

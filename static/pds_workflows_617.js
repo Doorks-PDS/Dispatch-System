@@ -59,12 +59,24 @@
     }
     return {ready, recipients, reasons, needsOptIn:optIn.length>0, headline, button, canSend};
   }
+  function foldButton(label, content) {
+    const button=node('button',label,'btn crew-fold');
+    content.id ||= 'crew-'+crypto.randomUUID();
+    button.setAttribute('aria-controls',content.id);
+    function expand(open) {
+      content.hidden=!open;
+      button.setAttribute('aria-expanded',String(open));
+    }
+    expand(false);
+    button.onclick=()=>expand(content.hidden);
+    return button;
+  }
   function reminders(api, getDay, getVisit, setDay) {
     const bulk = !getVisit;
-    const host = node(bulk ? 'div' : 'details', '', 'pds-reminder-picker');
+    const host = node('div', '', 'pds-reminder-picker');
     const dialog = bulk ? node('dialog', '', 'crew-review-dialog') : null;
-    const active = () => bulk ? dialog.open : host.open;
-    const launch = bulk ? node('button', 'Review crew schedules', 'btn crew-review-launch') : null;
+    const active = () => bulk ? dialog.open : !panel.hidden;
+    const launch = node('button', bulk ? 'Review crew schedules' : 'Notify technicians', 'btn crew-review-launch');
     const panel = node('div', '', 'pds-reminder-composer');
     if (bulk) {
       dialog.setAttribute('aria-label', 'Review crew schedules');
@@ -76,7 +88,11 @@
       launch.setAttribute('aria-haspopup', 'dialog');
       host.append(launch, dialog);
     } else {
-      host.append(node('summary', 'Staff reminder', 'btn'), panel);
+      panel.hidden=true;
+      panel.id='notify-'+crypto.randomUUID();
+      launch.setAttribute('aria-controls',panel.id);
+      launch.setAttribute('aria-expanded','false');
+      host.append(launch,panel);
     }
 
     const form = node('fieldset');
@@ -90,69 +106,111 @@
     date.type = 'date';
     date.value = getDay ? getDay() : reminderDay();
     date.setAttribute('aria-label', 'Crew reminder date');
-    const channels = node('select');
-    channels.setAttribute('aria-label', 'Reminder delivery');
-    for (const [label, value] of [['Email','email'], ['Text','sms'], ['Email + text','both']])
-      channels.add(new Option(label, value));
-    channels.value = bulk ? crewChannel : 'both';
-    if (bulk) options.append(field('Schedule date', date));
-    options.append(field('Send by', channels));
-
-    const summary = node('div', '', 'crew-review-summary');
+    const channels=node('div','','crew-channel-picker');
+    channels.setAttribute('role','group');channels.setAttribute('aria-label','Reminder delivery');
+    let channel=bulk ? crewChannel : 'both';
+    function setChannel(value) {
+      channel=value;
+      for(const btn of channels.children)btn.setAttribute('aria-pressed',String(btn.value===value));
+    }
+    for(const [label,value] of [['Email','email'],['Text','sms'],['Both','both']]){
+      const btn=node('button',label,'btn');btn.value=value;
+      btn.onclick=()=>{if(value===channel)return;setChannel(value);if(bulk)crewChannel=value;refreshView();};
+      channels.append(btn);
+    }
+    setChannel(channel);
+    if(bulk)options.append(field('Schedule date',date));
+    options.append(channels);
+    const summary=node('div','','crew-review-summary');
     summary.setAttribute('role','status');
-    const delivery = node('details', '', 'crew-review-delivery');
-    const deliveryList = node('div');
-    delivery.append(node('summary', 'Delivery details'), deliveryList);
-    const customize = node('details', '', 'reminder-customize');
-    const audienceLabel = node('summary', 'Recipients & quick note');
-    const people = node('fieldset', '', 'reminder-people');
-    const message = node('textarea');
-    message.rows = 1;
-    message.maxLength = 600;
-    message.placeholder = 'Pick up the hinges at the shop before your first stop.';
-    customize.append(audienceLabel, people, field('Quick note (optional)', message));
-    const preview = node('details', '', 'reminder-preview');
-    const examples = node('div');
-    preview.append(node('summary', 'Preview messages'), examples);
+    const delivery=node('section','','crew-review-delivery'),deliveryList=node('div');
+    delivery.append(foldButton('Delivery status',deliveryList),deliveryList);
+    const customize=node('section','','reminder-customize');
+    const people=node('fieldset','','reminder-people');
+    const audienceLabel=foldButton('Recipients & individual notes',people);
+    customize.append(audienceLabel,people);
+    const message=node('textarea');message.rows=2;message.maxLength=600;
+    message.placeholder=bulk?'Note for everyone selected':'Note for this visit';
+    const commonNote=field(bulk?'Message for everyone selected':'Message for the assigned crew',message);
+    const visitsBox=node('section','','crew-stop-list');
+    const preview=node('section','','reminder-preview'),examples=node('div');
+    preview.append(foldButton('Preview messages',examples),examples);
     const actions = node('div', '', 'crew-review-actions');
     const send = node('button', 'Checking…', 'btn btn-orange');
     const refresh = node('button', 'Refresh', 'btn');
     send.disabled = true;
     actions.append(send, refresh);
-    form.append(options, summary, delivery, customize, preview, actions);
+    const rosterNotice=node('div','','crew-review-reasons');rosterNotice.setAttribute('role','status');rosterNotice.hidden=true;
+    form.append(options,summary,rosterNotice,commonNote,visitsBox,customize,preview,delivery,actions);
     panel.append(form);
 
     let revision=0, timer, scopeKey, selected=null, roster=[], draft=null, sending=false;
     function scope() {
       return {day:getDay ? getDay() : date.value, ...(getVisit ? getVisit() : {})};
     }
+    const personalNotes=new Map();
+    const visitNotes=new Map();
+    let shownRoster='',shownVisits='',groups=[];
     function payload() {
       const {day, job_id, visit_id} = scope();
-      return {day, job_id, visit_id, channels:channels.value === 'both' ? ['email','sms'] : [channels.value],
-        recipient_ids:selected === null ? null : [...selected], quick_message:message.value.trim()};
+      return {day, job_id, visit_id, channels:channel === 'both' ? ['email','sms'] : [channel],
+        visit_notes:Object.fromEntries(groups.filter(g=>selected===null || g.people.some(id=>selected.has(id))).map(g=>[g.id,visitNotes.get(g.id)?.trim()]).filter(([,note])=>note)),
+        recipient_ids:selected === null ? null : [...selected], quick_message:message.value.trim(),
+        personal_notes:Object.fromEntries(roster.filter(p=>selected===null||selected.has(p.id)).map(p=>[p.id,personalNotes.get(p.id)?.trim()]).filter(([,note])=>note))};
     }
     function dayName(day) {
       return new Date(day+'T12:00:00Z').toLocaleDateString('en-US', {timeZone:'UTC',weekday:'short',month:'short',day:'numeric'});
     }
+    function showVisits() {
+      if(!bulk)return;
+      const visible=groups.filter(g=>selected===null || g.people.some(id=>selected.has(id)));
+      const names=new Map(roster.map(p=>[p.id,p.name]));
+      const rows=visible.map(g=>[g,g.people.filter(id=>selected===null || selected.has(id)).map(id=>names.get(id)||id)]);
+      const version=JSON.stringify(rows);
+      if(version===shownVisits)return;
+      shownVisits=version;
+      visitsBox.replaceChildren();
+      if(rows.length)visitsBox.append(node('h4','Notes by job'));
+      for(const [g,crew] of rows){
+        const card=node('article','','crew-stop-card'),caption=node('div','','crew-stop-info');
+        caption.append(node('strong',[g.customer,g.number].filter(Boolean).join(' · ')||'Visit'),
+          node('span',crew.join(' + ')));
+        if(g.address)caption.append(node('small',g.address));
+        const note=node('textarea');note.rows=2;note.maxLength=600;note.value=visitNotes.get(g.id)||'';
+        note.setAttribute('aria-label','Visit note for '+g.customer+' '+g.number);
+        const btn=foldButton(note.value?'Edit note':'Add note',note);
+        note.oninput=()=>{visitNotes.set(g.id,note.value);btn.textContent=note.value.trim()?'Edit note':'Add note';queuePreview(240);};
+        card.append(caption,btn,note);visitsBox.append(card);
+      }
+    }
     function showPeople(items) {
       const focused = document.activeElement?.dataset?.recipient;
       const chosen = selected === null ? new Set(items.map(p=>p.id)) : selected;
-      audienceLabel.textContent = 'Recipients (' + chosen.size + ') & quick note';
+      audienceLabel.textContent = 'Recipients & individual notes (' + chosen.size + ')';
+      const version=JSON.stringify(items.map(p=>[p.id,p.name,chosen.has(p.id)]));
+      if(shownRoster===version)return;
+      shownRoster=version;
       people.replaceChildren(node('legend', 'Assigned staff'));
       if (items.length > 1) {
         const all = items.every(p => chosen.has(p.id));
         const toggle = node('button', all ? 'Clear selection' : 'Select all', 'btn');
-        toggle.onclick = () => { selected = all ? new Set() : null; showPeople(items); queuePreview(); };
+        toggle.onclick = () => { selected = all ? new Set() : null; showPeople(items); showVisits(); queuePreview(); };
         people.append(toggle);
       }
       for (const p of items) {
         const box=node('input');
         box.type='checkbox'; box.checked=chosen.has(p.id); box.dataset.recipient=p.id;
-        const label=node('label'); label.append(box, document.createTextNode(p.name)); people.append(label);
+        const entry=node('div','','crew-person'),label=node('label');
+        label.append(box,document.createTextNode(p.name));entry.append(label);people.append(entry);
+        if(chosen.has(p.id)){
+          const note=node('input');note.type='text';note.maxLength=600;note.className='input';
+          note.setAttribute('aria-label','Note for '+p.name);note.placeholder='Individual note';note.value=personalNotes.get(p.id)||'';
+          note.oninput=()=>{personalNotes.set(p.id,note.value);queuePreview(240);};entry.append(note);
+        }
         box.onchange=()=>{
           selected = new Set(chosen);
           if (box.checked) selected.add(p.id); else selected.delete(p.id);
-          showPeople(items); queuePreview();
+          showPeople(items); showVisits(); queuePreview();
         };
         if (focused === p.id) box.focus();
       }
@@ -166,7 +224,6 @@
       summary.replaceChildren(node('strong', headline));
       for (const names of view.recipients) summary.append(node('div', names, 'crew-ready-names'));
       if (rows.some(r=>r.channel==='email')) {
-        summary.append(node('div','Each technician receives their own schedule. Reception receives a copy.'));
         for (const r of rows.filter(r=>r.channel==='email' && !['Already submitted','Ready','Submitted'].includes(r.status))) {
           summary.append(node('div',r.employee+' · '+r.status,'crew-review-reasons'));
         }
@@ -176,7 +233,7 @@
       if (view.reasons.length) summary.append(node('div', view.reasons.join(' · '), 'crew-review-reasons'));
       deliveryList.replaceChildren();
       if (rows.some(r=>r.submitted_at)) {
-        deliveryList.append(node('p','Submission times show when the provider accepted a reminder. Inbox and handset delivery are unconfirmed.'));
+        deliveryList.append(node('p','Times shown are provider acceptance times.'));
       }
       if (view.needsOptIn) {
         const number = result.opt_in_number || 'the PDS texting number';
@@ -201,8 +258,9 @@
           item.append(node('span',text));
           if (r.contact_label) item.append(node('small',r.contact_label));
           if (r.provider_reference) {
-            const reference=node('details');
-            reference.append(node('summary','Provider reference'),node('code',r.provider_reference));
+            const reference=node('div');
+            const code=node('code',r.provider_reference);
+            reference.append(foldButton('Provider reference',code),code);
             item.append(reference);
           }
           line.append(item);
@@ -211,7 +269,13 @@
       }
       delivery.hidden = !rows.length;
       examples.replaceChildren();
-      for (const row of view.ready) examples.append(node('strong',row.employee+' · '+channelLabel(row.channel)), node('pre',row.text));
+      for (const row of view.ready) {
+        const message=node('article','','crew-message'),body=node('pre',row.text);
+        const btn=foldButton(row.employee+' · '+channelLabel(row.channel),body);
+        message.append(btn,body);
+        if(view.ready.length===1)btn.click();
+        examples.append(message);
+      }
       preview.hidden = !view.canSend;
       send.disabled = !view.canSend;
       send.textContent = view.button;
@@ -235,11 +299,12 @@
         const result = await post(api,'/pds-schedule-notifications/staff/reminder-preview',data);
         if (version!==revision || !active()) return;
         roster=result.recipients;
-        showPeople(roster);
+        groups=result.visit_groups||[];
+        showPeople(roster);showVisits();
         const ready=showResults(result,false);
         if (ready.length) {
           // Ticket and quick-note sends bind the exact staff shown in this review.
-          if (data.recipient_ids===null && (data.job_id || data.quick_message)) data.recipient_ids=roster.map(p=>p.id);
+          if (data.recipient_ids===null && (data.job_id || data.quick_message || Object.keys(data.personal_notes).length || Object.keys(data.visit_notes).length)) data.recipient_ids=roster.map(p=>p.id);
           draft={...data,fingerprint:result.fingerprint,approved_deliveries:ready.map(r=>[r.person_id,r.channel])};
         }
       } catch (error) {if (version===revision && active()) reportError(error);}
@@ -250,15 +315,24 @@
     }
     // If the schedule changed, keep only the explicitly chosen people who are still assigned.
     async function refreshView() {
-      if (selected===null || !active() || sending) {queuePreview(); return;}
+      if (!active() || sending || (selected===null && !visitNotes.size)) {queuePreview(); return;}
       const version=invalidate('Checking recipients…');
       const current=scope();
       if (current.error || !current.day) {summary.textContent=current.error || 'Choose a schedule date.';return;}
       try {
         const result=await post(api,'/pds-schedule-notifications/staff/reminder-preview',
-          {...payload(),recipient_ids:null,quick_message:''});
+          {...payload(),recipient_ids:null,quick_message:'',personal_notes:{},visit_notes:{}});
         if (version!==revision || !active()) return;
-        selected=new Set(result.recipients.filter(p=>selected.has(p.id)).map(p=>p.id));
+        if(selected)selected=new Set(result.recipients.filter(p=>selected.has(p.id)).map(p=>p.id));
+        const previous=groups;
+        groups=result.visit_groups||[];
+        const currentIds=new Set(groups.map(g=>g.id));
+        const changed=previous.filter(g=>visitNotes.get(g.id)?.trim() && !currentIds.has(g.id));
+        if(changed.length){
+          rosterNotice.hidden=false;
+          rosterNotice.textContent='Crew or visit changed. Recheck notes for '+changed.map(g=>[g.customer,g.number].filter(Boolean).join(' ')).join(', ')+'.';
+        }
+        for(const id of visitNotes.keys())if(!currentIds.has(id))visitNotes.delete(id);
         queuePreview();
       } catch (error) {if (version===revision && active()) reportError(error);}
     }
@@ -270,13 +344,17 @@
         launch.textContent=current.day ? label+' · '+dayName(current.day) : label;
       }
       if (key===scopeKey) return;
-      scopeKey=key;selected=null;roster=[];message.value='';customize.open=false;preview.open=false;delivery.open=false;
+      scopeKey=key;selected=null;roster=[];groups=[];personalNotes.clear();visitNotes.clear();
+      shownRoster='';shownVisits='';visitsBox.replaceChildren();message.value='';rosterNotice.hidden=true;
+      for(const button of [audienceLabel,preview.firstChild,delivery.firstChild]){
+        if(button.getAttribute('aria-expanded')==='true')button.click();
+      }
       showPeople(roster);queuePreview();
     };
     host.refreshSchedule=()=>{if (JSON.stringify(scope())!==scopeKey) host.syncScope(); else refreshView();};
     function openReview() {
       if (bulk && !getDay) date.value=reminderDay();
-      if (bulk) channels.value=crewChannel;
+      if (bulk) setChannel(crewChannel);
       host.refreshSchedule();
     }
     if (bulk) {
@@ -284,7 +362,10 @@
       dialog.onclose=()=>{if (!dialog.open) invalidate('');};
       host.syncScope();
     } else {
-      host.ontoggle=()=>{if(host.open) openReview(); else invalidate('');};
+      launch.onclick=()=>{
+        panel.hidden=!panel.hidden;launch.setAttribute('aria-expanded',String(!panel.hidden));
+        if(panel.hidden)invalidate('');else openReview();
+      };
     }
     date.onchange=()=>{
       if (date.value) {
@@ -295,7 +376,6 @@
       }
       host.syncScope();
     };
-    channels.onchange=()=>{if (bulk) crewChannel=channels.value; refreshView();};
     message.oninput=()=>queuePreview(220);
     refresh.onclick=refreshView;
     send.onclick=async()=>{
@@ -306,7 +386,10 @@
       try {
         const result=await post(api,'/pds-schedule-notifications/staff/remind',approved);
         if (version===revision && active()) {
-          if (result.results.some(row=>row.status==='Submitted')) message.value='';
+          if(result.results.length && result.results.every(row=>['Submitted','Already submitted'].includes(row.status))){
+            personalNotes.clear();visitNotes.clear();message.value='';
+            shownRoster='';shownVisits='';showPeople(roster);showVisits();
+          }
           showResults(result,true);
         }
       } catch (error) {if (version===revision && active()) reportError(error);}
@@ -374,5 +457,5 @@
   function stopOrder(value){
     const input=node('input','','input');input.type='number';input.min='1';input.max='99';input.step='1';input.placeholder='Optional';input.value=value||'';input.setAttribute('aria-label','Stop order');return input;
   }
-  window.PdsWork617={reminders,deliveryReview,reminderDay,timecard,scopes,stopOrder};
+  window.PdsWork617={foldButton,reminders,deliveryReview,reminderDay,timecard,scopes,stopOrder};
 })();

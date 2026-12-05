@@ -53,9 +53,10 @@ def test_uploaded_estimate_uses_printed_total_and_exact_site(desk):
     for y,line in [(640,'Subtotal $100.00'),(620,'Sales tax $8.00'),(600,'Total $108.00')]:
         pdf.drawString(40,y,line)
     pdf.save()
-    metadata=dict(document_type='estimate',library_scope='business',source='external',
+    metadata=dict(id='external-fixture',document_type='estimate',library_scope='business',source='external',
                   job_number=sites[1]['job_number'],document_number='QB501',attachment='estimate.pdf')
     document_vault.write(index,[metadata])
     rows=queue.listing(request,'','dispatch',0,5)['items']
     assert rows[0]['id']==sites[1]['id'] and rows[0]['estimate_total']==108
+    assert rows[0]['estimate_sources']==[{'number':'QB501','url':'/document-vault/pds/external-fixture/file?inline=true'}]
     assert 'estimate_total' not in rows[1]

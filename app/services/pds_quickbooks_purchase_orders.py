@@ -128,11 +128,12 @@ def _row(po, jobs):
     # vendor, quantities, shipping, status, tracking or job invalidates stage.
     source_digest = hashlib.sha256(json.dumps(po, sort_keys=True, default=str).encode()).hexdigest()
     row['fingerprint'] = hashlib.sha256(json.dumps({'row': row, 'source_digest': source_digest}, sort_keys=True).encode()).hexdigest()
+    row['can_prepare_without_email'] = normalized == 'draft' and len(reasons) == 1 and reasons[0].startswith('PO must be ordered')
     row['desktop_references'] = qb.desktop_references(job, po, invoice=False)
     return row
 
 
-def _rows(request):
+def _rows(request, *, handoffs=None):
     jobs = request.app.state.calendar_store.list_jobs()
     if not isinstance(jobs, list):
         raise HTTPException(503, 'Saved PDS jobs unavailable')
@@ -149,7 +150,15 @@ def _rows(request):
     numbers = [r['number'] for r in rows if r]
     if len(numbers) != len(set(numbers)):
         raise HTTPException(409, 'Duplicate supplier PO numbers require office reconciliation')
-    return {r['number']: r for r in rows if r is not None}
+    result = {r['number']: r for r in rows if r is not None}
+    if handoffs is None:
+        handoffs = qb._load(_path(request))['items']
+    for number, row in result.items():
+        entry = handoffs.get(number) or {}
+        if (row['can_prepare_without_email'] and entry.get('basis') == 'office_confirmed_order'
+                and entry.get('fingerprint') == row['fingerprint']):
+            row.update(ready=True, needs_review=[], can_prepare_without_email=False, prepared_without_email=True)
+    return result
 
 
 def preview(request):

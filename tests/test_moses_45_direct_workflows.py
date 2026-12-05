@@ -36,8 +36,8 @@ def test_specific_draft_requires_a_click_and_prepares_exact_record():
 
 
 def test_customer_directory_index_and_initial_render_limit():
-    assert 'const contactsByCompany=new Map()' in APP
-    assert 'const related=contactsByCompany.get(normalized(company))||[]' in APP
+    assert 'byId.get(customer.id)' in APP
+    assert 'counts.get(normalized(company))===1' in APP
     assert 'matched++;if(shown++>=60)continue' in APP
     assert 'Search to find any customer or contact.' in APP
 

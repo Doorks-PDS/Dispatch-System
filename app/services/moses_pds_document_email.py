@@ -274,41 +274,49 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
     raw = issued_path.read_bytes()
     if not raw.startswith(b'%PDF') or not raw:
         raise HTTPException(409, 'Saved PDF is invalid')
-    jobs = request.app.state.calendar_store.list_jobs()
-    if not isinstance(jobs, list):
-        raise HTTPException(503, 'PDS jobs cannot be verified')
     doc_job_id = str(doc.get('job_id') or '').strip()
     doc_job_num = str(doc.get('job_number') or '').strip()
-    if not doc_job_id and not doc_job_num:
-        raise HTTPException(409, 'Document has no verified job linkage')
-    matched = [j for j in jobs if isinstance(j, dict) and (
-        (doc_job_id and str(j.get('id') or '') == doc_job_id) or
-        (not doc_job_id and doc_job_num and str(j.get('job_number') or '').casefold() == doc_job_num.casefold()))]
-    if len(matched) != 1:
-        raise HTTPException(409, 'Document must link to one unique PDS job')
-    job = matched[0]
-    # Reject stale job links and mismatched customer names; do not send a PDF
-    # about one account to a contact selected from another account.
-    if doc_job_num and str(job.get('job_number') or '').casefold() != doc_job_num.casefold():
-        raise HTTPException(409, 'Linked job number mismatch')
-    if doc.get('customer_id') and job.get('customer_id') and doc['customer_id'] != job['customer_id']:
-        raise HTTPException(409, 'Document and job link to different customer accounts')
-    doc_customer = str(doc.get('customer') or '').strip().casefold()
-    job_customer = str(job.get('customer') or job.get('customer_name') or '').strip().casefold()
-    if not doc_customer or not job_customer or ' '.join(doc_customer.split()) != ' '.join(job_customer.split()):
-        raise HTTPException(409, 'Document customer and job customer require review')
+    standalone = not (doc_job_id or doc_job_num)
+    if standalone:
+        if not _message_value(doc.get('customer'), 'customer name'):
+            raise HTTPException(409, 'Save a customer name on the document before emailing.')
+        if str(doc.get('platform') or doc.get('workspace') or 'pds').lower() != 'pds':
+            raise HTTPException(409, 'Only saved PDS documents can be emailed here.')
+        job = {}
+    else:
+        jobs = request.app.state.calendar_store.list_jobs()
+        if not isinstance(jobs, list):
+            raise HTTPException(503, 'PDS jobs cannot be verified')
+        matched = [j for j in jobs if isinstance(j, dict) and (
+            (doc_job_id and str(j.get('id') or '') == doc_job_id) or
+            (not doc_job_id and doc_job_num and str(j.get('job_number') or '').casefold() == doc_job_num.casefold()))]
+        if len(matched) != 1:
+            raise HTTPException(409, 'Document must link to one unique PDS job')
+        job = matched[0]
+        # Reject stale job links and mismatched customer names; do not send a PDF
+        # about one account to a contact selected from another account.
+        if doc_job_num and str(job.get('job_number') or '').casefold() != doc_job_num.casefold():
+            raise HTTPException(409, 'Linked job number mismatch')
+        if doc.get('customer_id') and job.get('customer_id') and doc['customer_id'] != job['customer_id']:
+            raise HTTPException(409, 'Document and job link to different customer accounts')
+        doc_customer = str(doc.get('customer') or '').strip().casefold()
+        job_customer = str(job.get('customer') or job.get('customer_name') or '').strip().casefold()
+        if not doc_customer or not job_customer or ' '.join(doc_customer.split()) != ' '.join(job_customer.split()):
+            raise HTTPException(409, 'Document customer and job customer require review')
     recipient = _email(job.get('contact_email') or job.get('email') or job.get('customer_email'))
     # Only a saved site contact or the account's primary mailbox defaults an estimate.
     # Other contacts are offered for explicit selection during the delivery review.
     account = {}
     crm = getattr(request.app.state, 'crm_store', None)
     customer_id = doc.get('customer_id') or job.get('customer_id')
-    if crm and customer_id and job.get('customer_id') == customer_id:
+    if crm and customer_id and (standalone or job.get('customer_id') == customer_id):
         matches = [c for c in crm.list_customers() if c.get('id') == customer_id]
         if len(matches) == 1:
             account = matches[0]
-    allow_empty = billing_review is not None and kind == 'invoice'
-    if allow_empty:
+            if standalone and ' '.join(str(account.get('company_name') or '').casefold().split()) != ' '.join(doc['customer'].casefold().split()):
+                raise HTTPException(409, 'Verify the saved customer name and account on this document.')
+    allow_empty = billing_review is not None and (standalone or kind == 'invoice')
+    if billing_review is not None and kind == 'invoice':
         current = account.get('invoice_email') or ''
         site = job.get('invoice_email') or ''
         billing_review.update(customer_id=account.get('id') or '', current=current,
@@ -325,7 +333,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
     mail = identity('pds', kind)
     if mail['issues']:
         raise HTTPException(503, '; '.join(mail['issues']))
-    options = _customer_contact_choices(request, doc['customer'], job)
+    options = _customer_contact_choices(request, doc['customer'], {'customer_id':customer_id} if standalone else job)
     known = {x['email'].casefold() for x in options}
     if recipients is not None and not isinstance(recipients, dict):
         raise HTTPException(422, 'Invalid recipient selection')
@@ -350,10 +358,10 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
         if any(x.casefold() not in known for x in to_list) or any(x.casefold() not in known | {archive} | {v.casefold() for v in saved_cc} for x in cc_list):
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
-    content = _email_content(kind, qb_number or str(doc['number']), customer, job)
+    content = _email_content(kind, qb_number or str(doc['number']), customer, {'address': doc.get('service_address')} if standalone else job)
     from app.services import pds_customer_portal as portal
-    invitation=portal.email_fields(request,doc,job,to_list)
-    if portal.origin():
+    if not standalone and portal.origin():
+        invitation=portal.email_fields(request,doc,job,to_list)
         content.update(invitation)
         content['text']+='\n\nCustomers with a registered PDS email can view work orders and issued documents here: '+portal.origin()+'/pds-portal'
         if not invitation:
@@ -374,7 +382,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             followup['covers_followup'] = True
     if kind == 'invoice' and doc.get('invoice_purpose') == 'materials_deposit':
         followup['invoice_purpose'] = 'materials_deposit'
-    return {**followup, **({'accounting_source_hash': desktop.source_hash('invoice', doc)} if kind == 'invoice' else {}),
+    return {**({'standalone':True, 'document_customer_id':customer_id or ''} if standalone else {}), **followup, **({'accounting_source_hash': desktop.source_hash('invoice', doc)} if kind == 'invoice' else {}),
             **({'quickbooks_number': qb_number, 'source_pdf_sha256': hashlib.sha256(pdf_path.read_bytes()).hexdigest()} if qb_number else {}),
             **({'tax_record': tax_record} if tax_record else {}),
             'workspace': 'pds', 'kind': kind, 'number': str(doc['number']),
@@ -406,14 +414,15 @@ def confirm_billing(request, number, customer_id, email, expected):
 
 def preview(request, kind, number):
     billing = {}
-    snap = (_snapshot(request, kind, number, billing_review=billing) if kind == 'invoice'
-            else _snapshot(request, kind, number))
+    snap = _snapshot(request, kind, number, billing_review=billing)
     choices = []
     if snap.get('customer') and snap.get('job_id') and getattr(request, 'app', None):
         job = next((j for j in request.app.state.calendar_store.list_jobs()
                     if str(j.get('id') or '') == snap['job_id']), None)
         if job:
             choices = _customer_contact_choices(request, snap['customer'], job)
+    elif snap.get('standalone'):
+        choices = _customer_contact_choices(request, snap['customer'], {'customer_id':snap['document_customer_id']})
     staff_choices, staff_warning = [], ''
     try:
         staff_choices = _staff_contact_choices(request)
@@ -470,13 +479,18 @@ def active_pending(request, rows):
     pending=[row for row in rows if row.get('state')=='pending']
     if not pending:
         return []
-    jobs=job_index(request,[row.get('snapshot',{}) for row in pending])
+    linked=[row['snapshot'] for row in pending if row.get('snapshot',{}).get('job_id')]
+    jobs=job_index(request,linked) if linked else {}
     sent={(r.get('snapshot',{}).get('kind'),r.get('snapshot',{}).get('number')) for r in rows if r.get('state') in {'sending','sent','uncertain'}}
     active=[]
     for row in pending:
         snap=row.get('snapshot',{})
         job=jobs.get(str(snap.get('job_id')))
-        if not job or (snap.get('kind'),snap.get('number')) in sent:
+        if (snap.get('kind'),snap.get('number')) in sent:
+            continue
+        if not job:
+            if snap.get('standalone') and not snap.get('job_id'):
+                active.append(row)
             continue
         status=str(job.get('status') or '').strip().casefold()
         if status in {'cancelled','canceled'}:
@@ -747,18 +761,21 @@ def decide(request, proposal_id, approve):
         _save(path, rows)
         # The email was already accepted. Never attempt another send if status
         # synchronization fails; show the follow-up rather than claiming success.
-        try:
-            from contextlib import nullcontext
-            from app.services.file_transaction import file_transaction
-            calendar_path = getattr(request.app.state.calendar_store, 'path', None)
-            with file_transaction(calendar_path) if calendar_path else nullcontext():
-                job_status = _sync_sent_document_status(request, snap)
-            row['job_status'] = job_status
-            row['status_sync'] = 'verified'
-        except Exception:
-            import logging
-            logging.getLogger(__name__).exception('PDS document sent but job status sync failed')
-            row['status_sync'] = 'needs_review'
+        if snap.get('standalone'):
+            row['status_sync'] = 'not_applicable'
+        else:
+            try:
+                from contextlib import nullcontext
+                from app.services.file_transaction import file_transaction
+                calendar_path = getattr(request.app.state.calendar_store, 'path', None)
+                with file_transaction(calendar_path) if calendar_path else nullcontext():
+                    job_status = _sync_sent_document_status(request, snap)
+                row['job_status'] = job_status
+                row['status_sync'] = 'verified'
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('PDS document sent but job status sync failed')
+                row['status_sync'] = 'needs_review'
         _save(path, rows)
     result = {'state': 'sent', 'sent': True, 'provider_message_id': provider_id,
               'delivery_status': 'accepted_by_provider', 'status_sync': row['status_sync'],

@@ -494,6 +494,10 @@ def standalone_requested(task, message, open_job, request=None):
     customer_first = re.search(r"\b(?:estimate|quote|proposal) for (?!this |that |the job |job |ticket )(.+?)\s+to\s+" + WORK + r"\b", message, re.I)
     if not open_job and not task.get("job") and not schedule.NUMBER.search(message) and (named_scope_estimate(message, request) or customer_first):
         return True
+    if (request is None or request.state.auth_role in {"office","office_admin"}) and not (open_job or task.get("job") or schedule.NUMBER.search(message) or schedule.DAY.search(message)):
+        named = re.search(r"\b(?:estimate|quote|proposal) for (.+?)[.!?]*$",message,re.I)
+        if named and not re.search(r"\b(?:job|visit|ticket|appointment|dispatch|recommendation|this|that)\b",named[1],re.I):
+            return True
     explicit_customer = re.search(r"\bnew (?:estimate|quote|proposal) for (?!this |the current |the open |the job |job |ticket )", message, re.I)
     return bool(re.search(r"\bnew (?:estimate|quote|proposal)\b",message,re.I) and not (task.get("job") or (open_job and not explicit_customer)
                 or schedule.NUMBER.search(message) or schedule.DAY.search(message)))
@@ -777,7 +781,7 @@ def handle(request, payload):
             r"(?:please )?(?:schedule|move|reschedule) (?:it|that visit) (?:for|to) (.+)", m, re.I))
         if move_correction:
             kind = ""
-        if t and t["kind"] == kind == "move":
+        if t and t["kind"] == kind == "move" and not moves.refers_to_pending_move(m):
             t = None
         if t and t["kind"] == kind == "schedule" and (dispatch_request.is_assignment(m) or dispatch_request.NOTE_COMMAND.match(m)):
             # A complete new command supersedes the prior crew, order and shortlist.
@@ -1048,12 +1052,16 @@ def handle(request, payload):
                 elif t["kind"] == "move":
                     if not confirm and not kind and re.match(r"^(?:can you (?:tell|show)|how|what|show|list|who|where)\b", m, re.I):
                         return None
-                    words=move_correction[1] if move_correction else m
+                    words=("Move it to "+move_correction[1]) if move_correction else m
                     slots=t.pop("spoken_fields",{})
-                    if all(slots.get(key) for key in ("site","source_day","destination_day")) and (
-                        moves.parse_day(slots["source_day"],"source") and moves.parse_day(slots["destination_day"],"destination")
-                    ):
-                        words=f"Move the {slots['site']} job from {slots['source_day']} to {slots['destination_day']}"
+                    if slots and not moves.is_move(words):
+                        site = slots.get("site","")
+                        number = schedule.NUMBER.search(moves.normalize_move_text(words))
+                        source = moves.parse_day(moves.normalize_move_text(slots.get("source_day","")), "source")
+                        destination = moves.parse_day(moves.normalize_move_text(slots.get("destination_day","")), "destination")
+                        if number or site or source or destination:
+                            identity = ("#"+number[1]) if number else site
+                            words = "Move "+identity+" job"+(" from "+source if source else "")+(" to "+destination if destination else "")
                     answer=moves.advance(request,t,words,confirm,ctx.job_id,getattr(ctx,"visit_id",""))
                     schedule_changed = t.pop("schedule_changed",False)
                 elif t["kind"] == "schedule":

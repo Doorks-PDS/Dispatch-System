@@ -39,6 +39,8 @@ class CrewReminder(BaseModel):
     channels: list[Literal["email", "sms"]] = Field(min_length=1, max_length=2)
     recipient_ids: list[str] | None = Field(default=None, max_length=200)
     quick_message: str = Field(default="", max_length=600)
+    personal_notes: dict[str,str] = Field(default_factory=dict, max_length=200)
+    visit_notes: dict[str,str] = Field(default_factory=dict, max_length=500)
     job_id: str = Field(default="", max_length=100)
     visit_id: str = Field(default="", max_length=100)
     fingerprint: str = Field(default="", max_length=64)

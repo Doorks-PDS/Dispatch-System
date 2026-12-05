@@ -41,6 +41,11 @@ window.DocumentPartPicker = (() => {
               (part.Price??part.customer_price??part.price??part.sale_price);
             const hasRate=rate!==undefined && rate!==null && rate!=='' && Number.isFinite(Number(rate));
             const cost=make('small',hasRate?(purchase?'Cost ':'')+Number(rate).toLocaleString('en-US',{style:'currency',currency:'USD'}):(purchase?'Cost unavailable':'Price unavailable'));
+            if(!purchase && part.supplier_rate!=='' && part.supplier_rate!=null && Number.isFinite(Number(part.supplier_rate))){
+              const basis=Number(part.supplier_rate),sell=Number(rate);
+              cost.textContent='Sell '+(hasRate?'$'+sell.toFixed(2):'unavailable')+' · Cost $'+basis.toFixed(2)
+                +(hasRate && sell>0?' · Margin '+((sell-basis)/sell*100).toFixed(1)+'%':'');
+            }
             const detail=make('span',description(part));
             item.append(code,cost,detail);
             const vendor=[part.manufacturer,part.supplier].filter(Boolean);

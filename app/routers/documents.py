@@ -554,7 +554,9 @@ def save_materials_deposit(request: Request, number: str, payload: DepositReview
 @router.post("/estimate")
 def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'estimate')
-    item = _store(request).create_pdf("estimate", payload.model_dump())
+    data = payload.model_dump()
+    data["platform"] = request.session.get("active_platform", "pds")
+    item = _store(request).create_pdf("estimate", data)
     return {"ok": True, "doc": _doc_response(item)}
 
 
@@ -577,6 +579,7 @@ def remaining_lines(request: Request, number: str, x_api_key: Optional[str] = He
 def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'invoice')
     data = payload.model_dump(exclude={"reference","external_estimate_id","source_estimate_number"})
+    data["platform"] = request.session.get("active_platform", "pds")
     from app.services.file_transaction import file_transaction
     with file_transaction(_store(request).index_path):
         if payload.source_estimate_number:

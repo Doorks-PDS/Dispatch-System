@@ -1,5 +1,5 @@
 /* Office tools for the verified Desktop company. */
-window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
+window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
   const base = '/pds-quickbooks/desktop/';
   function node(tag, text, className) {
     const el = document.createElement(tag);
@@ -47,7 +47,9 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
   const selectedLabel = node('strong');
   searchBox.append(localForm, results, selectedLabel, remoteForm, counterparts);
   let localId = '', serial = 0, catalog = '', company = '';
+  let localTimer, remoteTimer;
   async function findLocal() {
+    clearTimeout(localTimer);
     const id = ++serial;
     localId = '';
     selectedLabel.textContent = '';
@@ -65,12 +67,14 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
     message.textContent = data.more ? 'Narrow the search to see more accounts.' : data.items.length ? '' : 'No matching Doorks accounts.';
   }
   async function findRemote() {
+    clearTimeout(remoteTimer);
     if (!localId) return;
     const id = ++serial;
     counterparts.replaceChildren();
     const path = 'directory/'+kind.value;
     const data = await fetchJSON(base+path+'?'+new URLSearchParams({local:localId, term:remote.value}));
     if (id !== serial || !host.isConnected) return;
+    selectedLabel.textContent='Doorks · '+data.local_name;
     message.textContent = data.items.length ? (data.more ? 'Narrow the QuickBooks search to see more results.' : '') : 'No matching QuickBooks names.';
     for (const item of data.items) {
       const card = node('div', undefined, 'qbh-invoice');
@@ -124,12 +128,19 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
     }
   }
   function clearSelection() {
+    clearTimeout(localTimer); clearTimeout(remoteTimer);
     ++serial; localId = ''; remote.value = ''; selectedLabel.textContent = '';
     results.replaceChildren(); counterparts.replaceChildren(); remoteForm.hidden = true;
   }
   kind.onchange = () => {clearSelection(); local.value = ''; message.textContent = '';};
-  local.oninput = clearSelection;
-  remote.oninput = () => {++serial; counterparts.replaceChildren();};
+  local.oninput = () => {
+    clearSelection();
+    if(local.value.trim()) localTimer=setTimeout(()=>{if(host.isConnected)findLocal().catch(err=>{message.textContent=err.message;});},240);
+  };
+  remote.oninput = () => {
+    ++serial; counterparts.replaceChildren();clearTimeout(remoteTimer);
+    remoteTimer=setTimeout(()=>{if(host.isConnected && localId)findRemote().catch(err=>{message.textContent=err.message;});},240);
+  };
   function enter(input, fn) {
     input.onkeydown = e => {if(e.key === 'Enter') { e.preventDefault(); fn().catch(err=>{message.textContent=err.message;}); }};
   }
@@ -142,8 +153,18 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
   const readItems = button('Read QuickBooks items', async () => {
     await post('items/read', {confirm:true}); await refresh(false);
   });
-  host.append(node('h4','Customer and vendor matches'), stats, read, searchBox, message,
-    node('h4','Parts, labor and charges'), itemStatus, readItems);
+  if(inline){
+    host.classList.add('qbh-inline-match');
+    host.append(searchBox,message,read);
+    localForm.hidden=true;
+  }else{
+    host.append(node('h4','Customer and vendor matches'),searchBox,message,stats,read,
+      node('h4','Parts, labor and charges'),itemStatus,readItems);
+  }
+  function updated(value) {
+    const time=Date.parse(value);
+    return Number.isFinite(time) ? ' · '+new Date(time).toLocaleString() : '';
+  }
   return {
     update(state) {
       const directory = state?.directory || {};
@@ -153,22 +174,30 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
         clearSelection(); local.value=''; catalog = directory.run; company = scope; message.textContent='';
       }
       read.disabled = !!directory.requested;
+      if(inline)read.hidden=Boolean(catalog);
       const items = state?.item_catalog || {};
       readItems.disabled = Boolean(items.requested);
       itemStatus.textContent = items.requested ? 'Item list queued for the next Web Connector run.' :
-        items.run ? items.count+' active QuickBooks items · '+new Date(items.updated_at).toLocaleString() :
+        items.run ? (items.count||0)+' active QuickBooks items'+updated(items.updated_at) :
         'Read the QuickBooks item list to select parts and charges during posting review.';
       searchBox.hidden = !catalog;
       const counts = directory.counts || {};
-      stats.textContent = [catalog && (counts.Customer+(counts.Customer===1?' customer · ':' customers · ')+counts.Vendor+(counts.Vendor===1?' vendor · ':' vendors · ')+new Date(directory.updated_at).toLocaleString()),
+      stats.textContent = [catalog && ((counts.Customer||0)+(counts.Customer===1?' customer · ':' customers · ')+(counts.Vendor||0)+(counts.Vendor===1?' vendor':' vendors')+updated(directory.updated_at)),
         directory.requested && 'Queued. On the server choose Doorks → Update Selected, then click Check result here.'].filter(Boolean).join(' · ');
     },
-    async open(kindValue, name) {
-      clearSelection(); kind.value=kindValue; local.value=name; host.scrollIntoView({block:'center'});
+    async open(kindValue, name, accountId='') {
+      clearSelection(); kind.value=kindValue; local.value=name;
+      if(inline && catalog){
+        if(!accountId){message.textContent='Select the Doorks account on the source document, then refresh.';return;}
+        localId=accountId;remoteForm.hidden=false;remote.focus();
+        try{await findRemote();}catch(err){message.textContent=err.message;}
+        return;
+      }
+      if(!inline)host.scrollIntoView({block:'center'});
       if (catalog) {try { await findLocal(); } catch (err) { message.textContent=err.message; }}
       else {read.focus(); message.textContent='Read the QuickBooks lists to find a match.';}
     },
-    postingControls(card, row, kind, receipt, prepare=null) {
+    postingControls(card, row, kind, receipt, prepare=null, afterAction=()=>refresh(false)) {
       const area = node('div', undefined, 'qbh-desktop-post');
       const info = node('p', receipt?.message || '', 'qbh-muted');
       info.setAttribute('role', 'status');
@@ -183,7 +212,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
       if (receipt?.state === 'created') {
         area.append(action('Confirm '+receipt.reference, async () => {
           await post('numbers/'+kind+'/'+encodeURIComponent(row.number)+'/confirm',{check_id:receipt.id});
-          await refresh(false);
+          await afterAction();
         }));
       }
       if (receipt?.retry_check_id && row.matched_account) {
@@ -193,13 +222,13 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
             ') using the same item mappings? The next Web Connector run will check for duplicates before creating it.\n\nClick Cancel if the earlier result was different.';
           if (!window.confirm(question)) return;
           await post(url+'/retry', {post_id:receipt.id, check_id:receipt.retry_check_id, confirmed_parse_rejection:true});
-          await refresh(false);
+          await afterAction();
         }));
       }
       if (receipt?.state === 'queued') {
         area.append(action('Cancel queued request', async () => {
           await post(url+'/cancel', {check_id:receipt.id});
-          await refresh(false);
+          await afterAction();
         }));
       }
       if (row.matched_account && (!receipt || ['blocked','cancelled'].includes(receipt.state))) {
@@ -216,7 +245,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
             await post(url,{confirm:true,use_saved_matches:true,save_returned_number:true,token:data.token,
               items:data.lines.map(l=>l.match.name),item_ids:data.lines.map(l=>l.match.id),
               item_run:data.item_catalog.run,...saved});
-            await refresh(false);return;
+            await afterAction();return;
           }
           info.textContent=quick?'Review the current document and its item and tax choices below.':'';
           const form = node('form', undefined, 'qbh-post-review');
@@ -257,6 +286,20 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
           const items = data.lines.map(line => picker(
             'QuickBooks item for '+(line.description || line.code || line.suggested)+' ('+line.quantity+' × $'+line.rate+')',
             line.match || (!catalog.run && line.suggested ? {name:line.suggested} : null), 'line', 159, line.code || line.suggested || line.description, line.ambiguous));
+          if(data.lines.some(line=>!line.match)){
+            const manage=action('Link or create a missing item',async()=>{
+              if(area.querySelector('[data-inline-master]')){area.querySelector('[data-inline-master]').remove();return;}
+              const panel=node('section');panel.dataset.inlineMaster='';area.insertBefore(panel,info);
+              const tools=window.pdsDesktopRecords(panel,node('div'),fetchJSON);
+              const latest=await fetchJSON('/pds-quickbooks/status');
+              if(!panel.isConnected)return;
+              tools.update(latest.desktop);
+              const kind=panel.querySelector('[data-kind]');kind.value='parts';kind.dispatchEvent(new Event('change'));
+              panel.querySelector('[data-term]').value=data.lines.find(l=>!l.match)?.code||'';
+              panel.querySelector('[data-search]').requestSubmit();
+            });
+            form.append(manage);
+          }
           if(catalog.run && data.lines.some(line=>line.local_id)){
             const saveParts=action('Save part matches',async()=>{
               const ids=items.map((input,index)=>data.lines[index].local_id ? input.dataset.itemId || '' : '');
@@ -275,7 +318,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
           form.append(node('p','Use the item names from your QuickBooks Item List. The next Web Connector run creates this document and saves its assigned number in Doorks.'));
           const submit = node('button','Queue '+title+' for QuickBooks','btn btn-orange');
           submit.type = 'submit';
-          form.append(submit, action('Cancel',async () => {form.remove(); review.hidden=false;fast.hidden=Boolean(receipt);if(prepare)await refresh(false);}));
+          form.append(submit, action('Cancel',async () => {form.remove(); review.hidden=false;fast.hidden=Boolean(receipt);if(prepare)await afterAction();}));
           form.onsubmit = async event => {
             event.preventDefault();
             if(submit.disabled) return;
@@ -284,7 +327,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
               await post(url,{confirm:true,save_returned_number:true,token:data.token,items:items.map(input=>input.value.trim()),
                 item_ids:items.map(input=>input.dataset.itemId),item_run:catalog.run || '',tax_item_id:taxItem?.dataset?.itemId || '',
                 terms:terms?.value || '',tax_item:taxItem?.value || '',taxable_code:taxCode?.value || '',exempt_code:exemptCode?.value || ''});
-              await refresh(false);
+              await afterAction();
             } catch(err) {info.textContent=err.message; submit.disabled=false;}
           };
           review.hidden=true;fast.hidden=true;area.insertBefore(form,info);items[0]?.focus();
@@ -298,7 +341,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
       }
       area.append(info); card.append(area);
     },
-    numberControls(card, row, kind, check) {
+    numberControls(card, row, kind, check, afterAction=()=>refresh(false)) {
       const box = node('details');
       box.append(node('summary', 'Find assigned QuickBooks number'));
       const label = kind==='invoice' ? 'QuickBooks invoice number' : 'QuickBooks PO number';
@@ -306,7 +349,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh) {
       const info = node('small', check?.message || '', 'qbh-muted'); info.setAttribute('role','status');
       const url = 'numbers/'+kind+'/'+encodeURIComponent(row.number);
       const action = (text, fn) => button(text, async () => {
-        try {await fn(); await refresh(false);} catch (err) {info.textContent=err.message;}
+        try {await fn(); await afterAction();} catch (err) {info.textContent=err.message;}
       });
       box.append(input, action('Check in QuickBooks', async () => {
         await post(url+'/check', {reference:input.value.trim()});

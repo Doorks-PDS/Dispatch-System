@@ -1,4 +1,5 @@
 """QuickBooks item catalog and suggestions for office-reviewed document lines."""
+import re
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -96,8 +97,21 @@ def line_identity(line):
     if line.get("local_id"):
         return "part:" + str(line["local_id"])
     code = key(line.get("code") or line.get("suggested"))
-    if code in {"labor","labour"}:
-        return "labor:"+key(line.get("description"))
+    standard_code={"trip charge":"code:trip","fuel surcharge":"code:fuel",
+                   "crew labor":"service:crew","crew tech labor":"service:crew",
+                   "single labor":"service:single","single tech labor":"service:single"}
+    if code in standard_code:
+        return standard_code[code]
+    if code in {"labor", "labour", "crew"}:
+        description = key(line.get("description"))
+        service = re.fullmatch(r"(single tech labor|crew tech labor|single labor|crew labor)(?:\s*[·–-]\s*\d{4}-\d{2}-\d{2})?", description)
+        if service:
+            return "service:crew" if service[1].startswith("crew") else "service:single"
+        if code in {"labor","labour"} and description in {"labor","labour","single technician labor"}:
+            return "service:single"
+        if code == "crew":
+            return "service:crew"
+        return "labor:" + description
     if code and code not in {"item", "part", "custom", "other", "service", "misc"}:
         return "code:" + code
     desc = key(line.get("description"))
@@ -110,7 +124,7 @@ def suggestions(db, record, ledger, kind, lines):
     # Use the latest successful posting for each local item, including pre-upgrade receipts.
     history = {}
     different_choices = {}
-    posts = sorted((p for p in ledger["items"].values() if p.get("state") == "created"
+    posts = sorted((p for p in ledger["items"].values() if p.get("state") in ("created", "queued", "issued")
                     and p.get("scope") == scope and p.get("kind") in ("invoice", "supplier_po")),
                    key=lambda p: p.get("received_at", ""))
     for post in posts:
@@ -118,7 +132,12 @@ def suggestions(db, record, ledger, kind, lines):
             if post["kind"] != kind and (not line.get("local_id") or not run):
                 continue
             name = line["item"]
-            if identifier := post.get("ids", {}).get("item:" + name):
+            if post.get("state") == "created":
+                identifier = post.get("ids", {}).get("item:" + name)
+            else:
+                # A person selected this exact ListID during an approved queue operation.
+                identifier = post["values"].get("expected_ids", {}).get("item:" + name) if run else None
+            if identifier:
                 identity = line_identity(line)
                 if identity:
                     history[identity] = (identifier, name)
@@ -158,6 +177,10 @@ def suggestions(db, record, ledger, kind, lines):
         if not run:
             continue
         candidates = {key(line.get(f)) for f in ("code", "suggested", "description")} - {""}
+        standard = {"code:trip": {"trip charge"}, "code:fuel": {"fuel surcharge"},
+                    "service:single": {"single tech labor", "single labor"},
+                    "service:crew": {"crew tech labor", "crew labor"}}.get(line_identity(line), set())
+        candidates.update(standard)
         found = {}
         for term in candidates:
             for row in db.execute("""SELECT id,name FROM desktop_items WHERE run=? AND category='line'
@@ -168,6 +191,14 @@ def suggestions(db, record, ledger, kind, lines):
         if len(found) == 1:
             identifier, name = next(iter(found.items()))
             line["match"] = dict(id=identifier, name=name, reason="Exact match")
+            code = key(line.get("code"))
+            if code and code not in {"labor", "labour", "crew", "item", "part", "custom", "other", "service", "misc"}:
+                exact = db.execute("SELECT 1 FROM desktop_items WHERE run=? AND id=? AND ? IN (full_key,leaf_key,part_key)",
+                                   (run, identifier, code)).fetchone()
+                if exact:
+                    line["match"]["verified_code"] = True
+            if standard and key(name.rsplit(":", 1)[-1]) in standard:
+                line["match"]["verified_code"] = True
 
 
 def bind_selections(db, run, lines, selected):

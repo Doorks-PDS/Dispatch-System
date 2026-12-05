@@ -292,6 +292,17 @@
         detail.append(button('Open QuickBooks review',()=>openAccounting(row.kind,row.accounting_number)));
       }
       detail.append(element('p',row.body||'Message text was not recorded.','mail-body'));
+      if(openAccounting && row.kind==='Invoice' && /^JS\d{5,}$/.test(row.doorks_invoice||row.accounting_number||row.reference||'')){
+        const number=row.doorks_invoice||row.accounting_number||row.reference;
+        const controls=element('div','','pds-reminder-controls');detail.prepend(controls);
+        ticket.ontoggle=async()=>{
+          if(!ticket.open)return;
+          try{
+            const r=await fetchJSON('/pds-quickbooks/desktop/reminder-invoices/'+encodeURIComponent(number));
+            controls.replaceChildren();window.pdsInvoiceReminderControls(controls,fetchJSON,r);
+          }catch(err){controls.textContent=err.message;}
+        };
+      }
       ticket.append(summary,detail);q('activity').append(ticket);
     }
     let periodRows = [], visibleCount = 40, periodLoaded = false;

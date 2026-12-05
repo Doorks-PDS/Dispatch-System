@@ -138,8 +138,24 @@ window.PdsCalendarRail = (() => {
       const actions=el('div','','pds-rail-controls');
       if(row.previous){const day=new Date(row.previous+'T12:00:00');actions.append(el('small',(row.kind==='task'?'Overdue · ':'On ')+day.toLocaleDateString('en-US',{month:'short',day:'numeric'})));}
       if(Number.isFinite(row.estimate_total)){
-        const value=el('small',new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(row.estimate_total),'pds-estimate-value');
-        value.title='Linked estimate total including sales tax';value.setAttribute('aria-label',value.title+' '+value.textContent);meta.insertBefore(value,meta.lastElementChild);
+        const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(row.estimate_total);
+        const value=button(money,()=>window.PDSOfficePanels('Estimate · '+row.title,panel=>{
+          panel.append(el('strong',money+' including sales tax'));
+          const show=src=>{
+            let frame=panel.querySelector('iframe');
+            if(!frame){frame=el('iframe','','pds-estimate-preview');panel.append(frame);}
+            frame.title='Estimate '+(src.number||'PDF');frame.src=src.url;
+          };
+          const sources=row.estimate_sources||[];
+          for(const src of sources){
+            const line=el('p',src.number||'Linked estimate');panel.append(line);
+            if(!src.url){line.append(el('span',' · Original file unavailable'));continue;}
+            if(sources.length>1)line.append(button('Preview',()=>show(src),'btn'));
+            const link=el('a','Open original','btn');link.href=src.url;link.target='_blank';link.rel='noopener';line.append(' ',link);
+          }
+          if(sources.length===1 && sources[0].url)show(sources[0]);
+        }),'pds-estimate-value');
+        value.title='View linked estimate';value.setAttribute('aria-label','View estimate · '+money);meta.insertBefore(value,meta.lastElementChild);
       }
       if(row.bucket==='parts_on_order'){
         if(!expanded)actions.classList.add('pds-parts-actions');

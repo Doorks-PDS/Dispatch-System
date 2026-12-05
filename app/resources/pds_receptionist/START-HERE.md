@@ -12,7 +12,7 @@
 
 Call the pilot number directly from a cell. Test a successful transfer, a busy or unanswered transfer and a caller who hangs up mid-intake. Confirm the human hears the handoff, caller ID behaves as expected, and an unanswered transfer offers a callback. Verify a second simultaneous call and check the after-hours voicemail path. Your carrier controls forwarding, original caller ID and line capacity.
 
-When ready for one live test, change the custom function URL to https://YOUR-DOORKS-HOST/pds-phone/intake and publish the change. Call with an agreed test customer, approve the readback once, and verify the reference under Business Hub → Moses Receptionist in Doorks. The office schedules the ticket. Each call can create one dispatch or sales lead. A retry with identical confirmed details returns the same reference. A changed request after filing must go to the office. Return to the practice URL for further rehearsals.
+When ready for one live test, change the custom function URL to https://YOUR-DOORKS-HOST/pds-phone/intake and publish the change. Call with an agreed test customer, approve the readback once, and verify the reference under Office Flow → Receptionist Hub in Doorks. The office schedules the ticket. Each call can create one dispatch or sales lead. A retry with identical confirmed details returns the same reference. A changed request after filing must go to the office. Return to the practice URL for further rehearsals.
 
 ## Keep the current phones
 

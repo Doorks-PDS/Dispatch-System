@@ -1,7 +1,7 @@
 """Resolve a move against the source day's visits, then change only the selected date."""
 import calendar
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import HTTPException
 
@@ -11,7 +11,7 @@ from app.services.moses_dispatch_request import site_candidates
 from app.services.pds_visit_slot import primary_visit
 
 COMMAND = re.compile(r"^(?:hey[, ]+)?(?:moses[, ]+)?(?:please )?(?:(?:can|could|would) (?:you|we) "
-                     r"|(?:i need (?:you )?to|let's) )?(?:please )?(?:move(?:d(?= (?:to |the |this |that )))?|reschedule|push back|push)\s+", re.I)
+                     r"|(?:i need (?:you )?to|let's) )?(?:please )?(?:move(?:d(?= (?:to |the |this |that )))?|reschedule|push back|push|bump|shift)\s+", re.I)
 MONTHS = {name.lower(): i for i in range(1, 13) for name in (calendar.month_name[i], calendar.month_abbr[i])}
 NAMED_DATE = re.compile(r"\b(" + "|".join(MONTHS) + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?"
                         r"(?:,?\s+(\d{4})\b)?\b", re.I)
@@ -24,16 +24,33 @@ def normalize_move_text(text):
     text = re.sub(r"(?<=\d)[–—‑−](?=\d)", "-", text)
     text = re.sub(r"\b(?:mozza|moses|mosesson|nosy)\s+send message[.! ]*$", "", text, flags=re.I)
     text = re.sub(r"\btoday['’]s date\b", "today", text, flags=re.I)
+    text = re.sub(r"\b(mon|tue(?:s)?|wed|thu(?:rs)?|fri|sat|sun)\b\.?", lambda m: next(day for day in schedule.WEEK if day.startswith(m[1].lower()[:3])),text,flags=re.I)
+    text = re.sub(r"\bthis coming\s+", "upcoming ", text, flags=re.I)
+    # Resolve relative offsets on the office calendar, so midnight on the server is irrelevant.
+    amounts = {"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7}
+    def offset_day(match):
+        n=amounts.get(match[1].lower()) or int(match[1])
+        return (schedule.office_today()+timedelta(days=n)).isoformat()
+    amount = r"(one|two|three|four|five|six|seven|[1-9]\d?)"
+    text=re.sub(r"\b"+amount+r" days? from now\b",offset_day,text,flags=re.I)
+    text=re.sub(r"\bin "+amount+r" days?\b",offset_day,text,flags=re.I)
     def calendar_date(match):
-        month, day, year = map(int, match.groups())
-        try:
-            return date(year + 2000 if year < 100 else year, month, day).isoformat()
-        except ValueError:
-            return match.group()
-    return re.sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})\b", calendar_date, text).strip()
+        month, day = map(int, match.group(1, 2))
+        raw_year = match[3]
+        today = schedule.office_today()
+        years = [int(raw_year) + (2000 if len(raw_year) == 2 else 0)] if raw_year else range(today.year-1,today.year+2)
+        candidates = []
+        for year in years:
+            try:
+                candidates.append(date(year, month, day))
+            except ValueError:
+                continue
+        return min(candidates, key=lambda d: abs((d-today).days)).isoformat() if candidates else match.group()
+    return re.sub(r"(?<![\d/])([0-9]{1,2})/([0-9]{1,2})(?:/([0-9]{4}|[0-9]{2}))?(?![\d/])", calendar_date, text).strip()
 
 
 def is_move(text):
+    text = normalize_move_text(text)
     match = COMMAND.match(text)
     if not match or re.search(r"\b(?:if|unless|instead of|don't|do not|email|remind|invoice|estimate|stock|parts)\b", text, re.I):
         return False
@@ -41,12 +58,21 @@ def is_move(text):
                 or schedule.NUMBER.search(text) or DESTINATION.search(text))
 
 
+def refers_to_pending_move(text):
+    text = normalize_move_text(text)
+    command = COMMAND.sub("", text, count=1)
+    return bool(COMMAND.match(text) and re.match(
+        r"^(?:it|(?:this|that|the same) (?:one|visit|job|ticket|appointment|stop))\s+(?:from|on|to|onto|for)\b",command,re.I))
+
+
+
 def parse_day(text, reference):
     """Weekday and calendar date may both describe the same day. Require agreement."""
     relative = [m.group().casefold() for m in schedule.DAY.finditer(text)]
     named = list(NAMED_DATE.finditer(text))
     # "Tuesday, December 8" names a calendar date; a bare weekday verifies the label.
-    weekdays = [v for v in relative if named and v in schedule.WEEK]
+    explicit = named or any(re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) for v in relative)
+    weekdays = [v for v in relative if explicit and v in schedule.WEEK]
     dates = {schedule.day_from(v) for v in relative if v not in weekdays}
     today = schedule.office_today()
     weekday_day = WEEKDAY_ORDINAL.search(text)
@@ -80,6 +106,8 @@ def parse_day(text, reference):
     if len(dates) != 1 or not all(dates):
         return ""
     result = dates.pop()
+    if any(schedule.WEEK[date.fromisoformat(result).weekday()] != weekday for weekday in weekdays):
+        return ""
     return "" if ordinal and date.fromisoformat(result).day != int(ordinal[1]) else result
 
 
@@ -116,22 +144,28 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
 
     message = normalize_move_text(message)
     wait = task.get("wait")
-    if wait and YES.fullmatch(message):
+    if wait and (YES.fullmatch(message) or (wait == "visit" and re.fullmatch(r"(?:yes[, ]+)?(?:that[’']s (?:it|the one)|that one)[.! ]*",message,re.I))):
         choices = d.get("choices", [])
         if wait == "visit" and len(choices) == 1:
             message = "1"
         else:
             return task["last_question"]
-    if is_move(message):
+    source_text = message
+    if is_move(message) or ((wait or task.get("review")) and refers_to_pending_move(message)):
         command = COMMAND.sub("", message, count=1)
         split = DESTINATION.search(command)
         source = command[:split.start()] if split else command
         target = command[split.end():] if split else ""
+        # A speaker may identify the new date before mentioning the old one.
+        if target and (back := re.search(r"\s+from\s+",target,re.I)):
+            source, target = source+" on "+target[back.end():], target[:back.start()]
         # Dictation often omits "to" before the destination.
         if not split:
             trailing = re.search(r"\s+(today|tomorrow)[.! ]*$", source, re.I)
             if trailing and not re.search(r"\b(?:on|from)\s*$", source[:trailing.start()], re.I):
                 source, target = source[:trailing.start()], trailing[1]
+        source_text = source
+        prior = dict(d)
         d["source"] = parse_day(source, "source")
         d["destination"] = parse_day(target, "destination") if dates_only(target) else ""
         number = schedule.NUMBER.search(source)
@@ -150,6 +184,19 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         d.pop("context_job", None)
         referring_to_ticket = re.match(r"^(?:this|that|the open|the current) (?:job|visit|ticket|dispatch|appointment|stop)\b|^it\b", source, re.I)
         if referring_to_ticket and d["site"].lower() not in {"", "it", "open", "current"}:
+            referring_to_ticket = False
+        if prior and refers_to_pending_move(message):
+            d["filter_number"] = prior.get("filter_number","")
+            d["site"] = prior.get("site","")
+            d["lead_only"] = prior.get("lead_only",False)
+            if "context_job" in prior:
+                d["context_job"] = prior["context_job"]
+            if not target:
+                d["destination"] = prior.get("destination","")
+            if not schedule.DAY.search(source):
+                d["source"] = prior.get("source","")
+            if d["source"] == prior.get("source") and "selected" in prior:
+                d["selected"] = prior["selected"]
             referring_to_ticket = False
         if referring_to_ticket and not open_job and not d["filter_number"] and not d["source"]:
             return ask(task, "target", "Which job should I move? Give me the customer or job number and its current day.")
@@ -177,7 +224,20 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
         d["destination"] = parse_day(message[split.end():], "destination")
         d.pop("selected", None)
     elif wait == "source":
-        d["source"] = parse_day(message, "source")
+        day = parse_day(message, "source")
+        if day:
+            d["source"] = day
+        number = schedule.NUMBER.search(message)
+        if number:
+            d["filter_number"], d["site"] = number[1], ""
+        elif not d.get("filter_number"):
+            # Accept the identity even when the previous question asked for a day.
+            supplied = re.split(r"\s+(?:from|on)\s+",message,maxsplit=1,flags=re.I)[0]
+            if day and supplied != message and not re.fullmatch(r"(?:it(?:'s| is)|it is currently|currently|it['’]s currently)",supplied,re.I):
+                name = site_name(supplied)
+                if name: d["site"] = name
+            elif not day and not dates_only(message):
+                d["site"] = site_name(message)
     elif wait == "destination" or (task.get("review") and dates_only(message)):
         d["destination"] = parse_day(message, "destination") if dates_only(message) else ""
     elif wait == "visit":
@@ -201,6 +261,20 @@ def advance(request, task, message, commit, open_job="", open_visit=""):
     else:
         return ask(task, "destination", "Which new date should I move the visit to?")
 
+    if not d.get("source") and d.get("site") and not d.get("filter_number") and not re.search(r"\b(?:on|from)\s+\d",message,re.I):
+        # Search exact saved names across dates. A customer with two visits needs a choice.
+        days = set()
+        key = d["site"].strip().casefold()
+        for job in request.app.state.calendar_store.list_jobs():
+            if str(job.get("customer") or "").strip().casefold() != key:
+                continue
+            if d.get("lead_only") and job.get("kind") != "sales_lead" and job.get("status") != "Sales Lead":
+                continue
+            days.update(v["date"] for v in [primary_visit(job), *(job.get("schedule_visits") or [])] if v.get("date"))
+        if len(days) == 1 and not schedule.DAY.search(source_text):
+            d["source"] = days.pop()
+        elif len(days)>1:
+            return ask(task,"source",f"I found {d['site']} on "+", ".join(sorted(days)[:8])+". Which current date should I use?")
     if not d.get("source"):
         return ask(task, "source", "What day is the visit currently on?")
     rows = schedule.visits(request, d["source"], OFFICE)

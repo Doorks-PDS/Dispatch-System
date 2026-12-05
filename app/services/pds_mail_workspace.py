@@ -178,7 +178,7 @@ def activity(request, start, end):
                 accounting = dict(accounting_review=label, accounting_number=snap.get("number"))
         rows.append(
             dict(
-                kind=kind, **accounting,
+                kind=kind, **accounting, **({"doorks_invoice":snap.get("number")} if office and kind=="Invoice" else {}),
                 subject=snap.get("subject") or kind,
                 to=addresses(snap.get("to_recipients") or snap.get("to")),
                 cc=addresses(snap.get("cc_recipients") or snap.get("cc")),

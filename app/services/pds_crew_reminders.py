@@ -141,6 +141,25 @@ def daily_stops(request, day):
     return result
 
 
+def visit_groups(visits, day, job_id, visit_id):
+    """One note per scheduled stop. A changed crew needs a fresh note review."""
+    groups = {}
+    for ident, stops in visits.items():
+        for position, stop in enumerate(stops):
+            key = (stop.job_id, stop.visit_id)
+            if job_id and key != (job_id, visit_id):
+                continue
+            group = groups.setdefault(key, {"customer": stop.customer, "address": stop.address,
+                "number": stop.number, "people": [], "position": position})
+            group["position"] = min(group["position"], position)
+            group["people"].append(ident)
+    for key, group in groups.items():
+        group["people"] = sorted(set(group["people"]))
+        identity = json.dumps([day, *key, group["people"]]).encode()
+        group["id"] = hashlib.sha256(identity).hexdigest()
+    return groups
+
+
 def itineraries(request, day):
     return {ident: [stop.text_line() for stop in stops] for ident, stops in daily_stops(request, day).items()}
 
@@ -259,7 +278,7 @@ def submit(channel, destination, day, body):
 
 
 def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
-        quick_message="", job_id="", visit_id="", preview=False, approved_deliveries=None):
+        quick_message="", personal_notes=None, visit_notes=None, job_id="", visit_id="", preview=False, approved_deliveries=None):
     guard(request)
     day = date.fromisoformat(day).isoformat()
     if not channels or set(channels) - {"email", "sms"}:
@@ -269,9 +288,18 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
         raise HTTPException(422, "Choose a saved visit.")
     if len(quick_message) > 600:
         raise HTTPException(422, "Keep the quick message to 600 characters.")
-    if send and (quick_message or job_id) and recipient_ids is None:
+    personal_notes = {key: value.strip() for key,value in (personal_notes or {}).items() if value.strip()}
+    if any(len(note) > 600 for note in personal_notes.values()):
+        raise HTTPException(422, "Keep each individual note to 600 characters.")
+    visit_notes = {key: value.strip() for key, value in (visit_notes or {}).items() if value.strip()}
+    if any(len(note) > 600 for note in visit_notes.values()):
+        raise HTTPException(422, "Keep each visit note to 600 characters.")
+    if send and (quick_message or personal_notes or visit_notes or job_id) and recipient_ids is None:
         raise HTTPException(422, "Select the technicians who should receive this reminder.")
     roster, visits = contacts(request), daily_stops(request, day)
+    groups = visit_groups(visits, day, job_id, visit_id)
+    if visit_notes.keys() - {g["id"] for g in groups.values()}:
+        raise HTTPException(409, "The visit or crew changed. Refresh and review the visit notes.")
     approved = None if approved_deliveries is None else {tuple(pair) for pair in approved_deliveries}
     results, plan = [], []
     with closing(database(request)) as db:
@@ -287,6 +315,8 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
         audience = [{"id": ident, "name": roster.get(ident, {}).get("name") or "Unmatched staff " + ident}
                     for ident in sorted(eligible, key=lambda i: (roster.get(i, {}).get("name", "").casefold(), i))]
         selected = eligible if recipient_ids is None else set(recipient_ids)
+        if personal_notes.keys() - selected:
+            raise HTTPException(409, "Individual notes must belong to selected crew members.")
         if selected - eligible:
             raise HTTPException(409, "The selected crew changed. Review the recipients again.")
         if send and recipient_ids is not None and not selected:
@@ -296,14 +326,25 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
             stops = visits.get(ident, [])
             lines = [stop.text_line() for stop in stops]
             display_stops = stops
-            day_message = quick_message if not job_id else ""
-            note = quick_message
+            note = "\n".join(filter(None, (quick_message, personal_notes.get(ident))))
+            day_message = note if not job_id else ""
             if note and job_id:
                 stop = on_visit[ident]
-                display_stops = [s._replace(instructions=(quick_message, *s.instructions)) if s is stop else s
+                display_stops = [s._replace(instructions=(note, *s.instructions)) if s is stop else s
                                  for s in stops]
                 # Keep the original delivery key for messages sent with 6.24.
                 note = " · ".join(filter(None, (stop.customer, stop.number))) + "\n" + note
+            scoped_notes = []
+            if visit_notes:
+                updated = []
+                for stop in display_stops:
+                    group = groups.get((stop.job_id, stop.visit_id), {})
+                    extra = visit_notes.get(group.get("id"))
+                    if extra:
+                        scoped_notes.append((group["id"], extra))
+                        stop = stop._replace(instructions=(*stop.instructions, extra))
+                    updated.append(stop)
+                display_stops = updated
             for channel in sorted(set(channels)):
                 last = db.execute("SELECT 1 FROM reminders WHERE day=? AND person=? AND channel=? LIMIT 1",
                                   (day, ident, channel)).fetchone()
@@ -318,8 +359,9 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
                 # The pre-6.24 signature identifies the underlying itinerary. A quick
                 # message is part of this delivery, never a saved instruction for later.
                 signature = hashlib.sha256(json.dumps([ident, destination, lines, body], ensure_ascii=False).encode()).hexdigest()
-                if note:
-                    signature += ":" + hashlib.sha256(note.encode()).hexdigest()
+                if note or scoped_notes:
+                    note_key = json.dumps([note, scoped_notes]) if scoped_notes else note
+                    signature += ":" + hashlib.sha256(note_key.encode()).hexdigest()
                 if channel == "email":
                     body = schedule_email(day, person.get("name") or "Crew schedule", display_stops, day_message)
                 else:
@@ -385,6 +427,7 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
         result["opt_in_number"] = number
     if preview:
         result["recipients"] = audience
+        result["visit_groups"] = sorted(groups.values(), key=lambda g: (g["position"], g["customer"], g["id"]))
     return result
 
 

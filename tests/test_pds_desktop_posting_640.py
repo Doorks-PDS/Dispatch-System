@@ -63,6 +63,16 @@ def respond(client, ticket, replies):
     )
 
 
+def check_invoice_balance(client, ticket, fields):
+    # After saving the assigned invoice number the connector can read the balance.
+    query, = poll(client, ticket)
+    assert query.tag == "InvoiceQueryRq" and query.findtext("TxnID") == fields["TxnID"]
+    assert query.findtext("IncludeLinkedTxns") == "true"
+    result = response(query, statusSeverity="Info")
+    element(result, "InvoiceRet", dict(fields, BalanceRemaining="107.75"))
+    assert accept(client, ticket, result) == "100"
+
+
 def check_replies(queries, *, duplicate=False, rate="7.75"):
     replies = ET.Element("QBXMLMsgsRs")
     for query in queries:
@@ -147,7 +157,16 @@ def test_single_approved_transaction_round_trip(client, ready, kind, entity, rem
     assert result.json() == {"number": assigned}
     assert client.post(url, json=payload).status_code == 409
     ticket, progress = begin(client, auth)
-    assert progress == "100"
+    if kind == "invoice":
+        assert progress == "90"
+        check_invoice_balance(client, ticket, fields)
+    else:
+        assert progress == "90"
+        query = poll(client, ticket)[0]
+        assert query.tag == 'PurchaseOrderQueryRq' and query.findtext('TxnID') == fields['TxnID']
+        rs = response(query, statusSeverity="Info")
+        element(rs, "PurchaseOrderRet", dict(fields, IsFullyReceived="false"))
+        assert accept(client,ticket,rs) == "100"
     close(client, ticket)
 
 

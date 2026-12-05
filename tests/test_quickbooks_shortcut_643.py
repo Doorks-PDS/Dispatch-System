@@ -9,7 +9,7 @@ from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_items as items
 from app.services import pds_desktop_posting as posting
 from test_pds_desktop_matching_639 import DAY, accept, begin, client, close, desktop_status, element, ready, response
-from test_pds_desktop_posting_640 import check_replies, poll, respond, setup_post
+from test_pds_desktop_posting_640 import check_invoice_balance, check_replies, poll, respond, setup_post
 
 
 @pytest.mark.parametrize("kind,change_after_send", [
@@ -33,8 +33,18 @@ def test_receipt_finishes_office_approved_post_once(client, ready, tmp_path, kin
     element(rs, add.tag[:-5] + "Ret", fields)
     if change_after_send:
         (client.app.state.documents_store.dir / (number + ".pdf")).write_bytes(b"later revision")
-    assert accept(client, ticket, rs) == "100"
-    assert accept(client, ticket, rs) == "100"
+    balance_due = kind == "invoice" and not change_after_send
+    expected_progress = "90" if balance_due or kind=="supplier_po" else "100"
+    assert accept(client, ticket, rs) == expected_progress
+    assert accept(client, ticket, rs) == expected_progress
+    if balance_due:
+        check_invoice_balance(client, ticket, fields)
+    elif kind=="supplier_po":
+        query=poll(client,ticket)[0]
+        assert query.tag=='PurchaseOrderQueryRq' and query.findtext('TxnID')==fields['TxnID']
+        queried=response(query,statusSeverity="Info")
+        element(queried,'PurchaseOrderRet',dict(fields,IsFullyReceived='false'))
+        assert accept(client,ticket,queried)=='100'
     close(client, ticket)
     key = kind + ":" + number
     receipt = desktop_status(client)["postings"][key]
@@ -52,7 +62,15 @@ def test_receipt_finishes_office_approved_post_once(client, ready, tmp_path, kin
             assert (tmp_path / "pds_desktop_pdfs" / (ref["numbered_pdf_sha256"] + ".pdf")).is_file()
     assert client.post(url, json=payload).status_code == 409
     ticket, progress = begin(client, auth)
-    assert progress == "100"
+    assert progress == expected_progress
+    if balance_due:
+        check_invoice_balance(client, ticket, fields)
+    elif kind=="supplier_po":
+        query=poll(client,ticket)[0]
+        assert query.tag=='PurchaseOrderQueryRq' and query.findtext('TxnID')==fields['TxnID']
+        queried=response(query,statusSeverity="Info")
+        element(queried,'PurchaseOrderRet',dict(fields,IsFullyReceived='false'))
+        assert accept(client,ticket,queried)=='100'
     close(client, ticket)
 
 

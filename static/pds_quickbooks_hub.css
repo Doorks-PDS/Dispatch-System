@@ -153,3 +153,67 @@
 .qbh-settings{align-self:center;margin-inline-start:auto}
 .qbh-settings summary{padding:.55rem .75rem;cursor:pointer;font-weight:650}
 .qbh-settings>div{display:flex;flex-wrap:wrap;gap:.35rem;padding:.2rem .4rem}
+
+.qbh-batch-card{display:grid;gap:.4rem;margin:.45rem 0;padding:.7rem .9rem;border:1px solid #cbd8d0;border-radius:.6rem}
+.qbh-batch-card .btn{justify-self:start}
+.qbh-batch-choice{grid-template-columns:auto 1fr;align-items:start;cursor:pointer}
+.qbh-batch-choice small,.qbh-batch-choice strong{display:block}
+#qbhBatch [data-results]:not([hidden]){margin-inline-start:.6rem}
+
+.qbh-shell {gap:12px;min-width:0}
+.qbh-shell .qbh-metrics {gap:0;border:1px solid #d9e3dc;border-radius:12px;background:white}
+.qbh-shell .qbh-metric {min-height:0;padding:9px 15px;border:0;border-radius:0;box-shadow:none;background:transparent;gap:1px}
+.qbh-shell .qbh-metric strong {font-size:22px;line-height:1.2}
+.qbh-shell .qbh-metric small {display:none}
+.qbh-shell:is([data-current-tab=setup],[data-current-tab=payments],[data-current-tab=numbering]) :is(.qbh-metrics,#qbhBatch) {display:none}
+#qbhBatch .qbh-setup-actions {margin:0;gap:8px}
+#qbhBatch>span:empty {display:none}
+.qbh-shell .btn {padding:5px 10px;min-height:32px;font-size:13px}
+.qbh-shell .qbh-section {padding:16px 18px;min-height:0}
+.qbh-section-head {margin-bottom:12px}
+.qbh-setup-views,.qbh-workbench-head {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.qbh-setup-views {margin-bottom:10px}
+.qbh-setup-views button[aria-pressed=true] {background:#e2eee5;border-color:#83a48e;color:#254b31}
+.qbh-workbench {margin:9px 0 2px;border:1px solid #bdcec1;border-radius:10px;background:#fbfcfb}
+.qbh-workbench-head {justify-content:space-between;padding:8px 12px;border-bottom:1px solid #dce4de}
+.qbh-workbench h4,.qbh-workbench h3 {font-size:14px;margin:0}
+.qbh-workbench-body {padding:10px 12px}
+.qbh-workbench-body p {margin:0 0 8px;font-size:13px}
+.qbh-shell .qbh-batch-card,.qbh-shell .qbh-invoice {gap:5px;padding:8px 11px;min-width:0}
+.qbh-shell .qbh-invoice-details {min-width:0}
+.qbh-shell .qbh-invoice-main {gap:8px}
+.qbh-shell .qbh-invoice-end {justify-content:flex-start;gap:7px}
+.qbh-shell .qbh-desktop-post:empty,.qbh-shell .qbh-desktop-post:has(>p:empty:only-child){display:none}
+.qbh-shell .qbh-desktop-post>button {margin:2px 5px 2px 0}
+.qbh-record-other {justify-self:start;font-size:12px}
+.qbh-record-other>summary {cursor:pointer;color:#4a6652;padding:3px 0}
+.qbh-shell .qbh-inline-match {border-left:3px solid #9bb9a3;padding:8px 10px;background:#f3f7f4;min-width:0}
+.qbh-inline-match [hidden] {display:none!important}
+.qbh-inline-match .qbh-toolbar {margin:6px 0}
+.qbh-inline-match .qbh-toolbar input,.qbh-setup-views~div input[type=search] {min-width:0}
+.qbh-inline-match .qbh-invoice {margin:0;background:white}
+.qbh-inline-match button {justify-self:start}
+.qbh-inline-match>p:empty {display:none}
+#qbhDesktopDirectory>button {justify-self:start}
+.qbh-shell .qbh-edition,.qbh-shell .qbh-edition.qbh-selected {padding:9px 12px;gap:3px}
+.qbh-shell .qbh-edition-icon {display:none}
+.qbh-shell .qbh-connection-note {margin-top:10px;padding:12px;min-width:0}
+@media(max-width:650px){
+  .qbh-shell .qbh-section {padding:12px}
+  .qbh-settings{margin-inline-start:0}
+  .qbh-tabs {flex-wrap:wrap;overflow:visible;gap:3px}
+  .qbh-tabs button {padding:8px;gap:3px}
+  .qbh-toolbar input,.qbh-toolbar select {min-width:0;max-width:100%}
+  .qbh-shell .qbh-hero {padding:12px}
+  .qbh-shell .qbh-invoice-end {justify-content:flex-start}
+}
+
+.pds-reminder-controls {display:flex;flex-wrap:wrap;gap:.5rem 1rem;margin:.5rem 0}
+.pds-reminder-choice {display:inline-flex;align-items:center;gap:.5rem;font-weight:600;cursor:pointer}
+.pds-reminder-choice input {appearance:none;width:2.35rem;height:1.35rem;box-sizing:border-box;border-radius:1rem;border:1px solid #77838a;background:#65737a;cursor:pointer;padding:2px;flex-shrink:0}
+.pds-reminder-choice input::before {content:'';display:block;border-radius:50%;width:.94rem;height:.94rem;background:white}
+.pds-reminder-choice input:checked {background:#23634e}
+.pds-reminder-choice input:checked::before {transform:translateX(.98rem)}
+.pds-reminder-choice input:focus-visible {outline:2px solid #246ea3;outline-offset:2px}
+
+.qbh-toolbar button[aria-pressed=true]{background:#e2eee5;border-color:#83a48e;color:#254b31}

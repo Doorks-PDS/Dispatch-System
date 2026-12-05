@@ -525,8 +525,9 @@ def start(request, record, session):
             session.update(stage="master_check_ready", master_key=key)
             return True
     seen = session.setdefault("portal_checked", [])
+    from app.services import pds_po_receipt_sync as receipts
     if len(seen) >= 30:
-        return False
+        return receipts.start(request,record,session)
     for key, row in sorted(
         record.get("portal_invoices", {}).items(), key=lambda pair: pair[1].get("attempted_at", "")
     ):
@@ -534,7 +535,7 @@ def start(request, record, session):
             session.update(stage="balance_ready", master_key=key)
             seen.append(key)
             return True
-    return False
+    return receipts.start(request,record,session)
 
 
 def probes(row):
@@ -752,6 +753,7 @@ def consume(request, record, session, response, hresult):
                        settled_amount=settled_amount(ret, amount, payments))
             from app.services.pds_materials_deposit import apply_payment
             apply_payment(request, record, row)
+            request.state.invoice_balance_refreshed=(row["scope"],row["number"])
         else:
             lid = ret.findtext("ListID")
             if (

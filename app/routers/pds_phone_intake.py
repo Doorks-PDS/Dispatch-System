@@ -92,6 +92,21 @@ def intake(payload: IntakeCall, request: Request, authorization: str = Header(de
     return {"saved":True, "reference":job["job_number"], "kind":job["kind"], "appointment_confirmed":False}
 
 
+class Rehearsal(BaseModel):
+    message: str = Field(min_length=3, max_length=2500)
+
+
+@router.post("/office-rehearsal")
+def office_rehearsal(payload: Rehearsal, request: Request):
+    from app.routers.pds_customer_portal import office
+    from app.services.moses_reception_intake import extract
+    office(request)
+    fields = extract(payload.message)
+    required = ("customer", "address", "contact", "phone", "job_notes")
+    return {"readback": {key: fields[key] for key in required if fields.get(key)},
+            "missing": [key for key in required if not fields.get(key)], "saved": False}
+
+
 @router.get("/status")
 def office_status(request: Request):
     from app.routers.pds_customer_portal import office

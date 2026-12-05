@@ -78,7 +78,11 @@ async def service(request: Request):
         xml = await run_in_threadpool(desktop.exchange, request, bytes(data))
     except (ParseError, ValueError):
         raise HTTPException(400, 'Invalid Web Connector request') from None
-    return Response(xml, media_type='text/xml', headers=PRIVATE)
+    from starlette.background import BackgroundTask
+    from app.services.pds_invoice_tracker import send_after_sync
+    refreshed=getattr(request.state,'invoice_balance_refreshed',None)
+    task=BackgroundTask(send_after_sync,request,*refreshed) if refreshed else None
+    return Response(xml, media_type='text/xml', headers=PRIVATE, background=task)
 
 DirectoryKind = Literal['customers', 'suppliers', 'vendors']
 DocumentKind = Literal['invoice', 'supplier_po']
@@ -371,3 +375,119 @@ def preview_billing(request: Request, payload: BillingPreview):
 @router.post("/billing/apply")
 def apply_billing(request: Request, payload: BillingApply):
     return JSONResponse(pds_billing_import.batch(request, payload, commit=True), headers=PRIVATE)
+
+
+class TrackerSetting(BaseModel):
+    company_scope: str = Field(min_length=64,max_length=64)
+    feature: Literal['reminders','receiving','invoice']
+    enabled: StrictBool
+    number: str = Field(default='',max_length=40)
+
+
+@router.get('/tracker')
+def tracker(request: Request):
+    from app.services import pds_desktop_references as references, pds_invoice_tracker as invoices
+    from app.services import pds_quickbooks_bridge as qb
+    qb._admin(request)
+    record=references.profile(request)
+    result=invoices.status(request,record)
+    scope=directory.company_scope(record) if record else ''
+    from app.routers.pds_purchase_orders import list_receiving
+    from app.services import pds_quickbooks_numbering as numbering
+    rows=[]
+    if record:
+        refs=numbering._references(request)
+        synced={r['number']:r for r in record.get('po_receipt_tracking',{}).values() if r.get('scope')==scope and r.get('eligible')}
+        receipts=list_receiving('pds',request)
+        by_id={}
+        for event in receipts['events']:
+            by_id.setdefault(event['po_id'],[]).append({k:event.get(k) for k in ('reference','quantity','created_at')})
+        for po in receipts['orders']:
+            number=po['po_number']
+            ref=refs.get('supplier_po:'+str(number),{})
+            if ref.get('quickbooks_company_id')!=scope or not ref.get('quickbooks_number'):
+                continue
+            remote=synced.get(number,{})
+            local=po['status'].replace('_',' ').replace('-',' ')
+            eligible=local in ('ordered','shipped','en route','delivered','received')
+            complete=po['receiving_status']=='Received' or local=='received' or remote.get('status') in ('Received','Item receipt created')
+            rows.append(dict(po,number=number,reference=ref['quickbooks_number'],local=local,
+                             status=remote.get('status','Awaiting sync'),closed=complete or not eligible,
+                             checked=remote.get('checked',''),history=by_id.get(po['po_id'],[])))
+    result.update(company_scope=scope,receiving=bool(scope and record.get('receipt_post_scope')==scope),orders=rows)
+    return JSONResponse(result,headers=PRIVATE)
+
+
+@router.post('/tracker')
+def configure_tracker(payload: TrackerSetting,request: Request):
+    from app.services import pds_invoice_tracker as invoices
+    from app.services import pds_quickbooks_bridge as qb
+    with directory.profile(request,require_catalog=False) as (path,record):
+        if directory.company_scope(record)!=payload.company_scope:
+            raise HTTPException(409,'The connected company changed. Refresh the tracker.')
+        if payload.feature=='receiving':
+            record['receipt_post_scope']=payload.company_scope if payload.enabled else ''
+            desktop._store(path,record)
+        else:
+            if payload.feature=='invoice' and not qb.INVOICE_RE.fullmatch(payload.number):
+                raise HTTPException(422,'Select a saved invoice.')
+            if payload.feature=='invoice':
+                invoices.pause_invoice(request,payload.number,not payload.enabled)
+            else:
+                invoices.configure(request,record,payload.enabled)
+    return {'saved':True}
+
+class CustomerReminderChoice(BaseModel):
+    enabled: StrictBool
+
+
+@router.get('/reminder-customers/{customer_id}')
+def customer_reminders(request: Request,customer_id: str):
+    from app.services import pds_invoice_tracker as invoices,pds_quickbooks_bridge as qb
+    qb._admin(request)
+    return JSONResponse({'enabled':invoices.customer_policy(request,customer_id)},headers=PRIVATE)
+
+
+@router.put('/reminder-customers/{customer_id}')
+def update_customer_reminders(request: Request,customer_id: str,payload: CustomerReminderChoice):
+    from app.services import pds_invoice_tracker as invoices,pds_quickbooks_bridge as qb
+    qb._admin(request,mutation=True)
+    return {'enabled':invoices.customer_policy(request,customer_id,payload.enabled)}
+
+
+@router.get('/reminder-invoices/{number}')
+def invoice_reminder_controls(request: Request,number: str):
+    from app.services import pds_invoice_tracker as invoices,pds_quickbooks_bridge as qb,pds_desktop_references as references
+    qb._admin(request)
+    if not qb.INVOICE_RE.fullmatch(number):
+        raise HTTPException(404,'Invoice unavailable.')
+    doc=request.app.state.documents_store.get_document(number+'.pdf') or {}
+    if doc.get('type')!='invoice':
+        raise HTTPException(404,'Invoice unavailable.')
+    record=references.profile(request)
+    scope=directory.company_scope(record) if record else ''
+    data=qb._load(invoices.ledger(request))['items']
+    customer_id=doc.get('customer_id') or ''
+    return JSONResponse(dict(customer_id=customer_id,customer=doc.get('customer',''),company_scope=scope,
+                        customer_enabled=data.get('customer_opt_ins',{}).get(customer_id) is True,
+                        paused=number in data.get('paused_invoices',[]) or number in data.get(scope,{}).get('paused',[]),number=number),headers=PRIVATE)
+
+@router.put('/reminder-invoices/{number}')
+def pause_invoice_reminders(request: Request,number: str,payload: CustomerReminderChoice):
+    from app.services import pds_invoice_tracker as invoices,pds_quickbooks_bridge as qb
+    qb._admin(request,mutation=True)
+    if not qb.INVOICE_RE.fullmatch(number) or not request.app.state.documents_store.get_document(number+'.pdf'):
+        raise HTTPException(404,'Invoice unavailable.')
+    invoices.pause_invoice(request,number,not payload.enabled)
+    return {'paused':not payload.enabled}
+
+class OfficePaymentMark(BaseModel):
+    paid: StrictBool
+
+
+@router.put('/tracker/office-payment/{number}')
+def office_payment(request: Request,number: str,payload: OfficePaymentMark):
+    from app.services import pds_invoice_tracker as invoices,pds_quickbooks_bridge as qb
+    qb._admin(request,mutation=True)
+    invoices.mark_paid(request,number,payload.paid)
+    return {'paid':payload.paid}

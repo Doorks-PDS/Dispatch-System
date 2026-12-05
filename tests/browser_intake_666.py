@@ -31,7 +31,10 @@ def check(base, chrome, screenshots):
         def create(card, unscheduled=False):
             with page.expect_response(lambda r:r.url.endswith('/calendar/jobs') and r.request.method=='POST') as reply:
                 card.get_by_role('button',name='Save',exact=True).click()
-                if unscheduled: page.get_by_role('button', name='No, save to Open Work').click()
+                if unscheduled:
+                    prompt=card.get_by_role('group',name='Schedule this visit?')
+                    assert prompt.locator('xpath=following-sibling::*[1]').get_by_role('button',name='Save',exact=True).count()==1
+                    prompt.get_by_role('button',name='Save to Open Work').click()
             data=reply.value.json()
             assert reply.value.ok,data
             card.wait_for(state='detached')
@@ -57,7 +60,7 @@ def check(base, chrome, screenshots):
         card=new('New Sales Lead')
         card.locator('#nj_customer').fill('Marina Intake')
         card.get_by_role('button',name='Save',exact=True).click()
-        page.get_by_role('button',name='Yes, choose a date').click()
+        page.get_by_role('button',name='Choose a date').click()
         card.get_by_label('Visit date',exact=True).fill('2026-12-09')
         card.get_by_label('Avery Field',exact=True).check()
         card.get_by_label('Morgan Field',exact=True).check()

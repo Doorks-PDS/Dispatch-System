@@ -42,6 +42,7 @@ def prepare_invoice(payload: PrepareRequest, request: Request):
                       without_email=payload.without_email)
 
 class BatchDocument(BaseModel):
+    without_email: StrictBool = False
     kind: Literal['invoice', 'supplier_po']
     number: str = Field(min_length=1, max_length=30)
     fingerprint: str = Field(pattern=r'^[0-9a-f]{64}$')

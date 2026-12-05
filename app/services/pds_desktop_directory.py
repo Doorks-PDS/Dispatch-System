@@ -416,8 +416,6 @@ def annotate_matches(request, rows, kind):
                 'SELECT links.local,names.data FROM links JOIN names ON names.id=links.remote '
                 'WHERE links.company=? AND links.kind=? AND names.run=? AND names.entity=?',
                 (company_scope(record),kind,run,TYPES[kind]))}
-        if not linked:
-            return
         by_name = {}
         by_id = set()
         for acct in local_rows(request,kind):
@@ -429,6 +427,8 @@ def annotate_matches(request, rows, kind):
         for row in prepared:
             local = ids.get(row['number']) if customer else row.get('supplier_id')
             matches = [local] if local else by_name.get(norm(row.get('customer' if customer else 'vendor')),[])
-            if len(matches) == 1 and matches[0] in by_id and matches[0] in linked:
-                row['matched_account'] = linked[matches[0]]['name']
-                row['matched_list_id'] = linked[matches[0]]['id']
+            if len(matches) == 1 and matches[0] in by_id:
+                row['local_account_id'] = matches[0]
+                if matches[0] in linked:
+                    row['matched_account'] = linked[matches[0]]['name']
+                    row['matched_list_id'] = linked[matches[0]]['id']

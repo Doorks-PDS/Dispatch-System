@@ -74,3 +74,24 @@ select.input.pds-week-view {width:auto;min-width:8rem}
 .crew-review-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .crew-review-actions .btn:disabled {background:#edf0ee;color:#505b53;border:1px solid #d9dfdb;box-shadow:none;opacity:1;cursor:default}
 .crew-review-dialog :focus-visible {outline:2px solid #286d49;outline-offset:2px}
+
+.reminder-people .crew-person {display:grid;grid-template-columns:minmax(8rem,1fr) minmax(9rem,2fr);align-items:center;gap:.5rem;width:100%}
+.crew-person .input {width:100%;min-width:0;box-sizing:border-box}
+.crew-message {padding:.45rem .65rem;background:white;border:1px solid #d9e3de;border-radius:7px;margin-top:5px}
+.crew-message summary {cursor:pointer;font-weight:650}
+@media(max-width:480px){.reminder-people .crew-person{grid-template-columns:1fr;gap:.2rem}}
+
+.pds-reminder-picker>[hidden],.crew-stop-card>[hidden]{display:none!important}
+.crew-review-dialog{width:min(39rem,calc(100% - 24px))}
+.crew-channel-picker{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.crew-channel-picker .btn,.crew-fold.btn{min-height:34px;padding:5px 10px;border:1px solid #cbd7cf;background:#fff;color:#294535;border-radius:7px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.crew-channel-picker .btn[aria-pressed=true],.crew-fold[aria-expanded=true]{background:#e5efe8;border-color:#95b39c;color:#244631}
+.crew-stop-list{display:grid;gap:6px}
+.crew-stop-list:empty{display:none}
+.crew-stop-list h4{margin:0;font-size:14px}
+.crew-stop-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 12px;padding:8px 10px;background:#f6f8f7;border:1px solid #d9e1dc;border-radius:8px}
+.crew-stop-info{display:grid;gap:2px;overflow-wrap:anywhere;font-size:13px}
+.crew-stop-info small{color:#53635c}
+.crew-stop-card textarea{grid-column:1/-1;width:100%;box-sizing:border-box;min-height:3.5em;padding:6px 8px;resize:vertical;font:inherit}
+.reminder-customize .reminder-people,.visit-note-fields{margin-top:8px}
+.crew-review-dialog .crew-review-actions{position:sticky;bottom:0;padding:8px 0;background:white;border-top:1px solid #e1e7e3}

@@ -42,7 +42,7 @@
     const dateInput = make('input'); dateInput.type = 'date'; dateInput.required = true;
     dateInput.setAttribute('aria-label','Visit date');
     const timing = button('Time / stop', 'visit-choice'); timing.setAttribute('aria-label','Time or stop order');
-    const notifyToggle = button('Notify', 'visit-notify'); notifyToggle.title = 'Notify customer';
+    const notifyToggle = button('Customer', 'visit-notify'); notifyToggle.title = 'Notify customer';
     notifyToggle.setAttribute('aria-label','Notify customer'); notifyToggle.setAttribute('aria-expanded','false');
     const save = button('Save', 'visit-save'); save.setAttribute('aria-label','Save schedule');
     row.append(crew, dateInput, timing, notifyToggle, save);
@@ -53,28 +53,31 @@
     const field = (title, input) => {const label = make('label','',title); label.append(input);return label;};
     clock.append(field('Time',timeInput), field('Stop order',orderInput));
     const note = make('small','visit-note'); note.setAttribute('role','status');
-    const instructions = make('details', 'visit-instructions');
-    const instructionsTitle = make('summary', '', 'Visit note');
-    const recipient = make('select');
+    const instructions = make('section', 'visit-instructions');
+    const noteFields = make('div','visit-note-fields');
+    const instructionsTitle = window.PdsWork617.foldButton('Visit instructions',noteFields);
+    const choices = make('div','crew-channel-picker');
+    choices.setAttribute('role','group');choices.setAttribute('aria-label','Instructions for');
     const instruction = make('textarea');
-    instruction.rows = 1; instruction.maxLength = 600;
-    instruction.placeholder = 'Instructions for this visit';
-    instructions.append(instructionsTitle, field('Crew or technician', recipient), field('Note for reminders', instruction));
-    let crewNote = '', personalNotes = {};
+    instruction.rows=2;instruction.maxLength=600;instruction.placeholder='Instructions for this visit';
+    noteFields.append(choices,field('Saved with the schedule',instruction));
+    instructions.append(instructionsTitle,noteFields);
+    let crewNote='',personalNotes={},recipient='';
     function showInstructions() {
-      const previous = recipient.value;
-      recipient.replaceChildren(new Option('Whole crew',''));
-      for (const id of crewIds) {
-        const name = staff.find(person => person.id === id)?.name || previousNames[id] || 'Previous assignee';
-        recipient.add(new Option(name + (personalNotes[id] ? ' · saved' : ''), id));
+      if(!crewIds.includes(recipient))recipient='';
+      choices.replaceChildren();
+      for(const id of ['',...crewIds]){
+        const label=id?(staff.find(person=>person.id===id)?.name || previousNames[id] || 'Previous assignee'):'Whole crew';
+        const choice=button(label,'btn');
+        choice.setAttribute('aria-pressed',String(id===recipient));
+        choice.onclick=()=>{recipient=id;showInstructions();instruction.focus();};
+        choices.append(choice);
       }
-      recipient.value = crewIds.includes(previous) ? previous : '';
-      instruction.value = recipient.value ? personalNotes[recipient.value] || '' : crewNote;
+      instruction.value=recipient ? personalNotes[recipient]||'' : crewNote;
     }
-    recipient.onchange = () => { instruction.value = recipient.value ? personalNotes[recipient.value] || '' : crewNote; };
-    instruction.oninput = () => {
-      if (recipient.value) personalNotes[recipient.value] = instruction.value;
-      else crewNote = instruction.value;
+    instruction.oninput=()=>{
+      if(recipient)personalNotes[recipient]=instruction.value;
+      else crewNote=instruction.value;
     };
     const staffReminder = window.PdsWork617.reminders(fetchJSON, () => dateInput.value, () => {
       const savedNotes = selected.technician_notes || {};
@@ -132,8 +135,8 @@
       selected = v;
       crewNote = v.crew_note || '';
       personalNotes = {...v.technician_notes};
-      instructions.open = false;
-      recipient.value = "";
+      if(!noteFields.hidden)instructionsTitle.click();
+      recipient="";
       const draft = v.id==='primary' && (job.planned_employee_ids?.length || job.planned_employee_id || job.scheduled_time || job.stop_order || job.scheduled_date);
       dateInput.value = draft ? job.scheduled_date || v.date : v.date;
       crewIds = [...(draft && job.planned_employee_ids?.length ? job.planned_employee_ids :

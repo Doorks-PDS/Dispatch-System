@@ -190,7 +190,7 @@ def check(base, chrome, screenshots):
         editor.get_by_label('Time or stop order').click()
         editor.locator('input[type=time]').fill('08:30')
         editor.get_by_label('Stop order',exact=True).fill('1')
-        editor.locator('.visit-instructions summary').click()
+        editor.get_by_role('button',name='Visit instructions',exact=True).click()
         editor.get_by_placeholder('Instructions for this visit').fill('Pick up the lockset at the shop.')
         if screenshots:page.screenshot(path=str(screenshots/'PDS-Ticket-Scheduler.png'))
         with page.expect_response(lambda r:'/visits/primary' in r.url and r.request.method=='PUT') as visit_saved:

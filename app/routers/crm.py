@@ -97,3 +97,17 @@ def update_contact(request: Request, item_id: str, payload: ContactCreate, x_api
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     return {"ok": True, "item": item}
+
+
+@router.get("/customers/{customer_id}/locations")
+def customer_locations(customer_id: str, request: Request, x_api_key: Optional[str] = Header(default=None)):
+    _require(request, x_api_key)
+    customers = _store(request).list_customers()
+    customer = next((row for row in customers if row["id"] == customer_id), None)
+    if customer is None:
+        raise HTTPException(404, "Customer not found")
+    company = customer["company_name"]
+    rows = request.app.state.address_store.saved_for_customer(customer_id, company)
+    if sum(row["company_name"].strip().casefold() == company.strip().casefold() for row in customers) != 1:
+        rows = [row for row in rows if row.get("customer_id") == customer_id]
+    return {"items": rows}
