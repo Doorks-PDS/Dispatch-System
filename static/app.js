@@ -10226,9 +10226,25 @@ function renderAttachmentSection(titleText, items, options = {}) {
           if (!newJobContactList) return;
           newJobContactList.innerHTML = liveContacts.map(c => `<option value="${escapeHtml(c.name || "")}" label="${escapeHtml(c.company_name ? `${c.name || ""}  -  ${c.company_name}` : (c.name || ""))}"></option>`).join("");
         };
-        const refreshNewJobContacts = async (forceClear = false) => {
+        let contactsRequest=0;
+        function fillDispatchContact(){
+          const company=normalizeText(newJobCustomerInput.value),name=normalizeText(newJobContactInput.value);
+          const matches=contacts.filter(c=>name && normalizeText(c.name)===name && (!company || normalizeText(c.company_name)===company));
+          const match=matches.length===1?matches[0]:null;
+          for(const [input,value] of [[newJobPhoneInput,match && pickContactPhone(match)],[newJobEmailInput,match?.email]]){
+            if(!input.value || input.value===input.dataset.directoryValue){
+              input.value=value||'';input.dataset.directoryValue=input.value;
+            }
+          }
+          if(!company && match?.company_name){
+            newJobCustomerInput.value=match.company_name;newJobCustomerInput.dispatchEvent(new Event('change',{bubbles:true}));
+          }
+        }
+        const refreshNewJobContacts = async () => {
+          const serial=++contactsRequest;
           const company = newJobCustomerInput.value.trim();
           const loaded = await apiListContacts(company ? { company_name: company } : {}).catch(() => contacts);
+          if(serial!==contactsRequest || newJobCustomerInput.value.trim()!==company)return;
           const filtered = Array.isArray(loaded) ? loaded.filter(c => {
             const cc = normalizeText(c.company_name || "");
             const selected = normalizeText(company);
@@ -10236,26 +10252,14 @@ function renderAttachmentSection(titleText, items, options = {}) {
           }) : [];
           liveContacts.splice(0, liveContacts.length, ...filtered);
           renderNewJobContacts();
-          const exact = liveContacts.find(c => normalizeText(c.name) === normalizeText(newJobContactInput.value));
-          if (exact) {
-            if (!String(newJobPhoneInput.value || "").trim()) newJobPhoneInput.value = pickContactPhone(exact) || "";
-            if (!String(newJobEmailInput.value || "").trim()) newJobEmailInput.value = exact.email || "";
-          }
-          // Preserve manually entered contact/phone/email if this is not a saved CRM contact.
+          fillDispatchContact();
         };
-        wireContactAutofill({
-          contacts: liveContacts,
-          customerInput: newJobCustomerInput,
-          contactInput: newJobContactInput,
-          phoneInput: newJobPhoneInput,
-          emailInput: newJobEmailInput,
-          contactListId,
-        });
-        ["change", "blur"].forEach(evt => newJobCustomerInput.addEventListener(evt, () => refreshNewJobContacts(true)));
+        ["change","blur"].forEach(evt=>newJobContactInput.addEventListener(evt,fillDispatchContact));
+        ["change", "blur"].forEach(evt => newJobCustomerInput.addEventListener(evt, () => refreshNewJobContacts()));
         let newJobContactTimer = null;
         newJobCustomerInput.addEventListener("input", () => {
           clearTimeout(newJobContactTimer);
-          newJobContactTimer = setTimeout(() => refreshNewJobContacts(false), 150);
+          newJobContactTimer = setTimeout(() => refreshNewJobContacts(), 150);
         });
         renderNewJobContacts();
         const existingAddresses = customers.map(c => c.address || c.site_address || c.job_address || "").filter(Boolean);
@@ -10290,6 +10294,11 @@ function renderAttachmentSection(titleText, items, options = {}) {
         aiPanel.style.cssText="padding:14px;margin-bottom:14px;border:1px solid #d9dfe8";
         aiPanel.innerHTML=`<summary style="font-weight:700;cursor:pointer">Read document with AI (optional)</summary><div style="margin-top:12px"><p class="hint">Upload a work order, paste an email or dictate job details. Review the text, then let Moses suggest the fields.</p><input class="input" id="nj_ai_file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" aria-label="Upload a work order or estimate" style="margin:8px 0"><label class="label" for="nj_ai_email">Intake notes</label><textarea class="input" id="nj_ai_email" placeholder="Type, paste or dictate the customer, service location and work needed…" maxlength="30000" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
         const intakeVoice=window.PDSIntakeDictation?.mount({host:aiPanel,textarea:aiPanel.querySelector('#nj_ai_email'),readButton:aiPanel.querySelector('#nj_ai_read')});
+        aiPanel.querySelector('#nj_ai_email').addEventListener('keydown',event=>{
+          if(event.key==='Enter' && !event.shiftKey && !event.isComposing){
+            event.preventDefault();aiPanel.querySelector('#nj_ai_read').click();
+          }
+        });
         aiPanel.querySelector("#nj_ai_read").addEventListener("click",async()=>{
           const button=aiPanel.querySelector("#nj_ai_read"),statusBox=aiPanel.querySelector("#nj_ai_status");
           if(button.disabled)return;
@@ -10298,7 +10307,6 @@ function renderAttachmentSection(titleText, items, options = {}) {
             const stopped=await intakeVoice?.stop();
             if(!aiPanel.isConnected)return;
             if(stopped && !stopped.complete){statusBox.textContent='Dictation stopped. Review the notes and click Read with AI again when ready.';return;}
-            if(stopped?.changed){statusBox.textContent='The final words have been added. Review the notes, then click Read with AI.';return;}
             const file=aiPanel.querySelector("#nj_ai_file").files?.[0],email=aiPanel.querySelector("#nj_ai_email").value.trim();
             if(!file&&!email){statusBox.textContent="Select a document or type, paste or dictate the details first.";return;}
             if(email.length>30000){statusBox.textContent='Keep intake notes to 30,000 characters or fewer.';return;}
@@ -10324,11 +10332,11 @@ function renderAttachmentSection(titleText, items, options = {}) {
             if(String(fields.job_notes||'').trim()&&!ta.value.trim()){ta.value=String(fields.job_notes).trim();filled++;}
             aiPanel.querySelector('[data-moses-field-review]')?.remove();
             const msg=document.createElement('div');msg.dataset.mosesFieldReview='true';msg.className='hint';msg.style.marginTop='8px';
-            msg.textContent=filled+' details prefilled. '+(internalNumber?.required?'Enter your PDS job number. ':'')+'Verify the customer and address before saving.';
+            msg.textContent=filled+' details prefilled. '+(internalNumber?.required?'Enter your PDS job number. ':'')+'Review the ticket before saving.';
             aiPanel.querySelector('div')?.append(msg);
             statusBox.textContent='Moses prefilled '+filled+' empty fields. No job has been saved.';
-            if(!window.MosesIdentityReview?.mount)throw Error('Moses customer search unavailable; refresh and retry.');
-            window.MosesIdentityReview.mount({host:aiPanel,fields,customers,addresses:knownAddresses,customerInput:newJobCustomerInput,addressInput,statusBox});
+            if(!window.MosesIdentityReview?.fillDispatch)throw Error('Moses customer search unavailable; refresh and retry.');
+            window.MosesIdentityReview.fillDispatch({host:aiPanel,fields,customers,contacts,addresses:knownAddresses,customerInput:newJobCustomerInput,addressInput,statusBox});
             window.MosesDocumentMatch.mount({host:aiPanel,fields,onOpen:(job)=>{
               overlay.remove();renderAllJobsView();
               const search=document.getElementById('all_jobs_search');
@@ -13090,9 +13098,10 @@ return;
     if(activePlatform!=='pds' || currentUser?.role!=='office_admin' || !number || !['invoice','supplier_po'].includes(kind))return;
     openDrawer(number+' · QuickBooks',host=>{
       const title=document.createElement('p');
-      title.textContent='Document saved. Connect items now or leave this for QuickBooks Activity.';
+      title.textContent='Checking saved QuickBooks matches…';
       const start=document.createElement('button');start.type='button';start.className='btn';start.textContent='Review QuickBooks matches';
       host.append(title,start);
+      const attempted=new Set();
       async function review(){
         start.disabled=true;
         try{
@@ -13103,7 +13112,8 @@ return;
           const desktop=state.desktop;
           if(!row || !desktop?.verified_at){title.textContent='Saved for office review. Connect QuickBooks Desktop to continue.';return;}
           const key=kind+':'+number,receipt=desktop.postings?.[key];
-          if(row.quickbooks_number || receipt?.state==='queued'){host.replaceChildren(document.createTextNode(row.quickbooks_number?'Linked to QuickBooks #'+row.quickbooks_number:'Queued for Web Connector.'));return;}
+          if(row.quickbooks_revision_changed){title.textContent='The posted document changed. Review its QuickBooks reference in Activity.';return;}
+          if(row.quickbooks_number || ['queued','issued'].includes(receipt?.state)){host.replaceChildren(document.createTextNode(row.quickbooks_number?'Linked to QuickBooks #'+row.quickbooks_number:receipt.state==='issued'?'Awaiting the QuickBooks receipt.':'Queued for Web Connector.'));return;}
           host.replaceChildren(title);
           const pickerHost=document.createElement('div');host.append(pickerHost);
           const tools=window.pdsDesktopMatches(pickerHost,fetchJSON,review,true);tools.update(desktop);pickerHost.hidden=true;
@@ -13122,17 +13132,21 @@ return;
                 await review();
               }catch(e){title.textContent=e.message;prep.disabled=false;}
             };
-            host.append(prep);return;
+            host.append(prep);
+            if(row.ready && !attempted.has(row.fingerprint)){
+              attempted.add(row.fingerprint);prep.click();
+            }
+            return;
           }
           if(!row.matched_account){
             pickerHost.hidden=false;tools.open(invoice?'customers':'suppliers',invoice?row.customer:row.vendor,row.local_account_id);return;
           }
           title.textContent='Matched to '+row.matched_account;
-          tools.postingControls(host,row,kind,receipt,null,review);
-        }catch(e){title.textContent='Document saved. '+e.message;}
+          tools.postingControls(host,row,kind,receipt,null,review,desktop.company_scope);
+        }catch(e){title.textContent='Document saved. '+e.message;host.append(start);start.hidden=false;}
         finally{start.disabled=false;}
       }
-      start.onclick=review;
+      start.onclick=review;start.hidden=true;review();
     },{stack:true});
   }
 
@@ -15781,9 +15795,6 @@ return;
     root.className = "pds-data-center";
     const tabs = document.createElement("div");
     tabs.className = "pds-data-center-tabs";
-    tabs.style.display = "flex";
-    tabs.style.gap = "8px";
-    tabs.style.flexWrap = "wrap";
 
     const btnDashboard = document.createElement("button"); btnDashboard.className = "btn btn-orange"; btnDashboard.textContent = "Productivity";
     const btnRollUp = document.createElement("button"); btnRollUp.className = "btn"; btnRollUp.textContent = "Roll Up";

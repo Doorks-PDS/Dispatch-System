@@ -135,7 +135,7 @@ def review_token(check):
 
 def saved_settings(db, record, ledger, kind, check, values):
     run = items.status(record).get("run")
-    if not run or any(not ((line.get("match") or {}).get("reason") in ("Previously used", "Approved catalog link")
+    if not run or any(not ((line.get("match") or {}).get("reason") in ("Previously used", "Approved catalog link", "Saved charge match")
                            or (line.get("match") or {}).get("verified_code")) for line in values["lines"]):
         return None
     scope = directory.company_scope(record)
@@ -248,6 +248,39 @@ def remember_parts(request, kind, number, payload):
             if not saved:
                 raise HTTPException(422, "Choose a QuickBooks item for a Doorks catalog part.")
         return {"saved": len(saved)}
+
+
+def remember_line(request, kind, number, payload):
+    from app.services import pds_desktop_masters as masters
+    with directory.profile(request) as (_, record):
+        source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
+        lines = layout(kind, source, check)["lines"]
+        run = items.status(record).get("run")
+        if not run or run != payload.item_run or payload.token != review_token(check) or payload.index >= len(lines):
+            raise HTTPException(409, "The document or QuickBooks catalog changed. Reopen the review.")
+        line = lines[payload.index]
+        identity = items.reusable_key(line)
+        if not identity:
+            raise HTTPException(422, "This line has no reusable catalog part or standard charge.")
+        scope = directory.company_scope(record)
+        with directory.connection(request) as db:
+            db.execute("BEGIN IMMEDIATE")
+            target = db.execute("SELECT id,name FROM desktop_items WHERE run=? AND category='line' AND id=?",(run,payload.item_id)).fetchone()
+            if not target:
+                raise HTTPException(409, "This item is no longer active in QuickBooks.")
+            if line.get("local_id"):
+                local=str(line["local_id"])
+                if local not in {str(part["id"]) for part in masters.sources(request,"parts")}:
+                    raise HTTPException(409, "The Doorks catalog part changed.")
+                directory.save_link(request,db,record,"parts",local,target,payload.previous)
+            else:
+                old=db.execute("SELECT remote FROM desktop_charge_matches WHERE company=? AND identity=?",(scope,identity)).fetchone()
+                current=old["remote"] if old else ""
+                if current not in (payload.previous,payload.item_id):
+                    raise HTTPException(409, "Someone changed this charge match. Reopen the review.")
+                db.execute("""INSERT OR REPLACE INTO desktop_charge_matches(company,identity,remote,actor,approved)
+                              VALUES (?,?,?,?,?)""",(scope,identity,payload.item_id,request.state.auth_user["id"],directory.now()))
+        return {"id":target["id"],"name":target["name"]}
 
 
 def enqueue(request, kind, number, payload):

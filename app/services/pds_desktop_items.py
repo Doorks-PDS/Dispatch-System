@@ -118,6 +118,11 @@ def line_identity(line):
     return "description:" + desc if desc else ""
 
 
+def reusable_key(line):
+    identity = line_identity(line)
+    return identity if line.get("local_id") or identity.startswith(("code:", "service:")) else ""
+
+
 def suggestions(db, record, ledger, kind, lines):
     run = status(record).get("run", "")
     scope = directory.company_scope(record)
@@ -145,14 +150,27 @@ def suggestions(db, record, ledger, kind, lines):
     for line in lines:
         previous = history.get(line_identity(line))
         line["match"] = None
+        line["can_remember"] = bool(run and reusable_key(line))
         if run and line.get("local_id"):
             linked = directory.link_row(db, scope, "parts", str(line["local_id"]))
+            line["stored_match_id"] = linked or ""
             active = db.execute("SELECT name FROM desktop_items WHERE run=? AND id=? AND category='line'", (run, linked)).fetchone() if linked else None
             if active:
                 line["match"] = dict(id=linked, name=active["name"], reason="Approved catalog link")
                 continue
             if linked:
                 line["ambiguous"] = True
+                continue
+        identity = reusable_key(line)
+        if run and identity and not line.get("local_id"):
+            saved = db.execute("SELECT remote FROM desktop_charge_matches WHERE company=? AND identity=?",(scope,identity)).fetchone()
+            if saved:
+                active = db.execute("SELECT name FROM desktop_items WHERE run=? AND category='line' AND id=?",(run,saved["remote"])).fetchone()
+                line["stored_match_id"] = saved["remote"]
+                if active:
+                    line["match"] = dict(id=saved["remote"],name=active["name"],reason="Saved charge match")
+                else:
+                    line["ambiguous"] = True
                 continue
         if previous:
             identifier, name = previous

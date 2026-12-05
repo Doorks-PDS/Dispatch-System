@@ -96,7 +96,9 @@ def intent(message):
     if holiday_command(message):
         return "holiday"
     from app.services import pds_service_history, moses_ticket_pair, moses_pds_accounts
-    from app.services.moses_reception_intake import COMMAND
+    from app.services.moses_reception_intake import COMMAND, is_call_relay
+    if is_call_relay(message):
+        return "reception_intake"
     if COMMAND.match(message) and not re.match(r"^(?:please )?open (?:the |this |that )?(?:job|ticket|dispatch)\b", message, re.I):
         return "reception_intake"
     from app.services import moses_calendar_queue
@@ -631,6 +633,10 @@ def handle(request, payload):
             queue.extend({"kind":k,"text":text,"day":office_today().isoformat(),"context":pointer} for k,text in steps[1:])
         if not t and state.get("last_read") == "qb_reference" and dialogue.FOLLOWUP_DOC.fullmatch(m):
             kind = "qb_reference"
+        if t and t["kind"]=="dispatch_board":
+            from app.services.moses_dispatch_board import COVERAGE, NEXT_ROW
+            if COVERAGE.search(m) or NEXT_ROW.fullmatch(m.strip()):
+                kind="dispatch_board"
         if t and t["kind"] == "reception_intake":
             from app.services.moses_reception_intake import correction
             if correction(m):

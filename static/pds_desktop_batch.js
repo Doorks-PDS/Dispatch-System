@@ -127,7 +127,7 @@ window.mountPdsDesktopBatch = function(host, fetchJSON, refresh, openRecord) {
               report(entry,'The company, account or document changed. Refresh and review.');continue;
             }
             if(!current.saved_settings){
-              const needed=current.lines.filter(l=>!l.match || !(l.match.verified_code || ['Previously used','Approved catalog link'].includes(l.match.reason)));
+              const needed=current.lines.filter(l=>!l.match || !(l.match.verified_code || ['Previously used','Approved catalog link','Saved charge match'].includes(l.match.reason)));
               report(entry,needed.length?'Review item matches: '+needed.map(l=>l.code||l.description).join(', '):'Review payment terms or sales tax settings for this invoice.');continue;
             }
             await post(path,{confirm:true,use_saved_matches:true,save_returned_number:true,

@@ -46,7 +46,7 @@ def test_document_intake_requires_manual_pds_number_and_review_before_save():
     assert 'id="nj_job_number" required' in js
     assert 'Customer PO / Work Order #' in js
     assert 'pdsDispatchOneReview' in js
-    assert 'window.MosesIdentityReview.mount' in js
+    assert 'window.MosesIdentityReview.fillDispatch' in js
 
 
 @pytest.mark.parametrize('reference_key', [
@@ -74,10 +74,10 @@ function review(internal, existingPo) {
   fields[REFERENCE_KEY]=' CUSTOMER-123 ';
   const ta=new Element('textarea',internal?'Existing technician instructions':'');
   const statusBox={textContent:''};
-  const context={fields,ta,statusBox,document,Event,fetch,customers:[],knownAddresses:[],
+  const context={fields,ta,statusBox,document,Event,fetch,customers:[],contacts:[],knownAddresses:[],
     newJobCustomerInput:new Element(),addressInput:new Element(),
     card:{querySelector:id=>inputs[id]||null},aiPanel:new Element('section'),
-    window:{MosesIdentityReview:{mount:()=>identityMounts++},MosesDocumentMatch:{mount:()=>matchMounts++}}};
+    window:{MosesIdentityReview:{fillDispatch:()=>identityMounts++},MosesDocumentMatch:{mount:()=>matchMounts++}}};
   vm.runInNewContext(block,context);
   return {job:inputs['#nj_job_number'].value,required:inputs['#nj_job_number'].required,
     jobEvents:inputs['#nj_job_number'].events,po:inputs['#nj_po'].value,

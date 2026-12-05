@@ -39,8 +39,8 @@ def check(base,chrome,screenshots):
         p.get_by_text('Shipping & tracking',exact=True).click()
         p.locator('#upoForm [name="ship_to"]').fill('Warehouse pickup')
         p.locator('#upoSave').click()
-        expect(p.get_by_role('button',name='Review QuickBooks matches')).to_be_visible()
-        print('Saving the local PO offered the office-admin QuickBooks match review.')
+        expect(p.locator('.drawer').last).to_contain_text('Connect QuickBooks Desktop to continue')
+        print('Saving the PO opened the office-admin handoff and reported the missing Desktop connection.')
         browser.close()
 
 

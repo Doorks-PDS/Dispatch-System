@@ -197,7 +197,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
       if (catalog) {try { await findLocal(); } catch (err) { message.textContent=err.message; }}
       else {read.focus(); message.textContent='Read the QuickBooks lists to find a match.';}
     },
-    postingControls(card, row, kind, receipt, prepare=null, afterAction=()=>refresh(false)) {
+    postingControls(card, row, kind, receipt, prepare=null, afterAction=()=>refresh(false), savedCompany='') {
       const area = node('div', undefined, 'qbh-desktop-post');
       const info = node('p', receipt?.message || '', 'qbh-muted');
       info.setAttribute('role', 'status');
@@ -240,7 +240,11 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
           if(prepare)await prepare();
           const data = await fetchJSON(base+url);
           const saved=data.saved_settings;
-          const current=data.document_version===row.fingerprint && Number(data.total)===Number(row.total) && data.party_name===row.matched_account;
+          const current=data.document_version===row.fingerprint && Number(data.total)===Number(row.total) && data.party_name===row.matched_account && data.party===row.matched_list_id;
+          if(!area.isConnected)return;
+          if(savedCompany && data.company_scope!==savedCompany){
+            info.textContent='The connected QuickBooks company changed. Reopen this document.';return;
+          }
           if(quick && !receipt && saved && current){
             await post(url,{confirm:true,use_saved_matches:true,save_returned_number:true,token:data.token,
               items:data.lines.map(l=>l.match.name),item_ids:data.lines.map(l=>l.match.id),
@@ -286,6 +290,32 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
           const items = data.lines.map(line => picker(
             'QuickBooks item for '+(line.description || line.code || line.suggested)+' ('+line.quantity+' × $'+line.rate+')',
             line.match || (!catalog.run && line.suggested ? {name:line.suggested} : null), 'line', 159, line.code || line.suggested || line.description, line.ambiguous));
+          const pendingLinks=new Set();
+          const trusted=match=>Boolean(match && (match.verified_code || ['Previously used','Approved catalog link','Saved charge match'].includes(match.reason)));
+          items.forEach((input,index)=>{
+            const line=data.lines[index], group=input.parentElement;
+            const summary=node('div',undefined,'qbh-saved-line');
+            const name=node('span');
+            const edit=action('✎',async()=>{summary.hidden=true;group.hidden=false;input.focus();});
+            edit.setAttribute('aria-label','Change match for '+(line.code||line.description));
+            function showMatch(text){
+              name.textContent=(line.code||line.description)+' → '+text;
+              group.hidden=true;summary.hidden=false;
+            }
+            summary.append(name,edit);group.before(summary);summary.hidden=true;
+            if(trusted(line.match))showMatch(line.match.name);
+            if(!line.can_remember)return;
+            input.addEventListener('pds-item-selected',async e=>{
+              if(pendingLinks.has(index))return;
+              pendingLinks.add(index);input.disabled=true;
+              try{
+                const saved=await post(url+'/line-match',{index,token:data.token,item_run:catalog.run,item_id:e.detail.id,previous:line.stored_match_id||''});
+                line.stored_match_id=saved.id;line.match={...saved,reason:'Previously used'};
+                showMatch(saved.name);info.textContent='Match saved for future documents.';
+              }catch(error){input.dataset.itemId='';input.value='';info.textContent=error.message;}
+              finally{input.disabled=false;pendingLinks.delete(index);}
+            });
+          });
           if(data.lines.some(line=>!line.match)){
             const manage=action('Link or create a missing item',async()=>{
               if(area.querySelector('[data-inline-master]')){area.querySelector('[data-inline-master]').remove();return;}
@@ -321,7 +351,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
           form.append(submit, action('Cancel',async () => {form.remove(); review.hidden=false;fast.hidden=Boolean(receipt);if(prepare)await afterAction();}));
           form.onsubmit = async event => {
             event.preventDefault();
-            if(submit.disabled) return;
+            if(submit.disabled || pendingLinks.size) return;
             submit.disabled = true;
             try {
               await post(url,{confirm:true,save_returned_number:true,token:data.token,items:items.map(input=>input.value.trim()),
@@ -330,7 +360,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
               await afterAction();
             } catch(err) {info.textContent=err.message; submit.disabled=false;}
           };
-          review.hidden=true;fast.hidden=true;area.insertBefore(form,info);items[0]?.focus();
+          review.hidden=true;fast.hidden=true;area.insertBefore(form,info);items.find(input=>!input.parentElement.hidden)?.focus();
           }finally{working=false;review.disabled=false;fast.disabled=false;}
         }
         const review=action('Review for QuickBooks',()=>open(false));
@@ -338,6 +368,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
         fast.hidden=Boolean(receipt);
         fast.title='Queue this '+title+' for '+row.matched_account+' ($'+row.total+') if the saved choices fit. Otherwise open review.';
         area.append(fast,review);
+        if(savedCompany)queueMicrotask(()=>open(!receipt).catch(error=>{info.textContent=error.message;}));
       }
       area.append(info); card.append(area);
     },

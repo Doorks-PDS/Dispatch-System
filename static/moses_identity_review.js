@@ -187,6 +187,71 @@
     holder.append(apply);host.append(holder);
     return {customerCount:suggested.length};
   }
-  root.MosesIdentityReview={mount,companyCandidates,addressCandidates,words,companyKey,addressParts};
+  function fillDispatch({host,fields,customers,contacts,addresses,customerInput,addressInput,statusBox}) {
+    host.querySelector('[data-moses-identity-review]')?.remove();
+    const records=Array.isArray(customers)?customers:[];
+    const caller=words(fields.contact);
+    const owners=new Set((contacts||[]).filter(c=>caller && words(c.name)===caller)
+      .map(c=>c.customer_id||'name:'+words(c.company_name)));
+    const accounts=records.filter(c=>owners.has(c.id)||owners.has('name:'+words(customerName(c))));
+    const raw=str(fields.customer);
+    const suggested=companyCandidates(raw,records);
+    const exact=suggested.filter(c=>c.score===3);
+    const strong=exact.length?exact:suggested.filter(c=>c.score===2);
+    let selected=customerInput.value.trim();
+    if(!selected){
+      if(strong.length===1)selected=strong[0].value;
+      else if(!raw && accounts.length===1)selected=customerName(accounts[0]);
+      else if(raw && !suggested.length)selected=raw;
+    }
+    const set=(input,value)=>{
+      if(!value||input.value===value)return;
+      input.value=value;
+      for(const type of ['input','change'])input.dispatchEvent(new Event(type,{bubbles:true}));
+    };
+    function ask(question,initial,search,apply){
+      const box=el('section');box.dataset.mosesIdentityReview='true';
+      const label=el('label',question),input=el('input'),choices=el('div');
+      input.type='search';input.className='input';input.value=initial;label.append(input);
+      function choose(value){
+        if(!str(value))return;
+        box.remove();apply(str(value));
+      }
+      function draw(){
+        choices.replaceChildren();
+        for(const value of [...new Set(search(str(input.value)))].slice(0,8)){
+          const b=el('button',value);b.type='button';b.className='btn';
+          b.onclick=()=>choose(value);choices.append(b);
+        }
+      }
+      input.oninput=draw;
+      input.onkeydown=e=>{if(e.key==='Enter' && !e.isComposing){e.preventDefault();choose(input.value);}};
+      const use=el('button','Use entered value');use.type='button';use.className='btn';use.onclick=()=>choose(input.value);
+      box.append(label,choices,use);host.append(box);draw();
+    }
+    function address(company){
+      const rawSite=str(fields.address),existing=addressInput.value.trim();
+      if(existing && existing!==rawSite)return;
+      const sites=(addresses||[]).filter(row=>company && words(addressOwner(row))===words(company));
+      const matched=rawSite?addressCandidates(rawSite,sites,company).map(r=>r.value):sites.map(addressValue).filter(Boolean);
+      const unique=[...new Set(matched)];
+      if(unique.length>1){
+        ask('Which service address?',rawSite,q=>unique.filter(s=>words(s).includes(words(q))),v=>set(addressInput,v));
+      }else if(!existing || unique.length===1){
+        set(addressInput,unique[0]||rawSite);
+      }
+    }
+    statusBox.textContent='Review the customer, service address and work before saving.';
+    if(selected){
+      set(customerInput,selected);address(selected);return;
+    }
+    if(fields.address && !addressInput.value.trim())set(addressInput,str(fields.address));
+    ask(accounts.length>1?'Which company is this caller with?':'Which customer is this for?',raw,
+      query=>query?companyCandidates(query,records).map(c=>c.value):accounts.map(customerName),
+      name=>{set(customerInput,name);address(name);});
+
+  }
+
+  root.MosesIdentityReview={fillDispatch,mount,companyCandidates,addressCandidates,words,companyKey,addressParts};
   if(typeof module==='object' && module.exports)module.exports=root.MosesIdentityReview;
 })(typeof window!=='undefined'?window:globalThis);

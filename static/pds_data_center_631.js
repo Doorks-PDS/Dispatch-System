@@ -15,10 +15,22 @@ window.PdsSalesTax = (() => {
     const node = el('input');
     node.type=type;node.value=value;node.className='input';return node;
   }
+  function sourceCard(row) {
+    const item=el('article'),title=el('strong',row.kind+' · '+(row.number||row.reference||'No invoice reference'));
+    item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number].filter(Boolean).join(' · ')));
+    if(row.reference)item.append(el('small','Payment reference '+row.reference));
+    if(row.address)item.append(el('small',row.address));
+    const amounts=[['Taxable',row.taxable],['Exempt sales',row.exempt_sales],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
+                   ['Estimated tax',row.estimate_tax],['Payment',row.payments],['Tax share',row.payment_tax_share]];
+    item.append(el('span',amounts.filter(([,v])=>v!==undefined).map(([k,v])=>k+' '+money(v)).join(' · ')));
+    if(row.status)item.append(el('small',row.status));
+    if(row.filename) {const link=el('a','View document','btn pds-source-link');link.href='/documents/download/'+encodeURIComponent(row.filename)+'?inline=1';link.target='_blank';link.rel='noopener';item.append(link);}
+    return item;
+  }
   function mount(host, api, month, unlock, initial = {}, unlockPayments, admin) {
     const section=el('section',undefined,'card pds-tax');
     const form=el('form');
-    const period=el('select');
+    const period=el('select'); period.setAttribute('aria-label','Period');
     for (const [value, text] of [['month','Month'],['year','Year'],['all','All time'],['range','Date range']]) period.add(new Option(text,value));
     period.value=initial.period||'month';
     const m=field('month',initial.month||month),y=field('number',initial.year||month.slice(0,4));
@@ -47,7 +59,20 @@ window.PdsSalesTax = (() => {
       if(Number(data.totals.exempt_sales)) metrics.push(["Exempt sales invoiced","exempt_sales"]);
       if(data.payments_visible) metrics.push(['Payments recorded','payments'],['Estimated tax share of payments','payment_tax_share']);
       for (const [name,key] of metrics) {
-        const cell=el('div');cell.append(el('span',name),el('strong',money(data.totals[key])));summary.append(cell);
+        const cell=el('button',undefined,'pds-tax-total');
+        cell.type='button'; cell.setAttribute('aria-haspopup','dialog');
+        cell.append(el('span',name),el('strong',money(data.totals[key])));
+        cell.onclick=()=>window.PDSOfficePanels(name,panel=>{
+          panel.classList.add('pds-tax');
+          const rows=data.rows.filter(row=>Object.hasOwn(row,key) && Number(row[key])!==0);
+          panel.append(el('h4',money(data.totals[key])+' · '+rows.length+(rows.length===1?' contributing record':' contributing records')));
+          if(!rows.length)panel.append(el('p','No amounts contributed to this total in the selected period.'));
+          for(const row of rows){
+            const item=sourceCard(row);
+            item.prepend(el('strong',money(row[key])));panel.append(item);
+          }
+        });
+        summary.append(cell);
       }
       const notes=el('details',undefined,'pds-report-notes');
       notes.append(el('summary','How these amounts are calculated'),el('p','Taxable invoice lines include anything marked taxable, such as parts and materials. This is billed revenue before tax or cost of goods. Tax billed is the tax on issued invoices. Saved invoices and estimates show potential tax separately. Recorded payments appear by payment date, with the tax share allocated proportionally.','hint'));
@@ -86,15 +111,7 @@ window.PdsSalesTax = (() => {
                       el('span',money(city.invoice_tax)+' invoiced'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' estimated':'')+' · '+rows.length+(rows.length===1?' record':' records')));
         details.append(header);
         for (const row of rows) {
-          const item=el('article'),title=el('strong',row.kind+' · '+(row.number||'No invoice reference'));
-          item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number].filter(Boolean).join(' · ')));
-          if(row.address)item.append(el('small',row.address));
-          const amounts=[['Taxable',row.taxable],['Exempt sales',row.exempt_sales],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
-                         ['Estimated tax',row.estimate_tax],['Payment',row.payments],['Tax share',row.payment_tax_share]];
-          item.append(el('span',amounts.filter(([,v])=>v!==undefined).map(([k,v])=>k+' '+money(v)).join(' · ')));
-          if(row.status)item.append(el('small',row.status));
-          if(row.filename) {const link=el('a','View document','btn pds-source-link');link.href='/documents/download/'+encodeURIComponent(row.filename)+'?inline=1';link.target='_blank';link.rel='noopener';item.append(link);}
-          details.append(item);
+          details.append(sourceCard(row));
         }
         content.append(details);
       }

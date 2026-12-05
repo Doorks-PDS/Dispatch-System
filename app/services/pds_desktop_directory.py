@@ -73,6 +73,9 @@ def connection(request):
         db.execute("""CREATE TABLE IF NOT EXISTS desktop_items (
             run TEXT, id TEXT, name TEXT, full_key TEXT, leaf_key TEXT, part TEXT, part_key TEXT,
             category TEXT, tax_rate TEXT, description TEXT, description_key TEXT, PRIMARY KEY(run,id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS desktop_charge_matches (
+            company TEXT, identity TEXT, remote TEXT, actor TEXT, approved TEXT,
+            PRIMARY KEY(company,identity))""")
         yield db
 
 

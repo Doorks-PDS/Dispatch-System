@@ -19,3 +19,5 @@
 .qbd-records .qbd-auto{margin:12px 0;padding:8px 12px;border:1px solid #d8e1da;border-radius:10px}
 .qbd-records .qbd-auto summary{cursor:pointer;font-size:.9rem;font-weight:650}
 .qbd-records [data-auto-parts]{display:grid;gap:10px}
+
+.qbh-saved-line {display:flex;justify-content:space-between;gap:.5rem;align-items:center}.qbh-post-review [hidden]{display:none!important}

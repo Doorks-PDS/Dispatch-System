@@ -39,11 +39,9 @@ def check(base, chrome, screenshots):
                     dialog=p.get_by_role('dialog',name='Review PDS document email')
                     expect(dialog).to_be_visible()
                     dialog.get_by_role('button',name='Close',exact=True).click()
-                prompt=p.get_by_role('button',name='Review QuickBooks matches')
+                prompt=p.locator('.drawer').filter(has_text='Connect QuickBooks Desktop')
                 if admin:
                     expect(prompt).to_be_visible()
-                    prompt.click()
-                    expect(p.locator('.drawer').last).to_contain_text('Connect QuickBooks Desktop')
                 else:
                     expect(prompt).to_have_count(0)
             ctx.close()

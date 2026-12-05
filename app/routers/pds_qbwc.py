@@ -189,6 +189,19 @@ class PartMatches(BaseModel):
     item_ids: list[str] = Field(min_length=1, max_length=152)
 
 
+class LineMatch(BaseModel):
+    token: str = Field(min_length=64, max_length=64)
+    item_run: str = Field(min_length=1, max_length=32)
+    index: int = Field(ge=0, lt=152)
+    item_id: str = Field(min_length=1, max_length=64)
+    previous: str = Field(default='', max_length=64)
+
+
+@router.post('/posting/{kind}/{number}/line-match')
+def remember_line_match(kind: DocumentKind, number: str, payload: LineMatch, request: Request):
+    return JSONResponse(posting.remember_line(request,kind,number,payload),headers=PRIVATE)
+
+
 @router.post('/posting/{kind}/{number}/part-matches')
 def remember_part_matches(kind: DocumentKind, number: str, payload: PartMatches, request: Request):
     return JSONResponse(posting.remember_parts(request, kind, number, payload), headers=PRIVATE)

@@ -20,12 +20,67 @@ SLOT = rf"(?:{RANK}\s+(?:job|stop)|(?:job|stop)\s+(?:number\s+|#\s*)?{RANK})"
 SLOT_RE = re.compile(r"\b"+SLOT+r"\b",re.I)
 DATE = dates.DAY.pattern
 DAY_WORD = r"(?:today|tomorrow|next \w+|this \w+|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{4}-\d{2}-\d{2})"
-BOARD = re.compile(r"\b(?:set(?:ting)?(?: up)?|build(?:ing)?|plan(?:ning)?|lay(?:ing)? out|put(?:ting)? together|work(?:ing)? (?:up|on)|organize|arrange)\s+(?:(?:the|our|my|a)\s+)?(?:(?:"+DAY_WORD+r")['’]s?\s+)?(?:crew |dispatch |weekly |techs?['’]? )?(?:schedule|board|routes?)\b",re.I)
+BOARD = re.compile(r"\b(?:set(?:ting)?(?: up)?|build(?:ing)?|plan(?:ning)?|lay(?:ing)? out|put(?:ting)? together|work(?:ing)? (?:up|on)|organize|arrange|map(?:ping)? out|sort(?:ing)? out|work(?:ing)? through|walk(?:ing)? through|go(?:ing)? over)\s+(?:(?:the|our|my|a)\s+)?(?:(?:"+DAY_WORD+r")['’]s?\s+)?(?:crew |dispatch |weekly |techs?['’]? )?(?:schedule|board|routes?)\b",re.I)
 SEND = re.compile(r"\b(?:send(?: out)?|prepare|preview|draft|get ready|email|text)\s+(?:(?:all|the|their|our|crew|staff|team|techs?|technician|schedule|tomorrow['’]s)\s+)*(?:reminders?|emails?(?: and texts?)?|texts?(?: and emails?)?|schedules?|itineraries)\b",re.I)
 TIME = re.compile(r"\b(?:at|by|@)\s*(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?\b",re.I)
 FINISHED={"done","invoiced","cancelled","canceled","complete","complete/quote","to be invoiced"}
 REVIEW = re.compile(r"(?:please )?(?:review|preview|show|check|refresh)(?: (?:me |the |my )?(?:board|schedule|plan|changes))?[.! ]*",re.I)
 NEGATED = re.compile(r"\b(?:what if|how (?:do|would|can) (?:i|we)|unless|only if|instead of|if we|if they|if the)\b",re.I)
+
+
+# Spoken planning turns can name a crew before the dispatcher names their stop.
+PAIR = re.compile(r"(?:pair(?: up)?|put|group|team up)\s+(.+?)\s+(?:together|as a crew)|(.+?)\s+(?:are |will be |should be |can |are going to )?(?:working|work|ride|riding|team up|paired|teamed up)\s+together", re.I)
+SHARED_NOTE = re.compile(r"(?:their (?:crew )?note(?: to send them)?(?: is)?|(?:the )?note for (?:them|both)(?: is)?|(?:please )?(?:tell|remind) (?:them|both)(?: to)?|crew note)\s*[:,]?\s+(.+)", re.I)
+COVERAGE = re.compile(r"\b(?:who(?:['’]s| is| else| have we)? (?:still |left |is )?(?:open|free|available|missing|unassigned|unbooked|left|out)|who (?:haven.t|didn.t) we (?:schedule|book)|what(?:['’]s| is)? (?:still |already )?(?:scheduled|open|left|booked|missing)|what (?:else )?(?:needs|still needs) (?:to be )?schedul|(?:check|show|review) (?:me )?(?:the |our )?(?:coverage|gaps))",re.I)
+NEXT_ROW = re.compile(r"(?:ok(?:ay)?[, ]*)?(?:(?:that(?:['’]s| is)|this (?:one|crew) is) (?:ready|good|set|done)[,. ]*)?(?:let['’]s )?(?:move on(?: down the line)?|(?:go )?on to the next(?: one| crew| job)?|next (?:crew|job|one)|that(?:['’]s| is) ready)[.! ]*",re.I)
+
+
+def coverage(request, day, people, plan=()):
+    from app.services.pds_roles import FIELD_ROLES
+    from app.services.pds_visit_slot import awaits_crew
+    jobs=request.app.state.calendar_store.list_jobs()
+    touched={(row["job"],row["visit"]) for row in plan}
+    booked=set()
+    schedule=[]
+    open_jobs=[]
+    names={p["id"]:p["name"] for p in people}
+    for job,visit in occurrences(jobs):
+        if (job["id"],visit["id"]) in touched:
+            continue
+        ref=f"#{job.get('job_number') or job['id']} {job.get('customer','')}"
+        if visit["date"]==day:
+            ids=visit.get("employee_ids") or []
+            if ids and not (visit["id"]=="primary" and job.get("assignment_tentative")):
+                booked.update(ids)
+                schedule.append(ref+" ("+", ".join(names.get(i,i) for i in ids)+")")
+            elif awaits_crew(job) or visit["id"]!="primary" or visit.get("order") or visit.get("time") or job.get("assignment_tentative") or str(job.get("status","")).casefold()=="scheduled":
+                open_jobs.append(ref)
+        elif visit["id"]=="primary" and awaits_crew(job):
+            open_jobs.append(ref)
+    for row in plan:
+        booked.update(row["fields"]["employee_ids"])
+    off={}
+    for record in request.app.state.timeoff_store.list_items(calendar_range=(day,day)):
+        if record.get("status") not in {"approved","pending"} or not record.get("start_date","")<=day<=(record.get("end_date") or record.get("start_date","")):
+            continue
+        reason=record.get("reason") or "time off"
+        if record.get("status")=="pending":
+            reason+=" pending"
+        off[(record.get("employee_id") or "",record.get("employee_name","").casefold())]=reason
+    available=[]; away=[]
+    for person in people:
+        if person.get("role") not in FIELD_ROLES:
+            continue
+        reasons={reason for (ident,name),reason in off.items() if (ident==person["id"] if ident else name==person["name"].casefold())}
+        if reasons:
+            away.append(person["name"]+" ("+", ".join(sorted(reasons))+")")
+        elif person["id"] not in booked:
+            available.append(person["name"])
+    def listing(title,entries):
+        shown=entries[:8]
+        return title+": "+(", ".join(shown) if shown else "none")+(f" (+{len(entries)-8} more)" if len(entries)>8 else "")
+    return "\n".join([listing("Already scheduled",schedule),listing("Needs scheduling",open_jobs),
+                      listing("Field staff without a stop or recorded leave",available),listing("Recorded leave",away)])
 
 
 def matches(message):
@@ -84,6 +139,8 @@ def assignment(line):
     patterns=[
         r"(?:for\s+)?"+crew+r"\s*[,;:]?\s+(?:start(?:s)? (?:out |off )?at|start(?:s)? with|head(?:s)? to)\s+"+site+r"\s+(?:as|for) (?:their |the )?"+slot,
         crew+r"\s+(?:are|will be|are going to be) on\s+"+site+r"\s+(?:as|for) (?:their |the )?"+slot,
+        site+r"\s+(?:is|will be)\s+(?:their|the|our)\s+"+slot,
+        r"(?:they(?:['’]ll| will)?|both of them)\s+(?:go to|head to|start at)\s+"+site+r"\s+(?:for |as )?(?:their |the )?"+slot,
         slot+r"\s+for\s+"+crew+r"\s*(?:[,;:]|\s+(?:is|will be|at))\s*"+site,
         slot+r"\s*(?:is|at|:)\s+"+site+r"\s+(?:with|for)\s+"+crew,
         r"(?:for\s+)?"+crew+r"(?:['’]s)?\s*,?\s+(?:(?:their|his|her|have|take|do|start with)\s+)?"+slot+r"\s*(?:is|will be|at|:|,)\s*"+site,
@@ -228,7 +285,10 @@ def review_board(request,task):
         if op["type"]=="note":
             note_ops.append((op,len(plan)-1,n))
             continue
-        if not op.get("order") or not 1<=int(op["order"])<=99:
+        if not op.get("order"):
+            f["pending"]={"field":"stop_order","op":n}
+            return ask(task,"board_field","Which stop should "+op["site"]+" be for "+", ".join(op["crew"])+"?")
+        if not 1<=int(op["order"])<=99:
             raise ValueError("Choose a stop between 1 and 99.")
         workers=op["crew"]
         if [w.casefold() for w in workers] in (["same crew"],["their"],["his"],["her"],["them"],["both of them"],["they"]):
@@ -281,7 +341,9 @@ def review_board(request,task):
             text+=" · Previous crew: "+previous
         summaries.append([text])
     if not plan:
-        return ask(task,"board_more","Which job is first, and who should be on it?")
+        crew=f.get("current_crew") or []
+        question="Which job is first for "+", ".join(crew)+"?" if crew else "Which job is first, and who should be on it?"
+        return ask(task,"board_more",coverage(request,day,people)+"\n"+question)
     for op,preceding,n in note_ops:
         who=op.get("name","")
         matches=crew_member(f.get("aliases",{}).get(who.casefold(),who),people) if who else []
@@ -332,7 +394,7 @@ def review_board(request,task):
         summary+="\nAfter saving, review individual "+("email and text" if len(f["channels"])==2 else "text" if f["channels"]==["sms"] else "email")+" reminders."
     if f.get("limited_audience"):
         summary+="\nSelect the individual recipients in Weekly Dispatch after saving."
-    return review(task,"Save the schedule for "+day+"?\n"+summary)
+    return review(task,"Save the schedule for "+day+"?\n"+summary+"\n"+coverage(request,day,people,plan))
 
 
 def spoken_words(text):
@@ -358,6 +420,7 @@ def add_instructions(fields, message, people):
     message=re.sub(r"(?:,\s*(?:and (?:then )?)?|\s+and then\s+)(?="+name+r"\s*,?\s+(?:"+notes.VERB+r")\b)",". ",message,flags=re.I)
     message=re.sub(r"\s+(?:and (?:then )?|then )(?=(?:their |his |her )?"+SLOT+r"\s+(?:is|at|for|will be)\b)",". ",message,flags=re.I)
     message=re.sub(r"(?:[,;:]\s*|\s+and (?:then )?)(?=(?:send(?: out)?|preview|prepare|draft)\s+(?:(?:the|their|crew)\s+)*(?:reminders?|schedule emails?)\b)",". ",message,flags=re.I)
+    message=re.sub(r"[,;]\s*(?:and\s+)?(?=(?:their (?:crew )?note|(?:please )?(?:tell|remind) them|(?:their |the )?(?:first|second|third|next) (?:job|stop))\b)",". ",message,flags=re.I)
     for line in split_lines(message):
         line=re.sub(r"^(?:(?:alright|all right|okay|ok|hey|moses|so|like|please)\b[, ]*)+","",line,flags=re.I)
         if not line:
@@ -409,8 +472,34 @@ def add_instructions(fields, message, people):
                     fields["ops"].append({"type":"unparsed","text":line})
                 continue
             line=trailing[1]
-        result=interpret(line,speakers)
-        fields["ops"].extend(result or [{"type":"unparsed","text":line}])
+        pair=PAIR.fullmatch(line)
+        if pair:
+            crew=people_words(pair[1] or pair[2])
+            if fields.get("crew_notes"):
+                fields["ops"].append({"type":"unparsed","text":line})
+                continue
+            fields["current_crew"]=crew
+            fields["awaiting_stop"]=True
+            continue
+        note=SHARED_NOTE.fullmatch(line)
+        if note and fields.get("awaiting_stop"):
+            fields.setdefault("crew_notes",[]).append(note[1])
+            continue
+        result=[dict(type="note",name="",target="",note=note[1])] if note else interpret(line,speakers)
+        if not result and fields.get("current_crew"):
+            site=re.fullmatch(r"(?:send (?:them|both) to|(?:they|they['’]ll) (?:start at|go to|head to)|start (?:them |off )?at|(?:the |their )?(?:next (?:stop|job)) (?:is|at)) (.+)",line,re.I)
+            if site and not NEGATED.search(line):
+                result=[dict(type="visit",site=site[1],crew=fields["current_crew"],order="",time="",source_day="")]
+        for op in result or [{"type":"unparsed","text":line}]:
+            if op["type"]=="visit":
+                if [w.casefold() for w in op["crew"]] in (["same crew"],["their"],["his"],["her"],["them"],["both of them"],["they"]) and fields.get("current_crew"):
+                    op["crew"]=fields["current_crew"]
+                else:
+                    fields["current_crew"]=op["crew"]
+                fields["awaiting_stop"]=False
+            fields["ops"].append(op)
+            if op["type"]=="visit":
+                fields["ops"].extend(dict(type="note",name="",target="",note=value) for value in fields.pop("crew_notes",[]))
 
 
 def clarify(fields, pending, answer, people):
@@ -433,7 +522,13 @@ def clarify(fields, pending, answer, people):
         return
     index=pending["op"]
     row=ops[index]
-    if kind=="site":
+    if kind=="stop_order":
+        slot=SLOT_RE.search(answer)
+        token=answer.strip(" .,").lower()
+        if slot: row["order"]=rank(slot[0])
+        elif token in RANKS: row["order"]=str(RANKS[token])
+        elif token.isdigit() and 1<=int(token)<=99: row["order"]=token
+    elif kind=="site":
         if answer.isdigit() and 1<=int(answer)<=len(pending["options"]):
             row["choice"]=pending["options"][int(answer)-1]
         else:
@@ -472,6 +567,11 @@ def advance(request,task,message,confirm):
         if confirm:
             task["finished"]=True
         return answer
+    if f.get("day") and (COVERAGE.search(message) or NEXT_ROW.fullmatch(message.strip())) and not f.get("pending"):
+        summary=coverage(request,f["day"],people,f.get("plan",[]))
+        if f.get("plan") and f.get("phase")=="save":
+            return review(task,summary+"\nWhich crew or stop is next? You can also confirm the proposed schedule.")
+        return ask(task,"board_more",summary+"\nWhich crew or stop is next?")
     if confirm and f.get("phase")=="save":
         names={p["id"]:p["name"] for p in people}
         if (any(ident not in names for row in f["plan"] for ident in row["fields"]["employee_ids"])
@@ -494,8 +594,13 @@ def advance(request,task,message,confirm):
     pending=f.pop("pending",None)
     if pending:
         clarify(f,pending,spoken_words(message).strip(" ."),people)
-    elif task.get("wait")=="board_day" and dates.day_from(message) and not SLOT_RE.search(message):
+    elif task.get("wait")=="board_day" and dates.day_from(message):
         f["day"]=dates.day_from(message)
+        # Keep the rest of a date reply when the dispatcher starts naming the crew.
+        tail=dates.DAY.sub("",spoken_words(message),count=1).strip(" .,:;-")
+        tail=re.sub(r"^(?:please|let['’]s (?:do|use)|make (?:it|that)|we['’]re (?:doing|setting up))\b[, ]*","",tail,flags=re.I).strip(" .,:;-")
+        if tail and not re.fullmatch(r"(?:please|for|on|yes|yeah|that(?: is|[’']s)? (?:right|good)|morning|afternoon)[.! ]*",tail,re.I):
+            add_instructions(f,tail,people)
     elif not REVIEW.fullmatch(message):
         clean=spoken_words(message)
         change=re.fullmatch(r"(?:actually[, ]+|sorry[, ]+|i mean[, ]+|make (?:that|it)\s+)(?:make (?:it|that)\s+)?(?:the |their )?("+SLOT+r")[.! ]*",clean,re.I)
@@ -516,4 +621,6 @@ def advance(request,task,message,confirm):
         if op["type"]=="unparsed":
             f["pending"]={"field":"unparsed","op":i}
             return ask(task,"board_field",f"I kept the rest of the board. Could you rephrase “{op['text']}”, or say “skip this instruction”?")
+    if f.get("awaiting_stop") and any(op["type"]=="visit" for op in f["ops"]):
+        return ask(task,"board_more","Which job is next for "+", ".join(f["current_crew"])+"?")
     return review_board(request,task)

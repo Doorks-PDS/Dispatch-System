@@ -16,6 +16,49 @@ FIELDS = re.compile(r"(?:^|[.;,]\s*|\s+)\b("+"|".join(LABELS)+r")\s*[:=]\s*",re.
 NEEDED = {"customer":"the customer name", "address":"the jobsite address","job_notes":"what needs service"}
 
 
+# A dispatcher may relay a call before explicitly asking for a ticket.
+CALL_RELAY = re.compile(r"\b(?:(?:i |we )?(?:just )?(?:got|had|took|received) (?:a |another )?(?:phone |service )?call (?:from|about)|(?:just )?got off (?:the )?phone with|(?:just )?(?:called (?:in|us|the office|about|to report)|phoned (?:in|us|about))|(?:a |the )?customer (?:just )?called)\b",re.I)
+
+
+def is_call_relay(text):
+    named_call = re.search(r"\b([A-Z][a-z'-]+(?: [A-Z][a-z'-]+)?) just called(?:[,.! ]|$)",text,re.I)
+    reported = bool(CALL_RELAY.search(text) or named_call and named_call[1].casefold().split()[-1] not in {"i","we","they","you"})
+    return bool(reported and not re.search(r"\b(?:what if|for example|how (?:would|do)|did (?:we|they)|when did|can you find|look up|call history)\b",text,re.I))
+
+
+def caller_details(request, message, fields):
+    crm=getattr(request.app.state,"crm_store",None)
+    if not hasattr(crm,"list_contacts"):
+        return []
+    caller=fields.get("contact","")
+    records=crm.list_contacts()
+    if not caller:
+        named=[c for c in records if c.get("name") and re.search(r"(?<!\w)"+re.escape(c["name"])+r"(?!\w)",message,re.I)]
+        names={directory.key(c["name"]):c["name"] for c in named}
+        if len(names)==1:
+            caller=next(iter(names.values()))
+        else:
+            first=re.search(r"\b(?:call from|phone with)\s+([\w'-]+)(?=\s*[,.;]|\s+(?:at|from|who|about|said|says|on)\b)",message,re.I)
+            if first: caller=first[1]
+    if not caller:
+        return []
+    fields["contact"]=caller
+    matches=[c for c in records if directory.key(c.get("name"))==directory.key(caller)]
+    if not matches and len(directory.key(caller).split())==1:
+        matches=[c for c in records if directory.key(c.get("name")).split()[:1]==[directory.key(caller)]]
+    accounts=crm.list_customers()
+    def company(c):
+        hits=[a for a in accounts if (a.get("id")==c["customer_id"] if c.get("customer_id") else directory.key(a.get("company_name"))==directory.key(c.get("company_name")))]
+        return hits[0].get("company_name","") if len(hits)==1 else ""
+    if fields.get("customer"):
+        matches=[c for c in matches if directory.key(company(c))==directory.key(fields["customer"])]
+    owners=sorted({company(c) for c in matches if company(c)})
+    if len(owners)==1 and not fields.get("customer"):
+        fields["customer"]=owners[0]
+    if len(matches)==1:
+        fields["contact"]=matches[0]["name"]
+    return owners
+
 def extract(message):
     matches=list(FIELDS.finditer(message))
     if matches:
@@ -164,11 +207,29 @@ def advance(request, task, message, confirm):
                 new["address"], new["job_notes"] = [part.strip(" .,") for part in pieces]
             elif not re.search(r"(?:\b(?:phone|contact|email|issue|description|actually|sorry)\b|[:;])",pieces[0],re.I):
                 new["address"] = pieces[0].strip(" .,")
+    if is_call_relay(message):
+        problem=re.search(r"\b(?:says?|said|reported|reports|called (?:us |in )?(?:about|to report)|calling because)\s+(?:that\s+)?(.+)",message,re.I)
+        if problem and not new.get("job_notes"):
+            new["job_notes"]=problem[1].strip(" .,")
+        site=re.search(r"\b(?:at|address is|jobsite is)\s+(\d+\s+.+?)(?=\s*[,.;]\s*(?:(?:he|she|they)\s+(?:said|says?)|the (?:door|gate))\b|[.;]\s+|$)",message,re.I)
+        if site and not new.get("address"):
+            new["address"]=site[1].strip(" .,")
+    owners=[]
+    if is_call_relay(message) or new.get("contact") or (waiting=="customer" and fields.get("contact")):
+        probe=dict(fields,**new)
+        owners=caller_details(request,message,probe)
+        for key in ("contact","customer"):
+            if probe.get(key):new[key]=probe[key]
     changes = {k:v[:1200] for k,v in new.items() if v}
     directory.clear_links(task, changes)
     fields.update(changes)
     directory.resolve(request, task, set(changes) | set(task.pop("edited_intake_fields", [])))
     missing=next((k for k in NEEDED if not fields.get(k)),None)
+    sites=task.get("directory_choices",{}).get("address",[])
+    if missing=="address" and len(sites)>1:
+        return ask(task,missing,"Which jobsite address should I use? "+ " · ".join(sites[:5]))
+    if missing=="customer" and len(owners)>1:
+        return ask(task,missing,"Which company called? "+", ".join(owners)+".")
     if missing:
         return ask(task,missing,"What needs service?" if missing=="job_notes" else "What is "+NEEDED[missing]+" for this service call?")
     if not fields.get("date"):

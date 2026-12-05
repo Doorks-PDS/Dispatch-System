@@ -21,6 +21,7 @@ window.pdsDesktopItemPicker = function(input, note, search, suggestion='') {
     const row = results[index];
     if (!row) return;
     input.value=row.name; input.dataset.itemId=row.id; note.textContent='Selected QuickBooks item'; close();
+    input.dispatchEvent(new CustomEvent('pds-item-selected',{detail:row}));
   }
   function show(term, delay) {
     close();
