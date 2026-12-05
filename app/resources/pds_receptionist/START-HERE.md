@@ -1,10 +1,14 @@
 # Moses receptionist for Priority Door Systems
 
-## Try the conversation tonight
+## What to install
+
+Use your browser to open Retell and the Doorks Receptionist Hub. The ZIP contains an agent prompt, two function schemas and these instructions. Staff do not need a phone app or browser extension. Use a voice-capable pilot number assigned to the published Retell agent.
+
+## Set up and test the receptionist
 
 1. Open https://dashboard.retellai.com and create a single-prompt voice agent named Moses. Paste moses-prompt.txt into its instructions. Use its opening line as the first message. With the intake tool disconnected, Moses can rehearse the conversation and explain that it hasn't filed anything. Use fictional details for practice.
 2. Select Test Audio, allow microphone access, and call as a property manager with a door that sticks. Interrupt to change the suite, request a quote instead, then ask for a human. A browser call can test the conversation. To test an actual transfer, use a phone.
-3. To rehearse the Doorks handoff, install Doorks 6.63 and configure a custom function named submit_intake. Set method POST and paste the contents of function-parameters.json as the JSON parameters. Leave “Payload: args only” OFF. Retell must include its call ID and agent ID alongside the arguments.
+3. To rehearse the Doorks handoff, configure a custom function named submit_intake. Set method POST and paste the contents of function-parameters.json as the JSON parameters. Leave “Payload: args only” OFF. Retell must include its call ID and agent ID alongside the arguments.
 4. Use the URL https://YOUR-DOORKS-HOST/pds-phone/practice-intake. Add an Authorization header with the value Bearer YOUR-SECRET. Generate a fresh secret with “openssl rand -hex 32”. In your Doorks service environment set PDS_PHONE_INTAKE_SECRET to that secret alone and PDS_PHONE_AGENT_ID to the exact Retell agent ID. Never paste the secret in the prompt, a ticket, a chat, or Git. The practice endpoint returns the confirmed readback and saves zero tickets. The desk’s credentials indicator only checks local configuration.
 5. In Retell add its built-in Transfer Call tool. Use the office's chosen direct-dial number or staffed cell as a fixed destination. Choose warm transfer and configure the failed-transfer response to offer a callback. If you have separate sales/dispatch/after-hours destinations, add those only once staff confirms the correct numbers and coverage. Publish the configured agent version and assign its inbound agent to a dedicated pilot number. Confirm retention/recording settings and the greeting with the office before putting customer calls through it.
 
@@ -13,6 +17,10 @@
 Call the pilot number directly from a cell. Test a successful transfer, a busy or unanswered transfer and a caller who hangs up mid-intake. Confirm the human hears the handoff, caller ID behaves as expected, and an unanswered transfer offers a callback. Verify a second simultaneous call and check the after-hours voicemail path. Your carrier controls forwarding, original caller ID and line capacity.
 
 When ready for one live test, change the custom function URL to https://YOUR-DOORKS-HOST/pds-phone/intake and publish the change. Call with an agreed test customer, approve the readback once, and verify the reference under Office Flow → Receptionist Hub in Doorks. The office schedules the ticket. Each call can create one dispatch or sales lead. A retry with identical confirmed details returns the same reference. A changed request after filing must go to the office. Return to the practice URL for further rehearsals.
+
+## Voicemail messages and general inquiries
+
+Add a second Retell custom function named leave_office_message. Use POST, the same Authorization header and the same agent ID as submit_intake. Use message-parameters.json for the arguments and keep the call envelope enabled. Start with https://YOUR-DOORKS-HOST/pds-phone/practice-message. Test an unanswered transfer followed by a callback message, and a general inquiry without a jobsite. After a successful practice readback, publish the function with https://YOUR-DOORKS-HOST/pds-phone/message. Only confirmed caller messages appear in the Voicemail and Inquiries queues. These queues contain written messages captured by Moses. Existing carrier voicemail recordings stay with the carrier.
 
 ## Keep the current phones
 

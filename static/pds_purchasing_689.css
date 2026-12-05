@@ -1,0 +1,80 @@
+/* Document lines use the available editor width, including inside a ticket drawer. */
+#upoEditor {container-type:inline-size;box-sizing:border-box}
+#upoEditor .upo-line-scroll {overflow:visible!important}
+#upoEditor .upo-line-scroll table {width:100%;min-width:0!important;table-layout:fixed}
+#upoEditor .upo-line-scroll :is(td,th) {min-width:0;overflow-wrap:anywhere}
+#upoEditor #upoLines .input, #upoEditor .doc-part-field {box-sizing:border-box;max-width:100%;min-width:0!important}
+#upoEditor .doc-part-field input {flex:1 1 0}
+#upoEditor #upoLines textarea {font:inherit;resize:vertical}
+#upoEditor #upoAddLine {min-height:34px;margin:5px 0 8px!important}
+#upoEditor #upoForm>div:has(#upoTax) {flex-wrap:wrap}
+@container (max-width:610px) {
+  #upoEditor .upo-line-scroll table {display:block}
+  #upoEditor .upo-line-scroll thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #upoLines {display:grid;gap:8px}
+  #upoEditor #upoLines tr {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:9px;border:1px solid #dce3df;border-radius:9px;background:#fff}
+  #upoEditor #upoLines td {display:block;padding:0!important;border:0;min-width:0}
+  #upoLines td[data-po-field=item] {grid-column:1/4;grid-row:1}
+  #upoLines td[data-po-field=description] {grid-column:1/-1;grid-row:2}
+  #upoLines td:last-child {grid-column:4;grid-row:1;align-self:center;text-align:right}
+  #upoLines td[data-label]::before {display:block;content:attr(data-label);font-size:12px;font-weight:650;color:#48554e;margin-bottom:4px}
+  #upoLines .upoAmount {white-space:normal!important}
+  #upoLines textarea.input {min-height:48px}
+  #upoEditor #upoFields {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  #upoEditor #upoFields label, #upoEditor #upoFields .input {min-width:0;max-width:100%}
+}
+.part-supplier-field {position:relative;display:flex;gap:6px;align-items:center}
+.part-supplier-field>input {flex:1;min-width:0}
+.part-supplier-list {position:absolute;z-index:8;top:100%;left:0;right:0;max-height:13rem;overflow:auto;overscroll-behavior:contain;border:1px solid #bdc8cc;border-radius:8px;background:white;box-shadow:0 4px 14px #162d3224}
+.part-supplier-list button {display:block;width:100%;padding:10px 12px;text-align:left;color:#24313a;border:0;background:white;cursor:pointer;font:inherit}
+.part-supplier-list button:is(:hover,[aria-selected=true]) {background:#ffeedf}
+.part-supplier-field .supplier-plus {font-size:19px;min-width:38px;line-height:1}
+.part-options {display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;margin:12px 0}
+.part-options :is(.part-core-toggle,summary.btn) {display:inline-flex;align-items:center;gap:5px;min-height:36px;margin:0;padding:5px 10px;box-sizing:border-box;font-size:13px;cursor:pointer}
+.part-options details {margin:0!important;min-width:0}
+.part-core-toggle input {accent-color:#a64910}
+.part-core-toggle:has(:checked) {border-color:#ad521e;background:#fff2e7}
+.pds-url-tool {position:relative;display:flex;align-items:center;min-width:0;border:1px solid #b9c2c5;border-radius:10px;padding:3px;background:white}
+.pds-url-tool:focus-within {outline:2px solid #367493;outline-offset:1px}
+.pds-url-tool>input.input {flex:1;min-width:0;width:0;min-height:38px;margin:0;border:0;outline:0;box-shadow:none;background:transparent}
+.pds-url-tool .pds-moses-tool {flex:none;margin:0}
+.pds-directory-quickbooks {margin:16px 0 6px;clear:both}
+.pds-directory-quickbooks>summary {cursor:pointer;padding:6px 0}
+#pdsQuoteQueue:not([hidden]) {display:grid;gap:12px;margin-top:12px}
+.supplier-part-reference {display:grid;gap:4px;padding:9px 0;border-bottom:1px solid #e5e7e5;overflow-wrap:anywhere}
+.job-file-gallery {max-width:240px;margin-top:8px}
+.job-file-preview {display:grid;place-items:center;aspect-ratio:1;width:100%;overflow:hidden;border:1px solid #d5dedf;border-radius:12px;background:#f3f5f5;color:#374349;font:600 14px inherit;cursor:pointer}
+.job-file-preview img {height:100%;width:100%;min-height:0;object-fit:contain}
+.job-file-controls {display:flex;align-items:center;gap:6px;margin-top:5px}
+.job-file-controls span {flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;text-align:center}
+.job-file-controls button {min-width:34px;min-height:34px;padding:0;font-size:22px}
+.job-file-controls [hidden],.part-supplier-list[hidden] {display:none}
+.btn.pds-moses-tool,.pds-office-intake summary.btn.pds-moses-tool {
+  position:relative;display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  color:white!important;background:linear-gradient(125deg,#ac410b 5%,#ab3c07 50%,#963207);
+  min-height:37px;box-sizing:border-box;padding:7px 13px 7px 14px;
+  border:1px solid #ac410c;border-radius:12px;box-shadow:inset 0 1px #ffffff55,0 2px 5px #79330726;
+  font-weight:700;line-height:1.2;letter-spacing:.01em;transition:background .14s,box-shadow .14s,transform .14s;
+}
+.btn.pds-moses-tool::before {content:"✧";position:absolute;top:4px;left:8px;font-size:9px;line-height:1;pointer-events:none;color:#ffecce}
+.btn.pds-moses-tool:hover,details[open]>.btn.pds-moses-tool {background:linear-gradient(125deg,#ab400c,#923106);box-shadow:0 0 0 2px #ef8e3529,0 3px 7px #7232052b}
+.btn.pds-moses-tool:active {transform:translateY(1px)}
+.btn.pds-moses-tool:focus-visible {outline:3px solid #2e6892;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.btn.pds-moses-tool {transition:none;transform:none}}
+.pds-phone-desk .phone-head h2 {margin:12px 0 2px}
+.phone-queues {display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin:14px 0}
+.phone-queues button {min-width:0;text-align:left;display:grid;gap:3px;background:white;color:#2b3740;border:1px solid #cbd3d6;border-radius:12px;padding:12px;cursor:pointer}
+.phone-queues strong {font-size:23px;line-height:1.1}
+.phone-queues button[aria-pressed=true] {border-color:#b9501c;background:#fff1e6}
+.phone-message {display:grid;grid-template-columns:1fr auto;gap:5px 10px;border:1px solid #d8dfdf;padding:12px;border-radius:10px}
+.phone-message p,.phone-message small {grid-column:1/-1;margin:0;overflow-wrap:anywhere;white-space:pre-line}
+.phone-message button {justify-self:start;margin-top:4px}
+.phone-setup-steps {padding-inline-start:1.4rem}
+.phone-setup-steps li {margin-bottom:12px;line-height:1.45}
+@container (max-width:610px) {
+  #upoEditor.billing-po-editor #upoLines tr {grid-template-columns:minmax(0,.8fr) minmax(0,1.3fr) minmax(0,1fr)}
+  #upoEditor.billing-po-editor #upoLines td[data-po-field=item] {grid-column:1/3}
+  #upoEditor.billing-po-editor #upoLines td:last-child {grid-column:3}
+  #upoEditor.billing-po-editor #upoForm {padding-bottom:82px}
+  #upoEditor.billing-po-editor #upoSave {scroll-margin-block:80px}
+}

@@ -2539,7 +2539,7 @@
           <label>Sales Tax %<input class="input" name="tax_rate" type="number" step=".01" min="0" value="7.75"></label>
         </div>
         <div id="wedServiceTools" style="border:1px solid #d7e1d5;border-radius:12px;padding:14px;background:#f7faf6" hidden><h3 style="margin:0 0 8px">Service Charges & Labor</h3><p class="hint">Add saved business rates as editable line items. Charges are inserted only when selected; existing lines are not duplicated.</p><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="wedTrip"> Trip charge</label><label style="display:flex;align-items:center;gap:5px"><input type="checkbox" id="wedFuel"> Fuel surcharge</label><label style="display:flex;align-items:center;gap:5px">Labor type <select class="input" id="wedLaborType" style="width:auto"><option value="">None</option><option value="single_tech_labor">Single technician</option><option value="crew_labor">Crew</option></select></label><label style="display:flex;align-items:center;gap:5px">Hours <input class="input" id="wedLaborHours" type="number" min="0" step=".25" value="1" style="width:80px"></label><button class="btn" type="button" id="wedInsertCharges">+ Insert Selected Charges</button></div><p id="wedChargeStatus" class="hint"></p></div>
-        <div style="border-top:1px solid #e2e8f0;padding-top:16px"><h3>Items, Labor & Pricing</h3><div id="wedCatalogHint" class="hint"></div><div class="billing-workspace-lines" style="overflow-x:auto"><table style="width:100%;min-width:760px;border-collapse:separate;border-spacing:6px"><thead><tr><th>Item / SKU</th><th>Description</th><th>Qty</th><th>Rate</th><th>Taxable</th><th>Amount</th><th></th></tr></thead><tbody id="wedLines"></tbody></table></div><button class="btn" id="wedAdd" type="button">+ Add Line Item</button></div>
+        <div style="border-top:1px solid #e2e8f0;padding-top:16px"><h3>Items, Labor & Pricing</h3><div id="wedCatalogHint" class="hint"></div><div class="billing-workspace-lines" style="overflow-x:auto"><table style="width:100%;min-width:760px;border-collapse:separate;border-spacing:6px"><thead><tr><th>Item / SKU</th><th>Description</th><th>Qty</th><th>Rate</th><th>Taxable</th><th>Amount</th><th></th></tr></thead><tbody id="wedLines"></tbody></table></div><button class="btn" id="wedAdd" type="button">+ Line</button></div>
         <label>Scope of Work / Notes<textarea class="input" name="notes" rows="3"></textarea></label>
         <div style="display:flex;justify-content:flex-end;gap:15px"><strong id="wedTotal">Total: $0.00</strong><button class="btn btn-orange" type="submit">Save Document</button></div>
         <p id="wedMessage" role="status"></p>
@@ -4860,6 +4860,7 @@
       description: payload.description || payload.Description || "",
       price: payload.price ?? payload.Price ?? "",
       supplier: payload.supplier || payload.Supplier || "",
+      ...(payload.supplier_id !== undefined ? {supplier_id:payload.supplier_id} : {}),
       image_url: payload.image_url || "",
       product_url: payload.product_url || "",
       supplier_rate: payload.supplier_rate ?? "",
@@ -6328,6 +6329,38 @@ function renderAttachmentSection(titleText, items, options = {}) {
       ...file,
       url: typeof options.urlBuilder === "function" ? options.urlBuilder(file) : ""
     }));
+
+    if (options.inlinePreview) {
+      const gallery=document.createElement('div');gallery.className='job-file-gallery';
+      const preview=document.createElement('button');preview.type='button';preview.className='job-file-preview';
+      const controls=document.createElement('div');controls.className='job-file-controls';
+      const previous=document.createElement('button'),next=document.createElement('button');
+      for(const [button,label,icon] of [[previous,'Previous attachment','‹'],[next,'Next attachment','›']]){
+        button.type='button';button.className='btn';button.setAttribute('aria-label',label);button.textContent=icon;
+      }
+      const caption=document.createElement('span');caption.setAttribute('aria-live','polite');
+      controls.append(previous,caption,next);gallery.append(preview,controls);wrap.append(gallery);
+      let index=0;
+      function draw(){
+        const file=carouselFiles[index],name=file.filename||'Attachment';preview.replaceChildren();
+        const fallback=()=>{preview.textContent=isImageFilename(name)?'Open photo':name.split('.').pop().toUpperCase()+' · Open file';};
+        fallback();
+        if(isImageFilename(name)&&file.url){
+          const img=document.createElement('img');img.alt=name;img.onerror=()=>{if(preview.contains(img))fallback();};
+          img.src=inlineAttachmentUrl(file.url);preview.replaceChildren(img);
+        }
+        preview.setAttribute('aria-label','Open '+name);
+        caption.textContent=(index+1)+' / '+carouselFiles.length+' · '+name;
+        previous.hidden=next.hidden=carouselFiles.length===1;
+      }
+      const move=step=>{index=(index+step+carouselFiles.length)%carouselFiles.length;draw();};
+      previous.onclick=()=>move(-1);next.onclick=()=>move(1);
+      gallery.onkeydown=event=>{
+        if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();move(event.key==='ArrowLeft'?-1:1);}
+      };
+      preview.onclick=()=>openAttachmentCarousel(carouselFiles,index);
+      draw();return wrap;
+    }
 
     const box = document.createElement("div");
     box.style.display = "grid";
@@ -8471,7 +8504,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       card.appendChild(poCard);
     }
     card.appendChild(renderAttachmentSection(job.kind === "sales_lead" ? "Lead Attachments" : "Job Attachments", job.attachments || [], {
-      compact:true, urlBuilder: (file) => buildJobAttachmentUrl(job.id, file.filename),
+      inlinePreview:true, urlBuilder: (file) => buildJobAttachmentUrl(job.id, file.filename),
     }));
     card.appendChild(renderDocumentsSection(job));
     card.appendChild(renderSavedForms(job, container, ctx));
@@ -9597,7 +9630,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
   }
 
   const calendarPreferences = new Map();
-  function renderCalendarView(initialMonth) {
+  function renderCalendarView(initialMonth, newIntakeKind) {
     setNavActive(null);
     setActiveChip("Calendar");
     setWorkspace("Calendar");
@@ -10542,6 +10575,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
     currentView = { refresh };
     refresh();
+    if(newIntakeKind==='Dispatch')openNewDispatch(yyyyMmDd(new Date()),newIntakeKind);
   }
 
   // Small, scoped visual polish for field completion and personal schedule.
@@ -11460,19 +11494,20 @@ function renderAttachmentSection(titleText, items, options = {}) {
         if(row.status==='draft'){
           controls.append(action('Edit Request',()=>{editing=row;draw()}));
           controls.append(action('Review Email & Send',()=>reviewEmail(row),true));
-          controls.append(action('Mark Sent Externally',async()=>{
-            const note=prompt('Where and when did you send this request?','');if(note===null||!note.trim())return;
-            try{await updateRequest(row,'awaiting_supplier',{note:note.trim()})}catch(e){setMessage(e.message||e)}
+          controls.append(action('Delete draft',async()=>{
+            if(!confirm('Delete this unsent supplier quote draft?'))return;
+            try{await rfqApi('/'+encodeURIComponent(row.id),'DELETE');await reloadQuotes();draw();}
+            catch(error){setMessage(error.message||'Could not delete draft');}
           }));
         }
-        if(row.status==='awaiting_supplier'||row.status==='quote_received'){
+        if(['draft','awaiting_supplier','quote_received'].includes(row.status)){
           controls.append(action('Record Supplier Response',()=>responseEditor(row),row.status==='awaiting_supplier'));
         }
         if(row.status==='quote_received'&&row.supplier_cost!=null){
           controls.append(action('Ready for Estimate',()=>updateRequest(row,'ready_for_estimate',{note:'Supplier quote reviewed for estimate'}),true));
         }
         if(row.status==='send_uncertain')card.append(make('small','Resend outcome unknown — check provider records. Do not resend.','hint'));
-        if(row.status==='ready_for_estimate')controls.append(action('Add to Parts List',()=>openPartEditor({id:'',item_type:'part',Item:row.supplier_name+' Quote '+row.supplier_quote_number,Description:row.description,supplier:row.supplier_name,supplier_rate:row.supplier_rate??row.supplier_cost??'',supplier_quote_number:row.supplier_quote_number,supplier_quote_id:row.id})));
+        if(row.status==='ready_for_estimate')controls.append(action('Add to Parts List',()=>renderPartsListView({id:'',item_type:'part',Item:row.supplier_name+' Quote '+row.supplier_quote_number,Description:row.description,supplier:row.supplier_name,supplier_id:row.supplier_id,supplier_rate:row.supplier_rate??row.supplier_cost??'',supplier_quote_number:row.supplier_quote_number,supplier_quote_id:row.id})));
         if(['draft','awaiting_supplier','quote_received','ready_for_estimate'].includes(row.status)){
           controls.append(action('Close Request',()=>{
             if(confirm('Close this supplier pricing request? Its history and attachments remain saved.'))updateRequest(row,'closed',{note:'Closed after staff review'});
@@ -12209,7 +12244,7 @@ return;
   function directoryQuickBooks(host,kind) {
     if(activePlatform!=='pds' || currentUser?.role!=='office_admin')return;
     const details=document.createElement('details'), summary=document.createElement('summary');
-    summary.textContent='QuickBooks connections';details.append(summary);host.append(details);
+    details.className='pds-directory-quickbooks';summary.textContent='QuickBooks connections';details.append(summary);host.append(details);
     details.ontoggle=async()=>{
       if(!details.open || details.dataset.loaded)return;
       details.dataset.loaded='yes';
@@ -12308,11 +12343,11 @@ return;
           </div>
           <div style="margin-top:10px;"><div class="label">Description</div><textarea id="part_desc">${escapeHtml(part.Description || part.description || "")}</textarea></div>
           <div style="margin-top:10px;"><div class="label">Supplier</div><input class="input" id="part_supplier" placeholder="Preferred supplier" value="${escapeHtml(part.supplier || part.Supplier || "")}" /></div>
-          <div style="margin-top:10px;"><div class="label">Customer Price</div><input class="input" id="part_price" type="number" step="0.01" min="0" value="${escapeHtml(String(part.Price || part.price || ""))}" /></div>
+          <div style="margin-top:10px;"><div class="label">Customer Price</div><input class="input" id="part_price" aria-label="Customer price" required type="number" step="0.01" min="0" value="${escapeHtml(String(part.Price ?? part.price ?? ""))}" /></div>
+          <div style="margin-top:10px;"><div class="label">Supplier Price</div><input class="input" id="part_supplier_rate" aria-label="Supplier price" required type="number" step="0.01" min="0" value="${escapeHtml(String(part.supplier_rate??''))}" /></div>
           <div style="margin-top:10px;"><div class="label">Warehouse Low-Stock Alert (optional)</div><input class="input" id="part_min_stock" type="number" min="0" step="1" placeholder="Leave blank to disable alerts" value="${escapeHtml(part.min_stock==null?'':String(part.min_stock))}" /></div>
-          <div style="margin-top:10px;"><div class="label">Supplier Rate (optional)</div><input class="input" id="part_supplier_rate" type="number" step="0.01" min="0" value="${escapeHtml(String(part.supplier_rate??''))}" /></div>
-          <div style="margin-top:10px;"><label><input id="part_core_required" type="checkbox" ${part.core_return_required?'checked':''}/> Core return required</label></div>
-          <div style="margin-top:10px;"><div class="label">Core charge if not returned ($, internal only)</div><input class="input" id="part_core_charge" type="number" min="0" max="100000" step="0.01" placeholder="Optional" value="${escapeHtml(String(part.core_charge??''))}" /></div>
+          <div class="part-options"><label class="btn part-core-toggle"><input id="part_core_required" type="checkbox" ${part.core_return_required?'checked':''}/> Core return required</label>
+
           <details class="pds-form-tool" style="margin:12px 0"><summary class="btn">Shipping &amp; storefront</summary><div style="margin-top:10px;"><label><input id="part_store_inquiry_only" type="checkbox" ${part.store_inquiry_only?'checked':''}/> Inquiry only (disable shopping cart)</label></div>
           <div style="margin-top:10px;"><div class="hint">Automatic door components are inquiry-only regardless of these settings.</div></div>
           <div class="grid2" style="margin-top:10px;gap:10px">
@@ -12321,11 +12356,15 @@ return;
             <div><div class="label">Package width (in)</div><input class="input" id="part_ship_width" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_width_in??''))}" /></div>
             <div><div class="label">Package height (in)</div><input class="input" id="part_ship_height" type="number" min="0.01" max="500" step="0.01" placeholder="Leave blank" value="${escapeHtml(String(part.ship_height_in??''))}" /></div>
           </div>
-          </details><div style="margin-top:10px;"><div class="label">Supplier Quote # (optional)</div><input class="input" id="part_quote_number" placeholder="DCI Quote 12345" value="${escapeHtml(part.supplier_quote_number||'')}" /></div>
+          </details></div>
+          <div style="margin-top:10px;"><div class="label">Core charge if not returned ($, internal only)</div><input class="input" id="part_core_charge" type="number" min="0" max="100000" step="0.01" placeholder="Optional" value="${escapeHtml(String(part.core_charge??''))}" /></div>
+          <div style="margin-top:10px;"><div class="label">Supplier Quote # (optional)</div><input class="input" id="part_quote_number" placeholder="DCI Quote 12345" value="${escapeHtml(part.supplier_quote_number||'')}" /></div>
           <div style="margin-top:10px;"><div class="label">Product Website URL</div><input class="input" id="part_product_url" type="url" placeholder="https://supplier.com/product" value="${escapeHtml(part.product_url || "")}" /></div>
           <div style="margin-top:10px;"><div class="label">Photo URL</div><input class="input" id="part_image_url" placeholder="https://... or uploaded photo" value="${escapeHtml(part.image_url || "")}" /></div>
           <img id="part_photo_preview" alt="Part image preview" style="max-width:200px;max-height:140px;object-fit:contain;display:none" />
         `;
+        const supplierInput=wrap.querySelector('#part_supplier');
+        const supplierId=activePlatform==='pds'?partSupplierField(supplierInput,part):async()=>undefined;
         const coreRequired=wrap.querySelector('#part_core_required'),coreCharge=wrap.querySelector('#part_core_charge');
         const syncCore=()=>{coreCharge.parentElement.hidden=!coreRequired.checked;};
         coreRequired.addEventListener('change',syncCore);syncCore();
@@ -12346,14 +12385,17 @@ return;
         wrap.querySelector('#part_image_url').addEventListener('input',showPhoto);showPhoto();
         const website=document.createElement('div');website.style.cssText='display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap';
         website.innerHTML='<button type="button" class="btn pds-moses-tool" id="part_url_read" title="Read product URL">✦ Moses</button><span class="hint" id="part_url_status"></span>';
-        wrap.querySelector('#part_product_url').parentElement.after(website);
+        const urlInput=wrap.querySelector('#part_product_url');
+        const urlGroup=document.createElement('div');urlGroup.className='pds-url-tool';
+        urlInput.before(urlGroup);urlGroup.append(urlInput,website.querySelector('button'));
+        urlGroup.after(website);
         const partDraft=document.createElement('section');partDraft.className='card';partDraft.style.cssText='padding:10px;display:grid;gap:8px;margin-top:10px';partDraft.hidden=true;website.after(partDraft);
-        website.querySelector('#part_url_read').onclick=async()=>{
+        wrap.querySelector('#part_url_read').onclick=async()=>{
           const url=wrap.querySelector('#part_product_url').value.trim(),status=website.querySelector('#part_url_status');
           if(!url){status.textContent='Enter an HTTPS product URL first';return;}
           status.textContent='Reading public product page…';partDraft.hidden=true;partDraft.replaceChildren();
           try{
-            website.querySelector('#part_url_read').disabled=true;
+            wrap.querySelector('#part_url_read').disabled=true;
             const result=await fetchJSON('/moses/part-from-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
             const rows=[['manufacturer','#part_mfg','Manufacturer'],['part_number','#part_item','Part #'],['description','#part_desc','Description'],['supplier','#part_supplier','Supplier'],['image_url','#part_image_url','Photo URL']];
             let count=0;const header=document.createElement('strong');header.textContent='Moses Website Suggestions — Review';partDraft.append(header);
@@ -12367,7 +12409,7 @@ return;
               showPhoto();status.textContent='Suggestions applied. Check all values before saving.';
             };partDraft.append(apply);partDraft.hidden=false;status.textContent='Review suggested fields. '+(result.source||'');}
             else{status.textContent='No usable catalog details found. Fill the form manually or upload a photo.';}
-          }catch(err){status.textContent='Website intake could not read this supplier: '+(err.message||err)+'. Enter details manually.';}finally{website.querySelector('#part_url_read').disabled=false;}
+          }catch(err){status.textContent='Website intake could not read this supplier: '+(err.message||err)+'. Enter details manually.';}finally{wrap.querySelector('#part_url_read').disabled=false;}
         };
         const upload=document.createElement('label');upload.style.cssText='display:grid;gap:5px;margin-top:10px';upload.textContent='Upload Part Photo (JPG, PNG, WEBP; max 5 MB)';const input=document.createElement('input');input.type='file';input.accept='.jpg,.jpeg,.png,.webp';upload.append(input);wrap.append(upload);input.onchange=async()=>{const file=input.files?.[0];if(!file)return;const status=website.querySelector('#part_url_status');if(file.size>5*1024*1024){status.textContent='Photo is larger than 5 MB';return;}try{const fd=new FormData();fd.append('file',file);const r=await fetch('/moses/part-image/pds',{method:'POST',body:fd,credentials:'same-origin'});const d=await r.json();if(!r.ok)throw Error(d.detail||'Upload failed');wrap.querySelector('#part_image_url').value=d.url;showPhoto();status.textContent='Photo uploaded. Save the part to link it.';}catch(e){status.textContent='Photo upload failed: '+e.message;}};
         const references = document.createElement('section');
@@ -12397,7 +12439,10 @@ return;
         save.addEventListener("click", async ()=>{
           save.disabled=true;
           try {
+          for(const price of wrap.querySelectorAll('#part_price,#part_supplier_rate'))if(!price.reportValidity())return;
+          const savedSupplierId=await supplierId();
           const savedPart = await apiSavePart({
+            supplier_id:savedSupplierId,
             id: part.id || "",
             item_type: wrap.querySelector('#part_item_type').value,
             store_segment: wrap.querySelector('#part_store_segment').value,
@@ -12482,16 +12527,16 @@ return;
 
     // Supplier RFQ queue is separate from inventory: a quote is neither a stock
     // receipt nor a purchase order. Only office/lead staff can update requests.
-    const supplierQuotes=document.createElement('details');
+    const supplierQuotes=document.createElement('section');
     supplierQuotes.className='card';supplierQuotes.style.cssText='margin-top:12px;padding:14px';
-    const quoteHeader=document.createElement('summary');quoteHeader.style.cssText='cursor:pointer;font-weight:800';
+    const quoteHeader=document.createElement('button');quoteHeader.type='button';quoteHeader.className='btn';quoteHeader.setAttribute('aria-expanded','false');quoteHeader.setAttribute('aria-controls','pdsQuoteQueue');
     quoteHeader.textContent='📨 Supplier Quotes · Request pricing';supplierQuotes.append(quoteHeader);
-    const quoteBody=document.createElement('div');quoteBody.style.cssText='display:grid;gap:12px;margin-top:12px';
+    const quoteBody=document.createElement('div');quoteBody.id='pdsQuoteQueue';quoteBody.hidden=true;
     const quoteForm=document.createElement('form');quoteForm.style.cssText='display:grid;gap:10px';
     quoteForm.innerHTML=`<div class="grid2"><label>Supplier<select class="input" name="supplier_id" required><option value="">Choose a supplier…</option></select></label><label>Job # (optional)<input class="input" name="job_number" placeholder="1126-15"></label></div>
       <label>Requested item / scope<textarea name="description" class="input" rows="2" required maxlength="2500" placeholder="36 × 84 hollow metal door and frame"></textarea></label>
       <div class="grid2"><label>Quantity<input name="quantity" class="input" type="number" min="1" max="100000" value="1" required></label><label>Notes (optional)<input name="notes" class="input" placeholder="Finish, handing, lead time…"></label></div>
-      <div><button type="submit" class="btn btn-orange">＋ Save Pricing Request</button></div><small class="hint">Draft only. Copy the request for email, then record when it was sent. No supplier is contacted automatically.</small>`;
+      <div><button type="submit" class="btn btn-orange">＋ Save Pricing Request</button></div>`;
     const quoteStatus=document.createElement('p');quoteStatus.className='hint';quoteStatus.setAttribute('role','status');
     const quoteList=document.createElement('div');quoteList.style.cssText='display:grid;gap:8px';
     quoteBody.append(quoteForm,quoteStatus,quoteList);supplierQuotes.append(quoteBody);
@@ -12521,11 +12566,6 @@ return;
           const name=document.createElement('strong');name.textContent=row.supplier_name+' · '+row.description;
           const meta=document.createElement('small');meta.className='hint';meta.textContent=[row.status==='send_uncertain'?'⚠️ Check Resend before any retry':'',row.job_number&&'Job '+row.job_number,'Qty '+row.quantity,String(row.status||'draft').replaceAll('_',' '),row.supplier_quote_number&&'Quote '+row.supplier_quote_number,row.supplier_cost!=null&&'Cost $'+Number(row.supplier_cost).toFixed(2)].filter(Boolean).join(' · ');
           const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:7px;flex-wrap:wrap';
-          buttons.append(quoteAction('Copy Request',async()=>{
-            const requestText='Subject: Pricing Request — '+(row.job_number||'Priority Door Systems')+'\nTo: '+(row.supplier_email||'[supplier email required]')+'\n\nPlease quote '+row.quantity+' × '+row.description+'.'+(row.notes?'\n'+row.notes:'')+'\nPlease include your quote number, cost, and lead time.\n\nPriority Door Systems\nreception@prioritydoors.com';
-            try{await navigator.clipboard.writeText(requestText);quoteStatus.textContent='Request copied. No email sent.';}
-            catch{quoteStatus.textContent='Clipboard unavailable. You can copy the supplier quote details from this card.';}
-          }));
           if(!['closed','ready_for_estimate','send_uncertain'].includes(row.status)){
             if(row.status==='draft' && row.supplier_email){
               buttons.append(quoteAction('Approve & Send (Resend)',async()=>{
@@ -12537,7 +12577,11 @@ return;
                 }catch(err){quoteStatus.textContent='Email not sent: '+err.message;await renderQuotes();}
               },true));
             }
-            if(row.status==='draft')buttons.append(quoteAction('Mark Sent Externally',()=>{const note=prompt('Where and when did you send this request? (required)','');if(note!==null&&note.trim())updateQuote(row,'awaiting_supplier',{note:note.trim()});}));
+            if(row.status==='draft')buttons.append(quoteAction('Delete draft',async()=>{
+              if(!confirm('Delete this unsent supplier quote draft?'))return;
+              try{await fetchJSON('/pds-supplier-quotes/'+encodeURIComponent(row.id),{method:'DELETE'});await renderQuotes();}
+              catch(error){quoteStatus.textContent=error.message||'Could not delete draft';}
+            }));
             buttons.append(quoteAction('Record Supplier Quote',()=>{
               const number=prompt('Supplier quote number',row.supplier_quote_number||'');if(number===null||!number.trim())return;
               const price=prompt('Supplier unit cost (leave blank if unknown)',row.supplier_cost??'');if(price===null||price.trim()&&!/^\d+(?:\.\d{1,2})?$/.test(price.trim())){quoteStatus.textContent='Enter a valid nonnegative cost or leave blank.';return;}
@@ -12546,14 +12590,14 @@ return;
             }));
           }
           if(row.supplier_quote_number){
-            buttons.append(quoteAction('Add to Parts List',()=>openPartEditor({id:'',item_type:'part',Item:row.supplier_name+' Quote '+row.supplier_quote_number,Description:row.description,supplier:row.supplier_name,supplier_rate:row.supplier_cost??'',supplier_quote_number:row.supplier_quote_number,supplier_quote_id:row.id})));
+            buttons.append(quoteAction('Add to Parts List',()=>openPartEditor({id:'',item_type:'part',Item:row.supplier_name+' Quote '+row.supplier_quote_number,Description:row.description,supplier:row.supplier_name,supplier_id:row.supplier_id,supplier_rate:row.supplier_cost??'',supplier_quote_number:row.supplier_quote_number,supplier_quote_id:row.id})));
             if(row.supplier_cost!=null&&row.status==='quote_received')buttons.append(quoteAction('Ready for Estimate',()=>updateQuote(row,'ready_for_estimate',{note:'Quote reviewed for estimating'}),true));
           }
           item.append(name,meta,buttons);quoteList.append(item);
         }
       }catch(e){quoteStatus.textContent='Supplier quotes unavailable: '+e.message;}
     }
-    supplierQuotes.addEventListener('toggle',()=>{if(supplierQuotes.open){loadQuoteSuppliers();renderQuotes();}});
+    quoteHeader.onclick=()=>{quoteBody.hidden=!quoteBody.hidden;quoteHeader.setAttribute('aria-expanded',String(!quoteBody.hidden));if(!quoteBody.hidden){loadQuoteSuppliers();renderQuotes();}};
     quoteForm.onsubmit=async e=>{e.preventDefault();const btn=quoteForm.querySelector('[type="submit"]');btn.disabled=true;quoteStatus.textContent='Saving…';
       try{const data=Object.fromEntries(new FormData(quoteForm));data.quantity=Number(data.quantity||1);
         await fetchJSON('/pds-supplier-quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -12566,7 +12610,7 @@ return;
 
     root.appendChild(card);
     root.appendChild(controls);
-    if(activePlatform==='pds' && ['lead','office','office_admin'].includes(String(currentUser?.role||'')))root.appendChild(supplierQuotes);
+    if(activePlatform==='pds' && ['lead','office','office_admin'].includes(String(currentUser?.role||''))){root.appendChild(supplierQuotes);renderQuotes();}
     root.appendChild(list);
     workspaceBody.innerHTML = "";
     workspaceBody.appendChild(root);
@@ -17448,7 +17492,7 @@ function renderEmployeesView(fromAccounting=false) {
       for(const [key,label,kind,required] of fields){
         const wrap=document.createElement('label');wrap.style.cssText='display:grid;gap:5px;font-size:13px;font-weight:700';wrap.textContent=label;
         const field=kind==='textarea'?document.createElement('textarea'):document.createElement('input');field.name=key;field.className='input';
-        if(kind==='textarea')field.rows=3;else field.type=kind==='number'?'number':kind==='url'?'url':kind==='email'?'email':'text';
+        if(kind==='textarea')field.rows=3;else field.type=['number','url','email','date'].includes(kind)?kind:'text';
         if(kind==='number'){field.min='0';field.step='.01';}
         if(required)field.required=true;
         wrap.append(field);grid.append(wrap);
@@ -17493,19 +17537,110 @@ function renderEmployeesView(fromAccounting=false) {
     });
   }
 
+  const supplierProfileFields = [
+    ['name','Supplier name','text',true], ['contact','Primary contact','text'],
+    ['email','Email','email'], ['contact_emails','Additional emails (separate with semicolons)','text'],
+    ['phone','Phone','text'], ['address','Supplier address','textarea'],
+    ['payment_terms','Payment terms','text'], ['license_number','License #','text'],
+    ['insurance_expiration','Insurance expiration','date'], ['notes','Notes','textarea']
+  ];
+
+  function quickSupplier(name='') {
+    return pdsQuickRecordEditor('New Supplier',supplierProfileFields,async data=>{
+      const result=await fetchJSON('/pds-purchase-orders/suppliers',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})
+      });
+      return result.item;
+    },{setup:({form,submit})=>{form.elements.name.value=name;submit.textContent='Save Supplier';}});
+  }
+
+  function partSupplierField(input, part={}) {
+    const field=document.createElement('div'), list=document.createElement('div');
+    field.className='part-supplier-field';list.className='part-supplier-list';list.hidden=true;
+    const id='supplier-options-'+crypto.randomUUID();
+    list.id=id;list.setAttribute('role','listbox');
+    input.setAttribute('role','combobox');input.setAttribute('aria-label','Supplier');
+    input.setAttribute('aria-controls',id);input.setAttribute('aria-expanded','false');
+    input.autocomplete='off';input.placeholder='Find supplier';
+    input.before(field);field.append(input,list);
+    let rows=[], pending, index=-1, selectedId=part.supplier_id||'', selectedName=input.value;
+    const close=()=>{list.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');index=-1;};
+    const select=row=>{selectedId=row.id;selectedName=row.name;input.value=row.name;input.setCustomValidity('');close();};
+    const available=()=>rows.filter(row=>!row.deactivated_at);
+    const load=()=>{
+      if(!pending)pending=fetchJSON('/pds-purchase-orders/suppliers').then(result=>{
+        rows=(result.items||[]).slice().sort((a,b)=>a.name.localeCompare(b.name));
+        if(selectedId && input.value===selectedName){
+          const saved=rows.find(row=>row.id===selectedId);
+          if(saved){selectedName=saved.name;input.value=saved.name;}
+        }
+      }).catch(error=>{pending=null;throw error;});
+      return pending;
+    };
+    const draw=async()=>{
+      list.hidden=false;list.textContent='Loading…';input.setAttribute('aria-expanded','true');
+      try{await load();}catch{if(!list.hidden)list.textContent='Supplier directory unavailable. Reopen to retry.';return;}
+      if(list.hidden)return;
+      const needle=input.value===selectedName?'':input.value.toLowerCase().trim();
+      list.replaceChildren();index=-1;input.removeAttribute('aria-activedescendant');
+      for(const row of available().filter(row=>row.name.toLowerCase().includes(needle))){
+        const button=document.createElement('button');button.type='button';button.tabIndex=-1;
+        button.id=id+'-'+list.childElementCount;button.setAttribute('role','option');
+        button.setAttribute('aria-selected',String(row.id===selectedId));button.textContent=row.name;
+        button.onmousedown=event=>event.preventDefault();button.onclick=event=>{event.preventDefault();select(row);};
+        list.append(button);
+      }
+      if(!list.childElementCount)list.textContent='No matching suppliers';
+    };
+    input.onfocus=draw;input.onclick=draw;
+    input.addEventListener('input',()=>{selectedId='';selectedName='';input.setCustomValidity('');draw();});
+    field.addEventListener('focusout',()=>setTimeout(()=>{if(!field.contains(document.activeElement))close();},0));
+    input.addEventListener('keydown',event=>{
+      const choices=[...list.querySelectorAll('button')];
+      if(event.key==='Escape'&&!list.hidden){event.preventDefault();event.stopPropagation();close();return;}
+      if(event.key==='Enter'&&!list.hidden&&index>=0){event.preventDefault();choices[index]?.click();return;}
+      if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+      event.preventDefault();if(list.hidden){draw();return;}if(!choices.length)return;
+      index=(index+(event.key==='ArrowDown'?1:-1)+choices.length)%choices.length;
+      choices.forEach((el,i)=>el.setAttribute('aria-selected',String(i===index)));
+      input.setAttribute('aria-activedescendant',choices[index].id);choices[index].scrollIntoView({block:'nearest'});
+    });
+    if(['lead','office','office_admin'].includes(currentUser?.role)){
+      const add=document.createElement('button');add.type='button';add.className='btn supplier-plus';add.textContent='+';
+      add.title='Add supplier';add.setAttribute('aria-label','Add supplier');
+      add.onclick=async event=>{
+        event.preventDefault();close();const created=await quickSupplier(selectedId?'':input.value.trim());
+        if(created){rows.push(created);select(created);pending=null;}input.focus();close();
+      };field.insertBefore(add,list);
+    }
+    // Existing free-text supplier names can be retained when editing an older part.
+    return async()=>{
+      const name=input.value.trim();
+      if(!name)return '';
+      if(selectedId && name===selectedName)return selectedId;
+      await load();
+      const choice=available().find(row=>row.name.toLowerCase()===name.toLowerCase());
+      if(choice){select(choice);return choice.id;}
+      if(part.id&&!part.supplier_id && name===String(part.supplier||part.Supplier||'').trim())return '';
+      input.focus();throw Error('Select a saved supplier or use + to add one.');
+    };
+  }
+
   function pdsQuickCatalogEditor(defaultType='part', context={}){
     return pdsQuickRecordEditor('✨ New Part or Service',[
       ['item_type','Item Type','text'],['part_number','Part # / Service Code','text',true],
       ['description','Description','textarea',true],['manufacturer','Manufacturer / Provider','text'],
-      ['supplier','Preferred Supplier / Subcontractor','text'],['price','Customer Price ($)','number'],
-      ['supplier_rate','Supplier Cost ($)','number'],['supplier_quote_number','Supplier Quote # (optional)','text'],['product_url','Product Website (HTTPS)','url'],
+      ['supplier','Preferred Supplier / Subcontractor','text'],['price','Customer Price ($)','number',true],
+      ['supplier_rate','Supplier Price ($)','number',true],['supplier_quote_number','Supplier Quote # (optional)','text'],['product_url','Product Website (HTTPS)','url'],
       ['image_url','Photo URL (HTTPS, optional)','url']
     ],async(data,api)=>{
       data.item_type=['part','service'].includes(data.item_type)?data.item_type:'part';
       if(data.item_type==='service'&&!data.description)throw Error('Describe the service');
       if(api.form.dataset.pdsSupplierQuoteId)data.supplier_quote_id=api.form.dataset.pdsSupplierQuoteId;
+      data.supplier_id=await api.supplierId();
       return await apiSavePart(data);
     },{hint:'Save to the PDS catalog first, then insert the item into this document. Services are not warehouse stock.',setup:(api)=>{const {form,grid,message}=api;
+      api.supplierId=partSupplierField(form.elements.supplier);
       const type=form.querySelector('[name="item_type"]');const select=document.createElement('select');select.name='item_type';select.className='input';
       for(const [value,label] of [['part','📦 Part / Product'],['service','🛠️ Service / Subcontractor']]){const opt=document.createElement('option');opt.value=value;opt.textContent=label;select.append(opt);}select.value=defaultType;type.replaceWith(select);
       // Third option uses the existing supplier quote draft, not a catalog record.
@@ -17529,10 +17664,12 @@ function renderEmployeesView(fromAccounting=false) {
       const head=document.createElement('strong');head.textContent='✨ Moses — Website / Photo Intake';
       const note=document.createElement('small');note.className='hint';note.textContent='Read public product metadata, inspect suggestions, then choose Apply. Website lookup never saves a record or changes pricing.';
       const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
-      const read=document.createElement('button');read.type='button';read.className='btn';read.textContent='🔎 Read Product Website';
+      const read=document.createElement('button');read.type='button';read.className='btn pds-moses-tool';read.title='Read product URL';read.textContent='✦ Moses';
       const upload=document.createElement('input');upload.type='file';upload.accept='.png,.jpg,.jpeg,.webp';upload.setAttribute('aria-label','Upload part photo');upload.style.maxWidth='230px';
-      buttons.append(read,upload);const findings=document.createElement('div');findings.style.cssText='display:grid;gap:6px';
-      tools.append(head,note,buttons,findings);grid.after(tools);
+      const urlInput=form.elements.product_url,urlGroup=document.createElement('div');
+      urlGroup.className='pds-url-tool';urlInput.before(urlGroup);urlGroup.append(urlInput,read);
+      buttons.append(upload);const findings=document.createElement('div');findings.style.cssText='display:grid;gap:6px';
+      tools.append(buttons,findings);grid.after(tools);
       const resultKeys=[['part_number','Part #'],['description','Description'],['manufacturer','Manufacturer'],['supplier','Supplier'],['image_url','Photo URL']];
       read.onclick=async()=>{
         const url=form.elements.namedItem('product_url').value.trim();if(!url){message.textContent='Enter an HTTPS product URL first';return;}
@@ -19612,13 +19749,24 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         const addButton=(text,handler)=>{const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=text;button.onclick=handler;buttons.append(button);};
         addButton('View Details',()=>window.PDSOfficePanels(supplier.name,body=>{
           const list=document.createElement('dl');list.className='pds654-details';
-          const related=linkedOrders.filter(o=>o.supplier_id===supplier.id);
+          const related=linkedOrders.filter(o=>o.supplier_id===supplier.id||(!o.supplier_id&&String(o.vendor||'').trim().toLowerCase()===supplier.name.trim().toLowerCase()));
           for(const [label,value] of [['Status',supplier.deactivated_at?'Inactive':'Active'],...fields.slice(1).map(([k,label])=>[k==='contact_emails'?'Additional contacts':label,supplier[k]])]){
             if(!value)continue;
             const wrap=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');
             dt.textContent=label;dd.textContent=value;wrap.append(dt,dd);list.append(wrap);
           }
-          const heading=document.createElement('h4');heading.textContent='Purchase orders ('+related.length+')';body.append(list,heading);
+          body.append(list);
+          const catalog=document.createElement('section');body.append(catalog);catalog.textContent='Loading parts…';
+          fetchJSON('/pds-purchase-orders/suppliers/'+encodeURIComponent(supplier.id)+'/parts').then(result=>{
+            const title=document.createElement('h4');title.textContent='Catalog parts ('+result.items.length+')';catalog.replaceChildren(title);
+            for(const part of result.items){
+              const line=document.createElement('div');line.className='supplier-part-reference';
+              const text=document.createElement('strong');text.textContent=part.part_number||'Part';
+              const detail=document.createElement('span');detail.textContent=[part.description,part.supplier_rate!=null&&part.supplier_rate!==''?'Supplier $'+Number(part.supplier_rate).toFixed(2):''].filter(Boolean).join(' · ');
+              line.append(text,detail);catalog.append(line);
+            }
+          }).catch(()=>{catalog.textContent='Catalog parts unavailable.';});
+          const heading=document.createElement('h4');heading.textContent='Purchase orders ('+related.length+')';body.append(heading);
           for(const order of related){body.append(window.PDSCalendarTasks.btn(order.po_number||'View purchase order',event=>{
             event.currentTarget.closest('.overlay')?.remove();renderUnifiedPurchaseOrders('pds',false,()=>renderPdsVendorHub(),null,null,null,order.id);
           }));}
@@ -19674,17 +19822,24 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     setNavActive(navReceptionist);setWorkspace('Receptionist Hub');clearWorkspaceActions();
     workspaceBody.innerHTML=`<section class="card pds-phone-desk">
       <button class="btn" data-back>← Business Hub</button>
-      <h3>Moses phone intake</h3><p role="status">Checking phone intake…</p>
-      <div class="pds-phone-links"><button class="btn" data-setup>Phone setup</button><button class="btn" data-practice>Practice a call</button></div>
+      <header class="phone-head"><div><h2>Receptionist</h2><p role="status">Checking phone intake…</p></div></header>
+      <div class="phone-queues" aria-label="Receptionist queues"></div>
+      <div class="pds-phone-links"><button class="btn" data-setup>Phone setup</button><button class="btn" data-practice>Practice a call</button><button class="btn" data-new>New dispatch</button></div>
       <template data-practice-form><form data-rehearsal><label>Caller’s message<textarea class="input" rows="4" required minlength="3" maxlength="2500" placeholder="Customer, jobsite, callback and reason for calling"></textarea></label>
       <button class="btn" type="submit">Preview readback</button><p data-readback role="status" style="white-space:pre-line"></p></form></template>
-      <h3>Recent confirmed calls</h3>
-      <input class="input" type="search" data-find aria-label="Filter recent calls" placeholder="Find a customer or job number" hidden><div data-calls></div></section>`;
+      <h3 data-queue-title>Recent intake</h3>
+      <input class="input" type="search" data-find aria-label="Filter recent calls" placeholder="Find a caller, customer or job number" hidden><div data-calls></div></section>`;
     const card=workspaceBody.firstElementChild;
     card.querySelector('[data-back]').onclick=renderEstimatePage;
     const status=card.querySelector('[role=status]');
+    card.querySelector('[data-new]').onclick=()=>renderCalendarView(undefined,'Dispatch');
     card.querySelector('[data-setup]').onclick=()=>window.PDSOfficePanels('Phone setup',panel=>{
-      panel.innerHTML='<p>Test calls and human transfers on your pilot number before forwarding the office line.</p><div class="pds-phone-links"><a class="btn" href="/pds-phone/starter.zip" download>Download starter kit</a><a class="btn" href="https://dashboard.retellai.com/" target="_blank" rel="noopener">Open Retell ↗</a></div>';
+      panel.innerHTML=`<h3>Connect the office phone</h3><ol class="phone-setup-steps">
+        <li><strong>Set up Retell in your browser.</strong> Download the starter kit for the Moses prompt and function settings.</li>
+        <li><strong>Connect Doorks.</strong> Set the agent ID and shared secret in Render. Configure the intake and message functions using the practice URLs in the kit.</li>
+        <li><strong>Test a pilot number.</strong> Try service, a sales inquiry, a voicemail message and a human transfer to a staffed number.</li>
+        <li><strong>Enable live intake.</strong> Publish the live function URLs in Retell, then have your carrier forward unanswered or after-hours calls to the pilot number.</li>
+      </ol><div class="pds-phone-links"><a class="btn" href="/pds-phone/starter.zip" download>Download starter kit</a><a class="btn" href="https://dashboard.retellai.com/" target="_blank" rel="noopener">Open Retell ↗</a></div>`;
     });
     card.querySelector('[data-practice]').onclick=()=>window.PDSOfficePanels('Practice a call',panel=>{
       panel.append(card.querySelector('[data-practice-form]').content.cloneNode(true));
@@ -19704,20 +19859,51 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     try{
       const info=await fetchJSON('/pds-phone/status');
       if(!card.isConnected)return;
-      status.textContent=(info.configured?'Intake credentials configured.':'Phone provider setup required.')+' '+info.received+' confirmed phone '+(info.received===1?'request.':'requests.');
+      status.textContent=info.configured?'Phone intake credentials configured':'Phone setup required';
       const calls=card.querySelector('[data-calls]'),find=card.querySelector('[data-find]');
-      find.hidden=!info.recent.length;
+      const queues=card.querySelector('.phone-queues'),heading=card.querySelector('[data-queue-title]');
+      const messages=info.messages||[],recent=info.recent||[];
+      const types=[['all','Recent intake'],['dispatch','Dispatch'],['sales_lead','Sales leads'],['voicemail','Voicemail'],['inquiry','Inquiries']];
+      let selected='all';
+      const count=kind=>kind==='all'?info.received:info.totals?.[kind]??messages.filter(row=>row.kind===kind).length;
       const draw=()=>{
         calls.replaceChildren();
+        const label=types.find(([kind])=>kind===selected)[1];heading.textContent=label;
+        for(const button of queues.children){
+          button.setAttribute('aria-pressed',String(button.dataset.kind===selected));
+          button.querySelector('strong').textContent=String(count(button.dataset.kind));
+        }
+        const isMessage=['voicemail','inquiry'].includes(selected);
+        const source=isMessage?messages:recent;
         const query=find.value.trim().toLowerCase();
-        const rows=info.recent.filter(row=>[row.customer,row.job_number,row.date].join(' ').toLowerCase().includes(query));
-        if(!rows.length)calls.textContent=query?'No recent calls match.':'No confirmed calls yet.';
+        const rows=source.filter(row=>(selected==='all'||row.kind===selected)&&
+          [row.customer,row.job_number,row.contact,row.phone,row.message,row.date].join(' ').toLowerCase().includes(query));
+        find.hidden=!source.length;
+        if(!rows.length)calls.textContent=query?'No matches.':isMessage?'No open messages.':'No confirmed calls yet.';
         for(const row of rows){
+          if(isMessage){
+            const article=document.createElement('article');article.className='phone-message';
+            const who=document.createElement('strong');who.textContent=row.contact;
+            const number=document.createElement('a');number.href='tel:'+row.phone.replace(/[^+0-9]/g,'');number.textContent=row.phone;
+            const text=document.createElement('p');text.textContent=row.message;
+            const stamp=document.createElement('small');stamp.textContent=new Date(row.created_at).toLocaleString();
+            const done=document.createElement('button');done.type='button';done.className='btn';done.textContent='Mark handled';
+            done.onclick=async()=>{done.disabled=true;try{
+              await fetchJSON('/pds-phone/messages/'+encodeURIComponent(row.id)+'/handled',{method:'POST'});
+              messages.splice(messages.indexOf(row),1);draw();
+            }catch(err){status.textContent=err.message;done.disabled=false;}};
+            article.append(who,number,stamp,text,done);calls.append(article);continue;
+          }
           const open=document.createElement('button');open.type='button';open.className='btn';
           open.textContent=[row.customer,row.job_number,row.kind==='sales_lead'?'Sales lead':'Dispatch',row.date].filter(Boolean).join(' · ');
           open.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,trigger:open}}));calls.append(open);
         }
       };
+      for(const [kind,label] of types){
+        const tab=document.createElement('button');tab.type='button';tab.dataset.kind=kind;
+        const total=document.createElement('strong'),name=document.createElement('span');name.textContent=label;
+        tab.append(total,name);tab.onclick=()=>{selected=kind;find.value='';draw();};queues.append(tab);
+      }
       find.oninput=draw;draw();
     }catch(error){status.textContent=error.message || 'Could not load phone intake.';}
   }
@@ -20255,7 +20441,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px"><h3 style="margin:0">Saved Purchase Orders</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoReceiving">Receiving & Inventory</button><button class="btn btn-orange" id="upoNew">+ New Purchase Order</button></div></div><input class="input" id="upoSearch" placeholder="Search PO number, supplier, job, item or status…" style="width:100%;box-sizing:border-box;margin:12px 0"><div id="upoList">Loading…</div></div>
       <section class="card" id="upoEditor" hidden><div style="display:flex;justify-content:space-between;align-items:center"><h3 id="upoEditorTitle">Purchase Order Generator</h3><button class="btn" id="upoClose">Close</button></div><p class="hint">Enter the supplier, delivery details and items. Additional references are optional.</p>
 
-      <form id="upoForm"><div class="upo-letterhead" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px"><div><h2 style="margin:0">${platform==='doorks'?(poDefaults.business_name||company):company}</h2><p class="hint" style="margin:4px 0">${address.replaceAll('\n',', ')} · Purchase Order</p></div><span class="hint">PO # assigned on save</span></div><div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 12px">Supplier, Shipping & Order Details</h3><div id="upoFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"></div></div><h3 style="margin-top:20px">Purchase Order Line Items</h3><div class="upo-line-scroll" style="overflow-x:auto"><table style="width:100%;min-width:720px;border-collapse:collapse"><thead><tr><th>Part # / Search</th><th>Description</th><th>Qty</th>${isPds?'':'<th>U/M</th>'}<th>Supplier Cost</th><th>Amount</th><th></th></tr></thead><tbody id="upoLines"></tbody></table></div><button type="button" class="btn" id="upoAddLine" style="margin-top:10px">+ Add Line Item</button><div style="display:flex;justify-content:flex-end;gap:20px;margin:18px 0;font-weight:700"><span>Tax <input id="upoTax" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Shipping <input id="upoShipping" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Total: <span id="upoTotal">$0.00</span></span></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="submit" class="btn btn-orange" id="upoSave">Save Purchase Order</button><button type="button" class="btn" id="upoCancel">Cancel</button></div><p id="upoMessage" role="status" class="hint"></p></form></section>
+      <form id="upoForm"><div class="upo-letterhead" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px"><div><h2 style="margin:0">${platform==='doorks'?(poDefaults.business_name||company):company}</h2><p class="hint" style="margin:4px 0">${address.replaceAll('\n',', ')} · Purchase Order</p></div><span class="hint">PO # assigned on save</span></div><div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 12px">Supplier, Shipping & Order Details</h3><div id="upoFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"></div></div><h3 style="margin-top:20px">Line items</h3><div class="upo-line-scroll" style="overflow-x:auto"><table style="width:100%;min-width:720px;border-collapse:collapse"><thead><tr><th>Part # / Search</th><th>Description</th><th>Qty</th>${isPds?'':'<th>U/M</th>'}<th>Supplier Cost</th><th>Amount</th><th></th></tr></thead><tbody id="upoLines"></tbody></table></div><button type="button" class="btn" id="upoAddLine" style="margin-top:10px">+ Add Line Item</button><div style="display:flex;justify-content:flex-end;gap:20px;margin:18px 0;font-weight:700"><span>Tax <input id="upoTax" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Shipping <input id="upoShipping" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Total: <span id="upoTotal">$0.00</span></span></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="submit" class="btn btn-orange" id="upoSave">Save Purchase Order</button><button type="button" class="btn" id="upoCancel">Cancel</button></div><p id="upoMessage" role="status" class="hint"></p></form></section>
       <section class="card" id="upoDetails" hidden><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3 id="upoDetailsTitle">Purchase Order</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoPrint">Print / Save PDF</button><button class="btn" id="upoEdit">Edit</button><button class="btn" id="upoDelete" style="color:#b42318">Delete PO</button><button class="btn" id="upoDetailsClose">Close</button></div></div><div id="upoPreview"></div></section></div>`;
     if(!ticket && (platform==='doorks'||platform==='sdc'||platform==='pds')){const editor=container.querySelector('#upoEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Purchase order editor');installDocumentEditorViewToggle(editor,editor.firstElementChild,documentEditorState||{expanded:false},{resetWhenHidden:true});}
     const q=id=>container.querySelector('#'+id),money=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -20309,21 +20495,13 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const addVendor=document.createElement('button');addVendor.type='button';addVendor.className='btn';addVendor.textContent='＋ Add Vendor';addVendor.style.marginTop='6px';
       selectLabel.append(addVendor);
       addVendor.onclick=async()=>{
-        const added=await pdsQuickRecordEditor('＋ New Supplier / Vendor',[
-          ['name','Supplier / Vendor Name','text',true],['contact','Contact Name','text'],
-          ['email','Email','email'],['phone','Phone','text'],['address','Mailing / Supplier Address','textarea'],
-          ['payment_terms','Payment Terms','text'],['notes','Notes','textarea']
-        ],async data=>{
-          if(suppliers.some(s=>String(s.name||'').trim().toLowerCase()===data.name.toLowerCase()))throw Error('Supplier already exists. Select the saved supplier instead.');
-          const result=await mosesPOFetch('/pds-purchase-orders/suppliers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});
-          return result.item;
-        });
+        const added=await quickSupplier(supplierSearch.value.trim());
         if(!added)return;
         suppliers.push(added);
         const option=document.createElement('option');option.value=added.id;option.textContent=added.name;supplierSelect.append(option);
         const suggestion=document.createElement('option');suggestion.value=added.name;supplierOptions.append(suggestion);
         supplierSelect.value=added.id;supplierSearch.value=added.name;
-        form.elements.vendor.value=added.name;form.elements.vendor_address.value=added.address||'';
+        supplierSearch.dispatchEvent(new Event('input'));
       };
     }
     if(isPds){
@@ -20331,6 +20509,14 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       selectLabel.classList.add('upo-supplier-choice');
       form.elements.vendor.closest('label').hidden=true;
       supplierSearch.placeholder='Find or enter supplier';
+    }
+    const supplierKey=()=>supplierSelect.value||supplierSearch.value.trim().toLowerCase();
+    function checkLineSupplier(tr){
+      const rate=tr.querySelector('[data-key="rate"]');
+      if(tr.dataset.priceSupplier && supplierKey()!==tr.dataset.priceSupplier){
+        rate.value='';rate.required=true;rate.placeholder='Enter price';
+        delete tr.dataset.priceSupplier;
+      }
     }
     supplierSearch.oninput=()=>{
       const name=supplierSearch.value.trim();
@@ -20343,6 +20529,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         form.elements.vendor.value=name;
         if(previous && form.elements.vendor_address.value===supplierAddress(previous))form.elements.vendor_address.value='';
       }
+      if(isPds){for(const line of q('upoLines').children)checkLineSupplier(line);total();}
     };
     form.elements.vendor.addEventListener('input',()=>{supplierSelect.value='';const supplier=suppliers.find(x=>String(x.name||'').toLowerCase()===form.elements.vendor.value.trim().toLowerCase());if(supplier)form.elements.vendor_address.value=supplier.address||supplier.business_address||supplier.mailing_address||supplier.street_address||[supplier.address_line1,supplier.address_line2,[supplier.city,supplier.state,supplier.zip||supplier.postal_code].filter(Boolean).join(', ')].filter(Boolean).join('\n')||'';});
     const customerSearch=document.createElement('input');customerSearch.type='search';customerSearch.className='input';customerSearch.placeholder='Type to find a saved customer…';customerSearch.setAttribute('list','upoCustomerOptions');
@@ -20413,12 +20600,10 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const hint=document.createElement('p');hint.className='hint';hint.textContent='Enter a saved SKU to fill its description and supplier rate. Purchase orders use supplier cost, not customer price.';q('upoAddLine').before(hint);
     }
     if(isPds){
-      const hint=document.createElement('p');hint.className='hint';
-      hint.textContent='Search a saved part to fill its number, description and supplier cost. Check vendor pricing before saving; customer price is never used.';
-      q('upoAddLine').before(hint);
+      q('upoEditor').classList.add('billing-po-editor');
     }
     const addLine=(item={})=>{const tr=document.createElement('tr');for(const [key,width] of [['item','140px'],['description','260px'],['quantity','75px'],...(isPds?[]:[['unit','65px']]),['rate','100px']]){
-      const td=document.createElement('td');td.dataset.poField=key;td.style.padding='5px';const input=document.createElement(key==='description'?'textarea':'input');input.className='input';input.dataset.key=key;input.style.cssText='width:100%;min-width:'+width+';box-sizing:border-box';if(key==='quantity'||key==='rate'){input.type='number';input.step='any';input.min='0';}input.value=item[key]??(key==='quantity'?1:'');input.oninput=total;td.append(input);tr.append(td);}
+      const td=document.createElement('td');td.dataset.poField=key;td.dataset.label=({item:'Part #',description:'Description',quantity:'Qty',rate:'Supplier price',unit:'U/M'})[key];td.style.padding='5px';const input=document.createElement(key==='description'?'textarea':'input');input.className='input';input.dataset.key=key;input.setAttribute('aria-label',td.dataset.label);input.style.cssText='width:100%;min-width:'+width+';box-sizing:border-box';if(key==='quantity'||key==='rate'){input.type='number';input.step='any';input.min='0';}input.value=item[key]??(key==='quantity'?1:'');input.oninput=total;td.append(input);tr.append(td);}
       if(platform==='doorks'){
         const first=tr.querySelector('[data-key="item"]');
         first.setAttribute('list','upoDoorksParts');
@@ -20450,11 +20635,21 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           if(verifiedCost!==null && verifiedCost!=='' && Number.isFinite(Number(verifiedCost)))
             tr.querySelector('[data-key="rate"]').value=String(Number(verifiedCost));
           else tr.querySelector('[data-key="rate"]').value='';
-          tr.dataset.partId=String(part.id||'');matches.replaceChildren();matches.style.display='none';total();
+          tr.dataset.partId=String(part.id||'');
+          const linkedSupplier=part.supplier_id||suppliers.find(row=>row.name.toLowerCase()===String(part.supplier||'').trim().toLowerCase())?.id;
+          if(!supplierSearch.value.trim() && linkedSupplier){
+            const saved=suppliers.find(row=>row.id===linkedSupplier&&!row.deactivated_at);
+            if(saved){supplierSearch.value=saved.name;supplierSearch.dispatchEvent(new Event('input'));}
+          }
+          const rate=tr.querySelector('[data-key="rate"]');
+          tr.dataset.priceSupplier=linkedSupplier||String(part.supplier||'').trim().toLowerCase()||supplierKey();
+          rate.required=true;checkLineSupplier(tr);
+          matches.replaceChildren();matches.style.display='none';total();
         };
         attachPdsPartPicker(first,choose,true);
         let searchSeq=0;
         lookup.oninput=async()=>{
+          if(tr.dataset.partId){tr.querySelector('[data-key="rate"]').value='';delete tr.dataset.priceSupplier;total();}
           delete tr.dataset.partId;
           const term=lookup.value.trim().toLowerCase(),seq=++searchSeq;matches.replaceChildren();matches.style.display='none';
           if(term.length<2)return;
@@ -20464,10 +20659,12 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           if(filtered.length)matches.style.display='block';
         };
         lookup.closest('td').append(matches);
-        if(item.part_id)tr.dataset.partId=String(item.part_id);
+        const priceInput=tr.querySelector('[data-key="rate"]');
+        priceInput.addEventListener('input',()=>{tr.dataset.priceSupplier=supplierKey();});
+        if(item.part_id){tr.dataset.partId=String(item.part_id);tr.dataset.priceSupplier=supplierKey();}
         if(item.unit)tr.dataset.unit=String(item.unit);
       }
-      const amount=document.createElement('td');amount.style.cssText='padding:8px;text-align:right;white-space:nowrap';amount.className='upoAmount';tr.append(amount);
+      const amount=document.createElement('td');amount.style.cssText='padding:8px;text-align:right;white-space:nowrap';amount.className='upoAmount';amount.dataset.label='Amount';tr.append(amount);
       const remove=document.createElement('td');const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent='×';btn.setAttribute('aria-label','Remove line');btn.onclick=()=>{tr.remove();total();};remove.append(btn);tr.append(remove);q('upoLines').append(tr);total();};
     const getLines=()=>[...q('upoLines').children].map(tr=>{const o={};tr.querySelectorAll('[data-key]').forEach(input=>o[input.dataset.key]=input.value);return {item:String(o.item||''),description:String(o.description||''),quantity:Number(o.quantity||0),unit:String(o.unit||tr.dataset.unit||''),rate:Number(o.rate||0),...(tr.dataset.partId?{part_id:tr.dataset.partId}:{})};});
     if(platform==='doorks')attachDoorksMoses(form,'purchase_order',draft=>{

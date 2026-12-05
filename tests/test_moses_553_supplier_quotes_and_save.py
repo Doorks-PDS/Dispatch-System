@@ -74,7 +74,8 @@ def test_supplier_quote_ui_and_moses_read_tool_are_connected():
     agent=(ROOT/'app/services/moses_agent.py').read_text()
     assert 'Saving…' in js and "pdsSaveNotice('Saved!'" in js
     assert '📨 Supplier Quotes' in js
-    assert 'Mark Sent Externally' in js and 'Copy Request' in js
+    assert 'Mark Sent Externally' not in js and 'Copy Request' not in js
+    assert 'Delete draft' in js and 'Approve & Send (Resend)' in js
     assert "opt.value='supplier_quote'" in js and 'pdsQuickSupplierQuoteRequest' in js
     assert 'supplier_quote_number' in js
     assert 'get_pds_supplier_quote_queue' in agent

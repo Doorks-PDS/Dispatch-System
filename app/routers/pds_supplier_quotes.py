@@ -160,7 +160,7 @@ def list_quotes(request: Request, q: str = '', status: str = ''):
     with _locked(request) as path:
         rows = _read(path)
     query = q.casefold().strip()
-    items = [r for r in rows if (not status or r.get('status') == status) and
+    items = [r for r in rows if not r.get('discarded_at') and (not status or r.get('status') == status) and
              (not query or query in ' '.join(str(r.get(k) or '') for k in
              ('supplier_name', 'job_number', 'description', 'supplier_quote_number')).casefold())]
     return {'items': sorted(items, key=lambda x: x.get('updated_at', ''), reverse=True)[:500]}
@@ -478,3 +478,21 @@ def update_quote(quote_id: str, payload: QuoteUpdate, request: Request):
                                               'action': 'updated', 'note': payload.note.strip()})
         _save(path, rows)
     return {'item': row}
+
+@router.delete('/{quote_id}')
+def discard_draft(quote_id: str, request: Request):
+    actor = _auth(request, write=True)
+    with _locked(request) as path:
+        rows = _read(path)
+        row = next((r for r in rows if r.get('id') == quote_id), None)
+        if not row:
+            raise HTTPException(404, 'Supplier quote request not found')
+        if row.get('discarded_at'):
+            return {'ok': True}
+        if row.get('status') != 'draft' or row.get('provider_message_id') or row.get('delivery_status') in ('sending','accepted_by_provider','send_uncertain'):
+            raise HTTPException(409, 'Only an unsent draft can be deleted')
+        now = _now()
+        row.update(status='closed', discarded_at=now, updated_at=now, updated_by=actor['name'])
+        row.setdefault('history', []).append({'status':'closed', 'action':'discarded', 'by':actor['name'], 'at':now})
+        _save(path, rows)
+    return {'ok': True}

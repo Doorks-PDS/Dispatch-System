@@ -454,6 +454,7 @@ class PartPayload(BaseModel):
     description: str = ""
     price: float | str = ""
     supplier: str = ""
+    supplier_id: str = Field(default="", max_length=160)
     image_url: str = ""
     product_url: str = ""
     supplier_rate: float | str = ""  # new optional field; legacy catalog prices retained
@@ -461,6 +462,47 @@ class PartPayload(BaseModel):
     item_type: str = "part"  # part or service; services never represent stocked inventory
     supplier_quote_number: str = Field(default="", max_length=160)
     supplier_quote_id: str = Field(default="", max_length=100)
+
+
+def catalog_supplier(request, payload, existing=None):
+    from app.services.pds_supplier_archive import snapshot, validate_references, is_archived
+    name = _norm(payload.supplier)
+    ident = payload.supplier_id.strip()
+    if existing and not ({"supplier", "supplier_id"} & payload.model_fields_set):
+        name = _norm(existing.get("supplier"))
+    if existing and "supplier_id" not in payload.model_fields_set and name == _norm(existing.get("supplier")):
+        ident = existing.get("supplier_id") or ""
+    validate_references(request, {"supplier": name, "supplier_id": ident})
+    rows = snapshot(request)[0]["items"]
+    if ident:
+        row = next((r for r in rows if r.get("id") == ident), None)
+        if not row or is_archived(row) or (row.get("deactivated_at") and ident != (existing or {}).get("supplier_id")):
+            raise HTTPException(422, "Choose an active supplier from the directory")
+        return {"supplier": row["name"], "supplier_id": ident}
+    matches = [r for r in rows if name and not is_archived(r) and not r.get("deactivated_at")
+               and _norm(r.get("name")).casefold() == name.casefold()]
+    return {"supplier": name, "supplier_id": matches[0]["id"] if len(matches) == 1 else ""}
+
+
+def catalog_prices(payload, existing=None, *, required=False):
+    values = {}
+    for key, label in (("price", "Customer price"), ("supplier_rate", "Supplier price")):
+        if existing is not None and key not in payload.model_fields_set:
+            continue
+        value = getattr(payload, key)
+        if not required and value == "" and (existing or {}).get(key, "") in ("", None):
+            if existing is None:
+                values[key] = ""
+            continue
+        try:
+            amount = Decimal(str(value))
+            valid = amount.is_finite() and amount >= 0
+        except InvalidOperation:
+            valid = False
+        if not valid:
+            raise HTTPException(422, label + " is required and must be zero or greater")
+        values[key] = value
+    return values
 
 
 def _core_amount(value: float | str) -> str:
@@ -555,6 +597,7 @@ def list_parts(
             "manufacturer": _norm(item.get("manufacturer")),
             "part_number": _norm(item.get("part_number")),
             "supplier": _norm(item.get("supplier")),
+            "supplier_id": _norm(item.get("supplier_id")),
             "image_url": _norm(item.get("image_url")),
             "product_url": _norm(item.get("product_url")),
             "description": _norm(item.get("description")),
@@ -598,11 +641,15 @@ def list_parts(
 
 
 @router.post("/parts")
+def create_catalog_intake(request: Request, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
+    _require_key(request, x_api_key)
+    catalog_prices(payload, required=True)
+    return create_part(request, payload, x_api_key)
+
+
 def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
     with catalog_lock(_parts_path(request)):
         _require_key(request, x_api_key)
-        from app.services.pds_supplier_archive import validate_references
-        validate_references(request,{'supplier':payload.supplier})
         if payload.item_type not in ("part", "service"):
             raise HTTPException(400, "Catalog item must be a part or service")
         if payload.item_type == "service" and payload.min_stock is not None:
@@ -615,10 +662,9 @@ def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str]
             "item_type": payload.item_type,
             "manufacturer": _norm(payload.manufacturer),
             "part_number": _norm(payload.part_number),
-            "supplier": _norm(payload.supplier),
+            **catalog_supplier(request, payload),
+            **catalog_prices(payload),
             "description": _norm(payload.description),
-            "price": payload.price,
-            "supplier_rate": payload.supplier_rate,
             "supplier_quote_number": _norm(payload.supplier_quote_number),
             "supplier_quote_id": _norm(payload.supplier_quote_id),
             "min_stock": payload.min_stock,
@@ -646,8 +692,6 @@ def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str]
 def update_part(request: Request, part_id: str, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
     with catalog_lock(_parts_path(request)):
         _require_key(request, x_api_key)
-        from app.services.pds_supplier_archive import validate_references
-        validate_references(request,{'supplier':payload.supplier})
         if payload.item_type not in ("part", "service"):
             raise HTTPException(400, "Catalog item must be a part or service")
         if payload.item_type == "service" and payload.min_stock is not None:
@@ -664,10 +708,9 @@ def update_part(request: Request, part_id: str, payload: PartPayload, x_api_key:
                 item["item_type"] = payload.item_type
                 item["manufacturer"] = _norm(payload.manufacturer)
                 item["part_number"] = _norm(payload.part_number)
-                item["supplier"] = _norm(payload.supplier)
+                item.update(catalog_supplier(request, payload, item))
                 item["description"] = _norm(payload.description)
-                item["price"] = payload.price
-                item["supplier_rate"] = payload.supplier_rate
+                item.update(catalog_prices(payload, item))
                 item["supplier_quote_number"] = _norm(payload.supplier_quote_number)
                 item["supplier_quote_id"] = _norm(payload.supplier_quote_id)
                 item["min_stock"] = payload.min_stock

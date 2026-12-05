@@ -549,6 +549,19 @@ def update_supplier(supplier_id:str,payload:POInput,request:Request):
                 if supplier_is_archived(item):raise HTTPException(409,'Restore this supplier through Import history before editing it')
                 if "contact_emails" not in payload.data:
                     data.pop("contact_emails", None)
+                if item["name"].casefold() != data["name"].casefold():
+                    # Capture the identity of name-only catalog records before the name changes.
+                    # Both writes hold supplier_write_guard. A retry after either write is safe.
+                    from app.routers.data import _parts_path, _read_parts_catalog
+                    from app.services.pds_catalog_guard import atomic_json
+                    catalog_path = _parts_path(request)
+                    document = _read_parts_catalog(catalog_path)
+                    legacy = [part for part in document["items"] if not part.get("supplier_id")
+                              and str(part.get("supplier") or "").strip().casefold() == item["name"].casefold()]
+                    for part in legacy:
+                        part["supplier_id"] = supplier_id
+                    if legacy:
+                        atomic_json(catalog_path, document)
                 item.update(data)
                 item["updated_at"]=datetime.now(timezone.utc).isoformat()
                 _write(path,items)
@@ -571,6 +584,25 @@ def set_supplier_status(supplier_id:str,payload:dict,request:Request):
                 return {'item':item}
     raise HTTPException(404,'Supplier not found')
 
+def supplier_parts(request, supplier):
+    from app.routers.data import _parts_path, _read_parts_catalog
+    name = str(supplier.get("name") or "").strip().casefold()
+    return [part for part in _read_parts_catalog(_parts_path(request)).get("items", [])
+            if isinstance(part, dict) and (part.get("supplier_id") == supplier["id"] or
+            (not part.get("supplier_id") and name and str(part.get("supplier") or "").strip().casefold() == name))]
+
+
+@router.get('/suppliers/{supplier_id}/parts')
+def list_supplier_parts(supplier_id: str, request: Request):
+    _guard(request)
+    supplier = next((s for s in _read(_supplier_path(request), [])
+                     if s.get("id") == supplier_id and not supplier_is_archived(s)), None)
+    if not supplier:
+        raise HTTPException(404, "Supplier not found")
+    return {"items": [{k: p.get(k) for k in ("id", "part_number", "description", "manufacturer", "supplier_rate")}
+                      for p in supplier_parts(request, supplier) if not p.get("catalog_archived")]}
+
+
 @router.delete('/suppliers/{supplier_id}')
 def delete_supplier(supplier_id:str,request:Request):
     _office_guard(request)
@@ -581,6 +613,8 @@ def delete_supplier(supplier_id:str,request:Request):
         if supplier_is_archived(item):raise HTTPException(409,'This supplier is archived with its upload; its original record must be retained')
         records,_=_paths(request)
         name=str(item.get('name') or '').strip().casefold()
+        if supplier_parts(request, item):
+            raise HTTPException(409, "Supplier has linked parts; mark inactive instead")
         for po in _read(records,[]):
             if po.get('supplier_id')==supplier_id or (name and str(po.get('vendor') or '').strip().casefold()==name):
                 raise HTTPException(409,'Supplier has linked purchase orders; mark inactive instead')

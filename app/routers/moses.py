@@ -239,7 +239,10 @@ async def part_from_url(request: Request, payload: dict):
             from html import unescape
             description=unescape(unescape(re.sub(r'<[^>]+>',' ',str(product.get('description') or product['title'])))).strip()
             variants=product.get('variants') or []
-            first=variants[0] if variants and isinstance(variants[0],dict) else {}
+            from urllib.parse import parse_qs
+            variant_id = parse_qs(parsed.query).get('variant', [''])[0]
+            choices = [v for v in variants if isinstance(v,dict) and (not variant_id or str(v.get('id')) == variant_id)]
+            first = choices[0] if len(choices) == 1 else {}
             pictures=product.get('images') or []
             picture=pictures[0] if pictures else ''
             if isinstance(picture,dict):picture=picture.get('src') or ''
@@ -265,32 +268,8 @@ async def part_from_url(request: Request, payload: dict):
     if not title:
         m=re.search(r'<title[^>]*>(.*?)</title>',html,re.I|re.S)
         title=unescape(re.sub('<[^>]+>','',m.group(1))).strip() if m else ''
-    description=meta('og:description') or meta('description') or title
-    image=meta('og:image')
-    if image and not image.startswith('https://'):image=''
-    fields={'description':description[:1500],'image_url':image[:1500], 'manufacturer':'','supplier':'','part_number':''}
-    # Structured product metadata is preferred over speculative AI output.
-    for match in re.findall(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',html,re.I|re.S)[:12]:
-        try: node=json.loads(match)
-        except (ValueError,TypeError):continue
-        stack=node if isinstance(node,list) else [node]
-        while stack:
-            obj=stack.pop()
-            if not isinstance(obj,dict):continue
-            if isinstance(obj.get('@graph'),list):stack.extend(obj['@graph'])
-            if 'Product' not in str(obj.get('@type','')):continue
-            brand=obj.get('brand') or obj.get('manufacturer') or ''
-            fields['manufacturer']=clean_text(brand.get('name','') if isinstance(brand,dict) else (brand if isinstance(brand,str) else ''))[:160]
-            fields['part_number']=str(obj.get('mpn') or obj.get('sku') or '')[:160]
-            fields['description']=clean_text(obj.get('description') or obj.get('name') or description)[:1500]
-            photo=obj.get('image') or image
-            if isinstance(photo,list):photo=next(iter(photo),'')
-            if isinstance(photo,dict):photo=photo.get('url') or photo.get('contentUrl')
-            if isinstance(photo,str) and photo:
-                from urllib.parse import urljoin
-                absolute=urljoin(url,photo)
-                if absolute.startswith('https://'):fields['image_url']=absolute[:1500]
-            break
+    from app.services.pds_product_metadata import extract
+    fields = extract(html, url)
     # SECLOCK's public catalog does not publish Product JSON-LD on every page.
     # Its visible product name, description and image still make a useful draft;
     # supplier-only prices and availability are deliberately not guessed.

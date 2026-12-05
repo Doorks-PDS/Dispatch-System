@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 import os
@@ -12,6 +13,7 @@ from typing import Literal
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from app.services.pds_catalog_guard import catalog_lock, atomic_json
 from app.services.pds_sick_leave import office_today
 
 router = APIRouter(prefix="/pds-phone", tags=["PDS phone intake"])
@@ -45,7 +47,7 @@ class IntakeCall(BaseModel):
     args: Intake
 
 
-def confirmed_fields(payload: IntakeCall, authorization: str):
+def confirmed_fields(payload, authorization: str):
     secret = os.getenv("PDS_PHONE_INTAKE_SECRET", "").strip()
     agent_id = os.getenv("PDS_PHONE_AGENT_ID", "").strip()
     if len(secret) < 32 or not agent_id:
@@ -107,6 +109,80 @@ def office_rehearsal(payload: Rehearsal, request: Request):
             "missing": [key for key in required if not fields.get(key)], "saved": False}
 
 
+class PhoneMessage(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    kind: Literal["voicemail", "inquiry"]
+    contact: str = Field(min_length=1, max_length=160)
+    phone: str = Field(min_length=7, max_length=35)
+    message: str = Field(min_length=3, max_length=1800)
+    confirmed: StrictBool
+
+    @field_validator("phone")
+    @classmethod
+    def callback(cls, value):
+        return Intake.callback_number(value)
+
+
+class MessageCall(BaseModel):
+    call: Call
+    args: PhoneMessage
+
+
+def message_path(request):
+    root = getattr(request.app.state, 'data_dir', None)
+    if not root:
+        raise HTTPException(503, "Phone message storage unavailable")
+    return Path(root) / 'pds_receptionist' / 'messages.json'
+
+
+def read_messages(path):
+    try:
+        data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        if not isinstance(data, dict) or any(not isinstance(v, dict) for v in data.values()):
+            raise ValueError
+        return data
+    except (ValueError, OSError) as exc:
+        raise HTTPException(503, "Phone messages could not be loaded") from exc
+
+
+@router.post("/message")
+def leave_message(payload: MessageCall, request: Request, authorization: str = Header(default="")):
+    fields = confirmed_fields(payload, authorization)
+    ident = hashlib.sha256(payload.call.call_id.encode()).hexdigest()
+    path = message_path(request)
+    with catalog_lock(path):
+        rows = read_messages(path)
+        previous = rows.get(ident)
+        if previous:
+            if any(previous.get(key) != value for key, value in fields.items()):
+                raise HTTPException(409, "A different message was already filed for this call")
+        else:
+            rows[ident] = {**fields, "id":ident, "created_at":datetime.now(timezone.utc).isoformat(), "handled":False}
+            atomic_json(path, rows)
+    return {"saved":True, "kind":fields["kind"]}
+
+
+@router.post("/practice-message")
+def practice_message(payload: MessageCall, authorization: str = Header(default="")):
+    return {"practice":True, "saved":False, "readback":confirmed_fields(payload, authorization)}
+
+
+@router.post("/messages/{message_id}/handled")
+def handle_message(message_id: str, request: Request):
+    from app.routers.pds_customer_portal import office
+    office(request)
+    path = message_path(request)
+    with catalog_lock(path):
+        rows = read_messages(path)
+        if message_id not in rows:
+            raise HTTPException(404, "Message not found")
+        if not rows[message_id].get("handled"):
+            rows[message_id].update(handled=True, handled_at=datetime.now(timezone.utc).isoformat(),
+                                    handled_by=request.state.auth_user["id"])
+            atomic_json(path, rows)
+    return {"handled":True}
+
+
 @router.get("/status")
 def office_status(request: Request):
     from app.routers.pds_customer_portal import office
@@ -114,8 +190,12 @@ def office_status(request: Request):
     configured = bool(os.getenv("PDS_PHONE_AGENT_ID", "").strip()) and len(os.getenv("PDS_PHONE_INTAKE_SECRET", "").strip()) >= 32
     jobs = [job for job in request.app.state.calendar_store.list_jobs() if job.get("created_by") == "pds-phone"]
     jobs.sort(key=lambda job: job.get("created_at", ""), reverse=True)
-    return {"configured": configured, "received": len(jobs), "recent": [
-        {key: job.get(key, "") for key in ("id","job_number","customer","kind","date")} for job in jobs[:12]]}
+    messages = sorted(read_messages(message_path(request)).values(), key=lambda row:row["created_at"], reverse=True)
+    return {"configured": configured, "received": len(jobs),
+            "totals": {kind:sum(job.get("kind") == kind for job in jobs) for kind in ("dispatch","sales_lead")},
+            "messages": [row for row in messages if not row.get("handled")],
+            "recent": [
+        {key: job.get(key, "") for key in ("id","job_number","customer","kind","date")} for job in jobs[:100]]}
 
 def starter_bytes():
     folder = Path(__file__).resolve().parents[1] / "resources" / "pds_receptionist"
@@ -123,6 +203,7 @@ def starter_bytes():
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as kit:
         for name in ("START-HERE.md", "moses-prompt.txt"):
             kit.write(folder / name, name)
+        kit.writestr("message-parameters.json", json.dumps(PhoneMessage.model_json_schema(), indent=2))
         kit.writestr("function-parameters.json", json.dumps(Intake.model_json_schema(), indent=2))
     return buffer.getvalue()
 
