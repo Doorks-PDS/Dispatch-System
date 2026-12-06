@@ -1,0 +1,28 @@
+.moses-tool-rail[hidden],.assistant-library-dialog [hidden]{display:none!important}
+body:not([data-platform=pds]) :is(.moses-tool-toggle,.moses-tool-rail){display:none!important}
+.moses-tool-toggle{background:transparent;border:0;color:inherit;cursor:pointer;font:20px system-ui;min-width:40px;min-height:40px}
+#workspaceMosesPanel .moses-tool-rail{position:absolute;inset:55px auto 0 0;width:min(260px,80%);z-index:12;padding:16px;overflow:auto;box-sizing:border-box;background:#fffaf5;border-right:1px solid #e1ccc0;box-shadow:5px 0 18px #34251526;display:flex;flex-direction:column;gap:7px;color:#2c302c}
+.moses-tool-rail h3,.assistant-library-dialog h2,.assistant-library-dialog h3{margin:.3em 0 .7em}
+.al-button{font:inherit;text-align:left;border:1px solid #bfcbc8;border-radius:8px;background:#fff;color:#1c3431;padding:8px 12px;cursor:pointer}
+.al-button:hover,.al-button:focus-visible{background:#edf4f3}
+.assistant-library-dialog{width:min(560px,94vw);max-height:min(84dvh,780px);padding:0;border:1px solid #9eafab;border-radius:14px;color:#21322f;background:#fbfcfb;box-sizing:border-box}
+.assistant-library-dialog[open]{display:flex;flex-direction:column}
+.assistant-library-dialog::backdrop{background:#101b2066}
+.assistant-library-dialog header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #d9e2db}
+.assistant-library-dialog h2{font:600 20px system-ui;margin:0}
+.al-body{overflow:auto;padding:14px 16px;display:grid;gap:12px}
+.al-filters{display:flex;gap:6px;flex-wrap:wrap}.al-filters input{flex:1 1 180px}
+.al-body :is(input,textarea,select){max-width:100%;box-sizing:border-box;font:inherit;padding:9px;border:1px solid #a9b8b6;border-radius:7px}
+.al-body form label{display:grid;gap:4px;margin:.7em 0;font-weight:600}
+.al-results{display:grid;gap:5px}
+.al-results small{display:block;color:#51635e;font-size:.8rem}
+.al-status{margin:0;padding:8px 16px;font-size:.9rem;min-height:1.1em}
+.al-body a{display:inline-block;margin:6px 8px 6px 0}.al-body h3~button{margin:5px}
+.pds-delivery-preferences{display:grid;gap:.55rem;margin:1rem 0;border:1px solid #cbd8d3;border-radius:9px;padding:12px}
+.pds-delivery-preferences label,.pds-upload-handoff label{display:block}
+.pds-upload-handoff{width:min(600px,94vw);box-sizing:border-box;max-height:88dvh;padding:18px;border:1px solid #aebeb6;border-radius:12px}
+.pds-upload-handoff::backdrop{background:#14252066}
+.pds-upload-handoff .btn{display:inline-block;margin:4px}
+.pds-upload-handoff dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px}
+.pds-upload-handoff dt{font-weight:650}.pds-upload-handoff dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.pds-upload-handoff iframe{width:100%;height:48dvh;border:0}

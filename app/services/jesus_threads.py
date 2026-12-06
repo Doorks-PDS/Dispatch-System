@@ -69,6 +69,15 @@ def sidebar(request):
             elif not any(r["kind"]=="lesson" and r["status"]=="approved" for r in rules):
                 tip.update(title="Teach Jesus your first house rule",text="How should an SDC estimate describe the next step for the customer?",command="Teach Jesus: ")
             atomic_write_text(path,json.dumps(tip))
+    if request.state.auth_role=="office_admin":
+        from app.services.technical_bins import discover_lessons
+        from app.services import assistant_center as center, assistant_memory as memory
+        discover_lessons(request,"sdc")
+        pending=memory.read(center.proposal_file(request,"sdc"))
+        candidate=next((row for row in pending.values() if row["status"]=="pending" and row.get("source","").startswith("Technical bin ")),None)
+        if candidate:
+            tip={"title":"Create a learning bin?","text":candidate["title"]+" · "+candidate["path"],
+                 "action":"review_technical_lesson"}
     return {"chats":sorted(chats,key=lambda r:r["updated"],reverse=True),"suggestion":tip}
 
 

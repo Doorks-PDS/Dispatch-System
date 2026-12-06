@@ -100,6 +100,8 @@ def browse(request,scope,path="",query="",offset=0):
                     item.update(guidance=note["text"],kind="Reviewed practice")
     if not path:
         from app.services.assistant_coaching import suggestions
+        from app.services.technical_bins import discover_lessons
+        discover_lessons(request,scope)
         items=memory.read(proposal_file(request,scope))
         result["pending"]=[r for r in items.values() if r["status"]=="pending"]
         result["reviewed"]=[r for r in reversed(list(items.values())) if r["status"]!="pending"][:30]
@@ -110,6 +112,14 @@ def browse(request,scope,path="",query="",offset=0):
         own=memory.read(folder/(scope+".json"))
         if any(graph.under(key,path) for key in own):
             result["snapshot"]=snapshot(own,path)
+    if path:
+        for note in result["notes"]:
+            tag=str(note.get("source",""))
+            if tag.startswith("Suggestion "):
+                row=memory.read(proposal_file(request,scope)).get(tag.split(" ",1)[1],{})
+                source=row.get("source","")
+                if source.startswith("Technical bin "):
+                    note["technical_node"]=source.removeprefix("Technical bin ")
     return result
 
 

@@ -222,13 +222,14 @@
             <input id="passwordInput" type="password" class="input" placeholder="Password" autocomplete="current-password" />
             <div id="pinStepWrap" style="display:none; gap:10px;">
               <input id="pinInput" type="password" inputmode="numeric" maxlength="4" class="input" placeholder="4-digit PIN" autocomplete="one-time-code" />
-              <a href="/auth/owner-pin">Owner PIN recovery</a>
+              <a id="ownerPinRecoveryLink" href="/auth/owner-pin" hidden>Recover my PIN</a>
             </div>
             <div class="row">
               <button id="loginBtn" class="btn btn-orange">Next</button>
               <button id="pinBtn" class="btn btn-orange" type="button" style="display:none;">Verify PIN</button>
               <button id="logoutBtn" class="btn" type="button" style="display:none;">Log Out</button>
             </div>
+            <button type="button" id="passwordHelpButton" class="btn">Forgot password?</button>
             <div class="hint" id="loginStatus">Log in to access Doorks.</div>
           </div>
         </div>
@@ -239,6 +240,7 @@
       <div class="workspace-hd">
         <button type="button" class="btn" id="workspaceMenuBack" aria-label="Back to navigation">Menu</button>
         <div class="workspace-title" id="workspaceTitle" tabindex="-1">Calendar</div>
+        <button type="button" id="staffPasswordRequests" class="btn" hidden></button>
         <div class="workspace-actions" id="workspaceActions"></div>
       </div>
       <div class="workspace-bd" id="workspaceBody"></div>
@@ -316,10 +318,13 @@
   <script src="/static/jesus_files.js?v=705"></script>
   <script src="/static/jesus_terminal.js?v=701"></script>
   <link rel="stylesheet" href="/static/assistant_center.css?v=704">
-  <script src="/static/assistant_center.js?v=705"></script>
-  <script src="/static/jesus_workspace.js?v=704"></script>
+  <script src="/static/assistant_center.js?v=706"></script>
+  <script src="/static/jesus_workspace.js?v=706"></script>
   <link rel="stylesheet" href="/static/assistant_phone.css?v=705">
   <script src="/static/assistant_transcript.js?v=705"></script>
+  <link rel="stylesheet" href="/static/assistant_library.css?v=706">
+  <script src="/static/assistant_library.js?v=706"></script>
+  <script src="/static/pds_customer_delivery.js?v=706"></script>
   <script src="/static/app.js?v=__APP_ASSET_VERSION__"></script>
 <link rel="stylesheet" href="/static/pds_accounting_tickets.css?v=687"/><script src="/static/pds_financial_report.js?v=690" defer></script><script src="/static/pds_accounting_tickets.js?v=635" defer></script><script src="/static/moses_part_dispatch.js?v=1" defer></script>
 <script src="/static/moses_drafts.js?v=619" defer></script><script src="/static/moses_action_center.js?v=705" defer></script>

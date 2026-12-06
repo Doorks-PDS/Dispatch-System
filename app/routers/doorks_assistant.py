@@ -1699,10 +1699,38 @@ def studio_image(request: Request, thread: str=Form(...), turn: str=Form(...),
     return respond(request,message,lambda msg, req: {"workspace":"sdc","answer":inspect(req,raw,question),"navigation":[]})
 
 
+from app.services import assistant_shortcuts, technical_bins
+
+
+@router.get("/technical-bins")
+def browse_technical_bins(request: Request,node: str="",q: str="",kind: str="",offset: int=0):
+    return technical_bins.browse(request,node[:32],q[:300],kind[:50],max(0,offset))
+
+
+@router.post("/technical-bins/{node}/propose")
+def suggest_technical_bin(node: str,request: Request):
+    return technical_bins.propose(request,node)
+
+
+@router.get("/shortcuts")
+def list_personal_shortcuts(request: Request):
+    return {"items":list(assistant_shortcuts.read(assistant_shortcuts.location(request)).values())}
+
+
+@router.put("/shortcuts")
+def save_personal_shortcut(spec: assistant_shortcuts.Shortcut,request: Request):
+    return assistant_shortcuts.save(request,spec)
+
+
+@router.delete("/shortcuts/{trigger}")
+def delete_personal_shortcut(trigger: str,revision: str,request: Request):
+    return assistant_shortcuts.remove(request,trigger,revision)
+
+
 @router.get('/release')
 def assistant_release():
     from fastapi.responses import JSONResponse
-    return JSONResponse({"service":"doorks-assistant", "release":"7.05"}, headers={"Cache-Control":"no-store"})
+    return JSONResponse({"service":"doorks-assistant", "release":"7.06"}, headers={"Cache-Control":"no-store"})
 
 
 @router.post('/pds/image-reading')
@@ -1714,10 +1742,22 @@ def pds_image_reading(request: Request, question: str=Form(...,min_length=1,max_
     raw=photo.file.read(8*1024*1024+1)
     answer=read_image(raw, "Transcribe visible labels, receipt fields or display characters relevant to this question. "
                            "Mark uncertain readings. Do not diagnose, infer a part number or recommend repairs. Question: "+question)
-    if re.search(r"\b(code|error|fault|controller)\b",question,re.I):
+    linked=[]
+    if re.search(r"\b(code|error|fault|controller|part|model|identify|sensor|closer|hinge|latch)\b",question,re.I):
         reference=controller(request,question)
-        answer+="\n\n"+(reference or "Compare the exact controller, door type and display characters with the Technical Library.")
-    return {"workspace":"pds","answer":answer,"navigation":[]}
+        if reference:
+            answer+="\n\n"+reference
+        else:
+            candidates=technical_bins.references(request,(question+" "+answer)[:1100],limit=12)
+            # A partial photo transcription is not sufficient to identify a product. Show exact model candidates only.
+            observation=question+" "+answer
+            linked=[r for r in candidates if r["kind"] in {"Catalog item","Product"} and len(r["title"])>=3 and
+                    re.search(r"(?<![\w-])"+re.escape(r["title"])+r"(?![\w-])",observation,re.I)][:4]
+            if linked:
+                answer+="\n\n**Possible Technical Library matches**\n"+"\n".join("- "+r["maker"]+" · "+r["title"] for r in linked)
+            else:
+                answer+="\n\nI couldn’t verify an exact catalog model in the reading. Check the manufacturer and full label, including the suffix."
+    return {"workspace":"pds","answer":answer,"navigation":[],"technical_bins":[{"id":r["id"],"title":r["title"]} for r in linked]}
 
 
 @router.get('/jesus/file-projects')
@@ -1764,7 +1804,12 @@ def _reviewed_chat(payload,request):
     from app.services.assistant_efficiency import record
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
-    result=route(payload,request,chat)
+    shortcut=assistant_shortcuts.handle(request,payload) if allowed(request) in {"pds","sdc"} and getattr(request.app.state,"data_dir",None) else None
+    if shortcut is None and request.session.get("active_platform") in {"pds","sdc"} and getattr(request.app.state,"data_dir",None):
+        from app.services.assistant_document_intent import handle as document_intent
+        shortcut=document_intent(request,payload)
+    result=({"workspace":request.session["active_platform"], "matches":[], "navigation":[], **shortcut}
+            if shortcut else route(payload,request,chat))
     try:
         record(request,payload,result,monotonic()-started)
         from app.services.assistant_memory import remember_office_turn
@@ -1948,7 +1993,14 @@ def _chat_answer(payload, request, platform):
             except HTTPException as exc:
                 technical_answer = ('PDS technical references could not be verified: ' + str(exc.detail)) if __import__('re').search(r'\b(manual|instructions|technical document|wiring diagram|parts breakdown)\b', text, __import__('re').I) else None
             if technical_answer is not None:
-                return {'answer': technical_answer, 'workspace': 'pds', 'matches': [], 'navigation': [],
+                related=[]
+                if technical_answer.startswith(("Here are the saved technical references","I do not have a verified document match")):
+                    discovered=technical_bins.lookup(request,text,payload.history)
+                    if discovered and discovered.get("technical_bins"):
+                        related=discovered["technical_bins"]
+                        if technical_answer.startswith("I do not have") or discovered["answer"].startswith("**From the manual**"):
+                            technical_answer=discovered["answer"]
+                return {'answer': technical_answer, 'technical_bins':related, 'workspace': 'pds', 'matches': [], 'navigation': [],
                         'read_only': True, 'agent_mode': 'technical_references',
                         'action_proposals': [], 'document_proposals': []}
     # Verified PDS business-record lookups and an explicit UNSENT email proposal.
@@ -1971,6 +2023,10 @@ def _chat_answer(payload, request, platform):
                         'read_only': not verified.startswith('Saved UNSENT'),
                         'agent_mode': 'verified_pds_records', 'action_proposals': [],
                         'document_proposals': []}
+    if platform in {"pds","sdc"} and getattr(request.app.state,"data_dir",None):
+        found=technical_bins.lookup(request,text,payload.history)
+        if found:
+            return {"workspace":platform,"matches":[],"navigation":[],**found}
     # Staff and leads: natural-language insight without privileged tool execution.
     # A failed read-only AI call falls through to the existing deterministic search.
     if platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office','lead'):

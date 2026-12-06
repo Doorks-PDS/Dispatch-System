@@ -143,6 +143,7 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
           area.append(btn('Clear search',()=>{query='';refresh();}));return;
         }
         if(!path){
+          body.append(btn('Technical bins',()=>window.activeAssistantLibrary.bins()),btn('My shortcuts',()=>window.activeAssistantLibrary.shortcuts()));
           const guide=node('details');guide.append(node('summary','How to use these bins'));
           guide.append(node('p','Search in everyday words or paste a practice ID. Open a result to see the rule, its evidence and its connections. Use “Discuss this bin” to take it into chat.'));
           guide.append(node('p',scope==='sdc'?'Open Research library to review the daily inbox. Follow a source into a bin, save a correction or start a project trial when enabled.':'Start in PDS operations for dispatch, estimates, invoices, receiving and QuickBooks handoffs. Open a practice case to review how a rule applies.'));
@@ -194,6 +195,7 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
           const area=section(body,'Saved lessons');
           for(const note of data.notes){
             const block=node('article');block.append(node('strong',note.title),node('p',note.text),node('small',note.scope.toUpperCase()+' · '+(note.by||'Earlier entry')+' · '+localDate(note.at)));
+            if(note.technical_node)block.append(btn('Open connected technical bin',()=>window.activeAssistantLibrary.bins(note.technical_node)));
             if(note.citation){const a=node('a','View source');a.href=note.citation;a.target='_blank';a.rel='noopener noreferrer';block.append(a);}
             if(note.scope===scope)block.append(btn('Edit lesson',()=>editor(path,refresh,note)));
             block.append(btn('History',()=>{

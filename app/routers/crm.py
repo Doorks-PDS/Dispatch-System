@@ -111,3 +111,16 @@ def customer_locations(customer_id: str, request: Request, x_api_key: Optional[s
     if sum(row["company_name"].strip().casefold() == company.strip().casefold() for row in customers) != 1:
         rows = [row for row in rows if row.get("customer_id") == customer_id]
     return {"items": rows}
+
+
+from app.services import customer_delivery
+
+
+@router.get("/document-delivery")
+def document_delivery(request: Request):
+    return {"items":customer_delivery.rows(request)}
+
+
+@router.patch("/document-delivery/{customer_id}")
+def change_document_delivery(customer_id: str, change: customer_delivery.Change, request: Request, first_url: bool=False):
+    return customer_delivery.update(request,customer_id,change,first_url)

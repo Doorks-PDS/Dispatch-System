@@ -41,6 +41,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
   const groups={'Design & code':['AI coding','Track latest build','Review latest release','Project files','Terminal','Improvement bin','Research pins','Setup guides','Connection status'],
                 'Marketing':['Connect Metricool','Reel planner','Weekly posting schedule','My schedules','Schedule reel','Campaign results'],
                 'Create & research':['AI research','Research notebook','Create a form','Read an image','Create an image','Research the web'],
+                'Library':['Technical bins','My shortcuts'],
                 'Operations':['Task approvals','Direct PDS','Workspace lessons','Teach Jesus']};
   for(const [group,labels] of Object.entries(groups)){
     const details=element('details','jesus-tool-group');
@@ -76,7 +77,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
       tip.replaceChildren();tip.hidden=!data.suggestion?.title;
       if(!tip.hidden){
         const info=element('div','');info.append(element('small','','Daily suggestion'),element('strong','',data.suggestion.title),element('p','',data.suggestion.text));
-        tip.append(info,button('Review',()=>fill(data.suggestion.command)));
+        tip.append(info,button('Review',()=>{if(data.suggestion.action==='review_technical_lesson'){setMenu(false);window.assistantCenters.open();}else fill(data.suggestion.command);}));
       }
     }catch(error){if(active()&&stamp===serial)feedback.textContent=error.message;}
   }

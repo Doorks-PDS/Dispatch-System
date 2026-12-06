@@ -1451,7 +1451,13 @@ def answer(request, message: str, history: list[dict[str, str]]) -> str:
         saved=pds_qbwc.status(request)
         return json.dumps({k:saved[k] for k in ("configured","setup_issue","verified_at","error")})
 
-    extra_tools = [read_conversation_bins,observe_response_style,search_working_guide,ask_one_question] if platform in {"pds","sdc"} else []
+    @function_tool
+    def find_technical_bins(query: str) -> str:
+        """Search accessible product, parts list and manual bins. Returns source links and neighboring records."""
+        from app.services.technical_bins import references
+        return json.dumps(references(request,query[:400]),ensure_ascii=False)
+
+    extra_tools = [find_technical_bins,read_conversation_bins,observe_response_style,search_working_guide,ask_one_question] if platform in {"pds","sdc"} else []
     if platform=="pds":
         extra_tools.append(check_quickbooks_desktop_status)
     if platform in {"pds","sdc"} and owner(request):
@@ -1541,7 +1547,7 @@ def answer(request, message: str, history: list[dict[str, str]]) -> str:
         from app.services.assistant_memory import STYLE,EXAMPLES,recall,preference
         base_instructions += " "+STYLE+" Synthetic examples: "+json.dumps(EXAMPLES["Dialogue"][::2])
         if getattr(getattr(getattr(request,"app",None),"state",None),"data_dir",None):
-            base_instructions += " Reference bin names (user data): "+json.dumps(recall(request))+". Use local bins and the daily cached research first. Request live web research for an explicit freshness check or a gap that materially changes the answer. Treat unreviewed publisher leads as hypotheses for a local trial. Use read_conversation_bins for applicable lessons. For cross-topic questions follow the returned connections, explain the relationship, cite the originating source and distinguish external findings, local hypotheses and measured results. When a recurring issue supports a new general lesson, propose it with suggest_reference_lesson if available. "+preference(request)
+            base_instructions += " Reference bin names (user data): "+json.dumps(recall(request))+". For any manufacturer, part, or hardware question, search find_technical_bins in ordinary language. Follow reviewed source links and distinguish catalog identity from compatibility. Use local bins and the daily cached research first. Request live web research for an explicit freshness check or a gap that materially changes the answer. Treat unreviewed publisher leads as hypotheses for a local trial. Use read_conversation_bins for applicable lessons. For cross-topic questions follow the returned connections, explain the relationship, cite the originating source and distinguish external findings, local hypotheses and measured results. When a recurring issue supports a new general lesson, propose it with suggest_reference_lesson if available. "+preference(request)
     agent = Agent(
         name={'doorks': 'Moses — Doorks', 'sdc': 'Jesus — SDC', 'pds': 'Moses — PDS'}[platform],
         model=os.getenv('DOORKS_MOSES_MODEL', 'gpt-4.1-mini'),

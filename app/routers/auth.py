@@ -6,8 +6,8 @@ from typing import Any, Dict, Optional
 
 from app.services import staff_sessions
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
-from app.services import login_guard
+from pydantic import BaseModel, Field
+from app.services import login_guard, password_reset_requests
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -79,6 +79,21 @@ def _require_admin(request: Request) -> Dict[str, Any]:
     return user
 
 
+class ResetNotification(BaseModel):
+    username: str = Field(min_length=1,max_length=160)
+
+
+@router.post("/password-help")
+def notify_password_help(payload: ResetNotification,request: Request):
+    return password_reset_requests.request_help(request,payload.username)
+
+
+@router.get("/password-help")
+def password_help_queue(request: Request):
+    _require_admin(request)
+    return {"items":password_reset_requests.pending(request)}
+
+
 @router.get("/me")
 def auth_me(request: Request):
     user = getattr(request.state, "auth_user", None)
@@ -104,7 +119,10 @@ def auth_login(payload: LoginRequest, request: Request):
     staff_sessions.begin(request.session,raw_user,pending=True)
 
     if str(raw_user.get("pin_hash") or "").strip():
-        return {"ok": True, "requires_pin": True, "user": _sanitize(raw_user)}
+        owner=getattr(request.app.state,"pin_recovery_owner",{}) or {}
+        eligible=bool(owner.get("username") and raw_user.get("role")=="office_admin" and
+                      raw_user["username"].casefold()==owner["username"].casefold())
+        return {"ok": True, "requires_pin": True, "user": _sanitize(raw_user), "owner_pin_recovery":eligible}
 
     safe_user = store.verify_pin(user_id, "")
     if not safe_user:
@@ -212,6 +230,7 @@ def update_password(user_id: str, payload: PasswordUpdateRequest, request: Reque
         raise HTTPException(status_code=404, detail="User not found")
     login_guard.unlock(request,item["username"])
     login_guard.unlock(request,user_id)
+    password_reset_requests.resolve(request,user_id)
     return {"ok": True, "item": _sanitize(item)}
 
 

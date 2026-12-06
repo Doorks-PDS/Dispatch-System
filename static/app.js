@@ -776,7 +776,12 @@
           form.append('thread',currentThread);form.append('turn',pendingTurn.id);
           const response=await fetchJSON('/doorks-assistant/'+(workspace==='sdc'?'jesus/image':'pds/image-reading'),{method:'POST',body:form});
           if(currentThread!==thread||workspace!==document.body.dataset.platform||requestScope!==window.MosesOffice613?.scopeToken())return;
-          add(workspace==='sdc'?'Jesus':'Moses',response.answer,response);
+          const line=add(workspace==='sdc'?'Jesus':'Moses',response.answer,response);
+          for(const bin of response.technical_bins||[]){
+            const view=document.createElement('button');view.type='button';view.className='btn';view.textContent=bin.title;
+            view.onclick=()=>{if(currentThread===thread&&requestScope===window.MosesOffice613?.scopeToken())window.activeAssistantLibrary.bins(bin.id);};
+            line.append(view);
+          }
           mosesTurns.push({role:'user',content:question},{role:'assistant',content:response.answer.slice(0,1200)});
           mosesTurns=mosesTurns.slice(-10);clearChatFile();pendingTurn=null;return;
         }
@@ -801,6 +806,12 @@
           }
         }
         if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.length<=1200?question:question.slice(0,500)+' … '+question.slice(-695)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.ticket_view?.prompt || r.display_answer || r.answer || 'No response',r);
+        if(r.technical_bins?.length){
+          const group=document.createElement('div');group.className='moses-ticket-actions';
+          for(const bin of r.technical_bins){const b=document.createElement('button');b.className='btn';b.type='button';b.textContent=bin.title;
+            b.onclick=()=>{if(workspace===document.body.dataset.platform&&requestScope===window.MosesOffice613?.scopeToken())window.activeAssistantLibrary.bins(bin.id);};group.append(b);}
+          reply.append(group);
+        }
         if(workspace==='sdc'&&r.improvements?.length){
           const actions=document.createElement('div');actions.className='moses-review-actions';
           for(const item of r.improvements){
@@ -1156,14 +1167,7 @@
       const preview=document.createElement('span');fileLabel.append(preview);window.AssistantTranscript.photo(preview,file);
       input.focus();
     }
-    const business=document.createElement('details');business.className='assistant-business-tools';
-    const summary=document.createElement('summary');summary.textContent='Business tools';
-    const shortcuts=document.createElement('div');business.append(summary,shortcuts);
-    for(const [label,action] of [['Time card','Open timecard in chat'],['Receipts','Open receipts in chat'],['Technical Library','Open technical in chat'],['Controller code','What does this error code mean on a Stanley MC521?']]){
-      const b=document.createElement('button');b.className='btn';b.type='button';b.textContent=label;
-      b.onclick=()=>{business.open=false;submitMosesTurn(action);};shortcuts.append(b);
-    }
-    compose.prepend(business);
+    window.activeAssistantLibrary=window.AssistantLibrary({panel,header,fetchJSON,admin:()=>currentUser?.role==='office_admin',openCenter:()=>window.assistantCenters.open()});
     chooser.onchange=()=>{pickFile(chooser.files[0]);chooser.value=''};
     for(const eventName of ['dragover','drop'])panel.addEventListener(eventName,e=>{
       if(document.body.dataset.platform!=='pds'||!Array.from(e.dataTransfer?.types||[]).includes('Files'))return;
@@ -1308,7 +1312,7 @@
     const studioPhoto=document.createElement('input');studioPhoto.type='file';studioPhoto.accept='image/png,image/jpeg,image/webp';studioPhoto.hidden=true;panel.append(studioPhoto);
     studioPhoto.onchange=()=>{pickFile(studioPhoto.files?.[0]);studioPhoto.value='';};
     const jesusDesk=window.JesusWorkspace({panel,header,history,input,send,fetchJSON,current:()=>thread,restore:openSaved,start:()=>openSaved(null),
-      tools:{'AI research':()=>submitMosesTurn('Show AI research'),'Review latest release':()=>submitMosesTurn('Review release latest'),'Research pins':()=>submitMosesTurn('Show research pins'),'Weekly posting schedule':()=>submitMosesTurn('Create a weekly posting schedule form'),'My schedules':()=>submitMosesTurn('Show posting schedules'),'Track latest build':()=>submitMosesTurn('Track build latest'),'Research notebook':()=>submitMosesTurn('Create a research notebook form'),'Setup guides':()=>submitMosesTurn('Show setup guides'),'Project files':()=>projectFiles.open(),'Reel planner':()=>submitMosesTurn('Create a reel planner form'),'Schedule reel':()=>submitMosesTurn('Create a reel publishing form'),'AI coding':()=>terminal.open(true),'Create a form':()=>{input.value='Create a form';send.click();},
+      tools:{'Technical bins':()=>window.activeAssistantLibrary.bins(),'My shortcuts':()=>window.activeAssistantLibrary.shortcuts(),'AI research':()=>submitMosesTurn('Show AI research'),'Review latest release':()=>submitMosesTurn('Review release latest'),'Research pins':()=>submitMosesTurn('Show research pins'),'Weekly posting schedule':()=>submitMosesTurn('Create a weekly posting schedule form'),'My schedules':()=>submitMosesTurn('Show posting schedules'),'Track latest build':()=>submitMosesTurn('Track build latest'),'Research notebook':()=>submitMosesTurn('Create a research notebook form'),'Setup guides':()=>submitMosesTurn('Show setup guides'),'Project files':()=>projectFiles.open(),'Reel planner':()=>submitMosesTurn('Create a reel planner form'),'Schedule reel':()=>submitMosesTurn('Create a reel publishing form'),'AI coding':()=>terminal.open(true),'Create a form':()=>{input.value='Create a form';send.click();},
         'Research the web':()=>{input.value='Research on the web: ';input.focus();},'Create an image':()=>{input.value='Generate an image of ';input.focus();},'Terminal':()=>terminal.open(),'Read an image':()=>studioPhoto.click(),'Task approvals':()=>{if(command.hidden)commandBtn.click();},'Workspace lessons':()=>lessonsButton.click(),
         'Campaign results':()=>{input.value='Show Meta campaigns';send.click();},'Improvement bin':()=>{input.value='Show improvement bin';send.click();},'Teach Jesus':()=>teach.click(),
         'Direct PDS':()=>{input.value='PDS: ';input.focus();},'Connection status':()=>{input.value='Assistant setup';send.click();}}});
@@ -1800,6 +1804,9 @@
   const platformSelect = el("platformSelect");
   const platformSidebar = document.querySelector("main.layout > aside.sidebar");
   let activePlatform = "pds";
+  const documentDelivery=window.PdsCustomerDelivery({fetchJSON,listDocuments:apiListDocuments,
+    canManage:()=>["office","office_admin"].includes(currentUser?.role),
+    scope:()=>activePlatform==='pds' && currentUser?.id ? String(currentUser.id) : ''});
   let switchingPlatform = false;
   const workspaceKinds = {
     doorks: {customers:"Customers",vendors:"Vendors",work_orders:"Work Orders",estimates_invoices:"Estimates / Invoices",purchase_orders:"Purchase Orders",customer_inquiries:"Customer Inquiries",vendor_assignments:"Vendor Assignments",expenses:"Expenses",receivables:"Accounts Receivable",inventory:"Inventory"},
@@ -5775,6 +5782,26 @@ async function apiListForms() {
     setVisible(navPricingSettings, !!role && perms.estimates);
   }
 
+  let resetBadgeEpoch=0;
+  async function refreshResetNotice(){
+    const epoch=++resetBadgeEpoch,who=currentUser?.id,badge=el('staffPasswordRequests');
+    if(!badge||!who||currentUser.role!=='office_admin')return;
+    try{
+      const result=await fetchJSON('/auth/password-help');
+      if(epoch!==resetBadgeEpoch||currentUser?.id!==who||currentUser.role!=='office_admin')return;
+      badge.hidden=!result.items.length;badge.textContent=result.items.length+' password reset request'+(result.items.length===1?'':'s');
+    }catch(_){if(epoch===resetBadgeEpoch)badge.hidden=true;}
+  }
+  el('staffPasswordRequests')?.addEventListener('click',()=>renderEmployeesView());
+  window.addEventListener('focus',()=>{if(currentUser?.role==='office_admin')refreshResetNotice();});
+  el('passwordHelpButton')?.addEventListener('click',async event=>{
+    const username=usernameInput.value.trim();
+    if(!username){loginStatus.textContent='Enter your staff username, then select Forgot password.';usernameInput.focus();return;}
+    const button=event.currentTarget;button.disabled=true;
+    try{const result=await fetchJSON('/auth/password-help',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username})});
+      loginStatus.textContent=result.message;
+    }catch(error){loginStatus.textContent=error.message;}finally{button.disabled=false;}
+  });
   function updateLoginUi(message = "") {
     const loggedIn = !!currentUser;
     if (!loggedIn) closePdsMenu();
@@ -5795,6 +5822,10 @@ async function apiListForms() {
     if (usernameInput) usernameInput.disabled = loggedIn || awaitingPin;
     if (passwordInput) passwordInput.disabled = loggedIn || awaitingPin;
     if (pinInput) pinInput.disabled = loggedIn || !awaitingPin;
+    const recovery=el('ownerPinRecoveryLink');if(recovery)recovery.hidden=!(awaitingPin&&pendingPinUser?.owner_pin_recovery);
+    const help=el('passwordHelpButton');if(help)help.hidden=loggedIn||awaitingPin;
+    const alerts=el('staffPasswordRequests');
+    if(alerts){alerts.hidden=true;if(loggedIn&&currentUser?.role==='office_admin')refreshResetNotice();}
     if (pinStepWrap) pinStepWrap.style.display = awaitingPin ? "grid" : "none";
     if (loginBtn) {
       loginBtn.style.display = loggedIn || awaitingPin ? "none" : "inline-flex";
@@ -5817,7 +5848,7 @@ async function apiListForms() {
     setActiveChip("Login");
     setWorkspace("Login");
     clearWorkspaceActions();
-    workspaceBody.innerHTML = `<div class="card"><h3>Doorks Login</h3><div class="hint">${escapeHtml(message)}</div><div class="hint" style="margin-top:8px;">Use your seeded admin login to continue.</div></div>`;
+    workspaceBody.innerHTML = `<div class="card"><h3>Doorks Login</h3><div class="hint">${escapeHtml(message)}</div><div class="hint" style="margin-top:8px;">Sign in with your staff account.</div></div>`;
     currentView = { refresh: async () => {} };
     if (loginBody) loginBody.style.display = "block";
     document.body.classList.add("doorks-logged-out");
@@ -5836,7 +5867,7 @@ async function apiListForms() {
       const data = await apiLogin(username, password);
       if (passwordInput) passwordInput.value = "";
       if (data && data.requires_pin) {
-        pendingPinUser = data.user || { username };
+        pendingPinUser = {...(data.user || { username }), owner_pin_recovery:data.owner_pin_recovery===true};
         updateLoginUi("Username and password accepted. Enter your 4-digit PIN.");
         if (pinInput) {
           pinInput.value = "";
@@ -7509,6 +7540,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             estimate_number: doc.type === "estimate" ? (doc.number || doc.estimate_number || "") : (doc.estimate_number || ""),
           }, doc.type || "invoice", {job});
         });
+        documentDelivery.bind(emailBtn,()=>doc,()=>doc.type||'invoice');
         actions.appendChild(emailBtn);
         if(doc.download_url){
           const url=new URL(doc.download_url,location.origin);
@@ -11178,6 +11210,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
                     });
                     const email=document.createElement('button');email.type='button';email.className='btn btn-orange';email.textContent='Email '+noun;
                     email.onclick=()=>openEstimateInvoiceEmail(doc,type,{onSent:officeTasks._refresh});
+                    documentDelivery.bind(email,()=>doc,()=>type);
                     buttons.append(edit,email);const print=savedDocumentPrint(doc);if(print)buttons.append(print);
                   }
                 }else{
@@ -11769,8 +11802,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
               openEstimateInvoiceDrawer({...job,__docEdit:doc},type,null,
                 {mosesJobFlow:true,refreshDocs:reloadWorkQueue});
             }));
-            documentRow.append(action('Email',()=>openEstimateInvoiceEmail(doc,type,
-              {onSent:reloadWorkQueue}),true));
+            const deliver=action('Email',()=>openEstimateInvoiceEmail(doc,type,{onSent:reloadWorkQueue}),true);
+            documentDelivery.bind(deliver,()=>doc,()=>type);documentRow.append(deliver);
             const print=savedDocumentPrint(doc);if(print)documentRow.append(print);
             controls.append(documentRow);
           }
@@ -17062,6 +17095,7 @@ function renderCustomersView() {
       window.PDSOfficePanels(customer.company_name,async host=>{
         const group=title=>{const h=document.createElement('h3');h.textContent=title;host.append(h);};
         group('Account & billing');
+        if(activePlatform==='pds'&&['office_admin','office'].includes(currentUser?.role)&&customer.id)documentDelivery.profile(host,customer);
         if(activePlatform==='pds' && currentUser?.role==='office_admin' && customer.id){
           const controls=document.createElement('div');controls.className='pds-reminder-controls';host.append(controls);
           fetchJSON('/pds-quickbooks/desktop/reminder-customers/'+encodeURIComponent(customer.id)).then(result=>{
@@ -17505,11 +17539,14 @@ function renderEmployeesView(fromAccounting=false) {
     }
 
     async function refresh() {
-      const [users, employees] = await Promise.all([
+      const [users, employees, resetQueue] = await Promise.all([
         apiListAuthUsers().catch(() => []),
         apiListEmployees().catch(() => []),
+        currentUser?.role==='office_admin'?fetchJSON('/auth/password-help').catch(()=>({items:[]})):Promise.resolve({items:[]}),
       ]);
 
+      const pendingIds=new Set(resetQueue.items.map(r=>r.user_id));
+      users.sort((a,b)=>Number(pendingIds.has(b.id))-Number(pendingIds.has(a.id)));
       userList.innerHTML = `<div class="card"><h3 style="margin:0 0 10px 0;">Doorks Login Users</h3></div>`;
       const userWrap = document.createElement("div");
       userWrap.style.display = "grid";
@@ -17526,6 +17563,8 @@ function renderEmployeesView(fromAccounting=false) {
           name.className = "jobrow-name";
           name.textContent = u.name || u.username || 'User';
           top.appendChild(name);
+          if(pendingIds.has(u.id)){const badge=document.createElement('strong');badge.className='pill';badge.textContent='Password reset requested';top.append(badge);}
+
           const pill = document.createElement("span");
           pill.className = "pill";
           pill.textContent = u.active === false ? "disabled" : u.role;
@@ -17593,7 +17632,7 @@ function renderEmployeesView(fromAccounting=false) {
             if (!next) return;
             try {
               await apiSetAuthUserPassword(u.id, next);
-              alert("Password updated.");
+              alert("Password updated.");await refresh();await refreshResetNotice();
             } catch (err) { alert(err.message || String(err)); }
           });
 
@@ -18139,6 +18178,14 @@ function renderEmployeesView(fromAccounting=false) {
   // Send saved PDS estimates/invoices from the server, never via the device mail application.
   async function openEstimateInvoiceEmail(doc, docType = "invoice", options = {}) {
     const kind = String(docType).toLowerCase() === "estimate" ? "estimate" : "invoice";
+    const portalTab=options.portalTab||documentDelivery.takeTab();
+    if(activePlatform==='pds'){
+      try{
+        const customer=await documentDelivery.find(doc,kind,true);
+        if(customer?.[kind]){await documentDelivery.handoff(doc,kind,customer,portalTab,options.afterClose);return;}
+      }catch(e){portalTab?.close();alert(e.message||'Could not verify the customer delivery setting.');return;}
+    }
+    portalTab?.close();
     const number = String(doc.number || doc[kind + "_number"] || "").trim();
     if (!number) { alert("Save the document before emailing it."); return; }
     const overlay = document.createElement("div");
@@ -19359,7 +19406,11 @@ function serializeDocItems(items, laborOnly) {
         };
       }
       const generateButton=card.querySelector('#doc_generate'), emailButton=card.querySelector('#doc_save_email');
-      async function saveDocument(emailAfter=false){
+      const deliveryFields=()=>({customer_id:account.id(),customer:dom.customer.value});
+      const refreshDelivery=documentDelivery.bind(emailButton,deliveryFields,()=>dom.type.value,true);
+      for(const event of ['input','change'])dom.customer.addEventListener(event,refreshDelivery);
+      dom.type.addEventListener('change',refreshDelivery);
+      async function saveDocument(emailAfter=false,portalTab=null){
         if(generateButton.disabled)return;
         generateButton.disabled=emailButton.disabled=true;
         let saved=null;
@@ -19436,7 +19487,7 @@ function serializeDocItems(items, laborOnly) {
         }
         assertMosesDocumentScope();
       }
-      const payload = buildCurrentDocPayloadForExport(); const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || {...payload,type:docType}; if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
+      const payload = buildCurrentDocPayloadForExport(); const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
 if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(ctx.mosesOfficeDraft.draft_id)+'/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:ctx.mosesOfficeDraft.version,document_id:resp.doc?.filename||''})});}catch(linkError){console.warn('Document saved; working draft linkage needs review',linkError);}}
         const changes={};
         if(dom.po.value.trim()!==String(job.po_number||''))changes.po_number=dom.po.value.trim();
@@ -19447,7 +19498,7 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
       }catch(e){
         if(!saved){alert(e.message||String(e));return;}
         alert('The PDF was saved. The ticket update needs review: '+(e.message||e));
-      }finally{generateButton.disabled=emailButton.disabled=false;}
+      }finally{generateButton.disabled=emailButton.disabled=false;if(!saved)portalTab?.close();}
       if(!saved)return;
       overlay.remove();
       try{
@@ -19472,11 +19523,11 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
       document.dispatchEvent(new Event('pds-job-work-changed'));
       if(card.querySelector('#doc_print_saved').checked)savedDocumentPrint(saved)?.click();
       const handoff=()=>offerSavedHandoff(docType,saved.number);
-      if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:handoff});
+      if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:handoff,portalTab});
       else handoff();
       }
       generateButton.onclick=()=>saveDocument(false);
-      emailButton.onclick=()=>saveDocument(true);
+      emailButton.onclick=()=>saveDocument(true,emailButton.dataset.delivery==='upload'&&emailButton.dataset.portal==='yes'?documentDelivery.reserve():null);
     }, { documentEditorState: ctx.documentEditorState, stack:!!job?.id });
   }
 
@@ -20517,6 +20568,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
           emailBtn.textContent = "Email";
           styleActionButton(emailBtn, "green", true);
           emailBtn.addEventListener("click", () => openEstimateInvoiceEmail(doc, doc.type || type));
+          documentDelivery.bind(emailBtn,()=>doc,()=>doc.type||type);
           const edit = document.createElement("button");
           edit.type = "button";
           edit.textContent = "Edit";
