@@ -21,8 +21,15 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
     role = str(getattr(request.state, "auth_role", "") or "")
     if role not in {"office", "office_admin", "lead"}:
         raise HTTPException(403, "Dispatch document intake requires dispatch access")
+    if file and file.filename and Path(file.filename).suffix.lower() in {".eml",".msg"}:
+        from app.services.outlook_intake import message_text
+        raw = await file.read(MAX_BYTES + 1)
+        if not raw or len(raw) > MAX_BYTES:
+            raise HTTPException(400,"Email file must be 1 byte to 12 MB.")
+        email_text = (email_text + "\n" + message_text(raw,Path(file.filename).suffix.lower())).strip()
+        file = None
     if len(email_text) > 30000:
-        raise HTTPException(400, "Intake notes are too long")
+        raise HTTPException(400, "This thread exceeds 30,000 characters. Paste the current request and its relevant replies.")
     content = [{"type": "input_text", "text": (
         "Extract job details from the supplied customer work order, estimate, email, or staff-dictated intake notes. "
         "Return ONLY a JSON object with these string keys: " + ", ".join(FIELDS) + ". "
@@ -34,6 +41,11 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
         "Extract customer only when the party requesting/paying for service is explicit. "
         "Extract address only when clearly labeled as job site/service location, never from email signatures, billing or mailing addresses. "
         "If multiple candidate customers or addresses appear, leave the corresponding field empty. "
+        "Identify the current actionable request in an email thread. Apply explicit later corrections. "
+        "Use quoted context only for the same request. Ignore signature blocks, disclaimers and unrelated past jobs. "
+        "Message sent dates are not appointment dates. Keep requested times and access instructions in office_notes. "
+        "If the thread requests multiple distinct jobs, return an empty object with a single clarification string asking which request to use. "
+        "If there is no actionable service request in an email thread, return only a clarification asking for the request. "
         "Do not guess customer, address, PO, or job numbers. "
         "Intake text (pasted or dictated) follows (may be empty):\n" + email_text
     )}]
@@ -71,6 +83,8 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
             raise ValueError("AI returned unexpected format")
     except (httpx.HTTPError, ValueError, KeyError, json.JSONDecodeError):
         raise HTTPException(502, "AI could not read the document; enter the details manually")
+    if isinstance(parsed.get("clarification"),str) and parsed["clarification"].strip():
+        return {"ok":True, "clarification":parsed["clarification"].strip()[:600],"fields":{}}
     fields = {key: str(parsed.get(key) or "")[:4000 if key in {"job_notes", "office_notes"} else 500] for key in FIELDS}
     # Identity values remain suggestions, not verified customer/address matches.
     warnings=[]

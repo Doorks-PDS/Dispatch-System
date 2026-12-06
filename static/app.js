@@ -4795,6 +4795,117 @@
   }
 
   window.PDSOfficePanels = (title, draw) => openDrawer(title,draw,{stack:true,officeStack:true});
+  function directoryEditor(title, item, fields, persist, refresh) {
+    return window.PDSOfficePanels(title,(host,overlay)=>{
+      const form=document.createElement('form');
+      form.className='directory-edit-form';
+      for(const [key,caption] of fields){
+        const label=document.createElement('label');
+        label.textContent=caption;
+        const multiline=['notes','document_references','billing_address'].includes(key);
+        const input=document.createElement(multiline?'textarea':'input');
+        input.name=key;input.className='input';input.value=item[key]??'';
+        input.required=key===fields[0][0];
+        if(!multiline){
+          if(key==='email'&&fields[0][0]==='name'&&fields.some(([k])=>k==='insurance_expiration'))input.type='email';
+          if(key.endsWith('_expiration'))input.type='date';
+          if(key.includes('phone'))input.type='tel';
+        }else label.className='directory-wide';
+        label.append(input);form.append(label);
+      }
+      const actions=document.createElement('div'),status=document.createElement('small');
+      actions.className='directory-edit-actions';status.setAttribute('role','status');
+      const cancel=document.createElement('button'),save=document.createElement('button');
+      cancel.type='button';cancel.className='btn';cancel.textContent='Cancel';
+      const close=()=>overlay.querySelector('.drawer-close').click();
+      cancel.onclick=close;save.type='submit';save.className='btn btn-orange';save.textContent='Save changes';
+      actions.append(status,cancel,save);form.append(actions);host.append(form);
+      form.onsubmit=async event=>{
+        event.preventDefault();if(save.disabled)return;
+        const data=Object.fromEntries([...new FormData(form)].map(([key,value])=>[key,value.trim()]));
+        if(!data[fields[0][0]]){status.textContent='Enter '+fields[0][1].toLowerCase()+'.';return;}
+        save.disabled=true;status.textContent='Saving…';
+        try{await persist(data);}catch(error){status.textContent=error.message||'Could not save changes.';save.disabled=false;return;}
+        close();await refresh();
+      };
+    });
+  }
+  function directoryRow(row,open){
+    row.classList.add('directory-record');
+    row.addEventListener('click',event=>{
+      if(!event.target.closest('button,a,input,select,textarea,label,summary')&&!window.getSelection()?.toString())open();
+    });
+  }
+  function ticketDirectoryAdd(kind,initial,onSaved){
+    const fields={
+      customer:[['company_name','Customer name'],['address','Street address'],['phone_number','Phone'],['email','Email']],
+      contact:[['name','Contact name'],['company_name','Company'],['phone_number','Phone'],['email','Email']],
+      address:[['address','Street address'],['customer','Customer'],['label','Location name'],['notes','Notes']]
+    };
+    let saved;
+    directoryEditor('Add '+kind,initial,fields[kind],async data=>{
+      const create={customer:apiCreateCustomer,contact:apiCreateContact,address:apiCreateAddress}[kind];
+      if(kind==='address')data.company_name=data.customer;
+      const result=await create(data);
+      saved={...data,...(result?.item||result)};
+    },()=>onSaved(saved));
+  }
+  function directoryHistory(host,kind,record){
+    if(activePlatform!=='pds'||!['office_admin','office'].includes(currentUser?.role)||!record.id)return;
+    const node=(tag,text)=>{const el=document.createElement(tag);el.textContent=text||'';return el;};
+    const panel=node('details'),title=node('summary','Related activity'),body=node('div');
+    panel.className='directory-history';panel.append(title,body);host.append(panel);
+    const join=(...parts)=>parts.filter(Boolean).join(' · ');
+    function link(label,url){
+      const anchor=node('a',label);anchor.href=url;anchor.target='_blank';anchor.rel='noopener';return anchor;
+    }
+    function section(name,rows,render){
+      const group=node('details');group.append(node('summary',name+' ('+rows.length+')'));body.append(group);
+      if(!rows.length){group.append(node('p','No linked records.'));return;}
+      group.addEventListener('toggle',()=>{
+        if(!group.open||group.childElementCount>1)return;
+        for(const row of rows){const line=node('div');line.className='directory-history-row';render(line,row);group.append(line);}
+      });
+    }
+    let loaded=false;
+    panel.ontoggle=async()=>{
+      if(!panel.open||loaded)return;
+      loaded=true;body.textContent='Loading related records…';
+      try{
+        const data=await fetchJSON('/crm/history/'+kind+'/'+encodeURIComponent(record.id));
+        if(!panel.isConnected||activePlatform!=='pds')return;
+        body.replaceChildren();
+        section('Jobs',data.jobs,(line,j)=>{
+          const button=node('button',join(j.job_number||'Job',j.address,j.status,j.date));button.type='button';button.className='btn';
+          button.onclick=()=>window.PDSOfficePanels('Job '+(j.job_number||''),async target=>renderJobDetails(target,await apiGetJob(j.id),{}));
+          if(j.id)line.append(button);else line.textContent=button.textContent;
+        });
+        for(const type of ['estimate','invoice']){
+          section(type==='estimate'?'Estimates':'Invoices',data.documents.filter(d=>d.type===type),(line,d)=>{
+            const label=join(d.number,d.date)||'Saved PDF';
+            if(d.filename)line.append(link(label,'/documents/download/'+encodeURIComponent(d.filename)+'?inline=1'));else line.textContent=label;
+            if(d.number)line.append(pdsEmailHistoryDisclosure('/moses-pds-email/'+type+'/'+encodeURIComponent(d.number)+'/history'));
+          });
+        }
+        section('Purchase orders',data.orders,(line,o)=>{
+          const label=join(o.po_number||'Purchase order',o.vendor,o.status);
+          line.append(o.id?link(label,'/pds-purchase-orders/'+encodeURIComponent(o.id)+'/document.pdf'):node('span',label));
+        });
+        if(data.bills)section('Supplier bills',data.bills,(line,b)=>{line.textContent=join(b.bill_number,b.status,b.amount&&'$'+b.amount);});
+        if(data.payments){
+          const total=data.payments.reduce((sum,p)=>sum+Math.round(Number(p.amount)*100),0)/100;
+          section('Recorded payments · '+total.toLocaleString('en-US',{style:'currency',currency:'USD'}),data.payments,(line,p)=>{
+            line.textContent=join(p.date,p.reference_id,p.method,'$'+p.amount);
+          });
+        }else if(currentUser?.role==='office_admin')body.append(node('p','Unlock Accounting and reopen this profile to see recorded payments.'));
+      }catch(error){body.textContent=error.message||'Could not load activity. Close and reopen to retry.';loaded=false;}
+    };
+  }
+  function directoryEditAction(host,label,open){
+    const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=label;
+    button.onclick=()=>{host.closest('.overlay')?.querySelector('.drawer-close')?.click();open();};host.append(button);
+  }
+
   async function apiListJobs(params = {}) {
     const qs = new URLSearchParams(params);
     const data = await fetchJSON(`/calendar/jobs?${qs.toString()}`);
@@ -7053,6 +7164,22 @@ function renderAttachmentSection(titleText, items, options = {}) {
       card.appendChild(editExtras);
       const editPhotos = window.PdsFieldForms.fileSelection(editExtras.querySelector("#ef_files"));
 
+      const orderFields=new Map();
+      if(stSel){
+        const section=document.createElement('fieldset'),legend=document.createElement('legend');
+        legend.textContent='Parts on order';section.append(legend);
+        const grid=document.createElement('div');grid.className='directory-edit-form';section.append(grid);
+        const previous={...job.parts_order,...formsOf(job)[formIndex]?.parts_order};
+        for(const [key,title] of [['supplier','Supplier'],['po_number','PO number'],['order_date','Order date'],['expected_arrival_date','Expected arrival date'],['notes','Order notes']]){
+          const label=document.createElement('label');label.textContent=title;
+          const input=document.createElement(key==='notes'?'textarea':'input');input.className='input';
+          input.value=previous[key]??(key==='po_number'?job.po_number||'':'');
+          label.append(input);grid.append(label);orderFields.set(key,input);
+        }
+        const toggle=()=>{section.hidden=stSel.value!=='Parts on Order';};
+        stSel.addEventListener('change',toggle);toggle();card.append(section);
+      }
+
       const actions = document.createElement("div");
       actions.style.display = "flex";
       actions.style.gap = "8px";
@@ -7121,12 +7248,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
           if (!doorSel.value) throw new Error("Door type is required.");
 
           if (stSel && stSel.value === "Parts on Order") {
-            const supplier = prompt("Supplier:", job.parts_order?.supplier || "") || "";
-            const poNumber = prompt("PO #:", job.parts_order?.po_number || job.po_number || "") || "";
-            const orderDate = prompt("Order Date (YYYY-MM-DD):", job.parts_order?.order_date || "") || "";
-            const etaDate = prompt("Expected Arrival Date (YYYY-MM-DD):", job.parts_order?.expected_arrival_date || "") || "";
-            const notesVal = prompt("Notes:", job.parts_order?.notes || "") || "";
-            next.parts_order = { supplier, po_number: poNumber, order_date: orderDate, expected_arrival_date: etaDate, notes: notesVal };
+            next.parts_order={...job.parts_order,...next.parts_order};
+            for(const [key,input] of orderFields)next.parts_order[key]=input.value.trim();
           }
 
           if (isSalesLead) {
@@ -9091,58 +9214,16 @@ function renderAttachmentSection(titleText, items, options = {}) {
       card.appendChild(actions);
       drawerBody.appendChild(card);
 
-      addWrap.querySelector("#ej_add_customer").addEventListener("click", async () => {
-        const name = prompt("New customer company name:");
-        if (!name) return;
-        try {
-          await apiCreateCustomer({ company_name: name.trim() });
-          alert("Customer added.");
-        } catch (e) {
-          alert(e.message || String(e));
-        }
+      addWrap.querySelector("#ej_add_customer").onclick=()=>ticketDirectoryAdd('customer',
+        {company_name:editCustomerInput.value},item=>{editCustomerInput.value=item.company_name;});
+      const siteField=row1.querySelector('#ej_address');
+      const addSite=addWrap.querySelector('#ej_add_address');
+      if(addSite)addSite.onclick=()=>ticketDirectoryAdd('address',{address:siteField.value,customer:editCustomerInput.value},item=>{
+        siteField.value=item.address;if(!editCustomerInput.value.trim())editCustomerInput.value=item.customer;
       });
-
-      const editAddAddressBtn = addWrap.querySelector("#ej_add_address");
-      if (editAddAddressBtn) {
-        editAddAddressBtn.addEventListener("click", async () => {
-          const address = prompt("New job-site address:", row1.querySelector("#ej_address").value.trim());
-          if (!address || !address.trim()) return;
-          const customerName = prompt("Customer for this address:", editCustomerInput.value.trim());
-          const label = prompt("Label / Location (optional):", "");
-          const notes = prompt("Notes (optional):", "");
-          try {
-            const created = await apiCreateAddress({
-              customer: (customerName || "").trim(),
-              company_name: (customerName || "").trim(),
-              address: address.trim(),
-              label: (label || "").trim(),
-              notes: (notes || "").trim(),
-            });
-            const item = created && created.item ? created.item : created;
-            row1.querySelector("#ej_address").value = (item && item.address) || address.trim();
-            if (editCustomerInput && customerName && !editCustomerInput.value.trim()) editCustomerInput.value = customerName.trim();
-            alert("Address added.");
-          } catch (e) {
-            alert(e.message || String(e));
-          }
-        });
-      }
-
-      addWrap.querySelector("#ej_add_contact").addEventListener("click", async () => {
-        const name = prompt("Contact name:");
-        if (!name) return;
-        try {
-          await apiCreateContact({
-            name: name.trim(),
-            company_name: rowJob.querySelector("#ej_customer").value.trim(),
-            phone_number: row2.querySelector("#ej_phone").value.trim(),
-            email: row2.querySelector("#ej_email").value.trim(),
-          });
-          alert("Contact added.");
-        } catch (e) {
-          alert(e.message || String(e));
-        }
-      });
+      addWrap.querySelector("#ej_add_contact").onclick=()=>ticketDirectoryAdd('contact',{
+        company_name:editCustomerInput.value,phone_number:row2.querySelector('#ej_phone').value,email:row2.querySelector('#ej_email').value
+      },item=>{contacts.push(item);editLiveContacts.push(item);renderEditContacts();editContactInput.value=item.name;editPhoneInput.value=pickContactPhone(item)||'';editEmailInput.value=item.email||'';});
 
       btnCancel.addEventListener("click", () => overlay.remove());
 
@@ -10619,8 +10700,32 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const aiPanel=document.createElement("details");
         aiPanel.className="card";
         aiPanel.style.cssText="padding:14px;margin-bottom:14px;border:1px solid #d9dfe8";
-        aiPanel.innerHTML=`<summary style="font-weight:700;cursor:pointer">Read document with AI (optional)</summary><div style="margin-top:12px"><p class="hint">Upload a work order, paste an email or dictate job details. Review the text, then let Moses suggest the fields.</p><input class="input" id="nj_ai_file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" aria-label="Upload a work order or estimate" style="margin:8px 0"><label class="label" for="nj_ai_email">Intake notes</label><textarea class="input" id="nj_ai_email" placeholder="Type, paste or dictate the customer, service location and work needed…" maxlength="30000" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
+        aiPanel.innerHTML=`<summary style="font-weight:700;cursor:pointer">Read document with AI (optional)</summary><div style="margin-top:12px"><p class="hint">Upload a work order, paste an email or dictate job details. Review the text, then let Moses suggest the fields.</p><input class="input" id="nj_ai_file" type="file" accept=".eml,.msg,.pdf,.png,.jpg,.jpeg,.webp" aria-label="Upload an Outlook email or work order" style="margin:8px 0"><label class="label" for="nj_ai_email">Paste an email thread for Moses to read</label><textarea class="input" id="nj_ai_email" placeholder="Type, paste or dictate the customer, service location and work needed…" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
         const intakeVoice=window.PDSIntakeDictation?.mount({host:aiPanel,textarea:aiPanel.querySelector('#nj_ai_email'),readButton:aiPanel.querySelector('#nj_ai_read')});
+        const intakeText=aiPanel.querySelector('#nj_ai_email'),intakeFile=aiPanel.querySelector('#nj_ai_file');
+        const intakeRead=aiPanel.querySelector('#nj_ai_read'),intakeStatus=aiPanel.querySelector('#nj_ai_status');
+        let sourceRevision=0,pastedMessage=null;
+        intakeText.addEventListener('input',()=>{sourceRevision++;});
+        intakeFile.addEventListener('change',()=>{sourceRevision++;pastedMessage=null;});
+        intakeText.addEventListener('paste',event=>{
+          const data=event.clipboardData;
+          if(!data)return;
+          if(intakeRead.disabled){event.preventDefault();intakeStatus.textContent='Moses is reading the current request. Paste the next one after it finishes.';return;}
+          const message=Array.from(data.files).find(f=>/\.(msg|eml)$/i.test(f.name));
+          let body=data.getData('text/plain');
+          if(!body.trim()&&data.getData('text/html')){
+            const template=document.createElement('template');template.innerHTML=data.getData('text/html');
+            template.content.querySelectorAll('script,style,head').forEach(n=>n.remove());
+            template.content.querySelectorAll('br,div,p,tr').forEach(n=>n.prepend(document.createTextNode('\n')));
+            body=template.content.textContent;
+          }
+          event.preventDefault();
+          if(!message&&!body.trim()){intakeStatus.textContent='Outlook supplied no message body. Open the message and copy its text, or choose its .msg or .eml file.';return;}
+          sourceRevision++;intakeFile.value='';pastedMessage=message||null;
+          if(message){intakeText.value='';intakeStatus.textContent='Reading '+message.name;}
+          else intakeText.setRangeText(body,intakeText.selectionStart,intakeText.selectionEnd,'end');
+          intakeRead.click();
+        });
         aiPanel.querySelector('#nj_ai_email').addEventListener('keydown',event=>{
           if(event.key==='Enter' && !event.shiftKey && !event.isComposing){
             event.preventDefault();aiPanel.querySelector('#nj_ai_read').click();
@@ -10634,7 +10739,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             const stopped=await intakeVoice?.stop();
             if(!aiPanel.isConnected)return;
             if(stopped && !stopped.complete){statusBox.textContent='Dictation stopped. Review the notes and click Read with AI again when ready.';return;}
-            const file=aiPanel.querySelector("#nj_ai_file").files?.[0],email=aiPanel.querySelector("#nj_ai_email").value.trim();
+            const revision=sourceRevision,file=pastedMessage||aiPanel.querySelector("#nj_ai_file").files?.[0],email=aiPanel.querySelector("#nj_ai_email").value.trim();
             if(!file&&!email){statusBox.textContent="Select a document or type, paste or dictate the details first.";return;}
             if(email.length>30000){statusBox.textContent='Keep intake notes to 30,000 characters or fewer.';return;}
             const fd=new FormData();if(file)fd.append("file",file);fd.append("email_text",email);
@@ -10642,6 +10747,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
             const response=await fetch("/dispatch-ai/extract",{method:"POST",credentials:"same-origin",body:fd});
             const result=await response.json();if(!response.ok)throw Error(result.detail||"AI extraction failed");
             if(!aiPanel.isConnected)return;
+            if(revision!==sourceRevision){statusBox.textContent='The source changed. Read it again to use the latest text.';return;}
+            if(result.clarification){statusBox.textContent=result.clarification;return;}
             const fields=result.fields||{};
             // pdsDispatchOneReview: fill empty fields and keep the internal number independent.
             // A customer's job/work order/PO number is its external reference and goes into PO #.
@@ -10679,7 +10786,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
               if(search){search.value=job.job_number||job.customer||'';document.getElementById('all_jobs_refresh')?.click();}
             }});
             // Preserve the document as a job attachment when Save is clicked.
-            if(file){const existing=row4.querySelector("#nj_files");if(existing&&(!existing.files||!existing.files.length)){
+            if(file&&!/\.(eml|msg)$/i.test(file.name)){const existing=row4.querySelector("#nj_files");if(existing&&(!existing.files||!existing.files.length)){
               try{const dt=new DataTransfer();dt.items.add(file);existing.files=dt.files;}catch(_){statusBox.textContent+=" Select the document again under Upload to attach it to the saved job.";}
             }}
           }catch(err){statusBox.textContent=`Unable to read: ${err.message||err}. Enter details manually.`;}
@@ -10693,7 +10800,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           block.append(heading,description,...elements);return block;
         };
         aiPanel.classList.add('pds-moses-intake');
-        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='Moses';intakeMoses.title='Read or dictate intake details';
+        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='Moses · Paste email or work order';intakeMoses.title='Read or dictate intake details';
         card.appendChild(aiPanel);
         card.appendChild(section('Dispatch & scheduling','Choose the starting status and calendar date.',row0,visitFields,orderFields));
         card.appendChild(section('Customer & service location','Select existing customers and contacts or add new records.',row1,row1b,row2,row3,addWrap));
@@ -10708,91 +10815,27 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const addAddressBtn = addWrap.querySelector("#nj_add_address");
         const addContactBtn = addWrap.querySelector("#nj_add_contact");
 
-        if (addCustomerBtn) {
-          addCustomerBtn.addEventListener("click", async () => {
-            const companyName = prompt("New customer name:", newJobCustomerInput.value.trim());
-            if (!companyName || !companyName.trim()) return;
-            const address = prompt("Customer address:", addressInput ? addressInput.value.trim() : "");
-            const phone = prompt("Customer phone:", "");
-            const email = prompt("Customer email:", "");
-            try {
-              const created = await apiCreateCustomer({
-                company_name: companyName.trim(),
-                address: (address || "").trim(),
-                phone_number: (phone || "").trim(),
-                email: (email || "").trim(),
-              });
-              const item = created && created.item ? created.item : created;
-              customers.push(item || { company_name: companyName.trim(), address: (address || "").trim() });
-              newJobCustomerInput.value = (item && item.company_name) || companyName.trim();
-              if (addressInput && item && item.address && !addressInput.value.trim()) addressInput.value = item.address;
-              alert("Customer added.");
-            } catch (e) {
-              alert(e.message || String(e));
-            }
-          });
-        }
-
-        if (addAddressBtn) {
-          addAddressBtn.addEventListener("click", async () => {
-            const address = prompt("New job-site address:", addressInput ? addressInput.value.trim() : "");
-            if (!address || !address.trim()) return;
-            const customerName = prompt("Customer for this address:", newJobCustomerInput.value.trim());
-            const label = prompt("Label / Location (optional):", "");
-            const notes = prompt("Notes (optional):", "");
-            try {
-              const created = await apiCreateAddress({
-                customer: (customerName || "").trim(),
-                company_name: (customerName || "").trim(),
-                address: address.trim(),
-                label: (label || "").trim(),
-                notes: (notes || "").trim(),
-              });
-              const item = created && created.item ? created.item : created;
-              if (addressInput) addressInput.value = (item && item.address) || address.trim();
-              if (newJobCustomerInput && customerName && !newJobCustomerInput.value.trim()) newJobCustomerInput.value = customerName.trim();
-              if (Array.isArray(knownAddresses)) knownAddresses.push(item || { address: address.trim(), customer: (customerName || "").trim(), source: "saved" });
-              alert("Address added.");
-            } catch (e) {
-              alert(e.message || String(e));
-            }
-          });
-        }
-
-        if (addContactBtn) {
-          addContactBtn.addEventListener("click", async () => {
-            const contactName = prompt("New contact name:", newJobContactInput.value.trim());
-            if (!contactName || !contactName.trim()) return;
-            const phone = prompt("Contact phone:", newJobPhoneInput.value.trim());
-            const email = prompt("Contact email:", newJobEmailInput.value.trim());
-            const companyName = newJobCustomerInput.value.trim();
-            try {
-              const created = await apiCreateContact({
-                name: contactName.trim(),
-                company_name: companyName,
-                phone_number: (phone || "").trim(),
-                email: (email || "").trim(),
-              });
-              const item = created && created.item ? created.item : created;
-              const contactItem = item || {
-                name: contactName.trim(),
-                company_name: companyName,
-                phone_number: (phone || "").trim(),
-                email: (email || "").trim(),
-              };
-              contacts.push(contactItem);
-              liveContacts.push(contactItem);
-              renderNewJobContacts();
-              newJobContactInput.value = contactItem.name || contactName.trim();
-              newJobPhoneInput.value = pickContactPhone(contactItem) || (phone || "").trim();
-              newJobEmailInput.value = contactItem.email || (email || "").trim();
-              alert("Contact added.");
-            } catch (e) {
-              alert(e.message || String(e));
-            }
-          });
-        }
-
+        if(addCustomerBtn)addCustomerBtn.onclick=()=>ticketDirectoryAdd('customer',{
+          company_name:newJobCustomerInput.value,address:addressInput?.value||''
+        },item=>{
+          customers.push(item);newJobCustomerInput.value=item.company_name;
+          if(addressInput&&!addressInput.value.trim())addressInput.value=item.address;
+        });
+        if(addAddressBtn)addAddressBtn.onclick=()=>ticketDirectoryAdd('address',{
+          address:addressInput?.value||'',customer:newJobCustomerInput.value
+        },item=>{
+          if(addressInput)addressInput.value=item.address;
+          if(!newJobCustomerInput.value.trim())newJobCustomerInput.value=item.customer;
+          if(Array.isArray(knownAddresses))knownAddresses.push(item);
+        });
+        if(addContactBtn)addContactBtn.onclick=()=>ticketDirectoryAdd('contact',{
+          name:newJobContactInput.value,company_name:newJobCustomerInput.value,
+          phone_number:newJobPhoneInput.value,email:newJobEmailInput.value
+        },item=>{
+          contacts.push(item);if(liveContacts!==contacts)liveContacts.push(item);
+          renderNewJobContacts();newJobContactInput.value=item.name;
+          newJobPhoneInput.value=pickContactPhone(item)||'';newJobEmailInput.value=item.email||'';
+        });
 
         row0.querySelector("#nj_date").value = activePlatform==='pds'?'':defaultDate;
         const newJobNumberInput = row4.querySelector("#nj_job_number");
@@ -17017,72 +17060,29 @@ function renderCustomersView() {
       return hay.includes(String(q || "").toLowerCase());
     }
 
-    async function editCustomer(item, refresh = renderCustomersTab) {
-      const company_name = (prompt("Customer name:", item.company_name || "") || "").trim();
-      if (!company_name) return;
-      const address = (prompt("Street Address:", item.address || "") || "").trim();
-      const phone_number = (prompt("Phone:", item.phone_number || "") || "").trim();
-      const email = (prompt("Email:", item.email || "") || "").trim();
-      const invoice_email = (prompt("Invoice Email (AP / Accounting, optional):", item.invoice_email || "") ?? item.invoice_email ?? "").trim();
-      const invoice_cc = (prompt("Invoice CC (optional, separate addresses with semicolons):", item.invoice_cc || "") ?? item.invoice_cc ?? "").trim();
-      const notes = (prompt("Notes:", item.notes || "") || "").trim();
-      const billingAddress=prompt('Main billing address:',item.billing_address||'');
-      if(billingAddress===null)return;
-      const paymentTerms=prompt('Default payment terms (for example Net 30 or 100% upfront):',item.payment_terms||'');
-      if(paymentTerms===null)return;
-      await apiUpdateCustomer(item.id, {
-        company_name,
-        billing_address: billingAddress.trim(), payment_terms: paymentTerms.trim(),
-        address,
-        city: item.city || "",
-        state: item.state || "",
-        zip_code: item.zip_code || "",
-        phone_number,
-        email,
-        invoice_email,
-        invoice_cc,
-        notes,
-      });
-      await refresh();
+    function editCustomer(item,refresh=renderCustomersTab){
+      directoryEditor(item.id?'Edit customer · '+item.company_name:'Add customer',item,[
+        ['company_name','Customer name'],['phone_number','Main phone'],['email','Main email'],
+        ['address','Street address'],['city','City'],['state','State'],['zip_code','ZIP code'],
+        ['invoice_email','Invoice email (AP)'],['invoice_cc','Invoice CC (semicolon-separated)'],
+        ['payment_terms','Default payment terms'],['billing_address','Billing address'],['notes','Notes']
+      ],data=>item.id?apiUpdateCustomer(item.id,data):apiCreateCustomer(data),refresh);
     }
-
-    async function editContact(item, customers, refresh = renderContactsTab) {
-      const name = (prompt("Contact name:", item.name || "") || "").trim();
-      if (!name) return;
-      const company_name = (prompt("Company:", item.company_name || "") || "").trim();
-      const phone_number = (prompt("Phone:", item.phone_number || "") || "").trim();
-      const cell_phone = (prompt("Cell phone:", item.cell_phone || "") || "").trim();
-      const email = (prompt("Email:", item.email || "") || "").trim();
-      const title = (prompt("Title:", item.title || "") || "").trim();
-      const notes = (prompt("Notes:", item.notes || "") || "").trim();
-      const matched = (customers || []).find(c => normalizeText(c.company_name) === normalizeText(company_name));
-      await apiUpdateContact(item.id, {
-        name,
-        company_name,
-        customer_id: matched ? matched.id || "" : item.customer_id || "",
-        phone_number,
-        cell_phone,
-        email,
-        title,
-        notes,
-      });
-      await refresh();
+    function editContact(item,customers,refresh=renderContactsTab){
+      directoryEditor('Edit contact · '+item.name,item,[['name','Contact name'],['company_name','Company'],
+        ['title','Title'],['phone_number','Phone'],['cell_phone','Cell phone'],['email','Email'],['notes','Notes']],data=>{
+        const matches=customers.filter(c=>normalizeText(c.company_name)===normalizeText(data.company_name));
+        if(matches.length>1&&data.company_name!==item.company_name)throw Error('Multiple customers share that company name.');
+        data.customer_id=data.company_name===item.company_name?item.customer_id||matches[0]?.id||'':matches[0]?.id||'';
+        return apiUpdateContact(item.id,data);
+      },refresh);
     }
-
-    async function editAddress(item) {
-      if (item.readonly || String(item.source || "") !== "saved") {
-        alert("Legacy CSV addresses are read-only. Add this as a saved address if you need to edit it.");
-        return;
-      }
-      const customer = (prompt("Customer:", item.customer || item.company_name || "") || "").trim();
-      const address = (prompt("Street Address:", item.address || "") || "").trim();
-      if (!address) return;
-      const label = (prompt("Label / Location:", item.label || "") || "").trim();
-      const notes = (prompt("Notes:", item.notes || "") || "").trim();
-      await apiUpdateAddress(item.id, { customer, company_name: customer, address, label, notes });
-      await renderAddressesTab();
+    function editAddress(item){
+      if(item.readonly||String(item.source||'')!=='saved'){alert('Legacy CSV addresses are read-only.');return;}
+      directoryEditor('Edit saved address',{...item,customer:item.customer||item.company_name},[
+        ['address','Street address'],['customer','Customer'],['label','Location name'],['notes','Notes']
+      ],data=>apiUpdateAddress(item.id,{...data,company_name:data.customer}),renderAddressesTab);
     }
-
     function profileFields(host, entries){
       const list=document.createElement('dl');list.className='pds654-details';
       for(const [label,value] of entries){
@@ -17091,9 +17091,19 @@ function renderCustomersView() {
       }
       host.append(list);
     }
-    function customerProfile(customer, contacts, refresh){
+    function contactProfile(c,customers,refresh){
+      window.PDSOfficePanels(c.name||'Contact',host=>{
+        directoryHistory(host,'contact',c);
+        profileFields(host,[['Company',c.company_name],['Title',c.title],['Phone',c.phone_number],
+          ['Cell phone',c.cell_phone],['Email',c.email],['Notes',c.notes]]);
+        directoryEditAction(host,'Edit contact',()=>editContact(c,customers,refresh));
+      });
+    }
+    function customerProfile(customer, contacts, refresh, customers){
       window.PDSOfficePanels(customer.company_name,async host=>{
         const group=title=>{const h=document.createElement('h3');h.textContent=title;host.append(h);};
+        directoryEditAction(host,'Edit customer',()=>editCustomer(customer,refresh));
+        directoryHistory(host,'customer',customer);
         group('Account & billing');
         if(activePlatform==='pds'&&['office_admin','office'].includes(currentUser?.role)&&customer.id)documentDelivery.profile(host,customer);
         if(activePlatform==='pds' && currentUser?.role==='office_admin' && customer.id){
@@ -17126,7 +17136,7 @@ function renderCustomersView() {
           data=>apiUpdateCustomer(customer.id,data),data=>{Object.assign(customer,data);drawAccount();},customer);
         group('Contacts');const people=document.createElement('div');host.append(people);
         const person=c=>profileFields(people,[[c.name,[c.title,c.email,c.phone_number,c.cell_phone].filter(Boolean).join(' · ')]]);
-        contacts.forEach(person);addForm('Add contact',[['name','Name'],['email','Email','email'],['phone_number','Phone','tel']],apiCreateContact,person);
+        contacts.forEach(c=>{person(c);const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='View '+c.name;view.onclick=()=>contactProfile(c,customers,refresh);people.append(view);directoryEditAction(people,'Edit '+c.name,()=>editContact(c,customers,refresh));});addForm('Add contact',[['name','Name'],['email','Email','email'],['phone_number','Phone','tel']],apiCreateContact,person);
         group('Locations');const sites=document.createElement('div');host.append(sites);
         if(customer.address)profileFields(sites,[['Account address',[customer.address,customer.city,customer.state,customer.zip_code].filter(Boolean).join(', ')]]);
         const site=r=>profileFields(sites,[[r.label||'Jobsite',r.address]]);
@@ -17170,13 +17180,13 @@ function renderCustomersView() {
           top.append(title,edit);card.append(top);
           const meta=document.createElement('div');meta.className='hint';meta.textContent=[customer.address,customer.phone_number,customer.email,customer.payment_terms].filter(Boolean).join(' · ');card.append(meta);
           const view=document.createElement('button');view.type='button';view.className='btn';
-          view.onclick=()=>customerProfile(customer,related,renderGroupedCustomersTab);title.replaceWith(view);view.textContent=company||'Unnamed customer';view.setAttribute('aria-label','Open customer '+company);
-          list.append(card);
+          view.onclick=()=>customerProfile(customer,related,renderGroupedCustomersTab,customers);title.replaceWith(view);view.textContent=company||'Unnamed customer';view.setAttribute('aria-label','Open customer '+company);
+          directoryRow(card,()=>view.click());list.append(card);
 
         }
         const others=contacts.filter(contact=>!used.has(contact)&&(!q||[contact.name,contact.company_name,contact.phone_number,contact.email].some(value=>normalized(value).includes(q))));
         if(others.length&&shown<60){const card=document.createElement('div');card.className='card';const title=document.createElement('h3');title.textContent='Other Contacts ('+others.length+')';card.append(title);
-          for(const contact of others.slice(0,60-shown)){const row=document.createElement('div');row.className='jobrow';const label=document.createElement('span');label.textContent=[contact.name,contact.company_name,contact.phone_number].filter(Boolean).join(' · ');const edit=document.createElement('button');edit.className='btn';edit.textContent='Edit';edit.onclick=()=>editContact(contact,customers,renderGroupedCustomersTab);row.append(label,edit);card.append(row);}list.append(card);
+          for(const contact of others.slice(0,60-shown)){const row=document.createElement('div');row.className='jobrow';const label=document.createElement('span');label.textContent=[contact.name,contact.company_name,contact.phone_number].filter(Boolean).join(' · ');const edit=document.createElement('button');edit.className='btn';edit.textContent='Edit';edit.onclick=()=>editContact(contact,customers,renderGroupedCustomersTab);const view=document.createElement('button');view.className='btn';view.textContent='View contact';view.onclick=()=>contactProfile(contact,customers,renderGroupedCustomersTab);row.append(label,view,edit);directoryRow(row,()=>view.click());card.append(row);}list.append(card);
         }
         if(matched>60){const note=document.createElement('p');note.className='hint';note.textContent='Showing 60 of '+matched+' customers. Search to find any customer or contact.';list.append(note)}
         if(!list.childNodes.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No matching customers or contacts.';list.append(empty);}
@@ -17226,32 +17236,18 @@ function renderCustomersView() {
               <button class="btn" data-edit> Edit </button>
             </div>
           `;
-          const details=document.createElement('div');details.className='hint';details.style.cssText='display:none;margin:12px 0;white-space:pre-wrap;line-height:1.6';
-          details.textContent=[['Customer',c.company_name],['Street Address',c.address],['City',c.city],['State',c.state],['ZIP',c.zip_code],['Phone',c.phone_number],['Email',c.email],['Invoice Email (AP)',c.invoice_email],['Invoice CC',c.invoice_cc],['Notes',c.notes]].filter(([,v])=>v).map(([k,v])=>k+': '+v).join('\n');
-          const actions=row.querySelector('.jobrow-top');
-          const view=document.createElement('button');view.className='btn';view.type='button';view.textContent='View Details';
-          view.onclick=()=>{details.style.display=details.style.display==='none'?'block':'none';view.textContent=details.style.display==='none'?'View Details':'Hide Details';};
-          actions.append(view);row.append(details);
+          const view=document.createElement('button');view.className='btn';view.type='button';view.textContent='View details';
+          view.onclick=()=>window.PDSOfficePanels(c.company_name,host=>{
+            profileFields(host,[['Address',c.address],['City',c.city],['State',c.state],['ZIP',c.zip_code],['Phone',c.phone_number],['Email',c.email],['AP email',c.invoice_email],['Invoice CC',c.invoice_cc],['Billing address',c.billing_address],['Terms',c.payment_terms],['Notes',c.notes]]);
+            directoryHistory(host,'customer',c);directoryEditAction(host,'Edit customer',()=>editCustomer(c));
+          });
+          row.querySelector('.jobrow-top').append(view);directoryRow(row,()=>view.click());
           row.querySelector("[data-edit]").addEventListener("click", () => editCustomer(c));
           list.appendChild(row);
         });
       }
 
-      panel.querySelector("#cust_add").addEventListener("click", async () => {
-        const name = (prompt("Customer name:") || "").trim();
-        if (!name) return;
-        const address = (prompt("Street address (optional):") || "").trim();
-        const phone = (prompt("Phone (optional):") || "").trim();
-        const email = (prompt("Email (optional):") || "").trim();
-        const invoice_email = (prompt("Invoice Email — AP / Accounting (optional):") || "").trim();
-        const invoice_cc = (prompt("Invoice CC (optional, separate addresses with semicolons):") || "").trim();
-        const billing_address=prompt('Main billing address (optional):','');
-        if(billing_address===null)return;
-        const terms=prompt('Default payment terms (optional):','');
-        if(terms===null)return;
-        await apiCreateCustomer({ company_name: name, address, billing_address, phone_number: phone, email, invoice_email, invoice_cc, payment_terms:terms.trim() });
-        await renderCustomersTab();
-      });
+      panel.querySelector("#cust_add").onclick=()=>editCustomer({},renderCustomersTab);
 
       search.addEventListener("input", renderList);
       renderList();
@@ -17302,6 +17298,8 @@ function renderCustomersView() {
             </div>
           `;
           row.querySelector("[data-edit]").addEventListener("click", () => editContact(c, customers));
+          const view=document.createElement('button');view.className='btn';view.textContent='View contact';
+          view.onclick=()=>contactProfile(c,customers,renderContactsTab);row.querySelector('.jobrow-top').append(view);directoryRow(row,()=>view.click());
           list.appendChild(row);
         });
       }
@@ -17379,6 +17377,11 @@ function renderCustomersView() {
           `;
           const edit = row.querySelector("[data-edit]");
           if (edit) edit.addEventListener("click", () => editAddress(a));
+          const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='View address';
+          view.onclick=()=>window.PDSOfficePanels(a.label||a.address,host=>{
+            profileFields(host,[['Address',a.address],['Customer',a.customer||a.company_name],['Location',a.label],['Job number',a.job_number],['Notes',a.notes]]);
+            if(isSaved&&!a.readonly)directoryEditAction(host,'Edit address',()=>editAddress(a));
+          });row.querySelector('.jobrow-top').append(view);directoryRow(row,()=>view.click());
           const del = row.querySelector("[data-delete]");
           if (del) del.addEventListener("click", async () => {
             if (!confirm("Delete this saved address?")) return;
@@ -20120,25 +20123,20 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const list=document.createElement('div');list.style.cssText='display:grid;gap:8px';root.append(list);workspaceBody.replaceChildren(root);
     const fields=[['name','Company'],['vendor_type','Relationship'],['trade','Trade / services'],['service_area','Service area'],['contact','Primary contact'],['phone','Phone'],['email','Email'],['address','Address'],['license_number','License #'],['license_expiration','License expiration'],['insurance_expiration','Insurance expiration'],['payment_terms','Terms'],['document_references','Document references'],['notes','Notes']];
     let records=[];
-    const editor=item=>{
-      const veil=document.createElement('div');veil.style.cssText='position:fixed;inset:0;z-index:13500;background:#17213399;display:flex;align-items:center;justify-content:center;padding:12px';
-      const form=document.createElement('form');form.className='card';form.style.cssText='width:min(700px,100%);max-height:92vh;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:10px';
-      const heading=document.createElement('h3');heading.textContent=item?'Edit Vendor':'New Vendor';heading.style.gridColumn='1/-1';form.append(heading);
-      for(const [key,label] of fields){const wrap=document.createElement('label');wrap.textContent=label;wrap.style.cssText='display:grid;gap:4px';const input=['notes','document_references'].includes(key)?document.createElement('textarea'):document.createElement('input');input.name=key;input.className='input';input.value=item?.[key]||'';if(key==='name')input.required=true;if(key==='email')input.type='email';if(['license_expiration','insurance_expiration'].includes(key))input.type='date';wrap.append(input);form.append(wrap)}
-      const hint=document.createElement('small');hint.setAttribute('role','status');hint.style.gridColumn='1/-1';form.append(hint);
-      const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;grid-column:1/-1';const cancel=document.createElement('button');cancel.className='btn';cancel.type='button';cancel.textContent='Cancel';cancel.onclick=()=>veil.remove();const save=document.createElement('button');save.className='btn btn-orange';save.type='submit';save.textContent='Save';buttons.append(cancel,save);form.append(buttons);veil.append(form);document.body.append(veil);
-      form.onsubmit=async e=>{e.preventDefault();save.disabled=true;hint.textContent='Saving…';const data=Object.fromEntries(fields.map(([k])=>[k,form.elements.namedItem(k).value.trim()]));try{await fetchJSON('/pds-purchase-orders/service-vendors'+(item?'/'+encodeURIComponent(item.id):''),{method:item?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});veil.remove();await refresh()}catch(err){hint.textContent=err.message||String(err);save.disabled=false}};
-    };
+    const editor=item=>directoryEditor(item?'Edit vendor · '+item.name:'New vendor',item||{},fields,data=>
+      fetchJSON('/pds-purchase-orders/service-vendors'+(item?'/'+encodeURIComponent(item.id):''),{
+        method:item?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})
+      }),refresh);
     const draw=()=>{list.replaceChildren();const q=search.value.trim().toLowerCase();const shown=records.filter(r=>fields.some(([k])=>String(r[k]||'').toLowerCase().includes(q)));
       for(const item of shown){const card=document.createElement('article');card.className='card';card.style.cssText='padding:12px;display:grid;gap:7px';const name=document.createElement('strong');name.textContent=item.name+(item.active===false?' · Inactive':'');const details=document.createElement('small');details.textContent=[item.vendor_type,item.trade,item.contact,item.phone].filter(Boolean).join(' · ');
         const row=document.createElement('div');row.style.cssText='display:flex;flex-wrap:wrap;gap:7px';const edit=document.createElement('button');edit.className='btn';edit.textContent='Edit';edit.onclick=()=>editor(item);
         const view=document.createElement('button');view.className='btn';view.textContent='Details';view.onclick=()=>window.PDSOfficePanels(item.name,body=>{
           const dl=document.createElement('dl');dl.className='pds654-details';
           for(const [key,label] of fields){if(!item[key])continue;const line=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=item[key];line.append(dt,dd);dl.append(line);}
-          body.append(dl);
+          body.append(dl);directoryHistory(body,'vendor',item);directoryEditAction(body,'Edit vendor',()=>editor(item));
         });
         const active=document.createElement('button');active.className='btn';active.textContent=item.active===false?'Reactivate':'Deactivate';active.onclick=async()=>{if(!confirm(active.textContent+' '+item.name+'?'))return;try{await fetchJSON('/pds-purchase-orders/service-vendors/'+encodeURIComponent(item.id)+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:item.active===false})});await refresh()}catch(err){status.textContent=err.message||String(err)}};
-        row.append(view,edit,active);card.append(name,details,row);list.append(card)}if(!shown.length)list.textContent='No matching vendors.'};
+        row.append(view,edit,active);directoryRow(card,()=>view.click());card.append(name,details,row);list.append(card)}if(!shown.length)list.textContent='No matching vendors.'};
     const refresh=async()=>{try{records=(await fetchJSON('/pds-purchase-orders/service-vendors')).items||[];status.textContent=records.length+' vendors';draw()}catch(err){status.textContent='Vendor directory unavailable: '+(err.message||err)}};
     add.onclick=()=>editor(null);search.oninput=draw;await refresh();
   }
@@ -20167,6 +20165,11 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     el('pdsSupplierCancel').onclick=reset;
     const supplierSearch=el('pdsSupplierSearch');supplierSearch.oninput=()=>drawSuppliers();
     let linkedOrders=[];
+    function editSupplier(item){
+      directoryEditor('Edit supplier · '+item.name,item,fields,data=>fetchJSON('/pds-purchase-orders/suppliers/'+encodeURIComponent(item.id),{
+        method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})
+      }),refresh);
+    }
     function drawSuppliers(){
       const host=el('pdsSupplierList');host.replaceChildren();const q=supplierSearch.value.toLowerCase().trim();
       const shown=records.filter(x=>!q||[x.name,x.contact,x.email,x.contact_emails,x.phone,x.address,x.payment_terms,x.license_number,x.deactivated_at?'inactive':'active'].some(v=>String(v||'').toLowerCase().includes(q)));
@@ -20186,7 +20189,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
             const wrap=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');
             dt.textContent=label;dd.textContent=value;wrap.append(dt,dd);list.append(wrap);
           }
-          body.append(list);
+          body.append(list);directoryHistory(body,'supplier',supplier);directoryEditAction(body,'Edit supplier',()=>editSupplier(supplier));
           const catalog=document.createElement('section');body.append(catalog);catalog.textContent='Loading parts…';
           fetchJSON('/pds-purchase-orders/suppliers/'+encodeURIComponent(supplier.id)+'/parts').then(result=>{
             const title=document.createElement('h4');title.textContent='Catalog parts ('+result.items.length+')';catalog.replaceChildren(title);
@@ -20202,10 +20205,10 @@ function openEstimateDrawer(job, container = null, ctx = null) {
             event.currentTarget.closest('.overlay')?.remove();renderUnifiedPurchaseOrders('pds',false,()=>renderPdsVendorHub(),null,null,null,order.id);
           }));}
         }));
-        addButton('Edit',()=>{editing=supplier.id;for(const [key] of fields)form.elements[key].value=supplier[key]||'';formWrap.hidden=false;el('pdsSupplierFormHeading').textContent='Edit Supplier — '+supplier.name;formWrap.scrollIntoView({block:'nearest',behavior:'smooth'});});
+        addButton('Edit',()=>editSupplier(supplier));
         addButton(supplier.deactivated_at?'Reactivate':'Mark Inactive',async()=>{if(!confirm((supplier.deactivated_at?'Reactivate ':'Mark inactive ')+supplier.name+'?'))return;try{await fetchJSON('/pds-purchase-orders/suppliers/'+encodeURIComponent(supplier.id)+'/status',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!!supplier.deactivated_at})});await refresh();}catch(e){alert(e.message||e);}});
         addButton('Delete',async()=>{if(!confirm('Permanently delete '+supplier.name+'? This cannot be undone. Linked POs prevent deletion.'))return;try{await fetchJSON('/pds-purchase-orders/suppliers/'+encodeURIComponent(supplier.id),{method:'DELETE'});await refresh();}catch(e){alert(e.message||e);}});
-        row.append(buttons);host.append(row);
+        directoryRow(row,()=>buttons.firstElementChild.click());row.append(buttons);host.append(row);
       }
     }
     async function refresh(){

@@ -54,3 +54,4 @@ twilio>=9.0,<10
 
 cryptography==50.0.0
 openpyxl==3.1.5
+olefile==0.47

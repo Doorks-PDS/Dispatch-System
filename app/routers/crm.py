@@ -124,3 +124,9 @@ def document_delivery(request: Request):
 @router.patch("/document-delivery/{customer_id}")
 def change_document_delivery(customer_id: str, change: customer_delivery.Change, request: Request, first_url: bool=False):
     return customer_delivery.update(request,customer_id,change,first_url)
+
+
+@router.get("/history/{kind}/{identifier}")
+def profile_history(kind: str, identifier: str, request: Request):
+    from app.services.directory_history import history
+    return history(request,kind,identifier)

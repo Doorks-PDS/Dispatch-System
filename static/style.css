@@ -545,3 +545,15 @@ body[data-platform="sdc"] #doorksBusinessSidebar .doorks-side-link { text-align:
 body[data-platform="sdc"] #doorksBusinessSidebar .doorks-side-link:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
 body[data-platform="sdc"] #workspaceBody { min-width:0; }
 body[data-platform="sdc"] #workspaceBody iframe { max-width:100%; }
+
+.directory-edit-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:14px;padding:2px}
+.directory-edit-form label{display:grid;gap:5px;align-content:start}
+.directory-edit-form .input{width:100%;min-width:0;box-sizing:border-box}
+.directory-edit-form textarea{min-height:4.5em;resize:vertical}
+.directory-wide,.directory-edit-actions{grid-column:1/-1}
+.directory-edit-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.directory-edit-actions small{margin-right:auto}
+.directory-history{margin:12px 0;border:1px solid #d9e0e7;border-radius:10px;padding:12px}
+.directory-history details{padding:8px 0}
+.directory-history summary{cursor:pointer;font-weight:600}
+.directory-history-row{padding:8px 0;border-bottom:1px solid #e3e8ee;overflow-wrap:anywhere}
