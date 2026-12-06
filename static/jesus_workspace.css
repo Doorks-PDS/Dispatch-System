@@ -87,3 +87,25 @@ body[data-platform=sdc] #workspaceMosesPanel .moses-chat-history{background:line
 .companion-chat article b{color:#d8b598}.companion-chat article{border-bottom:1px solid #43534a;padding:8px 0}
 .companion-chat textarea{width:100%;min-width:0;color:#eef4ed;background:#17241e;border:1px solid #627968;border-radius:7px;padding:8px;font:15px system-ui}
 .companion-chat [role=status]{margin:0 14px}
+
+body[data-platform=sdc] #workspaceMosesBubble:not([hidden]){
+  background:linear-gradient(135deg,#367ac0,#245c96)!important;color:#fff!important;
+  border:1px solid #729fd1!important;box-shadow:0 4px 16px #224d7440!important;
+}
+body[data-platform=sdc] #workspaceMosesPanel:not([hidden]):not(.moses-action-view){
+  display:flex!important;flex-direction:column;overflow:hidden!important;box-sizing:border-box;
+  height:min(750px,calc(var(--moses-visible-height,100dvh) - 100px));
+}
+body[data-platform=sdc] #workspaceMosesPanel .moses-chat-history{
+  flex:1 1 0;min-height:0!important;max-height:none!important;overflow-y:auto!important;
+  display:flex!important;flex-direction:column;overscroll-behavior:contain;touch-action:pan-y;
+}
+body[data-platform=sdc] #workspaceMosesPanel .moses-chat-history>*{flex:none}
+body[data-platform=sdc] #workspaceMosesPanel .moses-chat-header,
+body[data-platform=sdc] #workspaceMosesPanel .moses-compose{flex:none}
+body[data-platform=sdc] #workspaceMosesPanel .jesus-rail .jesus-tip{display:block;margin:4px 0;padding:8px}
+body[data-platform=sdc] .jesus-mobile-toggle{font:24px/1 system-ui;color:#d9eaff;min-width:40px;min-height:40px;text-align:center}
+body[data-platform=sdc] #businessHubActions{gap:7px!important}
+body[data-platform=sdc] #businessHubActions button{min-height:60px!important;padding:9px 12px!important;gap:3px!important;border-radius:8px!important}
+body[data-platform=sdc] #businessHubActions button>span:first-child{font-size:15px!important}
+body[data-platform=sdc] #businessHubActions .hint{font-size:12px!important}

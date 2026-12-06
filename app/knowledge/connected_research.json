@@ -1,0 +1,604 @@
+{
+  "sources": {
+    "prov": {
+      "title": "W3C · PROV-O",
+      "url": "https://www.w3.org/TR/prov-o/",
+      "kind": "Standard",
+      "finding": "PROV records how an entity was produced, which activity used it and who was responsible. It can represent derivations between records.",
+      "checked": "2026-12-05"
+    },
+    "crossref": {
+      "title": "Crossref · Metadata retrieval",
+      "url": "https://www.crossref.org/documentation/retrieve-metadata/rest-api/",
+      "kind": "Research infrastructure",
+      "finding": "Crossref exposes deposited scholarly metadata through its REST API. A DOI identifies a work. Its metadata helps locate the publication and related records.",
+      "checked": "2026-12-05"
+    },
+    "graph": {
+      "title": "Microsoft Research · From Local to Global",
+      "url": "https://arxiv.org/abs/2404.16130",
+      "kind": "Research paper",
+      "finding": "The authors used summaries of graph communities to address broad questions about a collection. Their evaluation compared coverage and diversity on the studied datasets.",
+      "checked": "2026-12-05"
+    },
+    "helm": {
+      "title": "Stanford CRFM · Holistic Evaluation of Language Models",
+      "url": "https://crfm.stanford.edu/2022/11/17/helm.html",
+      "kind": "University research",
+      "finding": "HELM evaluates models across scenarios and metrics. Providers can perform differently depending on the task and the measure.",
+      "checked": "2026-12-05"
+    },
+    "agents": {
+      "title": "Anthropic · Building effective agents",
+      "url": "https://www.anthropic.com/research/building-effective-agents",
+      "kind": "Company engineering",
+      "finding": "The authors distinguish predefined workflows from agents that select their next steps. Their examples emphasize explicit tool interfaces and evaluating complexity against the task.",
+      "checked": "2026-12-05"
+    },
+    "handoff": {
+      "title": "Anthropic · Effective harnesses for long-running agents",
+      "url": "https://www.anthropic.com/research/effective-harnesses-for-long-running-agents",
+      "kind": "Company engineering",
+      "finding": "The team describes using progress records and incremental feature work so a later session can resume an unfinished project.",
+      "checked": "2026-12-05"
+    },
+    "indie": {
+      "title": "Simon Willison · Using LLMs to write code",
+      "url": "https://simonwillison.net/2025/Mar/11/using-llms-for-code/",
+      "kind": "Independent practice",
+      "finding": "Willison describes supplying project context, inspecting generated changes and running tests. This is a practitioner's account of a development workflow.",
+      "checked": "2026-12-05"
+    },
+    "datasette": {
+      "title": "Datasette · 1.0a46, December 1, 2026",
+      "url": "https://github.com/simonw/datasette/releases/tag/1.0a46",
+      "kind": "Independent release",
+      "finding": "The alpha release introduces incremental CSV and TSV imports with a preview, progress reporting and cancellation. It illustrates an approach to large tabular imports.",
+      "checked": "2026-12-05"
+    },
+    "gh": {
+      "title": "GitHub · Releases API",
+      "url": "https://docs.github.com/en/rest/releases/releases",
+      "kind": "Provider documentation",
+      "finding": "Release records distinguish published releases, prereleases and drafts. A Git tag by itself need not have an associated release.",
+      "checked": "2026-12-05"
+    },
+    "nist": {
+      "title": "NIST MEP · Value stream mapping",
+      "url": "https://www.nist.gov/mep/value-stream-mapping",
+      "kind": "Manufacturing extension",
+      "finding": "A current-state map traces materials and information across a process. Cross-functional review helps identify wait time and choose improvements.",
+      "checked": "2026-12-05"
+    },
+    "forecast": {
+      "title": "Hyndman and Athanasopoulos · The forecaster's toolbox",
+      "url": "https://otexts.com/fpp3/toolbox.html",
+      "kind": "University authors",
+      "finding": "Rolling-origin evaluation repeatedly forecasts future periods using observations available by each cutoff. The forecast horizon should match the decision.",
+      "checked": "2026-12-05"
+    },
+    "vega": {
+      "title": "Vega-Lite · A grammar of interactive graphics",
+      "url": "https://vega.github.io/vega-lite/",
+      "kind": "Open research software",
+      "finding": "Vega-Lite maps fields onto visual properties and supports aggregating, filtering and faceting data in a declarative specification.",
+      "checked": "2026-12-05"
+    },
+    "wcag": {
+      "title": "W3C WAI · Target size minimum",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html",
+      "kind": "Accessibility guidance",
+      "finding": "The criterion considers target dimensions and spacing, with specified exceptions. Nearby small controls can be difficult to activate accurately.",
+      "checked": "2026-12-05"
+    },
+    "forms": {
+      "title": "W3C WAI · Validating input",
+      "url": "https://www.w3.org/WAI/tutorials/forms/validation/",
+      "kind": "Accessibility guidance",
+      "finding": "The guidance covers required inputs, validation and feedback that helps someone identify and correct an error.",
+      "checked": "2026-12-05"
+    },
+    "captions": {
+      "title": "W3C WAI · Captions and subtitles",
+      "url": "https://www.w3.org/WAI/media/av/captions/",
+      "kind": "Accessibility guidance",
+      "finding": "Captions convey speech and meaningful audio information in text synchronized with the media.",
+      "checked": "2026-12-05"
+    }
+  },
+  "cards": {
+    "Research library / Discovery / Identify a publication": {
+      "question": "Is the university paper the same study I saw in a news story?",
+      "guidance": "Locate the publisher record or preprint. Capture authors, title, date, identifier and version. Group coverage of that same work under one finding.",
+      "evidence": "the identifier, version and original record",
+      "test": "Compare a press article and the paper it links to. Count one study and retain both links.",
+      "source": "crossref",
+      "links": [
+        {
+          "path": "Research library / Evidence / Trace a claim",
+          "reason": "Trace the article back to the underlying work."
+        },
+        {
+          "path": "Research library / Evidence / Conflicting findings",
+          "reason": "Different versions can account for apparent disagreement."
+        }
+      ]
+    },
+    "Research library / Discovery / Track a release": {
+      "question": "A company announced a feature. Can we use it already?",
+      "guidance": "Record provider, release date, version and availability. Compare the release with our installed edition and run a small capability check.",
+      "evidence": "published release, installed version and observed result",
+      "test": "Compare a stable release with an alpha that mentions the same feature. Report which version was exercised.",
+      "source": "gh",
+      "links": [
+        {
+          "path": "Research library / Evidence / Transfer to local work",
+          "reason": "Availability in a release and suitability for our workflow are separate claims."
+        },
+        {
+          "path": "Research library / Discovery / Large file imports in Datasette",
+          "reason": "A dated alpha release provides a worked example."
+        }
+      ]
+    },
+    "Research library / Discovery / Independent field reports": {
+      "question": "An independent developer says this workflow worked. Should we adopt it?",
+      "guidance": "Capture the author's example and conditions. Identify a case it would have trouble handling. Treat local adoption as a testable proposal.",
+      "evidence": "original write-up, assumptions and counterexample",
+      "test": "Replay one successful case and one intentionally different case before recommending a change.",
+      "source": "indie",
+      "links": [
+        {
+          "path": "Research library / Engineering / Turn a failure into a test",
+          "reason": "A reproducible example can become a regression fixture."
+        },
+        {
+          "path": "Research library / Evidence / Transfer to local work",
+          "reason": "A practitioner report needs a local comparison."
+        }
+      ]
+    },
+    "Research library / Evidence / Trace a claim": {
+      "question": "Where did that claim come from and what did we add?",
+      "guidance": "Keep the original observation, author or provider, source link and revision together. Label the interpretation and proposed local use separately.",
+      "evidence": "source record, attribution and derivation",
+      "test": "Start at a proposed change and recover its original source and the local assumption in two steps.",
+      "source": "prov",
+      "links": [
+        {
+          "path": "Research library / Synthesis / Connect findings",
+          "reason": "A synthesis should identify the claims it draws from."
+        },
+        {
+          "path": "Research and design / Sources / Provenance",
+          "reason": "Inspect the original evidence before adopting a recommendation."
+        }
+      ]
+    },
+    "Research library / Evidence / Conflicting findings": {
+      "question": "Two papers report different results. Which applies here?",
+      "guidance": "Compare tasks, versions, samples and outcome definitions side by side. Keep both findings and name the condition that would distinguish them locally.",
+      "evidence": "both records and a discriminating case",
+      "test": "Re-run a shared scenario at the same version. Record a remaining disagreement as unresolved.",
+      "source": "helm",
+      "links": [
+        {
+          "path": "Research library / AI systems / Compare models",
+          "reason": "Common metrics make comparisons interpretable."
+        },
+        {
+          "path": "Research and design / Retrieval / Contradictory evidence",
+          "reason": "Preserve the competing interpretation."
+        }
+      ]
+    },
+    "Research library / Evidence / Transfer to local work": {
+      "question": "How can we try a new finding on one of our projects?",
+      "guidance": "State the local baseline, prediction, decision owner and smallest reversible trial. Define success before running it and keep the observed result with the source.",
+      "evidence": "baseline, held-out cases and measured outcome",
+      "test": "Run the current and proposed approaches on the same examples. Record improvements and regressions.",
+      "source": "helm",
+      "links": [
+        {
+          "path": "Research library / Engineering / Turn a failure into a test",
+          "reason": "The local trial needs repeatable inputs."
+        },
+        {
+          "path": "Research and design / Trials / Paired tests",
+          "reason": "The existing trial record keeps paired outcomes."
+        }
+      ]
+    },
+    "Research library / Synthesis / Connect findings": {
+      "question": "What connects these papers, our tool and the problem we keep seeing?",
+      "guidance": "Start from a concrete question. Follow named relationships, group independent findings, and report which links are directly supported. Include one plausible exception.",
+      "evidence": "source-backed relationships and representative records",
+      "test": "Answer one narrow and one cross-topic question. Verify every claimed connection against its source.",
+      "source": "graph",
+      "links": [
+        {
+          "path": "Research library / Synthesis / Missing evidence",
+          "reason": "Missing links identify the next question."
+        },
+        {
+          "path": "Research and design / Knowledge graphs / Broad questions",
+          "reason": "Broader questions can use grouped evidence."
+        }
+      ]
+    },
+    "Research library / Synthesis / Missing evidence": {
+      "question": "What do we still need to learn before building this?",
+      "guidance": "Mark each open link as missing data, uncertain applicability or a conflicting result. Name the observation that would resolve it and where to look.",
+      "evidence": "unanswered question and decision affected",
+      "test": "Remove a source from a worked example. The summary should identify the unsupported step.",
+      "source": "prov",
+      "links": [
+        {
+          "path": "Research library / Evidence / Transfer to local work",
+          "reason": "Uncertain applicability can be tested locally."
+        },
+        {
+          "path": "Research library / Discovery / Identify a publication",
+          "reason": "Missing attribution sends the review back to the original work."
+        }
+      ]
+    },
+    "Research library / AI systems / Compare models": {
+      "question": "The new model scores higher. Will it handle corrections better?",
+      "guidance": "Choose representative tasks, including interrupted speech and ambiguous references. Compare both models using the same inputs, tool permissions and scoring criteria. Record latency alongside task success.",
+      "evidence": "paired results by scenario, runtime and cost when available",
+      "test": "Replay a late correction and two same-address tickets. Check the saved fields and number of follow-up questions.",
+      "source": "helm",
+      "links": [
+        {
+          "path": "Research library / Evidence / Conflicting findings",
+          "reason": "The best choice may differ by scenario."
+        },
+        {
+          "path": "Dialogue / Corrections / Last instruction",
+          "reason": "A late correction is a concrete evaluation case."
+        }
+      ]
+    },
+    "Research library / AI systems / Choose a tool": {
+      "question": "Does this job need a new AI tool or can an existing workflow do it?",
+      "guidance": "Map the requested input, required permission, supported operation, failure mode and expected receipt. Try the existing workflow first. Add a tool only for a measured gap.",
+      "evidence": "tool contract, sample input and observable result",
+      "test": "Replay an interrupted tool call and verify the assistant reports the actual saved state.",
+      "source": "agents",
+      "links": [
+        {
+          "path": "Research library / Engineering / Turn a failure into a test",
+          "reason": "A tool contract needs a case that checks its result."
+        },
+        {
+          "path": "Software delivery / Connections / Retries",
+          "reason": "A missing receipt affects retry behavior."
+        }
+      ]
+    },
+    "Research library / Engineering / Resume a build": {
+      "question": "Pick up the build where the last session stopped.",
+      "guidance": "Record the current revision, last verified behavior, unfinished change and next reproducible check. Compare those notes with the checkout and deployment receipt before acting.",
+      "evidence": "commit, working changes and most recent verified check",
+      "test": "Hand a partially finished feature to a fresh session. Verify it resumes at the first unfinished step.",
+      "source": "handoff",
+      "links": [
+        {
+          "path": "Research library / Engineering / Turn a failure into a test",
+          "reason": "The next check establishes whether the old failure still exists."
+        },
+        {
+          "path": "Software delivery / Releases / Verification",
+          "reason": "The running revision determines what customers see."
+        }
+      ]
+    },
+    "Research library / Engineering / Turn a failure into a test": {
+      "question": "Turn this recurring assistant mistake into a fix we can test.",
+      "guidance": "Reduce the failure to a synthetic input and an observable expected state. Add a nearby case that should behave differently. Compare both against the original and changed implementations.",
+      "evidence": "failing baseline, corrected result and counterexample",
+      "test": "Repeat the same request after a simulated retry and verify that the final records agree.",
+      "source": "indie",
+      "links": [
+        {
+          "path": "Research library / Evidence / Transfer to local work",
+          "reason": "Paired results support a proposal for local adoption."
+        },
+        {
+          "path": "Software delivery / Testing / Regression",
+          "reason": "Save the example with the target project's regression tests."
+        }
+      ]
+    },
+    "Research library / Discovery / Large file imports in Datasette": {
+      "question": "What is a recent independent development we can learn from for catalog imports?",
+      "guidance": "Datasette's December 1 alpha is an example of previewing and processing large tabular imports. Use the pattern to explore a catalog-import prototype with synthetic data.",
+      "evidence": "dated alpha release and the local import requirements",
+      "test": "Try a large synthetic catalog with repeated part numbers. Compare preview accuracy, memory use and cancellation behavior.",
+      "source": "datasette",
+      "links": [
+        {
+          "path": "Research library / Engineering / Import preview and recovery",
+          "reason": "The announced feature suggests a specific prototype."
+        },
+        {
+          "path": "Research library / Discovery / Track a release",
+          "reason": "An alpha must be tracked at its exact version."
+        }
+      ]
+    },
+    "Research library / Engineering / Import preview and recovery": {
+      "question": "How would we import a large parts catalog without losing our place?",
+      "guidance": "Prototype on a copy. Preview delimiter, headers, units and duplicate keys. Track batch progress and define how a canceled import resumes or rolls back before proposing a production change.",
+      "evidence": "preview, batch receipt and duplicate handling",
+      "test": "Interrupt halfway, resume, and compare row counts and identifiers against an uninterrupted run.",
+      "source": "datasette",
+      "links": [
+        {
+          "path": "PDS operations / Estimating / Complete unit and accessory",
+          "reason": "A catalog row must distinguish a complete unit from its accessories."
+        },
+        {
+          "path": "Research library / Engineering / Turn a failure into a test",
+          "reason": "An interrupted import provides a repeatable failure case."
+        }
+      ]
+    },
+    "Research library / Business operations / Map lead time": {
+      "question": "What is holding work between a supplier quote and dispatch?",
+      "guidance": "Map request, vendor reply, PO issue, receiving and scheduling. Separate time spent doing the work from time spent waiting, then inspect the largest repeated delay.",
+      "evidence": "timestamped milestones and responsible owners",
+      "test": "Trace several jobs including one partial shipment. Check whether a proposed change shortens the same interval.",
+      "source": "nist",
+      "links": [
+        {
+          "path": "PDS operations / Dispatch / Parts readiness",
+          "reason": "Material arrival can be a scheduling prerequisite."
+        },
+        {
+          "path": "Research library / Data analysis / Explain a metric",
+          "reason": "A queue metric needs a consistent start and finish."
+        }
+      ]
+    },
+    "Research library / Business operations / Forecast demand": {
+      "question": "Can we forecast which parts are likely to run out?",
+      "guidance": "Use dated usage and receipts by SKU. Choose the relevant lead-time horizon and compare a simple recent-history baseline against an alternative. Flag items with little history.",
+      "evidence": "dated consumption, stockouts, lead times and held-out periods",
+      "test": "Move the cutoff forward repeatedly and score demand over each supplier's lead time. Count shortages separately.",
+      "source": "forecast",
+      "links": [
+        {
+          "path": "PDS operations / Purchasing / Partial shipment",
+          "reason": "Receipts make stock availability observable."
+        },
+        {
+          "path": "Research library / Data analysis / Explain a metric",
+          "reason": "Report errors for the horizon used to reorder."
+        }
+      ]
+    },
+    "Research library / Data analysis / Explain a metric": {
+      "question": "How do I show the team which jobs are sitting longest?",
+      "guidance": "Define the unit, start event, end event and time window. Use one row per job or visit consistently. Show outliers and missing timestamps separately with a link to the contributing records.",
+      "evidence": "metric definition, denominator and sample rows",
+      "test": "Manually recalculate one displayed value and check the underlying records after a filter change.",
+      "source": "vega",
+      "links": [
+        {
+          "path": "Research library / Business operations / Map lead time",
+          "reason": "Lead-time maps identify the timestamps needed for the chart."
+        },
+        {
+          "path": "General business / Measurement / Bottlenecks",
+          "reason": "Compare equivalent work before drawing conclusions."
+        }
+      ]
+    },
+    "Research library / Product design / Mobile controls": {
+      "question": "The buttons are hard for techs to hit on a phone. How do we test that?",
+      "guidance": "Inspect adjacent controls at the actual phone and tablet widths. Check both target size and effective spacing. Prioritize actions that could select the wrong ticket.",
+      "evidence": "viewport, target bounds, spacing and observed task",
+      "test": "Try selecting the intended opening and backing out using touch at the smallest supported width.",
+      "source": "wcag",
+      "links": [
+        {
+          "path": "Research library / Product design / Correct a form",
+          "reason": "A mistaken tap needs a recoverable form."
+        },
+        {
+          "path": "Software delivery / Testing / Coverage",
+          "reason": "Device-sized interaction belongs in release verification."
+        }
+      ]
+    },
+    "Research library / Product design / Correct a form": {
+      "question": "The form rejected my entry. How should it explain what to fix?",
+      "guidance": "Identify the field, explain its expected value and keep the other entered fields intact. Restore focus to the field or a linked summary.",
+      "evidence": "field label, invalid value and retained inputs",
+      "test": "Submit one invalid quantity alongside valid customer details. Correct it and confirm the other values survive.",
+      "source": "forms",
+      "links": [
+        {
+          "path": "Research library / Product design / Mobile controls",
+          "reason": "The correction must also be usable on a small screen."
+        },
+        {
+          "path": "Dialogue / Corrections / Partial change",
+          "reason": "Correcting one field should preserve settled facts."
+        }
+      ]
+    },
+    "Research library / Creative production / Readable captions": {
+      "question": "Can someone follow the reel with their sound turned off?",
+      "guidance": "Review the actual timed captions, speaker changes and meaningful sounds. Check line breaks on a phone and keep dates and names legible long enough to read.",
+      "evidence": "timed transcript, muted viewing and mobile frame",
+      "test": "Give a muted clip to a reader and ask them to recount its events before comparing with the narration.",
+      "source": "captions",
+      "links": [
+        {
+          "path": "Research library / Creative production / Evaluate a campaign",
+          "reason": "Comprehension and views answer different questions."
+        },
+        {
+          "path": "Brand studio / Production / Reels",
+          "reason": "Captions must be tested in the exported cut."
+        }
+      ]
+    },
+    "Research library / Creative production / Evaluate a campaign": {
+      "question": "Did this Atlas demo reach the customers we wanted?",
+      "guidance": "Choose a decision metric before publication. Track a defined qualified inquiry alongside reach and completed views. Keep the creative, audience and dates with the result.",
+      "evidence": "campaign identity, audience and measured outcome",
+      "test": "Compare matched posts; record what changed and flag attribution gaps before reusing the result.",
+      "source": "vega",
+      "links": [
+        {
+          "path": "Research library / Data analysis / Explain a metric",
+          "reason": "The claim depends on a defined denominator."
+        },
+        {
+          "path": "Brand studio / Experiments / Lead quality",
+          "reason": "Relate the creative to downstream inquiries."
+        }
+      ]
+    },
+    "PDS operations / Purchasing / Partial shipment": {
+      "question": "Two closers were ordered but only one was on the packing slip.",
+      "guidance": "Record the received quantity against its PO line and opening if known. Keep the remainder outstanding and tell dispatch which opening is ready.",
+      "evidence": "PO line, slip, received quantity and remaining balance",
+      "test": "Receive one of two units, then re-open the job. Verify one outstanding unit remains visible.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Dispatch / Parts readiness",
+          "reason": "Crew readiness depends on what arrived."
+        },
+        {
+          "path": "Purchasing / Receiving / Partial delivery",
+          "reason": "The receiving record carries the outstanding quantity."
+        }
+      ]
+    },
+    "PDS operations / Estimating / Complete unit and accessory": {
+      "question": "The supplier sent pricing for a plate. We need the whole closer.",
+      "guidance": "Match manufacturer, exact model and item function against the specification and supplier quote. Keep the full unit unresolved until a verified match is available.",
+      "evidence": "manufacturer sheet, quoted SKU and requested quantity",
+      "test": "Use a two-unit request with only a mounting plate in the fixture. Keep quantity two and flag the unmatched unit.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Purchasing / Partial shipment",
+          "reason": "Ordering the correct unit determines what to receive."
+        },
+        {
+          "path": "Field service / Hardware / Complete closer",
+          "reason": "The manufacturer sheet distinguishes the assembly and accessories."
+        }
+      ]
+    },
+    "PDS operations / Billing / Multi-visit labor": {
+      "question": "We went out twice. What belongs on the invoice?",
+      "guidance": "Group completed work, crew, time in/out and parts by visit. Reconcile reported and elapsed time, flag an unknown crew count, and carry proposed work into a separate recommendation.",
+      "evidence": "completion form and sign-off for each visit",
+      "test": "Use two visits with a different crew on the return. Verify both labor breakdowns and the correct completion status.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Field records / Repeat visit",
+          "reason": "The opening record ties the visits to the same door."
+        },
+        {
+          "path": "Business / Billing / Completed work",
+          "reason": "The invoice draws on completed scope for each trip."
+        }
+      ]
+    },
+    "PDS operations / Dispatch / Parts readiness": {
+      "question": "The vendor promised Friday. Can we book the installation?",
+      "guidance": "Identify which item and opening control the schedule. Distinguish a promise date, shipment and actual receipt. Show the outstanding dependency to the dispatcher.",
+      "evidence": "supplier revision, receiving state and job ID",
+      "test": "A promised shipment with no receipt should show the dependency. Recheck after partial receipt.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Purchasing / Partial shipment",
+          "reason": "A partial delivery can release only some openings."
+        },
+        {
+          "path": "Dispatch / Visits / Open Work",
+          "reason": "Unscheduled work stays visible while waiting."
+        }
+      ]
+    },
+    "PDS operations / Field records / Repeat visit": {
+      "question": "The building called again about the same entry. Is it the same door?",
+      "guidance": "Match customer, service address and opening label. Compare prior technician observations with the current caller report. Keep both visits visible in the history.",
+      "evidence": "opening ID, location, dated photo and original forms",
+      "test": "Use two entrances at the same address. Confirm that selecting the second entrance retrieves its own prior visit.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Two similar addresses",
+          "reason": "A location match should precede an opening match."
+        },
+        {
+          "path": "Field service / Openings / Identification",
+          "reason": "The opening ID anchors the service history."
+        }
+      ]
+    },
+    "PDS operations / Accounting / PO and bill match": {
+      "question": "The vendor bill includes both units but only one has arrived.",
+      "guidance": "Compare PO, receipt and bill line by line. Identify outstanding quantities, freight and duplicate charges. Put differences in the review queue with their source documents.",
+      "evidence": "vendor bill, PO line and packing slip",
+      "test": "Match a bill for two units against a receipt for one. Verify the discrepancy is visible before any accounting handoff.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Purchasing / Partial shipment",
+          "reason": "The packing slip anchors the received quantity."
+        },
+        {
+          "path": "Purchasing / Matching / Supplier bill",
+          "reason": "Supplier and bill identity distinguish a mismatch from a duplicate."
+        }
+      ]
+    },
+    "PDS operations / Reception / Two similar addresses": {
+      "question": "The customer gave two nearby sites and corrected the address at the end.",
+      "guidance": "Preserve the corrected service address and caller details. If multiple tickets still fit, show the distinguishing street or opening and retain the requested work.",
+      "evidence": "customer, corrected address and selected ticket",
+      "test": "Dictate two addresses and a late correction. Verify the ticket preview uses the final address and intended contact.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Field records / Repeat visit",
+          "reason": "The chosen site determines the available openings."
+        },
+        {
+          "path": "Reception / Intake / Corrections",
+          "reason": "Keep the caller's last correction with the request."
+        }
+      ]
+    },
+    "PDS operations / Office learning / Correct a repeated mistake": {
+      "question": "Moses keeps giving the same wrong answer. How do we teach it?",
+      "guidance": "Describe the recurring situation, desired behavior and an exception in ordinary language. Review the proposed bin and links. Reopen the same scenario after saving and inspect what was retrieved.",
+      "evidence": "reviewed lesson, named workflow and counterexample",
+      "test": "Try the original phrasing and a paraphrase, then try a similar request where the exception applies.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Two similar addresses",
+          "reason": "A late address correction is one realistic teaching example."
+        },
+        {
+          "path": "Dialogue / Corrections / Partial change",
+          "reason": "A reusable lesson should preserve the rest of the task."
+        }
+      ]
+    }
+  }
+}

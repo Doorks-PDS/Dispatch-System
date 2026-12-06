@@ -16,6 +16,18 @@ STREET = {"drive":"dr","avenue":"ave","street":"st","boulevard":"blvd","road":"r
 
 
 def query(text):
+    from app.services import moses_visit_moves as moves
+    if moves.is_move(text):
+        command = moves.COMMAND.sub("",moves.normalize_move_text(text),count=1)
+        split = moves.DESTINATION.search(command)
+        if split:
+            site = command[:split.start()].strip()
+            target = command[split.end():]
+            crew = re.search(r"\s+(?:and (?:schedule|assign|send|put)|with)\s+(.+)",target,re.I)
+            if (crew and dates.DAY.fullmatch(target[:crew.start()].strip())
+                    and tokens(site) and not dates.DAY.search(site)
+                    and not re.search(r"\b(?:this|that|it|from|if|unless|instead)\b",site,re.I)):
+                return site+" on "+target[:crew.start()]+" with "+crew[1]
     match = FETCH.match(text)
     if not match or not TICKET.search(match[1]) or OTHER.search(match[1]):
         return None
@@ -142,9 +154,12 @@ def advance(request, task, message, people, fresh=None):
         # Split the lookup from spoken scheduling instructions.
         split=re.search(r"\b(?:and (?:then )?(?:schedule|move|put|assign)|with|for (?="+dates.DAY.pattern+r")|on (?="+dates.DAY.pattern+r"))\b",phrase,re.I)
         site=phrase[:split.start()] if split else phrase
+        # A narrower lookup after no matches still belongs to the same schedule request.
+        pending={k:state[k] for k in ("day","crew","order","time") if fresh is None and k in state}
         old_day=f.get("day")
         state.clear()
-        if old_day:
+        state.update(pending)
+        if old_day and "day" not in state:
             state["day"]=old_day
         if split:
             details(state,phrase[split.start():],people,"")

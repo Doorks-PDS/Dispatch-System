@@ -1,4 +1,5 @@
 """Conversational examples and editable topic notes with one-way inheritance."""
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -76,35 +77,62 @@ def catalog(request):
     scopes=["pds","sdc"] if workspace=="sdc" and owner(request) else [workspace]
     for scope in scopes:
         for name,notes in read(folder/(scope+".json")).items():
-            bins.setdefault(name,[]).extend(dict(situation=title,guidance=row["text"],revision=row["revision"],scope=scope) for title,row in notes.items())
+            bins.setdefault(name,[]).extend(dict(situation=title,guidance=row["text"],revision=row["revision"],scope=scope,source=row.get("citation","")) for title,row in notes.items())
     return bins
 
 
 def recall(request,topic="",query=""):
+    from app.services import assistant_knowledge as graph
+    _,scope=db(request)
     bins=catalog(request)
-    if topic and topic not in bins:return {"available":list(bins)}
-    if not query and not topic:return {"available":{key:len(rows) for key,rows in bins.items()}}
-    candidates=[dict(bin=name,**row) for name,rows in bins.items() if not topic or name==topic for row in rows]
+    custom=[dict(bin=name,**row) for name,rows in bins.items() for row in rows if graph.permitted(name,scope)]
+    nodes=graph.outline(scope,[row["bin"] for row in custom])
+    if topic and topic not in nodes:return {"available":graph.children(nodes,"")}
     if query:
-        words=set(re.findall(r"\w{3,}",query.casefold()))
-        candidates.sort(key=lambda r:len(words & set(re.findall(r"\w{3,}",(r["bin"]+" "+r["situation"]+" "+r["guidance"]).casefold()))),reverse=True)
-    return candidates[:24]
+        from app.services.assistant_links import enrich
+        return enrich(scope,graph.search(scope,topic,query,custom),query,note_rows(request))
+    if not topic:return {"available":{name:nodes[name] for name in graph.children(nodes,"")}}
+    from app.services.assistant_links import card_reference, library
+    if topic in library()["cards"]:
+        return [card_reference(topic)]+[row for row in custom if row["bin"]==topic]
+    return ([row for row in custom if row["bin"]==topic]+graph.details(scope,topic).get("examples",[]))[:24]
 
 
-def save(request,topic,title,text,revision):
+def note_rows(request):
     folder,scope=db(request)
-    if not owner(request):raise HTTPException(403,"Assistant owner required.")
-    if not all(v.strip() for v in (topic,title,text)) or len(topic)>60 or len(title)>150 or len(text)>1200:
-        raise HTTPException(422,"Give the note a short bin, title and guidance.")
+    scopes=["pds","sdc"] if scope=="sdc" and owner(request) else [scope]
+    return [(origin,path,title,row) for origin in scopes for path,notes in read(folder/(origin+".json")).items()
+            for title,row in notes.items()]
+
+
+def save(request,topic,title,text,revision,*,center=False,related=None,source="Chat",citation=None):
+    from app.services.assistant_knowledge import SEP,permitted
+    folder,scope=db(request)
+    if not (owner(request) or (center and scope=="pds" and request.state.auth_role=="office_admin")):
+        raise HTTPException(403,"Assistant owner required.")
+    path_name=SEP.join(part.strip() for part in topic.split("/"))
+    bits=path_name.split(SEP)
+    if (not 1<=len(bits)<=8 or any(not part or len(part)>60 for part in bits) or len(path_name)>240
+            or not permitted(path_name,scope) or not title.strip() or not text.strip() or len(title)>150 or len(text)>1200):
+        raise HTTPException(422,"Give the note a bin, short title and guidance.")
+    title=title.strip()
     path=folder/(scope+".json")
     with file_transaction(path):
-        data=read(path);notes=data.setdefault(topic.strip(),{})
-        current=notes.get(title.strip(),{})
-        if current.get("revision","")!=revision:raise HTTPException(409,"Read the current note before editing.")
-        rev=hashlib.sha256(text.encode()).hexdigest()
-        notes[title.strip()]={"text":text,"revision":rev}
+        data=read(path);notes=data.setdefault(path_name,{})
+        current=notes.get(title,{})
+        if current.get("revision","")!=revision:raise HTTPException(409,"This note changed. Reopen it before editing.")
+        now=datetime.now(timezone.utc).isoformat()
+        user=request.state.auth_user
+        rev=hashlib.sha256((now+" "+text).encode()).hexdigest()
+        existing=list(current.get("history",[]))
+        if current:
+            existing.append({k:current[k] for k in ("text","revision","at","by","related","source","citation") if k in current})
+        notes[title]={"text":text.strip(),"revision":rev,"at":now,"by":str(user.get("name") or user["id"]),
+                      "created":current.get("created",current.get("at",now)),"related":list(current.get("related",[]) if related is None else related),
+                      "citation":current.get("citation","") if citation is None else citation,
+                      "source":source,"history":existing}
         atomic_write_text(path,json.dumps(data))
-    return dict(bin=topic.strip(),title=title.strip(),revision=rev,scope=scope)
+    return dict(bin=path_name,title=title,revision=rev,scope=scope)
 
 
 def style_path(request):

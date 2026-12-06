@@ -8,16 +8,21 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
   const list=element('nav','jesus-list');list.setAttribute('aria-label','Saved conversations');
   const feedback=element('small','jesus-status');feedback.setAttribute('role','status');
   const tip=element('section','jesus-tip');tip.hidden=true;
-  const toggle=button('Chats & tools',()=>panel.classList.toggle('jesus-nav-open'));
+  rail.id='jesus-navigation';
+  const toggle=button('☰',()=>setMenu(!panel.classList.contains('jesus-nav-open')));
+  toggle.setAttribute('aria-label','Chats and tools');toggle.setAttribute('aria-controls',rail.id);
+  function setMenu(open){panel.classList.toggle('jesus-nav-open',open);toggle.setAttribute('aria-expanded',String(open));}
+  setMenu(false);
+  panel.addEventListener('keydown',event=>{if(event.key==='Escape'&&panel.classList.contains('jesus-nav-open')){setMenu(false);toggle.focus();}});
   toggle.classList.add('jesus-mobile-toggle');header.prepend(toggle);
   const intro=element('div','jesus-intro');
   intro.append(element('h2','','What are we working on?'));
-  function fill(text){input.value=text;input.dispatchEvent(new Event('input'));input.focus();panel.classList.remove('jesus-nav-open');}
+  function fill(text){input.value=text;input.dispatchEvent(new Event('input'));input.focus();setMenu(false);}
   for(const [label,text] of [['Review orders','Review SDC orders that need my attention.'],['Plan Atlas marketing','Draft a marketing plan for Atlas.']]){
     intro.append(button(label,()=>fill(text)));
   }
   history.before(intro);
-  const newChat=button('＋  New chat',()=>{if(send.disabled)return;start();panel.classList.remove('jesus-nav-open');refresh();});
+  const newChat=button('＋  New chat',()=>{if(send.disabled)return;start();setMenu(false);refresh();});
   newChat.classList.add('jesus-new');
   rail.append(studio,newChat,element('h3','','Conversations'),list);
   const connect=document.createElement('dialog');connect.className='jesus-terminal jesus-files';connect.setAttribute('aria-label','Connect Metricool');
@@ -42,17 +47,16 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
   const groups={'Design & code':['AI coding','Track latest build','Review latest release','Project files','Terminal','Improvement bin','Research pins','Setup guides','Connection status'],
                 'Marketing':['Connect Metricool','Reel planner','Weekly posting schedule','My schedules','Schedule reel','Campaign results'],
                 'Create & research':['AI research','Research notebook','Create a form','Read an image','Create an image','Research the web'],
-                'Operations':['Command center','Direct PDS','Workspace lessons','Teach Jesus']};
+                'Operations':['Task approvals','Direct PDS','Workspace lessons','Teach Jesus']};
   for(const [group,labels] of Object.entries(groups)){
     const details=element('details','jesus-tool-group');
-    details.open=group==='Design & code';details.append(element('summary','',group));
-    for(const label of labels)details.append(button(label,()=>{panel.classList.remove('jesus-nav-open');tools[label]();}));
+    details.append(element('summary','',group));
+    for(const label of labels)details.append(button(label,()=>{setMenu(false);tools[label]();}));
     rail.append(details);
   }
-  const shortcuts=element('nav','jesus-quick-tools');shortcuts.setAttribute('aria-label','Chat workspace tools');
-  for(const [label,tool] of [['Files','Project files'],['Terminal','Terminal'],['Research','Research the web'],['Reels','Reel planner']])shortcuts.append(button(label,()=>tools[tool]()));
-  header.after(shortcuts);
-  rail.append(feedback);panel.append(rail);header.after(tip);
+  const suggestions=element('details','jesus-tool-group');
+  suggestions.append(element('summary','','Suggestions'),tip);
+  rail.append(suggestions,feedback);panel.append(rail);
   let serial=0;
   const active=()=>document.body.dataset.platform==='sdc' && !panel.hidden;
   async function refresh(){
@@ -68,7 +72,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
           const ticket=++serial;
           try{
             const chat=await fetchJSON('/doorks-assistant/jesus/chats/'+row.id);
-            if(active()&&ticket===serial&&!send.disabled){restore(chat);panel.classList.remove('jesus-nav-open');await refresh();}
+            if(active()&&ticket===serial&&!send.disabled){restore(chat);setMenu(false);await refresh();}
           }catch(error){feedback.textContent=error.message;}
         });
         if(row.id===current())item.setAttribute('aria-current','page');
@@ -83,6 +87,6 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
     }catch(error){if(active()&&stamp===serial)feedback.textContent=error.message;}
   }
   new MutationObserver(()=>{intro.hidden=!!history.childElementCount;}).observe(history,{childList:true});
-  new MutationObserver(()=>{if(active())refresh();else{serial++;panel.classList.remove('jesus-nav-open');list.replaceChildren();tip.hidden=true;}}).observe(panel,{attributes:true,attributeFilter:['hidden']});
+  new MutationObserver(()=>{if(active())refresh();else{serial++;setMenu(false);list.replaceChildren();tip.hidden=true;}}).observe(panel,{attributes:true,attributeFilter:['hidden']});
   return {refresh};
 };

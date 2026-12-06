@@ -225,7 +225,7 @@
     const voiceControls=document.createElement('div');voiceControls.className='moses-voice-inline';
     voiceControls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0';
     const micButton=document.createElement('button');
-    micButton.type='button';micButton.className='btn';micButton.textContent='🎙 Talk to Moses';
+    micButton.type='button';micButton.className='btn';
     const stopVoice=document.createElement('button');
     stopVoice.type='button';stopVoice.className='btn';stopVoice.textContent='■ Stop voice';
     const voiceStatus=document.createElement('small');voiceStatus.setAttribute('role','status');
@@ -783,13 +783,15 @@
           reply.append(actions);
         }
         if(workspace==='pds'&&r.guide_views?.length){
-          const menu=document.createElement('details'),title=document.createElement('summary');title.textContent='Open a workspace';menu.append(title);
+          const menu=document.createElement('details'),title=document.createElement('summary');title.textContent='Guide chapters';menu.append(title);
           for(const view of r.guide_views){
             const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=view.name;
             btn.onclick=()=>{if(!send.disabled&&thread===currentThread&&requestScope===window.MosesOffice613?.scopeToken())submitMosesTurn('Open '+view.key+' in chat');};
-            menu.append(btn);
+            const chapter=document.createElement('details'),name=document.createElement('summary');name.textContent=view.name;chapter.append(name);
+            for(const text of view.chapter||[view.guide]){const paragraph=document.createElement('p');paragraph.textContent=text;chapter.append(paragraph);}
+            btn.textContent='Open '+view.name;chapter.append(btn);menu.append(chapter);
           }
-          reply.append(menu);
+          const pdf=document.createElement('a');pdf.href='/doorks-assistant/pds/field-guide.pdf';pdf.target='_blank';pdf.rel='noopener';pdf.textContent='View field guide PDF';reply.append(menu,pdf);
         }
         if(r.form_options?.length&&workspace==='sdc'){
           const choices=document.createElement('div');choices.className='moses-review-actions';
@@ -1000,10 +1002,10 @@
       } finally {send.disabled=false;setMosesMode('idle');if(workspace==='sdc')jesusDesk.refresh();}
     }
     // SDC command center: persistent approval queue. No automatic task execution.
-    const commandBtn=document.createElement('button');commandBtn.type='button';commandBtn.className='btn';commandBtn.textContent='Command Center';
+    const commandBtn=document.createElement('button');commandBtn.type='button';commandBtn.className='btn';commandBtn.textContent='Task approvals';
     commandBtn.id='jesusCommandToggle';menu.append(commandBtn);
     const command=document.createElement('section');command.id='jesusCommandCenter';command.hidden=true;command.style.cssText='display:none;gap:10px;margin-top:12px;border-top:1px solid #e1e5e9;padding-top:12px';
-    const commandTitle=document.createElement('strong');commandTitle.textContent='SDC · Jesus Command Center';command.append(commandTitle);
+    const commandTitle=document.createElement('strong');commandTitle.textContent='Task approvals';command.append(commandTitle);
     const commandHint=document.createElement('p');commandHint.className='hint';commandHint.textContent='Jesus can use read-only SDC record summaries to prepare drafts. Approval records your decision; automatic execution is not enabled.';command.append(commandHint);
     const capability=document.createElement('select');capability.className='input';['Marketing','Sales','Operations','Accounting','Business Intelligence','Automation'].forEach(name=>{const option=document.createElement('option');option.value=name;option.textContent=name;capability.append(option)});command.append(capability);
     const taskTitle=document.createElement('input');taskTitle.className='input';taskTitle.placeholder='Task title';taskTitle.maxLength=160;command.append(taskTitle);
@@ -1049,6 +1051,7 @@
       draftsButton.hidden=document.body.dataset.platform!=='pds';fieldGuide.hidden=draftsButton.hidden;improveBin.hidden=draftsButton.hidden||currentUser?.role!=='office_admin';
       const isSDC=document.body.dataset.platform==='sdc';
       const name=assistantName();
+      centerButton.textContent=name+' Center';centerButton.hidden=currentUser?.role!=='office_admin'||!['sdc','pds'].includes(document.body.dataset.platform);
       teach.hidden=currentUser?.role!=='office_admin';change.hidden=!isSDC||teach.hidden;
       title.textContent=name;
       const launchLabel=Array.from(launch.childNodes).find(node=>node.nodeType===3 && /Moses|Jesus/.test(node.textContent));
@@ -1060,7 +1063,7 @@
       pendingButton.textContent='Review pending '+name+' actions';
       followButton.textContent=name+' · Follow-through';
       more.title='More '+name+' actions';more.setAttribute('aria-label',more.title);
-      if(!chatVoice.busy)micButton.textContent='🎙 Talk to '+name;
+      if(!chatVoice.busy && micButton.dataset.captureState==='idle')micButton.title=micButton.getAttribute('aria-label');
       input.placeholder='Message '+name;
       setMosesMode(panel.dataset.mode||'idle');
       commandBtn.style.display=isSDC?'':'none';
@@ -1146,7 +1149,7 @@
       if(!Array.isArray(bins))return;
       const origin=thread,scope=window.MosesOffice613?.scopeToken();
       const group=document.createElement('div');group.className='moses-review-actions';
-      for(const name of bins){const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=name;
+      for(const name of bins){const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=name.split(' / ').at(-1);button.title=name;
         button.onclick=()=>{if(thread===origin&&scope===window.MosesOffice613?.scopeToken())submitMosesTurn('Open conversation bin '+name);};group.append(button);}
       reply.append(group);
     }
@@ -1246,6 +1249,12 @@
       command.hidden=true;command.style.display='none';actionPanel.hidden=true;panel.classList.remove('moses-action-view');setMosesMode('idle');input.focus();
     }
     window.AssistantSwitch({fetchJSON,recent:()=>mosesTurns.slice(-4),thread:()=>thread,id:taskId,menu,panel,closeMenu:()=>menuOpen(false),user:()=>currentUser});
+    window.assistantCenters=window.AssistantCenters({fetchJSON,openChat:words=>{
+      if(panel.hidden)launch.click();
+      if(!send.disabled)submitMosesTurn(words);
+    }});
+    const centerButton=document.createElement('button');centerButton.type='button';centerButton.className='btn';
+    centerButton.onclick=()=>window.assistantCenters.open();menu.append(centerButton);
     const bins=document.createElement('button');bins.type='button';bins.className='btn';bins.textContent='Conversation bins';
     bins.onclick=()=>{menuOpen(false);submitMosesTurn('Show conversation bins');};menu.append(bins);
     const projectFiles=window.JesusFiles({fetchJSON,submit:submitMosesTurn,panel});
@@ -1269,7 +1278,7 @@
     };
     const jesusDesk=window.JesusWorkspace({panel,header,history,input,send,fetchJSON,current:()=>thread,restore:openSaved,start:()=>openSaved(null),
       tools:{'AI research':()=>submitMosesTurn('Show AI research'),'Review latest release':()=>submitMosesTurn('Review release latest'),'Research pins':()=>submitMosesTurn('Show research pins'),'Weekly posting schedule':()=>submitMosesTurn('Create a weekly posting schedule form'),'My schedules':()=>submitMosesTurn('Show posting schedules'),'Track latest build':()=>submitMosesTurn('Track build latest'),'Research notebook':()=>submitMosesTurn('Create a research notebook form'),'Setup guides':()=>submitMosesTurn('Show setup guides'),'Project files':()=>projectFiles.open(),'Reel planner':()=>submitMosesTurn('Create a reel planner form'),'Schedule reel':()=>submitMosesTurn('Create a reel publishing form'),'AI coding':()=>terminal.open(true),'Create a form':()=>{input.value='Create a form';send.click();},
-        'Research the web':()=>{input.value='Research on the web: ';input.focus();},'Create an image':()=>{input.value='Generate an image of ';input.focus();},'Terminal':()=>terminal.open(),'Read an image':()=>studioPhoto.click(),'Command center':()=>{if(command.hidden)commandBtn.click();},'Workspace lessons':()=>lessonsButton.click(),
+        'Research the web':()=>{input.value='Research on the web: ';input.focus();},'Create an image':()=>{input.value='Generate an image of ';input.focus();},'Terminal':()=>terminal.open(),'Read an image':()=>studioPhoto.click(),'Task approvals':()=>{if(command.hidden)commandBtn.click();},'Workspace lessons':()=>lessonsButton.click(),
         'Campaign results':()=>{input.value='Show Meta campaigns';send.click();},'Improvement bin':()=>{input.value='Show improvement bin';send.click();},'Teach Jesus':()=>teach.click(),
         'Direct PDS':()=>{input.value='PDS: ';input.focus();},'Connection status':()=>{input.value='Assistant setup';send.click();}}});
     syncMosesWorkspace();document.body.append(launch,panel);
@@ -2649,7 +2658,11 @@
     workspaceBody.innerHTML='<div class="card" style="max-width:1160px;margin:auto"><h2>Business Hub</h2><p class="hint">Documents, purchasing and business relationships. Numbered documents retain their existing workspace records and counters.</p><div id="businessHubActions"></div></div>';
     const openKind=(kind,newRecord=false)=>['customers','vendors'].includes(kind)&&!newRecord?renderWorkspaceDirectory(platform,kind):renderBusinessCollection(platform,kind,newRecord,()=>renderBusinessHub(platform));
     const docs=(type)=>renderWorkspaceEstimateInvoice(platform,false,()=>renderBusinessHub(platform),type);
+    if(platform==='sdc'){
+      el('businessHubActions').closest('.card').querySelector('.hint').remove();
+    }
     makeHubCards(el('businessHubActions'),[
+      ...(platform==='sdc'&&currentUser?.role==='office_admin'?[{icon:'▦',label:'Jesus Center',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
       {icon:'📝',label:'Generator',description:'Create or edit estimate and invoice records.',open:()=>renderWorkspaceEstimateInvoice(platform,true,()=>renderBusinessHub(platform))},
       {icon:'📁',label:'Document Library',description:'Search all saved library documents and upload or analyze new files.',open:()=>renderDocumentVault(platform,'',()=>renderBusinessHub(platform),'business')},
       {icon:'📋',label:'Estimates',description:'Review saved estimates and create a new estimate.',open:()=>docs('Estimate')},
@@ -4197,11 +4210,7 @@
       addSdc('sdcOfficeNav','Business Hub',()=>renderBusinessHub('sdc'));
       addSdc('sdcOfficeNav','Accounting Hub',()=>renderSdcAccounting());
       addSdc('sdcOfficeNav','Data Import',()=>renderAIDataImportCenter('sdc'));
-      addSdc('sdcDevelopmentNav','Jesus Command Center',()=>{
-        const panel=document.getElementById('workspaceMosesPanel');
-        if(panel?.hidden)document.getElementById('workspaceMosesBubble').click();
-        if(panel?.querySelector('#jesusCommandCenter')?.hidden)panel.querySelector('#jesusCommandToggle')?.click();
-      });
+      if(currentUser?.role==='office_admin')addSdc('sdcDevelopmentNav','Jesus Center',()=>window.assistantCenters.open());
       addSdc('sdcDevelopmentNav','Atlas Sales & Inquiries',()=>renderAtlasSales('inquiries'));
       addSdc('sdcDevelopmentNav','Sales & Reports',()=>{
         clearWorkspaceActions();setWorkspace('SDC — Sales & Reports');workspaceBody.replaceChildren();
@@ -20410,6 +20419,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       ...(canManagePurchases('pds')?[{icon:'📦',label:'Purchase Orders',description:'Track orders with suppliers.',open:()=>btnPO.click()}]:[]),
     ]);
     businessGroup('Directories & settings',[
+      ...(activePlatform==='pds'&&currentUser?.role==='office_admin'?[{icon:'▦',label:'Moses Center',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
       ...(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? [{
         icon:'▤',label:'Job Log',description:'Monthly dispatch numbers, callers and job details.',open:()=>renderPdsJobLog()
       }] : []),

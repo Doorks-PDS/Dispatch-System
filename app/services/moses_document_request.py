@@ -63,6 +63,22 @@ def party(text):
     return '' if value.casefold() in {'me','us','please','the customer','the supplier'} else value
 
 
+# A dictated site belongs to the draft, even when it arrives in the customer turn.
+SITE_REPLY = re.compile(
+    r"[,;]?\s+(?:(?:and\s+)?(?:it['’]s|it is|this is|that['’]s)\s+(?:(?:gonna|going to)\s+be\s+)?"
+    r"(?:for\s+|at\s+)?(?:their\s+|the\s+)?|at\s+(?:their\s+|the\s+)?|"
+    r"(?:the\s+)?(?:jobsite|site|location|address)\s*(?:is\s+|:\s*))"
+    r"(?P<address>\d+[A-Za-z-]*\s+.+?)(?:\s+location)?[.!? ]*$", re.I)
+
+
+def customer_site(fields):
+    value = fields.get("customer", "")
+    match = SITE_REPLY.search(value)
+    if match and value[:match.start()].strip(" ,"):
+        fields["customer"] = party(value[:match.start()])
+        fields["address"] = match["address"].strip(" ,.")
+
+
 def billing_reply(fields, text, wait):
     """Accept a party and a work description together, or in either order."""
     explicit_party = re.search(r"\b(?:customer|client|account)\s*(?:is\s+|:\s*)(.+)", text, re.I)
@@ -82,6 +98,7 @@ def billing_reply(fields, text, wait):
         name = party(parts[0])
         if name:
             fields['customer'] = name
+            customer_site(fields)
         if len(parts) == 2:
             fields['scope'] = parts[1].strip()
     elif wait == 'standalone_scope' and not NO_JOB.fullmatch(text.strip(' .?!')):

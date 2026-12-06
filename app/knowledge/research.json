@@ -1,0 +1,26 @@
+{
+  "Research and design / Knowledge graphs / Broad questions": {
+    "title": "From Local to Global (Edge et al., 2024)", "url": "https://arxiv.org/abs/2404.16130",
+    "finding": "On broad questions over the studied corpora, summaries of related groups gave the system better coverage than ordinary retrieval.",
+    "apply": "For 'where does our process break down?', group observations by intake, scheduling and billing. Follow each group back to examples. For a single SKU, start with the exact record.",
+    "test": "Compare direct search and grouped review on the same questions. Check missing categories, unsupported claims and source coverage."
+  },
+  "Research and design / Retrieval / Context selection": {
+    "title": "Lost in the Middle (Liu et al., 2024)", "url": "https://aclanthology.org/2024.tacl-1.9/",
+    "finding": "On the tested tasks, the placement of relevant information in a long input affected answer accuracy.",
+    "apply": "Retrieve a small, relevant selection. Keep the latest correction and active record clear. Preserve the full reference for inspection.",
+    "test": "Put the same correction at the start, middle and end of dictation. Compare the resulting customer, address, date and crew fields."
+  },
+  "Brand studio / Experiments / Recognition": {
+    "title": "Comparing Direct and Indirect Branding in Advertising (Hartnett et al., 2016)", "url": "https://doi.org/10.1016/j.ausmj.2015.12.002",
+    "finding": "In three studied categories, explicitly naming the brand often helped recall. Visual brand cues and text slogans also performed differently.",
+    "apply": "Test an Atlas reel with a legible brand name alongside its product demonstration. Compare it with an otherwise matched version using only the usual visual cues.",
+    "test": "Ask viewers which brand the reel was for before giving choices. Track attribution beside views. Check the result locally before changing the brand template."
+  },
+  "Field service / Hardware / Complete closer": {
+    "title": "LCN 4040XP series cut sheet", "url": "https://us.allegion.com/content/dam/allegion-us-2/web-files/lcn/information-documents/LCN_4040XP_Cut_Sheet_113110.pdf",
+    "finding": "The 4040XP family includes separately identified accessories, including the 4040XP-18 plate.",
+    "apply": "Match the requested item function as well as its code. A plate cannot fill a request for a complete closer.",
+    "test": "Request two complete closers against a fixture containing only mounting plates. Verify quantity two and an unresolved part match."
+  }
+}

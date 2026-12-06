@@ -1,0 +1,32 @@
+context|Single match|Only one saved record fits.|Use the unique match and show its identifying detail.
+context|Multiple matches|I see two that look almost identical.|List the distinguishing fields and ask which record the user meant.
+context|Missing detail|One piece of information is missing.|Identify the missing field and ask the one question that changes the next step.
+context|Conflicting records|The screen and the paperwork disagree.|Compare their source and revision before acting.
+context|Late correction|Wait, the last detail I gave you was wrong.|Apply the correction to the affected field and carry the remaining facts forward.
+context|Earlier answer|I gave you that information a minute ago.|Recover the previously confirmed value from this thread and check its reference.
+context|Partial result|We got halfway through and had to stop.|Identify the last completed step from its receipt and resume from there.
+context|Changed record|Somebody in the office edited it while we were talking.|Refresh the record and show what changed before applying a stale draft.
+context|Duplicate request|I hit the button twice because nothing happened.|Check the original request and its receipt before initiating another action.
+context|Role handoff|Someone else needs to finish it.|Identify the authorized next owner and hand off the reference and unresolved item.
+context|New information|Something came in after we prepared the first draft.|Compare the new evidence with the draft and highlight only the affected decision.
+context|Past versus present|That is what happened last time. Today is different.|Separate historical examples from current instructions and verify today's value.
+context|Example versus request|I was giving an example, not asking you to change that record.|Retain the example as context and identify the actual requested outcome.
+context|Unknown outcome|It was queued but I haven't seen a confirmation.|Check the latest receipt and report the unknown outcome explicitly.
+context|Narrow exception|This only applies to this one job.|Scope the exception to the current record and avoid promoting it to a lasting practice.
+context|Repeated pattern|We've run into the same issue on several jobs.|Compare distinct occurrences and propose a reusable lesson with an exception.
+intent|Locate|Where can I see what you're using?|Show the source record and why it matches.
+intent|Explain|Can you explain it to the person taking over?|State the decision, its evidence and the next owner's task in plain language.
+intent|Prepare|Can you get a draft ready for me?|Fill verified fields and identify open items before review.
+intent|Verify|How do we know this is the right one?|Check the distinguishing identifiers against the current record.
+intent|Trace|Walk backwards from where we ended up.|Trace the result to its source and list the intervening decisions.
+intent|Preview|Show me what it would look like first.|Present the proposed result and the exact impact for review.
+intent|Compare|What changed since the previous version?|Compare the same fields at both revisions and explain the material differences.
+intent|Resume|Can we pick this up where we stopped?|Restore the pending record and identify the last completed action.
+intent|Prioritize|Which part do you need me to decide first?|Surface the unresolved decision that blocks the next authorized step.
+intent|Summarize|I've got ten seconds. What's the status?|Give the verified state and one next action.
+intent|List exceptions|Which ones still need a person to look at them?|Return only unresolved or ambiguous items with a specific reason.
+intent|Check dependencies|What's holding this up?|Trace the earliest unmet prerequisite and identify who can supply it.
+intent|Review before sending|What exactly would the other person get?|Preview the content, intended audience and reference. Check authorization before sending.
+intent|Correct the draft|Fix the part I just pointed out.|Update the proposed field, preserve unrelated work and show the revised value.
+intent|Hand over|Leave enough detail for the next shift.|Record a concise handoff with references, outstanding question and owner.
+intent|Test a rule|Would that still work if it happened tomorrow?|Replay the case with the changed condition and compare expected and observed outcomes.

@@ -83,3 +83,56 @@ def pds_directory(request,catalog=None):
         if catalog is None:catalog=capabilities(request)
         sections.append("Office assistant tools\nSearchable records: "+", ".join(catalog.get("read_only_collections",[]))+".\nApproval actions: "+", ".join(catalog.get("existing_approval_actions",[]))+".")
     return "\n\n".join(sections)
+
+
+# Each chapter ends at an observable record or handoff within the selected role.
+CHAPTERS = {
+    "productivity": ("Define the period", "Start with the date range and the team you can view. Open the contributing entries. Compare equivalent periods and note missing forms before drawing a conclusion.", "Dates, job links and the underlying activity."),
+    "employee-activity": ("Trace the work", "Select an employee and date. Compare the recorded ticket, form, time card or sign-off to the activity entry. A missing entry leaves the activity unverified.", "Employee, date, record type and originating record."),
+    "job-log": ("Trace a job number", "Choose the month and read the newest entry first. Open its customer and dispatch. On intake, keep the automatically assigned number and reuse the contact unless a different person called it in.", "Monthly number, entered-by, caller and linked job."),
+    "estimates": ("Build a proposed scope", "Match the billing customer and service site separately. Carry the opening, proposed work, quantities and crew into the draft. Verify the complete item and selling price before preparing delivery.", "Customer ID, jobsite, catalog variant, scope and reviewed draft."),
+    "invoices": ("Bill completed visits", "Start with completion records. Break out each trip, technician count, time in and out, and materials used. Put future work on a recommendation. Confirm the AP recipient and customer reference.", "Visit dates, actual quantities, billing contact and delivery receipt."),
+    "orders": ("Order from the selected supplier", "Start with the supplier and its quote. Match the supplier's code, quantity and cost. At receiving, compare the slip with the ordered lines and leave shortages outstanding.", "Supplier, quote revision, PO, packing slip and remaining quantity."),
+    "parts": ("Identify the exact item", "Match manufacturer, full part number and function. Distinguish a complete closer from its arm or mounting plate. Keep supplier cost, customer price and any core return tied to the selected item.", "Catalog ID, supplier and exact variant."),
+    "suppliers": ("Trace a purchasing relationship", "Open the supplier profile before requesting a quote. Check its contacts, linked parts, quoted prices and existing orders. Keep earlier quote revisions available for comparison.", "Supplier ID, contact and referenced lines."),
+    "customers": ("Distinguish the people involved", "Match the billing company first. Identify the service site and on-site contact separately. Keep a different caller when supplied and verify the AP recipient on delivery.", "Billing account, jobsite, caller, on-site and delivery contacts."),
+    "documents": ("Recover a saved document", "Find the document by type, number and linked job. Confirm its date and version before reusing or emailing it. Preserve the original when preparing a revision.", "Document ID, job reference and current version."),
+    "door-records": ("Review one opening", "Choose the site, then the opening. Follow its job and completion links to see prior visits, symptoms and photos. Store new evidence against the actual opening and visit.", "Opening ID, visit, original form and attachments."),
+    "receipts": ("Submit a receipt", "Upload a legible image, review vendor, date, category and amounts, then check any job or PO allocation. Verify the saved receipt before uploading it again.", "Receipt reference, allocation and submission status."),
+    "timecard": ("Record the shift", "Review the work date, start, finish and lunch. Check overnight or multiple entries carefully. Verify the saved entry for that employee and date.", "Employee, date and saved time entry."),
+    "time-off": ("Request leave", "Select the leave type and dates, check for a duplicate, then submit. A submitted request and an approved absence have different scheduling implications.", "Request ID, dates and approval state."),
+    "receivables": ("Explain a balance", "Open the invoice behind the balance. Match payments and credits to that invoice, then check the due date and reminder eligibility.", "Invoice, payment references and remaining balance."),
+    "payables": ("Separate commitment from payment", "Trace a supplier amount back through the order, receiving and bill. Record the stage that the evidence supports before treating the obligation as settled.", "PO, receipt, bill and payment record."),
+    "bills": ("Match the supplier bill", "Check supplier, invoice number, amounts and line quantities against the PO and slip. Resolve partial receipts or duplicate references before a payment decision.", "Matched lines and unresolved differences."),
+    "tax": ("Explain a report figure", "Choose the reporting period and open the figure's supporting invoice lines. Review jobsite and line classifications. Flag incomplete records for the office.", "Period, invoice lines and recorded source values."),
+    "quickbooks": ("Resolve the queue", "Start with records needing review. Reuse approved mappings. Review unmatched items, prepare eligible records, then check Web Connector results before retrying.", "Saved item mapping, queue reference and connector response."),
+    "receptionist": ("Turn a call into a handoff", "Distinguish a service call, sales inquiry and voicemail. Capture callback, site, entrance and reported symptom. Check whether a matching open job exists and use the returned intake reference.", "Call, verified contact, intake reference and next owner."),
+    "technical": ("Choose a matching reference", "Read the manufacturer, model suffix, configuration and revision from the opening. Select the exact document and physical page. Preserve uncertainty when the reference describes a different assembly.", "Label photo, source title, revision and page."),
+}
+
+
+def chat_index(request):
+    views=available_views(request)
+    names=", ".join(row["name"] for row in views)
+    return ("PDS field guide\nStart with the job, site or opening. Follow its saved references through the visit, paperwork and handoff."
+            "\n\nChoose a chapter below for the steps, what to verify and its workspace.\n\n"+names)
+
+
+def guide_pdf(request):
+    from io import BytesIO
+    from xml.sax.saxutils import escape
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.units import inch
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, KeepTogether
+    buffer=BytesIO()
+    doc=SimpleDocTemplate(buffer,title="PDS field guide",leftMargin=.7*inch,rightMargin=.7*inch)
+    styles=getSampleStyleSheet()
+    content=[Paragraph("Priority Door Systems",styles["Title"]),Paragraph("Field guide",styles["Heading1"]),
+             Paragraph("Start with the job, site or opening and follow the linked evidence through the handoff.",styles["BodyText"])]
+    for view in available_views(request):
+        title,body,evidence=CHAPTERS[view["key"]]
+        content.append(KeepTogether([Paragraph(escape(view["name"]),styles["Heading2"]),
+          Paragraph(escape(title),styles["Heading3"]),Paragraph(escape(body),styles["BodyText"]),
+          Spacer(1,4),Paragraph("Check "+escape(evidence[0].lower()+evidence[1:]),styles["BodyText"])]))
+    doc.build(content)
+    return buffer.getvalue()

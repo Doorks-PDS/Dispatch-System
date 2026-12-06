@@ -1,0 +1,18 @@
+.assistant-center-sheet{box-sizing:border-box;position:fixed;inset:0 0 0 auto;margin:0;width:min(560px,96vw);height:100%;max-height:100dvh;max-width:100vw;padding:0;border:0;border-left:1px solid #cbd5d0;background:#fafcfb;color:#23352f;box-shadow:-15px 0 54px #162e302d;font:15px/1.5 system-ui}
+.assistant-center-sheet[open]{display:flex;flex-direction:column}
+.assistant-center-sheet::backdrop{background:#12272638}
+.assistant-center-sheet>header{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:16px 20px;background:#fff;border-bottom:1px solid #d8e1dd}
+.assistant-center-sheet h2,.assistant-center-sheet h3,.assistant-center-sheet p{margin:0}
+.assistant-center-sheet h2{font-size:21px}.assistant-center-sheet h3{font-size:16px;margin-bottom:5px}
+.assistant-center-body{display:flex;flex-direction:column;gap:14px;padding:18px 20px max(20px,env(safe-area-inset-bottom));min-height:0;overflow:auto;overscroll-behavior:contain}
+.assistant-center-body section,.assistant-center-body article,.assistant-center-form,.assistant-center-body label{display:grid;gap:7px;min-width:0}
+.assistant-center-body section{padding:12px;background:white;border:1px solid #d8e1dd;border-radius:10px}
+.assistant-center-body article{padding:8px 0;border-bottom:1px solid #d8e1dd}
+.assistant-center-body .btn{text-align:left;white-space:normal;overflow-wrap:anywhere}.assistant-center-search{display:flex;gap:6px}
+.assistant-center-body input,.assistant-center-body textarea{box-sizing:border-box;min-width:0;width:100%;padding:8px;border:1px solid #a9bab2;border-radius:7px;font:inherit}
+.assistant-center-body summary{cursor:pointer}.assistant-center-body small{color:#53675d}
+.assistant-center-sheet>[role=status]:not(:empty){padding:10px 20px;background:white}
+
+.assistant-center-body select{max-width:100%;min-height:40px;padding:6px;border:1px solid #a9bab2;border-radius:7px;background:#fff;color:inherit}
+.assistant-center-body [aria-live],.assistant-center-inbox{display:grid;gap:7px}
+.assistant-center-body a{overflow-wrap:anywhere}

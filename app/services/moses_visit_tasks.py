@@ -305,6 +305,8 @@ def standalone(request, task, message):
     if task.get("wait") in ("standalone_customer", "standalone_scope"):
         from app.services.moses_document_request import billing_reply
         billing_reply(d,message,task["wait"])
+    from app.services.moses_document_request import customer_site
+    customer_site(d)
     if not d.get("customer"):
         return ask(task, "standalone_customer", "What customer name should I put on the estimate?")
     if not d.get("scope"):

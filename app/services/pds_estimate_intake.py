@@ -24,8 +24,20 @@ def part_words(text):
     return {w.rstrip("s") for w in re.findall(r"[a-z]{3,}",text.casefold()) if w not in skip}
 
 
+def normalize_hardware(text):
+    # Keep finishes and explicit accessory suffixes. Only normalize an identifiable closer family.
+    return re.sub(r"\bLCN\s+4040[ -]?XP(?:s\b|\b)(?![-A-Z0-9])", "LCN 4040XP", text, flags=re.I)
+
+
+def quantity_before(scope,token):
+    prefix = scope[:re.search(r"(?<![\w-])"+re.escape(token)+r"(?![\w-])",scope).start()]
+    names = "zero one two three four five six seven eight nine ten".split()
+    amount = re.search(r"\b(\d+|"+"|".join(names[1:])+r")\s*(?:[x×]\s*|new\s+)?(?:lcn\s+)?$",prefix)
+    return (int(amount[1]) if amount[1].isdigit() else names.index(amount[1])) if amount else 1
+
+
 def catalog_selections(scope, rows):
-    scope = scope.casefold()
+    scope = normalize_hardware(scope).casefold()
     models = list(dict.fromkeys(re.findall(r"(?<![\w-])(?=[\w-]*\d)(?:[a-z]+-?\d+[a-z\d-]*|\d{2,}[a-z\d-]*)(?![\w-])", scope)))
     parts = [r for r in rows if r.get("id") and r.get("part_number") and not r.get("catalog_archived")
              and (r.get("item_type") or "part") == "part"]
@@ -42,12 +54,18 @@ def catalog_selections(scope, rows):
     for token in models:
         exact = [r for r in parts if model(r) == token]
         similar = exact or [r for r in parts if re.search(r"(?:^|[- ])" + re.escape(token) + r"(?:[a-z]|[- ]|$)", model(r))]
+        if token == "4040xp" and not exact and not re.search(r"\b(?:plates?|arms?|covers?|brackets?|springs?|screws?|shoes?)\b",scope):
+            # A series match alone also finds plates, covers and arms for that closer.
+            similar = [r for r in similar if re.match(r"^4040xp(?:[- ]|$)",model(r))
+                       and re.search(r"\bcloser\b",str(r.get("description","")),re.I)
+                       and not re.search(r"\b(?:plate|arm only|cover|bracket|screw|shoe)\b",str(r.get("description","")),re.I)
+                       and not re.match(r"^4040xp-\d",model(r))]
+            if not similar:
+                result.append(dict(term=token,qty=quantity_before(scope,token),exact=False,auto=False,options=[]))
+                continue
         if not similar:
             continue
-        preceding = scope[:re.search(r"(?<![\w-])"+re.escape(token)+r"(?![\w-])",scope).start()]
-        amount = re.search(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:[x×]\s*|new\s+)?$", preceding)
-        names = "zero one two three four five six seven eight nine ten".split()
-        quantity = (int(amount[1]) if amount[1].isdigit() else names.index(amount[1])) if amount else 1
+        quantity = quantity_before(scope,token)
         result.append({"term":token,"qty":quantity,"exact":len(exact)==1,
                        "auto":len(similar)==1 and corroborated(similar[0],requested),"options":[choice(r) for r in similar[:8]]})
     if not result and not models:
@@ -67,6 +85,10 @@ def catalog_selections(scope, rows):
 def review_details(request, card):
     scope = re.sub(r"\bfurniture (?:and )?install\b", "furnish and install", card["scope"], flags=re.I)
     scope = re.sub(r"\b(?:door|concealed|overhead) closure\b", lambda m: m[0][:-7] + "closer", scope, flags=re.I)
+    scope = normalize_hardware(scope)
+    scope = re.sub(r"^(?:we['’]re|we are)\s+(?:gonna|going to)\s+","",scope,flags=re.I)
+    if re.search(r"\bLCN 4040XP\b",scope,re.I):
+        scope = re.sub(r"\bfinish and install(?=\s+(?:(?:\d+|one|two|three|four|five|a|new)\s+)*LCN 4040XP\b)", "furnish and install",scope,flags=re.I)
     crm = getattr(request.app.state, "crm_store", None)
     accounts = crm.list_customers() if crm else []
     key = company_key(card["customer"])
@@ -116,6 +138,9 @@ def summary(card, details):
     if details.get("catalog_unavailable"):
         message.append("Parts catalog unavailable. Review parts and prices in the estimate.")
     for group in details["parts"]:
+        if not group["options"]:
+            message.append(f"Confirm the complete {group['term'].upper()} closer and price in the catalog (qty {group['qty']}).")
+            continue
         options = ", ".join(p["code"] for p in group["options"])
         message.append(("Catalog match: " if group["exact"] or group.get("auto") else "Review catalog options: ") + options)
     if not card.get("address"):

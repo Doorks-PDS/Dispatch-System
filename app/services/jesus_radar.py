@@ -19,6 +19,9 @@ SOURCES={
     "OpenAI SDK":"https://api.github.com/repos/openai/openai-python/releases?per_page=6",
     "Claude SDK":"https://api.github.com/repos/anthropics/anthropic-sdk-python/releases?per_page=6",
     "Grok SDK":"https://api.github.com/repos/xai-org/xai-sdk-python/releases?per_page=6",
+    "Stanford HELM":"https://api.github.com/repos/stanford-crfm/helm/releases?per_page=6",
+    "Datasette":"https://api.github.com/repos/simonw/datasette/releases?per_page=6",
+    "Vega-Lite":"https://api.github.com/repos/vega/vega-lite/releases?per_page=6",
     "arXiv cs.CL":"https://rss.arxiv.org/rss/cs.CL",
 }
 FOUNDATIONS=[
@@ -101,7 +104,7 @@ def fetch(source,url):
         if b"<!ENTITY" in body.upper():raise ValueError("Unexpected XML declaration")
         return [(str(item.findtext("{*}title") or ""),item.findtext("{*}link") or "",item.findtext("{*}pubDate") or "")
                 for item in ET.fromstring(body).findall(".//{*}item")][:150]
-    return [(str(r.get("name") or r["tag_name"])+" · "+str(r.get("body") or "")[:1000],r["html_url"],r.get("published_at",""))
+    return [(("(prerelease) " if r.get("prerelease") else "")+str(r.get("name") or r["tag_name"])+" · "+str(r.get("body") or "")[:1000],r["html_url"],r.get("published_at",""))
             for r in json.loads(body) if not r.get("draft")]
 
 
@@ -126,9 +129,14 @@ def refresh(directory,now=None):
                     cleaned=" ".join(description.split())
                     track=next((t for t in TRACKS if re.search(t[1],cleaned,re.I)),None)
                     if not track and name.startswith("arXiv"):continue
+                    source_tests = {
+                        "Stanford HELM":"Compare current and candidate models on the same project tasks, including a correction and an ambiguous match.",
+                        "Datasette":"Inspect the release for a relevant data-handling change and test it on a synthetic catalog before adopting it.",
+                        "Vega-Lite":"Compare an existing report and a prototype against the same grouped data, totals and labels.",
+                    }
                     entries[key]=dict(source=name,title=cleaned[:220],link=link.replace("http://arxiv.org","https://arxiv.org"),
                                       published=published,seen=now.isoformat(),topic=track[0] if track else "SDK update",
-                                      test=track[2] if track else "Check the release notes for a change relevant to a connected tool and replay its current workflow.")
+                                      test=source_tests.get(name) or (track[2] if track else "Check the release notes for a change relevant to a connected tool and replay its current workflow."))
                 checks[name]={"ok":now.isoformat(),"status":"checked"}
             except (httpx.HTTPError,ValueError,ET.ParseError,KeyError,TypeError):
                 checks[name]={**checks.get(name,{}),"status":"unavailable"}
@@ -184,3 +192,37 @@ def assessment(cases):
     n=len(cases)
     status=("Investigate the regressions." if regressed else "Recommend a reviewed change." if n>=5 and improved else "Collect more evidence.")
     return f"{n} distinct paired cases · {improved} improved · {regressed} regressed. {status}"
+
+
+# Feed items are leads. A reviewed lesson or measured trial records any local conclusion.
+SOURCE_BINS = {
+    "Stanford HELM": "Research library / AI systems / Compare models",
+    "Datasette": "Research library / Engineering / Import preview and recovery",
+    "Vega-Lite": "Research library / Data analysis / Explain a metric",
+}
+TRACK_BINS = {
+    "Search and memory": "Research library / Synthesis / Connect findings",
+    "Tool reliability": "Research library / AI systems / Choose a tool",
+    "Software development": "Research library / Engineering / Turn a failure into a test",
+    "Creative production": "Research library / Creative production / Readable captions",
+    "Research": "Research library / Evidence / Transfer to local work",
+}
+
+
+def intake_view(directory,query="",offset=0):
+    state=jesus_pins.read(path(directory))
+    checks=state.get("sources",{})
+    terms=jesus_pins.terms(query)
+    results=[]
+    for key,row in candidates(state).items():
+        if terms and not terms & jesus_pins.terms(" ".join([row["title"],row["source"],row["topic"]])):
+            continue
+        origin=row["source"]
+        dest=SOURCE_BINS.get(origin) or TRACK_BINS.get(row["topic"]) or TRACK_BINS.get(origin)
+        dest=dest or "Research library / Discovery / Track a release"
+        results.append(dict(id=key,path=dest,source=origin,title=row["title"],url=row["link"],
+                       published=row["published"],seen=row["seen"],test=row["test"],seed=not row["seen"]))
+    results.sort(key=lambda row:(row["seen"],row["published"],row["id"]),reverse=True)
+    return dict(items=results[offset:offset+8],count=len(results),offset=offset,
+                checks=[dict(name=name,status=checks.get(name,{}).get("status","awaiting first check"),
+                             last_success=checks.get(name,{}).get("ok","")) for name in SOURCES])

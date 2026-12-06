@@ -42,6 +42,13 @@ def observe(request, payload):
             data["recent"] = (data["recent"]+[key])[-512:]
         data["counts"][topic] = data["counts"].get(topic, 0)+1
         atomic_write_text(path,json.dumps(data))
+    if data["counts"][topic]>=2:
+        from app.services.assistant_center import propose
+        paths={"ticket":"Dispatch / Visits / Open Work","schedule":"Dispatch / Board / Stop order",
+               "document":"Business / Estimates / Scope","part":"Purchasing / Catalog / Item identity",
+               "dialogue":"Dialogue / Corrections / Last instruction"}
+        title,rule=TOPICS[topic]
+        propose(request,workspace,paths[topic],title,rule,"Repeated workflow correction")
 
 
 def suggestions(request):
@@ -80,15 +87,55 @@ def conversational(request, payload):
     if workspace not in {"sdc","pds"}:
         return None
     text = payload.message.strip()
+    lookup=re.fullmatch(r"(?:search|look (?:in|through)|check|consult) (?:the |our |my )?(?:research |knowledge |conversation )?bins? (?:about |for |on )?(.{2,500})",text,re.I|re.S)
+    if lookup:
+        from app.services.assistant_memory import recall
+        hits=recall(request,query=lookup[1])[:3]
+        lines=[]
+        paths=[]
+        for hit in hits:
+            if hit["bin"] in paths:
+                continue
+            paths.append(hit["bin"])
+            parts=[hit["bin"],hit["guidance"]]
+            if hit.get("finding"):
+                parts.append("Source finding · "+hit["finding"])
+            if hit.get("source"):
+                parts.append(hit["source"])
+            for link in hit.get("connections",[])[:1]:
+                parts.append("Connected through "+" → ".join(step["path"] for step in link["trail"]))
+                parts.extend(step["reason"] for step in link["trail"])
+                parts.append(link["guidance"])
+                if link.get("source"):parts.append(link["source"])
+                paths.append(link["bin"])
+            lines.append("\n".join(parts))
+        return dict(workspace=workspace,answer="\n\n".join(lines) or "I couldn't find a matching bin.",
+                    conversation_bins=list(dict.fromkeys(paths)),navigation=[],read_only=True)
     if text.casefold().rstrip(".!?") in {"show conversation bins","open conversation bins"}:
         from app.services.assistant_memory import recall
         bins=recall(request)["available"]
         return {"workspace":workspace,"answer":"Choose a conversation bin.","conversation_bins":list(bins),"navigation":[]}
     if text.casefold().startswith("open conversation bin "):
         from app.services.assistant_memory import recall
-        rows=recall(request,text[len("open conversation bin "):].strip())
-        if isinstance(rows,list):
-            return {"workspace":workspace,"answer":"\n\n".join(row["situation"]+"\n"+row["guidance"] for row in rows),"navigation":[]}
+        from app.services import assistant_knowledge as graph
+        from app.services.assistant_memory import catalog
+        topic=text[len("open conversation bin "):].strip()
+        roots=catalog(request)
+        nodes=graph.outline(workspace,[key for key,rows in roots.items() for row in rows])
+        if topic in nodes:
+            rows=recall(request,topic)[:3]
+            info=graph.details(workspace,topic)
+            answer=[topic+" · "+str(nodes[topic])+" references and practice cases"]
+            if info.get("guidance"):answer.append(info["guidance"])
+            answer.extend(row["situation"]+"\n"+row["guidance"] for row in rows)
+            if info.get("source"):answer.append(info["source"]["url"])
+            from app.services.assistant_links import network
+            from app.services.assistant_memory import note_rows
+            linked=network(workspace,note_rows(request)).get(topic,{})
+            if linked:
+                answer.append("Connected bins\n"+"\n".join(key+" · "+why for key,why in list(linked.items())[:4]))
+            return {"workspace":workspace,"answer":"\n\n".join(answer),
+                    "conversation_bins":list(dict.fromkeys(graph.children(nodes,topic)+list(linked))),"navigation":[]}
     if workspace=="pds" and text.lower().rstrip(".?!") in {"show improvement bin","open improvement bin","show the improvement bin"}:
         if request.state.auth_role != "office_admin":
             from fastapi import HTTPException
@@ -98,8 +145,9 @@ def conversational(request, payload):
             row["title"]+" · "+(row.get("evidence") or f'{row["count"]} possible corrections.')+"\n"+row["proposal"] for row in rows
         ) or "No PDS workflow corrections have been flagged yet."}
     if workspace=="pds" and re.fullmatch(r"(?:(?:show|open|explain|walk me through)(?: me)? (?:the )?)?(?:pds|doorks|dorks) (?:field guide|guide|capabilities)[?.! ]*",text,re.I):
-        from app.services.assistant_guides import pds_directory, available_views
-        return {"workspace":workspace,"read_only":True,"answer":pds_directory(request),"guide_views":available_views(request),"navigation":[]}
+        from app.services.assistant_guides import chat_index, available_views, CHAPTERS
+        return {"workspace":workspace,"read_only":True,"answer":chat_index(request),
+                "guide_views":[dict(v,chapter=CHAPTERS[v["key"]]) for v in available_views(request)],"navigation":[]}
     if re.fullmatch(r"(?:(?:show|open)(?: me)? (?:the )?)?(?:commercial door|business|receptionist) (?:field )?guide[?.! ]*",text,re.I):
         from app.services.assistant_guides import HARDWARE,BUSINESS
         from app.services.assistant_playbook import FIELD

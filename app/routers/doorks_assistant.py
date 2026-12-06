@@ -2825,3 +2825,73 @@ async def upload_chat_file(request: Request, thread: str = Form(...), file: Uplo
 def download_chat_file(file_id: str, request: Request):
     meta, dest = chat_files.read(request, file_id, office_review=True)
     return FileResponse(dest / "original", filename=meta["name"], media_type=meta["mime"], headers={"Cache-Control":"private, no-store"})
+
+
+from app.services import assistant_center
+
+
+@router.get("/knowledge/{platform}/browse")
+def knowledge_browse(platform: str, request: Request, path: str="", q: str="", offset: int=0):
+    return assistant_center.browse(request,platform,path,q[:500],offset)
+
+
+@router.post("/knowledge/{platform}/interpret")
+def knowledge_interpret(platform: str, idea: assistant_center.Idea, request: Request):
+    return assistant_center.organize(request,platform,idea)
+
+
+@router.post("/knowledge/{platform}/save")
+def knowledge_save(platform: str, note: assistant_center.Note, request: Request):
+    return assistant_center.apply(request,platform,note)
+
+
+@router.post("/knowledge/{platform}/move")
+def knowledge_move(platform: str, change: assistant_center.Move, request: Request):
+    return assistant_center.move(request,platform,change)
+
+
+@router.get("/pds/field-guide.pdf")
+def field_guide_pdf(request: Request):
+    if allowed(request)!="pds":raise HTTPException(403,"Open the PDS workspace.")
+    from app.services.assistant_guides import guide_pdf
+    return Response(content=guide_pdf(request),media_type="application/pdf",
+                    headers={"Content-Disposition":'inline; filename="PDS-field-guide.pdf"',"Cache-Control":"private, no-store"})
+
+@router.post("/knowledge/{platform}/suggestions/{key}/accept")
+def accept_suggestion(platform: str, key: str, note: assistant_center.Note, request: Request):
+    return assistant_center.decide(request,platform,key,True,note)
+
+
+@router.post("/knowledge/{platform}/suggestions/{key}/dismiss")
+def dismiss_suggestion(platform: str, key: str, request: Request):
+    return assistant_center.decide(request,platform,key,False)
+
+@router.get("/knowledge/{platform}/route")
+def knowledge_route(platform: str, start: str, destination: str, request: Request):
+    return assistant_center.route(request,platform,start,destination)
+
+@router.get("/knowledge/sdc/research-intake")
+def knowledge_research_intake(request: Request, q: str="", offset: int=0):
+    assistant_center.access(request,"sdc")
+    from app.services.jesus_radar import intake_view
+    return intake_view(request.app.state.data_dir,q[:500],max(0,offset))
+
+
+class ResearchTrial(BaseModel):
+    project: str = Field(min_length=1,max_length=40)
+    research_id: str = Field(pattern=r"^[0-9a-f]{12}$")
+
+
+@router.post("/knowledge/sdc/start-trial")
+def start_research_trial(trial: ResearchTrial, request: Request):
+    assistant_center.access(request,"sdc")
+    from app.services.jesus_radar import start_trial
+    return {"receipt":start_trial(request,trial.project,trial.research_id)}
+
+
+@router.get("/knowledge/{platform}/paths")
+def knowledge_paths(platform: str, request: Request):
+    assistant_center.access(request,platform)
+    from app.services import assistant_knowledge, assistant_memory
+    notes=assistant_memory.note_rows(request)
+    return {"paths":sorted(assistant_knowledge.outline(platform,[p for _,p,_,_ in notes]))}
