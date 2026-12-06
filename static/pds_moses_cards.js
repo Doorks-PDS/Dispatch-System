@@ -75,6 +75,11 @@
       if(!spec.section)return;
       const host=document.getElementById('workspaceBody');
       const open=()=>{
+        if(spec.nav==='navDataCenter'){
+          const tab=Array.from(host.querySelectorAll('.pds-data-center-tabs button')).find(b=>b.textContent.trim()===spec.section);
+          if(tab){tab.click();return true;}
+          return false;
+        }
         const card=Array.from(host.querySelectorAll('#pdsBusinessCards button,#pdsAcctHubCards button')).find(b=>
           b.querySelector('span:first-child>span:last-child')?.textContent.trim()===spec.section);
         if(card){card.click();return true;}

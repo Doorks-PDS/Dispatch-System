@@ -15,3 +15,9 @@ def is_hybrid(request):
 
 def may_purchase(request, platform):
     return getattr(request.state, "auth_role", None) in {"office", "office_admin"} or (platform == "pds" and is_hybrid(request))
+
+
+def require_job_author(role):
+    from fastapi import HTTPException
+    if role not in {"office_admin", "office", "lead", "hybrid"}:
+        raise HTTPException(403, "A lead, hybrid or office account is required to create a job.")

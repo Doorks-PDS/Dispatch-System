@@ -33,8 +33,6 @@ def _document_permission(request: Request, x_api_key: Optional[str], kind: str, 
         return role
     if action in ('create', 'edit') and role == 'lead' and kind in ('estimate', 'invoice'):
         return role
-    if action in ('create', 'edit') and role == 'tech' and kind in ('estimate', 'invoice'):
-        return role
     raise HTTPException(403, f'{role} cannot {action} {kind or "this document"}s')
 
 
@@ -555,6 +553,9 @@ def save_materials_deposit(request: Request, number: str, payload: DepositReview
 def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'estimate')
     data = payload.model_dump()
+    actor = getattr(request.state, "auth_user", None) or {}
+    if isinstance(actor, dict) and actor.get("id"):
+        data["created_by_id"] = actor["id"]
     data["platform"] = request.session.get("active_platform", "pds")
     item = _store(request).create_pdf("estimate", data)
     return {"ok": True, "doc": _doc_response(item)}
@@ -579,6 +580,9 @@ def remaining_lines(request: Request, number: str, x_api_key: Optional[str] = He
 def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'invoice')
     data = payload.model_dump(exclude={"reference","external_estimate_id","source_estimate_number"})
+    actor = getattr(request.state, "auth_user", None) or {}
+    if isinstance(actor, dict) and actor.get("id"):
+        data["created_by_id"] = actor["id"]
     data["platform"] = request.session.get("active_platform", "pds")
     from app.services.file_transaction import file_transaction
     with file_transaction(_store(request).index_path):

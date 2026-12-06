@@ -525,6 +525,7 @@ class DocumentsStore:
             "path": str(path),
             "job_id": str(payload.get("job_id") or ""),
             **({"platform": payload["platform"]} if payload.get("platform") else {}),
+            **({"created_by_id": payload["created_by_id"]} if payload.get("created_by_id") else {}),
             "customer": str(payload.get("customer") or ""),
             "customer_id": str(payload.get("customer_id") or ""),
             "address": str(payload.get("address") or ""),

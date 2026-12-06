@@ -315,7 +315,9 @@ def promote_legacy_job(
     desk_key = ""
     if request.session.get("active_platform") == "pds":
         from app.routers.pds_scheduling import _identity
-        user, _ = _identity(request)
+        from app.services.pds_roles import require_job_author
+        user, role = _identity(request)
+        require_job_author(role)
         editor = editor_fields(request)
         payload.update(pds_register=True, created_by=user["id"], created_by_name=editor.get("last_modified_by_name",""))
         if intake_id:

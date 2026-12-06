@@ -33,7 +33,7 @@ def apply(task, edits, request):
     draft = card(task)
     if not draft or not edits or set(edits) - set(draft["values"]):
         raise HTTPException(409,"Reopen the current draft before editing.")
-    if task["kind"] == "reception_intake" and request.state.auth_role not in {"office","office_admin"}:
+    if task["kind"] == "reception_intake" and request.state.auth_role not in {"office","office_admin","lead","hybrid"}:
         raise HTTPException(403,"Office access required.")
     normalized = {key:value.strip() for key,value in edits.items()}
     for key,value in normalized.items():

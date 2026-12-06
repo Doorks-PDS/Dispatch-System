@@ -53,8 +53,10 @@ def test_technician_proposes_but_cannot_send_or_read_office_queue(tmp_path,monke
     assert exc.value.status_code==403
     with pytest.raises(HTTPException) as exc:documents._document_permission(req,None,'purchase_order','create')
     assert exc.value.status_code==403
-    assert documents._document_permission(req,None,'estimate','create')=='tech'
-    assert documents._document_permission(req,None,'invoice','edit')=='tech'
+    for kind, action in (("estimate","create"), ("invoice","edit")):
+        with pytest.raises(HTTPException) as exc:
+            documents._document_permission(req, None, kind, action)
+        assert exc.value.status_code == 403
 
 
 def test_lead_unchanged_but_cannot_approve_tech_draft(tmp_path,monkeypatch):

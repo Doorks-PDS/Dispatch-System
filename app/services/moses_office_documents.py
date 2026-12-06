@@ -17,13 +17,36 @@ def exact_words(message, instructions):
     return {key:value.strip() for key,value in result.items() if isinstance(value,str) and value.strip() and value in message}
 
 
-def invoice_fields(m):
+def spoken_labor(message):
+    """Return one explicit duration, or ask when several figures could be billed."""
+    text = digits(message).replace("half an hour", "0.5 hours").replace("a quarter of an hour", "0.25 hours")
+    if re.search(r"\d\s*/\s*\d|[½¼¾]|\b(?:about|roughly|approximately)\s+\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?)", text):
+        return None, True
+    for words, count in (("forty-five", "45"), ("forty five", "45"), ("thirty", "30"), ("fifteen", "15")):
+        text = re.sub(r"\b" + words + r"(?= minutes?\b)", count, text)
+    text = re.sub(r"\ban? hour\b", "1 hour", text)
+    text = re.sub(r"(\d+) and a half hours?\b", lambda m: f"{int(m[1]) + .5} hours", text)
+    text = re.sub(r"(\d+) hours? and a half\b", lambda m: f"{int(m[1]) + .5} hours", text)
+    if re.search(r"\b\d+(?:\.\d+)?\s*(?:to|through|or|[-–])\s*\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?)\b", text):
+        return None, True
+    durations = list(re.finditer(r"(?<![\w.-])(\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?)\b", text))
+    if len(durations) == 2:
+        first, second = durations
+        if first[2].startswith("h") and second[2].startswith("m") and re.fullmatch(r"\s*(?:and\s+)?", text[first.end():second.start()]):
+            return float(first[1]) + float(second[1])/60, False
+    if len(durations) > 1:
+        return None, True
+    if durations:
+        amount, unit = durations[0].groups()
+        return float(amount) / (60 if unit.startswith("m") else 1), False
+    assigned = re.search(r"\b(?:labor\s+)?hours?\s*(?:to|is|are|[:=])\s*(\d+(?:\.\d+)?)\b", text)
+    return (float(assigned[1]) if assigned else None), False
+
+
+def invoice_fields(m, hours):
     patch = {}
-    hours = re.search(COUNT + r"\s*(?:hours?|hrs?)\b",m,re.I)
-    if not hours:
-        hours = re.search(r"\b(?:labor\s+)?hours?\s*(?:to|is|are|[:=])\s*"+COUNT,m,re.I)
-    if hours:
-        patch["labor_hours"] = float(digits(hours[1]))
+    if hours is not None:
+        patch["labor_hours"] = hours
     terms = re.search(r"\b(net\s*\d+|due on receipt)\b",m,re.I)
     if terms:
         patch["terms"] = terms[1]
@@ -92,6 +115,17 @@ def order_fields(request, t, message):
 def advance(request,t,message,job,commit):
     kind = t["kind"]
     handoff = kind == "purchase_order" and request.state.auth_role != "office_admin"
+    if kind == "invoice" and request.state.auth_role in {"lead","hybrid","office"}:
+        from app.services.pds_document_queue import eligible
+        if not job or not eligible(job,kind):
+            t["finished"]=True
+            return "Which completed job is ready to invoice?" if not job else f"Job #{job['job_number']} is still {job.get('status')}. Complete the visit before preparing the invoice."
+        hours, ambiguous = spoken_labor(message)
+        t["fields"].update(invoice_fields(message, hours))
+        if ambiguous:
+            return ask(t, "labor_hours", "What exact labor time should go on this invoice?")
+        t.update(finished=True, invoice_editor=job["id"])
+        return f"Open the invoice helper for #{job['job_number']} to review the completion form, parts and labor."
     if handoff:
         if (request.session.get("active_platform") != "pds" or not request.state.auth_user
                 or not may_purchase(request, "pds")):
@@ -124,7 +158,10 @@ def advance(request,t,message,job,commit):
         if question:
             return ask(t,"supplier",question)
     else:
-        patch=invoice_fields(message)
+        hours, ambiguous = spoken_labor(message)
+        if ambiguous:
+            return ask(t, "labor_hours", "What exact labor time should go on this invoice? You can say “one hour and fifteen minutes.”")
+        patch=invoice_fields(message, hours)
         if not patch and not t.get("existing") and not fields:
             spoken=exact_words(message,"Extract only an explicit report of completed work as completed_work, including limitations. Exclude instructions to Moses. Do not convert proposed work to completed work.")
             if spoken.get("completed_work"):

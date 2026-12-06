@@ -112,8 +112,10 @@ def _guard(request, kind=None):
     role = getattr(request.state, 'auth_role', None)
     if request.session.get('active_platform') != 'pds' or role not in ('office_admin', 'office', 'lead', 'tech'):
         raise HTTPException(403, 'PDS workspace document access required')
-    if role == 'tech' and kind is not None and kind not in ('estimate', 'invoice'):
-        raise HTTPException(403, 'Technicians may email estimates and invoices only')
+    if kind == 'purchase_order':
+        from app.services.pds_roles import may_purchase
+        if not may_purchase(request, 'pds'):
+            raise HTTPException(403, 'PDS purchasing access required.')
 
 
 def _actor(request):

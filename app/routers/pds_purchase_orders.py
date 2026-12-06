@@ -317,6 +317,12 @@ def _create_moses_order(payload, request, actor):
         return {**deepcopy(record), 'moses_replayed': False}
 
 
+def _visible_order(request, item):
+    if request.state.auth_role in {"office", "office_admin"}:
+        return item
+    return {key: value for key, value in item.items() if key not in {"payment_status", "invoice_reference"}}
+
+
 @router.get('')
 def list_orders(request: Request):
     _guard(request)
@@ -327,7 +333,7 @@ def list_orders(request: Request):
         if desktop.uses_desktop_numbers(request.app.state.data_dir):
             for item in items:
                 item['desktop_number_pending'] = not bool(item.get('quickbooks_number'))
-        return {'items': items}
+        return {'items': [_visible_order(request, item) for item in items]}
 
 @router.get('/{record_id}/document.pdf')
 def order_pdf(record_id: str, request: Request):
@@ -411,7 +417,7 @@ def create_order(payload: POInput, request: Request):
         # The job's po_number is the CUSTOMER purchase-order reference.
         # A supplier PO is linked through this record's verified job_id and
         # work_order, never by overwriting the customer's reference.
-        return record
+        return _visible_order(request, record)
 
 def link_new_intake(request, fields, request_key, save_ticket):
     """Claim exactly one existing order. Retrying finishes an interrupted ticket-to-PO link."""
@@ -489,7 +495,7 @@ def update_order(record_id: str, payload: POInput, request: Request):
                 # created_by / created_by_id / created_at are immutable, including for legacy POs.
                 _write(records, items)
                 _finish_order_transition(request, records, items, item)
-                return item
+                return _visible_order(request, item)
         raise HTTPException(404, 'Purchase order not found')
 
 # Phase 2R-E: independent supplier profiles; existing PO records are never migrated.

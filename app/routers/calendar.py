@@ -245,7 +245,10 @@ def _site_billing_email(request, value):
 
 @router.post("/jobs")
 def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
+    if request.session.get("active_platform", "pds") == "pds":
+        from app.services.pds_roles import require_job_author
+        require_job_author(getattr(request.state, "auth_role", None) or role)
     _site_billing_email(request,payload.invoice_email)
     from app.routers import pds_scheduling as scheduling
     from app.routers import pds_purchase_orders as orders

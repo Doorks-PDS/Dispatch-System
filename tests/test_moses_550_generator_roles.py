@@ -22,20 +22,16 @@ def signed(role, tmp_path):
     )
 
 
-def test_technician_can_create_and_edit_estimates_and_invoices_but_never_purchase_orders(tmp_path):
-    req=signed('tech',tmp_path)
-    for kind in ('estimate','invoice'):
-        for action in ('create','edit'):
-            assert documents._document_permission(req,None,kind,action)=='tech'
-        with pytest.raises(HTTPException) as exc:
-            documents._document_permission(req,None,kind,'delete')
-        assert exc.value.status_code==403
+def test_technician_document_access_is_read_only(tmp_path):
+    req = signed('tech', tmp_path)
+    for kind in ('estimate', 'invoice', 'purchase_order'):
+        for action in ('create', 'edit', 'delete'):
+            with pytest.raises(HTTPException) as exc:
+                documents._document_permission(req, None, kind, action)
+            assert exc.value.status_code == 403
     with pytest.raises(HTTPException) as exc:
-        documents._document_permission(req,None,'purchase_order','create')
-    assert exc.value.status_code==403
-    email_service._guard(req,'invoice')
-    email_service._guard(req,'estimate')
-    with pytest.raises(HTTPException):email_service._guard(req,'purchase_order')
+        email_service._guard(req, "purchase_order")
+    assert exc.value.status_code == 403
 
 
 def test_technician_sees_native_invoice_and_estimate_but_no_other_docs(tmp_path):

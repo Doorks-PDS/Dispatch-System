@@ -76,9 +76,11 @@ def test_create_spoken_service_job_keeps_explicit_fields(office,monkeypatch):
     c=Conversation(req)
     msg="Create a new job for tomorrow, Remedy Medical Properties. Job number 1226-95. The address is 225 East Second Avenue, Escondido, California 92025. The contact is Veronica. The job description is Building two urgent care doors. The exit device sticks."
     answer=c.send(msg)
-    assert all(v in answer for v in ["1226-95","Remedy Medical Properties","Veronica","The exit device sticks","confirm"]),answer
+    assert all(v in answer for v in ["Remedy Medical Properties","Veronica","The exit device sticks","confirm"]),answer
     c.send("yes")
-    row=req.app.state.calendar_store.get_by_job_number("1226-95")
+    row=next(job for job in req.app.state.calendar_store.list_jobs() if job.get("customer")=="Remedy Medical Properties")
+    assert row["job_number"] and row["job_number"]!="1226-95"
+    assert row["job_notes"]=="Building two urgent care doors. The exit device sticks"
     assert row["date"]=="2026-12-03" and row["contact"]=="Veronica"
 
 

@@ -323,31 +323,13 @@ def test_proposal_followup_and_provider_receipt(ctx, monkeypatch):
     assert chat.chat(receipts, r)["answer"] == answer and len(calls) == 1
 
 
-def test_technician_estimate_and_office_send_review(ctx, monkeypatch):
-    r, job = ctx
-    for k, v in {
-        "MOSES_EMAIL_PROVIDER": "resend",
-        "RESEND_API_KEY": "offline",
-        "MOSES_DOCUMENTS_FROM": "writer@example.test",
-        "MOSES_PDS_ESTIMATES_REPLY_TO": "dispatch@example.test",
-        "MOSES_PDS_DOCUMENT_SEND_ENABLED": "true",
-    }.items():
-        monkeypatch.setenv(k, v)
-    r.state.auth_role = "tech"
-    r.state.auth_user = {"id": "u-d", "name": "Drew Hill"}
-    c = Conversation(r, job["id"])
-    assert "work" in c.send("Build this estimate").lower()
-    c.send("Adjust the bottom pivot")
-    summary = c.send(
-        "no parts, single technician, 1 hour, no trips, no fuel, no freight, tax 7.75%"
-    )
-    assert "total $175.00" in summary.lower(), summary
-    assert "Saved estimate" in c.send("yes")
-    assert "office review" in c.send("Send this proposal")
-    r.app.state.calendar_store.update_job(job["id"], {"assigned_employee_ids": []})
-    assert "job number you can access" in Conversation(r, job["id"]).send(
-        "Build this estimate"
-    )
+def test_technician_estimate_request_points_to_field_forms(ctx):
+    request, job = ctx
+    request.state.auth_role = "tech"
+    request.state.auth_user = {"id": "u-d", "name": "Drew Hill"}
+    reply = Conversation(request, job["id"]).send("Build this estimate")
+    assert "completion or recommendation form" in reply
+    assert not request.app.state.documents_store.list_documents()
 
 
 def test_unfamiliar_phrasing_can_prepare_but_not_approve(ctx, monkeypatch):

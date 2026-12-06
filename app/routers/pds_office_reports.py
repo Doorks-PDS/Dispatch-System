@@ -73,10 +73,18 @@ def sales_tax_csv(request: Request, period: str = "month", month: str = "", year
                                                                 "Cache-Control": "no-store"})
 
 
+@router.get("/my-activity")
+def my_activity(request: Request, month: str, response: Response):
+    from app.services.pds_field_activity import report
+    response.headers["Cache-Control"] = "private, no-store"
+    return report(request, month)
+
+
 @router.get("/employee-activity")
 def employee_activity(request: Request, month: str, response: Response = None):
     if response is not None:
         response.headers['Cache-Control'] = 'private, no-store'
+    _office(request)
     from app.services.pds_employee_work import report
     return report(request, month)
 

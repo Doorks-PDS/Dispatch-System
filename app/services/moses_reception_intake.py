@@ -86,8 +86,8 @@ def correction(message):
 
 def advance(request, task, message, confirm):
     user=request.state.auth_user or {}
-    if not user.get("id") or request.state.auth_role not in {"office","office_admin"} or request.session.get("active_platform")!="pds":
-        raise HTTPException(403,"PDS office access is required for reception intake.")
+    if not user.get("id") or request.state.auth_role not in {"office","office_admin","lead","hybrid"} or request.session.get("active_platform")!="pds":
+        raise HTTPException(403,"A PDS lead, hybrid or office account is required for dispatch intake.")
     fields=task["fields"]
     from app.services import moses_schedule_lookup as schedule
     command = COMMAND.match(message)
@@ -103,6 +103,8 @@ def advance(request, task, message, confirm):
         task["entry_kind"]=selected
         message=""
     if task["entry_kind"] == "task":
+        if request.state.auth_role not in {"office", "office_admin"}:
+            raise HTTPException(403,"Office access is required for calendar tasks.")
         return calendar_task(request,task,message,confirm,command)
     fields.setdefault("date",office_today().isoformat())
     lead = task["entry_kind"] == "sales_lead"
@@ -207,7 +209,9 @@ def advance(request, task, message, confirm):
                 new["customer"] = customer
             pieces = re.split(r"(?:[.;]\s*|,?\s+and\s+)(?=(?:their|the|they|we|our|its|(?:front|back|rear|lobby|side|main|entry|automatic|storefront|garage|office|loading dock) (?:doors?|gate|entrance)\b|door (?:sticks|binds|won.t|doesn.t|is))\b)",text[site.end():],maxsplit=1,flags=re.I)
             if len(pieces) == 2:
-                new["address"], new["job_notes"] = [part.strip(" .,") for part in pieces]
+                new["address"] = pieces[0].strip(" .,")
+                if not re.search(r"\b(?:issue|problem|(?:job )?description)\s*(?:is\b|[:=])", text, re.I):
+                    new["job_notes"] = pieces[1].strip(" .,")
             elif not re.search(r"(?:\b(?:phone|contact|email|issue|description|actually|sorry)\b|[:;])",pieces[0],re.I):
                 new["address"] = pieces[0].strip(" .,")
     if is_call_relay(message):

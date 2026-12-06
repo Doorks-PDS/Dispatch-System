@@ -17,7 +17,10 @@ def lookup(request, text, job_id):
     job_reference = re.fullmatch(r"(?:job|ticket|work order)\s*(?:number\s*)?#?\s*([a-z0-9-]+)", term, re.I)
     if job_reference:
         term = job_reference[1]
-    if kind != "receipt" and request.state.auth_role not in {"office", "office_admin"}:
+    from app.services.pds_roles import may_purchase
+    if kind == "po" and not may_purchase(request, "pds"):
+        return None
+    if kind in {"estimate", "invoice"} and request.state.auth_role not in {"office", "office_admin", "lead"}:
         return None
     if not term and re.fullmatch(r"(?:please )?open (?:the )?(?:estimate|invoice)", text.strip().rstrip(".!?"), re.I):
         return None  # Resume the generator's existing draft workflow.

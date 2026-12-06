@@ -75,11 +75,7 @@ def test_purchase_order_requires_employee_identity_and_limits_lead_writes(tmp_pa
 
 def test_pds_native_document_permissions_distinguish_roles(tmp_path):
     tech=request(tmp_path,role='tech')
-    assert documents._document_permission(tech,None,'estimate','create')=='tech'
-    assert documents._document_permission(tech,None,'estimate','edit')=='tech'
-    assert documents._document_permission(tech,None,'invoice','create')=='tech'
-    assert documents._document_permission(tech,None,'invoice','edit')=='tech'
-    for kind,action in [('estimate','delete'),('invoice','delete')]:
+    for kind, action in [(k, a) for k in ('estimate', 'invoice') for a in ('create', 'edit', 'delete')]:
         with pytest.raises(HTTPException) as exc:
             documents._document_permission(tech,None,kind,action)
         assert exc.value.status_code==403

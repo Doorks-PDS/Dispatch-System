@@ -954,6 +954,8 @@ def handle(request, payload):
             if not confirm:
                 t["inputs"] = (t["inputs"] + [m])[-12:]
             try:
+                if request.state.auth_role == "tech" and t["kind"] in {"estimate","invoice","purchase_order"}:
+                    raise HTTPException(403,"A lead or the office can prepare documents from your completion or recommendation form.")
                 from app.services import moses_pds_intake as intake_tasks
                 if t["kind"] in {"calendar_placement","calendar_queue_list"}:
                     from app.services import moses_calendar_queue
@@ -1137,13 +1139,16 @@ def handle(request, payload):
                 state.pop("document_lookup",None)
                 if t.get("job"):
                     state["last_job"] = t["job"]
-                    if t["kind"] in {"invoice","estimate"} and t.get("finished") and not t.get("office_card") and not t.get("draft_card"):
+                    if t["kind"] in {"invoice","estimate"} and t.get("finished") and not t.get("office_card") and not t.get("draft_card") and not t.get("invoice_editor"):
                         doc_job=request.app.state.calendar_store.get_job(t["job"])
                         if doc_job:
                             state["document_lookup"]={"kind":t["kind"],"customer":doc_job["customer"]}
                 standalone_card = t.pop("standalone_card",None)
                 office_card=t.pop("office_card",None)
                 purchase_editor = t.pop("purchase_editor", None)
+                if t.get("invoice_editor"):
+                    navigation=[{"target":"job_invoice","label":"Review job invoice","job_id":t.pop("invoice_editor"),
+                                 "fields":{key:t["fields"][key] for key in ("labor_hours","labor_type","terms","completed_work") if key in t["fields"]}}]
                 if purchase_editor:
                     navigation = [{"target": "purchase_editor", "label": "Review purchase order", "editor": purchase_editor}]
                 sources=t.pop("sources",[])

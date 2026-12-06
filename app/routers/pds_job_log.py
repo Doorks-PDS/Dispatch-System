@@ -23,7 +23,9 @@ def valid_month(month):
 
 @router.post("/reserve/{intake_id}")
 def reserve(request: Request, intake_id: UUID):
-    user, _ = _identity(request)
+    from app.services.pds_roles import require_job_author
+    user, role = _identity(request)
+    require_job_author(role)
     key = f"{user['id']}:{intake_id}"
     return {"job_number": request.app.state.calendar_store.reserve_dispatch_number(key)}
 

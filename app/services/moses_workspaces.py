@@ -7,10 +7,12 @@ STAFF = OFFICE | {"tech", "lead", "hybrid"}
 
 # Navigation uses the same buttons and hub cards as the full PDS application.
 VIEWS = {
+    "productivity": ("Productivity","navDataCenter","Productivity",STAFF),
+    "employee-activity": ("Employee Activity","navDataCenter","Employee Activity",STAFF),
     "job-log": ("Job Log","navEstimateInvoice","Job Log",OFFICE),
-    "estimates": ("Estimates","navEstimateInvoice","Estimates",OFFICE),
-    "invoices": ("Invoices","navEstimateInvoice","Invoices",OFFICE),
-    "orders": ("Purchase orders","navEstimateInvoice","Purchase Orders",OFFICE),
+    "estimates": ("Estimates","navEstimateInvoice","Estimates",OFFICE | {"lead","hybrid"}),
+    "invoices": ("Invoices","navEstimateInvoice","Invoices",OFFICE | {"lead","hybrid"}),
+    "orders": ("Purchase orders","navEstimateInvoice","Purchase Orders",OFFICE | {"hybrid"}),
     "parts": ("Parts catalog","navEstimateInvoice","Parts List",OFFICE),
     "suppliers": ("Suppliers","navEstimateInvoice","Suppliers",OFFICE),
     "customers": ("Customers and contacts","navEstimateInvoice","Customers & Contacts",OFFICE),
@@ -25,9 +27,10 @@ VIEWS = {
     "tax": ("Overview and tax report","navAccounting","Overview & Tax Report",OFFICE),
     "quickbooks": ("QuickBooks Hub","navQuickBooks","",{"office_admin"}),
     "receptionist": ("Receptionist Hub","navReceptionist","",OFFICE),
-    "technical": ("Technical library","navTechnicalLibrary","",OFFICE | {"tech","lead"}),
+    "technical": ("Technical library","navTechnicalLibrary","",STAFF),
 }
 ALIASES = {
+    "activity":"employee-activity","my productivity":"productivity","my activity":"employee-activity","employee activity":"employee-activity",
     "job log":"job-log","dispatch log":"job-log",
     "purchase orders":"orders","pos":"orders","parts list":"parts","parts catalog":"parts","vendor list":"suppliers",
     "supplier directory":"suppliers","customer directory":"customers","contacts":"customers","document library":"documents",
@@ -48,6 +51,16 @@ def spec(key,role):
 
 def requested(message,role):
     text=message.strip(" .!?,").casefold().replace("quick books","quickbooks").replace("time-off","time off")
+    if re.fullmatch(r"(?:hey moses[, ]+)?(?:what can you (?:do|help me (?:do|with))(?: today)?|give me (?:some |a few )?examples|what (?:can|should) i (?:ask|say))(?: please)?", text):
+        examples = ["Open my activity", "Show me my time card"]
+        if role in OFFICE | {"lead", "hybrid"}:
+            examples.extend(["Create a new job for Alexandria Properties at 4040 Town Center Drive. The entrance will not lock.", "Open estimates in chat", "Open invoices in chat"])
+        if role in OFFICE | {"hybrid"}:
+            examples.append("Open purchase orders in chat")
+        if role in OFFICE:
+            examples.append("Show me the daily schedule for Monday")
+        return dict(workspace="pds", read_only=True, answer="Here are a few things you can ask me in PDS.\n" + "\n".join("• " + example for example in examples),
+                    workspace_card={"key":"employee-activity","title":"Employee Activity"})
     prefix=PREFIX.match(text)
     if not prefix:
         return None

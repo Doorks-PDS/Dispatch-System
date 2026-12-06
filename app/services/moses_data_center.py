@@ -113,6 +113,13 @@ def answer(request, kind, message, task=None):
     except (ValueError, HTTPException):
         return "Give me a month, year, all time, or two dates like 2026-11-01 through 2026-12-01.", [link]
     link["period"] = period
+    if kind == "employee_activity" and request.state.auth_role in {"tech", "lead", "hybrid"}:
+        from app.services.pds_field_activity import report
+        if period["period"] != "month":
+            return "Which month should I pull for your activity?", [link]
+        data = report(request, period["month"])
+        return (f"Your activity for {data['month']}: {data['visits']} assigned visits, "
+                f"{data['jobs']} jobs entered, {data['forms']} forms recorded and {data['documents']} documents prepared."), [link]
     if kind == "employee_activity":
         if period["period"] != "month":
             return "Employee Activity uses a monthly bonus period. Which month should I pull?", [link]

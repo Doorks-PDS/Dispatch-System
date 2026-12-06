@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from typing import Any, Dict
 from pydantic import BaseModel, Field, StrictBool
 
@@ -24,6 +24,8 @@ def get_pricing(request: Request):
 def update_pricing(data: PricingUpdate, request: Request):
     if not getattr(request.state, "auth_user", None):
         request.app.state.require_key(None)
+    elif request.state.auth_role not in {"office", "office_admin"}:
+        raise HTTPException(403, "Office access required to change company pricing.")
     request.app.state.pricing_store.save(data.dict())
     return {"ok": True}
 

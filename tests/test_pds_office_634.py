@@ -204,7 +204,7 @@ def test_reception_call_to_reviewed_dispatch(office):
     assert not job.get("assigned_employee_ids") and not job.get("scheduled_time")
     assert chat.chat(turn,req)==result and len(req.app.state.calendar_store.list_jobs())==before+1
     req.state.auth_role="tech"
-    assert "office access" in Conversation(req).send("Log a service call").lower()
+    assert "lead, hybrid or office" in Conversation(req).send("Log a service call").lower()
 
 
 def test_legacy_and_personal_receipt_files(office):

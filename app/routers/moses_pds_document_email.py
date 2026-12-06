@@ -24,6 +24,8 @@ def review_queue(request: Request):
 
 @router.get('/activity')
 def document_activity(request: Request, month: str):
+    from app.routers.pds_office_reports import _office
+    _office(request)
     from app.services.pds_document_activity import report
     return report(request, month)
 

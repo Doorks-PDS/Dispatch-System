@@ -1570,18 +1570,20 @@ def chat_schedule(request: Request, day: str, mode: Literal["day","week"]="day",
 
 @router.get('/pds/chat-workspaces/{key}')
 def chat_workspace(key: str, request: Request):
+    from app.services.pds_roles import is_hybrid
     from app.services.moses_workspaces import spec
     if allowed(request)!="pds":
         raise HTTPException(403,"Open this workspace from PDS.")
-    return spec(key,request.state.auth_role)
+    return spec(key,"hybrid" if is_hybrid(request) else request.state.auth_role)
 
 
 @router.post('/chat')
 def chat(payload: Message, request: Request):
     platform = allowed(request)
     if platform == 'pds':
+        from app.services.pds_roles import is_hybrid
         from app.services.moses_workspaces import requested
-        native=requested(payload.message,request.state.auth_role)
+        native=requested(payload.message,"hybrid" if is_hybrid(request) else request.state.auth_role)
         if native:
             return native
         if not payload.task_context:
