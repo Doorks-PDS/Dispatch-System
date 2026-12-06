@@ -7,13 +7,17 @@ import subprocess
 
 import httpx
 from fastapi import HTTPException
-from PIL import Image
+from PIL import Image, ImageOps
 
-from app.services.jesus_studio import require_studio
+from app.services.jesus_threads import root
 
 
 def inspect(request, raw, question):
-    require_studio(request)
+    root(request)
+    return read_image(raw, question)
+
+
+def read_image(raw, question):
     if not 0 < len(raw) <= 8*1024*1024:
         raise HTTPException(413,"Choose an image under 8 MB.")
     try:
@@ -24,8 +28,15 @@ def inspect(request, raw, question):
             image.verify()
     except (ValueError,OSError,KeyError,SyntaxError,Image.DecompressionBombError):
         raise HTTPException(422,"Choose a readable PNG, JPEG or WebP image.") from None
+    with Image.open(io.BytesIO(raw)) as original:
+        original.thumbnail((2200,2200))
+        image = ImageOps.exif_transpose(original).convert("RGB")
+        buf = io.BytesIO()
+        fmt = "PNG" if mime == "image/png" else "JPEG"
+        image.save(buf, format=fmt)
+        raw, mime = buf.getvalue(), "image/"+fmt.lower()
     key=os.getenv("OPENAI_API_KEY")
-    if not key:
+    def local_text():
         executable=shutil.which("tesseract")
         if not executable:
             raise HTTPException(503,"Configure OpenAI vision or install Tesseract for local text reading.")
@@ -42,6 +53,9 @@ def inspect(request, raw, question):
         text=process.stdout.decode("utf-8","replace").strip()[:3500]
         return ("Visible text (local OCR):\n"+text if text else "Local OCR found no readable text.")+"\nScene interpretation requires the OpenAI vision connection."
 
+    if not key:
+        return local_text()
+
     content=[{"type":"input_text","text":question},{"type":"input_image","detail":"high",
              "image_url":"data:"+mime+";base64,"+base64.b64encode(raw).decode()}]
     try:
@@ -54,5 +68,9 @@ def inspect(request, raw, question):
         if not text:
             raise ValueError()
         return text
-    except (httpx.HTTPError, KeyError,TypeError,ValueError):
+    except httpx.HTTPError:
+        if shutil.which("tesseract"):
+            return local_text()
+        raise HTTPException(502,"Image reading is temporarily unavailable.") from None
+    except (KeyError,TypeError,ValueError):
         raise HTTPException(502,"OpenAI did not return an image reading.") from None

@@ -111,6 +111,8 @@ def recall(request,topic="",query=""):
             return [case]
         from app.services.jesus_radar import local_research_rows
         custom.extend(local_research_rows(request.app.state.data_dir,scope))
+        from app.services.pds_reference_watch import knowledge_rows
+        custom.extend(knowledge_rows(request.app.state.data_dir,query))
         from app.services.assistant_links import enrich
         return enrich(scope,graph.search(scope,topic,query,custom),query,note_rows(request))
     if not topic:return {"available":{name:nodes[name] for name in graph.children(nodes,"")}}

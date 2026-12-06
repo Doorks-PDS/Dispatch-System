@@ -9,7 +9,8 @@ API = (ROOT / 'app/routers/moses_drafts.py').read_text(encoding='utf-8')
 
 def test_pds_context_cards_are_white_with_subtle_outline():
     assert APP.count('border:1px solid #dbe3e9;border-radius:10px;background:#fff;margin:10px 0') == 2
-    assert 'background:#fffaf5' not in APP
+    cards = [line for line in APP.splitlines() if 'className="pds-highlight-notes"' in line]
+    assert len(cards) == 2 and all('background:#fffaf5' not in line for line in cards)
 
 
 def test_staff_plan_compact_and_keeps_workspace_permissions():

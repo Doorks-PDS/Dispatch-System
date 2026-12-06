@@ -153,6 +153,12 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
           for(const row of data.children)link(area,row.path,short(row.path)+'  ·  '+row.count.toLocaleString());
         }
         if(data.question)body.append(node('h3',data.question));
+        if(data.manufacturer_links){
+          const area=section(body,'Manufacturer documents');
+          const rows=data.manufacturer_links;
+          area.append(node('p',rows.total+' discovery links in the weekly index.'));
+          for(const item of rows.items){const a=node('a',item.directory+' · '+item.title);a.href=item.url;a.target='_blank';a.rel='noopener noreferrer';area.append(a);}
+        }
         if(data.guidance){body.append(node('p',data.guidance));body.append(node('p','Check '+data.evidence+'.','hint'));}
         if(data.source){
           const area=section(body,'Source and application'),source=data.source;

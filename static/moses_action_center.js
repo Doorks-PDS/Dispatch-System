@@ -489,7 +489,7 @@
         renderCards(data.delivery, 'Delivery issues', 'delivery');
         const tools=panel.querySelector('#mosesReviewTools');
         const approvals=contents.querySelector('[data-moses-tab="approval"]');
-        if(tools && approvals){tools.hidden=false;approvals.prepend(tools);}
+        if(tools && approvals && !area.hidden && !panel.hidden){tools.hidden=false;approvals.prepend(tools);}
         const labels={dispatch:'Ready to schedule',quickbooks:'QuickBooks',estimate:'Estimates',invoice:'Invoices',inventory:'Inventory',work:'Job Flow',review:'Ready for Review',draft:'Drafts',approval:'Approvals',delivery:'Delivery',sms:'Texts'};
         const counts={estimate:office?.rows.filter(r=>r.kind==='estimate').length,invoice:office?.rows.filter(r=>r.kind==='invoice').length,work:data.work?.count,review:contents.querySelector('[data-moses-tab="review"]')?.querySelectorAll('.moses-center-card').length,draft:data.drafts?.count,
           approval:data.approvals?.count,delivery:data.delivery?.count,
@@ -534,14 +534,17 @@
     const timer=setInterval(()=>{if(panel.isConnected)sync();else{clearInterval(timer);window.removeEventListener('focus',sync);document.removeEventListener('pds-job-work-changed',sync);}},15000);
     window.addEventListener('focus',sync);document.addEventListener('pds-job-work-changed',sync);
     refresh.onclick = load;
-    button.onclick = async () => {
-      area.hidden = !area.hidden;
-      area.style.display = area.hidden ? 'none' : 'grid';
-      panel.classList.toggle('moses-action-view', !area.hidden);
-      button.textContent = area.hidden ? 'Action Center' : 'Back to chat';
-      button.setAttribute('aria-expanded',String(!area.hidden));
-      if (!area.hidden) await load();
-    };
+    function showAction(open){
+      area.hidden=!open;area.style.display=open?'grid':'none';
+      panel.classList.toggle('moses-action-view',open);panel.classList.remove('jesus-nav-open');
+      button.textContent=open?'Back to chat':'Action Center';button.setAttribute('aria-expanded',String(open));
+      if(!open){
+        const tools=document.getElementById('mosesReviewTools');
+        if(tools){tools.hidden=true;panel.append(tools);}
+      }
+    }
+    button.onclick=async()=>{const open=area.hidden;showAction(open);if(open)await load();};
+    new MutationObserver(()=>{if(panel.hidden)showAction(false);}).observe(panel,{attributes:true,attributeFilter:['hidden']});
     document.addEventListener('moses-ready-dispatch',async()=>{
       if(document.body.dataset.platform!=='pds')return;
       if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();

@@ -1,6 +1,8 @@
 """Authenticated staff references; no public storefront or catalog writes."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, Request, UploadFile, File, Form, Query
 from fastapi.responses import Response, RedirectResponse
 from pydantic import BaseModel, Field
@@ -8,7 +10,18 @@ from starlette.concurrency import run_in_threadpool
 
 from app.services import pds_technical_library as library
 
-router = APIRouter(prefix=library.API, tags=["PDS technical documents"])
+@asynccontextmanager
+async def lifespan(app):
+    from app.services.pds_reference_watch import WeeklyWorker
+    worker = WeeklyWorker(app.state.data_dir)
+    worker.start()
+    try:
+        yield
+    finally:
+        worker.stop()
+
+
+router = APIRouter(prefix=library.API, tags=["PDS technical documents"], lifespan=lifespan)
 
 
 class LinkRequest(BaseModel):
@@ -104,3 +117,22 @@ class PartsNotes(BaseModel):
 def field_parts(payload: PartsNotes, request: Request):
     from app.services.pds_field_parts import suggestions
     return suggestions(request, payload.notes, payload.intent, payload.refine)
+
+
+@router.get("/weekly-index")
+def weekly_index(request: Request, q: str = Query("", max_length=200), offset: int = Query(0, ge=0)):
+    from app.services.pds_reference_watch import search
+    library.guard(request)
+    return search(request.app.state.data_dir, q, offset)
+
+
+@router.get("/staff-manuals/{role}")
+def staff_manual(role: str, request: Request):
+    from pathlib import Path
+    from fastapi import HTTPException
+    from fastapi.responses import FileResponse
+    library.guard(request)
+    if role not in {"tech", "lead", "hybrid", "office"}:
+        raise HTTPException(404, "Unknown manual")
+    path = Path(__file__).resolve().parents[1] / "resources" / "staff_manuals" / f"pds-{role}-guide.pdf"
+    return FileResponse(path, media_type="application/pdf", headers={"Cache-Control": "private"})

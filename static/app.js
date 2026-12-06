@@ -318,7 +318,8 @@
         const allowed=url && url.origin===location.origin && !url.search &&
           /^\/pds\/technical-documents(?:\/api\/documents\/[a-f0-9]{64}\/file)?$/.test(url.pathname) &&
           (!url.hash || /^#page=[1-9][0-9]{0,3}$/.test(url.hash));
-        if(allowed){const link=document.createElement('a');link.href=url.pathname+url.hash;link.target='_blank';link.rel='noopener noreferrer';link.textContent=match[1]||('Open source'+(url.hash?' · PDF page '+url.hash.slice(6):''));link.style.cssText='text-decoration:underline;text-underline-offset:3px;font-weight:700;overflow-wrap:anywhere';container.append(link);}
+        const external=url && url.protocol==='https:' && !url.username && !url.password && url.origin!==location.origin;
+        if(allowed||external){const link=document.createElement('a');link.href=external?url.href:url.pathname+url.hash;link.target='_blank';link.rel='noopener noreferrer';link.textContent=match[1]||('Open source'+(url.hash?' · PDF page '+url.hash.slice(6):''));link.style.cssText='text-decoration:underline;text-underline-offset:3px;font-weight:700;overflow-wrap:anywhere';container.append(link);}
         else container.append(document.createTextNode(match[0]));
         position=pattern.lastIndex;
       }
@@ -360,7 +361,7 @@
       if(who==='You')line.textContent=String(content||'');
       else {
         line.append(replyMarker(replyKind(result)));
-        appendTechnicalCitationText(line,content);
+        window.AssistantTranscript.render(line,content,appendTechnicalCitationText);
         if(synth) {
           const read=document.createElement('button');read.type='button';read.className='moses-read-reply';
           read.textContent=window.MosesSpokenText.playback(content,result || {}).label;read.onclick=()=>say(content,true);line.append(read);
@@ -730,7 +731,7 @@
         voiceStatus.textContent='Review your field changes before confirming.';return;
       }
       const fileChoice=decision?null:pickedFile;
-      const question=decision||input.value.trim()||(fileChoice?'Attach this document':'');if(!question||send.disabled)return;
+      const question=decision||input.value.trim()||(fileChoice?(mosesWorkspace==='sdc'?'Read this image':'Attach this document'):'');if(!question||send.disabled)return;
       if(question.length>24000){voiceStatus.textContent='Send up to 24,000 characters at a time.';return;}
       const spokenRequest=spoken || (!decision && voiceControls.dataset.state==='ready');
       stopSpeaking();if(!compact)chatVoice.reset();syncThread();
@@ -749,7 +750,7 @@
       lastRead=null;
       const context=compact?window.MosesOffice613.quickJobContext():window.MosesOffice613.taskJobContext();
       const taskJob=context.job_id||'', visitId=context.visit_id||'', partId=visiblePartId();
-      if(fileChoice&&(fileChoice.scope!==requestScope||workspace!=='pds')){clearChatFile();voiceStatus.textContent='Choose the file again in this workspace.';return;}
+      if(fileChoice&&(fileChoice.scope!==requestScope||fileChoice.thread!==thread||!['pds','sdc'].includes(workspace))){clearChatFile();voiceStatus.textContent='Choose the file again in this workspace.';return;}
       if(!pendingTurn||pendingTurn.file!==fileChoice||pendingTurn.edits!==JSON.stringify(draftEdits)||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.visitId!==visitId||pendingTurn.partId!==partId)pendingTurn={edits:JSON.stringify(draftEdits),text:question,job:taskJob,visitId,partId,file:fileChoice,id:taskId()};
       const currentThread=thread,activityId=taskId();
       let polling=true,pollTimer;
@@ -765,7 +766,20 @@
         if(polling)pollTimer=setTimeout(pollActivity,900);
       }
       pollTimer=setTimeout(pollActivity,450);
-      if(!decision){input.value='';input.dispatchEvent(new Event('input'))}add('You',(displayText||question)+(fileChoice?' · '+fileChoice.raw.name:''));send.disabled=true;setMosesMode('thinking');try{
+      if(!decision){input.value='';input.dispatchEvent(new Event('input'))}const userLine=add('You',(displayText||question)+(fileChoice?' · '+fileChoice.raw.name:''));if(fileChoice)window.AssistantTranscript.photo(userLine,fileChoice.raw);send.disabled=true;setMosesMode('thinking');try{
+        const reading=fileChoice && (workspace==='sdc'||(fileChoice.raw.type.startsWith('image/') &&
+          /\b(read|interpret|identify|transcribe|what|which|how much|extract|decode)\b/i.test(question) &&
+          !/\b(attach|file this|save|upload to|submit|send|record this)\b/i.test(question)));
+        if(reading){
+          clearTimeout(pollTimer);polling=false;liveStatus.textContent='Reading the image…';
+          const form=new FormData();form.append('photo',fileChoice.raw);form.append('question',question);
+          form.append('thread',currentThread);form.append('turn',pendingTurn.id);
+          const response=await fetchJSON('/doorks-assistant/'+(workspace==='sdc'?'jesus/image':'pds/image-reading'),{method:'POST',body:form});
+          if(currentThread!==thread||workspace!==document.body.dataset.platform||requestScope!==window.MosesOffice613?.scopeToken())return;
+          add(workspace==='sdc'?'Jesus':'Moses',response.answer,response);
+          mosesTurns.push({role:'user',content:question},{role:'assistant',content:response.answer.slice(0,1200)});
+          mosesTurns=mosesTurns.slice(-10);clearChatFile();pendingTurn=null;return;
+        }
         if(fileChoice&&!fileChoice.id){
           const form=new FormData();form.append('thread',thread);form.append('file',fileChoice.raw);
           const upload=await fetchJSON('/doorks-assistant/pds/chat-files',{method:'POST',body:form});
@@ -1072,7 +1086,7 @@
       launch.setAttribute('aria-label','Open '+name+' assistant');
       panel.setAttribute('aria-label',name+' AI assistant');
       close.title='Close '+name;close.setAttribute('aria-label',close.title);
-      attachButton.setAttribute('aria-label','Attach a photo or PDF to '+name);
+      attachButton.setAttribute('aria-label',isSDC?'Attach an image to Jesus':'Attach a photo or PDF to '+name);
       pendingButton.textContent='Review pending '+name+' actions';
       followButton.textContent=name+' · Follow-through';
       more.title='More '+name+' actions';more.setAttribute('aria-label',more.title);
@@ -1122,15 +1136,34 @@
     attachButton.onclick=()=>{if(!send.disabled)chooser.click()};
     fileLabel=document.createElement('button');fileLabel.type='button';fileLabel.className='btn';fileLabel.hidden=true;fileLabel.title='Remove selected file';fileLabel.onclick=()=>{if(!send.disabled)clearChatFile()};
     const toolsRow=document.createElement('div');toolsRow.className='moses-file-tools';toolsRow.append(fileLabel,chooser);compose.append(toolsRow);
-    const showFiles=()=>{attachButton.hidden=toolsRow.hidden=document.body.dataset.platform!=='pds';if(toolsRow.hidden)clearChatFile()};
+    const showFiles=()=>{
+      const platform=document.body.dataset.platform;
+      attachButton.hidden=toolsRow.hidden=!['pds','sdc'].includes(platform);
+      attachButton.title=platform==='sdc'?'Add an image':'Add a photo or PDF';
+      chooser.accept=platform==='sdc'?'image/png,image/jpeg,image/webp':'.pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp,application/pdf';
+      if(pickedFile?.workspace!==platform)clearChatFile();
+    };
     showFiles();new MutationObserver(showFiles).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
     function pickFile(file){
-      if(!file||send.disabled||document.body.dataset.platform!=='pds')return;
-      if(!file.size||file.size>12*1024*1024){voiceStatus.textContent='Choose a file up to 12 MB.';return;}
-      const scope=window.MosesOffice613?.scopeToken();
-      if(chatScope!==scope||mosesWorkspace!=='pds'){resetTask();chatScope=scope;mosesWorkspace='pds';mosesTurns=[];mosesLastAction=null;history.replaceChildren();}
-      pickedFile={raw:file,scope,id:null};fileLabel.textContent=file.name+' ×';fileLabel.hidden=false;input.focus();
+      const workspace=document.body.dataset.platform;
+      if(!file||send.disabled||!['pds','sdc'].includes(workspace))return;
+      if(workspace==='sdc'&&!['image/png','image/jpeg','image/webp'].includes(file.type)){voiceStatus.textContent='Choose a PNG, JPEG or WebP photo.';return;}
+      const maxMB=workspace==='sdc'?8:12;
+      if(!file.size||file.size>maxMB*1024*1024){voiceStatus.textContent='Choose a file up to '+maxMB+' MB.';return;}
+      syncThread();
+      pickedFile={raw:file,scope:chatScope,thread,workspace,id:null};
+      fileLabel.textContent=file.name+' ×';fileLabel.hidden=false;
+      const preview=document.createElement('span');fileLabel.append(preview);window.AssistantTranscript.photo(preview,file);
+      input.focus();
     }
+    const business=document.createElement('details');business.className='assistant-business-tools';
+    const summary=document.createElement('summary');summary.textContent='Business tools';
+    const shortcuts=document.createElement('div');business.append(summary,shortcuts);
+    for(const [label,action] of [['Time card','Open timecard in chat'],['Receipts','Open receipts in chat'],['Technical Library','Open technical in chat'],['Controller code','What does this error code mean on a Stanley MC521?']]){
+      const b=document.createElement('button');b.className='btn';b.type='button';b.textContent=label;
+      b.onclick=()=>{business.open=false;submitMosesTurn(action);};shortcuts.append(b);
+    }
+    compose.prepend(business);
     chooser.onchange=()=>{pickFile(chooser.files[0]);chooser.value=''};
     for(const eventName of ['dragover','drop'])panel.addEventListener(eventName,e=>{
       if(document.body.dataset.platform!=='pds'||!Array.from(e.dataTransfer?.types||[]).includes('Files'))return;
@@ -1273,22 +1306,7 @@
     const projectFiles=window.JesusFiles({fetchJSON,submit:submitMosesTurn,panel});
     const terminal=window.JesusTerminal({fetchJSON,submit:submitMosesTurn,current:()=>thread,panel});
     const studioPhoto=document.createElement('input');studioPhoto.type='file';studioPhoto.accept='image/png,image/jpeg,image/webp';studioPhoto.hidden=true;panel.append(studioPhoto);
-    studioPhoto.onchange=async()=>{
-      const file=studioPhoto.files?.[0];studioPhoto.value='';
-      if(!file||send.disabled||document.body.dataset.platform!=='sdc')return;
-      if(file.size>8*1024*1024){add('Jesus','Choose an image under 8 MB.');return;}
-      const question=input.value.trim()||'What can you tell me about this image?';
-      if(question.length>1200){add('Jesus','Shorten the image question to 1,200 characters.');return;}
-      const original=thread,scope=window.MosesOffice613?.scopeToken();
-      const active=()=>document.body.dataset.platform==='sdc'&&thread===original&&scope===window.MosesOffice613?.scopeToken();
-      const data=new FormData();data.append('thread',original);data.append('turn',taskId());data.append('question',question);data.append('photo',file);
-      send.disabled=true;setMosesMode('thinking');
-      try{
-        const response=await fetchJSON('/doorks-assistant/jesus/image',{method:'POST',body:data});
-        if(active()){add('You','Image · '+question);add('Jesus',response.answer);if(input.value.trim()===question)input.value='';jesusDesk.refresh();}
-      }catch(err){if(active())add('Jesus',err.message);}
-      finally{send.disabled=false;if(active())setMosesMode('idle');}
-    };
+    studioPhoto.onchange=()=>{pickFile(studioPhoto.files?.[0]);studioPhoto.value='';};
     const jesusDesk=window.JesusWorkspace({panel,header,history,input,send,fetchJSON,current:()=>thread,restore:openSaved,start:()=>openSaved(null),
       tools:{'AI research':()=>submitMosesTurn('Show AI research'),'Review latest release':()=>submitMosesTurn('Review release latest'),'Research pins':()=>submitMosesTurn('Show research pins'),'Weekly posting schedule':()=>submitMosesTurn('Create a weekly posting schedule form'),'My schedules':()=>submitMosesTurn('Show posting schedules'),'Track latest build':()=>submitMosesTurn('Track build latest'),'Research notebook':()=>submitMosesTurn('Create a research notebook form'),'Setup guides':()=>submitMosesTurn('Show setup guides'),'Project files':()=>projectFiles.open(),'Reel planner':()=>submitMosesTurn('Create a reel planner form'),'Schedule reel':()=>submitMosesTurn('Create a reel publishing form'),'AI coding':()=>terminal.open(true),'Create a form':()=>{input.value='Create a form';send.click();},
         'Research the web':()=>{input.value='Research on the web: ';input.focus();},'Create an image':()=>{input.value='Generate an image of ';input.focus();},'Terminal':()=>terminal.open(),'Read an image':()=>studioPhoto.click(),'Task approvals':()=>{if(command.hidden)commandBtn.click();},'Workspace lessons':()=>lessonsButton.click(),

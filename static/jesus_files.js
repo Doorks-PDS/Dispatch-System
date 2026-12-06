@@ -3,11 +3,11 @@ window.JesusFiles = function ({fetchJSON, submit, panel}) {
   const dialog=document.createElement('dialog');
   dialog.className='jesus-terminal jesus-files';
   dialog.setAttribute('aria-label','Project files');
-  dialog.innerHTML='<header><strong>Project files</strong><button type="button">Back to chat</button></header><fieldset><label>Project<select aria-label="Project"></select></label><label>Saved files<select aria-label="Saved files"></select></label><label>File path<input placeholder="src/calendar.js" maxlength="200"></label><label>Contents<textarea spellcheck="false" rows="11"></textarea></label><footer><button type="button">Save file</button><button type="button">Review for build</button></footer></fieldset><p role="status"></p>';
+  dialog.innerHTML='<header><strong>Project files</strong><button type="button">Back to chat</button></header><fieldset><label>Project<select aria-label="Project"></select></label><label>Saved files<select aria-label="Saved files"></select></label><label>File path<input placeholder="src/calendar.js" maxlength="200"></label><label>Contents<textarea spellcheck="false" rows="11"></textarea></label><footer><button type="button">Save file</button><button type="button">Review for build</button><button type="button">Download</button></footer></fieldset><p role="status"></p>';
   document.body.append(dialog);
   const [projects,list]=dialog.querySelectorAll('select'), name=dialog.querySelector('input'), editor=dialog.querySelector('textarea');
-  const [close,save,review]=dialog.querySelectorAll('button'), box=dialog.querySelector('fieldset'), status=dialog.querySelector('[role=status]');
-  let project='',selected='',revision='',dirty=false,serial=0;
+  const [close,save,review,download]=dialog.querySelectorAll('button'), box=dialog.querySelector('fieldset'), status=dialog.querySelector('[role=status]');
+  let canReview=false,project='',selected='',revision='',dirty=false,serial=0;
   const url=()=>'/doorks-assistant/jesus/projects/'+encodeURIComponent(project)+'/files';
   function reset(){name.value=editor.value=selected=revision='';dirty=false;review.disabled=true;name.readOnly=false;}
   function discard(){return !dirty||confirm('Discard your unsaved file changes?');}
@@ -28,8 +28,9 @@ window.JesusFiles = function ({fetchJSON, submit, panel}) {
     if(panel.hidden||document.body.dataset.platform!=='sdc')return;
     dialog.showModal();projects.replaceChildren();list.replaceChildren();reset();
     await task(async active=>{
-      const data=await fetchJSON('/doorks-assistant/jesus/projects');
+      const data=await fetchJSON('/doorks-assistant/jesus/file-projects');
       if(!active())return;
+      canReview=data.can_review;review.hidden=!canReview;
       for(const [key,repo] of Object.entries(data.projects))projects.add(new Option(repo,key));
       projects.value=data.projects[alias]?alias:projects.options[0].value;
       project=projects.value;await refresh(active);
@@ -38,16 +39,19 @@ window.JesusFiles = function ({fetchJSON, submit, panel}) {
   projects.onchange=()=>{if(!discard()){projects.value=project;return;}project=projects.value;reset();list.replaceChildren();task(refresh);};
   list.onchange=()=>{if(!discard()){list.value=selected;return;}const next=list.value;reset();if(!next)return;
     task(async active=>{const file=await fetchJSON(url()+'?'+new URLSearchParams({name:next}));
-      if(active()){name.value=selected=next;name.readOnly=true;editor.value=file.content;revision=file.revision;review.disabled=false;}});
+      if(active()){name.value=selected=next;name.readOnly=true;editor.value=file.content;revision=file.revision;review.disabled=!canReview;}});
   };
   name.oninput=editor.oninput=()=>{dirty=true;review.disabled=true;};
   save.onclick=()=>task(async active=>{
     const filename=name.value.trim();
     const result=await fetchJSON(url(),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:filename,content:editor.value,revision})});
     if(!active())return;
-    revision=result.revision;name.value=selected=filename;name.readOnly=true;dirty=false;review.disabled=false;
+    revision=result.revision;name.value=selected=filename;name.readOnly=true;dirty=false;review.disabled=!canReview;
     await refresh(active);if(active())status.textContent='Saved to this project.';
   });
+  download.onclick=()=>{if(!selected||dirty||!revision){status.textContent='Save or select a file to download.';return;}
+    const url=URL.createObjectURL(new Blob([editor.value],{type:'application/octet-stream'}));
+    const a=document.createElement('a');a.href=url;a.download=selected.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);};
   review.onclick=()=>{if(!revision||dirty)return;dialog.close();submit('Review project file '+project+' '+revision+' '+selected);};
   close.onclick=()=>{if(!box.disabled&&discard())dialog.close();};
   dialog.oncancel=e=>{if(box.disabled||!discard())e.preventDefault();};

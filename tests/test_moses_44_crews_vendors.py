@@ -24,7 +24,7 @@ def test_multi_technician_schedule_uses_existing_employee_id_list(monkeypatch):
     store=Store()
     request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(calendar_store=store)))
     monkeypatch.setattr(mod,'_dispatcher',lambda _request:None)
-    monkeypatch.setattr(mod,'_person',lambda _request,id: {'id':id} if id in ('tech1','tech2') else (_ for _ in ()).throw(HTTPException(404,'Unknown technician')))
+    monkeypatch.setattr(mod,'_person',lambda _request,id: {'id':id,'name':id} if id in ('tech1','tech2') else (_ for _ in ()).throw(HTTPException(404,'Unknown technician')))
     result=mod.visit_plan('job123',mod.VisitPlan(employee_ids=['tech1','tech2'],scheduled_date='2026-11-20',scheduled_time='09:00'),request)
     assert result['planned_employee_ids']==['tech1','tech2']
     assert store.job['date']=='2026-11-17' and store.job['status']=='Dispatch'

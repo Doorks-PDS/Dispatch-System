@@ -28,6 +28,13 @@
     <section id="documents" class="document-grid" aria-label="Documents"></section>
     <nav class="pagination" aria-label="Document pages"><button class="button secondary" id="previous" type="button" hidden>← Previous</button><span id="page-label"></span><button class="button secondary" id="next" type="button" hidden>Next →</button></nav>
     <section class="reference-note"><span class="note-icon" aria-hidden="true">i</span><div><h2>Check the equipment label before you work.</h2><p>Match the model, controller generation, handing and revision. A catalog helps identify a part; installation instructions describe how to install it. Moses uses reviewed links and cites the source pages.</p></div></section>
+    <details id="weekly-manuals" class="guidance"><summary>Weekly manufacturer discoveries</summary>
+      <label>Search manufacturer or model <input type="search" id="weekly-query" maxlength="200"></label>
+      <p id="weekly-status" role="status"></p><ul id="weekly-list"></ul>
+      <button type="button" id="weekly-more" hidden>Show more documents</button>
+    </details>
+    <section aria-label="Staff manuals"><h2>Printable staff guides</h2><p><a target="_blank" rel="noopener" href="/pds/technical-documents/api/staff-manuals/tech">Technician</a> · <a target="_blank" rel="noopener" href="/pds/technical-documents/api/staff-manuals/lead">Tech lead</a> · <a target="_blank" rel="noopener" href="/pds/technical-documents/api/staff-manuals/hybrid">Hybrid</a> · <a target="_blank" rel="noopener" href="/pds/technical-documents/api/staff-manuals/office">Office</a></p></section>
+    <script src="/static/pds_weekly_manuals.js?v=705" defer></script>
   </main>
   <dialog id="document-dialog" class="dialog detail-dialog"><form method="dialog" class="dialog-top"><span>DOCUMENT DETAILS</span><button class="icon-button" aria-label="Close document details">×</button></form><div id="document-detail"></div></dialog>
   <dialog id="upload-dialog" class="dialog"><div class="dialog-top"><span>ADD TO THE TECHNICAL LIBRARY</span><button class="icon-button" type="button" data-close="upload-dialog" aria-label="Close upload">×</button></div><h2>Upload a document</h2><p class="muted" id="upload-part-label"></p><form id="upload-form" class="form-grid">

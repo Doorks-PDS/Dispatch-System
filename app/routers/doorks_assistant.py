@@ -1689,15 +1689,41 @@ from fastapi import File, Form, UploadFile
 @router.post('/jesus/image')
 def studio_image(request: Request, thread: str=Form(...), turn: str=Form(...),
                  question: str=Form(...,min_length=1,max_length=1200), photo: UploadFile=File(...)):
-    from app.services.jesus_studio import require_studio
-    from app.services.jesus_threads import respond
+    from app.services.jesus_threads import respond, root
     from app.services.jesus_vision import inspect
-    require_studio(request)
+    root(request)
     if not all(re.fullmatch(r"[a-f0-9-]{32,36}",value) for value in (thread,turn)):
         raise HTTPException(422,"Invalid conversation or turn.")
     raw=photo.file.read(8*1024*1024+1)
     message=Message(saved_thread=thread,saved_turn=turn,message="Image · "+question)
     return respond(request,message,lambda msg, req: {"workspace":"sdc","answer":inspect(req,raw,question),"navigation":[]})
+
+
+@router.get('/release')
+def assistant_release():
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"service":"doorks-assistant", "release":"7.05"}, headers={"Cache-Control":"no-store"})
+
+
+@router.post('/pds/image-reading')
+def pds_image_reading(request: Request, question: str=Form(...,min_length=1,max_length=1200), photo: UploadFile=File(...)):
+    from app.services import pds_technical_library as library
+    from app.services.assistant_routes import controller
+    from app.services.jesus_vision import read_image
+    library.guard(request)
+    raw=photo.file.read(8*1024*1024+1)
+    answer=read_image(raw, "Transcribe visible labels, receipt fields or display characters relevant to this question. "
+                           "Mark uncertain readings. Do not diagnose, infer a part number or recommend repairs. Question: "+question)
+    if re.search(r"\b(code|error|fault|controller)\b",question,re.I):
+        reference=controller(request,question)
+        answer+="\n\n"+(reference or "Compare the exact controller, door type and display characters with the Technical Library.")
+    return {"workspace":"pds","answer":answer,"navigation":[]}
+
+
+@router.get('/jesus/file-projects')
+def file_projects(request: Request):
+    from app.services.jesus_files import available
+    return available(request)
 
 
 @router.post('/jesus/terminal')
@@ -1759,6 +1785,9 @@ def chat(payload: Message, request: Request):
     delegated = relay(request,payload)
     if delegated is not None:
         return delegated
+    from app.services.assistant_routes import answer as reference_answer
+    if reference := reference_answer(request, platform, payload.message):
+        return {"workspace":platform, "answer":reference, "matches":[], "navigation":[]}
     teaching = teaching_command(request, payload.message)
     if teaching is not None:
         return {"workspace":platform, "answer":teaching, "matches":[], "navigation":[]}

@@ -1,0 +1,22 @@
+#workspaceMosesPanel .assistant-reply-body{white-space:normal;line-height:1.5;min-width:0;overflow-wrap:anywhere}
+.assistant-reply-body p,.assistant-reply-body ul,.assistant-reply-body ol{margin:.4em 0}
+.assistant-reply-body :is(ul,ol){padding-inline-start:1.45em}
+.assistant-reply-body pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.7em;border:1px solid #8886;border-radius:8px}
+#workspaceMosesPanel canvas{display:block;border-radius:8px;max-width:100%;margin:5px 0}
+#workspaceMosesPanel .moses-file-tools button canvas{max-height:50px;width:auto}
+#workspaceMosesPanel .moses-file-tools:has(button[hidden]){display:none!important}
+#workspaceMosesPanel #mosesReviewTools[hidden],#workspaceMosesPanel.moses-action-view .jesus-rail,#workspaceMosesPanel.moses-action-view .jesus-tip{display:none!important}
+.assistant-business-tools summary{cursor:pointer;font-size:.85rem;font-weight:650}
+.assistant-business-tools>div{display:flex;gap:.4rem;flex-wrap:wrap;padding:6px 0}
+body:not([data-platform=pds]) .assistant-business-tools{display:none}
+body[data-platform=sdc] #workspaceMosesPanel.moses-action-view{padding-left:0!important}
+body[data-platform=sdc] #workspaceMosesPanel .moses-chat-line :is(a,.moses-read-reply){color:#acd9ff!important}
+body[data-platform=sdc] #workspaceMosesPanel .moses-attach{color:#215f95!important;border-color:#76abd6!important}
+body[data-platform=sdc] #workspaceMosesPanel button.moses-send{background:#275e8a!important;color:white!important}
+@media(max-width:760px){
+ body:is([data-platform=pds],[data-platform=sdc]) #workspaceMosesPanel.moses-chat-shell:not([hidden]):is(.moses-chat-shell,.moses-action-view){position:fixed!important;inset:var(--moses-visible-top,0px) 0 auto!important;width:100%!important;height:var(--moses-visible-height,100dvh)!important;max-height:var(--moses-visible-height,100dvh)!important;border-radius:0!important;box-sizing:border-box;overflow:hidden!important}
+ #workspaceMosesPanel .moses-compose{flex-shrink:0;padding-bottom:max(8px,env(safe-area-inset-bottom))!important}
+ #workspaceMosesPanel .moses-compose #mosesChatMessage{min-height:clamp(60px,12dvh,96px)!important;max-height:120px;box-sizing:border-box;font-size:16px!important;line-height:1.35}
+ #workspaceMosesPanel .moses-chat-history{overscroll-behavior:contain}
+ body:is([data-platform=pds],[data-platform=sdc]) #workspaceMosesBubble{min-width:52px!important;min-height:52px!important}
+}

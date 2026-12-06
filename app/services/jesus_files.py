@@ -7,12 +7,19 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from app.services.file_transaction import atomic_write_text, file_transaction
-from app.services.jesus_studio import projects, require_studio
+from app.services.jesus_studio import projects
+
+
+def available(request):
+    from app.services.jesus_threads import root
+    from app.services.assistant_teaching import owner, REPO
+    root(request)
+    can_review = owner(request)
+    return {"projects": projects() if can_review else {"doorks": REPO}, "can_review": can_review}
 
 
 def project_store(request, project):
-    require_studio(request)
-    repo = projects().get(project)
+    repo = available(request)["projects"].get(project)
     if not repo:
         raise HTTPException(404, "Project unavailable.")
     identity = request.state.auth_user["id"] + "/" + repo.casefold()

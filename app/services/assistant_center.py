@@ -83,6 +83,9 @@ def browse(request,scope,path="",query="",offset=0):
     edges=assistant_links.network(scope,notes)
     result["connections"]=[dict(path=p,reason=why) for p,why in edges.get(path,{}).items() if p in nodes]
     result["related"]=[item["path"] for item in result["connections"]]
+    if path=="Technical Library / Manufacturer documents / Weekly discoveries":
+        from app.services.pds_reference_watch import search
+        result["manufacturer_links"]=search(request.app.state.data_dir,query,limit=12)
     if scope=="sdc" and path=="Research library":
         from app.services.jesus_radar import intake_view
         from app.services.jesus_studio import projects

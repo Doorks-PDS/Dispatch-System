@@ -104,6 +104,27 @@
       "kind": "Accessibility guidance",
       "finding": "Captions convey speech and meaningful audio information in text synchronized with the media.",
       "checked": "2026-12-05"
+    },
+    "bea-dir": {
+      "title": "BEA · IXIO-DT1 downloads",
+      "url": "https://us.beasensors.com/en/product/ixio-dt1/downloads/",
+      "kind": "Manufacturer directory",
+      "finding": "The product downloads directory groups documents by product. Confirm the title and revision inside the selected document.",
+      "checked": "2026-12-06"
+    },
+    "render-health": {
+      "title": "Render · Health checks",
+      "url": "https://render.com/docs/health-checks",
+      "kind": "Provider documentation",
+      "finding": "Render uses health checks to decide when a service instance can receive traffic.",
+      "checked": "2026-12-06"
+    },
+    "stanley-table": {
+      "title": "STANLEY · MC521 PRO slide door manual, revision D2",
+      "url": "https://d3eu1jnerk19h.cloudfront.net/documents/MC521-Pro-Slide-Door-Installation-and-Operations-Manual-Rev-D2-10-21-15.pdf",
+      "kind": "Manufacturer manual",
+      "finding": "Table 4 maps display characters to status descriptions for the sliding controller covered by this revision.",
+      "checked": "2026-12-06"
     }
   },
   "cards": {
@@ -988,6 +1009,193 @@
         {
           "path": "Dialogue / Conversation / Evidence",
           "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Technical Library / Manufacturer documents / Weekly discoveries": {
+      "question": "Where can I find this week’s manufacturer manuals?",
+      "guidance": "Search the Technical Library’s weekly discoveries by maker or model. Read the original PDF title, equipment family and revision. Use the reviewed document workflow before treating a discovery as evidence for a specific part.",
+      "evidence": "source URL, printed revision and covered model",
+      "test": "Search for IXIO and open the manufacturer document. Compare its model label to the part record.",
+      "source": "bea-dir",
+      "links": [
+        {
+          "path": "Technical Library / Identification / Equipment label",
+          "reason": "Check the equipment label against the publication."
+        },
+        {
+          "path": "Technical Library / Troubleshooting / Controller display",
+          "reason": "Use a specific status table for display questions."
+        }
+      ]
+    },
+    "Technical Library / Troubleshooting / Controller display": {
+      "question": "What does the code on a Stanley MC five twenty-one mean?",
+      "guidance": "Ask for the exact display characters, motion and controller generation. Use the reviewed PDF for that combination and cite the PDF page. Capture the observation separately from any diagnosis.",
+      "evidence": "full label, code, door motion and PDF page",
+      "test": "Look up b1 on the MC521 sliding door. Verify the returned table against the cited page. Repeat without a code to see the clarification.",
+      "source": "stanley-table",
+      "links": [
+        {
+          "path": "Technical Library / Manufacturer documents / Weekly discoveries",
+          "reason": "Locate supporting documents."
+        },
+        {
+          "path": "Technical Library / Identification / Equipment label",
+          "reason": "Distinguish the controller generation."
+        }
+      ]
+    },
+    "Technical Library / Identification / Equipment label": {
+      "question": "Can you identify this part from the picture?",
+      "guidance": "Read the complete manufacturer, model and suffix. Request a second image if the label is obscured. Keep location and opening ID with the photo. Confirm fit in a source that names the equipment.",
+      "evidence": "legible label, opening ID and source revision",
+      "test": "Compare two visually similar parts with different suffixes. Keep their records separate.",
+      "source": "bea-dir",
+      "links": [
+        {
+          "path": "PDS operations / Field records / Photo handoff",
+          "reason": "Preserve the photo and opening together."
+        },
+        {
+          "path": "Technical Library / Troubleshooting / Controller display",
+          "reason": "Resolve the model before interpreting a code."
+        }
+      ]
+    },
+    "PDS operations / Field records / Photo handoff": {
+      "question": "How do I hand off this equipment photo?",
+      "guidance": "Identify the site, opening and visit. Include a full-opening photo plus a readable label or display. Ask Moses to read the photo. File the original to the correct record separately and confirm the attachment is listed.",
+      "evidence": "visit date, equipment location, original attachment",
+      "test": "Read a label in chat. Reopen the job and check that only explicitly filed photos appear.",
+      "source": null,
+      "links": [
+        {
+          "path": "PDS operations / Field records / Multiple openings",
+          "reason": "Separate photos when a site has several openings."
+        },
+        {
+          "path": "Technical Library / Identification / Equipment label",
+          "reason": "Record uncertain characters."
+        }
+      ]
+    },
+    "PDS operations / Purchasing / Read a receipt": {
+      "question": "Can Moses read my receipt?",
+      "guidance": "Photograph the full receipt, including vendor, date, line items, tax and total. Ask Moses to transcribe it. Check each field and the arithmetic, then submit through Receipts for the correct job. Retain the original if a figure is unreadable.",
+      "evidence": "receipt image, printed total and job reference",
+      "test": "Read a receipt containing a discount and tax. Match the printed total before submission.",
+      "source": null,
+      "links": [
+        {
+          "path": "PDS operations / Field records / Photo handoff",
+          "reason": "File evidence under the right job."
+        },
+        {
+          "path": "PDS operations / Purchasing / Partial delivery",
+          "reason": "Distinguish items purchased from items received."
+        }
+      ]
+    },
+    "PDS operations / Dispatch / Return visit handoff": {
+      "question": "How do I send the next crew back to the right door?",
+      "guidance": "Link the return visit to the original job. Record what was completed, what remains, the exact opening, parts still needed and who owns the next step. Check the crew, date and stop order on the calendar.",
+      "evidence": "job number, opening ID, open work and scheduled crew",
+      "test": "Reopen the return ticket as the next technician. Identify which opening, item and task remain.",
+      "source": null,
+      "links": [
+        {
+          "path": "PDS operations / Field records / Multiple openings",
+          "reason": "Distinguish nearby openings."
+        },
+        {
+          "path": "PDS operations / Purchasing / Partial delivery",
+          "reason": "Check arrival before scheduling the return."
+        }
+      ]
+    },
+    "PDS operations / Purchasing / Partial delivery": {
+      "question": "Only part of our order showed up. Can we schedule?",
+      "guidance": "Compare packing slip lines to the job-linked PO. Record actual quantities and outstanding lines. Identify whether the missing component blocks the scheduled scope. Hand the vendor follow-up to a named person.",
+      "evidence": "PO line, received quantity and outstanding ETA",
+      "test": "Use a two-line PO with one line received. Confirm the remaining balance stays open.",
+      "source": null,
+      "links": [
+        {
+          "path": "PDS operations / Dispatch / Return visit handoff",
+          "reason": "Determine whether the crew can return."
+        },
+        {
+          "path": "PDS operations / Purchasing / Read a receipt",
+          "reason": "Keep the invoice or receipt distinct from delivery evidence."
+        }
+      ]
+    },
+    "PDS operations / Field records / Multiple openings": {
+      "question": "There are two identical doors at one address. Which one was serviced?",
+      "guidance": "Use a consistent opening ID and a plain-language landmark. Put field notes, parts and images under that opening and visit. Check the address and door handing on the record before reusing prior work.",
+      "evidence": "site address, opening identifier and landmark",
+      "test": "Give both openings the same model number. Recover the correct one from the opening ID and landmark.",
+      "source": null,
+      "links": [
+        {
+          "path": "PDS operations / Field records / Photo handoff",
+          "reason": "Link images to a specific opening."
+        },
+        {
+          "path": "PDS operations / Dispatch / Return visit handoff",
+          "reason": "Tell the returning crew how to locate the work."
+        }
+      ]
+    },
+    "Research library / Engineering / Build a project form": {
+      "question": "Can Jesus build a printable opening-handoff form from a sentence?",
+      "guidance": "Say “Build a printable form for Opening handoff with site, opening ID and technician.” Open Project files, review the field labels, download and print. Ask for a CSV template when the destination is a spreadsheet.",
+      "evidence": "saved filename and actual field list",
+      "test": "Download a three-field draft. Confirm each label is present and the document prints.",
+      "source": "prov",
+      "links": [
+        {
+          "path": "Research library / Engineering / Verify a deployment",
+          "reason": "Distinguish a private draft from an app release."
+        },
+        {
+          "path": "PDS operations / Field records / Photo handoff",
+          "reason": "Reuse the field handoff details."
+        }
+      ]
+    },
+    "Research library / Engineering / Verify a deployment": {
+      "question": "Is the change I asked Jesus to build actually live?",
+      "guidance": "Read the published commit, the deployment receipt and the live health response. Match the deployed revision to the published change, then exercise the affected screen with the correct role.",
+      "evidence": "commit, deployed revision, health result and feature observation",
+      "test": "Compare a successful build with the live version returned by the health endpoint.",
+      "source": "render-health",
+      "links": [
+        {
+          "path": "Research library / Discovery / Track a release",
+          "reason": "Connect the release to its source."
+        },
+        {
+          "path": "Research library / Evaluation / Compare retrieval cost",
+          "reason": "Measure behavior on the delivered revision."
+        }
+      ]
+    },
+    "Research library / Evaluation / Compare retrieval cost": {
+      "question": "How do we tell whether new research makes the assistant cheaper or faster?",
+      "guidance": "Replay a small set of representative questions against the current and candidate retrieval rules. Record latency, model input size, external calls and whether the source supports the answer. Retain examples where a cheap retrieval missed the necessary evidence.",
+      "evidence": "same inputs, tagged versions, timing and cited answers",
+      "test": "Compare an exact code lookup and an ambiguous model question. Check both latency and correctness.",
+      "source": "prov",
+      "links": [
+        {
+          "path": "Research library / Evidence / Trace a claim",
+          "reason": "Validate that the citation supports the claim."
+        },
+        {
+          "path": "Research library / Engineering / Verify a deployment",
+          "reason": "Tie measurements to a deployed revision."
         }
       ]
     }
