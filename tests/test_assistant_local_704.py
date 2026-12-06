@@ -90,3 +90,18 @@ def test_case_reference_round_trip_and_correction(req):
     assert center.browse(req,"pds",path,offset=12287)["examples"][0]["guidance"].startswith("Check the dated")
     private=practice.prefix("Research library / Evidence / Trace a claim")+"-1"
     assert not memory.recall(req,query=private)
+
+
+def test_digest_retains_valid_rows_and_provides_local_guide(monkeypatch):
+    rows=[{"id":"paper","interpretation":"An attributed result","test":"Repeat the measurement"},
+          {"id":"missing-test","interpretation":"Incomplete"}]
+    assert [row.id for row in digest.parse_findings(json.dumps({"findings":rows}))]==["paper"]
+    state={"entries":{"paper":{"fingerprint":"a","source":"Research","title":"Grounded answers",
+                               "seen":"2026-12-06","topic":"Search and memory"}}}
+    monkeypatch.setenv("OPENAI_API_KEY","fixture")
+    def unavailable(batch):
+        raise digest.DigestUnavailable("provider HTTP 429")
+    monkeypatch.setattr(digest,"interpret",unavailable)
+    digest.update(state,"2026-12-06",lambda:None)
+    assert "429" in state["digest"]["status"] and state["digest"]["processed"]==0
+    assert "retrieves a source" in radar.reading_guide(state["entries"]["paper"])

@@ -116,8 +116,10 @@ def fetch(source,url):
         return [(b,url,"") for b in blocks[:12]]
     if source.startswith("arXiv"):
         if b"<!ENTITY" in body.upper():raise ValueError("Unexpected XML declaration")
+        channel=ET.fromstring(body).find("{*}channel")
+        if channel is None:raise ValueError("Missing RSS channel")
         return [(str(item.findtext("{*}title") or ""),item.findtext("{*}link") or "",item.findtext("{*}pubDate") or "")
-                for item in ET.fromstring(body).findall(".//{*}item")][:150]
+                for item in channel.findall("{*}item")][:150]
     return [(("(prerelease) " if r.get("prerelease") else "")+str(r.get("name") or r["tag_name"])+" · "+str(r.get("body") or "")[:1000],r["html_url"],r.get("published_at",""))
             for r in json.loads(body) if not r.get("draft")]
 
@@ -134,7 +136,7 @@ def refresh(directory,now=None):
             if checks.get(name,{}).get("ok","")[:10]==now.date().isoformat():continue
             try:
                 rows=fetch(name,url)
-                if not rows:raise ValueError("Empty feed")
+                if not rows and not name.startswith("arXiv"):raise ValueError("Empty feed")
                 for description,link,published in rows:
                     if link!=url and not link.startswith(("https://github.com/","https://arxiv.org/","http://arxiv.org/")):continue
                     identity=name+link+(description if name.endswith("release notes") else "")
@@ -233,6 +235,21 @@ TRACK_BINS = {
 }
 
 
+def reading_guide(item):
+    """Derive a brief local reading guide even when a daily AI pass is unavailable."""
+    if not item.get("seen"):
+        return ""
+    if item["source"] in PDS_SOURCES:
+        return "Use this provider reference to interpret the delivery receipt before choosing a follow-up."
+    by_topic={
+        "Search and memory": "Use this item to investigate how the assistant retrieves a source or retains a correction.",
+        "Tool reliability": "Use this item to investigate tool selection, duplicate requests or recovery after an interruption.",
+        "Software development": "Use this item to identify a change that can be checked against an existing software test.",
+        "Creative production": "Use this item to identify a change to compare against an approved creative brief.",
+    }
+    return by_topic.get(item["topic"],"Check the publisher's stated change against the version and workflow you use.")
+
+
 def intake_view(directory,query="",offset=0):
     state=jesus_pins.read(path(directory))
     checks=state.get("sources",{})
@@ -245,7 +262,7 @@ def intake_view(directory,query="",offset=0):
         dest=(PDS_SOURCES[origin][1] if origin in PDS_SOURCES else SOURCE_BINS.get(origin)) or TRACK_BINS.get(row["topic"]) or TRACK_BINS.get(origin)
         dest=dest or "Research library / Discovery / Track a release"
         results.append(dict(id=key,path=dest,source=origin,title=row["title"],url=row["link"],
-                       published=row["published"],seen=row["seen"],test=row.get("suggested_test",row["test"]),interpretation=row.get("interpretation",""),seed=not row["seen"]))
+                       published=row["published"],seen=row["seen"],test=row.get("suggested_test",row["test"]),interpretation=row.get("interpretation") or reading_guide(row),seed=not row["seen"]))
     results.sort(key=lambda row:(row["seen"],row["published"],row["id"]),reverse=True)
     return dict(digest=state.get("digest",{}),items=results[offset:offset+8],count=len(results),offset=offset,
                 checks=[dict(name=name,status=checks.get(name,{}).get("status","awaiting first check"),
@@ -270,7 +287,7 @@ def _indexed_intake(target,inode,modified,scope):
         if scope=="pds" and not (pds and item["link"]==pds[0]):
             continue
         topic=(pds[1] if pds else SOURCE_BINS.get(item["source"])) or TRACK_BINS.get(item["topic"]) or "Research library / Discovery / Track a release"
-        rows.append(dict(bin=topic,situation=item["title"],guidance="Unreviewed publisher lead. "+(item.get("interpretation","") if scope=="sdc" else "")+" Trial: "+(item.get("suggested_test",item["test"]) if scope=="sdc" else item["test"]),
+        rows.append(dict(bin=topic,situation=item["title"],guidance="Unreviewed publisher lead. "+((item.get("interpretation") or reading_guide(item)) if scope=="sdc" else reading_guide(item))+" Trial: "+(item.get("suggested_test",item["test"]) if scope=="sdc" else item["test"]),
                          source=item["link"],kind="Research lead",seen=item["seen"]))
     return tuple(rows)
 
