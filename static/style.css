@@ -557,3 +557,6 @@ body[data-platform="sdc"] #workspaceBody iframe { max-width:100%; }
 .directory-history details{padding:8px 0}
 .directory-history summary{cursor:pointer;font-weight:600}
 .directory-history-row{padding:8px 0;border-bottom:1px solid #e3e8ee;overflow-wrap:anywhere}
+@media(max-width:680px){
+  body:has(.overlay .directory-edit-form) .moses-quick-dock{display:none!important}
+}
