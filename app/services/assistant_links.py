@@ -22,14 +22,17 @@ def card_reference(path):
     return result
 
 
-def card_details(path):
+def card_details(path,offset=0,limit=5):
     card = library()["cards"].get(path)
     if not card:
         return {}
+    from app.services import assistant_practice as practice
+    count=practice.size(path)
     source = library()["sources"].get(card["source"])
     return dict(guidance=card["guidance"], question=card["question"], evidence=card["evidence"],
                 test=card["test"], source=dict(source, apply=card["guidance"], test=card["test"]) if source else None,
-                examples=[], count=1)
+                examples=[practice.case(path,card,i) for i in range(offset,min(count,offset+limit))],
+                count=count,generated_count=count)
 
 
 @lru_cache(maxsize=2)

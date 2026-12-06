@@ -63,7 +63,17 @@ def db(request):
     from app.routers.doorks_assistant import allowed
     workspace=allowed(request)
     if workspace not in {"pds","sdc"}:raise HTTPException(403,"Select an assistant.")
-    return Path(request.app.state.data_dir)/"assistant_memory",workspace
+    folder=Path(request.app.state.data_dir)/"assistant_memory"
+    if workspace=="sdc" and not owner(request):
+        # An unbound SDC admin may teach the assistant in their own notebook.
+        # Historical owner notes and PDS inheritance remain owner-scoped.
+        user=request.state.auth_user
+        if isinstance(user,dict) and user.get("id"):
+            identity=hashlib.sha256(str(user["id"]).encode()).hexdigest()
+            folder=folder/"admins"/identity
+        else:
+            folder=folder/"unbound"
+    return folder,workspace
 
 
 def read(path):
@@ -82,6 +92,8 @@ def catalog(request):
 
 
 def recall(request,topic="",query=""):
+    from app.services.assistant_activity import report as report_activity
+    report_activity("Searching saved knowledge bins")
     from app.services import assistant_knowledge as graph
     _,scope=db(request)
     bins=catalog(request)
@@ -89,6 +101,16 @@ def recall(request,topic="",query=""):
     nodes=graph.outline(scope,[row["bin"] for row in custom])
     if topic and topic not in nodes:return {"available":graph.children(nodes,"")}
     if query:
+        if query.strip().upper().startswith("K1-"):
+            from app.services.assistant_practice import resolve
+            case=resolve(scope,query)
+            if not case or not graph.under(case["bin"],topic):return []
+            for note in custom:
+                if note["bin"]==case["bin"] and note["situation"]==case["record_id"]:
+                    case.update(guidance=note["guidance"],source=note.get("source",""),kind="Reviewed practice")
+            return [case]
+        from app.services.jesus_radar import local_research_rows
+        custom.extend(local_research_rows(request.app.state.data_dir,scope))
         from app.services.assistant_links import enrich
         return enrich(scope,graph.search(scope,topic,query,custom),query,note_rows(request))
     if not topic:return {"available":{name:nodes[name] for name in graph.children(nodes,"")}}
@@ -108,7 +130,7 @@ def note_rows(request):
 def save(request,topic,title,text,revision,*,center=False,related=None,source="Chat",citation=None):
     from app.services.assistant_knowledge import SEP,permitted
     folder,scope=db(request)
-    if not (owner(request) or (center and scope=="pds" and request.state.auth_role=="office_admin")):
+    if not (owner(request) or (center and request.state.auth_role=="office_admin" and isinstance(request.state.auth_user,dict) and request.state.auth_user.get("id"))):
         raise HTTPException(403,"Assistant owner required.")
     path_name=SEP.join(part.strip() for part in topic.split("/"))
     bits=path_name.split(SEP)
@@ -203,3 +225,26 @@ def search_chats(request,query):
                                    excerpt=text[max(0,first-100):first+550])))
     matches.sort(key=lambda item:item[0],reverse=True)
     return [row for _,row in matches[:6]]
+
+def compact_context(rows):
+    """Deduplicate linked evidence and omit browsing-only fields from the model input."""
+    records=[]
+    identifiers={}
+    def add(path,text,source):
+        key=(path,text,source)
+        if key not in identifiers:
+            identifiers[key]=len(records)
+            records.append({k:v for k,v in dict(bin=path,rule=text,source=source).items() if v})
+        return identifiers[key]
+    edges=[]
+    for row in rows:
+        rule=row["guidance"]
+        if row.get("kind") in {"Research lead","Authored case"}:
+            rule=row["situation"]+" — "+rule
+        if row.get("finding"):
+            rule+=" Source finding: "+row["finding"]
+        origin=add(row["bin"],rule,row.get("source",""))
+        for conn in row.get("connections",[])[:1]:
+            end=add(conn["bin"],conn["guidance"],conn.get("source",""))
+            edges.append([origin,end,[step["reason"] for step in conn["trail"]]])
+    return json.dumps({"records":records,"links":edges},ensure_ascii=False,separators=(",",":"))

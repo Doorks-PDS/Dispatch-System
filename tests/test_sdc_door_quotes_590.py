@@ -102,7 +102,7 @@ def test_bad_status_cannot_modify_and_links_visible(tmp_path):
                         json={"status": "Closed"}).status_code == 401
     assert client.get(f"/api/saddleback/door-quotes/{item['id']}/photos/0",headers=admin).status_code == 404
     dash = (ROOT / "static/app.js").read_text(encoding="utf-8")
-    assert "'Sales & Reports'" in dash
+    assert "'Sales & Reports'" not in dash
     assert "'SDC Storefront'" in dash
     assert "'Atlas Storefront'" in dash
     assert "'PDS Parts Storefront'" in dash

@@ -599,6 +599,397 @@
           "reason": "A reusable lesson should preserve the rest of the task."
         }
       ]
+    },
+    "PDS operations / Dispatch / Stop order": {
+      "question": "They want Alfredo and Richard on the second job with no arrival time.",
+      "guidance": "Resolve the day and the unique job. Keep the crew together and save the stop order independently of a clock time. If two jobs fit the address, show both before changing the board.",
+      "evidence": "dated visit, crew IDs and stop position",
+      "test": "Use two visits at one site and select the second. Confirm that the first visit retains its crew.",
+      "source": "",
+      "links": [
+        {
+          "path": "Dispatch / Board / Stop order",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "PDS operations / Estimating / Sales lead conversion": {
+      "question": "Can we put an estimate number on the new lead?",
+      "guidance": "Keep the lead's work reference separate from an issued estimate. Verify the document's current issuance state and saved number before quoting it to anyone.",
+      "evidence": "lead ID, estimate draft and send receipt",
+      "test": "Open an unsent lead estimate twice. Check that an example number never becomes its official number.",
+      "source": "",
+      "links": [
+        {
+          "path": "Business / Estimates / Scope",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "PDS operations / Field records / Recommendations": {
+      "question": "The adjustment is complete but the tech recommends replacing the pivot.",
+      "guidance": "Record the adjustment under the completed visit. Put the replacement, quantities, opening and photos on a recommendation for pricing.",
+      "evidence": "dated completion form, opening and recommendation",
+      "test": "Prepare both an invoice and estimate from the same visit. Compare their scopes for duplicated work.",
+      "source": "",
+      "links": [
+        {
+          "path": "Field service / Closeout / Recommendation",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "PDS operations / Accounting / QuickBooks Web Connector": {
+      "question": "Has that invoice reached QuickBooks Desktop?",
+      "guidance": "Read the local connector queue and latest acknowledgement for this document. Distinguish queued, picked up and acknowledged. Give the last sync time and any recorded mapping issue.",
+      "evidence": "document reference, company mapping and QBWC receipt",
+      "test": "Use one pending document and one acknowledged document. Only the acknowledged document should be described as synced.",
+      "source": "",
+      "links": [
+        {
+          "path": "Doorks / Integrations / Accounting handoff",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "PDS operations / Purchasing / Core return": {
+      "question": "We replaced the controller. What do we do with the old one?",
+      "guidance": "Check whether the part carries a core charge. Link the original PO, return authorization, old unit and supplier credit. Leave the credit outstanding until there is evidence.",
+      "evidence": "PO line, serial if present, return proof and supplier credit",
+      "test": "Receive the replacement without a return receipt. Keep the core return open.",
+      "source": "",
+      "links": [
+        {
+          "path": "Purchasing / Receiving / Core returns",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "PDS operations / Reception / Estimate or service call": {
+      "question": "A caller wants a price for a new entrance and separately describes a stuck door.",
+      "guidance": "Capture the contact and service addresses, summarize the two requests and route each to its own office workflow. Keep any urgency as reported by the caller.",
+      "evidence": "caller, site, requested work and dispatch or lead reference",
+      "test": "Route one repair call and one sales inquiry without combining sites or promising an ETA.",
+      "source": "",
+      "links": [
+        {
+          "path": "Reception / Intake / Sales inquiry",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "PDS operations / Office learning / Request a supplier quote": {
+      "question": "I need a supplier price before I can send this estimate.",
+      "guidance": "Attach the exact item, quantity, opening and requested finish to the supplier quote request. Record the response against the job and show the pricing dependency until it arrives.",
+      "evidence": "vendor reference, line quantity, revision and freight",
+      "test": "Revise freight on a two-item quote and check that the unit costs stay intact.",
+      "source": "",
+      "links": [
+        {
+          "path": "Business / Purchasing / Supplier quote",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "PDS operations / Billing / Recipient review": {
+      "question": "Send the invoice to their usual AP contact and copy the estimator.",
+      "guidance": "Resolve the customer billing contact and employee address from saved records. Preview the actual To, CC and document revision before the existing send approval.",
+      "evidence": "billing contact, employee directory and draft recipient list",
+      "test": "Use separate site and AP contacts. Verify the invoice recipient and CC on the approval preview.",
+      "source": "",
+      "links": [
+        {
+          "path": "Business / Delivery / Approval",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Dispatch / Reminders / Arrival updates": {
+      "question": "The crew order changed after the reminder was prepared.",
+      "guidance": "Re-read the assigned visit, stop order, time window and contact preference. Preview the current date and crew before reusing a reminder.",
+      "evidence": "visit revision and reminder history",
+      "test": "Compare a first-stop reminder before and after a crew reassignment.",
+      "source": "",
+      "links": [
+        {
+          "path": "Doorks / Calendar / Reminders",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Dialogue / Clarification / Preserve settled details": {
+      "question": "I meant the rear door. The time and crew were right.",
+      "guidance": "Change the opening only. Carry the confirmed date, crew and customer into the updated preview.",
+      "evidence": "selected opening, prior choices and latest correction",
+      "test": "Change one field in a multi-step request and inspect all other values.",
+      "source": "",
+      "links": [
+        {
+          "path": "Dialogue / Corrections / Partial change",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Business / Invoicing / Verify labor": {
+      "question": "Both technicians were there but the notes give only their arrival time.",
+      "guidance": "Show the known crew and arrival. Flag the missing departure or reported hours before extending labor. Keep travel, labor and materials distinct.",
+      "evidence": "time records, crew and completion notes",
+      "test": "Use a missing end time and check that no labor duration is invented.",
+      "source": "",
+      "links": [
+        {
+          "path": "PDS operations / Billing / Multi-visit labor",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Doorks / Job records / Customer work orders": {
+      "question": "The customer sent us their work order number. Is that our job number?",
+      "guidance": "Keep the customer's work order as an external reference. Use the saved internal job number in the log and show both on the ticket where supported.",
+      "evidence": "internal job ID and customer reference",
+      "test": "Search by customer work order, then verify the internal job number is unchanged.",
+      "source": "",
+      "links": [
+        {
+          "path": "Dispatch / Intake / Numbering",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "General business / Service metrics / First visit completion": {
+      "question": "How often do we have to return because materials were unavailable?",
+      "guidance": "Choose comparable jobs and define the follow-up window. Separate planned returns from unplanned repeats and report missing reason codes.",
+      "evidence": "job IDs, repeat visits and reason counts",
+      "test": "Trace five counted returns to their original visit and exclude planned installations.",
+      "source": "",
+      "links": [
+        {
+          "path": "General business / Measurement / Bottlenecks",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Field service / Hardware / Electrified openings": {
+      "question": "The customer wants a reader connected to the new electrified strike.",
+      "guidance": "Record door and hardware scope, wiring responsibilities and the access control contact. Route security-system integration to the responsible provider and confirm the handoff.",
+      "evidence": "opening schedule, hardware specification and scope boundary",
+      "test": "Draft a hardware-only scope and check that it does not promise reader programming.",
+      "source": "",
+      "links": [
+        {
+          "path": "Field service / Documentation / Technical sheet",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Purchasing / Quotes / Alternates": {
+      "question": "The alternate is cheaper but comes in a different finish.",
+      "guidance": "Compare the specified part, finish, hand, function and lead time. Mark each difference and wait for the required substitution decision before using the alternate.",
+      "evidence": "written specification and both vendor quotes",
+      "test": "Compare two lines with the same part family but different finishes.",
+      "source": "",
+      "links": [
+        {
+          "path": "Purchasing / Catalog / Item identity",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Reception / Follow up / Callback ownership": {
+      "question": "The engineer wants someone to call back about yesterday's visit.",
+      "guidance": "Capture the correct callback contact and link the matching visit. Route the message to a named owner with the requested follow-up time.",
+      "evidence": "contact, visit, message and assigned owner",
+      "test": "Use a caller whose number differs from the customer's billing contact.",
+      "source": "",
+      "links": [
+        {
+          "path": "Reception / Routing / Callback",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Door history / Openings / Asset continuity": {
+      "question": "Two automatic doors at one address were serviced on different dates.",
+      "guidance": "Match the opening label, side, floor and available asset ID before merging service history. Preserve both candidate histories when the label is ambiguous.",
+      "evidence": "opening IDs, visit dates and photos",
+      "test": "Search by street alone and confirm both openings remain selectable.",
+      "source": "",
+      "links": [
+        {
+          "path": "Field service / Openings / Identification",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Service handoffs / Field to office / Missing documentation": {
+      "question": "A lead sent photos but the estimator cannot tell which opening needs the repair.",
+      "guidance": "Link the photos to the recommendation and ask for the missing opening identifier. Keep the estimate draft available while the field detail is outstanding.",
+      "evidence": "job, opening, photo and assigned estimator",
+      "test": "Attach two unrelated opening photos to a fixture and verify the ambiguity is surfaced.",
+      "source": "",
+      "links": [
+        {
+          "path": "Field service / Documentation / Site evidence",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Research library / Research operations / Verify a revision": {
+      "question": "How do we know the new release actually fixes our issue?",
+      "guidance": "Compare the dated publisher record with the cached revision, note the changed claim and replay the smallest affected local case before recommending adoption.",
+      "evidence": "release, dated revision and local test receipt",
+      "test": "Change a release note at the same URL. Verify that the earlier observation remains attributable.",
+      "source": "gh",
+      "links": [
+        {
+          "path": "Research library / Discovery / Track a release",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Research library / Research operations / Reuse a negative trial": {
+      "question": "We tried that change last month and it made corrections worse.",
+      "guidance": "Recover the earlier project trial, failed cases and tested version. Identify what changed in the new evidence before proposing another trial.",
+      "evidence": "version, failed input and new claim",
+      "test": "Repeat the original failure and one neighboring case on both versions.",
+      "source": "helm",
+      "links": [
+        {
+          "path": "Research and design / Trials / Paired tests",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Software delivery / Evaluation / Response latency": {
+      "question": "Did the new retrieval method make chat faster on real office questions?",
+      "guidance": "Use the same prompts, note cold versus warm searches and time retrieval separately from model generation. Compare the returned supporting references.",
+      "evidence": "query set, returned references and timing samples",
+      "test": "Use repeated and novel questions and check that role-scoped results stay accurate.",
+      "source": "",
+      "links": [
+        {
+          "path": "Research library / AI systems / Compare models",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Brand studio / Brief / Brand-specific approvals": {
+      "question": "The Atlas reel is approved but the Saddleback version still needs review.",
+      "guidance": "Keep each account, asset revision and approval in its own brief. Reuse an editing technique only after checking each brand's audience and copy.",
+      "evidence": "brand, asset revision and approval record",
+      "test": "Use the same footage for two brands and check each publishing review separately.",
+      "source": "",
+      "links": [
+        {
+          "path": "Brand studio / Production / Attribution",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
+    },
+    "Research and design / Sources / Independent replication": {
+      "question": "Three articles mention the same experiment. Is that three independent results?",
+      "guidance": "Follow their citations to the underlying dataset and experiment. Count independent measurements and label repeated coverage of a single result.",
+      "evidence": "original study, dataset and independent replications",
+      "test": "Trace a press release, article and paper about one experiment and count it once.",
+      "source": "",
+      "links": [
+        {
+          "path": "Research library / Discovery / Identify a publication",
+          "reason": "The related workflow supplies the evidence needed to apply this decision."
+        },
+        {
+          "path": "Dialogue / Conversation / Evidence",
+          "reason": "Use the saved record to distinguish a reported statement from a verified result."
+        }
+      ]
     }
   }
 }

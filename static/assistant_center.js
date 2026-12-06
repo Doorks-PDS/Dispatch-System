@@ -26,7 +26,7 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
   function api(scope,method,data){
     return fetchJSON('/doorks-assistant/knowledge/'+scope+'/'+method,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   }
-  function editor(path,refresh,note,idea='',suggestion=null,lead=null){
+  function editor(path,refresh,note,idea='',suggestion=null,lead=null,practice=null){
     const scope=platform(),s=sheet(note?'Edit lesson':'Teach '+name()),form=node('div',null,'assistant-center-form');
     s.body.append(form);
     if(lead)form.append(node('p',lead.title),node('small','Suggested local test · '+lead.test));
@@ -38,14 +38,14 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
       try{
         const d=await api(scope,'interpret',{words:words.value,path});
         if(!s.dialog.open||scope!==platform())return;
-        if(!note){bin.value=d.path;title.value=d.title;}
+        if(!note&&!practice){bin.value=d.path;title.value=d.title;}
         guidance.value=d.guidance;links.value=d.related.filter(p=>p!==bin.value).join('\n');
         s.status.textContent=d.guidance.length>1200?'Shorten the guidance to 1,200 characters before saving.':d.method+' · Review the wording and bin before saving.';
       }catch(e){s.status.textContent=e.message;}finally{interpret.disabled=false;save.disabled=false;}
     });form.append(interpret);
-    const bin=field(form,'Bin path',path);bin.placeholder='Business / Estimates / Pricing';bin.readOnly=!!note;
-    const title=field(form,'Lesson title',note?.title||suggestion?.title||lead?.title.slice(0,150));title.readOnly=!!note;
-    const guidance=field(form,'Guidance',note?.text||suggestion?.proposal,true);guidance.maxLength=1200;
+    const bin=field(form,'Bin path',path);bin.placeholder='Business / Estimates / Pricing';bin.readOnly=!!(note||practice);
+    const title=field(form,'Lesson title',note?.title||practice?.record_id||suggestion?.title||lead?.title.slice(0,150));title.readOnly=!!(note||practice);
+    const guidance=field(form,'Guidance',note?.text||practice?.guidance||suggestion?.proposal,true);guidance.maxLength=1200;
     const citation=field(form,'Source URL (optional)',note?.citation||lead?.url);citation.type='url';
     const links=field(form,'Related bins · one path per line',related.join('\n'),true);
     const choose=node('select');choose.setAttribute('aria-label','Choose a related bin');
@@ -82,6 +82,7 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
     const list=node('div',null,'assistant-center-inbox'),status=node('small');status.setAttribute('role','status');
     const checks=node('details');checks.append(node('summary','Feed status'));
     for(const src of initial.checks)checks.append(node('p',src.name+' · '+src.status+(src.last_success?' · '+localDate(src.last_success):'')));
+    if(initial.digest?.day)area.append(node('small',initial.digest.day+' · '+initial.digest.status+' · '+initial.digest.processed+' leads processed by AI'));
     area.append(form,status,list,checks);
     let serial=0,query='';
     async function load(offset){
@@ -97,9 +98,10 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
       for(const lead of data.items){
         const card=node('article'),a=node('a',lead.title);a.href=lead.url;a.target='_blank';a.rel='noopener noreferrer';
         card.append(node('small',lead.source+' · '+(lead.seed?'Starter research question':lead.published?'Published '+localDate(lead.published):'Found '+localDate(lead.seen))),a,
-          node('p',lead.test),btn('Review as lesson',()=>editor(lead.path,refresh,null,lead.title+'\nSuggested local test: '+lead.test,null,lead)));
+          node('p',lead.test),btn('Review as lesson',()=>editor(lead.path,refresh,null,[lead.title,lead.interpretation,'Suggested local test: '+lead.test].filter(Boolean).join('\n'),null,lead)));
+        if(lead.interpretation)card.insertBefore(node('p',lead.interpretation),card.querySelector('button'));
         link(card,lead.path,lead.path);
-        card.append(btn('Start a project trial',()=>{
+        if(initial.projects.length)card.append(btn('Start a project trial',()=>{
           const trial=sheet('Start research trial'),project=node('select');project.setAttribute('aria-label','Project');
           for(const name of initial.projects)project.append(new Option(name,name));
           const start=btn('Save trial',async()=>{
@@ -118,9 +120,9 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
     }
     form.onsubmit=e=>{e.preventDefault();query=input.value.trim();load(0);};render(initial);
   }
-  function browse(path=''){
+  function browse(path='',initialOffset=0){
     const scope=platform(),s=sheet(path?short(path):name()+' Center');
-    let offset=0,serial=0,query='';
+    let offset=initialOffset,serial=0,query='';
     async function refresh(){
       const id=++serial;
       try{
@@ -136,10 +138,16 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
         if(query){
           const area=section(body,'Search results');
           for(const key of data.matching_bins||[])link(area,key,key);
-          for(const row of data.matches||[]){link(area,row.bin,row.situation);area.append(node('small',row.bin,'hint'));}
+          for(const row of data.matches||[]){area.append(btn(row.situation,()=>browse(row.bin,row.record_id?row.index:0)));area.append(node('small',row.bin,'hint'));}
           if(!area.querySelector('button'))area.append(node('p','No matching references.'));
           area.append(btn('Clear search',()=>{query='';refresh();}));return;
         }
+        if(!path){
+          const guide=node('details');guide.append(node('summary','How to use these bins'));
+          guide.append(node('p','Search in everyday words or paste a practice ID. Open a result to see the rule, its evidence and its connections. Use “Discuss this bin” to take it into chat.'));
+          guide.append(node('p',scope==='sdc'?'Open Research library to review the daily inbox. Follow a source into a bin, save a correction or start a project trial when enabled.':'Start in PDS operations for dispatch, estimates, invoices, receiving and QuickBooks handoffs. Open a practice case to review how a rule applies.'));
+          body.append(guide);
+        }else body.append(btn('Discuss this bin',()=>{closeAll();openChat('Open conversation bin '+path);}));
         if(data.children.length){
           const area=section(body,path?'Sub-bins':'Knowledge bins');
           for(const row of data.children)link(area,row.path,short(row.path)+'  ·  '+row.count.toLocaleString());
@@ -154,6 +162,7 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
             const p=node('p');p.append(node('strong',label+' · '),document.createTextNode(source[key]));area.append(p);
           }
         }
+        if(data.generated_count)body.append(node('small','1 working reference · '+data.generated_count.toLocaleString()+' generated practice cases'));
         if(data.test&&!data.source)body.append(node('p','Local test · '+data.test));
         if(data.connections?.length){
           const area=section(body,'Connected bins');
@@ -193,8 +202,20 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
         }
         if(data.examples?.length){
           const area=section(body,'Practice and references');
-          for(const row of data.examples){const d=node('details');d.append(node('summary',row.situation),node('p',row.guidance),node('small',row.kind));area.append(d);}
+          for(const row of data.examples){
+            const d=node('details');d.append(node('summary',row.situation),node('p',row.guidance),node('small',[row.kind,row.record_id].filter(Boolean).join(' · ')));
+            if(row.record_id){
+              const existing=data.notes.find(n=>n.title===row.record_id&&n.scope===scope);
+              d.append(btn('Correct this case',()=>editor(path,refresh,existing,'',null,null,row)),
+                btn('Open case in chat',()=>{closeAll();openChat('Search the bins for '+row.record_id);}));
+            }
+            area.append(d);
+          }
           area.append(node('small',(offset+1)+'–'+(offset+data.examples.length)+' of '+data.count.toLocaleString()));
+          if(data.generated_count){
+            const jump=node('input');jump.type='number';jump.min=1;jump.max=data.count;jump.placeholder='Case number';jump.setAttribute('aria-label','Practice case number');
+            area.append(jump,btn('Open case',()=>{const n=Number(jump.value);if(Number.isInteger(n)&&n>=1&&n<=data.count){offset=n-1;refresh();}}));
+          }
           if(offset>0)area.append(btn('Previous',()=>{offset=Math.max(0,offset-5);refresh();}));
           if(offset+5<data.count)area.append(btn('Next',()=>{offset+=5;refresh();}));
         }

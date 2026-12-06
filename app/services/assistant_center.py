@@ -47,7 +47,7 @@ class Move(BaseModel):
 def access(request,platform):
     _,scope=memory.db(request)
     if (scope!=platform or request.state.auth_role!="office_admin" or
-            (platform=="sdc" and not owner(request))):
+            not isinstance(request.state.auth_user,dict) or not request.state.auth_user.get("id")):
         raise HTTPException(403,"Open the assistant center in the authorized admin workspace.")
     return scope
 
@@ -86,10 +86,15 @@ def browse(request,scope,path="",query="",offset=0):
     if scope=="sdc" and path=="Research library":
         from app.services.jesus_radar import intake_view
         from app.services.jesus_studio import projects
-        result["intake"]=dict(intake_view(request.app.state.data_dir),projects=list(projects()))
+        result["intake"]=dict(intake_view(request.app.state.data_dir),projects=list(projects()) if owner(request) else [])
     if path:
         result["destinations"]=sorted(p for p in edges if p!=path and p in nodes)
     result["notes"]=[dict(title=title,scope=origin,**row) for origin,key,title,row in notes if key==path]
+    for item in result.get("examples",[]):
+        if item.get("record_id"):
+            for note in result["notes"]:
+                if note["title"]==item["record_id"]:
+                    item.update(guidance=note["text"],kind="Reviewed practice")
     if not path:
         from app.services.assistant_coaching import suggestions
         items=memory.read(proposal_file(request,scope))

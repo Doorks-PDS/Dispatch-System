@@ -182,6 +182,8 @@ def decide(request, pid, approve):
         db.commit()
     try:
         import requests
+        from app.services.assistant_activity import report as report_activity
+        report_activity("Submitting the SMS to Twilio")
         response = requests.post(
             f'https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json',
             auth=(sid, token), data={'To':row['phone'], 'From':sender, 'Body':row['message'],

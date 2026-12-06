@@ -9,6 +9,7 @@ import re
 
 FOLDER = Path(__file__).resolve().parents[1] / "knowledge" / "packs"
 PRIVATE = {"Research and design", "Software delivery", "Brand studio", "Research library"}
+PRIVATE_KEYS = frozenset(root.casefold() for root in PRIVATE)
 SEP = " / "
 STOP = set("a an and are as at be by can do for from how i in is it me my of on or our should that the their there this to we what which with you your".split())
 ALIASES = {"pricing":"price", "costs":"cost", "quoted":"quote", "estimates":"estimate", "manufacturer":"manufacturer",
@@ -31,7 +32,7 @@ def books():
 
 
 def permitted(path,scope):
-    return scope=="sdc" or path.split(SEP)[0].casefold() not in {r.casefold() for r in PRIVATE}
+    return scope=="sdc" or path.split(SEP)[0].casefold() not in PRIVATE_KEYS
 
 
 def under(path,parent):
@@ -82,15 +83,20 @@ def index():
         entries.append((row,words(path),words(" ".join(row.get(k,"") for k in
                         ("situation","guidance","finding","evidence","test","source_title")))))
     freq=Counter(term for _,p,t in entries for term in p|t)
-    return entries,{term:math.log1p(len(entries)/(1+count)) for term,count in freq.items()}
+    postings={}
+    for idx,(_,path_terms,body_terms) in enumerate(entries):
+        for term in path_terms|body_terms:
+            postings.setdefault(term,[]).append(idx)
+    return entries,postings,{term:math.log1p(len(entries)/(1+count)) for term,count in freq.items()}
 
 
 def search(scope,topic,query,custom,limit=6):
     terms=words(query)
     if not terms:return []
-    entries,weights=index()
+    entries,postings,weights=index()
+    matches=sorted({i for term in terms for i in postings.get(term,())})
     ranking=[]
-    for row,p,t in entries+[(r,words(r["bin"]),words(r["situation"]+" "+r["guidance"])) for r in custom]:
+    for row,p,t in [entries[i] for i in matches]+[(r,words(r["bin"]),words(r["situation"]+" "+r["guidance"])) for r in custom]:
         if not permitted(row["bin"],scope) or not under(row["bin"],topic):continue
         hits=terms & (p|t)
         if not hits:continue
@@ -135,7 +141,8 @@ def outline(scope,custom_paths=()):
     for name,book in books().items():
         for chapter in book["chapters"]:add(chapter["path"],practice_count(book,chapter))
     from app.services.assistant_links import library
-    for path in library()["cards"]:add(path,1)
+    from app.services.assistant_practice import size
+    for path in library()["cards"]:add(path,size(path))
     for path in custom_paths:add(path,1)
     return nodes
 
@@ -150,7 +157,7 @@ def details(scope,path,offset=0,limit=6):
     chapter=next((c for c in book.get("chapters",[]) if c["path"]==path),None)
     if chapter is None:
         from app.services.assistant_links import card_details
-        return card_details(path)
+        return card_details(path,offset,limit)
     related=[chapter["related"]] if permitted(chapter["related"],scope) else []
     return dict(source=chapter["source"],related=related,examples=page(book,chapter,offset,limit),
                 count=practice_count(book,chapter),guidance=chapter["guidance"],evidence=chapter["evidence"])

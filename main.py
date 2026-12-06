@@ -202,6 +202,11 @@ from app.services.jesus_series import Publisher
 sdc_series_publisher = Publisher(app.state.data_dir)
 app.router.add_event_handler("startup", sdc_series_publisher.start)
 app.router.add_event_handler("shutdown", sdc_series_publisher.stop)
+
+from app.services.jesus_radar import DailyIndexWorker
+daily_knowledge_index = DailyIndexWorker(app.state.data_dir)
+app.router.add_event_handler("startup",daily_knowledge_index.start)
+app.router.add_event_handler("shutdown",daily_knowledge_index.stop)
 pds_personal_paperwork.initialize(DATA_DIR)
 app.state.require_key = require_key
 app.state.calendar_store = CalendarStore(PROJECT_ROOT)
@@ -506,7 +511,7 @@ def atlas_chat(payload: ChatRequest, x_api_key: Optional[str] = Header(default=N
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "7.03"}
+    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "7.04"}
 
 # PRIO Coin admin-only *prototype*: browser-session illustration, not financial records.
 @app.get('/pds/prio-coin-preview', response_class=HTMLResponse, include_in_schema=False)

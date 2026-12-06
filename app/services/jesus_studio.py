@@ -64,6 +64,8 @@ def receipt(request, provider):
     auth = ("Basic " if provider=="twilio" else "Bearer ")+token
     call = Request(url,headers={"Authorization":auth,"Accept":"application/json","User-Agent":"SDC-Jesus"})
     try:
+        from app.services.assistant_activity import report
+        report("Checking the "+provider.title()+" connection")
         with build_opener(NoRedirect()).open(call, timeout=8) as response:
             data = json.loads(response.read(262145))
         if provider == "render":

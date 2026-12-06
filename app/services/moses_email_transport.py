@@ -103,6 +103,8 @@ def send_resend(message, pdf_bytes=None, *, idempotency_key=None):
     if idempotency_key:
         req.add_header('Idempotency-Key', header(idempotency_key))
     try:
+        from app.services.assistant_activity import report as report_activity
+        report_activity("Submitting email to Resend")
         with urlopen(req, timeout=15) as resp:
             response=json.loads(resp.read(16384))
             if not (200<=resp.status<300 and response.get('id')):
@@ -222,6 +224,8 @@ def send_resend_attachment(message, attachment, filename, mime, *, idempotency_k
         'Content-Type':'application/json','User-Agent':'Doorks-Moses/2.0',
         'Idempotency-Key':idempotency_key})
     try:
+        from app.services.assistant_activity import report as report_activity
+        report_activity("Submitting email to Resend")
         with urlopen(req,timeout=15) as response:
             data=json.loads(response.read(16384))
             if not (200 <= response.status < 300 and isinstance(data,dict) and data.get('id')):

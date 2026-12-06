@@ -132,7 +132,7 @@ def test_daily_intake_dedup_and_trials(req,monkeypatch):
     assert not any(r.get("command") for r in coaching.suggestions(req))
 
 
-def test_intake_retries_a_failed_source(req,monkeypatch):
+def test_intake_retries_a_failed_source_next_day(req,monkeypatch):
     from app.services import jesus_radar as radar
     from datetime import timedelta
     mock=Mock(side_effect=httpx.ReadTimeout("offline"))
@@ -142,4 +142,6 @@ def test_intake_retries_a_failed_source(req,monkeypatch):
     assert "unavailable" in radar.overview(req)
     mock.side_effect=None;mock.return_value=[("Coding","https://arxiv.org/abs/example","")]
     radar.refresh(req.app.state.data_dir,now+timedelta(hours=3))
+    assert mock.call_count==len(radar.SOURCES)
+    radar.refresh(req.app.state.data_dir,now+timedelta(days=1))
     assert all(c["status"]=="checked" for c in pins.read(radar.path(req.app.state.data_dir))["sources"].values())

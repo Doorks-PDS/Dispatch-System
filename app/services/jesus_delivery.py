@@ -20,6 +20,8 @@ def progress(request,reference,prepare_release=False):
     report=[f"Change {item['id']} · {repo} · {item['status']}"]
     if item["status"] not in {"submitted","dispatch unconfirmed"}:
         return "\n".join(report)
+    from app.services.assistant_activity import report as report_activity
+    report_activity("Checking the GitHub build")
     runs=github(repo,"/actions/workflows/jesus-review.yml/runs?event=workflow_dispatch&branch=main&per_page=100")["workflow_runs"]
     run=next((r for r in runs if r["display_title"]=="Jesus review "+item["id"]),None)
     if not run:return report[0]+"\nNo matching run in the latest 100 workflow runs."
@@ -45,6 +47,8 @@ def progress(request,reference,prepare_release=False):
             request.state.assistant_review={"label":"Test, merge and deploy","approve":command,"decline":"Keep release pending"}
             report.append(f"Release {repo} PR #{number} at {sha}. Approval runs tests and merges this revision if they pass. Hosting follows the repository deployment configuration.")
         else:
+            from app.services.assistant_activity import report as report_activity
+            report_activity("Checking the GitHub build")
             runs=github(repo,"/actions/workflows/jesus-release.yml/runs?event=workflow_dispatch&branch=main&per_page=50")["workflow_runs"]
             release=next((r for r in runs if r["display_title"]==f"Jesus release PR {pr['number']} at {pr['head']['sha']}"),None)
             if release:report.extend(["Release · "+str(release.get("conclusion") or release["status"]),release["html_url"]])

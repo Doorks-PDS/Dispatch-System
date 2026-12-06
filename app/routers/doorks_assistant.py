@@ -1708,6 +1708,22 @@ def studio_terminal(payload: StudioCommand, request: Request):
 
 @router.post('/chat')
 def saved_chat(payload: Message, request: Request):
+    allowed(request)
+    from app.services.assistant_activity import tracking
+    turn=getattr(request,"headers",{}).get("X-Assistant-Activity","")
+    with tracking(request,turn):
+        return _saved_chat(payload,request)
+
+
+@router.get("/activity/{turn}")
+def turn_activity(turn: str,request: Request):
+    allowed(request)
+    from app.services.assistant_activity import read
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"label":read(request,turn)},headers={"Cache-Control":"private, no-store"})
+
+
+def _saved_chat(payload,request):
     if payload.saved_thread or payload.saved_turn:
         if not payload.saved_thread or not payload.saved_turn:
             raise HTTPException(422,"Missing conversation or message ID.")

@@ -751,7 +751,20 @@
       const taskJob=context.job_id||'', visitId=context.visit_id||'', partId=visiblePartId();
       if(fileChoice&&(fileChoice.scope!==requestScope||workspace!=='pds')){clearChatFile();voiceStatus.textContent='Choose the file again in this workspace.';return;}
       if(!pendingTurn||pendingTurn.file!==fileChoice||pendingTurn.edits!==JSON.stringify(draftEdits)||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.visitId!==visitId||pendingTurn.partId!==partId)pendingTurn={edits:JSON.stringify(draftEdits),text:question,job:taskJob,visitId,partId,file:fileChoice,id:taskId()};
-      const currentThread=thread;
+      const currentThread=thread,activityId=taskId();
+      let polling=true,pollTimer;
+      const liveStatus=document.createElement('small');
+      liveStatus.className='moses-live-progress';liveStatus.setAttribute('role','status');
+      liveStatus.textContent='Reading your request…';compose.before(liveStatus);
+      async function pollActivity(){
+        if(!polling||currentThread!==thread||requestScope!==window.MosesOffice613?.scopeToken()||workspace!==document.body.dataset.platform)return;
+        try{
+          const data=await fetchJSON('/doorks-assistant/activity/'+encodeURIComponent(activityId));
+          if(polling&&currentThread===thread&&workspace===document.body.dataset.platform&&data.label)liveStatus.textContent=data.label+'…';
+        }catch(e){/* A status update is optional. The chat response is authoritative. */}
+        if(polling)pollTimer=setTimeout(pollActivity,900);
+      }
+      pollTimer=setTimeout(pollActivity,450);
       if(!decision){input.value='';input.dispatchEvent(new Event('input'))}add('You',(displayText||question)+(fileChoice?' · '+fileChoice.raw.name:''));send.disabled=true;setMosesMode('thinking');try{
         if(fileChoice&&!fileChoice.id){
           const form=new FormData();form.append('thread',thread);form.append('file',fileChoice.raw);
@@ -760,7 +773,7 @@
           fileChoice.id=upload.id;fileChoice.thread=thread;
         }
         if(fileChoice&&fileChoice.thread!==thread){clearChatFile();throw Error('Choose the attachment again in this conversation.');}
-        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(workspace==='sdc'?{saved_thread:thread,saved_turn:pendingTurn.id}:{}),task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,draft_edits:draftEdits||{},attachment_id:fileChoice?.id||'',job_id:taskJob,visit_id:visitId,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:compact?{job_id:taskJob}:(window.MosesOffice613?.jobContext()||{})})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;
+        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json','X-Assistant-Activity':activityId},body:JSON.stringify({...(workspace==='sdc'?{saved_thread:thread,saved_turn:pendingTurn.id}:{}),task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,draft_edits:draftEdits||{},attachment_id:fileChoice?.id||'',job_id:taskJob,visit_id:visitId,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:compact?{job_id:taskJob}:(window.MosesOffice613?.jobContext()||{})})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;
         if(currentThread!==thread || requestScope!==window.MosesOffice613?.scopeToken() || workspace!==document.body.dataset.platform)return;
         pendingTurn=null;
         if ((r.updated_dispatch || r.schedule_changed) && !r.task_decision && /^(Updated |Scheduled |Created )/.test(r.answer || '') && style.value !== 'standard') {
@@ -999,7 +1012,7 @@
           add('Moses','Unable to answer: '+e.message);
           if(compact)throw e;
         }
-      } finally {send.disabled=false;setMosesMode('idle');if(workspace==='sdc')jesusDesk.refresh();}
+      } finally {polling=false;clearTimeout(pollTimer);liveStatus.remove();send.disabled=false;setMosesMode('idle');if(workspace==='sdc')jesusDesk.refresh();}
     }
     // SDC command center: persistent approval queue. No automatic task execution.
     const commandBtn=document.createElement('button');commandBtn.type='button';commandBtn.className='btn';commandBtn.textContent='Task approvals';
@@ -4211,13 +4224,6 @@
       addSdc('sdcOfficeNav','Accounting Hub',()=>renderSdcAccounting());
       addSdc('sdcOfficeNav','Data Import',()=>renderAIDataImportCenter('sdc'));
       if(currentUser?.role==='office_admin')addSdc('sdcDevelopmentNav','Jesus Center',()=>window.assistantCenters.open());
-      addSdc('sdcDevelopmentNav','Atlas Sales & Inquiries',()=>renderAtlasSales('inquiries'));
-      addSdc('sdcDevelopmentNav','Sales & Reports',()=>{
-        clearWorkspaceActions();setWorkspace('SDC — Sales & Reports');workspaceBody.replaceChildren();
-        const frame=document.createElement('iframe');frame.title='SDC sales and lead reports';
-        frame.src='/sdc/sales-reports';frame.style.cssText='width:100%;height:1050px;min-height:76vh;border:1px solid #dce5dd;border-radius:18px;background:#f7faf7;display:block';
-        workspaceBody.append(frame);frame.addEventListener('load',()=>{try{const doc=frame.contentDocument;if(!doc)return;const resize=()=>{frame.style.height=Math.min(Math.max(950,doc.documentElement.scrollHeight+40),14000)+'px'};resize();if(typeof ResizeObserver!=='undefined'){new ResizeObserver(resize).observe(doc.body)}}catch(e){}});
-      });
       addSdc('sdcDevelopmentNav','Atlas Storefront',()=>{window.open('/software','_blank','noopener');});
       addSdc('sdcDevelopmentNav','SDC Storefront',()=>{window.open('/saddleback/doors','_blank','noopener');});
       addSdc('sdcDevelopmentNav','PDS Parts Storefront',()=>{window.open('/pds-parts','_blank','noopener');});

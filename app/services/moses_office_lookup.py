@@ -53,6 +53,8 @@ def web_answer(product, topic):
         return "", []
     from openai import OpenAI
     try:
+        from app.services.assistant_activity import report as report_activity
+        report_activity("Searching public product documentation")
         result=OpenAI(timeout=18,max_retries=0).responses.create(
             model=os.getenv("DOORKS_MOSES_MODEL","gpt-4.1-mini"),
             tools=[{"type":"web_search"}],tool_choice="required",

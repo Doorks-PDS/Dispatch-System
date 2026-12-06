@@ -1,7 +1,9 @@
 """Daily read-only research intake and paired, project-scoped evaluation records."""
+from functools import lru_cache
 from html.parser import HTMLParser
 import hashlib
 import json
+import logging
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -24,6 +26,13 @@ SOURCES={
     "Vega-Lite":"https://api.github.com/repos/vega/vega-lite/releases?per_page=6",
     "arXiv cs.CL":"https://rss.arxiv.org/rss/cs.CL",
 }
+PDS_SOURCES={
+    "Resend delivery guidance":("https://resend.com/docs/dashboard/emails/idempotency-keys",
+          "Business / Delivery / Approval",r"idempotency|duplicate|retry"),
+    "Twilio delivery guidance":("https://www.twilio.com/docs/messaging/guides/track-outbound-message-status",
+          "Doorks / Calendar / Reminders",r"delivery status|status callback|delivered|undelivered"),
+}
+SOURCES.update({k:row[0] for k,row in PDS_SOURCES.items()})
 FOUNDATIONS=[
     ("Tool use","Give each tool a clear input, observable result and recovery path. Start with the simplest workflow that completes the task.",
      "https://www.anthropic.com/research/building-effective-agents"),
@@ -96,6 +105,11 @@ def fetch(source,url):
         for chunk in response.iter_bytes():
             body.extend(chunk)
             if len(body)>2_500_000:raise ValueError("Feed too large")
+    if source in PDS_SOURCES:
+        parser=ReleaseText()
+        parser.feed(body.decode("utf-8",errors="replace"))
+        matches=[b for b in parser.blocks if re.search(PDS_SOURCES[source][2],b,re.I)]
+        return [(" ".join(matches)[:1200],url,"")] if matches else []
     if source.endswith("release notes"):
         parsed=ReleaseText();parsed.feed(body.decode("utf-8",errors="replace"))
         blocks=[b for b in parsed.blocks if any(re.search(t[1],b,re.I) for t in TRACKS)]
@@ -125,25 +139,35 @@ def refresh(directory,now=None):
                     if link!=url and not link.startswith(("https://github.com/","https://arxiv.org/","http://arxiv.org/")):continue
                     identity=name+link+(description if name.endswith("release notes") else "")
                     key=hashlib.sha256(identity.encode()).hexdigest()[:12]
-                    if key in entries:continue
                     cleaned=" ".join(description.split())
                     track=next((t for t in TRACKS if re.search(t[1],cleaned,re.I)),None)
                     if not track and name.startswith("arXiv"):continue
+                    fingerprint=hashlib.sha256(cleaned.encode()).hexdigest()
+                    previous=entries.get(key,{})
+                    if previous.get("fingerprint")==fingerprint:continue
+                    revisions=previous.get("revisions",[])
+                    if previous and previous["title"]!=cleaned[:220]:
+                        revisions=(revisions+[dict(title=previous["title"],seen=previous["seen"])])[-3:]
                     source_tests = {
                         "Stanford HELM":"Compare current and candidate models on the same project tasks, including a correction and an ambiguous match.",
                         "Datasette":"Inspect the release for a relevant data-handling change and test it on a synthetic catalog before adopting it.",
                         "Vega-Lite":"Compare an existing report and a prototype against the same grouped data, totals and labels.",
                     }
-                    entries[key]=dict(source=name,title=cleaned[:220],link=link.replace("http://arxiv.org","https://arxiv.org"),
+                    if name in PDS_SOURCES:
+                        source_tests[name]="Compare the documented provider behavior with a saved delivery receipt and review how the office describes its state."
+                    entries[key]=dict(excerpt=cleaned[:650],fingerprint=fingerprint,revisions=revisions,source=name,title=cleaned[:220],link=link.replace("http://arxiv.org","https://arxiv.org"),
                                       published=published,seen=now.isoformat(),topic=track[0] if track else "SDK update",
                                       test=source_tests.get(name) or (track[2] if track else "Check the release notes for a change relevant to a connected tool and replay its current workflow."))
                 checks[name]={"ok":now.isoformat(),"status":"checked"}
-            except (httpx.HTTPError,ValueError,ET.ParseError,KeyError,TypeError):
+            except (httpx.HTTPError,ValueError,ET.ParseError,KeyError,TypeError,ImportError):
                 checks[name]={**checks.get(name,{}),"status":"unavailable"}
         state["entries"]=dict(sorted(entries.items(),key=lambda pair:pair[1]["seen"])[-300:])
-        retry=any(c["status"]=="unavailable" for c in checks.values())
-        state["next"]=(now+timedelta(hours=2 if retry else 24)).isoformat()
+        state["next"]=(now+timedelta(hours=24)).isoformat()
+        from app.services.assistant_digest import update
+        update(state,now.date().isoformat(),lambda:atomic_write_text(target,json.dumps(state)))
         atomic_write_text(target,json.dumps(state))
+        logging.getLogger("uvicorn.error").info("Daily research index: %s/%s feeds checked; %s records; %s",
+                sum(c.get("status")=="checked" for c in checks.values()),len(SOURCES),len(state["entries"]),state["digest"]["status"])
 
 
 def overview(request,topic=""):
@@ -218,11 +242,63 @@ def intake_view(directory,query="",offset=0):
         if terms and not terms & jesus_pins.terms(" ".join([row["title"],row["source"],row["topic"]])):
             continue
         origin=row["source"]
-        dest=SOURCE_BINS.get(origin) or TRACK_BINS.get(row["topic"]) or TRACK_BINS.get(origin)
+        dest=(PDS_SOURCES[origin][1] if origin in PDS_SOURCES else SOURCE_BINS.get(origin)) or TRACK_BINS.get(row["topic"]) or TRACK_BINS.get(origin)
         dest=dest or "Research library / Discovery / Track a release"
         results.append(dict(id=key,path=dest,source=origin,title=row["title"],url=row["link"],
-                       published=row["published"],seen=row["seen"],test=row["test"],seed=not row["seen"]))
+                       published=row["published"],seen=row["seen"],test=row.get("suggested_test",row["test"]),interpretation=row.get("interpretation",""),seed=not row["seen"]))
     results.sort(key=lambda row:(row["seen"],row["published"],row["id"]),reverse=True)
-    return dict(items=results[offset:offset+8],count=len(results),offset=offset,
+    return dict(digest=state.get("digest",{}),items=results[offset:offset+8],count=len(results),offset=offset,
                 checks=[dict(name=name,status=checks.get(name,{}).get("status","awaiting first check"),
                              last_success=checks.get(name,{}).get("ok","")) for name in SOURCES])
+
+def local_research_rows(directory,scope):
+    """Read the last successful intake locally. The cache follows atomic file replacement."""
+    target=path(directory)
+    try:
+        stat=target.stat()
+    except FileNotFoundError:
+        return ()
+    return _indexed_intake(target,stat.st_ino,stat.st_mtime_ns,scope)
+
+
+@lru_cache(maxsize=6)
+def _indexed_intake(target,inode,modified,scope):
+    state=jesus_pins.read(target)
+    rows=[]
+    for item in state.get("entries",{}).values():
+        pds=PDS_SOURCES.get(item["source"])
+        if scope=="pds" and not (pds and item["link"]==pds[0]):
+            continue
+        topic=(pds[1] if pds else SOURCE_BINS.get(item["source"])) or TRACK_BINS.get(item["topic"]) or "Research library / Discovery / Track a release"
+        rows.append(dict(bin=topic,situation=item["title"],guidance="Unreviewed publisher lead. "+(item.get("interpretation","") if scope=="sdc" else "")+" Trial: "+(item.get("suggested_test",item["test"]) if scope=="sdc" else item["test"]),
+                         source=item["link"],kind="Research lead",seen=item["seen"]))
+    return tuple(rows)
+
+
+class DailyIndexWorker:
+    """Run the read-only intake on installations without the owner-bound studio worker's research pass."""
+    def __init__(self,directory):
+        import threading
+        self.directory=directory
+        self.stop_event=threading.Event()
+        self.thread=None
+
+    def start(self):
+        import threading
+        enabled=os.getenv("JESUS_DAILY_RESEARCH",os.getenv("RENDER","false")).lower()=="true"
+        if not enabled or os.getenv("DOORKS_ASSISTANT_OWNER_ID"):
+            return
+        self.stop_event.clear()
+        self.thread=threading.Thread(target=self.run,daemon=True,name="daily-knowledge-index")
+        self.thread.start()
+
+    def run(self):
+        while not self.stop_event.is_set():
+            try:
+                refresh(self.directory)
+            except Exception:
+                logging.getLogger("uvicorn.error").exception("Daily knowledge index unavailable")
+            self.stop_event.wait(60)
+
+    def stop(self):
+        self.stop_event.set()

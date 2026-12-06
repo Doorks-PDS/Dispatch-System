@@ -88,6 +88,8 @@ def conversational(request, payload):
         return None
     text = payload.message.strip()
     lookup=re.fullmatch(r"(?:search|look (?:in|through)|check|consult) (?:the |our |my )?(?:research |knowledge |conversation )?bins? (?:about |for |on )?(.{2,500})",text,re.I|re.S)
+    if not lookup:
+        lookup=re.fullmatch(r"(?:what (?:does our guide|do our bins) say about|remind me how we handle|what is our process for) (.{3,450})",text,re.I)
     if lookup:
         from app.services.assistant_memory import recall
         hits=recall(request,query=lookup[1])[:3]
@@ -98,6 +100,7 @@ def conversational(request, payload):
                 continue
             paths.append(hit["bin"])
             parts=[hit["bin"],hit["guidance"]]
+            if hit.get("kind")=="Research lead":parts.insert(1,hit["situation"])
             if hit.get("finding"):
                 parts.append("Source finding · "+hit["finding"])
             if hit.get("source"):

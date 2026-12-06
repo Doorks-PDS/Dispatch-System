@@ -15,13 +15,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
   setMenu(false);
   panel.addEventListener('keydown',event=>{if(event.key==='Escape'&&panel.classList.contains('jesus-nav-open')){setMenu(false);toggle.focus();}});
   toggle.classList.add('jesus-mobile-toggle');header.prepend(toggle);
-  const intro=element('div','jesus-intro');
-  intro.append(element('h2','','What are we working on?'));
   function fill(text){input.value=text;input.dispatchEvent(new Event('input'));input.focus();setMenu(false);}
-  for(const [label,text] of [['Review orders','Review SDC orders that need my attention.'],['Plan Atlas marketing','Draft a marketing plan for Atlas.']]){
-    intro.append(button(label,()=>fill(text)));
-  }
-  history.before(intro);
   const newChat=button('＋  New chat',()=>{if(send.disabled)return;start();setMenu(false);refresh();});
   newChat.classList.add('jesus-new');
   rail.append(studio,newChat,element('h3','','Conversations'),list);
@@ -86,7 +80,6 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
       }
     }catch(error){if(active()&&stamp===serial)feedback.textContent=error.message;}
   }
-  new MutationObserver(()=>{intro.hidden=!!history.childElementCount;}).observe(history,{childList:true});
   new MutationObserver(()=>{if(active())refresh();else{serial++;setMenu(false);list.replaceChildren();tip.hidden=true;}}).observe(panel,{attributes:true,attributeFilter:['hidden']});
   return {refresh};
 };

@@ -74,8 +74,9 @@ def test_private_sales_overview_and_export(tmp_path):
 
 def test_navigation_form_and_photo_paths():
     app = (ROOT / 'static' / 'app.js').read_text()
-    for item in ('Sales & Reports', 'Atlas Storefront', 'SDC Storefront', 'PDS Parts Storefront'):
+    for item in ('Atlas Storefront', 'SDC Storefront', 'PDS Parts Storefront'):
         assert f"addSdc('sdcDevelopmentNav','{item}'" in app
+    assert "addSdc('sdcDevelopmentNav','Sales & Reports'" not in app
     assert "addSdc('sdcDevelopmentNav','Door Quote Requests'" not in app
     assert "addSdc('sdcDevelopmentNav','Atlas Software Sales'" not in app
     report = (ROOT / 'static' / 'sdc_sales_reports.html').read_text()

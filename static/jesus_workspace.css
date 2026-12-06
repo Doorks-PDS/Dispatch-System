@@ -1,4 +1,4 @@
-.jesus-rail,.jesus-tip,.jesus-intro,.jesus-mobile-toggle{display:none}
+.jesus-rail,.jesus-tip,.jesus-mobile-toggle{display:none}
 body[data-platform=sdc] #workspaceMosesPanel:not([hidden]){
   --rail:205px;--ink:#f3eee7;--muted:#b8b3a9;--edge:#444440;
   color:var(--ink);background:#1d2020!important;border-color:#56554e!important;
@@ -22,8 +22,6 @@ body[data-platform=sdc] #workspaceMosesPanel [data-author=you]{background:#493c3
 body[data-platform=sdc] #workspaceMosesPanel .moses-orb-row,body[data-platform=sdc] #workspaceMosesPanel .moses-help:empty{display:none}
 body[data-platform=sdc] #workspaceMosesPanel .jesus-tip:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 16px 4px;padding:12px 14px;border:1px solid #695746;background:#342d26;border-radius:10px}
 .jesus-tip small,.jesus-tip strong{display:block}.jesus-tip p{margin:4px 0;font-size:13px}.jesus-tip small{margin:0 0 3px!important}
-body[data-platform=sdc] .jesus-intro:not([hidden]){display:block;margin:20px 22px 0}.jesus-intro h2{font:400 clamp(22px,3vw,32px) Georgia,serif;margin:0 0 12px}
-body[data-platform=sdc] .jesus-intro button{background:#303531;margin:0 6px 4px 0}
 body[data-platform=sdc] #jesusCommandCenter,body[data-platform=sdc] #workspaceMosesPanel .moses-header-menu{background:#f4f1ec;color:#222622}
 @media(max-width:760px){
 body[data-platform=sdc] #workspaceMosesPanel:not([hidden]){padding-left:0!important;width:calc(100vw - 16px)!important}
@@ -89,7 +87,7 @@ body[data-platform=sdc] #workspaceMosesPanel .moses-chat-history{background:line
 .companion-chat [role=status]{margin:0 14px}
 
 body[data-platform=sdc] #workspaceMosesBubble:not([hidden]){
-  background:linear-gradient(135deg,#367ac0,#245c96)!important;color:#fff!important;
+  background:linear-gradient(145deg,#d9edffd9,#94c5f1d6)!important;color:#183855!important;text-shadow:none;
   border:1px solid #729fd1!important;box-shadow:0 4px 16px #224d7440!important;
 }
 body[data-platform=sdc] #workspaceMosesPanel:not([hidden]):not(.moses-action-view){
@@ -109,3 +107,10 @@ body[data-platform=sdc] #businessHubActions{gap:7px!important}
 body[data-platform=sdc] #businessHubActions button{min-height:60px!important;padding:9px 12px!important;gap:3px!important;border-radius:8px!important}
 body[data-platform=sdc] #businessHubActions button>span:first-child{font-size:15px!important}
 body[data-platform=sdc] #businessHubActions .hint{font-size:12px!important}
+
+body[data-platform=sdc] .moses-quick-dock .moses-quick-orb{background:#d6ebffdd;border-color:#80b8e5}
+body[data-platform=sdc] :is(.moses-quick-dock,#workspaceMosesPanel) .moses-orb{background:radial-gradient(circle at 32% 25%,#eff8ffeb,#b6ddffe0 22%,#66ace9db 54%,#317ac0dc 82%,#27669bd9);box-shadow:inset -2px -3px 5px #29557f44,0 0 0 2px #a1ccf0}
+body[data-platform=sdc] :is(.moses-quick-dock,#workspaceMosesPanel) .moses-orb:after{border-color:#77aee099}
+
+.moses-live-progress {display:block;flex:none;padding:4px 18px;font-size:13px;color:#3c5650}
+body[data-platform=sdc] .moses-live-progress {color:#c5ddf3}
