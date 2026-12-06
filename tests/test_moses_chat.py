@@ -472,7 +472,7 @@ def test_agent_service_rejects_invalid_messages_before_sdk(monkeypatch):
     monkeypatch.setitem(sys.modules, 'agents', SimpleNamespace(
         Agent=lambda **kwargs: None, Runner=SimpleNamespace(run_sync=lambda *a, **k: None),
         RunConfig=lambda **kwargs: None, function_tool=lambda fn: fn))
-    for message in ('   ', 'x'*1501, None):
+    for message in ('   ', 'x'*24001, None):
         with pytest.raises(HTTPException) as exc:
             moses_agent.answer(request(platform='sdc'), message, [])
         assert exc.value.status_code == 422

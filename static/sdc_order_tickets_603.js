@@ -132,7 +132,7 @@
       financial.append(values, element('p','sdc603-muted','Use Edit order to enter verified payment and cost amounts. Uploaded receipts stay attached here; record their amounts in Expenses.'));
       main.append(financial);
 
-      const moses = element('section', 'sdc603-card'); moses.append(element('h3', '', '🔮 Moses · Ticket review'));
+      const moses = element('section', 'sdc603-card'); moses.append(element('h3', '', 'Jesus · Ticket review'));
       const mosesBody = element('div'); mosesBody.append(element('p','sdc603-muted','Review the saved order, linked documents and details still needed.'));
       const mosesActions = element('div','sdc603-actions');
       const review = button('Review this ticket', async () => {
@@ -145,7 +145,7 @@
           const list = element('ul','sdc603-brief-list'); for (const item of brief.review_items || []) list.append(element('li','',item));
           if (list.children.length) mosesBody.append(list); else mosesBody.append(element('p','sdc603-muted','The reviewed document links and payment fields are populated.'));
           mosesBody.append(element('p','sdc603-muted','Based on saved SDC records. Review the original documents before sending or recording payments.'));
-          if (options.onMoses) { const chat = button('Ask Moses about this order',()=>navigate(options.onMoses,next.order,brief)); mosesBody.append(chat); }
+          if (options.onMoses) { const chat = button('Ask Jesus about this order',()=>navigate(options.onMoses,next.order,brief)); mosesBody.append(chat); }
         } catch (error) { mosesBody.replaceChildren(element('p','sdc603-status sdc603-error',error.message)); }
         finally { review.disabled = false; }
       }); mosesActions.append(review); moses.append(mosesBody, mosesActions); main.append(moses);

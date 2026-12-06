@@ -155,8 +155,9 @@ def schedule_crew(request, task, message, commit):
                 d.pop("choices", None)
                 return ask(task, "job", "The schedule changed. Which customer or job number should I check?")
             subset = [r for r in rows if [r["id"], r["visit_id"]] in offered]
-            if re.fullmatch(r"(?:the |option |#)?(?:\d+|first|second|third|fourth|fifth)(?: one| listed)?[.!?]?", message, re.I):
-                rows = schedule.choose(subset, message)
+            selection = re.sub(r"^(?:(?:no|nope|actually)[,. ]+)?(?:i (?:meant|said)[,. ]+)?", "", message.strip(), flags=re.I)
+            if re.fullmatch(r"(?:the |option |#)?(?:\d+|first|second|third|fourth|fifth)(?: one| listed)?[.!?]?", selection, re.I):
+                rows = schedule.choose(subset, selection)
             else:
                 rows = dispatch_request.site_candidates(subset, message)
         else:

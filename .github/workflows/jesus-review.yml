@@ -1,0 +1,121 @@
+name: Jesus development review
+run-name: Jesus review ${{ inputs.reference }}
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: Owner-approved development request
+        required: true
+        type: string
+      release_after_tests:
+        description: Owner authorized automatic merge after passing tests
+        type: boolean
+        default: false
+      reference:
+        description: SDC review reference
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            app
+            static
+            templates
+            tests
+      - uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          sandbox: workspace-write
+          prompt: |
+            Prepare a reviewable source change for the following SDC or Atlas request.
+            Respect existing workspace authorization and approvals. Run relevant local checks.
+            Do not publish or deploy. Do not modify business records.
+            Request: ${{ inputs.request }}
+      - name: Collect proposed source changes
+        run: |
+          git add -N -- app static templates tests
+          git diff --binary HEAD -- app static templates tests main.py > "$RUNNER_TEMP/proposal.patch"
+          test -s "$RUNNER_TEMP/proposal.patch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proposed-code
+          path: ${{ runner.temp }}/proposal.patch
+          retention-days: 7
+  review:
+    outputs:
+      sha: ${{ steps.publish.outputs.sha }}
+      pr: ${{ steps.publish.outputs.pr }}
+    needs: draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: proposed-code
+          path: ${{ runner.temp }}/review
+      - name: Open draft pull request
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          patch="$RUNNER_TEMP/review/proposal.patch"
+          git apply --index --include='app/*' --include='static/*' --include='templates/*' --include='tests/*' --include='main.py' "$patch"
+          git diff --cached --check
+          git diff --cached --quiet && exit 1
+          branch="jesus/review-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git switch -c "$branch"
+          git config user.name "SDC Jesus"
+          git config user.email "jesus-review@users.noreply.github.com"
+          git commit -m "Proposed SDC change from approved review"
+          git push origin "HEAD:refs/heads/$branch"
+          pr=$(gh pr create --draft --base main --head "$branch" --title "Jesus development review #$GITHUB_RUN_ID" --body "Owner-requested code proposal. Review the diff and test results before merging. Merging into main triggers the existing Render deployment.")
+          echo "pr=${pr##*/}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  test-release:
+    name: Test proposed revision
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.review.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install project and test dependencies
+        run: python -m pip install -r requirements.txt -r tests/requirements-dev.txt
+      - name: Run regression tests
+        run: python -m pytest -q
+  release:
+    needs: [review, test-release]
+    if: inputs.release_after_tests && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge the tested commit under repository rules
+        env:
+          GH_TOKEN: ${{ secrets.JESUS_RELEASE_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.review.outputs.pr }}
+          SHA: ${{ needs.review.outputs.sha }}
+        run: |
+          test "$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)" = "$SHA"
+          gh pr ready "$PR" --repo "$REPO"
+          gh pr merge "$PR" --repo "$REPO" --squash --match-head-commit "$SHA"

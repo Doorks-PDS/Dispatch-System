@@ -916,9 +916,11 @@ def _model_references(documents, message):
 def reference_reply(request, message):
     """Offline, read-only source finder. No repair/wiring instructions are inferred."""
     guard(request)
-    if not re.search(r"\b(manuals?|instructions?|technical documents?|wiring diagram|parts breakdown|service guide)\b", message, re.I):
+    model_question = bool(re.search(r"\b(?:adjust|regulate|wire|diagnose)\b",message,re.I)
+                          and re.search(r"\b(?=[\w-]*\d)[a-z][\w-]{2,}\b|\b\d{3,}[a-z]+\b",message,re.I))
+    if not model_question and not re.search(r"\b(manuals?|instructions?|technical documents?|wiring diagram|parts breakdown|service guide)\b", message, re.I):
         return None
-    explicit_reference = bool(re.search(r"\b(manuals?|technical documents?|wiring diagram|parts breakdown|service guide)\b", message, re.I))
+    explicit_reference = model_question or bool(re.search(r"\b(manuals?|technical documents?|wiring diagram|parts breakdown|service guide)\b", message, re.I))
     # Do not intercept an explicit unrelated business mutation or message request.
     if re.search(r"\b(send|email|delete|order|purchase|invoice|estimate|quote|approve|pay)\b", message, re.I):
         return None
@@ -955,6 +957,12 @@ def reference_reply(request, message):
             continue
         seen.add(doc["id"])
         page = link["pages"][0] if link and link.get("pages") else 1
+        topic = re.search(r"\b(wiring|backcheck|latch speed|adjustment)\b",message,re.I)
+        if topic and link and doc.get("origin")!="manufacturer_link":
+            applicable=set(link.get("pages") or [])
+            hit=next((r for r in _page_matches(request,doc,topic[1]) if r["page"] in applicable),None)
+            if hit:
+                page=hit["page"]
         label = str(doc["title"]).replace("[", "(").replace("]", ")").replace("\n", " ")
         revision = str(doc.get("revision") or "revision not stated").replace("\n", " ")
         lines.append("\n• [" + label + "](" + API + "/documents/" + doc["id"] + "/file#page=" + str(page) + ") — " +

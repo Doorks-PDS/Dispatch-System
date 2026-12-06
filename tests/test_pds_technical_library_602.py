@@ -267,14 +267,14 @@ def test_moses_exact_part_search_finds_inside_pdf_and_empty_topic_is_not_proof(s
     assert "not evidence" in no_text["scope_note"]
 
 
-def test_moses_bindings_are_pds_only_and_read_only():
+def test_technical_tools_read_only_from_pds_or_scoped_sdc_owner():
     import ast
     root = Path(__file__).resolve().parents[1]
     tree = ast.parse((root / "app/services/moses_agent.py").read_text())
     tools = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     search = ast.unparse(tools["search_technical_documents"])
     read = ast.unparse(tools["read_technical_document_pages"])
-    assert "search_for_moses(request" in search
+    assert "search_for_moses(source" in search and "pds_scope(request)" in search
     assert "for_moses=True" in read
     source = (root / "app/services/moses_agent.py").read_text()
     assert source.count("propose_pds_job_status, search_technical_documents, read_technical_document_pages") == 1
@@ -316,6 +316,13 @@ def test_agent_tool_executes_guarded_library_without_network(setup, monkeypatch)
         monkeypatch.setitem(sys.modules, "app.services." + name, types.ModuleType(name))
     monkeypatch.delenv("DOORKS_MOSES_WEB_SEARCH_ENABLED", raising=False)
     assert moses_agent.answer(request_for(setup), "Find the MLRK1-VD installation manual", []) == "Verified document retrieved"
+    studio=request_for(setup)
+    studio.session["active_platform"]="sdc"
+    studio.state.auth_user["id"]="studio-owner"
+    studio.scope={"type":"http","app":studio.app}
+    monkeypatch.setenv("DOORKS_ASSISTANT_OWNER_ID","studio-owner")
+    assert moses_agent.answer(studio,"Find the MLRK1-VD installation manual",[])=="Verified document retrieved"
+    assert studio.session["active_platform"]=="sdc"
     assert "do not establish" in json.dumps(lib.search_for_moses(request_for(setup)))
     with pytest.raises(HTTPException) as error:
         moses_agent.answer(request_for(setup, "tech"), "Find a manual", [])

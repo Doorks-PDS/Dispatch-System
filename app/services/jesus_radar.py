@@ -1,0 +1,186 @@
+"""Daily read-only research intake and paired, project-scoped evaluation records."""
+from html.parser import HTMLParser
+import hashlib
+import json
+import os
+import re
+import xml.etree.ElementTree as ET
+from datetime import datetime,timedelta,timezone
+from pathlib import Path
+
+import httpx
+from fastapi import HTTPException
+
+from app.services.file_transaction import atomic_write_text,file_transaction
+from app.services.jesus_studio import require_studio
+from app.services import jesus_pins
+
+SOURCES={
+    "OpenAI SDK":"https://api.github.com/repos/openai/openai-python/releases?per_page=6",
+    "Claude SDK":"https://api.github.com/repos/anthropics/anthropic-sdk-python/releases?per_page=6",
+    "Grok SDK":"https://api.github.com/repos/xai-org/xai-sdk-python/releases?per_page=6",
+    "arXiv cs.CL":"https://rss.arxiv.org/rss/cs.CL",
+}
+FOUNDATIONS=[
+    ("Tool use","Give each tool a clear input, observable result and recovery path. Start with the simplest workflow that completes the task.",
+     "https://www.anthropic.com/research/building-effective-agents"),
+    ("Evaluation","Replay representative tasks and inspect the final state. For a schedule change, check the saved visit, crew and date.",
+     "https://www.anthropic.com/research/demystifying-evals-for-ai-agents"),
+    ("Retrieval","Measure whether Jesus found the right source and whether the answer follows from it. A good citation alone cannot establish both.",
+     "https://aclanthology.org/2024.eacl-demo.16/"),
+    ("Coding research","Use fresh, representative fixtures and inspect real diffs. Check that a passing evaluation would catch the failure you care about.",
+     "https://openai.com/index/separating-signal-from-noise-coding-evaluations/"),
+]
+DOCS={"ChatGPT":"https://help.openai.com/en/articles/6825453-chatgpt-release-notes","OpenAI":"https://developers.openai.com/api/docs/changelog","Claude":"https://platform.claude.com/docs/en/release-notes/overview",
+      "Grok":"https://docs.grok.com/developers/release-notes"}
+SOURCES.update({name+" release notes":url for name,url in DOCS.items()})
+SEED=[
+    ("OpenAI","Tool discovery","Try choosing the appropriate tool from a larger catalog. Compare selection accuracy and time on the same owner requests.",DOCS["OpenAI"]),
+    ("Claude","Browser-assisted setup","Compare step-by-step guidance with a browser-assisted walkthrough on a synthetic setup page. Check the final state and the approval boundary.",DOCS["Claude"]),
+    ("Research","Grounded answers","Evaluate retrieval and answer faithfulness independently on the same five product questions. Keep the exact source passage for each answer.","https://aclanthology.org/2024.eacl-demo.16/"),
+]
+
+
+def candidates(state):
+    entries={hashlib.sha256((source+topic).encode()).hexdigest()[:12]:
+             dict(source=source,title=topic,topic=topic,test=test,link=link,published="",seen="")
+             for source,topic,test,link in SEED}
+    entries.update(state.get("entries",{}))
+    return entries
+
+
+TRACKS=[
+    ("Search and memory",r"retrieval|grounding|citation|memory","Replay the same support questions and compare source accuracy and retained corrections."),
+    ("Tool reliability",r"tool.call|function.call|agent|structured.output","Replay an interrupted setup and a duplicate request; check the resulting records and receipts."),
+    ("Software development",r"coding|code generat|reasoning|evaluation","Reproduce a known defect in an isolated checkout; compare the diff and failing-then-passing tests."),
+    ("Creative production",r"multimodal|video|vision|image","Compare a caption or storyboard against the same approved brand brief and source images."),
+]
+
+
+def path(directory):
+    return Path(directory)/"jesus_research"/"daily-intake.json"
+
+
+class ReleaseText(HTMLParser):
+    """Keep document headings and body paragraphs; omit menus and scripts."""
+    def __init__(self):
+        super().__init__()
+        self.active=False
+        self.tag=""
+        self.buffer=[]
+        self.blocks=[]
+
+    def handle_starttag(self,tag,attrs):
+        if tag in {"main","article","h1"}:self.active=True
+        if self.active and tag in {"h2","h3","p","li"}:
+            self.tag=tag;self.buffer=[]
+
+    def handle_data(self,value):
+        if self.tag:self.buffer.append(value)
+
+    def handle_endtag(self,tag):
+        if tag==self.tag:
+            block=" ".join(" ".join(self.buffer).split())
+            if len(block)>=45:self.blocks.append(block)
+            self.tag=""
+        if tag in {"main","article"}:self.active=False
+
+
+def fetch(source,url):
+    with httpx.stream("GET",url,headers={"User-Agent":"SDC-Jesus-Research/1"},timeout=8) as response:
+        response.raise_for_status()
+        body=bytearray()
+        for chunk in response.iter_bytes():
+            body.extend(chunk)
+            if len(body)>2_500_000:raise ValueError("Feed too large")
+    if source.endswith("release notes"):
+        parsed=ReleaseText();parsed.feed(body.decode("utf-8",errors="replace"))
+        blocks=[b for b in parsed.blocks if any(re.search(t[1],b,re.I) for t in TRACKS)]
+        return [(b,url,"") for b in blocks[:12]]
+    if source.startswith("arXiv"):
+        if b"<!ENTITY" in body.upper():raise ValueError("Unexpected XML declaration")
+        return [(str(item.findtext("{*}title") or ""),item.findtext("{*}link") or "",item.findtext("{*}pubDate") or "")
+                for item in ET.fromstring(body).findall(".//{*}item")][:150]
+    return [(str(r.get("name") or r["tag_name"])+" · "+str(r.get("body") or "")[:1000],r["html_url"],r.get("published_at",""))
+            for r in json.loads(body) if not r.get("draft")]
+
+
+def refresh(directory,now=None):
+    now=now or datetime.now(timezone.utc)
+    target=path(directory)
+    with file_transaction(target):
+        state=jesus_pins.read(target)
+        if state.get("next","")>now.isoformat():return
+        entries=state.setdefault("entries",{})
+        checks=state.setdefault("sources",{})
+        for name,url in SOURCES.items():
+            if checks.get(name,{}).get("ok","")[:10]==now.date().isoformat():continue
+            try:
+                rows=fetch(name,url)
+                if not rows:raise ValueError("Empty feed")
+                for description,link,published in rows:
+                    if link!=url and not link.startswith(("https://github.com/","https://arxiv.org/","http://arxiv.org/")):continue
+                    identity=name+link+(description if name.endswith("release notes") else "")
+                    key=hashlib.sha256(identity.encode()).hexdigest()[:12]
+                    if key in entries:continue
+                    cleaned=" ".join(description.split())
+                    track=next((t for t in TRACKS if re.search(t[1],cleaned,re.I)),None)
+                    if not track and name.startswith("arXiv"):continue
+                    entries[key]=dict(source=name,title=cleaned[:220],link=link.replace("http://arxiv.org","https://arxiv.org"),
+                                      published=published,seen=now.isoformat(),topic=track[0] if track else "SDK update",
+                                      test=track[2] if track else "Check the release notes for a change relevant to a connected tool and replay its current workflow.")
+                checks[name]={"ok":now.isoformat(),"status":"checked"}
+            except (httpx.HTTPError,ValueError,ET.ParseError,KeyError,TypeError):
+                checks[name]={**checks.get(name,{}),"status":"unavailable"}
+        state["entries"]=dict(sorted(entries.items(),key=lambda pair:pair[1]["seen"])[-300:])
+        retry=any(c["status"]=="unavailable" for c in checks.values())
+        state["next"]=(now+timedelta(hours=2 if retry else 24)).isoformat()
+        atomic_write_text(target,json.dumps(state))
+
+
+def overview(request,topic=""):
+    require_studio(request)
+    state=jesus_pins.read(path(request.app.state.data_dir))
+    lines=["AI research"]
+    for name,desc,link in FOUNDATIONS:lines.append(f"{name} · {desc}\n{link}")
+    lines.append("Provider capability references\n"+"\n".join(name+" · "+url for name,url in DOCS.items()))
+    checks=state.get("sources",{})
+    lines.append("Daily intake\n"+"\n".join(name+" · "+checks.get(name,{}).get("status","awaiting first check")+
+                    (" · last success "+checks[name]["ok"][:10] if checks.get(name,{}).get("ok") else "") for name in SOURCES))
+    entries=sorted(candidates(state).items(),key=lambda p:(p[1]["seen"],p[1]["published"]),reverse=True)
+    matches=[(key,r) for key,r in entries if not topic or jesus_pins.terms(topic)&jesus_pins.terms(r["topic"]+" "+r["title"]) or topic==key]
+    for key,r in matches[:8]:
+        lines.append(f"{key} · {r['source']} · {r['topic']}\n{r['title']}\n{r['link']}\nSuggested test: {r['test']}")
+    return "\n\n".join(lines)
+
+
+def start_trial(request,project,key):
+    require_studio(request)
+    research=candidates(jesus_pins.read(path(request.app.state.data_dir)))
+    if key not in research:raise HTTPException(404,"Research entry unavailable.")
+    entry=research[key]
+    return jesus_pins.pin(request,project,entry["topic"]+" trial: "+entry["title"],entry["link"],entry["test"])
+
+
+def trial(request,project,pin_id,case,baseline,candidate,evidence):
+    target=jesus_pins.location(request,project)
+    if not case.strip() or len(case)>120 or not evidence.strip() or len(evidence)>500:
+        raise HTTPException(422,"Supply a distinct case and its measured result or test receipt.")
+    with file_transaction(target):
+        data=jesus_pins.read(target);row=data.get(pin_id)
+        if not row:raise HTTPException(404,"Research pin unavailable.")
+        cases=row.setdefault("trials",{})
+        key=case.strip().casefold()
+        result=dict(baseline=baseline,candidate=candidate,evidence=evidence)
+        if key in cases and cases[key]!=result:raise HTTPException(409,"Use a distinct case or revision for a new result.")
+        cases[key]=result
+        atomic_write_text(target,json.dumps(data))
+    return assessment(cases)
+
+
+def assessment(cases):
+    improved=sum(not r["baseline"] and r["candidate"] for r in cases.values())
+    regressed=sum(r["baseline"] and not r["candidate"] for r in cases.values())
+    n=len(cases)
+    status=("Investigate the regressions." if regressed else "Recommend a reviewed change." if n>=5 and improved else "Collect more evidence.")
+    return f"{n} distinct paired cases · {improved} improved · {regressed} regressed. {status}"

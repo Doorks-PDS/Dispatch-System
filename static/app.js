@@ -199,7 +199,8 @@
     const orbTitle=document.createElement('strong');orbTitle.textContent='Moses is ready';
     orbText.append(orbTitle);orbRow.append(orb,orbText);
     orbTitle.setAttribute('role','status');
-    const setMosesMode=(mode)=>{panel.dataset.mode=mode;orb.dataset.mode=mode;const label={idle:'Moses is ready',thinking:'Moses is working…',listening:'Listening on this device…',speaking:'Moses is responding…'}[mode]||'Moses is ready';orbTitle.textContent=label;orb.setAttribute('aria-label',label)};
+    const assistantName=()=>document.body.dataset.platform==='sdc'?'Jesus':'Moses';
+    const setMosesMode=(mode)=>{panel.dataset.mode=mode;orb.dataset.mode=mode;const label={idle:'Moses is ready',thinking:'Moses is working…',listening:'Listening on this device…',speaking:'Moses is responding…'}[mode]||'Moses is ready';orbTitle.textContent=label.replace("Moses",assistantName());orb.setAttribute('aria-label',orbTitle.textContent)};
     const help=document.createElement('p');help.className='hint moses-help';help.textContent='';
     const agentStatus=document.createElement('small');agentStatus.className='moses-agent-status';
     agentStatus.setAttribute('role','status');
@@ -724,13 +725,13 @@
       if(workspace===mosesWorkspace && chatScope===identity)return;
       chatScope=identity;mosesWorkspace=workspace;resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();
     }
-    async function submitMosesTurn(decision,compact=false,spoken=false,draftEdits=null){if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
+    async function submitMosesTurn(decision,compact=false,spoken=false,draftEdits=null,displayText=null){if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
       if (/^(?:yes|yes[, ]+confirm|confirm)[.! ]*$/i.test(decision||input.value.trim()) && history.querySelector('.moses-draft-card[data-dirty="true"] input:not(:disabled)')) {
         voiceStatus.textContent='Review your field changes before confirming.';return;
       }
       const fileChoice=decision?null:pickedFile;
       const question=decision||input.value.trim()||(fileChoice?'Attach this document':'');if(!question||send.disabled)return;
-      if(question.length>6000){voiceStatus.textContent='Send up to 6,000 characters at a time.';return;}
+      if(question.length>24000){voiceStatus.textContent='Send up to 24,000 characters at a time.';return;}
       const spokenRequest=spoken || (!decision && voiceControls.dataset.state==='ready');
       stopSpeaking();if(!compact)chatVoice.reset();syncThread();
       const workspace=mosesWorkspace,requestScope=chatScope;
@@ -751,7 +752,7 @@
       if(fileChoice&&(fileChoice.scope!==requestScope||workspace!=='pds')){clearChatFile();voiceStatus.textContent='Choose the file again in this workspace.';return;}
       if(!pendingTurn||pendingTurn.file!==fileChoice||pendingTurn.edits!==JSON.stringify(draftEdits)||pendingTurn.text!==question||pendingTurn.job!==taskJob||pendingTurn.visitId!==visitId||pendingTurn.partId!==partId)pendingTurn={edits:JSON.stringify(draftEdits),text:question,job:taskJob,visitId,partId,file:fileChoice,id:taskId()};
       const currentThread=thread;
-      if(!decision){input.value='';input.dispatchEvent(new Event('input'))}add('You',question+(fileChoice?' · '+fileChoice.raw.name:''));send.disabled=true;setMosesMode('thinking');try{
+      if(!decision){input.value='';input.dispatchEvent(new Event('input'))}add('You',(displayText||question)+(fileChoice?' · '+fileChoice.raw.name:''));send.disabled=true;setMosesMode('thinking');try{
         if(fileChoice&&!fileChoice.id){
           const form=new FormData();form.append('thread',thread);form.append('file',fileChoice.raw);
           const upload=await fetchJSON('/doorks-assistant/pds/chat-files',{method:'POST',body:form});
@@ -759,7 +760,9 @@
           fileChoice.id=upload.id;fileChoice.thread=thread;
         }
         if(fileChoice&&fileChoice.thread!==thread){clearChatFile();throw Error('Choose the attachment again in this conversation.');}
-        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,draft_edits:draftEdits||{},attachment_id:fileChoice?.id||'',job_id:taskJob,visit_id:visitId,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:compact?{job_id:taskJob}:(window.MosesOffice613?.jobContext()||{})})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;
+        const r=await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...(workspace==='sdc'?{saved_thread:thread,saved_turn:pendingTurn.id}:{}),task_context:workspace==='pds'?{thread,version,turn:pendingTurn.id,draft_edits:draftEdits||{},attachment_id:fileChoice?.id||'',job_id:taskJob,visit_id:visitId,part_id:partId}:undefined,message:question,history:mosesTurns.slice(-10),action_context:mosesLastAction||{},job_context:compact?{job_id:taskJob}:(window.MosesOffice613?.jobContext()||{})})});if((document.body.dataset.platform||'')!==workspace||requestScope!==window.MosesOffice613?.scopeToken())return;if(currentThread!==thread)return;if(fileChoice)clearChatFile();pendingTurn=null;
+        if(currentThread!==thread || requestScope!==window.MosesOffice613?.scopeToken() || workspace!==document.body.dataset.platform)return;
+        pendingTurn=null;
         if ((r.updated_dispatch || r.schedule_changed) && !r.task_decision && /^(Updated |Scheduled |Created )/.test(r.answer || '') && style.value !== 'standard') {
           r.answer = (style.value === 'explicit' ? 'Hell yeah. ' : 'All set. ') + r.answer;
         }
@@ -770,7 +773,37 @@
             old.querySelectorAll('input,textarea,select,button').forEach(node=>{node.disabled=true;});
           }
         }
-        if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.slice(0,1200)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.ticket_view?.prompt || r.display_answer || r.answer || 'No response',r);
+        if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.length<=1200?question:question.slice(0,500)+' … '+question.slice(-695)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.ticket_view?.prompt || r.display_answer || r.answer || 'No response',r);
+        if(workspace==='sdc'&&r.improvements?.length){
+          const actions=document.createElement('div');actions.className='moses-review-actions';
+          for(const item of r.improvements){
+            const button=document.createElement('button');button.type='button';button.className='btn';button.textContent='Prepare fix · '+item.title;
+            button.onclick=()=>{if(!send.disabled&&currentThread===thread&&requestScope===window.MosesOffice613?.scopeToken())submitMosesTurn(item.command||'Propose code change for doorks: Improve '+item.workspace+'. '+item.proposal+' Add a regression example covering this correction.');};actions.append(button);
+          }
+          reply.append(actions);
+        }
+        if(workspace==='pds'&&r.guide_views?.length){
+          const menu=document.createElement('details'),title=document.createElement('summary');title.textContent='Open a workspace';menu.append(title);
+          for(const view of r.guide_views){
+            const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=view.name;
+            btn.onclick=()=>{if(!send.disabled&&thread===currentThread&&requestScope===window.MosesOffice613?.scopeToken())submitMosesTurn('Open '+view.key+' in chat');};
+            menu.append(btn);
+          }
+          reply.append(menu);
+        }
+        if(r.form_options?.length&&workspace==='sdc'){
+          const choices=document.createElement('div');choices.className='moses-review-actions';
+          for(const option of [...r.form_options,'Custom fields']){
+            const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=option;
+            btn.onclick=()=>{
+              if(currentThread!==thread||requestScope!==window.MosesOffice613?.scopeToken()||send.disabled)return;
+              if(option==='Custom fields'){input.value='Create a form: ';input.focus();}
+              else submitMosesTurn('Create a '+option+' form');
+            };choices.append(btn);
+          }
+          reply.append(choices);
+        }
+        attachConversationBins(reply,r.conversation_bins);attachStudioImage(reply,r.studio_image_url);attachStudioForm(reply,r.studio_form,r.form_turn);attachOwnerReview(reply,r.assistant_review);attachClarification(reply,r.clarification);
         if(r.workspace_card && workspace==='pds'){
           const current=()=>currentThread===thread && requestScope===window.MosesOffice613?.scopeToken() && document.body.dataset.platform==='pds';
           window.PdsMosesCards.workspace(reply,r.workspace_card,current);
@@ -964,17 +997,17 @@
           add('Moses','Unable to answer: '+e.message);
           if(compact)throw e;
         }
-      } finally {send.disabled=false;setMosesMode('idle')}
+      } finally {send.disabled=false;setMosesMode('idle');if(workspace==='sdc')jesusDesk.refresh();}
     }
     // SDC command center: persistent approval queue. No automatic task execution.
     const commandBtn=document.createElement('button');commandBtn.type='button';commandBtn.className='btn';commandBtn.textContent='Command Center';
-    menu.append(commandBtn);
-    const command=document.createElement('section');command.hidden=true;command.style.cssText='display:none;gap:10px;margin-top:12px;border-top:1px solid #e1e5e9;padding-top:12px';
-    const commandTitle=document.createElement('strong');commandTitle.textContent='SDC · Moses Command Center';command.append(commandTitle);
-    const commandHint=document.createElement('p');commandHint.className='hint';commandHint.textContent='Moses can use read-only SDC record summaries to prepare drafts. Approval records your decision; automatic execution is not enabled.';command.append(commandHint);
+    commandBtn.id='jesusCommandToggle';menu.append(commandBtn);
+    const command=document.createElement('section');command.id='jesusCommandCenter';command.hidden=true;command.style.cssText='display:none;gap:10px;margin-top:12px;border-top:1px solid #e1e5e9;padding-top:12px';
+    const commandTitle=document.createElement('strong');commandTitle.textContent='SDC · Jesus Command Center';command.append(commandTitle);
+    const commandHint=document.createElement('p');commandHint.className='hint';commandHint.textContent='Jesus can use read-only SDC record summaries to prepare drafts. Approval records your decision; automatic execution is not enabled.';command.append(commandHint);
     const capability=document.createElement('select');capability.className='input';['Marketing','Sales','Operations','Accounting','Business Intelligence','Automation'].forEach(name=>{const option=document.createElement('option');option.value=name;option.textContent=name;capability.append(option)});command.append(capability);
     const taskTitle=document.createElement('input');taskTitle.className='input';taskTitle.placeholder='Task title';taskTitle.maxLength=160;command.append(taskTitle);
-    const instructions=document.createElement('textarea');instructions.className='input';instructions.rows=3;instructions.maxLength=8000;instructions.placeholder='What should Moses prepare?';command.append(instructions);
+    const instructions=document.createElement('textarea');instructions.className='input';instructions.rows=3;instructions.maxLength=8000;instructions.placeholder='What should Jesus prepare?';command.append(instructions);
     const dueAt=document.createElement('input');dueAt.type='datetime-local';dueAt.className='input';dueAt.title='Optional target date and time (no automatic execution)';command.append(dueAt);const dueHint=document.createElement('small');dueHint.textContent='Optional target date — for planning only; Moses will not execute automatically.';command.append(dueHint);
     // Starter workflows only prefill a task; they never run AI or save records.
     const starter=document.createElement('select');starter.className='input';starter.setAttribute('aria-label','Moses starter workflow');
@@ -1013,8 +1046,23 @@
     const refreshTasks=async()=>{await refreshPulse();taskList.replaceChildren();try{const data=await fetchJSON('/moses-command/tasks');for(const task of data.tasks||[]){const card=document.createElement('div');card.style.cssText='border:1px solid #dce1e6;border-radius:10px;padding:10px;display:grid;gap:7px';const name=document.createElement('strong');name.textContent=task.title;card.append(name);const info=document.createElement('small');info.textContent=task.capability+' · '+task.status.replaceAll('_',' ')+(task.due_at?' · Target: '+new Date(task.due_at).toLocaleString():'');card.append(info);if(task.status!=='rejected'&&task.status!=='filed_internal'){const scheduling=document.createElement('div');scheduling.style.cssText='display:flex;gap:6px;flex-wrap:wrap;align-items:center';const target=document.createElement('input');target.type='datetime-local';target.className='input';target.title='Target date (planning only)';if(task.due_at){const dt=new Date(task.due_at);const local=new Date(dt.getTime()-dt.getTimezoneOffset()*60000);target.value=local.toISOString().slice(0,16)}const update=document.createElement('button');update.type='button';update.className='btn';update.textContent='Update target';update.onclick=async()=>{update.disabled=true;try{await fetchJSON('/moses-command/tasks/'+encodeURIComponent(task.id)+'/reschedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({due_at:target.value?new Date(target.value).toISOString():null})});taskStatus.textContent='Target date updated. No automatic action scheduled.';await refreshTasks()}catch(e){taskStatus.textContent=e.message;update.disabled=false}};scheduling.append(target,update);card.append(scheduling)}if(task.instructions){const details=document.createElement('p');details.style.whiteSpace='pre-wrap';details.textContent=task.instructions;card.append(details)}if(task.status==='draft'||task.status==='ready_for_review'){const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap';const prepare=document.createElement('button');prepare.className='btn';prepare.textContent=task.draft_output?'Regenerate draft':'Prepare with Moses';prepare.onclick=async()=>{prepare.disabled=true;taskStatus.textContent='Preparing draft…';try{await fetchJSON('/moses-command/tasks/'+encodeURIComponent(task.id)+'/prepare',{method:'POST'});taskStatus.textContent='Draft prepared for review. No external action taken.';await refreshTasks()}catch(e){taskStatus.textContent=e.message;prepare.disabled=false}};buttons.append(prepare);if(task.draft_output){const draft=document.createElement('textarea');draft.className='input';draft.rows=8;draft.style.width='100%';draft.value=task.draft_output;card.append(draft);const saveDraft=document.createElement('button');saveDraft.className='btn';saveDraft.textContent='Save edited draft';saveDraft.onclick=async()=>{saveDraft.disabled=true;try{await fetchJSON('/moses-command/tasks/'+encodeURIComponent(task.id)+'/draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({draft:draft.value,expected_draft_version:task.draft_version??0})});taskStatus.textContent='Edited draft saved. Review before approval.';await refreshTasks()}catch(e){taskStatus.textContent=e.message;saveDraft.disabled=false}};buttons.append(saveDraft);for(const [label,decision] of [['Approve draft','approve'],['Reject','reject']]){const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=label;button.onclick=async()=>{if(draft.value!==task.draft_output){taskStatus.textContent='Save your edited draft before deciding.';return}button.disabled=true;try{await fetchJSON('/moses-command/tasks/'+encodeURIComponent(task.id)+'/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,expected_draft_version:task.draft_version??0})});taskStatus.textContent=decision==='approve'?'Draft approved. No action was executed.':'Draft rejected.';await refreshTasks()}catch(e){taskStatus.textContent=e.message;button.disabled=false}};buttons.append(button)}}card.append(buttons)}else if(task.status==='approved_pending_execution'){const file=document.createElement('button');file.className='btn';file.textContent='File approved draft internally';file.onclick=async()=>{file.disabled=true;try{await fetchJSON('/moses-command/tasks/'+encodeURIComponent(task.id)+'/file-deliverable',{method:'POST'});taskStatus.textContent='Approved draft filed in SDC internal deliverables. Nothing was sent or published.';await refreshTasks()}catch(e){taskStatus.textContent=e.message;file.disabled=false}};card.append(file)}if(task.status!=='draft'&&task.status!=='ready_for_review'&&task.draft_output){const draft=document.createElement('p');draft.style.whiteSpace='pre-wrap';draft.textContent=task.draft_output;card.append(draft)}taskList.append(card)}if(!(data.tasks||[]).length)taskList.textContent='No tasks yet.'}catch(e){taskStatus.textContent='Unable to load tasks: '+e.message}};
     createTask.onclick=async()=>{if(taskTitle.value.trim().length<3){taskStatus.textContent='Enter a task title (at least 3 characters).';return}createTask.disabled=true;try{await fetchJSON('/moses-command/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({capability:capability.value,title:taskTitle.value,instructions:instructions.value,due_at:dueAt.value?new Date(dueAt.value).toISOString():null})});taskTitle.value='';instructions.value='';dueAt.value='';taskStatus.textContent='Task saved as draft. No action has been executed.';await refreshTasks()}catch(e){taskStatus.textContent='Could not save task: '+e.message}finally{createTask.disabled=false}};
     const syncMosesWorkspace=()=>{
-      draftsButton.hidden=document.body.dataset.platform!=='pds';
+      draftsButton.hidden=document.body.dataset.platform!=='pds';fieldGuide.hidden=draftsButton.hidden;improveBin.hidden=draftsButton.hidden||currentUser?.role!=='office_admin';
       const isSDC=document.body.dataset.platform==='sdc';
+      const name=assistantName();
+      teach.hidden=currentUser?.role!=='office_admin';change.hidden=!isSDC||teach.hidden;
+      title.textContent=name;
+      const launchLabel=Array.from(launch.childNodes).find(node=>node.nodeType===3 && /Moses|Jesus/.test(node.textContent));
+      if(launchLabel)launchLabel.textContent=name;
+      launch.setAttribute('aria-label','Open '+name+' assistant');
+      panel.setAttribute('aria-label',name+' AI assistant');
+      close.title='Close '+name;close.setAttribute('aria-label',close.title);
+      attachButton.setAttribute('aria-label','Attach a photo or PDF to '+name);
+      pendingButton.textContent='Review pending '+name+' actions';
+      followButton.textContent=name+' · Follow-through';
+      more.title='More '+name+' actions';more.setAttribute('aria-label',more.title);
+      if(!chatVoice.busy)micButton.textContent='🎙 Talk to '+name;
+      input.placeholder='Message '+name;
+      setMosesMode(panel.dataset.mode||'idle');
       commandBtn.style.display=isSDC?'':'none';
       if(!isSDC){command.hidden=true;command.style.display='none';}
     };
@@ -1033,7 +1081,17 @@
     const newChat=document.createElement('button');newChat.type='button';newChat.className='btn';newChat.textContent='New chat';newChat.title='Start a fresh conversation without changing any records';
     newChat.onclick=()=>{if(send.disabled)return;if(chatVoice.busy)return;if(mosesTurns.length||history.childElementCount){if(!confirm('Start a new Moses conversation? Any unsent text stays in the message box.'))return;}
       resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();setMosesMode('idle');input.focus();};
-    menu.prepend(newChat);
+    const lessonsButton=document.createElement('button');lessonsButton.type='button';lessonsButton.textContent='Workspace lessons';
+    lessonsButton.onclick=()=>{menuOpen(false);input.value='Show lessons';send.click();};
+    const teach=document.createElement('button');teach.type='button';teach.textContent='Teach a lesson';
+    teach.onclick=()=>{menuOpen(false);input.value='Teach '+assistantName()+': ';input.focus();};
+    const change=document.createElement('button');change.type='button';change.textContent='Propose a code change';
+    change.onclick=()=>{menuOpen(false);input.value='Propose code change: ';input.focus();};
+    const fieldGuide=document.createElement('button');fieldGuide.type='button';fieldGuide.className='btn';fieldGuide.textContent='PDS field guide';
+    fieldGuide.onclick=()=>{menuOpen(false);submitMosesTurn('Open PDS field guide');};
+    const improveBin=document.createElement('button');improveBin.type='button';improveBin.className='btn';improveBin.textContent='Improvement bin';
+    improveBin.onclick=()=>{menuOpen(false);submitMosesTurn('Show improvement bin');};
+    menu.prepend(newChat,fieldGuide,improveBin,lessonsButton,teach,change);
     panel.append(header,orbRow,agentStatus,help,history,compose);
     const bar=document.createElement('div');bar.className='moses-composer-bar';
     bar.append(input,composeRow);compose.append(bar,voiceStatus);
@@ -1084,7 +1142,138 @@
       checkAgentReadiness();
       if(!matchMedia('(pointer:coarse)').matches)input.focus();
     };
+    function attachConversationBins(reply,bins){
+      if(!Array.isArray(bins))return;
+      const origin=thread,scope=window.MosesOffice613?.scopeToken();
+      const group=document.createElement('div');group.className='moses-review-actions';
+      for(const name of bins){const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=name;
+        button.onclick=()=>{if(thread===origin&&scope===window.MosesOffice613?.scopeToken())submitMosesTurn('Open conversation bin '+name);};group.append(button);}
+      reply.append(group);
+    }
+    function attachStudioImage(reply,url){
+      if(typeof url!=='string'||!url.startsWith('https://'))return;
+      const open=document.createElement('button');open.type='button';open.className='btn';open.textContent='View generated image';
+      open.onclick=()=>{
+        const img=document.createElement('img');img.alt='Generated image';img.referrerPolicy='no-referrer';img.style.maxWidth='100%';
+        img.onload=()=>open.replaceWith(img);img.onerror=()=>{open.textContent='Retry image';open.disabled=false;};open.disabled=true;img.src=url;
+      };
+      reply.append(open);
+    }
+    function attachStudioForm(reply,model,turn){
+      if(!model||!turn)return;
+      const original=thread,scope=window.MosesOffice613?.scopeToken();
+      const fields=document.createElement('form');fields.className='jesus-inline-form';
+      const notebook=model.title==='Research notebook';
+      const inputs=model.fields.map((name,index)=>{
+        const label=document.createElement('label');label.textContent=name;
+        const input=document.createElement('textarea');input.rows=2;input.maxLength=500;input.value=model.values?.[index]||'';input.readOnly=!!model.values&&!notebook;
+        label.append(input);fields.append(label);return input;
+      });
+      const save=document.createElement('button');save.type='submit';save.className='btn';save.textContent=model.values?'Saved in chat':'Save answers';save.disabled=!!model.values;
+      const status=document.createElement('small');status.setAttribute('role','status');fields.append(save,status);
+      if(notebook)fields.oninput=()=>{save.disabled=false;save.textContent='Save notebook';controls.replaceChildren();};
+      fields.onsubmit=async event=>{
+        event.preventDefault();if(save.disabled||scope!==window.MosesOffice613?.scopeToken()||original!==thread)return;
+        save.disabled=true;
+        const values=inputs.map(input=>input.value);
+        inputs.forEach(input=>input.readOnly=true);
+        try{await fetchJSON('/doorks-assistant/jesus/chats/'+original+'/forms/'+turn,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values,previous:notebook?model.values:null})});
+          model.values=values;inputs.forEach(input=>input.readOnly=!notebook);save.textContent='Saved in chat';status.textContent='';actions();
+        }catch(err){inputs.forEach(input=>input.readOnly=false);save.disabled=false;status.textContent=err.message;}
+      };
+      const controls=document.createElement('div');controls.className='moses-review-actions';
+      const actions=()=>{
+        controls.replaceChildren();
+        const addAction=(label,fn)=>{const button=document.createElement('button');button.type='button';button.className='btn';button.textContent=label;
+          button.onclick=()=>{if(original===thread&&scope===window.MosesOffice613?.scopeToken())fn(button);};controls.append(button);};
+        if(model.title==='Weekly posting schedule')addAction('Review weekly schedule',()=>submitMosesTurn('Review weekly schedule '+original+' '+turn));
+        if(model.title==='Research notebook')addAction('Prepare Doorks change',()=>submitMosesTurn('Review experiment '+original+' '+turn));
+        if(model.title==='Reel publishing'){
+          addAction('Review schedule',()=>submitMosesTurn('Review reel '+original+' '+turn));
+          addAction('Check publication',()=>submitMosesTurn('Check reel '+original+' '+turn));
+        }
+        if(model.title==='Reel planner')addAction('Render MP4 preview',async button=>{
+          button.disabled=true;status.textContent='Rendering preview…';
+          try{
+            const response=await fetch('/doorks-assistant/jesus/chats/'+original+'/reels/'+turn,{method:'POST'});
+            if(!response.ok){const err=await response.json();throw Error(err.detail||'Render failed.');}
+            const url=URL.createObjectURL(await response.blob());
+            if(!fields.isConnected){URL.revokeObjectURL(url);return;}
+            const video=document.createElement('video');video.controls=true;video.playsInline=true;video.src=url;video.style.maxHeight='280px';video.style.maxWidth='100%';
+            const link=document.createElement('a');link.href=url;link.download='reel-preview.mp4';link.textContent='Save MP4';
+            controls.replaceChildren(video,link);status.textContent='';
+            const observer=new MutationObserver(()=>{if(!fields.isConnected){URL.revokeObjectURL(url);observer.disconnect();}});
+            observer.observe(history,{childList:true});
+          }catch(err){status.textContent=err.message;button.disabled=false;}
+        });
+      };
+      if(model.values)actions();
+      fields.append(controls);reply.append(fields);
+    }
+    function attachClarification(reply,card){
+      if(!card)return;
+      const original=thread,scope=window.MosesOffice613?.scopeToken();
+      const group=document.createElement('div');group.className='moses-review-actions';
+      card.choices.forEach((label,index)=>{
+        const btn=document.createElement('button');btn.className='btn';btn.type='button';btn.textContent=label;
+        btn.onclick=()=>{if(!send.disabled&&original===thread&&scope===window.MosesOffice613?.scopeToken())submitMosesTurn('Answer '+card.id+' option '+(index+1),false,false,null,label);};
+        group.append(btn);
+      });reply.append(group);
+    }
+    function attachOwnerReview(reply,review){
+      if(!review)return;
+      const offeredThread=thread, offeredScope=window.MosesOffice613?.scopeToken();
+      const group=document.createElement('div');group.className='moses-review-actions';
+      for(const [label,command] of [[review.label,review.approve],...(review.release?[['Build, test & release',review.release]]:[]),['Dismiss',review.decline]]){
+        const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent=label;
+        btn.onclick=async()=>{
+          if(send.disabled || offeredThread!==thread || offeredScope!==window.MosesOffice613?.scopeToken())return;
+          await submitMosesTurn(command);
+        };group.append(btn);
+      }
+      if(review.project){
+        const files=document.createElement('button');files.type='button';files.className='btn';files.textContent='Project files';
+        files.onclick=()=>projectFiles.open(review.project);group.append(files);
+      }
+      reply.append(group);
+    }
+    function openSaved(chat){
+      stopSpeaking();chatVoice.reset();resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();lastRead=null;input.value='';
+      if(chat){
+        thread=chat.id;
+        for(const turn of chat.turns){add('You',turn.display_question||turn.question);const reply=add('Jesus',turn.answer);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
+      }
+      command.hidden=true;command.style.display='none';actionPanel.hidden=true;panel.classList.remove('moses-action-view');setMosesMode('idle');input.focus();
+    }
+    window.AssistantSwitch({fetchJSON,recent:()=>mosesTurns.slice(-4),thread:()=>thread,id:taskId,menu,panel,closeMenu:()=>menuOpen(false),user:()=>currentUser});
+    const bins=document.createElement('button');bins.type='button';bins.className='btn';bins.textContent='Conversation bins';
+    bins.onclick=()=>{menuOpen(false);submitMosesTurn('Show conversation bins');};menu.append(bins);
+    const projectFiles=window.JesusFiles({fetchJSON,submit:submitMosesTurn,panel});
+    const terminal=window.JesusTerminal({fetchJSON,submit:submitMosesTurn,current:()=>thread,panel});
+    const studioPhoto=document.createElement('input');studioPhoto.type='file';studioPhoto.accept='image/png,image/jpeg,image/webp';studioPhoto.hidden=true;panel.append(studioPhoto);
+    studioPhoto.onchange=async()=>{
+      const file=studioPhoto.files?.[0];studioPhoto.value='';
+      if(!file||send.disabled||document.body.dataset.platform!=='sdc')return;
+      if(file.size>8*1024*1024){add('Jesus','Choose an image under 8 MB.');return;}
+      const question=input.value.trim()||'What can you tell me about this image?';
+      if(question.length>1200){add('Jesus','Shorten the image question to 1,200 characters.');return;}
+      const original=thread,scope=window.MosesOffice613?.scopeToken();
+      const active=()=>document.body.dataset.platform==='sdc'&&thread===original&&scope===window.MosesOffice613?.scopeToken();
+      const data=new FormData();data.append('thread',original);data.append('turn',taskId());data.append('question',question);data.append('photo',file);
+      send.disabled=true;setMosesMode('thinking');
+      try{
+        const response=await fetchJSON('/doorks-assistant/jesus/image',{method:'POST',body:data});
+        if(active()){add('You','Image · '+question);add('Jesus',response.answer);if(input.value.trim()===question)input.value='';jesusDesk.refresh();}
+      }catch(err){if(active())add('Jesus',err.message);}
+      finally{send.disabled=false;if(active())setMosesMode('idle');}
+    };
+    const jesusDesk=window.JesusWorkspace({panel,header,history,input,send,fetchJSON,current:()=>thread,restore:openSaved,start:()=>openSaved(null),
+      tools:{'AI research':()=>submitMosesTurn('Show AI research'),'Review latest release':()=>submitMosesTurn('Review release latest'),'Research pins':()=>submitMosesTurn('Show research pins'),'Weekly posting schedule':()=>submitMosesTurn('Create a weekly posting schedule form'),'My schedules':()=>submitMosesTurn('Show posting schedules'),'Track latest build':()=>submitMosesTurn('Track build latest'),'Research notebook':()=>submitMosesTurn('Create a research notebook form'),'Setup guides':()=>submitMosesTurn('Show setup guides'),'Project files':()=>projectFiles.open(),'Reel planner':()=>submitMosesTurn('Create a reel planner form'),'Schedule reel':()=>submitMosesTurn('Create a reel publishing form'),'AI coding':()=>terminal.open(true),'Create a form':()=>{input.value='Create a form';send.click();},
+        'Research the web':()=>{input.value='Research on the web: ';input.focus();},'Create an image':()=>{input.value='Generate an image of ';input.focus();},'Terminal':()=>terminal.open(),'Read an image':()=>studioPhoto.click(),'Command center':()=>{if(command.hidden)commandBtn.click();},'Workspace lessons':()=>lessonsButton.click(),
+        'Campaign results':()=>{input.value='Show Meta campaigns';send.click();},'Improvement bin':()=>{input.value='Show improvement bin';send.click();},'Teach Jesus':()=>teach.click(),
+        'Direct PDS':()=>{input.value='PDS: ';input.focus();},'Connection status':()=>{input.value='Assistant setup';send.click();}}});
     syncMosesWorkspace();document.body.append(launch,panel);
+    new MutationObserver(syncMosesWorkspace).observe(document.body,{attributes:true,attributeFilter:["data-platform"]});
     const quickView=()=>JSON.stringify([window.MosesOffice613.quickJobContext(),visiblePartId(),workspaceTitle?.textContent]);
     quickTalk=window.MosesQuickTalk.mount({
       launch,panel,record:voiceRecording,available:()=>!launch.hidden && !!currentUser,
@@ -2442,7 +2631,15 @@
     button.onclick=async()=>{const settings={};for(const [key,input] of Object.entries(inputs))settings[key]=input.value.trim();try{await fetchJSON(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings})});status.textContent='Settings saved. These defaults do not retroactively change existing documents.';}catch(e){status.textContent='Could not save settings: '+e.message;}};
   }
   async function renderDoorksBusinessSettings(platform){
-    if(platform!=='doorks'){clearWorkspaceActions();setWorkspace('SDC — Business Settings');workspaceBody.innerHTML='<div class="card"><h2>Business Settings</h2><p class="hint">SDC settings are not connected to Doorks settings. No changes were made.</p><button class="btn" id="bsBack">← Business Hub</button></div>';el('bsBack').onclick=()=>renderBusinessHub(platform);return;}
+    if(platform==='sdc'){
+      clearWorkspaceActions();setWorkspace('SDC — Business Settings');
+      workspaceBody.innerHTML='<section class="card"><h2>Assistant settings</h2><pre id="sdcAssistantConfig" style="white-space:pre-wrap"></pre><button class="btn" id="bsBack">Back to Business Hub</button></section>';
+      el('bsBack').onclick=()=>renderBusinessHub('sdc');
+      const output=el('sdcAssistantConfig');
+      try{output.textContent=(await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:'Assistant setup'})})).answer;}
+      catch(error){output.textContent=error.message;}
+      return;
+    }
     clearWorkspaceActions();setWorkspace('Doorks — Business Settings');workspaceBody.innerHTML='<div class="card" style="max-width:1150px;margin:auto"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><h2>Business Settings</h2><p class="hint">Manage your business profile, default charges, sales tax and document terms. Existing records are unchanged.</p></div><button class="btn" id="bsBack">← Business Hub</button></div><div id="bsFields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:20px 0"></div><button class="btn btn-orange" id="bsSave">Save Business Settings</button><p id="bsStatus" role="status"></p></div>';
     el('bsBack').onclick=()=>renderBusinessHub('doorks');await renderDoorksSettingsFields('business',el('bsFields'),el('bsSave'),el('bsStatus'));
   }
@@ -2513,8 +2710,8 @@
   function attachDoorksMoses(host,kind,applyDraft){
     if(!host)return;
     const details=document.createElement('details');details.style.cssText='margin:12px 0;border:1px solid #cbd5e1;border-radius:12px;padding:14px;background:#f8fafc';
-    const summary=document.createElement('summary');summary.style.cssText='cursor:pointer;font-weight:800';summary.className='btn pds-moses-tool';summary.textContent='Moses';summary.title='Draft '+(kind==='purchase_order'?'purchase order':kind);details.append(summary);
-    const hint=document.createElement('p');hint.className='hint';hint.textContent='Describe the job, parts, quantities, prices, customer or supplier. Moses prepares a draft; review and apply it before saving. Existing fields are not automatically overwritten.';details.append(hint);
+    const summary=document.createElement('summary');summary.style.cssText='cursor:pointer;font-weight:800';summary.className='btn pds-moses-tool';summary.textContent=activePlatform==='sdc'?'Jesus':'Moses';summary.title='Draft '+(kind==='purchase_order'?'purchase order':kind);details.append(summary);
+    const hint=document.createElement('p');hint.className='hint';hint.textContent='Describe the job, parts, quantities, prices, customer or supplier. Moses prepares a draft; review and apply it before saving. Existing fields are not automatically overwritten.';if(activePlatform==='sdc')hint.textContent=hint.textContent.replace('Moses','Jesus');details.append(hint);
     const notes=document.createElement('textarea');notes.className='input';notes.rows=4;notes.style.width='100%';notes.placeholder='Example: Customer ABC, job 123, replace two closers, 3 hours single tech labor, trip and fuel…';details.append(notes);
     const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:10px 0';details.append(actions);
     const upload=document.createElement('input');upload.type='file';upload.accept='.pdf,.png,.jpg,.jpeg,.webp';upload.hidden=true;actions.append(upload);
@@ -3219,7 +3416,7 @@
         const launcher=document.getElementById('workspaceMosesBubble'),panel=document.getElementById('workspaceMosesPanel');
         if(panel?.hidden)launcher?.click();
         const field=document.getElementById('mosesChatMessage');
-        if(!field){await reopen();alert('Moses chat is unavailable. Refresh and try again.');return;}
+        if(!field){await reopen();alert('Jesus chat is unavailable. Refresh and try again.');return;}
         field.value='Review saved SDC order '+String(brief.order_reference||order.ref||order.id)+' (exact order ID: '+order.id+'). Use the current saved SDC order and its linked estimates, invoices, purchase orders and receipts. Identify the next steps and missing information. Keep this read-only until I approve an action.';
         field.focus();
       }
@@ -4000,6 +4197,12 @@
       addSdc('sdcOfficeNav','Business Hub',()=>renderBusinessHub('sdc'));
       addSdc('sdcOfficeNav','Accounting Hub',()=>renderSdcAccounting());
       addSdc('sdcOfficeNav','Data Import',()=>renderAIDataImportCenter('sdc'));
+      addSdc('sdcDevelopmentNav','Jesus Command Center',()=>{
+        const panel=document.getElementById('workspaceMosesPanel');
+        if(panel?.hidden)document.getElementById('workspaceMosesBubble').click();
+        if(panel?.querySelector('#jesusCommandCenter')?.hidden)panel.querySelector('#jesusCommandToggle')?.click();
+      });
+      addSdc('sdcDevelopmentNav','Atlas Sales & Inquiries',()=>renderAtlasSales('inquiries'));
       addSdc('sdcDevelopmentNav','Sales & Reports',()=>{
         clearWorkspaceActions();setWorkspace('SDC — Sales & Reports');workspaceBody.replaceChildren();
         const frame=document.createElement('iframe');frame.title='SDC sales and lead reports';

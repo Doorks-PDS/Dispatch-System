@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'), vm=require('node:vm'), path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../static/moses_wake_voice.js'),'utf8');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({native=true,check=async()=>'available', field=false,confirmReview}={}) {
+function fixture({platform="pds",native=true,check=async()=>'available', field=false,confirmReview}={}) {
   class El extends EventTarget {
     constructor(){super();this.children=[];this.attrs={};}
     append(...items){this.children.push(...items);}
@@ -19,13 +19,14 @@ function fixture({native=true,check=async()=>'available', field=false,confirmRev
     abort(){this.aborted=true;}
   }
   const window=new El(), document=new El();
+  document.body={dataset:{platform}};
   window.SpeechRecognition=Speech;window.speechSynthesis={};document.createElement=()=>new El();
   const host=new El(),dock=new El();
   const mic=new El(), area=new El(), action=new El(), status=new El();
   mic.isConnected=true;mic.closest=()=>null;mic.getClientRects=()=>[{}];area.value='';
   action.click=()=>action.dispatchEvent(new Event('click'));
   let actions=0;action.addEventListener('click',()=>{actions++;});
-  vm.runInNewContext(source,{window,document,Date,Promise,Event,setTimeout:f=>{timers.set(++counter,f);return counter;},clearTimeout:id=>timers.delete(id)});
+  vm.runInNewContext(source,{window,document,MutationObserver:class {observe(){}},Date,Promise,Event,setTimeout:f=>{timers.set(++counter,f);return counter;},clearTimeout:id=>timers.delete(id)});
   if(field) window.MosesWakeVoice.bind({button:mic,textarea:area,action,status});
   const handle=window.MosesWakeVoice.mount({host,dock,allowed:()=>true,scope:()=>account,context:()=>version,
     confirmReview,defaultField:()=>field?area:null,busy:()=>working,submit:async m=>{posted.push(m);}});
@@ -221,3 +222,13 @@ for(const suffix of ['Mosesson send message','nosy send message Send message']){
     assert.deepEqual(f.posted,['create an estimate for Alexandria Properties']);
   });
 }
+
+test('SDC wakes to Jesus and preserves the dictated message',async()=>{
+  const f=fixture({platform:'sdc'});
+  assert.match(f.toggle.textContent,/Hey Jesus/);
+  await f.toggle.onclick();
+  f.feed('Hey Moses, skip this. Moses send chat.');
+  f.feed('Hey Jesus, review my orders. Jesus send chat.');
+  await settle();
+  assert.deepEqual(f.posted,['review my orders.']);
+});

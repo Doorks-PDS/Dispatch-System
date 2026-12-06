@@ -539,3 +539,9 @@ body[data-platform="doorks"] .btn-orange,body[data-platform="sdc"] .btn-orange{c
 
 /* 5.58: readable customer notification fields on technician tablets and phones. */
 @media(max-width:640px){.pds-customer-notify-fields{grid-template-columns:minmax(0,1fr)!important}}
+
+body[data-platform="sdc"] #doorksBusinessSidebar .panel-bd { display:grid; gap:.25rem; }
+body[data-platform="sdc"] #doorksBusinessSidebar .doorks-side-link { text-align:left; padding:.6rem .8rem; border-radius:.45rem; }
+body[data-platform="sdc"] #doorksBusinessSidebar .doorks-side-link:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
+body[data-platform="sdc"] #workspaceBody { min-width:0; }
+body[data-platform="sdc"] #workspaceBody iframe { max-width:100%; }

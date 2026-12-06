@@ -52,7 +52,7 @@ def spec(key,role):
 def requested(message,role):
     text=message.strip(" .!?,").casefold().replace("quick books","quickbooks").replace("time-off","time off")
     if re.fullmatch(r"(?:hey moses[, ]+)?(?:what can you (?:do|help me (?:do|with))(?: today)?|give me (?:some |a few )?examples|what (?:can|should) i (?:ask|say))(?: please)?", text):
-        examples = ["Open my activity", "Show me my time card"]
+        examples = ["Open my activity", "Show me my time card", "Show me the Doorks field guide"]
         if role in OFFICE | {"lead", "hybrid"}:
             examples.extend(["Create a new job for Alexandria Properties at 4040 Town Center Drive. The entrance will not lock.", "Open estimates in chat", "Open invoices in chat"])
         if role in OFFICE | {"hybrid"}:

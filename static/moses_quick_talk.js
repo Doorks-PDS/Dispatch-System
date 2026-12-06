@@ -9,6 +9,7 @@
     return el;
   };
   function mount({launch, panel, record, available, canTalk, busy, syncThread, scope, context, view, submit, speak, silence, openChat}) {
+    const name=()=>document.body.dataset.platform==='sdc'?'Jesus':'Moses';
     const dock=element('div','moses-quick-dock');
     launch.before(dock);
     const orb=element('button','moses-quick-orb');
@@ -17,10 +18,11 @@
     sphere.setAttribute('aria-hidden','true');
     orb.append(sphere);
     const card=element('section','moses-quick-card');
-    card.id='mosesQuickTurn';card.hidden=true;card.setAttribute('aria-label','Moses quick talk');
+    card.id='mosesQuickTurn';card.hidden=true;card.setAttribute('aria-label',name()+' quick talk');
     orb.setAttribute('aria-controls',card.id);
     const head=element('div','moses-quick-head');
-    const title=element('strong','','Moses');
+    const title=element('strong','',name());
+    new MutationObserver(()=>{title.textContent=name();card.setAttribute('aria-label',name()+' quick talk');}).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
     const sound=element('button','moses-quick-link','Voice on');
     const close=element('button','moses-quick-close','×');
     close.setAttribute('aria-label','Dismiss quick talk');
@@ -63,14 +65,14 @@
     const capture=record({
       button:orb, textarea:scratch, status, controls:extras,
       explicitStopOnly:true, keepButton:true, scope:context, active, beforeStart:silence,
-      idleLabel:'Talk to Moses',readyLabel:'',
+      idleLabel:'Talk to '+name(),readyLabel:'',
       onState(state) {
         const recording=state==='recording';
         const transitioning=['stopping','uploading'].includes(state);
         mode(recording?'listening':(transitioning || working?'thinking':'idle'));
         orb.setAttribute('aria-expanded',String(!card.hidden));
-        const label=recording?'Stop and send to Moses':state==='requesting'?'Cancel microphone request':
-          transitioning?'Transcribing recording':'Talk to Moses';
+        const label=recording?'Stop and send to '+name():state==='requesting'?'Cancel microphone request':
+          transitioning?'Transcribing recording':'Talk to '+name();
         orb.setAttribute('aria-label',label);orb.title=label;
         for(const button of decisions.children)button.disabled=working || !['idle','ready'].includes(state);
       },
@@ -105,14 +107,14 @@
         requireChat('The ticket or conversation changed. Review the current request in chat.');
         return;
       }
-      if (message.length>6000) {
-        answer.textContent='That recording exceeds the 6,000-character message limit. Tap the orb for a shorter request.';
+      if (message.length>24000) {
+        answer.textContent='That recording exceeds the 24,000-character message limit. Tap the orb for a shorter request.';
         status.textContent='';
         return;
       }
       const current=++generation, originalView=view();
       replay.hidden=true;spokenReply='';capture.reset();working=true;orb.disabled=true;mode('thinking');heard.textContent=message;answer.textContent='';
-      decisions.replaceChildren();status.textContent='Moses is working…';
+      decisions.replaceChildren();status.textContent=name()+' is working…';
       capture.pausePlayback();
       try {
         const result=await submit(message);

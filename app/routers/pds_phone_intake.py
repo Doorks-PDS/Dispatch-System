@@ -199,12 +199,17 @@ def office_status(request: Request):
             "recent": [
         {key: job.get(key, "") for key in ("id","job_number","customer","kind","date")} for job in jobs[:100]]}
 
-def starter_bytes():
+def starter_bytes(lessons=()):
     folder = Path(__file__).resolve().parents[1] / "resources" / "pds_receptionist"
     buffer = io.BytesIO()
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as kit:
         for name in ("START-HERE.md", "moses-prompt.txt"):
-            kit.write(folder / name, name)
+            if name=="moses-prompt.txt" and lessons:
+                kit.writestr(name, (folder / name).read_text() +
+                    "\nOwner-reviewed call handling preferences. Existing caller verification and dispatch rules take precedence.\n" +
+                    "\n".join("- "+lesson for lesson in lessons))
+            else:
+                kit.write(folder / name, name)
         kit.writestr("message-parameters.json", json.dumps(PhoneMessage.model_json_schema(), indent=2))
         kit.writestr("function-parameters.json", json.dumps(Intake.model_json_schema(), indent=2))
     return buffer.getvalue()
@@ -214,7 +219,8 @@ def starter_bytes():
 def starter(request: Request):
     from app.routers.pds_customer_portal import office
     office(request)
-    return Response(starter_bytes(), media_type="application/zip", headers={
+    from app.services.assistant_teaching import active_lessons
+    return Response(starter_bytes(active_lessons(request,"pds","receptionist")), media_type="application/zip", headers={
         "Content-Disposition": 'attachment; filename="Moses-Receptionist-Starter.zip"',
         "Cache-Control": "private, no-store"
     })

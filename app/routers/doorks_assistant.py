@@ -31,8 +31,10 @@ class MosesTaskContext(BaseModel):
 
 
 class Message(BaseModel):
+    saved_thread: str = Field(default="",pattern=r"^[a-f0-9-]{32,36}$")
+    saved_turn: str = Field(default="",pattern=r"^[a-f0-9-]{32,36}$")
     task_context: MosesTaskContext | None = None
-    message: str=Field(min_length=1,max_length=6000)
+    message: str=Field(min_length=1,max_length=24000)
     history: list[dict[str, str]] = Field(default_factory=list, max_length=12)
     action_context: dict[str, str] = Field(default_factory=dict)
     job_context: MosesJobContext | None = None
@@ -43,6 +45,10 @@ def allowed(request):
     if platform not in ('doorks','pds','sdc'):raise HTTPException(403,'Select a workspace')
     if platform=='sdc' and getattr(request.state,'auth_role',None)!='office_admin':
         raise HTTPException(403,'SDC workspace requires Office Admin')
+    if platform=="sdc" and os.getenv("DOORKS_ASSISTANT_OWNER_ID"):
+        from app.services.assistant_teaching import owner
+        if not owner(request):
+            raise HTTPException(403,"Jesus is assigned to the configured SDC owner.")
     return platform
 
 # Public Atlas product-only chat. No database tools, no workspace session and no actions.
@@ -1577,9 +1583,174 @@ def chat_workspace(key: str, request: Request):
     return spec(key,"hybrid" if is_hybrid(request) else request.state.auth_role)
 
 
+@router.get('/jesus/chats')
+def jesus_sidebar(request: Request):
+    from app.services.jesus_threads import sidebar
+    return sidebar(request)
+
+
+@router.get('/jesus/chats/{key}')
+def jesus_history(key: str, request: Request):
+    from app.services.jesus_threads import history
+    return history(request,key)
+
+
+class StudioAnswers(BaseModel):
+    previous: list[str] | None = Field(default=None,max_length=8)
+    values: list[str] = Field(min_length=1,max_length=8)
+
+
+@router.post('/jesus/chats/{thread}/forms/{turn}')
+def studio_answers(thread:str,turn:str,payload:StudioAnswers,request:Request):
+    from app.services.jesus_forms import complete
+    return complete(request,thread,turn,payload.values,payload.previous)
+
+
+@router.post('/jesus/chats/{thread}/reels/{turn}')
+def render_studio_reel(thread:str,turn:str,request:Request):
+    from app.services.jesus_reels import preview
+    from fastapi.responses import FileResponse
+    path=preview(request,thread,turn)
+    return FileResponse(path,media_type="video/mp4",filename="reel-preview.mp4")
+
+
+class StudioMetricool(BaseModel):
+    alias: str = Field(min_length=1,max_length=40)
+    user: str = Field(min_length=1,max_length=32)
+    brand: str = Field(min_length=1,max_length=32)
+    token: str = Field(min_length=1,max_length=4096)
+
+
+@router.post('/jesus/connections/metricool')
+def connect_metricool(payload:StudioMetricool,request:Request):
+    from app.services.jesus_connections import connect
+    return connect(request,payload.alias,payload.user,payload.brand,payload.token)
+
+
+class CompanionTurn(BaseModel):
+    message: str=Field(min_length=1,max_length=24000)
+    turn: str=Field(pattern=r"^[a-f0-9]{32}$")
+
+
+@router.get('/companions')
+def companion_access(request:Request):
+    from app.services.assistant_teaching import owner
+    allowed(request)
+    return {"enabled":owner(request)}
+
+
+@router.get('/companions/{assistant}/{origin}')
+def companion_history(assistant:Literal["Jesus","Moses"],origin:str,request:Request):
+    from app.services.assistant_switch import history
+    if not re.fullmatch("[a-f0-9-]{32,36}",origin):raise HTTPException(422,"Invalid chat.")
+    return history(request,assistant,origin)
+
+
+@router.post('/companions/{assistant}/{origin}')
+def companion_send(assistant:Literal["Jesus","Moses"],origin:str,payload:CompanionTurn,request:Request):
+    from app.services.assistant_switch import respond
+    if not re.fullmatch("[a-f0-9-]{32,36}",origin):raise HTTPException(422,"Invalid chat.")
+    return respond(request,assistant,origin,payload.message,payload.turn)
+
+
+class StudioFile(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    content: str = Field(max_length=24000)
+    revision: str = Field(default="", max_length=64)
+
+
+@router.get('/jesus/projects/{project}/files')
+def studio_files(project: str, request: Request, name: str | None = None):
+    from app.services.jesus_files import files
+    return files(request, project, name)
+
+
+@router.put('/jesus/projects/{project}/files')
+def save_studio_file(project: str, payload: StudioFile, request: Request):
+    from app.services.jesus_files import save
+    return save(request, project, payload.name, payload.content, payload.revision)
+
+
+class StudioCommand(BaseModel):
+    project: str = Field(default="doorks",max_length=40)
+    line: str = Field(min_length=1,max_length=1500)
+
+
+@router.get('/jesus/projects')
+def studio_projects(request: Request):
+    from app.services.jesus_studio import projects, require_studio
+    require_studio(request)
+    return {"projects":projects()}
+
+
+from fastapi import File, Form, UploadFile
+
+
+@router.post('/jesus/image')
+def studio_image(request: Request, thread: str=Form(...), turn: str=Form(...),
+                 question: str=Form(...,min_length=1,max_length=1200), photo: UploadFile=File(...)):
+    from app.services.jesus_studio import require_studio
+    from app.services.jesus_threads import respond
+    from app.services.jesus_vision import inspect
+    require_studio(request)
+    if not all(re.fullmatch(r"[a-f0-9-]{32,36}",value) for value in (thread,turn)):
+        raise HTTPException(422,"Invalid conversation or turn.")
+    raw=photo.file.read(8*1024*1024+1)
+    message=Message(saved_thread=thread,saved_turn=turn,message="Image · "+question)
+    return respond(request,message,lambda msg, req: {"workspace":"sdc","answer":inspect(req,raw,question),"navigation":[]})
+
+
+@router.post('/jesus/terminal')
+def studio_terminal(payload: StudioCommand, request: Request):
+    from app.services.jesus_terminal import run
+    return {"output":run(request,payload.project,payload.line.strip())}
+
+
 @router.post('/chat')
+def saved_chat(payload: Message, request: Request):
+    if payload.saved_thread or payload.saved_turn:
+        if not payload.saved_thread or not payload.saved_turn:
+            raise HTTPException(422,"Missing conversation or message ID.")
+        from app.services.jesus_threads import respond
+        return respond(request,payload,_reviewed_chat)
+    return _reviewed_chat(payload,request)
+
+
+def _reviewed_chat(payload,request):
+    from app.services.assistant_clarify import route
+    from time import monotonic
+    from app.services.assistant_efficiency import record
+    started=monotonic()
+    request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
+    result=route(payload,request,chat)
+    try:
+        record(request,payload,result,monotonic()-started)
+        from app.services.assistant_memory import remember_office_turn
+        remember_office_turn(request,payload,result)
+    except (OSError,ValueError):
+        import logging
+        logging.getLogger(__name__).warning("Assistant timing could not be recorded")
+    review=getattr(request.state,"assistant_review",None)
+    if review and review["approve"].split()[-1] in result.get("answer",""):
+        return {**result,"assistant_review":review}
+    return result
+
+
 def chat(payload: Message, request: Request):
     platform = allowed(request)
+    from app.services.assistant_teaching import handle as teaching_command
+    from app.services.jesus_pds import relay
+    delegated = relay(request,payload)
+    if delegated is not None:
+        return delegated
+    teaching = teaching_command(request, payload.message)
+    if teaching is not None:
+        return {"workspace":platform, "answer":teaching, "matches":[], "navigation":[]}
+    from app.services.assistant_coaching import conversational, observe
+    observe(request, payload)
+    contextual = conversational(request, payload)
+    if contextual:
+        return contextual
     if platform == 'pds':
         from app.services.pds_roles import is_hybrid
         from app.services.moses_workspaces import requested
@@ -2355,7 +2526,7 @@ def _chat_answer(payload, request, platform):
     if platform in ('sdc', 'doorks', 'pds') and can_search:
         from app.services.moses_agent import enabled as moses_agent_enabled
         if platform == 'sdc' and not moses_agent_enabled(platform):
-            return {'answer': 'Moses AI is not enabled for SDC yet. Read-only business summaries remain available. No records were changed.', 'matches': matches, 'navigation': navigation, 'workspace': platform}
+            return {'answer': 'Jesus AI is not enabled for SDC yet. Read-only business summaries remain available. No records were changed.', 'matches': matches, 'navigation': navigation, 'workspace': platform}
         # Doorks and PDS keep their existing read-only fallbacks until enabled.
         if moses_agent_enabled(platform):
             request.state.moses_action_proposals = []

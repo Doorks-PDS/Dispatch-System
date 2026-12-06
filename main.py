@@ -198,6 +198,10 @@ app = FastAPI(title="Doorks", version="6.7.0", telemetry={"logs": False})
 app.state.project_root = str(PROJECT_ROOT)
 app.state.repo_data_dir = str(REPO_DATA_DIR)
 app.state.data_dir = str(DATA_DIR)
+from app.services.jesus_series import Publisher
+sdc_series_publisher = Publisher(app.state.data_dir)
+app.router.add_event_handler("startup", sdc_series_publisher.start)
+app.router.add_event_handler("shutdown", sdc_series_publisher.stop)
 pds_personal_paperwork.initialize(DATA_DIR)
 app.state.require_key = require_key
 app.state.calendar_store = CalendarStore(PROJECT_ROOT)
@@ -502,7 +506,7 @@ def atlas_chat(payload: ChatRequest, x_api_key: Optional[str] = Header(default=N
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "6.95"}
+    return {"ok": True, "service": "doorks", "version": "6.6.0", "pds_release": "7.01"}
 
 # PRIO Coin admin-only *prototype*: browser-session illustration, not financial records.
 @app.get('/pds/prio-coin-preview', response_class=HTMLResponse, include_in_schema=False)

@@ -75,7 +75,7 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
 @media(max-width:540px){
   .top{min-height:70px;gap:10px}
   .top nav{gap:0}
-  .top nav .work-link{display:none}
+  .top nav .work-link{display:inline-flex;padding:10px 8px;font-size:13px}
   .top nav .cta{font-size:13px;padding:10px 12px}
   .logo{font-size:12px}
   .logo span{font-size:10px}
@@ -100,6 +100,8 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
 .viewer-bar{margin-bottom:9px}.viewer-controls{margin-top:9px}
 #project-viewer button{font:inherit;font-size:14px;border:1px solid #c7c5b9;background:#fff;border-radius:7px;padding:9px 12px;cursor:pointer;min-height:42px}
 @media(max-width:900px){.project-collage{height:clamp(235px,56vw,365px)}}
+.viewer-controls{flex-wrap:wrap}#project-viewer #photo-quote{margin-right:auto;background:#344b3b;border-color:#344b3b;color:#fff}
+@media(max-width:440px){.viewer-controls{display:grid;grid-template-columns:1fr auto 1fr}.viewer-controls #photo-quote{grid-column:1/-1;width:100%}}
 </style>
 </head>
 <body>
@@ -192,7 +194,7 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
 <dialog id="project-viewer" aria-labelledby="photo-caption">
   <div class="viewer-bar"><strong id="photo-caption" aria-live="polite"></strong><button type="button" id="photo-close" autofocus>Close</button></div>
   <img id="photo-full" alt="">
-  <div class="viewer-controls"><button type="button" id="photo-prev">← Previous</button><span id="photo-count"></span><button type="button" id="photo-next">Next →</button></div>
+  <div class="viewer-controls"><button type="button" id="photo-quote">Quote this style</button><button type="button" id="photo-prev">← Previous</button><span id="photo-count"></span><button type="button" id="photo-next">Next →</button></div>
 </dialog>
 <footer>Saddleback Design Co. · Custom doors made for your space</footer>
 <script>
@@ -228,6 +230,22 @@ footer{border-top:1px solid #e5dfd8;padding:23px;text-align:center;font-size:12p
   const send = document.getElementById('send');
   const status = document.getElementById('status');
   const photos = document.getElementById('photos');
+  document.getElementById('photo-quote').onclick = () => {
+    const notes = form.elements.notes;
+    const reference = 'Gallery reference: ' + document.getElementById('photo-caption').textContent;
+    viewer.close();
+    if (!notes.value.split('\n').includes(reference)) {
+      const next = [notes.value.trimEnd(), reference].filter(Boolean).join('\n');
+      if (next.length > notes.maxLength) {
+        showStatus('Shorten your project notes to include the gallery reference.', 'bad');
+        notes.focus();
+        return;
+      }
+      notes.value = next;
+    }
+    document.getElementById('quote').scrollIntoView({block:'start'});
+    (form.elements.full_name.value ? notes : form.elements.full_name).focus({preventScroll:true});
+  };
   const params = new URLSearchParams(location.search);
 
   for (const key of ['utm_source', 'utm_medium', 'utm_campaign']) {

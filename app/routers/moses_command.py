@@ -48,6 +48,10 @@ def _guard(request: Request):
         raise HTTPException(403, "Office Admin only during setup")
     if request.session.get("active_platform") != "sdc":
         raise HTTPException(403, "Switch to SDC first")
+    from app.services.assistant_teaching import owner
+    import os
+    if os.getenv("DOORKS_ASSISTANT_OWNER_ID") and not owner(request):
+        raise HTTPException(403,"The configured SDC owner reviews Jesus requests.")
     return user
 
 

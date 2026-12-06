@@ -5,6 +5,10 @@
   const finish = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?(?:moses|mosesson|moseson|nosy|mosey)[\s,.:;!?–—-]+send\s+(?:(?:the|this|my)\s+)?(?:chat|message)(?:[\s,.!?]+send\s+(?:the\s+)?message)*[\s,.!?]*$/i;
   const pause = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[\s,.:;!?–—-]+(?:stop|pause)\s+(?:(?:the|this|my)\s+)?(?:message|chat|dictation)\b/i;
   const resume = /(?:^|[\s,.;!?–—-])hey[\s,.!?-]+moses[, ]+(?:pick\s+back\s+up|resume(?:\s+(?:the\s+)?message)?)\b[\s,.:;!?–—-]*/i;
+  const assistantName=()=>document.body.dataset.platform==='sdc'?'Jesus':'Moses';
+  const spokenPattern=pattern=>assistantName()==='Jesus'
+    ? new RegExp(pattern.source.replace(/moses\|mosesson\|moseson\|nosy\|mosey|moses/g,'jesus'),pattern.flags)
+    : pattern;
   const fields = new WeakMap();
   let controller;
   function bind(options) {
@@ -58,8 +62,11 @@
       return visible(focused) && focused ? focused : fields.get(defaultField?.());
     }
     const set=(status='', provisional=false)=>{
+      status=status.startsWith('Dictating · ')?status:status.replaceAll('Moses',assistantName());
+      button.setAttribute('aria-label','Hands-free Hey '+assistantName());
       button.setAttribute('aria-checked',String(enabled));
       button.textContent=checking?'Checking microphone…':fallback?'Use browser speech':enabled?'Hey Moses · On':'Hey Moses · Off';
+      button.textContent=button.textContent.replace('Moses',assistantName());
       hint.textContent=status;
       indicator.hidden=!enabled;
       const paused=!!capture?.paused;
@@ -74,9 +81,10 @@
       sendDraft.textContent=capture?.target && !capture.target.chat?'Finish dictation':'Send draft';
       onListening?.(listening);
       dock.setAttribute('data-wake-state',paused?'paused':listening?'capturing':enabled?'waiting':'off');
-      indicator.textContent=paused?'Draft paused':listening?'Listening…':sending?'Sending…':enabled?'Hey Moses on':'';
-      indicator.setAttribute('aria-label', listening?'Listening to your command. Turn off hands-free speech':'Waiting for Hey Moses. Turn off hands-free speech');
+      indicator.textContent=paused?'Draft paused':listening?'Listening…':sending?'Sending…':enabled?'Hey '+assistantName()+' on':'';
+      indicator.setAttribute('aria-label', listening?'Listening to your command. Turn off hands-free speech':'Waiting for Hey '+assistantName()+'. Turn off hands-free speech');
     };
+    new MutationObserver(()=>off()).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
     function endSession() {
       const rec=session;
       session=null;lastHey=false;interim='';interimWake=false;
@@ -145,13 +153,13 @@
     function previewText(raw) {
       if (!interimWake) return raw.trim();
       const incoming=(lastHey?'hey ':'')+raw;
-      const match=wake.exec(incoming);
+      const match=spokenPattern(wake).exec(incoming);
       return match ? incoming.slice(match.index+match[0].length).trim() : '';
     }
     function takePreview() {
       if(interim && capture && !capture.paused) {
         const draft=[capture.text,previewText(interim)].filter(Boolean).join(' ');
-        const command=pause.exec(draft) || finish.exec(draft);
+        const command=spokenPattern(pause).exec(draft) || spokenPattern(finish).exec(draft);
         capture.text=(command ? draft.slice(0,command.index) : draft).trim();
       }
       interim='';interimWake=false;
@@ -192,7 +200,7 @@
       if (!text) return;
       if (!capture) {
         const incoming=(lastHey?'hey ':'')+text;
-        const match=wake.exec(incoming);
+        const match=spokenPattern(wake).exec(incoming);
         lastHey=/\bhey[,!. ]*$/i.test(text);
         if (!match) return;
         lastHey=false;
@@ -202,17 +210,17 @@
       if (!valid()) {discard();return;}
       if (capture.paused) {
         const phrase=[capture.tail,text].filter(Boolean).join(' ');
-        const restart=resume.exec(phrase) || wake.exec(phrase);
+        const restart=spokenPattern(resume).exec(phrase) || spokenPattern(wake).exec(phrase);
         if (!restart) {
-          if (finish.exec(phrase)?.index===0) {finishDraft();return;}
+          if (spokenPattern(finish).exec(phrase)?.index===0) {finishDraft();return;}
           // Keep only a possible command prefix. Ambient conversation never enters the draft.
-          capture.tail=phrase.match(/(?:\bhey(?:[\s,]+moses(?:[\s,]+pick(?:\s+back)?)?)?|\bmoses(?:[\s,]+send)?)\s*[,!.]?$/i)?.[0] || '';
+          capture.tail=phrase.match(spokenPattern(/(?:\bhey(?:[\s,]+moses(?:[\s,]+pick(?:\s+back)?)?)?|\bmoses(?:[\s,]+send)?)\s*[,!.]?$/i))?.[0] || '';
           return;
         }
         text=phrase.slice(restart.index+restart[0].length);
         // The recognizer can split "Hey Moses pick back up" across events.
         // Keep the prefix until the next words distinguish the command from dictation.
-        if (!resume.test(restart[0]) && /^(?:pick(?:\s+back)?)?$/i.test(text.trim())) {
+        if (!spokenPattern(resume).test(restart[0]) && /^(?:pick(?:\s+back)?)?$/i.test(text.trim())) {
           capture.tail=phrase.slice(restart.index).trim();
           if (!text.trim()) set('Ready to resume. Continue your message.');
           return;
@@ -222,12 +230,12 @@
       capture.text=[capture.text,text].filter(Boolean).join(' ');
       // Dictation engines may join a pause, background speech and a resume into
       // one unpunctuated result. Only the portions while dictating belong in the draft.
-      const stop=pause.exec(capture.text);
+      const stop=spokenPattern(pause).exec(capture.text);
       const remaining=stop ? capture.text.slice(stop.index+stop[0].length).replace(/^[\s,.!?;]+/, '') : '';
-      const end=stop || finish.exec(capture.text);
+      const end=stop || spokenPattern(finish).exec(capture.text);
       if (end) capture.text=capture.text.slice(0,end.index).trim().replace(/[,;:]+$/,'').trim();
       const target=capture.target;
-      const limit=target?.textarea.maxLength>0?target.textarea.maxLength:target && !target.chat?30000:6000;
+      const limit=target?.textarea.maxLength>0?target.textarea.maxLength:target && !target.chat?30000:24000;
       if (capture.text.length+(target?.textarea.value.length||0)>limit) {
         discard();set('Dictation limit reached. Review the field before continuing.');return;
       }
@@ -248,7 +256,7 @@
         const began=Date.now();
         function finalResult(raw, final=true) {
           if(final && (!capture || interimWake && !capture.text) &&
-             /^(?:hey[ ,]+moses[ ,]+)?yes[ ,]+confirm[.! ]*$/i.test(raw.trim()) && confirmReview?.()) {
+             spokenPattern(/^(?:hey[ ,]+moses[ ,]+)?yes[ ,]+confirm[.! ]*$/i).test(raw.trim()) && confirmReview?.()) {
             endSession();discard();schedule();return;
           }
           interim='';
@@ -256,7 +264,7 @@
             // Replay the corrected wake result with its original target and context.
             if(!valid()){discard();return;}
             const phrase=(lastHey?'hey ':'')+raw;
-            const match=wake.exec(phrase);
+            const match=spokenPattern(wake).exec(phrase);
             interimWake=false;
             if(!match) {discard();hear(raw);return;}
             lastHey=false;
@@ -277,7 +285,7 @@
               interim=Array.from(e.results).slice(i).map(part=>part[0].transcript).join(' ').trim();
               if(!interim) break;
               heardSpeech=true;failures=0;
-              if(!capture && wake.test((lastHey?'hey ':'')+interim)) {
+              if(!capture && spokenPattern(wake).test((lastHey?'hey ':'')+interim)) {
                 if(beginWake()) interimWake=true;
               }
               if(capture && !capture.paused) {
