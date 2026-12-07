@@ -1,4 +1,4 @@
-"""Exercise compiled history and reserved dispatch numbers on desktop and phone."""
+"""Exercise compiled history and save-time dispatch numbering on desktop and phone."""
 from browser_moses_office_662 import FIXTURE_SERVER, run_fixture, sync_playwright
 from playwright.sync_api import expect
 
@@ -41,6 +41,12 @@ def check(base, chrome, screenshots):
         page.get_by_role("button",name="New Intake",exact=True).click()
         page.get_by_role("button",name="New Dispatch",exact=True).click()
         intake=page.locator(".pds-office-intake")
+        for _ in range(2):
+            expect(intake.locator("#nj_job_number")).to_have_value("1226-24")
+            intake.get_by_role("button",name="Cancel",exact=True).click()
+            expect(intake).to_have_count(0)
+            page.get_by_role("button",name="New Intake",exact=True).click()
+            page.get_by_role("button",name="New Dispatch",exact=True).click()
         intake.locator("#nj_customer").fill("Alexandria Properties")
         expect(intake.locator("#nj_job_number")).to_have_value("1226-24")
         assert intake.locator("#nj_job_number").evaluate("el=>el.readOnly")
@@ -48,9 +54,10 @@ def check(base, chrome, screenshots):
         intake.locator("#nj_contact").fill("Site Manager")
         intake.get_by_label("Different caller").check()
         intake.get_by_label("Called in by",exact=True).fill("Dana Example")
+        intake.locator("#nj_date").fill("2026-12-07")
         intake.get_by_role("button",name="Save",exact=True).click()
-        intake.get_by_role("button",name="Save to Open Work").click()
         expect(intake).to_have_count(0)
+        expect(page.locator('.cal-cell[data-date="2026-12-07"]')).to_contain_text("Alexandria Properties")
         page.locator("#navEstimateInvoice").evaluate("b=>b.click()")
         page.locator("#pdsBusinessCards").get_by_text("Job Log",exact=True).click()
         expect(root.get_by_text("Next #1226-25")).to_be_visible()

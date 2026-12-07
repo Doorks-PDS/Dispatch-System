@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -134,3 +135,18 @@ def test_moses_undated_task_then_spoken_date_correction(ctx):
     assert reply["task_decision"] and not reply["field_draft"]["values"]["date"]
     assert "Canceled" in chat.turn("cancel")["answer"]
     assert len(pds_calendar_tasks.listing(req)["items"])==1
+
+@pytest.mark.parametrize("kind,status", [("dispatch","Dispatch"),("sales_lead","Sales Lead"),("dispatch","Parts on Order")])
+def test_explicit_intake_date_places_visit_without_changing_workflow(intake,kind,status):
+    from app.services.pds_visit_slot import open_work_bucket, primary_on_calendar
+    req,_=intake
+    detail=dict(kind=kind,status=status,supplier_po_reference="",link_supplier_po=False)
+    placed=save(req,payload(**detail))
+    assert placed["status"]==status and primary_on_calendar(placed) and not open_work_bucket(placed)
+    response=calendar.calendar_day(req,date(2026,12,9),1,None)
+    assert any(j["id"]==placed["id"] for j in response["jobs"])
+    stored=req.app.state.calendar_store
+    moved=stored.move_to_open_work(placed["id"],placed["date"],status,placed["updated_at"],{})
+    assert not primary_on_calendar(moved) and open_work_bucket(moved)
+    empty=save(req,payload(**detail,date=""))
+    assert not primary_on_calendar(empty) and open_work_bucket(empty)

@@ -80,8 +80,15 @@ def parts_on_order(job):
             and not str(job.get("source") or "").upper().startswith("LEGACY"))
 
 
+def dated_intake(job):
+    # The desk intake date starts blank. A date on an original saved desk ticket was selected.
+    return bool(job.get("pds_register") and job.get("date") and
+                (job.get("desk_intake_key") or job.get("intake_calendar_date") == job["date"]) and
+                not job.get("calendar_queue_reopened") and not job.get("status_history"))
+
+
 def awaits_calendar_date(job):
-    if job.get("calendar_queue_placed_date") or str(job.get("source") or "").upper().startswith("LEGACY"):
+    if dated_intake(job) or job.get("calendar_queue_placed_date") or str(job.get("source") or "").upper().startswith("LEGACY"):
         return False
     if job.get("calendar_queue_reopened") and job.get("status") in ("Dispatch","Sales Lead"):
         return True
@@ -96,7 +103,7 @@ def awaits_calendar_date(job):
 
 def open_work_bucket(job):
     """The primary ticket can await placement while a separate return visit is booked."""
-    if parts_on_order(job):
+    if parts_on_order(job) and not dated_intake(job):
         return "parts_on_order"
     if awaits_calendar_date(job):
         return job.get("kind") or "dispatch"
@@ -110,7 +117,7 @@ def primary_on_calendar(job):
     if status in {"canceled","cancelled"}:
         return False
     visit=primary_visit(job)
-    return bool(status in {"scheduled","in progress"} or job.get("calendar_queue_placed_date")
+    return bool(dated_intake(job) or status in {"scheduled","in progress"} or job.get("calendar_queue_placed_date")
                 or visit["employee_ids"] or visit["time"] or visit["order"]
                 or job.get("scheduled_date")==job["date"] or job.get("completion_forms")
                 or any(isinstance(h,dict) and "Scheduled" in (h.get("from"),h.get("to")) for h in job.get("status_history") or [])

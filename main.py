@@ -212,6 +212,8 @@ app.state.require_key = require_key
 app.state.calendar_store = CalendarStore(PROJECT_ROOT)
 app.state.legacy_store = LegacyStore(PROJECT_ROOT)
 app.state.calendar_store.legacy_store = app.state.legacy_store
+from app.services.pds_december_number_repair import run as correct_december_desk_number
+correct_december_desk_number(app.state.calendar_store)
 logging.getLogger("uvicorn.error").info("PDS Job Log next dispatch number: %s",
     app.state.calendar_store.preview_next_job_number("dispatch", job_log_office_day()))
 app.state.notifications_store = NotificationsStore(PROJECT_ROOT)

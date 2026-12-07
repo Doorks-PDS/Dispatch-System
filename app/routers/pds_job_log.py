@@ -21,13 +21,14 @@ def valid_month(month):
     return value
 
 
+@router.get("/preview")
 @router.post("/reserve/{intake_id}")
-def reserve(request: Request, intake_id: UUID):
+def preview(request: Request, intake_id: UUID | None = None):
     from app.services.pds_roles import require_job_author
     user, role = _identity(request)
     require_job_author(role)
-    key = f"{user['id']}:{intake_id}"
-    return {"job_number": request.app.state.calendar_store.reserve_dispatch_number(key)}
+    key = f"{user['id']}:{intake_id}" if intake_id else ""
+    return {"job_number": request.app.state.calendar_store.preview_intake_number(key)}
 
 
 @router.get("")

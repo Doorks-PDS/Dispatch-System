@@ -49,7 +49,7 @@
       const ref=String(created.job_number||'');
       if(/^\d{4}-/.test(ref))month.value='20'+ref.slice(2,4)+'-'+ref.slice(0,2);
       search.value='';offset=0;return load();
-    },()=>load()),'btn btn-orange'));
+    }),'btn btn-orange'));
     toolbar.append(months,actions);root.append(toolbar,header,filters,status,list,pager);host.replaceChildren(root);
     let offset=0,serial=0,timer;
     const page=75;

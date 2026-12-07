@@ -291,6 +291,11 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
     if request.session.get("active_platform") == "pds":
         from app.services.pds_job_log import directory_links
         fields["pds_register"] = True
+        if payload.date:
+            try:
+                fields["intake_calendar_date"] = CalendarDate.fromisoformat(payload.date).isoformat()
+            except ValueError:
+                raise HTTPException(422, "Choose a valid calendar date.")
         directory_links(getattr(request.app.state, "crm_store", None), fields)
 
     def save_ticket():

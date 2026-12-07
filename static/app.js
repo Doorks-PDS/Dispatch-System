@@ -4979,19 +4979,14 @@
     return data.jobs || [];
   }
 
-  function reserveIntakeNumber(input, key) {
+  function previewIntakeNumber(input) {
     input.readOnly=true;
     input.value='';
-    input.placeholder='Assigning job number…';
-    let pending;
-    function ready() {
-      if(!pending)pending=fetchJSON('/pds-job-log/reserve/'+encodeURIComponent(key),{method:'POST'})
-        .then(result=>{input.value=result.job_number;return result.job_number;})
-        .catch(error=>{pending=null;input.placeholder='Retry on save';throw error;});
-      return pending;
-    }
-    ready().catch(()=>{});
-    return ready;
+    input.placeholder='Assigned on save';
+    input.title='Next available job number. Assigned on save.';
+    fetchJSON('/pds-job-log/preview',{cache:'no-store'})
+      .then(result=>{input.value=result.job_number;})
+      .catch(()=>{}); // Saving does not depend on a preview.
   }
 
   async function apiPromoteLegacyJob(recordId, dateValue, jobNumber = "", intakeKey = "") {
@@ -5046,12 +5041,12 @@
       const dateInput = card.querySelector("#legacy_import_date");
       const numInput = card.querySelector("#legacy_import_job_number");
       const key=activePlatform==='pds'?crypto.randomUUID():'';
-      const assigned=key?reserveIntakeNumber(numInput,key):null;
+      if(key)previewIntakeNumber(numInput);
 
       save.addEventListener("click", async () => {
         try {
           const cleanedDate = String(dateInput.value || "").trim() || defaultDate;
-          const cleanedNumber = assigned?await assigned():numInput.value.trim();
+          const cleanedNumber = key?'':numInput.value.trim();
           const created = await apiPromoteLegacyJob(job.id, cleanedDate, cleanedNumber,key);
           overlay.remove();
           if (typeof onDone === "function") await onDone(created);
@@ -7883,12 +7878,12 @@ function renderAttachmentSection(titleText, items, options = {}) {
       drawerBody.appendChild(card);
       const input=card.querySelector("#fq_job");
       const key=activePlatform==='pds'?crypto.randomUUID():'';
-      const assigned=key?reserveIntakeNumber(input,key):null;
+      if(key)previewIntakeNumber(input);
       card.querySelector("#fq_cancel").addEventListener("click", () => overlay.remove());
       card.querySelector("#fq_save").addEventListener("click", async () => {
         try {
-          const jobNumber=assigned?await assigned():input.value.trim();
-          if(!jobNumber){alert("Job # is required.");input.focus();return;}
+          const jobNumber=key?'':input.value.trim();
+          if(!key && !jobNumber){alert("Job # is required.");input.focus();return;}
           const created = await apiCreateJob({
             kind: "dispatch", status: "Dispatch", date: card.querySelector("#fq_date").value, job_number: jobNumber,
             ...(key?{intake_request_id:key}:{}),
@@ -10010,7 +10005,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
     return +(total / 60).toFixed(2);
   }
 
-  async function openDispatchIntake(defaultDate, initialStatus, refresh, reserved) {
+  async function openDispatchIntake(defaultDate, initialStatus, refresh) {
     const taskOffice=activePlatform==="pds" && isOfficeUser();
       openDrawer(initialStatus==="Sales Lead"?"New Sales Lead":"New Dispatch", async (container, overlay) => {
         container.textContent='Loading intake…';
@@ -10418,8 +10413,10 @@ function renderAttachmentSection(titleText, items, options = {}) {
         }
         stSel.addEventListener('change',syncIntake);syncIntake();
         const intakeKey=activePlatform==='pds' && currentUser ? crypto.randomUUID() : null;
-        const assigned=intakeKey && intakeKind()==='dispatch'?reserveIntakeNumber(newJobNumberInput,intakeKey):null;
-        if(assigned && reserved)assigned().then(reserved).catch(()=>{});
+        if(intakeKey && intakeKind()==='dispatch'){
+          newJobNumberInput.previousElementSibling.textContent='Next job # · assigned on save';
+          previewIntakeNumber(newJobNumberInput);
+        }
         if(activePlatform==='pds')newJobNumberInput.readOnly=true;
         let savedTicket=null,saveUndated=false;
         btnCancel.addEventListener("click", () => overlay.remove());
@@ -10429,7 +10426,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           try {
             if(officeVoice.busy){alert('Finish the office note recording before saving.');return;}
             const status = stSel.value;
-            const manualJobNumber = assigned?await assigned():newJobNumberInput.value.trim();
+            const manualJobNumber = intakeKey?'':newJobNumberInput.value.trim();
             const dayField=row0.querySelector('#nj_date');
             if(!dayField.value && (status==='Scheduled' || activePlatform!=='pds')){
               alert('Choose a visit date.');dayField.focus();return;
@@ -19938,7 +19935,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
   function renderPdsJobLog(back=renderEstimatePage,backLabel='← Business Hub'){
     setNavActive(primaryEstimateNav);setActiveChip('Office Flow');setWorkspace('Job Log');clearWorkspaceActions();
     const refresh=window.PdsJobLog.mount(workspaceBody,{api:fetchJSON,back,backLabel,
-      newJob:(reload,reserved)=>openDispatchIntake(yyyyMmDd(new Date()),"Dispatch",reload,reserved),
+      newJob:reload=>openDispatchIntake(yyyyMmDd(new Date()),"Dispatch",reload),
       job:(id,reload,edit=false)=>window.PDSOfficePanels('Dispatch ticket',async body=>{
         try{const full=await apiGetJob(id);if(body.isConnected){
           const context={afterSave:reload,afterDelete:reload};
