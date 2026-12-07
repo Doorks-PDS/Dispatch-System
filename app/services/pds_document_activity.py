@@ -165,6 +165,15 @@ def _safe_pdf(directory, number, filename):
         return ''
 
 
+def read_approval_items(request):
+    approval_data = _read(_configured_path(request, 'document_approvals_store', 'path', 'document_approvals.json'),
+                          'Document approvals', {'items': {}})
+    if (not isinstance(approval_data, dict) or not isinstance(approval_data.get('items'), dict)
+            or any(not isinstance(value, dict) for value in approval_data['items'].values())):
+        raise HTTPException(503, 'Document approvals are invalid; activity is unavailable')
+    return approval_data['items']
+
+
 def report(request, month):
     _guard(request)
     if not isinstance(month, str) or not re.fullmatch(r'[0-9]{4}-(0[1-9]|1[0-2])', month):
@@ -182,12 +191,7 @@ def report(request, month):
                     'Saved jobs', 'jobs')
     users = _records(_configured_path(request, 'users_store', 'path', 'users.json'),
                      'Employee identities', 'items')
-    approval_data = _read(_configured_path(request, 'document_approvals_store', 'path', 'document_approvals.json'),
-                          'Document approvals', {'items': {}})
-    if (not isinstance(approval_data, dict) or not isinstance(approval_data.get('items'), dict)
-            or any(not isinstance(value, dict) for value in approval_data['items'].values())):
-        raise HTTPException(503, 'Document approvals are invalid; activity is unavailable')
-    approvals = approval_data['items']
+    approvals = read_approval_items(request)
     ledger = _read(Path(request.app.state.data_dir) / 'moses_pds_document_delivery_actions.json',
                    'Document send history', [])
     if (not isinstance(ledger, list) or any(not isinstance(row, dict)

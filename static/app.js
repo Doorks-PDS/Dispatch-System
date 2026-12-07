@@ -20470,7 +20470,11 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px"><h3 style="margin:0">Saved Purchase Orders</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoReceiving">Receiving & Inventory</button><button class="btn btn-orange" id="upoNew">+ New Purchase Order</button></div></div><input class="input" id="upoSearch" placeholder="Search PO number, supplier, job, item or status…" style="width:100%;box-sizing:border-box;margin:12px 0"><div id="upoList">Loading…</div></div>
       <section class="card" id="upoEditor" hidden><div style="display:flex;justify-content:space-between;align-items:center"><h3 id="upoEditorTitle">Purchase Order Generator</h3><button class="btn" id="upoClose">Close</button></div><p class="hint">Enter the supplier, delivery details and items. Additional references are optional.</p>
 
-      <form id="upoForm"><div class="upo-letterhead" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px"><div><h2 style="margin:0">${platform==='doorks'?(poDefaults.business_name||company):company}</h2><p class="hint" style="margin:4px 0">${address.replaceAll('\n',', ')} · Purchase Order</p></div><span class="hint">PO # assigned on save</span></div><div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 12px">Supplier, Shipping & Order Details</h3><div id="upoFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"></div></div><h3 style="margin-top:20px">Line items</h3><div class="upo-line-scroll" style="overflow-x:auto"><table style="width:100%;min-width:720px;border-collapse:collapse"><thead><tr><th>Part # / Search</th><th>Description</th><th>Qty</th>${isPds?'':'<th>U/M</th>'}<th>Supplier Cost</th><th>Amount</th><th></th></tr></thead><tbody id="upoLines"></tbody></table></div><button type="button" class="btn" id="upoAddLine" style="margin-top:10px">+ Add Line Item</button><div style="display:flex;justify-content:flex-end;gap:20px;margin:18px 0;font-weight:700"><span>Tax <input id="upoTax" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Shipping <input id="upoShipping" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Total: <span id="upoTotal">$0.00</span></span></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="submit" class="btn btn-orange" id="upoSave">Save Purchase Order</button><button type="button" class="btn" id="upoCancel">Cancel</button></div><p id="upoMessage" role="status" class="hint"></p></form></section>
+      <form id="upoForm"><div class="upo-letterhead" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:0 0 12px"><div><h2 style="margin:0">${platform==='doorks'?(poDefaults.business_name||company):company}</h2><p class="hint" style="margin:4px 0">${address.replaceAll('\n',', ')} · Purchase Order</p></div><span class="hint">PO # assigned on save</span></div><div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 12px">Supplier, Shipping & Order Details</h3><div id="upoFields" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"></div></div><h3 style="margin-top:20px">Line items</h3>${isPds?`<div id="upoCatalogTools">
+        <div class="pds-po-search"><div><input class="input" id="upoPartLookup" type="search" autocomplete="off" aria-label="Search line items" placeholder="Search part #, service or description…"></div>
+        <button type="button" class="btn" id="upoPartNew" aria-label="New part, service or supplier quote">＋ New</button></div>
+        <div class="pds-po-estimates"><select class="input" id="upoEstimates" aria-label="Approved estimate" hidden></select><button class="btn" type="button" id="upoUseEstimate" hidden>Use estimate parts</button><span id="upoEstimateStatus" role="status"></span></div>
+        </div>`:''}<div class="upo-line-scroll" style="overflow-x:auto"><table style="width:100%;min-width:720px;border-collapse:collapse"><thead><tr><th>Part # / Search</th><th>Description</th><th>Qty</th>${isPds?'':'<th>U/M</th>'}<th>Supplier Cost</th><th>Amount</th><th></th></tr></thead><tbody id="upoLines"></tbody></table></div><button type="button" class="btn" id="upoAddLine" style="margin-top:10px">+ Add Line Item</button><div style="display:flex;justify-content:flex-end;gap:20px;margin:18px 0;font-weight:700"><span>Tax <input id="upoTax" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Shipping <input id="upoShipping" class="input" type="number" step="0.01" min="0" value="0" style="width:110px"></span><span>Total: <span id="upoTotal">$0.00</span></span></div><div style="display:flex;gap:10px;flex-wrap:wrap"><button type="submit" class="btn btn-orange" id="upoSave">Save Purchase Order</button><button type="button" class="btn" id="upoCancel">Cancel</button></div><p id="upoMessage" role="status" class="hint"></p></form></section>
       <section class="card" id="upoDetails" hidden><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h3 id="upoDetailsTitle">Purchase Order</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="upoPrint">Print / Save PDF</button><button class="btn" id="upoEdit">Edit</button><button class="btn" id="upoDelete" style="color:#b42318">Delete PO</button><button class="btn" id="upoDetailsClose">Close</button></div></div><div id="upoPreview"></div></section></div>`;
     if(!ticket && (platform==='doorks'||platform==='sdc'||platform==='pds')){const editor=container.querySelector('#upoEditor');editor.style.cssText='position:fixed;right:0;top:0;bottom:0;width:min(740px,100vw);max-width:100vw;overflow-y:auto;z-index:10002;box-shadow:-15px 0 55px #0004;background:white;border-radius:16px 0 0 16px;padding:24px';editor.setAttribute('role','dialog');editor.setAttribute('aria-label','Purchase order editor');installDocumentEditorViewToggle(editor,editor.firstElementChild,documentEditorState||{expanded:false},{resetWhenHidden:true});}
     const q=id=>container.querySelector('#'+id),money=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -20488,6 +20492,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     const advancedGrid=document.createElement('div');advancedGrid.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px';advanced.append(advancedGrid);
     let orders=[],suppliers=[],editing=null,viewing=null;
     const form=q('upoForm');
+    let estimatePicker=null, clearPartSearch=null, editorGeneration=0;
     const grid=q('upoFields');
     const shipping=document.createElement('details');
     const shippingTitle=document.createElement('summary');shippingTitle.textContent='Shipping & tracking';
@@ -20603,8 +20608,28 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         }
       }catch(error){console.warn('PDS job search unavailable',error);}
       if(!mosesPOScopeValid())return;
-      const matchJob=()=>linkedJobs.find(j=>String(j.job_number||'').trim().toLowerCase()===jobInput.value.trim().toLowerCase());
-      jobInput.onchange=()=>{const found=matchJob();form.dataset.linkedJobId=String(found?.id||'');if(found){form.elements.customer.value=found.customer||'';customerSearch.value=found.customer||'';form.elements.service_address.value=found.address||'';}};
+      const matchJob=()=>{
+        const matches=linkedJobs.filter(j=>j.job_number && String(j.job_number).trim().toLowerCase()===jobInput.value.trim().toLowerCase());
+        return matches.length===1?matches[0]:null;
+      };
+      jobInput.addEventListener('input',()=>{
+        const id=String(matchJob()?.id||'');
+        if(id!==form.dataset.linkedJobId){form.dataset.linkedJobId=id;estimatePicker?.refresh(id);}
+      });
+      jobInput.onchange=async()=>{
+        const number=jobInput.value.trim(), generation=editorGeneration;
+        let found=matchJob();
+        if(number && !found){
+          try{
+            const matches=(await apiListJobs({q:number,limit:100})).filter(row=>String(row.job_number||'').trim().toLowerCase()===number.toLowerCase());
+            if(!jobInput.isConnected || jobInput.value.trim()!==number || generation!==editorGeneration || !mosesPOScopeValid())return;
+            if(matches.length===1){found=matches[0];if(!linkedJobs.some(row=>row.id===found.id))linkedJobs.push(found);}
+          }catch{ return; }
+        }
+        const id=String(found?.id||'');
+        if(id!==form.dataset.linkedJobId){form.dataset.linkedJobId=id;estimatePicker?.refresh(id);}
+        if(found){form.elements.customer.value=found.customer||'';customerSearch.value=found.customer||'';form.elements.service_address.value=found.address||'';}
+      };
     }
     const customers=[];
     if(isPds){
@@ -20623,13 +20648,30 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       const qty=Number(item.quantity||0),rate=Number(item.unit_cost||0);
       return [{item:item.item_type||'',description:item.description||'',quantity:qty||1,unit:item.unit||'',rate:rate||Number(item.amount||item.total||0)/(qty||1)}];};
     // PDS catalog is a lookup only. PO rates are vendor purchase costs, not sales prices.
-    let pdsCatalog=[],doorksParts=[];
+    let doorksParts=[];
     if(platform==='doorks'){
       try{const result=await mosesPOFetch('/workspaces/doorks/inventory');doorksParts=result.items||[];}catch(e){console.warn('Doorks inventory lookup unavailable',e);}
       const hint=document.createElement('p');hint.className='hint';hint.textContent='Enter a saved SKU to fill its description and supplier rate. Purchase orders use supplier cost, not customer price.';q('upoAddLine').before(hint);
     }
     if(isPds){
       q('upoEditor').classList.add('billing-po-editor');
+    }
+    function applyPurchasePart(tr,part){
+      tr.querySelector('[data-key="item"]').value=part.Item||part.part_number||'';
+      tr.querySelector('[data-key="description"]').value=part.Description||part.description||'';
+      tr.dataset.partId=String(part.id||'');
+      const rate=tr.querySelector('[data-key="rate"]');
+      const cost=part.supplier_cost??part.supplier_rate??part.supplier_price??part.Cost??part.cost;
+      rate.value=cost!=null && cost!=='' && Number.isFinite(Number(cost)) && Number(cost)>=0?String(Number(cost)):'';
+      rate.required=true;rate.placeholder='Enter price';
+      const supplierName=String(part.supplier||'').trim().toLowerCase();
+      const linked=part.supplier_id||suppliers.find(row=>String(row.name||'').toLowerCase()===supplierName)?.id;
+      if(!supplierSearch.value.trim() && (linked||supplierName)){
+        const saved=suppliers.find(row=>row.id===linked&&!row.deactivated_at);
+        if(saved){supplierSearch.value=saved.name;supplierSearch.dispatchEvent(new Event('input'));}
+      }
+      tr.dataset.priceSupplier=linked||supplierName||supplierKey();
+      checkLineSupplier(tr);total();
     }
     const addLine=(item={})=>{const tr=document.createElement('tr');for(const [key,width] of [['item','140px'],['description','260px'],['quantity','75px'],...(isPds?[]:[['unit','65px']]),['rate','100px']]){
       const td=document.createElement('td');td.dataset.poField=key;td.dataset.label=({item:'Part #',description:'Description',quantity:'Qty',rate:'Supplier price',unit:'U/M'})[key];td.style.padding='5px';const input=document.createElement(key==='description'?'textarea':'input');input.className='input';input.dataset.key=key;input.setAttribute('aria-label',td.dataset.label);input.style.cssText='width:100%;min-width:'+width+';box-sizing:border-box';if(key==='quantity'||key==='rate'){input.type='number';input.step='any';input.min='0';}input.value=item[key]??(key==='quantity'?1:'');input.oninput=total;td.append(input);tr.append(td);}
@@ -20650,52 +20692,26 @@ function openEstimateDrawer(job, container = null, ctx = null) {
       }
       if(isPds){
         const first=tr.querySelector('[data-key="item"]');
-        const description=tr.querySelector('[data-key="description"]');
-        // Searchable catalog: suggestions narrow as the user types, not a 500-item dropdown.
-        const lookup=first;lookup.type='search';
-        lookup.placeholder='Search part # or description…';lookup.autocomplete='off';
-        lookup.setAttribute('aria-label','Part number or catalog search');
-        const matches=document.createElement('div');matches.style.cssText='max-height:170px;overflow:auto;border:1px solid #d9dee7;border-radius:8px;background:white;display:none';
-        const choose=part=>{
-          first.value=part.Item||part.part_number||part.item||'';
-          description.value=part.Description||part.description||'';
-          ++searchSeq;
-          const verifiedCost=part.supplier_cost??part.supplier_rate??part.supplier_price??part.Cost??part.cost??null;
-          if(verifiedCost!==null && verifiedCost!=='' && Number.isFinite(Number(verifiedCost)))
-            tr.querySelector('[data-key="rate"]').value=String(Number(verifiedCost));
-          else tr.querySelector('[data-key="rate"]').value='';
-          tr.dataset.partId=String(part.id||'');
-          const linkedSupplier=part.supplier_id||suppliers.find(row=>row.name.toLowerCase()===String(part.supplier||'').trim().toLowerCase())?.id;
-          if(!supplierSearch.value.trim() && linkedSupplier){
-            const saved=suppliers.find(row=>row.id===linkedSupplier&&!row.deactivated_at);
-            if(saved){supplierSearch.value=saved.name;supplierSearch.dispatchEvent(new Event('input'));}
+        first.type='search';first.placeholder='Search part # or description…';first.autocomplete='off';
+        first.setAttribute('aria-label','Part number or catalog search');
+        first.addEventListener('input',()=>{
+          if(tr.dataset.partId || tr.dataset.estimateSource){
+            tr.querySelector('[data-key="rate"]').value='';delete tr.dataset.priceSupplier;
           }
-          const rate=tr.querySelector('[data-key="rate"]');
-          tr.dataset.priceSupplier=linkedSupplier||String(part.supplier||'').trim().toLowerCase()||supplierKey();
-          rate.required=true;checkLineSupplier(tr);
-          matches.replaceChildren();matches.style.display='none';total();
-        };
-        attachPdsPartPicker(first,choose,true);
-        let searchSeq=0;
-        lookup.oninput=async()=>{
-          if(tr.dataset.partId){tr.querySelector('[data-key="rate"]').value='';delete tr.dataset.priceSupplier;total();}
-          delete tr.dataset.partId;
-          const term=lookup.value.trim().toLowerCase(),seq=++searchSeq;matches.replaceChildren();matches.style.display='none';
-          if(term.length<2)return;
-          let filtered=[];try{filtered=(await apiListParts({q:term,limit:12})).slice(0,12);assertMosesPOScope();}catch(e){console.warn('Part search unavailable',e);return;}
-          if(seq!==searchSeq)return;
-          for(const part of filtered){const opt=document.createElement('button');opt.type='button';opt.className='btn';opt.style.cssText='display:block;width:100%;text-align:left;border:0;border-radius:0';opt.textContent=[part.Item||part.part_number||part.item,part.Description||part.description].filter(Boolean).join(' — ');opt.onclick=()=>choose(part);matches.append(opt);}
-          if(filtered.length)matches.style.display='block';
-        };
-        lookup.closest('td').append(matches);
+          delete tr.dataset.partId;delete tr.dataset.estimateSource;estimatePicker?.update();total();
+        });
+        window.PdsPurchaseLines.lookup(first,apiListParts,attachPdsPartPicker,part=>{
+          delete tr.dataset.estimateSource;applyPurchasePart(tr,part);estimatePicker?.update();
+        });
+        if(item.estimate_source){tr.dataset.estimateSource=item.estimate_source;tr.querySelector('[data-key="rate"]').required=true;}
         const priceInput=tr.querySelector('[data-key="rate"]');
         priceInput.addEventListener('input',()=>{tr.dataset.priceSupplier=supplierKey();});
         if(item.part_id){tr.dataset.partId=String(item.part_id);tr.dataset.priceSupplier=supplierKey();}
         if(item.unit)tr.dataset.unit=String(item.unit);
       }
       const amount=document.createElement('td');amount.style.cssText='padding:8px;text-align:right;white-space:nowrap';amount.className='upoAmount';amount.dataset.label='Amount';tr.append(amount);
-      const remove=document.createElement('td');const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent='×';btn.setAttribute('aria-label','Remove line');btn.onclick=()=>{tr.remove();total();};remove.append(btn);tr.append(remove);q('upoLines').append(tr);total();};
-    const getLines=()=>[...q('upoLines').children].map(tr=>{const o={};tr.querySelectorAll('[data-key]').forEach(input=>o[input.dataset.key]=input.value);return {item:String(o.item||''),description:String(o.description||''),quantity:Number(o.quantity||0),unit:String(o.unit||tr.dataset.unit||''),rate:Number(o.rate||0),...(tr.dataset.partId?{part_id:tr.dataset.partId}:{})};});
+      const remove=document.createElement('td');const btn=document.createElement('button');btn.type='button';btn.className='btn';btn.textContent='×';btn.setAttribute('aria-label','Remove line');btn.onclick=()=>{tr.remove();total();estimatePicker?.update();};remove.append(btn);tr.append(remove);q('upoLines').append(tr);total();return tr;};
+    const getLines=()=>[...q('upoLines').children].map(tr=>{const o={};tr.querySelectorAll('[data-key]').forEach(input=>o[input.dataset.key]=input.value);return {item:String(o.item||''),description:String(o.description||''),quantity:Number(o.quantity||0),unit:String(o.unit||tr.dataset.unit||''),rate:Number(o.rate||0),...(tr.dataset.partId?{part_id:tr.dataset.partId}:{}),...(tr.dataset.estimateSource?{estimate_source:tr.dataset.estimateSource}:{})};});
     if(platform==='doorks')attachDoorksMoses(form,'purchase_order',draft=>{
       for(const key of ['vendor','vendor_address','ship_to','customer','work_order_number','notes']){const field=form.elements.namedItem(key);if(field&&draft[key]&&!field.value.trim())field.value=String(draft[key]);}
       if(Array.isArray(draft.line_items))for(const line of draft.line_items.slice(0,30)){if(line&&(line.item||line.description))addLine({item:String(line.item||''),description:String(line.description||''),quantity:Math.max(0,Number(line.quantity)||1),unit:String(line.unit||''),rate:Math.max(0,Number(line.rate)||0)});}
@@ -20707,12 +20723,54 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     if(platform==='doorks'){
       const list=document.createElement('datalist');list.id='upoDoorksParts';for(const part of doorksParts){const opt=document.createElement('option');opt.value=part.sku||part.part_number||part.name||'';opt.label=part.description||'';list.append(opt);}q('upoLines').after(list);
     }
+    if(isPds && canManagePO){
+      const rows=q('upoLines');
+      function nextRow(){
+        const tr=rows.lastElementChild;
+        return tr && !tr.dataset.estimateSource && ['item','description','rate'].every(key=>!tr.querySelector('[data-key="'+key+'"]').value)
+          && tr.querySelector('[data-key="quantity"]').value==='1'?tr:addLine();
+      }
+      const lookup=q('upoPartLookup');
+      const choose=part=>{applyPurchasePart(nextRow(),part);lookup.value='';};
+      clearPartSearch=window.PdsPurchaseLines.lookup(lookup,apiListParts,attachPdsPartPicker,choose);
+      q('upoPartNew').onclick=async()=>{
+        const generation=editorGeneration, jobNumber=form.elements.work_order_number.value.trim();
+        try{
+          const saved=await pdsQuickCatalogEditor('part',{jobNumber});
+          if(!saved||generation!==editorGeneration||!form.isConnected||q('upoEditor').hidden||jobNumber!==form.elements.work_order_number.value.trim())return;
+          assertMosesPOScope();
+          if(saved.__supplierQuoteRequest){
+            q('upoMessage').textContent=saved.attachment_warning||'Supplier quote request saved as draft.';
+          }else{
+            if(saved.supplier_id && !suppliers.some(row=>row.id===saved.supplier_id)){
+              const directory=await mosesPOFetch(supplierEndpoint);
+              const supplier=directory.items?.find(row=>row.id===saved.supplier_id);
+              if(supplier){
+                suppliers.push(supplier);supplierSelect.append(new Option(supplier.name,supplier.id));
+                supplierOptions.append(new Option(supplier.name,supplier.name));
+              }
+            }
+            clearPartSearch();choose(saved);
+          }
+        }catch(error){q('upoMessage').textContent=error.message||String(error);}
+      };
+      estimatePicker=window.PdsPurchaseLines.estimatePicker(form,
+        id=>mosesPOFetch('/pds-purchase-orders/jobs/'+encodeURIComponent(id)+'/estimate-parts'),
+        (line,source)=>{
+          const tr=nextRow();
+          tr.dataset.estimateSource=source;
+          applyPurchasePart(tr,{...line,id:line.part_id,part_number:line.item});
+          const qty=tr.querySelector('[data-key="quantity"]');qty.value=line.quantity??'';qty.required=true;
+          tr.dataset.unit=line.unit||'';
+          total();
+        },source=>Array.from(rows.children).some(tr=>tr.dataset.estimateSource===source));
+    }
     q('upoTax').oninput=total;q('upoShipping').oninput=total;q('upoAddLine').onclick=()=>addLine();
     const close=()=>{if(ticket){ticket.close();return;}q('upoEditor').hidden=true;q('upoDetails').hidden=true;if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};q('upoClose').onclick=close;q('upoCancel').onclick=close;q('upoDetailsClose').onclick=close;
     if(platform==='sdc'&&sdcTicket)q('upoBack').textContent='← Back to Order';
     q('upoBack').onclick=()=>backAction?backAction():isPds?renderEstimatePage():renderBusinessHub(platform);
     q('upoReceiving').onclick=()=>renderPoReceiving(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));
-    const edit=item=>{if(!canManagePO)return;mosesPurchaseDraft=null;purchaseEditor=null;editing=item;viewing=null;q('upoDetails').hidden=true;q('upoEditor').hidden=false;q('upoEditorTitle').textContent=item?'Edit '+item.po_number:'New Purchase Order';form.reset();if(isPds){shipping.open=false;advanced.open=false;}q('upoLines').replaceChildren();
+    const edit=item=>{if(!canManagePO)return;++editorGeneration;clearPartSearch?.();mosesPurchaseDraft=null;purchaseEditor=null;editing=item;viewing=null;q('upoDetails').hidden=true;q('upoEditor').hidden=false;q('upoEditorTitle').textContent=item?'Edit '+item.po_number:'New Purchase Order';form.reset();if(isPds){shipping.open=false;advanced.open=false;}q('upoLines').replaceChildren();
       for(const [key] of fields){let value=item?.[key]??'';if(key==='work_order_number')value=item?.work_order_number||item?.work_order||'';if(key==='expected_date')value=item?.expected_date||item?.needed_by||'';form.elements[key].value=isPds&&key==='status'&&!value?'Draft':value;}
       if(!item&&platform==='doorks'&&window.__doorksJobDraft){const job=window.__doorksJobDraft;form.elements.customer.value=job.customer;form.elements.work_order_number.value=job.job_number;form.elements.notes.value=job.description;customerSearch.value=job.customer;window.__doorksJobDraft=null;}
       if(!item){form.elements.ship_to.value=platform==='doorks'?(poDefaults.default_ship_to||poDefaults.business_address||company+'\n'+address):company+'\n'+address;form.elements.date.value=new Date().toLocaleDateString('en-CA');if(window.__doorksAiIntakeDraft?.platform===platform&&window.__doorksAiIntakeDraft?.type==='purchase_order'){form.elements.notes.value=window.__doorksAiIntakeDraft.text;window.__doorksAiIntakeDraft=null;}}
@@ -20746,13 +20804,18 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         supplierSelect.value=draft.supplier_id||'';supplierSearch.value=draft.vendor||'';
         q('upoTax').value=draft.tax??'';q('upoShipping').value=draft.shipping??'';
       }
+      if(estimatePicker){
+        if(!form.dataset.linkedJobId && form.elements.work_order_number.value){
+          const matches=linkedJobs.filter(row=>row.job_number===form.elements.work_order_number.value);
+          if(matches.length===1)form.dataset.linkedJobId=String(matches[0].id);
+        }
+        estimatePicker.refresh(form.dataset.linkedJobId);
+      }
       total();q('upoMessage').textContent=mosesPurchaseDraft?'Moses working draft. Confirm supplier, delivery address, every quantity and cost, tax and shipping before saving. '+(mosesPurchaseDraft.missing_fields||[]).join(' · '):'';if(platform!=='pds')q('upoEditor').scrollIntoView({behavior:'smooth',block:'start'});};
     q('upoNew').hidden=!canManagePO;
     q('upoReceiving').hidden=!canManagePO;
     q('upoNew').onclick=()=>{if(canManagePO)edit(null);};
-    if(!ticket || openNew){
-      if(canManagePO && ((isPds&&window.__pdsJobPODraft)||openNew))edit(null);
-    }
+
     if(!isPds && canManagePO){const ai=document.createElement('button');ai.className='btn';ai.textContent='✨ AI Intake';ai.onclick=()=>renderBusinessAiIntake(platform,()=>renderUnifiedPurchaseOrders(platform,false,backAction,container));q('upoNew').before(ai);}
     const docHtml=item=>{const lines=parseLines(item),sub=lines.reduce((a,x)=>a+Number(x.quantity||0)*Number(x.rate||0),0),tax=Number(item.tax||0),shipping=Number(item.shipping||0),sum=sub+tax+shipping;
       const vendorAddress=item.vendor_address||suppliers.find(x=>x.id===(item.supplier_id||item.vendor_id))?.address||'';
@@ -20851,7 +20914,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
         if(!String(form.elements.ship_to.value||'').trim())throw Error('Confirm the delivery or pickup destination.');
       }
       const lines=getLines().filter(x=>x.item||x.description);if(!lines.length)throw Error('Add at least one line item');if(![q('upoTax').value,q('upoShipping').value].every(x=>Number.isFinite(Number(x))&&Number(x)>=0))throw Error('Tax and shipping must be valid nonnegative amounts');if(lines.some(x=>!Number.isFinite(x.quantity)||x.quantity<=0||!Number.isFinite(x.rate)||x.rate<0))throw Error('Each line needs a positive quantity and valid rate');
-      const raw=JSON.stringify(lines);if(raw.length>3900)throw Error('Too many line-item details for this PO record. Shorten descriptions or split the PO.');
+      const raw=JSON.stringify(lines);if(raw.length>(isPds?256000:3900))throw Error('Too many line-item details for this PO record. Shorten descriptions or split the PO.');
       if(customerSearch.value.trim())customerField.value=customerSearch.value.trim();
       if(isPds&&form.elements.work_order_number.value.trim()){
         const number=form.elements.work_order_number.value.trim();
@@ -20893,6 +20956,9 @@ function openEstimateDrawer(job, container = null, ctx = null) {
     }catch(e){msg.textContent=mosesSaveSubmitted?'Save outcome needs review: '+(e.message||e)+'. Check Saved Purchase Orders or Moses Saved work before retrying; this draft cannot issue a second PO.':'Could not save PO: '+(e.message||e);}finally{button.disabled=false;}};
     try{const result=await mosesPOFetch(supplierEndpoint);suppliers=(result.items||[]).filter(x=>platform!=='doorks'||!String(x.vendor_type||x.type||x.category||'').trim()||/supplier|distributor|material|manufacturer/i.test(String(x.vendor_type||x.type||x.category||'')));for(const supplier of suppliers){const option=document.createElement('option');option.value=supplier.id;option.textContent=supplier.name||'Unnamed';supplierSelect.append(option);const suggestion=document.createElement('option');suggestion.value=supplier.name||'';supplierOptions.append(suggestion);}}catch(e){console.warn('Supplier lookup unavailable',e);}
     if(!mosesPOScopeValid())return;
+    if(!ticket || openNew){
+      if(canManagePO && ((isPds&&window.__pdsJobPODraft)||openNew))edit(null);
+    }
     try{const result=await mosesPOFetch(isPds?'/crm/customers':'/workspaces/'+platform+'/customers');customers.push(...(Array.isArray(result)?result:(result.items||result.customers||[])));for(const customer of customers){const option=document.createElement('option');option.value=customer.company_name||customer.name||customer.customer||'';customerOptions.append(option);}if(isPds && customerSearch.value)customerSearch.dispatchEvent(new Event('change'));}catch(e){console.warn('Customer lookup unavailable',e);}
     if(!mosesPOScopeValid())return;
     if(mosesPurchaseDraft || purchaseEditor){const draft=mosesPurchaseDraft?.editor||purchaseEditor;supplierSelect.value=draft.supplier_id||'';supplierSearch.value=draft.vendor||'';}

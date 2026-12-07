@@ -113,3 +113,13 @@ body[data-platform=pds] {--moses-orange:var(--orange);--moses-light:var(--orange
 .pds-financial-report section>.hint {margin:0 0 8px}
 .pds-financial-report details {margin-top:10px}
 .pds-financial-report details>summary {width:fit-content;padding:6px 0;color:#4b433d;cursor:pointer;font-weight:650}
+
+#upoCatalogTools {display:grid;gap:8px;margin:0 0 12px}
+#upoCatalogTools .pds-po-search {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px}
+#upoCatalogTools .doc-part-field {width:100%}
+#upoCatalogTools input {width:100%;min-width:0}
+#upoCatalogTools .pds-po-estimates {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#upoCatalogTools [hidden],.pds-po-matches[hidden] {display:none!important}
+.pds-po-matches {display:grid;max-height:175px;overflow:auto;background:white;color:#1f2937;border:1px solid #d9dee7;border-radius:8px}
+.pds-po-matches button {text-align:left;padding:7px 10px;border:0;background:white;color:inherit;cursor:pointer}
+.pds-po-matches button:is(:hover,:focus-visible) {background:#fff2e5}

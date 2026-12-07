@@ -82,7 +82,7 @@ def _clean(data: dict):
     for key in allowed:
         value = data.get(key, '')
         if not isinstance(value, (str, int, float, type(None))): raise HTTPException(400, 'Invalid field')
-        if len(str(value)) > 4000: raise HTTPException(400, 'Field too long')
+        if len(str(value)) > (256_000 if key == 'line_items' else 4000): raise HTTPException(400, 'Field too long')
         result[key] = value
     return result
 
@@ -127,6 +127,20 @@ def _order_data(request: Request, data: dict, *, existing=None, verified_job=Non
         cleaned['job_id'] = ''
         cleaned['work_order'] = ''
         cleaned['work_order_number'] = ''
+    raw_lines = str(cleaned.get('line_items') or '')
+    if '"estimate_source"' in raw_lines:
+        try:
+            for line in json.loads(raw_lines):
+                if 'estimate_source' not in line:
+                    continue
+                origin = json.loads(line['estimate_source'])
+                if not isinstance(origin, list) or len(origin) != 3 or not job or origin[0] != job['id']:
+                    raise HTTPException(409, 'Remove parts copied from another job before saving.')
+                qty, cost = Decimal(str(line['quantity'])), Decimal(str(line['rate']))
+                if not qty.is_finite() or not cost.is_finite() or qty <= 0 or cost < 0:
+                    raise ValueError()
+        except (TypeError, KeyError, ValueError, InvalidOperation):
+            raise HTTPException(422, 'Estimate parts need a valid quantity and supplier cost.')
     state = str(cleaned.get('status') or 'Draft').strip()
     allowed = {'Draft', 'Ordered', 'Shipped', 'En Route', 'Delivered', 'Received', 'Cancelled',
                'Submitted', 'Partially Received', 'Billed', 'Paid'}
@@ -334,6 +348,24 @@ def list_orders(request: Request):
             for item in items:
                 item['desktop_number_pending'] = not bool(item.get('quickbooks_number'))
         return {'items': [_visible_order(request, item) for item in items]}
+
+@router.get('/jobs/{job_id}/estimate-parts')
+def job_estimate_parts(job_id: str, request: Request):
+    from app.routers.data import _read_parts_catalog
+    from app.services.storage import first_existing_data_path
+    from app.services.pds_document_activity import _records, read_approval_items
+    from app.services.pds_po_estimate_parts import approved_parts
+
+    _purchasing_guard(request)
+    state = request.app.state
+    jobs = _records(state.calendar_store.path, 'Saved jobs', 'jobs')
+    job = next((row for row in jobs if row.get('id') == job_id), None)
+    if not job:
+        raise HTTPException(404, 'PDS job not found')
+    documents = _records(state.documents_store.index_path, 'Saved estimates', 'items')
+    catalog = _read_parts_catalog(first_existing_data_path(state.project_root, 'parts_catalog.json'))
+    return {'estimates': approved_parts(job, jobs, documents, read_approval_items(request), catalog['items'])}
+
 
 @router.get('/{record_id}/document.pdf')
 def order_pdf(record_id: str, request: Request):
