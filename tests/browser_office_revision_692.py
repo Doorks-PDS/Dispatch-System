@@ -58,8 +58,9 @@ def check(base,chrome,screenshots):
         expect(drawer).to_contain_text('Replaced the closer spring.')
         drawer.locator('.drawer-close').click()
         drawer.get_by_role('button',name='Open source job').click()
-        expect(drawer).to_contain_text('Fixture Coast')
-        drawer.locator('.drawer-close').click()
+        source=p.locator('.drawer').filter(has=p.get_by_role('button',name=re.compile('Close Door History')))
+        expect(source).to_contain_text('Fixture Coast')
+        source.locator('.drawer-close').click()
         expect(drawer).to_contain_text('Main entrance')
         drawer.locator('.drawer-close').click()
         nav('#navDataCenter')
@@ -86,6 +87,11 @@ def check(base,chrome,screenshots):
             assert len(labels)>=10,(cards,labels)
             for label in labels:
                 host.get_by_text(label,exact=True).click()
+                if label=='Moses Center':
+                    dialog=p.locator('dialog.assistant-center-sheet:modal')
+                    expect(dialog).to_be_visible()
+                    dialog.get_by_role('button',name=re.compile('Close')).first.click()
+                    continue
                 expect(host).to_be_hidden()
                 expect(p.locator('#workspaceBody')).not_to_contain_text('Loading accounting data…',timeout=15000)
                 p.wait_for_load_state('networkidle')

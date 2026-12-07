@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel
+from app.routers.pds_office_reports import require_rollup_pin
+from app.services.pds_payroll import revision
 
 router = APIRouter(prefix="/shared-settings", tags=["shared-settings"])
 
@@ -16,15 +18,6 @@ def _require(request: Request, x_api_key: Optional[str]):
     return request.app.state.require_key(x_api_key, request)
 
 
-def _auth_role(request: Request) -> str:
-    return str(getattr(request.state, "auth_role", "") or "")
-
-
-def _can_write(request: Request) -> bool:
-    role = _auth_role(request)
-    return role in {"admin", "office_admin", "office", "lead"}
-
-
 class SharedSettingsUpdate(BaseModel):
     rollup_profiles: Optional[Dict[str, Any]] = None
     pto_bank: Optional[Dict[str, Any]] = None
@@ -32,24 +25,34 @@ class SharedSettingsUpdate(BaseModel):
 
 
 @router.get("")
-def get_shared_settings(request: Request, x_api_key: Optional[str] = Header(default=None)):
+def get_shared_settings(request: Request, response: Response, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
-    return {"ok": True, "settings": _store(request).get_all()}
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        require_rollup_pin(request)
+    except HTTPException:
+        return {"ok": True, "settings": {}}
+    data = _store(request).get_all()
+    names = set().union(*(data[k] for k in (*_store(request).sections, "payroll_history")))
+    return {"ok": True, "settings": {**data, "revisions": {n: revision(data, n) for n in names},
+                                     "empty_revision": revision({}, "")}}
 
 
 @router.put("")
 def update_shared_settings(request: Request, payload: SharedSettingsUpdate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
-    if not _can_write(request):
-        raise HTTPException(status_code=403, detail="Only office/admin users can update shared settings")
-    return {"ok": True, "settings": _store(request).update_all(payload.dict(exclude_unset=True))}
+    require_rollup_pin(request)
+    if "rollup_profiles" in payload.model_fields_set:
+        raise HTTPException(409, "Open Edit Wage in Payroll or Roll Up to record a wage change.")
+    return {"ok": True, "settings": _store(request).update_all(payload.model_dump(exclude_unset=True))}
 
 
 @router.put("/{section}")
 def update_shared_settings_section(request: Request, section: str, payload: Dict[str, Any], x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
-    if not _can_write(request):
-        raise HTTPException(status_code=403, detail="Only office/admin users can update shared settings")
+    require_rollup_pin(request)
+    if section == "rollup_profiles":
+        raise HTTPException(409, "Open Edit Wage in Payroll or Roll Up to record a wage change.")
     try:
         return {"ok": True, "settings": _store(request).update_section(section, payload)}
     except ValueError as e:

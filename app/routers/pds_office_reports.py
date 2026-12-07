@@ -7,9 +7,13 @@ from __future__ import annotations
 
 import hmac
 import os
-import time
+from datetime import date
+from decimal import Decimal
+from typing import Literal, Optional
+
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from app.services import pds_payroll
 
 router = APIRouter(prefix="/pds-office-reports", tags=["pds-office-reports"])
 
@@ -105,7 +109,7 @@ def rollup_month(request: Request, response: Response, month: str):
         raise HTTPException(422, "Choose a month in YYYY-MM format")
     response.headers["Cache-Control"] = "no-store"
     jobs = []
-    for job in request.app.state.calendar_store.list_jobs():
+    for job in request.app.state.calendar_store.report_jobs():
         forms = [f for f in job.get("completion_forms") or [] if isinstance(f, dict)
                  and str(f.get("door_type") or "").lower() == "roll up"
                  and str(f.get("date") or f.get("form_date") or f.get("created_at") or job.get("date") or job.get("created_at") or "").startswith(month)]
@@ -114,3 +118,44 @@ def rollup_month(request: Request, response: Response, month: str):
     timecards = [row for row in request.app.state.timecards_store.list(limit=5000)
                  if str(row.get("date") or row.get("created_at") or "").startswith(month)]
     return {"month": month, "jobs": display_jobs(request, jobs), "timecards": timecards}
+
+
+
+class PayrollSetting(BaseModel):
+    employee: str = Field(min_length=1, max_length=180)
+    kind: Literal["wage", "accrual", "pto_adjustment", "ot_adjustment"]
+    effective: date
+    value: Decimal = Field(ge=-10000, le=10000, decimal_places=2)
+    revision: str = Field(min_length=24, max_length=24)
+    reason: str = Field(default="", max_length=300)
+    source: Literal["payroll","rollup"] = "payroll"
+
+
+@router.get("/payroll")
+def payroll(request: Request, response: Response, start: date, end: date):
+    require_rollup_pin(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return pds_payroll.report(request, start, end)
+
+
+@router.get("/payroll.csv")
+def payroll_csv(request: Request, start: date, end: date, employee: Optional[str] = None):
+    require_rollup_pin(request)
+    data = pds_payroll.report(request, start, end)
+    return Response(pds_payroll.export(data, employee), media_type="text/csv",
+                    headers={"Cache-Control": "private, no-store",
+                             "Content-Disposition": f'attachment; filename="PDS-payroll-{start}-{end}.csv"'})
+
+
+@router.put("/payroll/settings")
+def payroll_setting(request: Request, payload: PayrollSetting):
+    require_rollup_pin(request)
+    if not 2000 <= payload.effective.year < 2100 or (payload.kind in {"wage", "accrual"} and payload.value < 0):
+        raise HTTPException(422, "Check the effective date and amount.")
+    name = payload.employee.strip()
+    if not name:
+        raise HTTPException(422, "Select an employee.")
+    pds_payroll.change_setting(request.app.state.shared_settings_store, name, payload.kind,
+                               payload.effective.isoformat(), payload.value, payload.revision,
+                               reason=payload.reason, actor=request.state.auth_user, origin=payload.source)
+    return {"ok": True}

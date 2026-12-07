@@ -487,6 +487,9 @@ class CalendarStore:
         data["sales_lead_counter"] = n + 1
         return str(n)
 
+    def report_jobs(self):
+        return _read_json(self.path, {"jobs": []})["jobs"]
+
     @transactional
     def list_jobs(self) -> List[Dict[str, Any]]:
         data = self._load()
@@ -551,6 +554,19 @@ class CalendarStore:
         return {"month": month, "total": len(rows), "matched": len(filtered), "rows": filtered[offset:offset + limit],
                 "next_number": self._next_dispatch_job_number(data, month + "-01"),
                 "setup": data.get("job_log_setup")}
+
+    @transactional
+    def edit_log_history(self, key, fields):
+        data=self._load()
+        row=data.get("job_log", {}).get(key)
+        if not row:
+            raise KeyError(key)
+        if row.get("job_id") and any(job.get("id")==row["job_id"] for job in data["jobs"]):
+            raise ValueError("Edit the linked dispatch ticket.")
+        row.update(fields)
+        for name in ("customer_id","caller_contact_id","contact_id"):
+            row.pop(name,None)
+        self._save(data)
 
     @transactional
     def seed_job_log(self, parsed, month, fingerprint, actor, commit):
@@ -1013,6 +1029,13 @@ class CalendarStore:
                 payload = {**payload, "invoice_email": ""}
         if "customer" in payload and payload["customer"] != j.get("customer") and "customer_id" not in payload:
             j.pop("customer_id",None)
+        if "caller_name" in payload:
+            if payload["caller_name"] != j.get("caller_name"):
+                j.pop("caller_contact_id", None)
+            j["caller_name"] = str(payload["caller_name"] or "").strip()
+        elif identity_changed or (j.get("caller_name")==j.get("contact") and "contact" in payload):
+            j["caller_name"] = str(payload.get("contact") or "").strip()
+            j.pop("caller_contact_id", None)
         for k in [
             "date", "status", "customer", "customer_id", "contact", "phone", "email", "invoice_email", "address",
             "estimate_number", "invoice_number", "po_number", "customer_po_confirmed", "quote_assigned_to", "invoice_assigned_to", "sent_quote_number",
@@ -1096,6 +1119,8 @@ class CalendarStore:
         self._append_status_history(j, old_status, new_status)
         self._backfill_approved(j)
 
+        if payload.get("_pds_directory") and {"customer","customer_id","contact","caller_name"}.intersection(payload):
+            job_log.directory_links(payload["_pds_directory"], j)
         _touch_job(j, payload)
         if j.get("pds_register") and j["kind"] == "dispatch":
             if old_kind != j["kind"] or old_number != j["job_number"]:
@@ -1104,6 +1129,13 @@ class CalendarStore:
                 log = data.get("job_log", {})
                 entry = log.get(job_log.entry_key(log, j))
                 if entry and entry.get("job_id") == j["id"]:
+                    if entry.get("csv_fields"):
+                        changed = {"customer", "address", "contact", "caller_name"} if identity_changed else set()
+                        changed.update(k for k in ("customer", "address", "contact", "caller_name") if k in payload)
+                        if "job_notes" in payload or "description" in payload:
+                            changed.add("description")
+                        for key in changed:
+                            entry["csv_fields"].pop(key, None)
                     entry.update(job_log.live_snapshot(entry, j))
         jobs[idx] = j
         return j
@@ -1190,7 +1222,7 @@ class CalendarStore:
         self._save(data)
 
     @transactional
-    def delete_job(self, job_id: str) -> None:
+    def delete_job(self, job_id: str, *, pds=False) -> None:
         with self._lock:
             data = self._load()
         jobs = data["jobs"]
@@ -1198,6 +1230,11 @@ class CalendarStore:
         kept = []
         for j in jobs:
             if str(j.get("id")) == job_id and removed is None:
+                if ((j.get("pds_register") or (pds and j.get("job_number") and (j.get("platform") or "pds")=="pds"))
+                    and (j.get("kind") or "dispatch")=="dispatch") or any(
+                    row.get("job_id")==job_id for row in data.get("job_log",{}).values()
+                ):
+                    raise ValueError("A Job Log ticket is permanent. Cancel or edit the dispatch to keep its number.")
                 removed = j
                 continue
             kept.append(j)

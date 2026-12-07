@@ -26,7 +26,7 @@
     date.setUTCMonth(date.getUTCMonth()+delta);
     return date.toISOString().slice(0,7);
   }
-  function mount(host,{api, back, backLabel, job, directory}) {
+  function mount(host,{api, back, backLabel, job, newJob, directory}) {
     const root=node('section',null,'card jl-page');
     const toolbar=node('div',null,'jl-toolbar'), months=node('div',null,'jl-months');
     const month=node('input'); month.type='month'; month.min='2000-01'; month.max='2099-12';
@@ -44,7 +44,13 @@
     const list=node('div',null,'jl-list'),status=node('p',null,'hint');
     status.setAttribute('role','status');
     const pager=node('div',null,'jl-pager');
-    toolbar.append(months,button(backLabel,back));root.append(toolbar,header,filters,status,list,pager);host.replaceChildren(root);
+    const actions=node('div',null,'jl-actions');
+    actions.append(button(backLabel,back),button('+ New Job',()=>newJob(created=>{
+      const ref=String(created.job_number||'');
+      if(/^\d{4}-/.test(ref))month.value='20'+ref.slice(2,4)+'-'+ref.slice(0,2);
+      search.value='';offset=0;return load();
+    },()=>load()),'btn btn-orange'));
+    toolbar.append(months,actions);root.append(toolbar,header,filters,status,list,pager);host.replaceChildren(root);
     let offset=0,serial=0,timer;
     const page=75;
     function changeMonth(value) {
@@ -54,7 +60,7 @@
     month.onchange=()=>changeMonth(month.value);
     search.oninput=()=>{clearTimeout(timer);offset=0;timer=setTimeout(load,160);};
     function details(row) {
-      window.PDSOfficePanels('Job '+row.job_number,body=>{
+      window.PDSOfficePanels('Job '+row.job_number,(body,overlay)=>{
         const info=node('dl',null,'jl-details');
         for(const [k,name] of Object.entries(labels)){
           if(k==='caller_name' && row.caller_name && row.caller_name===row.contact)continue;
@@ -66,13 +72,36 @@
         if(row.status)info.append(field('Status',row.status));
         for(const [name,value] of row.extra || [])info.append(field(name,value));
         body.append(info);
-        if(row.job_id)body.append(button('Open dispatch ticket',()=>job(row.job_id,load),'btn btn-orange'));
+        function controls(item,label){
+          const actions=node('div',null,'jl-actions');
+          actions.append(button(label,()=>job(item.job_id,load)),button('Edit',()=>{overlay.remove();job(item.job_id,load,true);},'btn btn-orange'));
+          body.append(actions);
+        }
+        if(row.job_id)controls(row,'Open dispatch ticket');
+        else editHistorical(row,body,overlay);
         for(const other of row.other_records || []){
           const label=[other.customer,other.contact,other.description].filter(Boolean).join(' · ') || other.job_number;
-          if(other.job_id)body.append(button(label,()=>job(other.job_id,load),'btn'));
-          else body.append(node('p',label));
+          if(other.job_id)controls(other,label);
+          else {body.append(node('p',label));editHistorical(other,body,overlay);}
         }
       });
+    }
+    function editHistorical(row,body,parent){
+      if(!row.record_key)return;
+      body.append(button('Edit log details',()=>window.PDSOfficePanels('Edit job '+row.job_number,(panel,overlay)=>{
+        const form=node('form',null,'jl-details'),inputs={};
+        for(const key of ['customer','caller_name','contact','address','description']){
+          const label=node('label',labels[key]);const input=node(key==='description'?'textarea':'input');
+          input.className='input';input.value=row[key]||'';label.append(input);form.append(label);inputs[key]=input;
+        }
+        const save=node('button','Save changes','btn btn-orange'),status=node('p');save.type='submit';form.append(save,status);
+        form.onsubmit=async e=>{e.preventDefault();save.disabled=true;
+          try{await api('/pds-job-log/history',{method:'PATCH',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({key:row.record_key,fields:Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]))})});
+            overlay.remove();parent.remove();await load();
+          }catch(err){status.textContent=err.message;save.disabled=false;}
+        };panel.append(form);
+      }),'btn btn-orange'));
     }
     async function load() {
       const rev=++serial;

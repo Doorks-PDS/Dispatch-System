@@ -42,6 +42,8 @@ class TimeOffCreate(BaseModel):
     end_date: str = ""
     notes: str = ""
     emergency: bool = False
+    use_pto: bool = False
+    pto_hours: float = Field(default=0, ge=0, allow_inf_nan=False)
     status: str = "pending"
 
 
@@ -51,6 +53,8 @@ class TimeOffUpdate(BaseModel):
     end_date: Optional[str] = None
     notes: Optional[str] = None
     emergency: Optional[bool] = None
+    use_pto: Optional[bool] = None
+    pto_hours: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     status: Optional[str] = None
 
 
@@ -154,6 +158,9 @@ def update_timeoff(request: Request, item_id: str, payload: TimeOffUpdate, x_api
             raise HTTPException(status_code=403, detail="You can only edit your own time off requests")
         if "status" in update:
             update.pop("status", None)
+        if target.get("status") == "approved" and any(k in update and update[k] != target.get(k) for k in
+                ("use_pto","pto_hours","start_date","end_date")):
+            update["status"] = "pending"
         update["employee_name"] = _self_name(request)
     try:
         return {"ok": True, "item": _store(request).update_item(item_id, update)}

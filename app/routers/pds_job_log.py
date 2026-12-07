@@ -56,3 +56,20 @@ def setup(request: Request, upload: UploadFile = File(...), month: str = Form(..
                 user.get("name") or user["id"], commit)
     except (ValueError, csv.Error) as error:
         raise HTTPException(422, str(error)) from error
+
+
+@router.patch("/history")
+def edit_history(request: Request, payload: dict):
+    _dispatcher(request)
+    fields=payload.get("fields")
+    if not isinstance(fields,dict) or not fields or fields.keys()-{"customer","caller_name","contact","address","description"}:
+        raise HTTPException(422,"Choose valid Job Log fields.")
+    if not isinstance(payload.get("key"),str) or any(not isinstance(v,str) or len(v)>10000 for v in fields.values()):
+        raise HTTPException(422,"Invalid Job Log edit.")
+    try:
+        request.app.state.calendar_store.edit_log_history(payload["key"], fields)
+    except KeyError:
+        raise HTTPException(404,"Job Log entry unavailable.")
+    except ValueError as error:
+        raise HTTPException(409,str(error))
+    return {"ok": True}

@@ -110,6 +110,8 @@ class TimeOffStore:
 
     @staticmethod
     def _new_item(payload: Dict[str, Any]) -> Dict[str, Any]:
+        if payload.get("use_pto") and not float(payload.get("pto_hours") or 0) > 0:
+            raise ValueError("Enter the requested PTO hours.")
         return {
             "id": uuid.uuid4().hex[:12],
             "employee_name": str(payload.get("employee_name") or "").strip(),
@@ -117,6 +119,8 @@ class TimeOffStore:
             "end_date": str(payload.get("end_date") or payload.get("start_date") or "").strip(),
             "notes": str(payload.get("notes") or "").strip(),
             "emergency": bool(payload.get("emergency", False)),
+            "use_pto": bool(payload.get("use_pto", False)),
+            "pto_hours": float(payload.get("pto_hours") or 0) if payload.get("use_pto") else 0,
             "status": str(payload.get("status") or "pending").strip().lower() or "pending",
             "created_at": _now_iso(),
             "updated_at": _now_iso(),
@@ -156,6 +160,11 @@ class TimeOffStore:
                     updated[key] = str(payload[key]).strip()
             if "emergency" in payload and payload["emergency"] is not None:
                 updated["emergency"] = bool(payload["emergency"])
+            if payload.get("use_pto") is not None or payload.get("pto_hours") is not None:
+                updated["use_pto"] = bool(payload.get("use_pto", updated.get("use_pto")))
+                updated["pto_hours"] = float(payload.get("pto_hours", updated.get("pto_hours")) or 0) if updated["use_pto"] else 0
+                if updated["use_pto"] and updated["pto_hours"] <= 0:
+                    raise ValueError("Enter the requested PTO hours.")
             updated["status"] = str(updated.get("status") or "pending").lower()
             updated["updated_at"] = _now_iso()
             items[idx] = updated

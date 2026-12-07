@@ -123,6 +123,7 @@ class JobUpdate(BaseModel):
 
     customer: Optional[str] = None
     customer_id: Optional[str] = None
+    caller_name: Optional[str] = None
     contact: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
@@ -319,7 +320,8 @@ def update_job(request: Request, job_id: str, payload: JobUpdate, x_api_key: Opt
         _site_billing_email(request, payload.invoice_email or '')
     try:
         job = _store(request).update_job(job_id, {**payload.dict(exclude_unset=True), **editor_fields(request),
-            "_pds_update": request.session.get("active_platform") == "pds"})
+            "_pds_update": request.session.get("active_platform") == "pds",
+            "_pds_directory": getattr(request.app.state, "crm_store", None) if request.session.get("active_platform") == "pds" else None})
         return {"ok": True, "job": display_jobs(request, [job])[0]}
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -332,7 +334,7 @@ def delete_job(request: Request, job_id: str, x_api_key: Optional[str] = Header(
     if _require(request, x_api_key) not in {"office", "office_admin"}:
         raise HTTPException(403, "Office access is required to delete a job.")
     try:
-        _store(request).delete_job(job_id)
+        _store(request).delete_job(job_id, pds=request.session.get("active_platform")=="pds")
         return {"ok": True}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

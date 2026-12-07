@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.services import pds_timecard_staff as staff
 
 router = APIRouter(prefix="/timecards", tags=["timecards"])
@@ -42,16 +42,27 @@ class TimeCardCreate(BaseModel):
     lunch_taken: bool = False
     lunch_start: str = ""
     lunch_end: str = ""
+    second_meal: Optional[Literal["", "taken", "missed", "paid", "waived"]] = None
+    second_meal_start: Optional[str] = None
+    second_meal_end: Optional[str] = None
     notes: str = ""
     use_pto: bool = False
     pto_hours: float = 0
     is_holiday: bool = False
     holiday_hours: float = 0
-    double_time_hours: float = 0
+    double_time_hours: float = Field(0, ge=0, le=24)
+    double_time_mode: Optional[Literal["ca_daily", "manual", "other"]] = None
     is_rollup_timecard: bool = False
     rollup_hours: float = 0
     supervisor_approved: bool = False
     supervisor_approved_at: str = ""
+
+
+def validate_second_meal(data):
+    if data.get("second_meal") == "taken":
+        from app.services.pds_daily_hours import shift
+        if not data.get("start_time") or not data.get("end_time") or shift(data)[2]:
+            raise HTTPException(422, "Enter both meal times within the shift, without overlap.")
 
 
 def _pds_staff_session(request):
@@ -65,6 +76,31 @@ def timecard_staff(request: Request):
     return {"staff": [{"id": p["id"], "name": p["name"], "role": p["role"]} for p in staff.field_staff(request)]}
 
 
+class DailyPreview(TimeCardCreate):
+    item_id: str = ""
+
+
+@router.post("/daily-hours")
+def daily_preview(request: Request, payload: DailyPreview):
+    if not _pds_staff_session(request):
+        raise HTTPException(403, "PDS staff access required")
+    from app.services.pds_daily_hours import allocate
+    store = _store(request)
+    existing = store.get(payload.item_id) if payload.item_id else None
+    if existing and _auth_role(request) in {"office", "office_admin"} and payload.technician_name == existing.get("technician_name"):
+        person = {"id": existing.get("employee_id"), "name": existing["technician_name"]}
+    else:
+        person = staff.resolve(request, payload.employee_id, payload.technician_name)
+    others = [c for c in store.payroll_items() if c.get("date") == payload.date and c.get("id") != payload.item_id
+              and store.belongs_to(c, person, person["name"])]
+    draft = {**payload.model_dump(), "id": payload.item_id or "~preview"}
+    rows = allocate([*others, draft])
+    card = next(c for c in rows if c["id"] == draft["id"])
+    return {"suggested": card["suggested_double_time_hours"], "invalid": card["hours_review"],
+            "worked": card["workday_hours"], "meal_due": card["second_meal_due"],
+            "meal_note": card["meal_note"], "meal_review": card["meal_review"]}
+
+
 @router.get("")
 def list_timecards(request: Request, x_api_key: Optional[str] = Header(default=None), technician: Optional[str] = None, month: Optional[str] = None, limit: int = 500):
     user = _auth_user(request)
@@ -74,10 +110,10 @@ def list_timecards(request: Request, x_api_key: Optional[str] = Header(default=N
     if role in {"tech", "lead", "hybrid"} and _pds_staff_session(request):
         person = staff.resolve(request)
         return {"ok": True, "items": _store(request).list(month=month, limit=limit, owner=person,
-                login_name=_self_name(request))}
+                login_name=_self_name(request), daily=True)}
     if role in {"tech", "lead", "hybrid"}:
         technician = _self_name(request)
-    items = _store(request).list(technician=technician, month=month, limit=limit)
+    items = _store(request).list(technician=technician, month=month, limit=limit, daily=_pds_staff_session(request))
     return {"ok": True, "items": items}
 
 
@@ -93,10 +129,13 @@ def create_timecard(request: Request, payload: TimeCardCreate, x_api_key: Option
     if _pds_staff_session(request):
         person = staff.resolve(request, payload.employee_id, payload.technician_name)
         data.update(staff.entry_fields(request, person))
+        if data.get("double_time_mode") is None:
+            data["double_time_mode"] = "manual" if data.get("double_time_hours") else "ca_daily"
     elif role in {"tech", "lead", "hybrid"}:
         data["technician_name"] = _self_name(request)
     if role in {"tech", "lead", "hybrid"}:
         data.update(supervisor_approved=False, supervisor_approved_at="")
+    validate_second_meal(data)
     item = _store(request).create(data)
     return {"ok": True, "item": item}
 
@@ -130,6 +169,7 @@ def update_timecard(request: Request, item_id: str, payload: TimeCardCreate, x_a
         data["technician_name"] = _self_name(request)
     if role in {"tech", "lead", "hybrid"}:
         data.update(supervisor_approved=False, supervisor_approved_at="")
+    validate_second_meal({**target, **{k:v for k,v in data.items() if v is not None}})
     item = _store(request).update(item_id, data, field_actor=role in {"lead","tech","hybrid"})
     return {"ok": True, "item": item}
 

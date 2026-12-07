@@ -60,9 +60,10 @@ def test_one_time_csv_continuation_rollover_and_directory(office, monkeypatch):
         seed(office,csv.replace("037","040"))
     db=office.app.state.calendar_store
     db.update_job(job["id"], {"job_notes":"Adjusted and tested"})
-    db.delete_job(job["id"])
+    with pytest.raises(ValueError, match="permanent"):
+        db.delete_job(job["id"])
     row=read(office)["rows"][0]
-    assert not row.get("job_id") and row["description"]=="Adjusted and tested"
+    assert row["job_id"] == job["id"] and row["description"]=="Adjusted and tested"
     assert read(office)["next_number"]=="1226-39"
     monkeypatch.setattr(log,"office_day",lambda:"2027-01-01")
     assert intake(office)["job_number"]=="0127-1" and read(office,"2027-01")["total"]==1

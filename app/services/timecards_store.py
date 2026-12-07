@@ -58,7 +58,11 @@ class TimeCardsStore:
         items = _read_json(self.path, {"items": []})["items"]
         return next((row for row in items if row.get("id") == item_id), None)
 
-    def list(self, technician: Optional[str] = None, month: Optional[str] = None, limit: int = 500, *, owner=None, login_name="") -> List[Dict[str, Any]]:
+    def payroll_items(self):
+        self._ensure()
+        return json.loads(self.path.read_text(encoding="utf-8"))["items"]
+
+    def list(self, technician: Optional[str] = None, month: Optional[str] = None, limit: int = 500, *, owner=None, login_name="", daily=False) -> List[Dict[str, Any]]:
         self._ensure()
         data = _read_json(self.path, {"items": []})
         items = data.get("items", [])
@@ -76,6 +80,9 @@ class TimeCardsStore:
         if month:
             out = [x for x in out if str(x.get("date", "")).startswith(month)]
  
+        if daily:
+            from app.services.pds_daily_hours import decorate
+            out = decorate(out)
         out.sort(key=lambda x: str(x.get("date", "")) + str(x.get("created_at", "")), reverse=True)
         return out[: max(1, min(int(limit), 2000))]
  
@@ -117,6 +124,13 @@ class TimeCardsStore:
         for key in ("employee_id", "entered_by_user_id", "entered_by_name"):
             if payload.get(key):
                 item[key] = payload[key]
+        for key in ("second_meal", "second_meal_start", "second_meal_end"):
+            if payload.get(key) is not None:
+                item[key] = payload[key]
+        if payload.get("double_time_mode"):
+            item["double_time_mode"] = payload["double_time_mode"]
+        elif payload.get("employee_id"):
+            item["double_time_mode"] = "manual" if item["double_time_hours"] else "ca_daily"
         if operation_id:
             for existing in items:
                 if existing.get("moses_operation")==operation_id:
@@ -237,8 +251,8 @@ class TimeCardsStore:
                     "updated_at": _now_iso(),
                     "technician_name": str(payload.get("technician_name") or existing.get("technician_name") or "").strip(),
                     "date": str(payload.get("date") or existing.get("date") or "").strip(),
-                    "start_time": str(payload.get("start_time") or existing.get("start_time") or "").strip(),
-                    "end_time": str(payload.get("end_time") or existing.get("end_time") or "").strip(),
+                    "start_time": str(payload.get("start_time", existing.get("start_time")) or "").strip(),
+                    "end_time": str(payload.get("end_time", existing.get("end_time")) or "").strip(),
                     "lunch_taken": bool(payload.get("lunch_taken", existing.get("lunch_taken", False))),
                     "lunch_start": str(payload.get("lunch_start") or existing.get("lunch_start") or "").strip(),
                     "lunch_end": str(payload.get("lunch_end") or existing.get("lunch_end") or "").strip(),
@@ -253,6 +267,11 @@ class TimeCardsStore:
                     "supervisor_approved": bool(payload.get("supervisor_approved", existing.get("supervisor_approved", False))),
                     "supervisor_approved_at": str(payload.get("supervisor_approved_at") or existing.get("supervisor_approved_at") or "").strip(),
                 })
+                for key in ("second_meal", "second_meal_start", "second_meal_end"):
+                    if payload.get(key) is not None:
+                        merged[key] = payload[key]
+                if payload.get("double_time_mode"):
+                    merged["double_time_mode"] = payload["double_time_mode"]
                 if payload.get("employee_id"):
                     merged["employee_id"] = payload["employee_id"]
                 if field_actor and existing.get("holiday_owner") == "office":

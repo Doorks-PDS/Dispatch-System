@@ -5621,76 +5621,13 @@
 
 
 
-  function getPtoBankMap() {
-    const map = SHARED_SETTINGS_CACHE && SHARED_SETTINGS_CACHE.pto_bank;
-    return map && typeof map === "object" ? map : {};
+  async function updatePayrollSetting(employee,kind,value,effective,settings) {
+    await fetchJSON("/pds-office-reports/payroll/settings",{method:"PUT",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({employee,kind,value,effective,revision:settings.revisions?.[employee] || settings.empty_revision})});
   }
 
-  function setPtoBankHours(employee, hours) {
-    const name = String(employee || "").trim();
-    if (!name) return;
-    const map = { ...getPtoBankMap(), [name]: Number(hours || 0) };
-    SHARED_SETTINGS_CACHE.pto_bank = map;
-    apiUpdateSharedSettingsSection("pto_bank", map).catch(e => console.warn("PTO bank save failed", e));
-  }
-
-  function getPtoBankHours(employee) {
-    const map = getPtoBankMap();
-    return Number(map[String(employee || "").trim()] || 0);
-  }
-
-  function getPtoAccrualMap() {
-    const map = SHARED_SETTINGS_CACHE && SHARED_SETTINGS_CACHE.pto_accrual_rates;
-    return map && typeof map === "object" ? map : {};
-  }
-
-  function setPtoAccrualRate(employee, hours) {
-    const name = String(employee || "").trim();
-    if (!name) return;
-    const map = { ...getPtoAccrualMap(), [name]: Number(hours || 0) };
-    SHARED_SETTINGS_CACHE.pto_accrual_rates = map;
-    apiUpdateSharedSettingsSection("pto_accrual_rates", map).catch(e => console.warn("PTO accrual save failed", e));
-  }
-
-  function getPtoAccrualRate(employee) {
-    const map = getPtoAccrualMap();
-    return Number(map[String(employee || "").trim()] || 0);
-  }
-
-  function addPtoAccrualToBank(employee) {
-    const rate = getPtoAccrualRate(employee);
-    if (!rate) return 0;
-    setPtoBankHours(employee, getPtoBankHours(employee) + rate);
-    return rate;
-  }
-
-  function getTimecardDoubleTimeHours(entry) { return Math.max(0, Number(entry && (entry.double_time_hours ?? entry.dt_hours) || 0)); }
-  function getTimecardHolidayHours(entry) { return Math.max(0, Number(entry && entry.holiday_hours || 0)); }
-  function getTimecardPtoHours(entry) { return Math.max(0, Number(entry && entry.pto_hours || 0)); }
-  function getTimecardRollupHours(entry, fallbackWorked) {
-    if (!entry) return 0;
-    const manual = Number(entry.rollup_hours);
-    if (Number.isFinite(manual) && manual > 0) return manual;
-    const text = `${entry.notes || ""} ${entry.job_type || ""} ${entry.door_type || ""}`.toLowerCase();
-    return (entry.is_rollup_timecard || text.includes("roll up") || text.includes("rollup")) ? Math.max(0, Number(fallbackWorked || 0)) : 0;
-  }
-
-  function getOtBankMap() {
-    const map = SHARED_SETTINGS_CACHE && SHARED_SETTINGS_CACHE.ot_bank;
-    return map && typeof map === "object" ? map : {};
-  }
-
-  function setOtBankHours(employee, hours) {
-    const name = String(employee || "").trim();
-    if (!name) return;
-    const map = { ...getOtBankMap(), [name]: Number(hours || 0) };
-    SHARED_SETTINGS_CACHE.ot_bank = map;
-    apiUpdateSharedSettingsSection("ot_bank", map).catch(e => console.warn("OT bank save failed", e));
-  }
-
-  function getOtBankHours(employee) {
-    const map = getOtBankMap();
-    return Number(map[String(employee || "").trim()] || 0);
+  function getTimecardDoubleTimeHours(entry) {
+    return Math.max(0, Number(entry?.double_time_hours ?? entry?.dt_hours ?? 0));
   }
 
   function getRollupProfileMap() {
@@ -5700,7 +5637,8 @@
 
   function getRollupProfile(employee, effectiveDate = "") {
     const map = getRollupProfileMap();
-    const row = map[String(employee || "").trim()] || {};
+    const key=String(employee||"").trim();
+    const row = map[key] || map[Object.keys(map).find(name=>name.trim().toLowerCase()===key.toLowerCase())] || {};
     const legacyWage = Number(row.wage || 0);
     const month = String(effectiveDate || "").slice(0, 7);
     const history = Array.isArray(row.wage_history)
@@ -5723,52 +5661,6 @@
       wage_history: history,
     };
   }
-
-  function setRollupProfile(employee, wage, multiplier, effectiveMonth = "") {
-    const name = String(employee || "").trim();
-    if (!name) return;
-    const map = { ...getRollupProfileMap() };
-    const previous = map[name] && typeof map[name] === "object" ? { ...map[name] } : {};
-    const legacyWage = Number(previous.wage || 0);
-    const history = Array.isArray(previous.wage_history) ? previous.wage_history.slice() : [];
-    const month = String(effectiveMonth || "").slice(0, 7);
-
-    if (month) {
-      const today = new Date();
-      const currentCalendarMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
-      if (!history.length && month < currentCalendarMonth && legacyWage > 0) {
-        history.push({ effective_month: currentCalendarMonth, wage: legacyWage });
-      }
-      const nextEntry = { effective_month: month, wage: Number(wage || 0) };
-      const idx = history.findIndex(item => String(item?.effective_month || "") === month);
-      if (idx >= 0) history[idx] = nextEntry;
-      else history.push(nextEntry);
-      history.sort((a, b) => String(a.effective_month || "").localeCompare(String(b.effective_month || "")));
-      map[name] = { ...previous, wage: legacyWage, multiplier: Number(multiplier || 0), wage_history: history };
-    } else {
-      map[name] = { ...previous, wage: Number(wage || 0), multiplier: Number(multiplier || 0), wage_history: history };
-    }
-
-    SHARED_SETTINGS_CACHE.rollup_profiles = map;
-    apiUpdateSharedSettingsSection("rollup_profiles", map).catch(e => console.warn("Roll up profile save failed", e));
-  }
-
-function ptoHoursFromItem(item) {
-    const explicit = Number(item.pto_hours || 0);
-    if (!Number.isNaN(explicit) && explicit > 0) return explicit;
-    const hrs = Number(item.hours || 0);
-    if (!Number.isNaN(hrs) && hrs > 0) return hrs;
-    return 8;
-  }
-
-  function employeeNameOfItem(item) {
-    return String(item.employee || item.employee_name || item.technician_name || "").trim();
-  }
-
-  function itemDateOf(item) {
-    return item.date || item.start_date || item.created_at || "";
-  }
-
 
   let SHARED_SETTINGS_CACHE = {
     rollup_profiles: {},
@@ -5793,16 +5685,6 @@ function ptoHoursFromItem(item) {
 
 async function apiGetSharedSettings() {
     const data = await fetchJSON("/shared-settings");
-    SHARED_SETTINGS_CACHE = data.settings || SHARED_SETTINGS_CACHE;
-    return SHARED_SETTINGS_CACHE;
-  }
-
-  async function apiUpdateSharedSettingsSection(section, payload) {
-    const data = await fetchJSON(`/shared-settings/${encodeURIComponent(section)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload || {}),
-    });
     SHARED_SETTINGS_CACHE = data.settings || SHARED_SETTINGS_CACHE;
     return SHARED_SETTINGS_CACHE;
   }
@@ -9124,6 +9006,11 @@ function renderAttachmentSection(titleText, items, options = {}) {
       wireKnownAddressAutofill({input:row1.querySelector("#ej_address"),customerInput:rowJob.querySelector("#ej_customer"),customerRecords:customers,knownAddresses});
       row1.querySelector("#ej_contact").value = job.contact || "";
 
+      const caller=document.createElement('label');
+      caller.className='label';caller.textContent='Called in by';
+      const callerInput=document.createElement('input');callerInput.className='input';callerInput.value=job.caller_name||job.contact||'';
+      if(activePlatform==='pds'){caller.append(callerInput);row1.append(caller);}
+
       const row2 = document.createElement("div");
       row2.className = "grid2";
       row2.innerHTML = `
@@ -9247,7 +9134,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
       actions.appendChild(btnSave);
       actions.appendChild(btnCancel);
-      if (isOfficeUser()) actions.appendChild(btnDelete);
+      if (isOfficeUser() && !((job.pds_register || activePlatform==="pds" && job.job_number) && (job.kind||"dispatch")==="dispatch")) actions.appendChild(btnDelete);
 
       card.appendChild(buildCustomerDatalist(customerListId, customers));
       card.appendChild(buildContactDatalist(contactListId, contacts));
@@ -9286,6 +9173,17 @@ function renderAttachmentSection(titleText, items, options = {}) {
         contactListId,
       });
       ["change", "blur"].forEach(evt => editCustomerInput.addEventListener(evt, () => refreshEditContacts(true)));
+      if(activePlatform==='pds'){
+        let previousCompany=editCustomerInput.value.trim();
+        editCustomerInput.addEventListener('change',()=>{
+          if(normalizeText(previousCompany)===normalizeText(editCustomerInput.value))return;
+          previousCompany=editCustomerInput.value.trim();
+          for(const [field,original] of [[editContactInput,job.contact],[callerInput,job.caller_name||job.contact],
+            [editPhoneInput,job.phone],[editEmailInput,job.email],[row2.querySelector('#ej_billing_email'),job.invoice_email]]){
+            if(field && field.value.trim()===String(original||'').trim())field.value='';
+          }
+        });
+      }
       let editContactTimer = null;
       editCustomerInput.addEventListener("input", () => {
         clearTimeout(editContactTimer);
@@ -9325,6 +9223,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             job_number: rowJob.querySelector("#ej_job_number").value.trim(),
             customer: rowJob.querySelector("#ej_customer").value.trim(),
             address: row1.querySelector("#ej_address").value.trim(),
+            ...(activePlatform==='pds'?{caller_name:callerInput.value.trim()===String(job.contact||'').trim() && (!job.caller_name || job.caller_name===job.contact) ? editContactInput.value.trim() : callerInput.value.trim()}:{}),
             contact: row1.querySelector("#ej_contact").value.trim(),
             phone: row2.querySelector("#ej_phone").value.trim(),
             email: row2.querySelector("#ej_email").value.trim(),
@@ -10111,6 +10010,499 @@ function renderAttachmentSection(titleText, items, options = {}) {
     return +(total / 60).toFixed(2);
   }
 
+  async function openDispatchIntake(defaultDate, initialStatus, refresh, reserved) {
+    const taskOffice=activePlatform==="pds" && isOfficeUser();
+      openDrawer(initialStatus==="Sales Lead"?"New Sales Lead":"New Dispatch", async (container, overlay) => {
+        container.textContent='Loading intake…';
+        const [customers,contacts,knownAddresses]=await Promise.all([
+          apiListCustomers().catch(()=>[]),apiListContacts().catch(()=>[]),
+          apiListAddresses({limit:1500}).catch(()=>[])
+        ]);
+        if(!overlay.isConnected)return;
+        const customerListId = `cust-${Math.random().toString(36).slice(2)}`;
+        const contactListId = `cont-${Math.random().toString(36).slice(2)}`;
+
+        container.innerHTML = "";
+        const card = document.createElement("div");
+        card.className = "card pds-office-intake";
+        pdsLoadOfficePolish();
+
+        const row0 = document.createElement("div");
+        row0.className = "grid2";
+        row0.innerHTML = `
+          <div><label class="label" for="nj_status">Status</label><select class="input" id="nj_status"></select></div>
+          <div><label class="label" for="nj_date">Calendar date</label><input class="input" id="nj_date" type="date" /></div>
+        `;
+
+        const stSel = row0.querySelector("#nj_status");
+        const intakeStatuses=activePlatform==='pds'
+          ? [initialStatus,...(taskOffice?['Scheduled']:[]),'Parts on Order'] : ['Dispatch','Sales Lead'];
+        intakeStatuses.forEach(s => {
+          const opt = document.createElement("option");
+          opt.value = s;
+          opt.textContent = s;
+          stSel.appendChild(opt);
+        });
+        stSel.value = initialStatus;
+
+        const orderFields=document.createElement('div');
+        orderFields.className='pds-intake-fields';orderFields.hidden=true;
+        const poReference=document.createElement('input');
+        poReference.className='input';poReference.maxLength=100;
+        const poLabel=document.createElement('label');poLabel.textContent='Supplier / PDS PO # (optional)';poLabel.append(poReference);
+        const linkOrder=document.createElement('input');linkOrder.type='checkbox';
+        const linkLabel=document.createElement('label');linkLabel.className='pds-intake-choice';
+        linkLabel.append(linkOrder,'Link this existing PDS purchase order to the ticket');
+        orderFields.append(poLabel);
+        if(taskOffice)orderFields.append(linkLabel);
+        const visitFields=document.createElement('div');
+        visitFields.className='pds-intake-fields';visitFields.hidden=true;
+        const roster=document.createElement('fieldset'), legend=document.createElement('legend');
+        legend.textContent='Assigned staff';roster.append(legend);
+        const crewOptions=document.createElement('div');crewOptions.className='pds-intake-crew';roster.append(crewOptions);
+        visitFields.innerHTML='<div class="grid2"><label>Arrival time (optional)<input class="input" type="time"></label><label>Stop order (optional)<input class="input" type="number" min="1" max="99" step="1" placeholder="1 = first job"></label></div><label>Crew note (optional)<input class="input" maxlength="600"></label>';
+        const [visitTime,stopOrder,crewNote]=visitFields.querySelectorAll('input');
+        visitFields.prepend(roster);
+        let rosterLoading=false, rosterLoaded=false;
+        async function loadCrew(){
+          if(rosterLoading || rosterLoaded)return;
+          rosterLoading=true;crewOptions.textContent='Loading staff…';
+          try{
+            const result=await fetchJSON('/pds-scheduling/assignable-staff?visits_only=true');
+            crewOptions.replaceChildren();
+            for(const person of result.staff){
+              const option=document.createElement('input');option.type='checkbox';option.value=person.id;
+              const label=document.createElement('label');label.className='pds-intake-choice';label.append(option,person.name);crewOptions.append(label);
+            }
+            if(!result.staff.length)crewOptions.textContent='No available staff. You can schedule the date now and assign crew later.';
+            rosterLoaded=true;
+          }catch{crewOptions.replaceChildren('Staff could not load. ',window.PDSCalendarTasks.btn('Retry',loadCrew));}
+          finally{rosterLoading=false;}
+        }
+        const row1 = document.createElement("div");
+        row1.className = "grid2";
+        row1.innerHTML = `
+          <div><div class="label">Customer</div><input class="input" id="nj_customer" list="${customerListId}" placeholder="Customer name" /></div>
+          <div><div class="label">Street Address</div><input class="input" id="nj_address" name="dispatch_street_address" placeholder="Start typing address" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" /></div>
+        `;
+
+        const row1b = document.createElement("div");
+        row1b.style.display = "grid";
+        row1b.style.gridTemplateColumns = "1.4fr .6fr .7fr";
+        row1b.style.gap = "10px";
+        row1b.innerHTML = `
+        `;
+
+        const row2 = document.createElement("div");
+        row2.className = "grid2";
+        row2.innerHTML = `
+          <div><label class="label" for="nj_contact">On-site contact</label><input class="input" id="nj_contact" list="${contactListId}" placeholder="Contact name" />
+          ${activePlatform==='pds' && initialStatus!=='Sales Lead' ? `<label class="jl-different"><input type="checkbox" id="nj_different_caller" aria-controls="nj_caller_wrap" aria-expanded="false"> Different caller</label>
+            <div id="nj_caller_wrap" hidden><label class="label" for="nj_caller">Called in by</label><input class="input" id="nj_caller" maxlength="240" list="${contactListId}" placeholder="Caller name"></div>` : ''}</div>
+          <div><div class="label">Phone</div><input class="input" id="nj_phone" placeholder="Phone" /></div>
+        `;
+
+        const row3 = document.createElement("div");
+        row3.className = "grid2";
+        row3.innerHTML = `
+          <div><div class="label">Site contact email</div><input class="input" id="nj_email" placeholder="Email" /></div>
+          ${activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? '<label>Site invoice email (optional)<input class="input" id="nj_billing_email" placeholder="Defaults to customer billing"></label>' : ''}
+          <div><div class="label">Office Notes</div><input class="input" id="nj_office_notes" placeholder="Office notes" /></div>
+        `;
+
+        const row4 = document.createElement("div");
+        row4.className = "grid2";
+        row4.innerHTML = `
+          <div><div class="label">Job #</div><input class="input" id="nj_job_number" placeholder="Assigned when saved" /></div>
+          <div><div class="label">Customer PO / Work Order #</div><input class="input" id="nj_po" placeholder="PO #" /></div>
+          <div><div class="label">Estimate #</div><input class="input" id="nj_est" placeholder="Estimate #" /></div>
+          <div><div class="label">Invoice #</div><input class="input" id="nj_inv" placeholder="Invoice #" /></div>
+          <div><div class="label">Upload</div><input class="input" id="nj_files" type="file" multiple /></div>
+        `;
+
+        const notes = document.createElement("div");
+        notes.innerHTML = `<div class="label">Job Notes</div>`;
+        const ta = document.createElement("textarea");
+        notes.appendChild(ta);
+
+        const addWrap = document.createElement("div");
+        addWrap.className = "grid3";
+        addWrap.style.marginTop = "12px";
+        addWrap.style.display = "grid";
+        addWrap.style.gridTemplateColumns = "repeat(auto-fit, minmax(160px, 1fr))";
+        addWrap.style.gap = "10px";
+        addWrap.innerHTML = `
+          <div><button class="btn" id="nj_add_customer">+ New Customer</button></div>
+          <div><button class="btn" id="nj_add_address">+ New Address</button></div>
+          <div><button class="btn" id="nj_add_contact">+ New Contact</button></div>
+        `;
+
+        const actions = document.createElement("div");
+        actions.style.display = "flex";
+        actions.style.gap = "8px";
+        actions.style.marginTop = "10px";
+
+        const btnSave = document.createElement("button");
+        btnSave.className = "btn btn-orange";
+        btnSave.textContent = "Save";
+
+        const btnCancel = document.createElement("button");
+        btnCancel.className = "btn";
+        btnCancel.textContent = "Cancel";
+
+        actions.appendChild(btnSave);
+        actions.appendChild(btnCancel);
+
+        card.appendChild(buildCustomerDatalist(customerListId, customers));
+        card.appendChild(buildContactDatalist(contactListId, contacts));
+        // Refresh suggestions on focus for desktop browsers that defer datalist paint.
+        const dispatchCustomerField=row1.querySelector('#nj_customer');
+        dispatchCustomerField.addEventListener('focus',()=>{
+          const list=card.querySelector('#'+customerListId);
+          if(!list)return;
+          const fragment=document.createDocumentFragment();
+          for(const customer of customers){
+            const name=String(customer.company_name||customer.name||customer.customer_name||customer.company||'').trim();
+            if(name){const option=document.createElement('option');option.value=name;fragment.appendChild(option);}
+          }
+          list.replaceChildren(fragment);
+        });
+        const newJobCustomerInput = row1.querySelector("#nj_customer");
+        const newJobContactInput = row2.querySelector("#nj_contact");
+        const callerInput=row2.querySelector('#nj_caller'),differentCaller=row2.querySelector('#nj_different_caller');
+        differentCaller?.addEventListener('change',()=>{
+          const expanded=differentCaller.checked;
+          row2.querySelector('#nj_caller_wrap').hidden=!expanded;
+          differentCaller.setAttribute('aria-expanded',String(expanded));
+          if(expanded)callerInput.focus();else callerInput.value='';
+        });
+        const newJobPhoneInput = row2.querySelector("#nj_phone");
+        const newJobEmailInput = row3.querySelector("#nj_email");
+        const newJobContactList = card.querySelector(`#${contactListId}`);
+        let liveContacts = Array.isArray(contacts) ? [...contacts] : [];
+        const renderNewJobContacts = () => {
+          if (!newJobContactList) return;
+          newJobContactList.innerHTML = liveContacts.map(c => `<option value="${escapeHtml(c.name || "")}" label="${escapeHtml(c.company_name ? `${c.name || ""}  -  ${c.company_name}` : (c.name || ""))}"></option>`).join("");
+        };
+        let contactsRequest=0;
+        function fillDispatchContact(){
+          const company=normalizeText(newJobCustomerInput.value),name=normalizeText(newJobContactInput.value);
+          const matches=contacts.filter(c=>name && normalizeText(c.name)===name && (!company || normalizeText(c.company_name)===company));
+          const match=matches.length===1?matches[0]:null;
+          for(const [input,value] of [[newJobPhoneInput,match && pickContactPhone(match)],[newJobEmailInput,match?.email]]){
+            if(!input.value || input.value===input.dataset.directoryValue){
+              input.value=value||'';input.dataset.directoryValue=input.value;
+            }
+          }
+          if(!company && match?.company_name){
+            newJobCustomerInput.value=match.company_name;newJobCustomerInput.dispatchEvent(new Event('change',{bubbles:true}));
+          }
+        }
+        const refreshNewJobContacts = async () => {
+          const serial=++contactsRequest;
+          const company = newJobCustomerInput.value.trim();
+          const loaded = await apiListContacts(company ? { company_name: company } : {}).catch(() => contacts);
+          if(serial!==contactsRequest || newJobCustomerInput.value.trim()!==company)return;
+          const filtered = Array.isArray(loaded) ? loaded.filter(c => {
+            const cc = normalizeText(c.company_name || "");
+            const selected = normalizeText(company);
+            return selected ? (cc && cc === selected) : true;
+          }) : [];
+          liveContacts.splice(0, liveContacts.length, ...filtered);
+          renderNewJobContacts();
+          fillDispatchContact();
+        };
+        ["change","blur"].forEach(evt=>newJobContactInput.addEventListener(evt,fillDispatchContact));
+        ["change", "blur"].forEach(evt => newJobCustomerInput.addEventListener(evt, () => refreshNewJobContacts()));
+        let newJobContactTimer = null;
+        newJobCustomerInput.addEventListener("input", () => {
+          clearTimeout(newJobContactTimer);
+          newJobContactTimer = setTimeout(() => refreshNewJobContacts(), 150);
+        });
+        renderNewJobContacts();
+        const existingAddresses = customers.map(c => c.address || c.site_address || c.job_address || "").filter(Boolean);
+        const addressInput = row1.querySelector("#nj_address");
+        const cityInput = row1b.querySelector("#nj_city");
+        const stateInput = row1b.querySelector("#nj_state");
+        const zipInput = row1b.querySelector("#nj_zip");
+        wireKnownAddressAutofill({
+          input: addressInput,
+          customerInput: newJobCustomerInput,
+          knownAddresses,
+          extraAddresses: existingAddresses, customerRecords: customers,
+        });
+        // Saved addresses remain available through the Street Address autocomplete.
+        addressInput.addEventListener("change", () => {
+          const match = findMatchingAddress(knownAddresses, addressInput.value);
+          if (!match) return;
+          if (cityInput && !cityInput.value) cityInput.value = match.city || "";
+          if (stateInput && !stateInput.value) stateInput.value = match.state || "";
+          if (zipInput && !zipInput.value) zipInput.value = match.zip || "";
+        });
+        addressInput.addEventListener("doorks:address-selected", (ev) => {
+          const d = (ev && ev.detail) || {};
+          if (d.formatted_address) addressInput.value = d.formatted_address;
+          if (cityInput) cityInput.value = d.city || "";
+          if (stateInput) stateInput.value = d.state || "";
+          if (zipInput) zipInput.value = d.zip || "";
+        });
+        // Optional AI intake: never creates a job or overwrites populated fields without review.
+        const aiPanel=document.createElement("details");
+        aiPanel.className="card";
+        aiPanel.style.cssText="padding:14px;margin-bottom:14px;border:1px solid #d9dfe8";
+        aiPanel.innerHTML=`<summary>Moses</summary><div style="margin-top:12px"><input class="input" id="nj_ai_file" type="file" accept=".eml,.msg,.pdf,application/pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.tsv,.txt,.md,.html,.htm" aria-label="Attach file" style="margin:8px 0"><textarea class="input" id="nj_ai_email" aria-label="Intake notes" placeholder="Paste or type notes" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
+        const intakeVoice=window.PDSIntakeDictation?.mount({host:aiPanel,textarea:aiPanel.querySelector('#nj_ai_email'),readButton:aiPanel.querySelector('#nj_ai_read')});
+        const intakeText=aiPanel.querySelector('#nj_ai_email'),intakeFile=aiPanel.querySelector('#nj_ai_file');
+        const intakeRead=aiPanel.querySelector('#nj_ai_read'),intakeStatus=aiPanel.querySelector('#nj_ai_status');
+        let sourceRevision=0,pastedMessage=null;
+        intakeText.addEventListener('input',()=>{sourceRevision++;});
+        intakeFile.addEventListener('change',()=>{
+          sourceRevision++;pastedMessage=null;
+          if(intakeFile.files.length&&!intakeRead.disabled)intakeRead.click();
+        });
+        aiPanel.addEventListener('paste',event=>{
+          const data=event.clipboardData;
+          if(!data)return;
+          if(intakeRead.disabled){event.preventDefault();intakeStatus.textContent='Moses is reading the current request. Paste the next one after it finishes.';return;}
+          const files=Array.from(data.files||[]);
+          if(!files.length){
+            for(const item of Array.from(data.items||[])){
+              if(item.kind==='file'){const file=item.getAsFile();if(file)files.push(file);}
+            }
+          }
+          if(files.length>1){event.preventDefault();intakeStatus.textContent='Choose one file at a time.';return;}
+          const message=files[0];
+          let body=data.getData('text/plain');
+          if(!body.trim()&&data.getData('text/html')){
+            const template=document.createElement('template');template.innerHTML=data.getData('text/html');
+            template.content.querySelectorAll('script,style,head').forEach(n=>n.remove());
+            template.content.querySelectorAll('br,div,p,tr').forEach(n=>n.prepend(document.createTextNode('\n')));
+            body=template.content.textContent;
+          }
+          event.preventDefault();
+          if(!message&&(!body.trim()||/^file:\/\//i.test(body.trim())||/^[^\n]{1,250}\.(pdf|msg|eml|docx|xlsx|png|jpe?g|webp)$/i.test(body.trim()))){
+            intakeStatus.textContent='Clipboard has no file contents. Use the paperclip to choose the file.';return;
+          }
+          sourceRevision++;intakeFile.value='';pastedMessage=message||null;
+          if(message){
+            try{const selection=new DataTransfer();selection.items.add(message);intakeFile.files=selection.files;
+              intakeFile.dispatchEvent(new Event('change',{bubbles:true}));return;
+            }catch{pastedMessage=message;}
+          }
+          else intakeText.setRangeText(body,intakeText.selectionStart,intakeText.selectionEnd,'end');
+          intakeRead.click();
+        });
+        aiPanel.querySelector('#nj_ai_email').addEventListener('keydown',event=>{
+          if(event.key==='Enter' && !event.shiftKey && !event.isComposing){
+            event.preventDefault();aiPanel.querySelector('#nj_ai_read').click();
+          }
+        });
+        aiPanel.querySelector("#nj_ai_read").addEventListener("click",async()=>{
+          const button=aiPanel.querySelector("#nj_ai_read"),statusBox=aiPanel.querySelector("#nj_ai_status");
+          if(button.disabled)return;
+          button.disabled=true;intakeFile.disabled=true;
+          try{
+            const stopped=await intakeVoice?.stop();
+            if(!aiPanel.isConnected)return;
+            if(stopped && !stopped.complete){statusBox.textContent='Dictation stopped. Review the notes and click Read with AI again when ready.';return;}
+            const revision=sourceRevision,file=pastedMessage||aiPanel.querySelector("#nj_ai_file").files?.[0],email=aiPanel.querySelector("#nj_ai_email").value.trim();
+            if(!file&&!email){statusBox.textContent="Select a document or type, paste or dictate the details first.";return;}
+            if(email.length>30000){statusBox.textContent='Keep intake notes to 30,000 characters or fewer.';return;}
+            const fd=new FormData();if(file)fd.append("file",file);fd.append("email_text",email);
+            statusBox.textContent=file?"Reading "+(file.name||"file")+"…":"Reading…";
+            const response=await fetch("/dispatch-ai/extract",{method:"POST",credentials:"same-origin",body:fd});
+            const result=await response.json();if(!response.ok)throw Error(result.detail||"AI extraction failed");
+            if(!aiPanel.isConnected)return;
+            if(revision!==sourceRevision){statusBox.textContent='The source changed. Read it again to use the latest text.';return;}
+            if(result.clarification){statusBox.textContent=result.clarification;return;}
+            const fields=result.fields||{};
+            // pdsDispatchOneReview: fill empty fields and keep the internal number independent.
+            // A customer's job/work order/PO number is its external reference and goes into PO #.
+            const customerReference=String(fields.po_number||fields.purchase_order_number||fields.work_order_number||fields.customer_job_number||fields.job_number||'').trim();
+            const po=card.querySelector('#nj_po');
+            if(po&&customerReference&&!po.value.trim()){po.value=customerReference;po.dispatchEvent(new Event('input',{bubbles:true}));}
+            const internalNumber=card.querySelector('#nj_job_number');
+            const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
+            let filled=0;
+            for(const [key,selector] of Object.entries(mapping)){
+              const value=String(fields[key]||'').trim(),target=card.querySelector(selector);
+              if(!target||!value||String(target.value||'').trim())continue;
+              target.value=value;target.dispatchEvent(new Event('input',{bubbles:true}));filled++;
+            }
+            const caller=String(fields.caller_name||'').trim(), different=card.querySelector('#nj_different_caller');
+            if(caller && different){
+              const site=card.querySelector('#nj_contact'), other=card.querySelector('#nj_caller');
+              if(!site.value.trim() && !different.checked){
+                site.value=caller;site.dispatchEvent(new Event('change',{bubbles:true}));filled++;
+              }else if(site.value.trim().toLowerCase()!==caller.toLowerCase() && !other.value.trim()){
+                different.checked=true;different.dispatchEvent(new Event('change'));other.value=caller;filled++;
+              }
+            }
+            if(String(fields.job_notes||'').trim()&&!ta.value.trim()){ta.value=String(fields.job_notes).trim();filled++;}
+            aiPanel.querySelector('[data-moses-field-review]')?.remove();
+            const msg=document.createElement('div');msg.dataset.mosesFieldReview='true';msg.className='hint';msg.style.marginTop='8px';
+            msg.textContent=filled+' details prefilled. '+(internalNumber?.required?'Enter your PDS job number. ':'')+'Review the ticket before saving.';
+            aiPanel.querySelector('div')?.append(msg);
+            statusBox.textContent='Moses prefilled '+filled+' empty fields. No job has been saved.';
+            if(!window.MosesIdentityReview?.fillDispatch)throw Error('Moses customer search unavailable; refresh and retry.');
+            window.MosesIdentityReview.fillDispatch({host:aiPanel,fields,customers,contacts,addresses:knownAddresses,customerInput:newJobCustomerInput,addressInput,statusBox});
+            window.MosesDocumentMatch.mount({host:aiPanel,fields,onOpen:(job)=>{
+              overlay.remove();renderAllJobsView();
+              const search=document.getElementById('all_jobs_search');
+              if(search){search.value=job.job_number||job.customer||'';document.getElementById('all_jobs_refresh')?.click();}
+            }});
+            // Preserve the document as a job attachment when Save is clicked.
+            if(file&&!/\.(eml|msg)$/i.test(file.name)){const existing=row4.querySelector("#nj_files");if(existing&&(!existing.files||!existing.files.length)){
+              try{const dt=new DataTransfer();dt.items.add(file);existing.files=dt.files;}catch(_){statusBox.textContent+=" Select the document again under Upload to attach it to the saved job.";}
+            }}
+          }catch(err){statusBox.textContent=err.message||"Could not read this file.";}
+          finally{button.disabled=false;intakeFile.disabled=false;}
+        });
+        // Same inputs, IDs, listeners and save handler: group only their DOM presentation.
+        const section=(title,hint,...elements)=>{
+          const block=document.createElement('section');block.className='pds-office-group';
+          const heading=document.createElement('h3');heading.textContent=title;
+          block.append(heading,...elements);return block;
+        };
+        aiPanel.classList.add('pds-moses-intake');
+        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='Moses';
+        card.appendChild(aiPanel);
+        card.appendChild(section('Dispatch & scheduling','Choose the starting status and calendar date.',row0,visitFields,orderFields));
+        card.appendChild(section('Customer & service location','Select existing customers and contacts or add new records.',row1,row1b,row2,row3,addWrap));
+        card.appendChild(section('Work details & references','Add the job number, customer reference numbers, notes and attachments.',row4,notes));
+        actions.classList.add('pds-office-intake-actions');
+        card.appendChild(actions);
+
+        const officeVoice=recordFieldNotes(row3.querySelector('#nj_office_notes'),'Dictate office notes');
+        container.appendChild(card);
+
+        const addCustomerBtn = addWrap.querySelector("#nj_add_customer");
+        const addAddressBtn = addWrap.querySelector("#nj_add_address");
+        const addContactBtn = addWrap.querySelector("#nj_add_contact");
+
+        if(addCustomerBtn)addCustomerBtn.onclick=()=>ticketDirectoryAdd('customer',{
+          company_name:newJobCustomerInput.value,address:addressInput?.value||''
+        },item=>{
+          customers.push(item);newJobCustomerInput.value=item.company_name;
+          if(addressInput&&!addressInput.value.trim())addressInput.value=item.address;
+        });
+        if(addAddressBtn)addAddressBtn.onclick=()=>ticketDirectoryAdd('address',{
+          address:addressInput?.value||'',customer:newJobCustomerInput.value
+        },item=>{
+          if(addressInput)addressInput.value=item.address;
+          if(!newJobCustomerInput.value.trim())newJobCustomerInput.value=item.customer;
+          if(Array.isArray(knownAddresses))knownAddresses.push(item);
+        });
+        if(addContactBtn)addContactBtn.onclick=()=>ticketDirectoryAdd('contact',{
+          name:newJobContactInput.value,company_name:newJobCustomerInput.value,
+          phone_number:newJobPhoneInput.value,email:newJobEmailInput.value
+        },item=>{
+          contacts.push(item);if(liveContacts!==contacts)liveContacts.push(item);
+          renderNewJobContacts();newJobContactInput.value=item.name;
+          newJobPhoneInput.value=pickContactPhone(item)||'';newJobEmailInput.value=item.email||'';
+        });
+
+        row0.querySelector("#nj_date").value = activePlatform==='pds'?'':defaultDate;
+        const newJobNumberInput = row4.querySelector("#nj_job_number");
+        // Intake type controls numbering independently of the workflow status.
+        const intakeKind=()=> (activePlatform==='pds'?initialStatus:stSel.value)==='Sales Lead'?'sales_lead':'dispatch';
+        function syncIntake(){
+          const scheduled=stSel.value==='Scheduled';
+          visitFields.hidden=!scheduled;
+          orderFields.hidden=stSel.value!=='Parts on Order';
+          const manual=activePlatform!=='pds' && intakeKind()==='dispatch' && !scheduled;
+          newJobNumberInput.required=manual;
+          newJobNumberInput.placeholder=manual?'Enter job number':'Assigned when saved';
+          row0.querySelector('label[for=nj_date]').textContent=scheduled?'Visit date':'Calendar date';
+          if(scheduled)loadCrew();
+        }
+        stSel.addEventListener('change',syncIntake);syncIntake();
+        const intakeKey=activePlatform==='pds' && currentUser ? crypto.randomUUID() : null;
+        const assigned=intakeKey && intakeKind()==='dispatch'?reserveIntakeNumber(newJobNumberInput,intakeKey):null;
+        if(assigned && reserved)assigned().then(reserved).catch(()=>{});
+        if(activePlatform==='pds')newJobNumberInput.readOnly=true;
+        let savedTicket=null,saveUndated=false;
+        btnCancel.addEventListener("click", () => overlay.remove());
+        btnSave.addEventListener("click", async () => {
+          if(btnSave.disabled)return;
+          btnSave.disabled=true;
+          try {
+            if(officeVoice.busy){alert('Finish the office note recording before saving.');return;}
+            const status = stSel.value;
+            const manualJobNumber = assigned?await assigned():newJobNumberInput.value.trim();
+            const dayField=row0.querySelector('#nj_date');
+            if(!dayField.value && (status==='Scheduled' || activePlatform!=='pds')){
+              alert('Choose a visit date.');dayField.focus();return;
+            }
+            if(!dayField.value && taskOffice && ['Dispatch','Sales Lead'].includes(status)){
+              if(!saveUndated && !savedTicket){
+                if(!card.querySelector('.pds-intake-schedule-choice')){
+                  const prompt=document.createElement('section');prompt.className='pds-intake-schedule-choice';
+                  prompt.setAttribute('role','group');prompt.setAttribute('aria-label','Schedule this visit?');
+                  const title=document.createElement('strong');title.textContent='Schedule this visit?';prompt.append(title);
+                  const choices=document.createElement('div');prompt.append(choices);
+                  for(const [label,value] of [['Choose a date','schedule'],['Save to Open Work','save'],['Keep editing','edit']]){
+                    const action=window.PDSCalendarTasks.btn(label,()=>{
+                      prompt.remove();
+                      if(value==='schedule'){stSel.value='Scheduled';syncIntake();dayField.focus();}
+                      else if(value==='save'){saveUndated=true;btnSave.click();}
+                      else btnSave.focus();
+                    });
+                    if(value==='save')action.classList.add('btn-orange');
+                    choices.append(action);
+                  }
+                  actions.before(prompt);
+                  choices.firstElementChild.focus();
+                }
+                return;
+              }
+            }
+            if(newJobNumberInput.required && !manualJobNumber){alert('Job # is required for dispatch.');newJobNumberInput.focus();return;}
+            if(status==='Scheduled' && !stopOrder.reportValidity())return;
+            if(status==='Parts on Order' && linkOrder.checked && !poReference.value.trim()){alert('Enter the PDS PO number to link.');poReference.focus();return;}
+            const payload = {
+              kind: intakeKind(),
+              ...(intakeKey?{intake_request_id:intakeKey}:{}),
+              ...(status==='Scheduled'?{initial_visit:{employee_ids:[...crewOptions.querySelectorAll('input:checked')].map(input=>input.value),
+                time:visitTime.value,order:stopOrder.value?Number(stopOrder.value):null,crew_note:crewNote.value}}:{}),
+              ...(status==='Parts on Order'?{supplier_po_reference:poReference.value.trim(),link_supplier_po:linkOrder.checked}:{}),
+              date: row0.querySelector("#nj_date").value,
+              status,
+              customer: row1.querySelector("#nj_customer").value.trim(),
+              address: row1.querySelector("#nj_address").value.trim(),
+              city: "",
+              state: "",
+              zip: "",
+              ...(differentCaller?.checked && callerInput.value.trim()?{caller_name:callerInput.value.trim()}:{}),
+              contact: row2.querySelector("#nj_contact").value.trim(),
+              phone: row2.querySelector("#nj_phone").value.trim(),
+              email: row3.querySelector("#nj_email").value.trim(),
+              ...(row3.querySelector("#nj_billing_email")?.value.trim() ? {invoice_email:row3.querySelector("#nj_billing_email").value.trim()} : {}),
+              office_notes: row3.querySelector("#nj_office_notes").value.trim(),
+              job_number: manualJobNumber,
+              po_number: row4.querySelector("#nj_po").value.trim(),
+              estimate_number: row4.querySelector("#nj_est").value.trim(),
+              invoice_number: row4.querySelector("#nj_inv").value.trim(),
+              job_notes: ta.value.trim(),
+            };
+            const matches=customers.filter(c=>c.id && normalizeText(c.company_name)===normalizeText(payload.customer));
+            if(matches.length===1)payload.customer_id=matches[0].id;
+            const created = savedTicket || await apiCreateJob(payload);
+            savedTicket=created;
+            const files = row4.querySelector("#nj_files").files;
+            if (created && created.id && files && files.length) {
+              await apiUploadJobAttachments(created.id, files);
+            }
+            overlay.remove();
+            await refresh(created);
+            if(taskOffice && created.kind==='dispatch')pdsSaveNotice('Saved · Job #'+created.job_number,'success');
+          } catch (e) {
+            alert((savedTicket?'Ticket '+savedTicket.job_number+' was saved. ':'')+(e.message||String(e)));
+          }finally{btnSave.disabled=false;saveUndated=false;}
+        });
+      });
+    }
+
   const calendarPreferences = new Map();
   function renderCalendarView(initialMonth, newIntakeKind) {
     setNavActive(null);
@@ -10551,495 +10943,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
       });
     }
 
-    async function openNewDispatch(defaultDate, initialStatus="Dispatch") {
-      openDrawer(initialStatus==="Sales Lead"?"New Sales Lead":"New Dispatch", async (container, overlay) => {
-        container.textContent='Loading intake…';
-        const [customers,contacts,knownAddresses]=await Promise.all([
-          apiListCustomers().catch(()=>[]),apiListContacts().catch(()=>[]),
-          apiListAddresses({limit:1500}).catch(()=>[])
-        ]);
-        if(!overlay.isConnected)return;
-        const customerListId = `cust-${Math.random().toString(36).slice(2)}`;
-        const contactListId = `cont-${Math.random().toString(36).slice(2)}`;
-
-        container.innerHTML = "";
-        const card = document.createElement("div");
-        card.className = "card pds-office-intake";
-        pdsLoadOfficePolish();
-
-        const row0 = document.createElement("div");
-        row0.className = "grid2";
-        row0.innerHTML = `
-          <div><label class="label" for="nj_status">Status</label><select class="input" id="nj_status"></select></div>
-          <div><label class="label" for="nj_date">Calendar date</label><input class="input" id="nj_date" type="date" /></div>
-        `;
-
-        const stSel = row0.querySelector("#nj_status");
-        const intakeStatuses=activePlatform==='pds'
-          ? [initialStatus,...(taskOffice?['Scheduled']:[]),'Parts on Order'] : ['Dispatch','Sales Lead'];
-        intakeStatuses.forEach(s => {
-          const opt = document.createElement("option");
-          opt.value = s;
-          opt.textContent = s;
-          stSel.appendChild(opt);
-        });
-        stSel.value = initialStatus;
-
-        const orderFields=document.createElement('div');
-        orderFields.className='pds-intake-fields';orderFields.hidden=true;
-        const poReference=document.createElement('input');
-        poReference.className='input';poReference.maxLength=100;
-        const poLabel=document.createElement('label');poLabel.textContent='Supplier / PDS PO # (optional)';poLabel.append(poReference);
-        const linkOrder=document.createElement('input');linkOrder.type='checkbox';
-        const linkLabel=document.createElement('label');linkLabel.className='pds-intake-choice';
-        linkLabel.append(linkOrder,'Link this existing PDS purchase order to the ticket');
-        orderFields.append(poLabel);
-        if(taskOffice)orderFields.append(linkLabel);
-        const visitFields=document.createElement('div');
-        visitFields.className='pds-intake-fields';visitFields.hidden=true;
-        const roster=document.createElement('fieldset'), legend=document.createElement('legend');
-        legend.textContent='Assigned staff';roster.append(legend);
-        const crewOptions=document.createElement('div');crewOptions.className='pds-intake-crew';roster.append(crewOptions);
-        visitFields.innerHTML='<div class="grid2"><label>Arrival time (optional)<input class="input" type="time"></label><label>Stop order (optional)<input class="input" type="number" min="1" max="99" step="1" placeholder="1 = first job"></label></div><label>Crew note (optional)<input class="input" maxlength="600"></label>';
-        const [visitTime,stopOrder,crewNote]=visitFields.querySelectorAll('input');
-        visitFields.prepend(roster);
-        let rosterLoading=false, rosterLoaded=false;
-        async function loadCrew(){
-          if(rosterLoading || rosterLoaded)return;
-          rosterLoading=true;crewOptions.textContent='Loading staff…';
-          try{
-            const result=await fetchJSON('/pds-scheduling/assignable-staff?visits_only=true');
-            crewOptions.replaceChildren();
-            for(const person of result.staff){
-              const option=document.createElement('input');option.type='checkbox';option.value=person.id;
-              const label=document.createElement('label');label.className='pds-intake-choice';label.append(option,person.name);crewOptions.append(label);
-            }
-            if(!result.staff.length)crewOptions.textContent='No available staff. You can schedule the date now and assign crew later.';
-            rosterLoaded=true;
-          }catch{crewOptions.replaceChildren('Staff could not load. ',window.PDSCalendarTasks.btn('Retry',loadCrew));}
-          finally{rosterLoading=false;}
-        }
-        const row1 = document.createElement("div");
-        row1.className = "grid2";
-        row1.innerHTML = `
-          <div><div class="label">Customer</div><input class="input" id="nj_customer" list="${customerListId}" placeholder="Customer name" /></div>
-          <div><div class="label">Street Address</div><input class="input" id="nj_address" name="dispatch_street_address" placeholder="Start typing address" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" /></div>
-        `;
-
-        const row1b = document.createElement("div");
-        row1b.style.display = "grid";
-        row1b.style.gridTemplateColumns = "1.4fr .6fr .7fr";
-        row1b.style.gap = "10px";
-        row1b.innerHTML = `
-        `;
-
-        const row2 = document.createElement("div");
-        row2.className = "grid2";
-        row2.innerHTML = `
-          <div><label class="label" for="nj_contact">On-site contact</label><input class="input" id="nj_contact" list="${contactListId}" placeholder="Contact name" />
-          ${activePlatform==='pds' && initialStatus!=='Sales Lead' ? `<label class="jl-different"><input type="checkbox" id="nj_different_caller" aria-controls="nj_caller_wrap" aria-expanded="false"> Different caller</label>
-            <div id="nj_caller_wrap" hidden><label class="label" for="nj_caller">Called in by</label><input class="input" id="nj_caller" maxlength="240" list="${contactListId}" placeholder="Caller name"></div>` : ''}</div>
-          <div><div class="label">Phone</div><input class="input" id="nj_phone" placeholder="Phone" /></div>
-        `;
-
-        const row3 = document.createElement("div");
-        row3.className = "grid2";
-        row3.innerHTML = `
-          <div><div class="label">Site contact email</div><input class="input" id="nj_email" placeholder="Email" /></div>
-          ${activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? '<label>Site invoice email (optional)<input class="input" id="nj_billing_email" placeholder="Defaults to customer billing"></label>' : ''}
-          <div><div class="label">Office Notes</div><input class="input" id="nj_office_notes" placeholder="Office notes" /></div>
-        `;
-
-        const row4 = document.createElement("div");
-        row4.className = "grid2";
-        row4.innerHTML = `
-          <div><div class="label">Job #</div><input class="input" id="nj_job_number" placeholder="Assigned when saved" /></div>
-          <div><div class="label">Customer PO / Work Order #</div><input class="input" id="nj_po" placeholder="PO #" /></div>
-          <div><div class="label">Estimate #</div><input class="input" id="nj_est" placeholder="Estimate #" /></div>
-          <div><div class="label">Invoice #</div><input class="input" id="nj_inv" placeholder="Invoice #" /></div>
-          <div><div class="label">Upload</div><input class="input" id="nj_files" type="file" multiple /></div>
-        `;
-
-        const notes = document.createElement("div");
-        notes.innerHTML = `<div class="label">Job Notes</div>`;
-        const ta = document.createElement("textarea");
-        notes.appendChild(ta);
-
-        const addWrap = document.createElement("div");
-        addWrap.className = "grid3";
-        addWrap.style.marginTop = "12px";
-        addWrap.style.display = "grid";
-        addWrap.style.gridTemplateColumns = "repeat(auto-fit, minmax(160px, 1fr))";
-        addWrap.style.gap = "10px";
-        addWrap.innerHTML = `
-          <div><button class="btn" id="nj_add_customer">+ New Customer</button></div>
-          <div><button class="btn" id="nj_add_address">+ New Address</button></div>
-          <div><button class="btn" id="nj_add_contact">+ New Contact</button></div>
-        `;
-
-        const actions = document.createElement("div");
-        actions.style.display = "flex";
-        actions.style.gap = "8px";
-        actions.style.marginTop = "10px";
-
-        const btnSave = document.createElement("button");
-        btnSave.className = "btn btn-orange";
-        btnSave.textContent = "Save";
-
-        const btnCancel = document.createElement("button");
-        btnCancel.className = "btn";
-        btnCancel.textContent = "Cancel";
-
-        actions.appendChild(btnSave);
-        actions.appendChild(btnCancel);
-
-        card.appendChild(buildCustomerDatalist(customerListId, customers));
-        card.appendChild(buildContactDatalist(contactListId, contacts));
-        // Refresh suggestions on focus for desktop browsers that defer datalist paint.
-        const dispatchCustomerField=row1.querySelector('#nj_customer');
-        dispatchCustomerField.addEventListener('focus',()=>{
-          const list=card.querySelector('#'+customerListId);
-          if(!list)return;
-          const fragment=document.createDocumentFragment();
-          for(const customer of customers){
-            const name=String(customer.company_name||customer.name||customer.customer_name||customer.company||'').trim();
-            if(name){const option=document.createElement('option');option.value=name;fragment.appendChild(option);}
-          }
-          list.replaceChildren(fragment);
-        });
-        const newJobCustomerInput = row1.querySelector("#nj_customer");
-        const newJobContactInput = row2.querySelector("#nj_contact");
-        const callerInput=row2.querySelector('#nj_caller'),differentCaller=row2.querySelector('#nj_different_caller');
-        differentCaller?.addEventListener('change',()=>{
-          const expanded=differentCaller.checked;
-          row2.querySelector('#nj_caller_wrap').hidden=!expanded;
-          differentCaller.setAttribute('aria-expanded',String(expanded));
-          if(expanded)callerInput.focus();else callerInput.value='';
-        });
-        const newJobPhoneInput = row2.querySelector("#nj_phone");
-        const newJobEmailInput = row3.querySelector("#nj_email");
-        const newJobContactList = card.querySelector(`#${contactListId}`);
-        let liveContacts = Array.isArray(contacts) ? [...contacts] : [];
-        const renderNewJobContacts = () => {
-          if (!newJobContactList) return;
-          newJobContactList.innerHTML = liveContacts.map(c => `<option value="${escapeHtml(c.name || "")}" label="${escapeHtml(c.company_name ? `${c.name || ""}  -  ${c.company_name}` : (c.name || ""))}"></option>`).join("");
-        };
-        let contactsRequest=0;
-        function fillDispatchContact(){
-          const company=normalizeText(newJobCustomerInput.value),name=normalizeText(newJobContactInput.value);
-          const matches=contacts.filter(c=>name && normalizeText(c.name)===name && (!company || normalizeText(c.company_name)===company));
-          const match=matches.length===1?matches[0]:null;
-          for(const [input,value] of [[newJobPhoneInput,match && pickContactPhone(match)],[newJobEmailInput,match?.email]]){
-            if(!input.value || input.value===input.dataset.directoryValue){
-              input.value=value||'';input.dataset.directoryValue=input.value;
-            }
-          }
-          if(!company && match?.company_name){
-            newJobCustomerInput.value=match.company_name;newJobCustomerInput.dispatchEvent(new Event('change',{bubbles:true}));
-          }
-        }
-        const refreshNewJobContacts = async () => {
-          const serial=++contactsRequest;
-          const company = newJobCustomerInput.value.trim();
-          const loaded = await apiListContacts(company ? { company_name: company } : {}).catch(() => contacts);
-          if(serial!==contactsRequest || newJobCustomerInput.value.trim()!==company)return;
-          const filtered = Array.isArray(loaded) ? loaded.filter(c => {
-            const cc = normalizeText(c.company_name || "");
-            const selected = normalizeText(company);
-            return selected ? (cc && cc === selected) : true;
-          }) : [];
-          liveContacts.splice(0, liveContacts.length, ...filtered);
-          renderNewJobContacts();
-          fillDispatchContact();
-        };
-        ["change","blur"].forEach(evt=>newJobContactInput.addEventListener(evt,fillDispatchContact));
-        ["change", "blur"].forEach(evt => newJobCustomerInput.addEventListener(evt, () => refreshNewJobContacts()));
-        let newJobContactTimer = null;
-        newJobCustomerInput.addEventListener("input", () => {
-          clearTimeout(newJobContactTimer);
-          newJobContactTimer = setTimeout(() => refreshNewJobContacts(), 150);
-        });
-        renderNewJobContacts();
-        const existingAddresses = customers.map(c => c.address || c.site_address || c.job_address || "").filter(Boolean);
-        const addressInput = row1.querySelector("#nj_address");
-        const cityInput = row1b.querySelector("#nj_city");
-        const stateInput = row1b.querySelector("#nj_state");
-        const zipInput = row1b.querySelector("#nj_zip");
-        wireKnownAddressAutofill({
-          input: addressInput,
-          customerInput: newJobCustomerInput,
-          knownAddresses,
-          extraAddresses: existingAddresses, customerRecords: customers,
-        });
-        // Saved addresses remain available through the Street Address autocomplete.
-        addressInput.addEventListener("change", () => {
-          const match = findMatchingAddress(knownAddresses, addressInput.value);
-          if (!match) return;
-          if (cityInput && !cityInput.value) cityInput.value = match.city || "";
-          if (stateInput && !stateInput.value) stateInput.value = match.state || "";
-          if (zipInput && !zipInput.value) zipInput.value = match.zip || "";
-        });
-        addressInput.addEventListener("doorks:address-selected", (ev) => {
-          const d = (ev && ev.detail) || {};
-          if (d.formatted_address) addressInput.value = d.formatted_address;
-          if (cityInput) cityInput.value = d.city || "";
-          if (stateInput) stateInput.value = d.state || "";
-          if (zipInput) zipInput.value = d.zip || "";
-        });
-        // Optional AI intake: never creates a job or overwrites populated fields without review.
-        const aiPanel=document.createElement("details");
-        aiPanel.className="card";
-        aiPanel.style.cssText="padding:14px;margin-bottom:14px;border:1px solid #d9dfe8";
-        aiPanel.innerHTML=`<summary>Moses</summary><div style="margin-top:12px"><input class="input" id="nj_ai_file" type="file" accept=".eml,.msg,.pdf,application/pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.tsv,.txt,.md,.html,.htm" aria-label="Attach file" style="margin:8px 0"><textarea class="input" id="nj_ai_email" aria-label="Intake notes" placeholder="Paste or type notes" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
-        const intakeVoice=window.PDSIntakeDictation?.mount({host:aiPanel,textarea:aiPanel.querySelector('#nj_ai_email'),readButton:aiPanel.querySelector('#nj_ai_read')});
-        const intakeText=aiPanel.querySelector('#nj_ai_email'),intakeFile=aiPanel.querySelector('#nj_ai_file');
-        const intakeRead=aiPanel.querySelector('#nj_ai_read'),intakeStatus=aiPanel.querySelector('#nj_ai_status');
-        let sourceRevision=0,pastedMessage=null;
-        intakeText.addEventListener('input',()=>{sourceRevision++;});
-        intakeFile.addEventListener('change',()=>{
-          sourceRevision++;pastedMessage=null;
-          if(intakeFile.files.length&&!intakeRead.disabled)intakeRead.click();
-        });
-        aiPanel.addEventListener('paste',event=>{
-          const data=event.clipboardData;
-          if(!data)return;
-          if(intakeRead.disabled){event.preventDefault();intakeStatus.textContent='Moses is reading the current request. Paste the next one after it finishes.';return;}
-          const files=Array.from(data.files||[]);
-          if(!files.length){
-            for(const item of Array.from(data.items||[])){
-              if(item.kind==='file'){const file=item.getAsFile();if(file)files.push(file);}
-            }
-          }
-          if(files.length>1){event.preventDefault();intakeStatus.textContent='Choose one file at a time.';return;}
-          const message=files[0];
-          let body=data.getData('text/plain');
-          if(!body.trim()&&data.getData('text/html')){
-            const template=document.createElement('template');template.innerHTML=data.getData('text/html');
-            template.content.querySelectorAll('script,style,head').forEach(n=>n.remove());
-            template.content.querySelectorAll('br,div,p,tr').forEach(n=>n.prepend(document.createTextNode('\n')));
-            body=template.content.textContent;
-          }
-          event.preventDefault();
-          if(!message&&(!body.trim()||/^file:\/\//i.test(body.trim())||/^[^\n]{1,250}\.(pdf|msg|eml|docx|xlsx|png|jpe?g|webp)$/i.test(body.trim()))){
-            intakeStatus.textContent='Clipboard has no file contents. Use the paperclip to choose the file.';return;
-          }
-          sourceRevision++;intakeFile.value='';pastedMessage=message||null;
-          if(message){
-            try{const selection=new DataTransfer();selection.items.add(message);intakeFile.files=selection.files;
-              intakeFile.dispatchEvent(new Event('change',{bubbles:true}));return;
-            }catch{pastedMessage=message;}
-          }
-          else intakeText.setRangeText(body,intakeText.selectionStart,intakeText.selectionEnd,'end');
-          intakeRead.click();
-        });
-        aiPanel.querySelector('#nj_ai_email').addEventListener('keydown',event=>{
-          if(event.key==='Enter' && !event.shiftKey && !event.isComposing){
-            event.preventDefault();aiPanel.querySelector('#nj_ai_read').click();
-          }
-        });
-        aiPanel.querySelector("#nj_ai_read").addEventListener("click",async()=>{
-          const button=aiPanel.querySelector("#nj_ai_read"),statusBox=aiPanel.querySelector("#nj_ai_status");
-          if(button.disabled)return;
-          button.disabled=true;intakeFile.disabled=true;
-          try{
-            const stopped=await intakeVoice?.stop();
-            if(!aiPanel.isConnected)return;
-            if(stopped && !stopped.complete){statusBox.textContent='Dictation stopped. Review the notes and click Read with AI again when ready.';return;}
-            const revision=sourceRevision,file=pastedMessage||aiPanel.querySelector("#nj_ai_file").files?.[0],email=aiPanel.querySelector("#nj_ai_email").value.trim();
-            if(!file&&!email){statusBox.textContent="Select a document or type, paste or dictate the details first.";return;}
-            if(email.length>30000){statusBox.textContent='Keep intake notes to 30,000 characters or fewer.';return;}
-            const fd=new FormData();if(file)fd.append("file",file);fd.append("email_text",email);
-            statusBox.textContent=file?"Reading "+(file.name||"file")+"…":"Reading…";
-            const response=await fetch("/dispatch-ai/extract",{method:"POST",credentials:"same-origin",body:fd});
-            const result=await response.json();if(!response.ok)throw Error(result.detail||"AI extraction failed");
-            if(!aiPanel.isConnected)return;
-            if(revision!==sourceRevision){statusBox.textContent='The source changed. Read it again to use the latest text.';return;}
-            if(result.clarification){statusBox.textContent=result.clarification;return;}
-            const fields=result.fields||{};
-            // pdsDispatchOneReview: fill empty fields and keep the internal number independent.
-            // A customer's job/work order/PO number is its external reference and goes into PO #.
-            const customerReference=String(fields.po_number||fields.purchase_order_number||fields.work_order_number||fields.customer_job_number||fields.job_number||'').trim();
-            const po=card.querySelector('#nj_po');
-            if(po&&customerReference&&!po.value.trim()){po.value=customerReference;po.dispatchEvent(new Event('input',{bubbles:true}));}
-            const internalNumber=card.querySelector('#nj_job_number');
-            const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
-            let filled=0;
-            for(const [key,selector] of Object.entries(mapping)){
-              const value=String(fields[key]||'').trim(),target=card.querySelector(selector);
-              if(!target||!value||String(target.value||'').trim())continue;
-              target.value=value;target.dispatchEvent(new Event('input',{bubbles:true}));filled++;
-            }
-            const caller=String(fields.caller_name||'').trim(), different=card.querySelector('#nj_different_caller');
-            if(caller && different){
-              const site=card.querySelector('#nj_contact'), other=card.querySelector('#nj_caller');
-              if(!site.value.trim() && !different.checked){
-                site.value=caller;site.dispatchEvent(new Event('change',{bubbles:true}));filled++;
-              }else if(site.value.trim().toLowerCase()!==caller.toLowerCase() && !other.value.trim()){
-                different.checked=true;different.dispatchEvent(new Event('change'));other.value=caller;filled++;
-              }
-            }
-            if(String(fields.job_notes||'').trim()&&!ta.value.trim()){ta.value=String(fields.job_notes).trim();filled++;}
-            aiPanel.querySelector('[data-moses-field-review]')?.remove();
-            const msg=document.createElement('div');msg.dataset.mosesFieldReview='true';msg.className='hint';msg.style.marginTop='8px';
-            msg.textContent=filled+' details prefilled. '+(internalNumber?.required?'Enter your PDS job number. ':'')+'Review the ticket before saving.';
-            aiPanel.querySelector('div')?.append(msg);
-            statusBox.textContent='Moses prefilled '+filled+' empty fields. No job has been saved.';
-            if(!window.MosesIdentityReview?.fillDispatch)throw Error('Moses customer search unavailable; refresh and retry.');
-            window.MosesIdentityReview.fillDispatch({host:aiPanel,fields,customers,contacts,addresses:knownAddresses,customerInput:newJobCustomerInput,addressInput,statusBox});
-            window.MosesDocumentMatch.mount({host:aiPanel,fields,onOpen:(job)=>{
-              overlay.remove();renderAllJobsView();
-              const search=document.getElementById('all_jobs_search');
-              if(search){search.value=job.job_number||job.customer||'';document.getElementById('all_jobs_refresh')?.click();}
-            }});
-            // Preserve the document as a job attachment when Save is clicked.
-            if(file&&!/\.(eml|msg)$/i.test(file.name)){const existing=row4.querySelector("#nj_files");if(existing&&(!existing.files||!existing.files.length)){
-              try{const dt=new DataTransfer();dt.items.add(file);existing.files=dt.files;}catch(_){statusBox.textContent+=" Select the document again under Upload to attach it to the saved job.";}
-            }}
-          }catch(err){statusBox.textContent=err.message||"Could not read this file.";}
-          finally{button.disabled=false;intakeFile.disabled=false;}
-        });
-        // Same inputs, IDs, listeners and save handler: group only their DOM presentation.
-        const section=(title,hint,...elements)=>{
-          const block=document.createElement('section');block.className='pds-office-group';
-          const heading=document.createElement('h3');heading.textContent=title;
-          block.append(heading,...elements);return block;
-        };
-        aiPanel.classList.add('pds-moses-intake');
-        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='Moses';
-        card.appendChild(aiPanel);
-        card.appendChild(section('Dispatch & scheduling','Choose the starting status and calendar date.',row0,visitFields,orderFields));
-        card.appendChild(section('Customer & service location','Select existing customers and contacts or add new records.',row1,row1b,row2,row3,addWrap));
-        card.appendChild(section('Work details & references','Add the job number, customer reference numbers, notes and attachments.',row4,notes));
-        actions.classList.add('pds-office-intake-actions');
-        card.appendChild(actions);
-
-        const officeVoice=recordFieldNotes(row3.querySelector('#nj_office_notes'),'Dictate office notes');
-        container.appendChild(card);
-
-        const addCustomerBtn = addWrap.querySelector("#nj_add_customer");
-        const addAddressBtn = addWrap.querySelector("#nj_add_address");
-        const addContactBtn = addWrap.querySelector("#nj_add_contact");
-
-        if(addCustomerBtn)addCustomerBtn.onclick=()=>ticketDirectoryAdd('customer',{
-          company_name:newJobCustomerInput.value,address:addressInput?.value||''
-        },item=>{
-          customers.push(item);newJobCustomerInput.value=item.company_name;
-          if(addressInput&&!addressInput.value.trim())addressInput.value=item.address;
-        });
-        if(addAddressBtn)addAddressBtn.onclick=()=>ticketDirectoryAdd('address',{
-          address:addressInput?.value||'',customer:newJobCustomerInput.value
-        },item=>{
-          if(addressInput)addressInput.value=item.address;
-          if(!newJobCustomerInput.value.trim())newJobCustomerInput.value=item.customer;
-          if(Array.isArray(knownAddresses))knownAddresses.push(item);
-        });
-        if(addContactBtn)addContactBtn.onclick=()=>ticketDirectoryAdd('contact',{
-          name:newJobContactInput.value,company_name:newJobCustomerInput.value,
-          phone_number:newJobPhoneInput.value,email:newJobEmailInput.value
-        },item=>{
-          contacts.push(item);if(liveContacts!==contacts)liveContacts.push(item);
-          renderNewJobContacts();newJobContactInput.value=item.name;
-          newJobPhoneInput.value=pickContactPhone(item)||'';newJobEmailInput.value=item.email||'';
-        });
-
-        row0.querySelector("#nj_date").value = activePlatform==='pds'?'':defaultDate;
-        const newJobNumberInput = row4.querySelector("#nj_job_number");
-        // Intake type controls numbering independently of the workflow status.
-        const intakeKind=()=> (activePlatform==='pds'?initialStatus:stSel.value)==='Sales Lead'?'sales_lead':'dispatch';
-        function syncIntake(){
-          const scheduled=stSel.value==='Scheduled';
-          visitFields.hidden=!scheduled;
-          orderFields.hidden=stSel.value!=='Parts on Order';
-          const manual=activePlatform!=='pds' && intakeKind()==='dispatch' && !scheduled;
-          newJobNumberInput.required=manual;
-          newJobNumberInput.placeholder=manual?'Enter job number':'Assigned when saved';
-          row0.querySelector('label[for=nj_date]').textContent=scheduled?'Visit date':'Calendar date';
-          if(scheduled)loadCrew();
-        }
-        stSel.addEventListener('change',syncIntake);syncIntake();
-        const intakeKey=activePlatform==='pds' && currentUser ? crypto.randomUUID() : null;
-        const assigned=intakeKey && intakeKind()==='dispatch'?reserveIntakeNumber(newJobNumberInput,intakeKey):null;
-        if(activePlatform==='pds')newJobNumberInput.readOnly=true;
-        let savedTicket=null,saveUndated=false;
-        btnCancel.addEventListener("click", () => overlay.remove());
-        btnSave.addEventListener("click", async () => {
-          if(btnSave.disabled)return;
-          btnSave.disabled=true;
-          try {
-            if(officeVoice.busy){alert('Finish the office note recording before saving.');return;}
-            const status = stSel.value;
-            const manualJobNumber = assigned?await assigned():newJobNumberInput.value.trim();
-            const dayField=row0.querySelector('#nj_date');
-            if(!dayField.value && (status==='Scheduled' || activePlatform!=='pds')){
-              alert('Choose a visit date.');dayField.focus();return;
-            }
-            if(!dayField.value && taskOffice && ['Dispatch','Sales Lead'].includes(status)){
-              if(!saveUndated && !savedTicket){
-                if(!card.querySelector('.pds-intake-schedule-choice')){
-                  const prompt=document.createElement('section');prompt.className='pds-intake-schedule-choice';
-                  prompt.setAttribute('role','group');prompt.setAttribute('aria-label','Schedule this visit?');
-                  const title=document.createElement('strong');title.textContent='Schedule this visit?';prompt.append(title);
-                  const choices=document.createElement('div');prompt.append(choices);
-                  for(const [label,value] of [['Choose a date','schedule'],['Save to Open Work','save'],['Keep editing','edit']]){
-                    const action=window.PDSCalendarTasks.btn(label,()=>{
-                      prompt.remove();
-                      if(value==='schedule'){stSel.value='Scheduled';syncIntake();dayField.focus();}
-                      else if(value==='save'){saveUndated=true;btnSave.click();}
-                      else btnSave.focus();
-                    });
-                    if(value==='save')action.classList.add('btn-orange');
-                    choices.append(action);
-                  }
-                  actions.before(prompt);
-                  choices.firstElementChild.focus();
-                }
-                return;
-              }
-            }
-            if(newJobNumberInput.required && !manualJobNumber){alert('Job # is required for dispatch.');newJobNumberInput.focus();return;}
-            if(status==='Scheduled' && !stopOrder.reportValidity())return;
-            if(status==='Parts on Order' && linkOrder.checked && !poReference.value.trim()){alert('Enter the PDS PO number to link.');poReference.focus();return;}
-            const payload = {
-              kind: intakeKind(),
-              ...(intakeKey?{intake_request_id:intakeKey}:{}),
-              ...(status==='Scheduled'?{initial_visit:{employee_ids:[...crewOptions.querySelectorAll('input:checked')].map(input=>input.value),
-                time:visitTime.value,order:stopOrder.value?Number(stopOrder.value):null,crew_note:crewNote.value}}:{}),
-              ...(status==='Parts on Order'?{supplier_po_reference:poReference.value.trim(),link_supplier_po:linkOrder.checked}:{}),
-              date: row0.querySelector("#nj_date").value,
-              status,
-              customer: row1.querySelector("#nj_customer").value.trim(),
-              address: row1.querySelector("#nj_address").value.trim(),
-              city: "",
-              state: "",
-              zip: "",
-              ...(differentCaller?.checked && callerInput.value.trim()?{caller_name:callerInput.value.trim()}:{}),
-              contact: row2.querySelector("#nj_contact").value.trim(),
-              phone: row2.querySelector("#nj_phone").value.trim(),
-              email: row3.querySelector("#nj_email").value.trim(),
-              ...(row3.querySelector("#nj_billing_email")?.value.trim() ? {invoice_email:row3.querySelector("#nj_billing_email").value.trim()} : {}),
-              office_notes: row3.querySelector("#nj_office_notes").value.trim(),
-              job_number: manualJobNumber,
-              po_number: row4.querySelector("#nj_po").value.trim(),
-              estimate_number: row4.querySelector("#nj_est").value.trim(),
-              invoice_number: row4.querySelector("#nj_inv").value.trim(),
-              job_notes: ta.value.trim(),
-            };
-            const matches=customers.filter(c=>c.id && normalizeText(c.company_name)===normalizeText(payload.customer));
-            if(matches.length===1)payload.customer_id=matches[0].id;
-            const created = savedTicket || await apiCreateJob(payload);
-            savedTicket=created;
-            const files = row4.querySelector("#nj_files").files;
-            if (created && created.id && files && files.length) {
-              await apiUploadJobAttachments(created.id, files);
-            }
-            overlay.remove();
-            await refresh();
-            if(taskOffice && created.kind==='dispatch')pdsSaveNotice('Saved · Job #'+created.job_number,'success');
-          } catch (e) {
-            alert((savedTicket?'Ticket '+savedTicket.job_number+' was saved. ':'')+(e.message||String(e)));
-          }finally{btnSave.disabled=false;saveUndated=false;}
-        });
-      });
+    function openNewDispatch(day, status="Dispatch") {
+      return openDispatchIntake(day,status,()=>refresh());
     }
 
     btnPrev.addEventListener("click", async () => {
@@ -15372,6 +15277,72 @@ return;
   }
 
 
+  function bindDailyDoubleTime(form,prefix,item={}) {
+    if(activePlatform!=="pds")return null;
+    const field=key=>form.querySelector("#"+prefix+"_"+key);
+    const input=field("double_time_hours"),mode=document.createElement("select"),flag=document.createElement("small");
+    mode.className="input";mode.setAttribute("aria-label","Double time calculation");
+    for(const [key,label] of [["ca_daily","California daily"],["manual","California · manual hours"],["other","Other rules · manual hours"]])
+      mode.add(new Option(label,key));
+    mode.value=item.double_time_mode || (Number(item.double_time_hours||item.dt_hours) || item.supervisor_approved?"manual":"ca_daily");
+    input.before(mode);input.min="0";input.max="24";input.step="0.01";input.setAttribute("aria-label","Double time hours");
+    flag.setAttribute("role","status");flag.className="timecard-dt-flag";input.after(flag);
+    const meal=document.createElement("fieldset");
+    meal.className="timecard-second-meal";meal.innerHTML=`
+      <legend>Second meal</legend>
+      <label>Meal status<select class="input" data-meal>
+        <option value="">Unrecorded</option><option value="taken">Taken off duty</option>
+        <option value="missed">Missed</option><option value="paid">On duty / paid</option>
+        <option value="waived">Mutual waiver reported</option></select></label>
+      <label>Second meal start<input class="input" type="time" data-start></label>
+      <label>Second meal end<input class="input" type="time" data-end></label>
+      <small role="status"></small>`;
+    input.parentElement.after(meal);
+    const status=meal.querySelector('[data-meal]'),secondStart=meal.querySelector('[data-start]'),secondEnd=meal.querySelector('[data-end]');
+    status.value=item.second_meal||"";secondStart.value=item.second_meal_start||"";secondEnd.value=item.second_meal_end||"";
+    const payload=()=>({double_time_mode:mode.value,second_meal:status.value,
+      second_meal_start:status.value==="taken"?secondStart.value:"",second_meal_end:status.value==="taken"?secondEnd.value:""});
+    let timer,version=0;
+    function update() {
+      const rev=++version;clearTimeout(timer);
+      const manual=mode.value!=="ca_daily";input.readOnly=!manual;
+      const first=field("start").value,last=field("end").value;
+      const lunch=field("lunch_taken").value==="yes",lunchStart=field("lunch_start").value,lunchEnd=field("lunch_end").value;
+      const employee=field("employee");
+      const worker=prefix==="et"?{employee_id:employee.value===item.technician_name?item.employee_id||"":"",technician_name:employee.value}:
+        (isOfficeUser()?{employee_id:employee.value}:{technician_name:employee.value});
+      const withMeal=status.value==="taken";
+      secondStart.parentElement.hidden=secondEnd.parentElement.hidden=!withMeal;
+      function show(dt,worked,invalid,mealDue,note) {
+        if(rev!==version)return;
+        if(!manual)input.value=Number(dt)>0?String(Number(dt)):"";
+        flag.textContent=invalid?"Review shift and meal times.":Number(worked)>12 && mode.value!=="other"?
+          "Over 12 h · "+Number(worked)+" h worked · "+Number(dt)+" h double time on this card":"";
+        meal.hidden=!(mealDue || status.value || form.contains(document.activeElement) && meal.contains(document.activeElement));
+        meal.querySelector('small').textContent=note||"";
+      }
+      const firstNet=calcTimeHours(first,last,lunch,lunchStart,lunchEnd);
+      const secondLength=withMeal?calcTimeHours(secondStart.value,secondEnd.value,false):0;
+      const worked=Math.max(0,+(firstNet-secondLength).toFixed(2));
+      show(Math.max(0,+(worked-12).toFixed(2)),worked,Boolean(first&&last&&last<first),
+        firstNet>10&&mode.value!=="other",worked>10&&!status.value?"Record the second meal.":"");
+      if(!first || !last || !field("date").value || !employee.value)return;
+      timer=setTimeout(async()=>{
+        try{
+          const out=await fetchJSON("/timecards/daily-hours",{method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({...worker,...payload(),item_id:item.id||"",date:field("date").value,start_time:first,end_time:last,
+              lunch_taken:lunch,lunch_start:lunchStart,lunch_end:lunchEnd})});
+          if(form.isConnected)show(out.suggested,out.worked,out.invalid,out.meal_due,out.meal_note);
+        }catch(err){if(rev===version && form.isConnected)flag.textContent="Daily total unavailable · "+err.message;}
+      },150);
+    }
+    for(const el of [status,secondStart,secondEnd,...["start","end","lunch_taken","lunch_start","lunch_end","employee","date"].map(field)]){
+      el.addEventListener("input",update);el.addEventListener("change",update);
+    }
+    mode.onchange=update;update();
+    return {payload,reset:()=>{mode.value="ca_daily";input.value="";status.value=secondStart.value=secondEnd.value="";update();}};
+  }
+
   function openTimecardEditor(item, refreshFn) {
     openDrawer("Edit Time Card", async (drawerBody, overlay) => {
       const selfOnly = currentUser && ["tech", "lead", "hybrid"].includes(String(currentUser.role || ""));
@@ -15405,6 +15376,7 @@ return;
       card.querySelector("#et_lunch_taken").value = item.lunch_taken ? "yes" : "no";
       card.querySelector("#et_use_pto").value = item.use_pto ? "yes" : "no";
       card.querySelector("#et_is_holiday").value = item.is_holiday ? "yes" : "no";
+      const daily=bindDailyDoubleTime(card,"et",item);
 
       const actions = document.createElement("div");
       actions.style.display = "flex";
@@ -15423,6 +15395,7 @@ return;
           save.disabled = true;
           save.textContent = "Saving...";
           await apiUpdateTimecard(item.id, {
+            ...item,
             technician_name: selfOnly ? selfName : card.querySelector("#et_employee").value.trim(),
             date: card.querySelector("#et_date").value,
             start_time: card.querySelector("#et_start").value,
@@ -15435,6 +15408,7 @@ return;
             is_holiday: card.querySelector("#et_is_holiday").value === "yes",
             holiday_hours: Number(card.querySelector("#et_holiday_hours").value || 0),
             double_time_hours: Number(card.querySelector("#et_double_time_hours").value || 0),
+            ...(daily?daily.payload():{}),
             notes: card.querySelector("#et_notes").value.trim(),
           });
           save.textContent = "Saved ✓";
@@ -15592,7 +15566,7 @@ return;
           return;
         }
         filteredItems.forEach(t => {
-          const hrs = calcTimeHours(
+          const hrs = t.worked_hours ?? calcTimeHours(
             t.start_time,
             t.end_time,
             !!t.lunch_taken,
@@ -15612,6 +15586,10 @@ return;
             </div>
             <div class="hint" style="margin-top:6px;">${escapeHtml(lunchSummary(t))}${t.supervisor_approved ? ' - Supervisor Approved' : ''}${t.use_pto ? ` - PTO ${escapeHtml(String(t.pto_hours || 0))} hrs` : ''}${t.is_holiday ? ` - Holiday ${escapeHtml(String(t.holiday_hours || 0))} hrs` : ''}${getTimecardDoubleTimeHours(t) ? ` - DT ${escapeHtml(String(getTimecardDoubleTimeHours(t).toFixed(2)))} hrs` : ''}</div>
           `;
+          if(t.meal_note){
+            const note=document.createElement("small");note.className=t.meal_review?"pay-warning":"hint";
+            note.textContent=t.meal_note;row.append(note);
+          }
           if (t.entered_by_name && t.entered_by_name !== t.technician_name) {
             const by = document.createElement("div");
             by.className = "hint";
@@ -15629,6 +15607,7 @@ return;
     }
 
     const voiceBox=document.createElement('div');
+    const daily=bindDailyDoubleTime(form,"tc");
     const timeVoice=activePlatform==='pds'?window.PdsWork617.timecard(voiceBox,form,voiceRecording,fetchJSON):null;
     btnSave.addEventListener("click", async () => {
       if(timeVoice?.busy){alert('Finish the recording before saving the time card.');return;}
@@ -15653,6 +15632,7 @@ return;
           is_holiday: form.querySelector("#tc_is_holiday").value === "yes",
           holiday_hours: Number(form.querySelector("#tc_holiday_hours").value || 0),
           double_time_hours: Number(form.querySelector("#tc_double_time_hours").value || 0),
+          ...(daily?daily.payload():{}),
           notes: ta.value.trim(),
         });
         btnSave.textContent = "Saved ✓";
@@ -15666,6 +15646,10 @@ return;
         form.querySelector("#tc_lunch_end").value = "";
         form.querySelector("#tc_pto_hours").value = "";
         form.querySelector("#tc_use_pto").value = "no";
+        form.querySelector("#tc_is_holiday").value = "no";
+        form.querySelector("#tc_holiday_hours").value = "";
+        form.querySelector("#tc_double_time_hours").value = "";
+        daily?.reset();
         form.querySelector("#tc_date").value = officeDayFormat.format(new Date());
         refreshBadges();
         if(target){await context.saved();return;}
@@ -15711,582 +15695,17 @@ return;
 
 
 
-  function renderPayrollView(reportPinVerified=false,host=null) {
-    // Require an actual server-confirmed unlock, never a truthy click event.
+  function renderPayrollView(reportPinVerified=false,host=null,initialMonth="") {
     if(reportPinVerified !== true){ensurePdsOfficeReportPin("Payroll", true).then(ok=>{if(ok)renderPayrollView(true)});return;}
-    setNavActive(navDataCenter);
-    setActiveChip("Office Flow");
+    setNavActive(navDataCenter);setActiveChip("Office Flow");
     if(!host)setWorkspace("Payroll");
     clearWorkspaceActions();
-
-    const exportBtn = document.createElement("button");
-    exportBtn.className = "btn btn-orange";
-    exportBtn.textContent = "Export Crew Payroll";
-    const root = document.createElement("div");
-    (host?root:workspaceActions).appendChild(exportBtn);
-
-    const controls = document.createElement("div");
-    controls.className = "grid2 payroll-period-controls";
-    controls.style.marginTop = "12px";
-    controls.innerHTML = `
-      <div><div class="label">Month</div><input class="input" id="pay_month" type="month" /></div>
-      <div>
-        <div class="label">Custom Pay Period</div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-          <input class="input" id="pay_start" aria-label="Pay period start" type="date" />
-          <input class="input" id="pay_end" aria-label="Pay period end" type="date" />
-        </div>
-        <div class="hint">Optional: use start/end dates when pay period crosses months.</div>
-      </div>
-    `;
-    root.appendChild(controls);
-
-    const summaryWrap = document.createElement("div");
-    summaryWrap.className = "pds-payroll-summary";
-    summaryWrap.style.display = "grid";
-    summaryWrap.style.gridTemplateColumns = "repeat(auto-fit, minmax(190px, 1fr))";
-    summaryWrap.style.gap = "12px";
-    summaryWrap.style.marginTop = "14px";
-    root.appendChild(summaryWrap);
-
-    const list = document.createElement("div");
-    list.style.marginTop = "14px";
-    root.appendChild(list);
-
-    const metricCard = (label, value, hint = "") => {
-      const card = document.createElement("div");
-      card.className = "card pds-payroll-metric";
-      card.innerHTML = `
-        <div class="pds-payroll-label">${escapeHtml(label)}</div>
-        <div class="pds-payroll-value">${escapeHtml(value)}</div>
-        ${hint ? `<div class="hint">${escapeHtml(hint)}</div>` : ""}
-      `;
-      return card;
-    };
-
-    const monthIncludesDate = (monthVal, dateStr) => {
-      if (!monthVal) return true;
-      if (!dateStr) return false;
-      return String(dateStr).slice(0, 7) === monthVal;
-    };
-
-    const dateRangeIncludesDate = (startDate, endDate, dateStr) => {
-      const d = String(dateStr || "").slice(0, 10);
-      if (!d) return false;
-      if (startDate && d < startDate) return false;
-      if (endDate && d > endDate) return false;
-      return true;
-    };
-
-    const getPayrollPeriod = () => {
-      const monthVal = controls.querySelector("#pay_month")?.value || "";
-      const startDate = controls.querySelector("#pay_start")?.value || "";
-      const endDate = controls.querySelector("#pay_end")?.value || "";
-      const hasRange = !!(startDate || endDate);
-      const label = hasRange
-        ? `${startDate || "Start"} to ${endDate || "End"}`
-        : (monthVal || "Current");
-      return { monthVal, startDate, endDate, hasRange, label };
-    };
-
-    const calcHoursForCard = (t) => calcTimeHours(
-      t.start_time,
-      t.end_time,
-      !!t.lunch_taken,
-      t.lunch_start,
-      t.lunch_end
-    );
-
-    const dailyRegularHours = (hours) => Math.min(8, Math.max(0, hours));
-    const dailyOtHours = (hours) => Math.max(0, hours - 8);
-
-    function entryHoursBreakdown(entry) {
-      const worked = calcHoursForCard(entry);
-      const pto = entry && entry.use_pto ? getTimecardPtoHours(entry) : 0;
-      const holiday = entry && entry.is_holiday ? getTimecardHolidayHours(entry) : 0;
-      const doubleTime = getTimecardDoubleTimeHours(entry);
-      const regularBase = Math.max(0, worked - doubleTime);
-      const ot = dailyOtHours(regularBase);
-      const regular = Math.max(0, dailyRegularHours(regularBase));
-      const rollup = 0;
-      return {
-        worked,
-        regular,
-        ot,
-        doubleTime,
-        pto,
-        holiday,
-        rollup,
-        total: worked + pto + holiday,
-      };
-    }
-
-    function entriesBreakdown(entries) {
-      return entries.reduce((acc, t) => {
-        const b = entryHoursBreakdown(t);
-        acc.worked += b.worked;
-        acc.regular += b.regular;
-        acc.ot += b.ot;
-        acc.doubleTime += b.doubleTime;
-        acc.pto += b.pto;
-        acc.holiday += b.holiday;
-        acc.rollup += b.rollup;
-        acc.total += b.total;
-        return acc;
-      }, { worked: 0, regular: 0, ot: 0, doubleTime: 0, pto: 0, holiday: 0, rollup: 0, total: 0 });
-    }
-
-    async function payrollRollupDataForPeriod(period) {
-      const jobs = await apiListJobs({ limit: 5000, _ts: Date.now() }).catch(() => []);
-      const rows = [];
-      const totals = {};
-      const includeDate = (d) => {
-        const date = String(d || "");
-        if (!date) return false;
-        return period && period.hasRange
-          ? dateRangeIncludesDate(period.startDate, period.endDate, date)
-          : monthIncludesDate(period && period.monthVal, date);
-      };
-      jobs.forEach(j => {
-        formsOf(j).forEach(f => {
-          const doorType = String(f.door_type || f.doorType || "").trim().toLowerCase();
-          if (doorType !== "roll up") return;
-          const d = f.date || f.form_date || f.created_at || j.date || j.created_at || "";
-          if (!includeDate(d)) return;
-          const tech = String(f.technician_name || f.tech || f.technician || "Unassigned").trim() || "Unassigned";
-          const hrs = Math.max(0, Number(f.rollup_adjusted_hours ?? f.time_onsite_hours ?? f.hours ?? f.time ?? 0));
-          if (!totals[tech]) totals[tech] = 0;
-          totals[tech] += hrs;
-          rows.push({
-            date: d,
-            employee: tech,
-            customer: j.customer || j.customer_name || "",
-            address: j.street_address || j.address || "",
-            job_number: j.job_number || j.job || "",
-            door_location: f.door_location || "",
-            hours: hrs,
-          });
-        });
-      });
-      return { rows, totals, total: Object.values(totals).reduce((sum, v) => sum + Number(v || 0), 0) };
-    }
-
-    function approvedPtoHoursForEmployee(emp, approvedPto, approvedTimecards) {
-      const timeoffHours = approvedPto
-        .filter(t => employeeNameOfItem(t) === emp && !!t.use_pto)
-        .reduce((sum, t) => sum + ptoHoursFromItem(t), 0);
-      const tcHours = approvedTimecards
-        .filter(t => employeeNameOfItem(t) === emp && !!t.use_pto)
-        .reduce((sum, t) => sum + ptoHoursFromItem(t), 0);
-      return timeoffHours + tcHours;
-    }
-
-    function buildCrewCsv(monthVal, filtered, approvedPto, rollupTotals = {}) {
-      const employees = {};
-      filtered.forEach(t => {
-        const emp = employeeNameOfItem(t);
-        if (!emp) return;
-        if (!employees[emp]) employees[emp] = [];
-        employees[emp].push(t);
-      });
-      let csv = "Employee,Period,Total Hours,Hours Worked,Regular Hours,OT Hours,Double Time Hours,Holiday Hours,PTO Bank,PTO Accrual Rate,PTO Used,PTO Remaining,Roll Up Hours,Approved Cards,Pending Cards\n";
-      Object.keys(employees).sort((a,b)=>a.localeCompare(b)).forEach(emp => {
-        const entries = employees[emp];
-        const breakdown = entriesBreakdown(entries);
-        const approvedCards = entries.filter(t => !!t.supervisor_approved).length;
-        const pendingCards = entries.filter(t => !t.supervisor_approved).length;
-        const ptoBank = getPtoBankHours(emp);
-        const ptoUsed = approvedPtoHoursForEmployee(emp, approvedPto, entries.filter(t => !!t.supervisor_approved));
-        const ptoRemaining = ptoBank - ptoUsed;
-        const accrualRate = getPtoAccrualRate(emp);
-        const rollupHours = Number(rollupTotals[emp] || 0);
-        csv += `${emp},${monthVal || ""},${breakdown.total.toFixed(2)},${breakdown.worked.toFixed(2)},${breakdown.regular.toFixed(2)},${breakdown.ot.toFixed(2)},${breakdown.doubleTime.toFixed(2)},${breakdown.holiday.toFixed(2)},${ptoBank.toFixed(2)},${accrualRate.toFixed(2)},${ptoUsed.toFixed(2)},${ptoRemaining.toFixed(2)},${rollupHours.toFixed(2)},${approvedCards},${pendingCards}\n`;
-      });
-      return csv;
-    }
-
-    function downloadCsv(filename, csv) {
-      const blob = new Blob(["\ufeff" + String(csv || "")], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename || "export.csv";
-      a.style.display = "none";
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        try { document.body.removeChild(a); } catch (e) {}
-        try { URL.revokeObjectURL(url); } catch (e) {}
-      }, 500);
-    }
-
-    async function openTechBreakdown(emp, entries, period, approvedPto, rollupHours = 0, rollupRows = []) {
-      const timeoffItems = await apiListTimeOff({ employee_name: emp, limit: 500 }).catch(() => []);
-      const monthVal = period && period.monthVal ? period.monthVal : "";
-      const monthTimeoff = timeoffItems.filter(t => {
-        const d = itemDateOf(t);
-        return period && period.hasRange ? dateRangeIncludesDate(period.startDate, period.endDate, d) : monthIncludesDate(monthVal, d);
-      });
-
-      openDrawer(`${emp} Payroll Breakdown`, (drawerBody, overlay) => {
-        const wrap = document.createElement("div");
-        wrap.className = "card";
-        wrap.innerHTML = `<h3>${escapeHtml(emp)}</h3><div class="hint">${escapeHtml((period && period.label) || monthVal || "Current Month")}</div>`;
-
-        const buttonRow = document.createElement("div");
-        buttonRow.style.display = "flex";
-        buttonRow.style.gap = "8px";
-        buttonRow.style.marginTop = "12px";
-        buttonRow.style.flexWrap = "wrap";
-
-        const exportEmpBtn = document.createElement("button");
-        exportEmpBtn.className = "btn btn-orange";
-        exportEmpBtn.textContent = "Export Employee Report";
-        exportEmpBtn.addEventListener("click", () => {
-          const breakdown = entriesBreakdown(entries);
-          const ptoBank = getPtoBankHours(emp);
-          const ptoUsed = approvedPtoHoursForEmployee(emp, approvedPto, entries.filter(t => !!t.supervisor_approved));
-          const ptoRemaining = ptoBank - ptoUsed;
-          const otBank = getOtBankHours(emp);
-          const otTotal = breakdown.ot + otBank;
-          let csv = "Employee,Period,Total Hours,Hours Worked,Regular Hours,OT Hours,Double Time Hours,Holiday Hours,PTO Bank,PTO Accrual Rate,PTO Used,PTO Remaining,Roll Up Hours\n";
-          csv += `${emp},${monthVal || ""},${breakdown.total.toFixed(2)},${breakdown.worked.toFixed(2)},${breakdown.regular.toFixed(2)},${breakdown.ot.toFixed(2)},${breakdown.doubleTime.toFixed(2)},${breakdown.holiday.toFixed(2)},${ptoBank.toFixed(2)},${getPtoAccrualRate(emp).toFixed(2)},${ptoUsed.toFixed(2)},${ptoRemaining.toFixed(2)},${Number(rollupHours || 0).toFixed(2)}\n\n`;
-          csv += "Date,Time Range,Total Hours,Worked Hours,Regular Hours,OT Hours,Double Time Hours,Holiday Hours,PTO Used,PTO Hours,Approved,Notes\n";
-          entries.slice().sort((a,b)=>String(itemDateOf(a)).localeCompare(String(itemDateOf(b)))).forEach(t => {
-            const b = entryHoursBreakdown(t);
-            csv += `${itemDateOf(t)},${formatTimeRange12(t.start_time, t.end_time)},${b.total.toFixed(2)},${b.worked.toFixed(2)},${b.regular.toFixed(2)},${b.ot.toFixed(2)},${b.doubleTime.toFixed(2)},${b.holiday.toFixed(2)},${t.use_pto ? "YES":"NO"},${Number(t.pto_hours || 0).toFixed(2)},${t.supervisor_approved ? "YES":"NO"},"${String(t.notes || "").replace(/"/g,'""')}"\n`;
-          });
-          csv += "\nRoll Up Detail From Data Center\n";
-          csv += "Date,Customer,Address,Job Number,Door Location,Hours\n";
-          rollupRows.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))).forEach(r => {
-            const esc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
-            csv += [esc(r.date), esc(r.customer), esc(r.address), esc(r.job_number), esc(r.door_location), Number(r.hours || 0).toFixed(2)].join(",") + "\n";
-          });
-          downloadCsv(`${emp.replace(/\s+/g, "_").toLowerCase()}_payroll_report.csv`, csv);
-        });
-
-        const ptoBankBtn = document.createElement("button");
-        ptoBankBtn.className = "btn";
-        ptoBankBtn.textContent = "PTO Bank";
-        ptoBankBtn.addEventListener("click", () => {
-          const current = getPtoBankHours(emp);
-          const next = prompt(`Enter PTO hours available for ${emp}:`, String(current.toFixed(2)));
-          if (next === null) return;
-          const val = Number(next || 0);
-          if (Number.isNaN(val)) return alert("Enter a valid PTO hour amount.");
-          setPtoBankHours(emp, val);
-          if (overlay && overlay.remove) overlay.remove();
-          refresh();
-        });
-
-        const ptoAccrualBtn = document.createElement("button");
-        ptoAccrualBtn.className = "btn";
-        ptoAccrualBtn.textContent = "PTO Accrual";
-        ptoAccrualBtn.addEventListener("click", () => {
-          const current = getPtoAccrualRate(emp);
-          const next = prompt(`Enter PTO accrual hours per pay period for ${emp}:`, String(current.toFixed(2)));
-          if (next === null) return;
-          const val = Number(next || 0);
-          if (Number.isNaN(val)) return alert("Enter a valid PTO accrual rate.");
-          setPtoAccrualRate(emp, val);
-          if (overlay && overlay.remove) overlay.remove();
-          refresh();
-        });
-
-        const applyAccrualBtn = document.createElement("button");
-        applyAccrualBtn.className = "btn";
-        applyAccrualBtn.textContent = "Apply PTO Accrual";
-        applyAccrualBtn.addEventListener("click", () => {
-          const added = addPtoAccrualToBank(emp);
-          if (!added) return alert("Set a PTO accrual rate first.");
-          if (overlay && overlay.remove) overlay.remove();
-          refresh();
-        });
-
-        const otBankBtn = document.createElement("button");
-        otBankBtn.className = "btn";
-        otBankBtn.textContent = "Manual OT Adj";
-        otBankBtn.addEventListener("click", () => {
-          const current = getOtBankHours(emp);
-          const next = prompt(`Enter manual OT adjustment hours for ${emp}:`, String(current.toFixed(2)));
-          if (next === null) return;
-          const val = Number(next || 0);
-          if (Number.isNaN(val)) return alert("Enter a valid OT adjustment.");
-          setOtBankHours(emp, val);
-          if (overlay && overlay.remove) overlay.remove();
-          refresh();
-        });
-
-        buttonRow.appendChild(exportEmpBtn);
-        buttonRow.appendChild(ptoBankBtn);
-        buttonRow.appendChild(ptoAccrualBtn);
-        buttonRow.appendChild(applyAccrualBtn);
-        buttonRow.appendChild(otBankBtn);
-        wrap.appendChild(buttonRow);
-
-        const totals = document.createElement("div");
-        totals.style.display = "grid";
-        totals.style.gridTemplateColumns = "repeat(auto-fit, minmax(150px, 1fr))";
-        totals.style.gap = "10px";
-        totals.style.marginTop = "12px";
-
-        const breakdown = entriesBreakdown(entries);
-        const approvedCount = entries.filter(t => !!t.supervisor_approved).length;
-        const pendingCount = entries.filter(t => !t.supervisor_approved).length;
-        const ptoUsed = approvedPtoHoursForEmployee(emp, approvedPto, entries.filter(t => !!t.supervisor_approved));
-        const ptoBank = getPtoBankHours(emp);
-        const ptoRemaining = ptoBank - ptoUsed;
-        const otBank = getOtBankHours(emp);
-        const otTotal = breakdown.ot + otBank;
-
-        [
-          metricCard("Total Hours", breakdown.total.toFixed(2), "Worked + PTO + holiday"),
-          metricCard("Worked", breakdown.worked.toFixed(2)),
-          metricCard("Regular", breakdown.regular.toFixed(2), "Up to 8 per day"),
-          metricCard("OT", breakdown.ot.toFixed(2), "Over 8 per day"),
-          metricCard("Double Time", breakdown.doubleTime.toFixed(2)),
-          metricCard("Holiday", breakdown.holiday.toFixed(2)),
-          metricCard("Roll Up Hours", Number(rollupHours || 0).toFixed(2), "From Roll Up Data Center"),
-          metricCard("Manual OT Adj", otBank.toFixed(2)),
-          metricCard("OT Total", otTotal.toFixed(2)),
-          metricCard("Approved", `${approvedCount}/${entries.length}`),
-          metricCard("Pending", String(pendingCount)),
-          metricCard("PTO Bank", ptoBank.toFixed(2)),
-          metricCard("PTO Accrual", getPtoAccrualRate(emp).toFixed(2), "Per pay period"),
-          metricCard("PTO Used", ptoUsed.toFixed(2)),
-          metricCard("PTO Remaining", ptoRemaining.toFixed(2)),
-        ].forEach(c => totals.appendChild(c));
-        wrap.appendChild(totals);
-
-        const rows = document.createElement("div");
-        rows.style.display = "grid";
-        rows.style.gap = "8px";
-        rows.style.marginTop = "12px";
-
-        if (!entries.length) {
-          rows.innerHTML = `<div class="hint">No time cards for this month.</div>`;
-        } else {
-          entries.slice().sort((a,b)=>String(itemDateOf(b)).localeCompare(String(itemDateOf(a)))).forEach(t => {
-            const b = entryHoursBreakdown(t);
-            const row = document.createElement("div");
-            row.className = "jobrow";
-            row.innerHTML = `<div class="jobrow-top"><div class="jobrow-name">${escapeHtml(formatDisplayDate(itemDateOf(t)) || "")}</div><div class="hint">${b.worked.toFixed(2)} hrs</div></div><div class="jobrow-addr">${escapeHtml(formatTimeRange12(t.start_time, t.end_time))}${t.notes ? ` - ${escapeHtml(t.notes)}` : ""}</div><div class="hint" style="margin-top:6px;">Total ${b.total.toFixed(2)} | Regular ${b.regular.toFixed(2)} | OT ${b.ot.toFixed(2)} | DT ${b.doubleTime.toFixed(2)} | Holiday ${b.holiday.toFixed(2)}${t.supervisor_approved ? ' - Supervisor Approved' : ' - Awaiting Approval'}${t.use_pto ? ` - PTO ${escapeHtml(String(Number(t.pto_hours || 0).toFixed(2)))} hrs` : ''}</div>`;
-            const actions = document.createElement("div");
-            actions.style.display = "flex";
-            actions.style.gap = "8px";
-            actions.style.marginTop = "8px";
-
-            const viewBtn = document.createElement("button");
-            viewBtn.className = "btn";
-            viewBtn.textContent = "View Timecard";
-            viewBtn.addEventListener("click", (e) => { e.stopPropagation(); openTimecardEditor(t, refresh); });
-
-            const approveBtn = document.createElement("button");
-            approveBtn.className = t.supervisor_approved ? "btn btn-orange" : "btn";
-            approveBtn.textContent = t.supervisor_approved ? "Supervisor Approved" : "Supervisor Approval";
-            approveBtn.addEventListener("click", async (e) => {
-              e.stopPropagation();
-              try {
-                const payload = { ...t, supervisor_approved: !t.supervisor_approved, supervisor_approved_at: !t.supervisor_approved ? new Date().toISOString() : "" };
-                await fetchJSON(`/timecards/${t.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-                const updatedEntries = entries.map(entry => entry.id === t.id ? { ...entry, supervisor_approved: payload.supervisor_approved, supervisor_approved_at: payload.supervisor_approved_at } : entry);
-                if (overlay && overlay.remove) overlay.remove();
-                await refresh();
-                openTechBreakdown(emp, updatedEntries, period, approvedPto, rollupHours, rollupRows);
-              } catch (e2) {
-                alert(e2.message || String(e2));
-              }
-            });
-
-            actions.appendChild(viewBtn);
-            actions.appendChild(approveBtn);
-            row.appendChild(actions);
-            if (t.entered_by_name && t.entered_by_name !== t.technician_name) {
-            const by = document.createElement("div");
-            by.className = "hint";
-            by.textContent = "Entered by " + t.entered_by_name;
-            row.append(by);
-          }
-          if(t.linked_timeoff_id){
-            row.append(window.PDSCalendarTasks.btn('View time off',renderTimeOffView));
-          }else row.addEventListener("click", () => openTimecardEditor(t, refresh));
-            rows.appendChild(row);
-          });
-        }
-        wrap.appendChild(rows);
-        drawerBody.appendChild(wrap);
-
-        const rollupCard = document.createElement("div");
-        rollupCard.className = "card";
-        rollupCard.style.marginTop = "12px";
-        rollupCard.innerHTML = `<h3>Roll Up Detail</h3><div class="hint">Pulled from Completion Forms / Data Center Roll Up, not manual timecard entry.</div>`;
-        const rollRows = document.createElement("div");
-        rollRows.style.display = "grid";
-        rollRows.style.gap = "8px";
-        rollRows.style.marginTop = "10px";
-        if (!rollupRows.length) {
-          rollRows.innerHTML = `<div class="hint">No roll up completion forms found for this pay period.</div>`;
-        } else {
-          rollupRows.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(r => {
-            const row = document.createElement("div");
-            row.className = "jobrow";
-            row.innerHTML = `<div class="jobrow-top"><div class="jobrow-name">${escapeHtml(formatDisplayDate(r.date) || "")}</div><div class="hint">${Number(r.hours || 0).toFixed(2)} hrs</div></div><div class="jobrow-addr">${escapeHtml(r.customer || "")}${r.job_number ? ` - Job #${escapeHtml(r.job_number)}` : ""}${r.door_location ? ` - ${escapeHtml(r.door_location)}` : ""}</div><div class="hint" style="margin-top:6px;">${escapeHtml(r.address || "")}</div>`;
-            rollRows.appendChild(row);
-          });
-        }
-        rollupCard.appendChild(rollRows);
-        drawerBody.appendChild(rollupCard);
-
-        const ptoCard = document.createElement("div");
-        ptoCard.className = "card";
-        ptoCard.style.marginTop = "12px";
-        ptoCard.innerHTML = `<h3>PTO / Time Off</h3>`;
-        const ptoRows = document.createElement("div");
-        ptoRows.style.display = "grid";
-        ptoRows.style.gap = "8px";
-        ptoRows.style.marginTop = "10px";
-        if (!monthTimeoff.length) {
-          ptoRows.innerHTML = `<div class="hint">No time off entries for this month.</div>`;
-        } else {
-          monthTimeoff.slice().sort((a,b)=>String(itemDateOf(b)).localeCompare(String(itemDateOf(a)))).forEach(t => {
-            const row = document.createElement("div");
-            row.className = "jobrow";
-            row.innerHTML = `<div class="jobrow-top"><div class="jobrow-name">${escapeHtml(formatDisplayDate(itemDateOf(t)) || "")}</div><div class="hint">${escapeHtml(t.status || "")}</div></div><div class="jobrow-addr">${escapeHtml(t.kind || "Time Off")}${t.use_pto ? ` - PTO ${escapeHtml(String(Number(t.pto_hours || 0).toFixed(2)))} hrs` : ''}${t.reason ? ` - ${escapeHtml(t.reason)}` : ""}</div>`;
-            ptoRows.appendChild(row);
-          });
-        }
-        ptoCard.appendChild(ptoRows);
-        drawerBody.appendChild(ptoCard);
-      });
-    }
-
-    async function refresh() {
-      await ensureSharedSettingsLoaded();
-      const items = await apiListTimecards({ limit: 5000 }).catch(() => []);
-      const timeoff = await apiListTimeOff({ limit: 500 }).catch(() => []);
-      const period = getPayrollPeriod();
-      const monthVal = period.monthVal;
-
-      const filtered = period.hasRange
-        ? items.filter(t => dateRangeIncludesDate(period.startDate, period.endDate, itemDateOf(t)))
-        : (monthVal ? items.filter(t => monthIncludesDate(monthVal, itemDateOf(t))) : items.slice());
-      const employees = {};
-      filtered.forEach(t => {
-        const emp = employeeNameOfItem(t);
-        if (!emp) return;
-        if (!employees[emp]) employees[emp] = [];
-        employees[emp].push(t);
-      });
-
-      const monthPto = period.hasRange
-        ? timeoff.filter(t => dateRangeIncludesDate(period.startDate, period.endDate, itemDateOf(t)))
-        : (monthVal ? timeoff.filter(t => monthIncludesDate(monthVal, itemDateOf(t))) : timeoff.slice());
-      const approvedPto = monthPto.filter(t => String(t.status || "").toLowerCase() === "approved");
-      const rollupData = await payrollRollupDataForPeriod(period);
-      const rollupTotals = rollupData.totals || {};
-      const rollupRows = rollupData.rows || [];
-
-      const allBreakdowns = Object.values(employees).map(entriesBreakdown);
-      const totalHours = allBreakdowns.reduce((sum, b) => sum + b.worked, 0);
-      const totalRegular = allBreakdowns.reduce((sum, b) => sum + b.regular, 0);
-      const totalOTWorked = allBreakdowns.reduce((sum, b) => sum + b.ot, 0);
-      const totalDoubleTime = allBreakdowns.reduce((sum, b) => sum + b.doubleTime, 0);
-      const totalHoliday = allBreakdowns.reduce((sum, b) => sum + b.holiday, 0);
-      const totalRollup = Number(rollupData.total || 0);
-      const totalPayrollHours = allBreakdowns.reduce((sum, b) => sum + b.total, 0);
-      const totalOTBank = Object.keys(employees).reduce((sum, emp) => sum + getOtBankHours(emp), 0);
-      const totalOT = totalOTWorked + totalOTBank;
-      const totalPtoBank = Object.keys(employees).reduce((sum, emp) => sum + getPtoBankHours(emp), 0);
-      const totalPtoUsed = Object.keys(employees).reduce((sum, emp) => sum + approvedPtoHoursForEmployee(emp, approvedPto, (employees[emp] || []).filter(t => !!t.supervisor_approved)), 0);
-      const totalPtoRemaining = totalPtoBank - totalPtoUsed;
-      const timecardEmployeeCount = Object.keys(employees).length;
-      Object.keys(rollupTotals).forEach(emp => { if (emp && !employees[emp]) employees[emp] = []; });
-      const uniqueEmployees = Object.keys(employees);
-      const totalDaysOff = approvedPto.length;
-      const pendingCards = filtered.filter(t => !t.supervisor_approved).length;
-      const approvedCards = filtered.filter(t => !!t.supervisor_approved).length;
-      const approvalRate = filtered.length ? Math.round((approvedCards / filtered.length) * 100) : 0;
-
-      exportBtn.onclick = () => {
-        const csv = buildCrewCsv(period.label, filtered, approvedPto, rollupTotals);
-        downloadCsv("payroll_report.csv", csv);
-      };
-
-      summaryWrap.innerHTML = "";
-      [
-        metricCard("Employees", String(timecardEmployeeCount), "With timecards"),
-        metricCard("Total Hours", totalPayrollHours.toFixed(2), "Worked + PTO + holiday"),
-        metricCard("Hours Worked", totalHours.toFixed(2), period.label),
-        metricCard("Regular Hours", totalRegular.toFixed(2), "Up to 8 per day"),
-        metricCard("OT Hours", totalOT.toFixed(2), `Worked ${totalOTWorked.toFixed(2)} + Manual Adj ${totalOTBank.toFixed(2)}`),
-        metricCard("Double Time", totalDoubleTime.toFixed(2), "Manual DT"),
-        metricCard("Holiday Hours", totalHoliday.toFixed(2), "Timecard holiday"),
-        metricCard("Roll Up Hours", totalRollup.toFixed(2), "From Data Center Roll Up"),
-        metricCard("PTO Bank", totalPtoBank.toFixed(2), "Entered in payroll"),
-        metricCard("PTO Used", totalPtoUsed.toFixed(2), "Approved PTO only"),
-        metricCard("PTO Remaining", totalPtoRemaining.toFixed(2), "Bank minus used"),
-        metricCard("Days Off", String(totalDaysOff), "Approved entries"),
-        metricCard("Cards Pending", String(pendingCards), "Awaiting approval"),
-        metricCard("Approval Rate", `${approvalRate}%`, `${approvedCards}/${filtered.length || 0} approved`),
-      ].forEach(c => summaryWrap.appendChild(c));
-
-      list.innerHTML = "";
-      if (!uniqueEmployees.length) {
-        list.innerHTML = `<div class="card"><div class="hint">No employee totals found for this month.</div></div>`;
-        return;
-      }
-
-      const rows = document.createElement("div");
-      rows.style.display = "grid";
-      rows.style.gap = "10px";
-
-      uniqueEmployees.sort((a,b)=>a.localeCompare(b)).forEach(emp => {
-        const entries = employees[emp] || [];
-        const breakdown = entriesBreakdown(entries);
-        const empApproved = entries.filter(t => !!t.supervisor_approved).length;
-        const empPending = entries.filter(t => !t.supervisor_approved).length;
-        const empPtoItems = approvedPto.filter(t => employeeNameOfItem(t) === emp);
-        const empDaysOff = empPtoItems.length;
-        const empPtoBank = getPtoBankHours(emp);
-        const empPtoUsed = approvedPtoHoursForEmployee(emp, approvedPto, entries.filter(t => !!t.supervisor_approved));
-        const empPtoRemaining = empPtoBank - empPtoUsed;
-        const empOtBank = getOtBankHours(emp);
-        const empOtTotal = breakdown.ot + empOtBank;
-        const empAccrualRate = getPtoAccrualRate(emp);
-        const empRollup = Number(rollupTotals[emp] || 0);
-        const latest = entries.slice().sort((a,b)=>String(itemDateOf(b)).localeCompare(String(itemDateOf(a))))[0] || null;
-        const lastCardLabel = latest ? (formatDisplayDate(itemDateOf(latest)) || "—") : "—";
-
-        const row = document.createElement("div");
-        row.className = "jobrow";
-        row.innerHTML = `
-          <div class="jobrow-top">
-            <div class="jobrow-name">${escapeHtml(emp)}</div>
-            <div class="hint">${breakdown.total.toFixed(2)} total hrs</div>
-          </div>
-          <div class="jobrow-addr">Worked ${breakdown.worked.toFixed(2)} | Regular ${breakdown.regular.toFixed(2)} | OT ${breakdown.ot.toFixed(2)} | DT ${breakdown.doubleTime.toFixed(2)} | Holiday ${breakdown.holiday.toFixed(2)} | Roll Up ${empRollup.toFixed(2)} | PTO Remaining ${empPtoRemaining.toFixed(2)} | PTO Accrual ${empAccrualRate.toFixed(2)}</div>
-          <div class="hint" style="margin-top:6px;">Approved ${empApproved}/${entries.length} | Pending ${empPending} | Days Off ${empDaysOff} | Last card: ${escapeHtml(lastCardLabel)}</div>
-        `;
-        row.addEventListener("click", () => openTechBreakdown(emp, entries, period, approvedPto, empRollup, rollupRows.filter(r => r.employee === emp)));
-        rows.appendChild(row);
-      });
-
-      list.appendChild(rows);
-    }
-
-    const monthInput = controls.querySelector("#pay_month");
-    const startInput = controls.querySelector("#pay_start");
-    const endInput = controls.querySelector("#pay_end");
-    if (monthInput) {
-      const now = new Date();
-      monthInput.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2, "0")}`;
-      monthInput.addEventListener("change", refresh);
-    }
-    if (startInput) startInput.addEventListener("change", refresh);
-    if (endInput) endInput.addEventListener("change", refresh);
-
-    (host||workspaceBody).replaceChildren(root);
-    refresh();
+    window.PDSPayroll.mount(host||workspaceBody,{
+      api:fetchJSON, drawer:window.PDSOfficePanels, editCard:openTimecardEditor, download:downloadFile, initialMonth,
+      saveCard:card=>apiUpdateTimecard(card.id,{...card,supervisor_approved:!card.supervisor_approved,
+        supervisor_approved_at:card.supervisor_approved?"":new Date().toISOString()}),
+      lock:async()=>{await fetchJSON("/pds-office-reports/lock",{method:"POST"});SHARED_SETTINGS_CACHE={};renderDataCenterView();}
+    });
   }
 
   function renderDataCenterView(initialTab, initialPeriod = {}) {
@@ -16433,7 +15852,7 @@ return;
       const estimates = monthDocs.filter(d => d.type === "estimate");
       const invoices = monthDocs.filter(d => d.type === "invoice");
       const onsiteHours = forms.reduce((sum, f) => sum + Number(f.time_onsite_hours || 0), 0);
-      const tcHours = monthTimecards.reduce((sum, t) => sum + calcTimeHours(t.start_time, t.end_time, !!t.lunch_taken, t.lunch_start, t.lunch_end), 0);
+      const tcHours = monthTimecards.reduce((sum,t)=>sum+(t.worked_hours ?? calcTimeHours(t.start_time,t.end_time,!!t.lunch_taken,t.lunch_start,t.lunch_end)),0);
       const techMap = {};
       forms.forEach(f => { const tech = f.technician_name || "Unassigned"; techMap[tech] = (techMap[tech] || 0) + Number(f.time_onsite_hours || 0); });
       monthTimecards.forEach(t => { const tech = t.technician_name || t.employee_name || t.employee || "Unassigned"; techMap[tech] = (techMap[tech] || 0) + calcTimeHours(t.start_time, t.end_time, !!t.lunch_taken, t.lunch_start, t.lunch_end); });
@@ -16442,6 +15861,13 @@ return;
       [["Jobs Created", monthJobs.length],["Sales Leads", leads.length],["Dispatch", dispatch.length],["Quote Sent", estimates.length],["Completed", completed.length],["Estimates", estimates.length],["Invoices", invoices.length],["Onsite Hours", onsiteHours.toFixed(2)],["Timecard Hours", tcHours.toFixed(2)]].forEach(([label,val]) => {
         const c = document.createElement("div"); c.className = "card"; c.innerHTML = `<div class="label">${label}</div><div style="font-size:28px; font-weight:1000; margin-top:6px;">${val}</div><div class="hint" style="margin-top:6px;">${monthPretty(currentMonth)}</div>`; statGrid.appendChild(c);
       });
+      const payrollTab=tabs.querySelector('[data-tab=payroll]');
+      if(payrollTab){
+        const payrollReport=document.createElement('button');payrollReport.type='button';payrollReport.className='pay-tile';
+        const title=document.createElement('strong');title.textContent='Payroll report';
+        const period=document.createElement('span');period.textContent=monthPretty(currentMonth);
+        payrollReport.append(title,period);payrollReport.onclick=()=>payrollTab.click();statGrid.append(payrollReport);
+      }
       body.appendChild(statGrid);
 
       const approved = monthJobs.filter(j => isApprovedEstimateJob(j, month));
@@ -16505,7 +15931,7 @@ return;
       let report;
       try{
         // Keep the existing payroll profiles and monthly hour calculations.
-        await ensureSharedSettingsLoaded();
+        await apiGetSharedSettings();
         report=await fetchJSON('/pds-office-reports/rollup?month='+encodeURIComponent(expectedMonth));
       }catch(error){if(activeTab==='rollup' && body.isConnected)body.textContent='Could not open Roll Up Data. '+error.message;return;}
       const {month,jobs:allJobsForRollups,timecards:monthTimecards}=report;
@@ -16617,40 +16043,19 @@ return;
       body.appendChild(exportBtn);
 
       const summaryWrap = document.createElement("div");
-      summaryWrap.style.display = "grid";
-      summaryWrap.style.gridTemplateColumns = "repeat(auto-fit, minmax(180px, 1fr))";
-      summaryWrap.style.gap = "12px";
-      summaryWrap.style.margin = "14px 0";
-
-      const metricCard = (label, value, hint = "") => {
-        const card = document.createElement("div");
-        card.className = "card";
-        card.style.padding = "14px";
-        card.innerHTML = `
-          <div style="font-size:12px;font-weight:800;opacity: ""}</div>
-          <div style="font-size:30px;font-weight:900;line-height:1;">${escapeHtml(value)}</div>
-          <div class="hint" style="margin-top:6px;">${escapeHtml(hint)}</div>
-        `;
-        return card;
-      };
-
-      [
-        metricCard("Roll Up Jobs", String(totalJobs), monthPretty(currentMonth)),
-        metricCard("Entries", String(detailRows.length), "Logged roll up entries"),
-        metricCard("Total Hours", totalHours.toFixed(2), "All technicians"),
-        metricCard("Technicians", String(uniqueTechs), "With roll up hours"),
-        metricCard("Total Cost", totalCost.toFixed(2), "Hours × wage"),
-      ].forEach(c => summaryWrap.appendChild(c));
+      summaryWrap.className="rollup-summary";
+      for(const [label,value] of [["Roll Up jobs",totalJobs],["Entries",detailRows.length],["Total hours",totalHours.toFixed(2)],
+                                ["Technicians",uniqueTechs],["Total cost",totalCost.toLocaleString("en-US",{style:"currency",currency:"USD"})]]){
+        const card=document.createElement("div");card.className="rollup-stat";
+        const title=document.createElement("span"),amount=document.createElement("strong");
+        title.textContent=label;amount.textContent=value;card.append(title,amount);summaryWrap.append(card);
+      }
       body.appendChild(summaryWrap);
-
-      const layout = document.createElement("div");
-      layout.style.display = "grid";
-      layout.style.gridTemplateColumns = "1.35fr 1fr";
-      layout.style.gap = "14px";
+      const layout = document.createElement("div");layout.className="rollup-layout";
 
       const leftCard = document.createElement("div");
       leftCard.className = "card";
-      leftCard.innerHTML = `<h3>Roll Up Log</h3><div class="hint">${totalJobs} jobs | ${detailRows.length} entries | ${totalHours.toFixed(2)} hrs</div>`;
+      leftCard.innerHTML = `<h3>Roll Up Log</h3>`;
 
       const leftList = document.createElement("div");
       leftList.style.marginTop = "12px";
@@ -16725,15 +16130,14 @@ return;
           const editBtn = document.createElement("button");
           editBtn.className = "btn";
           editBtn.textContent = "Edit Wage";
-          editBtn.addEventListener("click", (e) => {
+          editBtn.addEventListener("click", e => {
             e.stopPropagation();
-            const effectiveMonth = monthKey(currentMonth);
-            const wage = prompt(`Hourly wage for ${tech} effective ${monthPretty(currentMonth)} and forward:`, String(Number(prof.wage || 0).toFixed(2)));
-            if (wage === null) return;
-            const wageNum = Number(wage || 0);
-            if (Number.isNaN(wageNum)) return alert("Enter a valid wage.");
-            setRollupProfile(tech, wageNum, 1, effectiveMonth);
-            renderActiveTab();
+            const settings=SHARED_SETTINGS_CACHE;
+            const name=Object.keys(getRollupProfileMap()).find(k=>k===tech) ||
+              Object.keys(getRollupProfileMap()).find(k=>k.trim().toLowerCase()===tech.trim().toLowerCase()) || tech;
+            window.PDSPayroll.wageEditor({drawer:window.PDSOfficePanels,api:fetchJSON,month:monthKey(currentMonth),source:"rollup",
+              person:{name,rate:prof.wage,profile:getRollupProfileMap()[name]||{},settings:settings.payroll_history?.[name]||{},
+                revision:settings.revisions?.[name]||settings.empty_revision},saved:renderActiveTab});
           });
 
           const exportTechBtn = document.createElement("button");
@@ -17105,7 +16509,7 @@ return;
         return;
       }
       const pay=tabs.querySelector('[data-tab=payroll]');if(pay)pay.className=activeTab==='payroll'?'btn btn-orange':'btn';
-      if(activeTab==='payroll')return renderPayrollView(true,body);
+      if(activeTab==='payroll')return renderPayrollView(true,body,monthKey(currentMonth));
       if(activeTab==="tax")return window.PdsSalesTax.mount(body,fetchJSON,monthKey(currentMonth),()=>ensurePdsOfficeReportPin("Sales Tax"),initialPeriod,unlockReportsAccounting,currentUser?.role==="office_admin");
        if (activeTab==="rollup") return renderRollUpTab(); if (activeTab==="estimator") return renderEstimatorTab(); return renderDashboardTab(); }
     btnDashboard.addEventListener("click",()=>{activeTab="dashboard";renderActiveTab();});
@@ -17834,7 +17238,7 @@ function renderEmployeesView(fromAccounting=false) {
           top.appendChild(pill);
           const meta = document.createElement("div");
           meta.className = "jobrow-addr";
-          meta.textContent = `${e.phone || ""}${e.email ? ` - ${e.email}` : ""}${e.name ? ` - PTO Accrual: ${getPtoAccrualRate(e.name).toFixed(2)} hrs/pay period` : ""}`;
+          meta.textContent = `${e.phone || ""}${e.email ? ` - ${e.email}` : ""}`;
           const a = document.createElement("div");
           a.style.display = "flex";
           a.style.gap = "8px";
@@ -17871,13 +17275,17 @@ function renderEmployeesView(fromAccounting=false) {
           ptoAccrual.className = "btn";
           ptoAccrual.textContent = "PTO Accrual";
           ptoAccrual.addEventListener("click", async () => {
-            const current = getPtoAccrualRate(e.name);
-            const next = prompt(`PTO accrual hours per pay period for ${e.name}:`, String(current.toFixed(2)));
-            if (next === null) return;
-            const val = Number(next || 0);
-            if (Number.isNaN(val)) return alert("Enter a valid PTO accrual rate.");
-            setPtoAccrualRate(e.name, val);
-            await refresh();
+            if(!await ensurePdsOfficeReportPin("PTO accrual"))return;
+            try{
+              const settings=await apiGetSharedSettings();
+              const rate=settings.pto_accrual_rates?.[e.name] || 0;
+              const next=prompt("PTO hours credited on the 1st and 15th for "+e.name+":",String(rate));
+              if(next===null)return;
+              const value=Number(next);
+              if(!Number.isFinite(value) || value<0)return alert("Enter valid accrual hours.");
+              await updatePayrollSetting(e.name,"accrual",value,yyyyMmDd(new Date()),settings);
+              await refresh();
+            }catch(err){alert(err.message);}
           });
 
           const del = document.createElement("button");
@@ -20530,8 +19938,13 @@ function openEstimateDrawer(job, container = null, ctx = null) {
   function renderPdsJobLog(back=renderEstimatePage,backLabel='← Business Hub'){
     setNavActive(primaryEstimateNav);setActiveChip('Office Flow');setWorkspace('Job Log');clearWorkspaceActions();
     const refresh=window.PdsJobLog.mount(workspaceBody,{api:fetchJSON,back,backLabel,
-      job:(id,reload)=>window.PDSOfficePanels('Dispatch ticket',async body=>{
-        try{const full=await apiGetJob(id);if(body.isConnected)renderJobDetails(body,full,{afterSave:reload,afterDelete:reload});}
+      newJob:(reload,reserved)=>openDispatchIntake(yyyyMmDd(new Date()),"Dispatch",reload,reserved),
+      job:(id,reload,edit=false)=>window.PDSOfficePanels('Dispatch ticket',async body=>{
+        try{const full=await apiGetJob(id);if(body.isConnected){
+          const context={afterSave:reload,afterDelete:reload};
+          renderJobDetails(body,full,context);
+          if(edit)openEditJob(full,body,context);
+        }}
         catch(e){body.textContent=e.message;}
       }),
       directory:(field,id,customerId)=>window.PDSOfficePanels(field==='customer'?'Customer':'Contact',async body=>{

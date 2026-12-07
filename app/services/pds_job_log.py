@@ -102,7 +102,7 @@ def live_snapshot(entry, job):
 def entries(data, month):
     jobs = {job["id"]: job for job in data["jobs"] if job.get("id")}
     groups = {}
-    for entry in data.get("job_log", {}).values():
+    for record_key, entry in data.get("job_log", {}).items():
         if entry["month"] != month:
             continue
         row = dict(entry)
@@ -111,6 +111,7 @@ def entries(data, month):
             row.update(live_snapshot(row, job), status=job.get("status", ""))
         else:
             row.pop("job_id", None)
+            row["record_key"]=record_key
         if not row.get("caller_name") and row.get("contact"):
             row.update(caller_name=row["contact"], caller_contact_id=row.get("contact_id", ""))
         number = reference(row["job_number"]) or row["job_number"]
