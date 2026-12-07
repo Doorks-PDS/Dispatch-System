@@ -11,7 +11,8 @@ from app.routers.pds_scheduling import _identity, _current_employee_id, _person
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.pds_document_activity import _records, _when
 from app.services.pds_sick_leave import office_today
-from app.services.pds_visit_slot import primary_visit, scheduled_visits, visit_slot
+from app.services.pds_visit_slot import visit_slot
+from app.services import pds_visit_paperwork as forms
 
 router = APIRouter(prefix="/pds-scheduling/paperwork", tags=["pds-scheduling"])
 
@@ -47,12 +48,6 @@ def employee(request):
     return user, _person(request, _current_employee_id(request,user))
 
 
-def saved_form_kind(job, form):
-    if form.get("form_kind"):
-        return form["form_kind"]
-    return "recommendation" if job.get("kind") == "sales_lead" else "completion"
-
-
 def pending(request, user, person, ledger, today, snapshot=None):
     def records(name, path, label, key):
         if snapshot is None:
@@ -60,46 +55,40 @@ def pending(request, user, person, ledger, today, snapshot=None):
         if name not in snapshot:
             snapshot[name] = _records(path,label,key)
         return snapshot[name]
-    if today.weekday() >= 5:
-        return []
     start = date.fromisoformat(ledger["start"])
     joined = _when(user.get("created_at"))
     if joined:
         start = max(start, joined.date())
     stores = request.app.state
     jobs = records("jobs",stores.calendar_store.path,"PDS dispatches","jobs")
-    ids = {v for v in (person.get('id'), person.get('login_user_id'), user.get('id')) if v}
-    names = {str(v).strip().casefold() for v in (person.get('name'),user.get('name')) if v}
-    completed = {}
-    for job in jobs:
-        if job.get("id"):
-            completed[job["id"]] = {
-                (f.get("date") or f.get("form_date"), saved_form_kind(job, f))
-                for f in job.get("completion_forms") or [] if isinstance(f, dict)
-                and (f.get('technician_id') in ids if f.get('technician_id') else
-                     str(f.get('technician_name') or '').strip().casefold() in names)
-            }
-    skipped = {(r["job_id"],r["visit_id"],r["date"]) for r in ledger["skipped"] if r["employee_id"]==person["id"]}
+    ids, names = forms.identities(user, person)
+    skipped = {(r["job_id"],r["visit_id"],r["date"]) for r in ledger["skipped"] if r["employee_id"] in ids}
     tasks = []
-    for visit in scheduled_visits(jobs):
-        day=visit.get("date") or ""
-        key=(visit.get("id"),visit["visit_id"],day)
-        form_kind = "recommendation" if visit.get("kind") == "sales_lead" else "completion"
-        if (not start.isoformat()<=day<today.isoformat()
-                or str(visit.get("source","")).upper().startswith("LEGACY")
-                or str(visit.get("status","")).lower() in {"cancelled","canceled"}
-                or not ids.intersection(primary_visit(visit)["employee_ids"])
-                or (day, form_kind) in completed.get(visit.get("id"),set()) or key in skipped):
-            continue
-        try:
-            date.fromisoformat(day)
-        except ValueError:
-            continue
-        slot=visit_slot(visit)
-        tasks.append(dict(kind="form",form_kind=form_kind,date=day,job_id=key[0],visit_id=key[1],number=visit.get("job_number",""),
-                          address=visit.get("address",""),description=visit.get("description",""),
-                          customer=visit.get("customer",""),slot=slot["visit_label"],
-                          order=slot.get("visit_order") or 0))
+    index = snapshot if snapshot is not None else {}
+    if "visits_by_employee" not in index:
+        by_employee = {}
+        for job in jobs:
+            if not job.get("id") or str(job.get("source","")).upper().startswith("LEGACY") or str(job.get("status","")).casefold() in {"cancelled","canceled"}:
+                continue
+            for visit in (*forms.assigned_visits(job), *job.get("paperwork_visits", [])):
+                if visit["date"] >= today.isoformat():
+                    continue
+                for employee_id in visit["employee_ids"]:
+                    by_employee.setdefault(employee_id, []).append((job, visit))
+        index["visits_by_employee"] = by_employee
+    seen = set()
+    for employee_id in ids:
+        for job, visit in index["visits_by_employee"].get(employee_id, []):
+            day = visit["date"]
+            kind = forms.required_kind(job, visit["visit_id"], day, ids)
+            key = (job["id"], visit["visit_id"], day)
+            if (*key, kind) in seen or key in skipped or forms.has_form(job, day, kind, ids, names):
+                continue
+            seen.add((*key, kind))
+            slot = visit_slot({"published_visit_time":visit["time"], "published_stop_order":visit["order"]})
+            tasks.append(dict(kind="form",form_kind=kind,date=day,job_id=key[0],visit_id=key[1],number=job.get("job_number",""),
+                              address=job.get("address",""),description=job.get("description",""),
+                              customer=job.get("customer",""),slot=slot["visit_label"],order=slot.get("visit_order") or 0))
     if (user.get("role") or person.get("role") or request.state.auth_role) not in FIELD_ROLES:
         return sorted(tasks, key=lambda t: (t["date"], t["order"], t["customer"]))
     # Older timecards and leave files identify the worker by name.

@@ -66,7 +66,7 @@ def test_pds_visible_todo_badge_has_quotes_and_invoices():
     assert "document.getElementById('badgeMyAssignments')" in counter
     assert 'officeInvoiceToDoJobs(jobs)' in counter
     assert 'assignedQuoteJobs(jobs)' in counter
-    assert "'/pds-scheduling/my-jobs'" in counter
+    assert "'/pds-scheduling/my-jobs?pending_only=true'" in counter
     assert "!job.invoice_number" in jobs
     assert "['To Be Invoiced','Complete','Complete/Quote']" in jobs
     assert 'const invoiceQueue=officeInvoiceToDoJobs(jobs);' in SRC

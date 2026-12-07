@@ -42,8 +42,7 @@ def advance(request, task, message, confirm):
                                                revision=row["revision"], expected_status=row.get("status"), expected_ticket=(row["title"],row["address"],row["number"])), request)
         task.update(finished=True, schedule_changed=True)
         detail = "Kept the task’s assignee." if row["kind"] == "task" else "Review crew and arrival time in the scheduler."
-        verb = "Placed" if row["kind"] == "task" else "Marked as Scheduled:"
-        return f"{verb} {row['title']} on {data['day']}. {detail}"
+        return f"Placed {row['title']} on {data['day']}. {detail}"
     from app.services.moses_ticket_cards import present, queue_card
     rows = queue.queue_items(request)
     if task["kind"] == "calendar_queue_list":
@@ -96,8 +95,7 @@ def advance(request, task, message, confirm):
         return ask(task,"site","Which open work item? Give me the customer, street, or job number.")
     if not data.get("day"):
         return ask(task,"day",f"What date should I pencil in for {label(row)}?")
-    detail = "keep its current assignee" if row["kind"] == "task" else "mark it Scheduled and review crew and time"
-    return review(task,f"Place {label(row)} on {data['day']} and {detail}?")
+    return review(task, f"Place {label(row)} on {data['day']}?")
 
 
 def label(row):

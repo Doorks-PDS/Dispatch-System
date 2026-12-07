@@ -10,6 +10,8 @@ from pathlib import Path
 from uuid import uuid4
 import json
 from app.routers import pds_personal_paperwork as paperwork
+from app.services import pds_sick_leave
+pds_sick_leave.office_today=lambda:date(2026,12,3)
 paperwork.office_today=lambda:date(2026,12,3)
 path=paperwork.initialize(s.data_dir)
 path.write_text(json.dumps(dict(start='2026-12-02',skipped=[])))
@@ -45,7 +47,8 @@ for name in ['Mesa Center','Seaside Market','Alta Plaza','Westside Commons','Bay
 for i in range(5):
  job('Weekend Office '+str(i+1),'22 Park Lane','2026-12-05',status='Scheduled')
 for i in range(105):
- job('Warehouse Annex '+str(i+1),f'{400+i} Trade Street','2026-12-21')
+ job('Warehouse Annex '+str(i+1),f'{400+i} Trade Street','2026-12-21',status='Scheduled')
+ job('Open Warehouse '+str(i+1),f'{400+i} Trade Street','2026-12-21')
 records={}
 for title,day,assignee in [('Get sign-off at Marina Commons','','lead'),('Collect signed delivery slip','','tech'),('Verify cylinder finish','2026-12-04','hybrid')]:
  key=str(uuid4())
@@ -182,7 +185,7 @@ def check(base, chrome, screenshots):
         editor=drawer.locator('.pds-visit-editor')
         editor.wait_for()
         assert toggle.get_attribute('aria-expanded')=='true'
-        assert drawer.get_by_label('Update PDS job status').input_value()=='Scheduled'
+        assert drawer.get_by_label('Update PDS job status').input_value()=='Dispatch'
         assert editor.get_by_label('Visit date').input_value()=='2026-12-06'
         assert editor.get_by_label('Notify customer').get_attribute('aria-expanded')=='false'
         assert editor.bounding_box()['y']<drawer.locator('.pds-ticket-reference-grid').bounding_box()['y']
@@ -215,7 +218,7 @@ def check(base, chrome, screenshots):
         with page.expect_response(lambda r:'/calendar-queue/' in r.url and r.request.method=='PUT') as placed:picker.get_by_text('Save date').click()
         assert placed.value.ok and placed.value.json()['day']=='2026-12-05'
         editor.wait_for()
-        assert drawer.get_by_label('Update PDS job status').input_value()=='Scheduled'
+        assert drawer.get_by_label('Update PDS job status').input_value()=='Sales Lead'
         assert 'Sales Lead #' in drawer.inner_text() and editor.get_by_label('Visit date').input_value()=='2026-12-05'
         assert editor.get_by_label('Notify customer').get_attribute('aria-expanded')=='false'
         drawer.get_by_role('button',name='Close Job Details').click()

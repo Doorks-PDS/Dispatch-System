@@ -212,18 +212,18 @@ def test_personal_paperwork_matches_visit_date_and_tracks_missed_visits(office,m
               time_in="07:00",time_out="08:15",tech_notes="Adjusted and tested.")
     store.add_completion_form(one["id"],dict(form, technician_name="Drew Hill"))
     store.add_completion_form(two["id"],dict(form,date="2026-12-01"))
-    missing=work.reminders(req)["items"]
+    missing=[t for t in work.reminders(req)["items"] if t["date"]=="2026-12-02"]
     assert [x["kind"] for x in missing]==["form","timecard"]
     assert missing[0]["number"]==two["job_number"]
     action=work.Resolution(date=today.replace(day=2),job_id=two["id"],visit_id="primary")
     assert work.did_not_visit(action,req)==work.did_not_visit(action,req)
-    assert len(work.reminders(req)["items"])==1 and store.get_job(two["id"])["status"]=="Complete"
+    assert len([t for t in work.reminders(req)["items"] if t["date"]=="2026-12-02"])==1 and store.get_job(two["id"])["status"]=="Complete"
     req.state.auth_user={"id":"alfredo","name":"Alfredo Lemus"}
     assert any(x.get("job_id")==two["id"] for x in work.reminders(req)["items"])
     store.update_job(two["id"],{"date":"2026-12-04"})
-    assert not any(x.get("job_id")==two["id"] for x in work.reminders(req)["items"])
+    assert any(x.get("job_id")==two["id"] and x["date"]=="2026-12-02" for x in work.reminders(req)["items"])
     today=date(2026,12,5)
-    assert work.reminders(req)["items"]==[]
+    assert {x["date"] for x in work.reminders(req)["items"] if x.get("job_id")==two["id"]}=={"2026-12-02","2026-12-04"}
 
 
 def test_timecard_reminders_sick_and_vacation(office,monkeypatch):
@@ -232,7 +232,9 @@ def test_timecard_reminders_sick_and_vacation(office,monkeypatch):
     as_drew(req)
     today=date(2026,12,7)
     monkeypatch.setattr(work,"office_today",lambda:today)
-    assert [t["date"] for t in work.reminders(req)["items"]]==["2026-12-04"]
+    def due_cards():
+        return [t["date"] for t in work.reminders(req)["items"] if t["kind"]=="timecard"]
+    assert due_cards()==["2026-12-04"]
     action=work.Resolution(date=date(2026,12,4))
     assert work.out_sick(action,req)==work.out_sick(action,req)
     sick,=req.app.state.timeoff_store.list_items()
@@ -240,14 +242,14 @@ def test_timecard_reminders_sick_and_vacation(office,monkeypatch):
     sick_card, = req.app.state.timecards_store.list()
     assert sick_card["is_sick"] and sick_card["linked_timeoff_id"] == sick["id"]
     assert sick_card["pto_hours"] == 0
-    assert work.reminders(req)["items"]==[]
+    assert due_cards()==[]
     req.app.state.timeoff_store.create_item(dict(employee_name="Drew Hill",start_date="2026-12-07",end_date="2026-12-07",status="approved"))
     today=date(2026,12,9)
-    assert [t["date"] for t in work.reminders(req)["items"]]==["2026-12-08"]
+    assert due_cards()==["2026-12-08"]
     c=Conversation(req)
     assert "confirm" in c.send("Fill out my timecard for 2026-12-08, 7 AM to 3 PM, no lunch")
     reply=chat.chat(c.payload("yes"),req)
-    assert reply.get("paperwork_changed") and work.reminders(req)["items"]==[]
+    assert reply.get("paperwork_changed") and due_cards()==[]
     with pytest.raises(HTTPException):work.out_sick(work.Resolution(date=date(2026,12,8)),req)
     req.session["active_platform"]="sdc"
     with pytest.raises(HTTPException):work.reminders(req)

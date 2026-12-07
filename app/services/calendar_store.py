@@ -22,7 +22,7 @@ from app.services.storage import (
 )
 
 
-from app.services import pds_job_log as job_log
+from app.services import pds_job_log as job_log, pds_visit_paperwork as paperwork
 from app.services.file_transaction import transactional
 from app.services.pds_visit_slot import awaits_crew, open_work_bucket, primary_visit, scheduled_visits
 
@@ -830,7 +830,6 @@ class CalendarStore:
 
     @transactional
     def place_queue_ticket(self, job_id, previous, day, actor, kind, expected_ticket=None, expected_status=None):
-        from app.services.pds_visit_slot import awaits_calendar_date, parts_on_order
         data = self._load()
         job = next((j for j in data["jobs"] if j["id"] == job_id), None)
         if job is None:
@@ -840,13 +839,14 @@ class CalendarStore:
         identity = (job.get("customer") or "Unnamed customer", job.get("address") or "", job.get("job_number") or "")
         if expected_ticket is not None and tuple(expected_ticket) != identity:
             raise ValueError("The customer, site or job number changed. Review the ticket again.")
-        if job.get("calendar_queue_placed_date") == day and job.get("date") == day and job.get("status") == "Scheduled":
+        if job.get("calendar_queue_placed_date") == day and job.get("date") == day:
             return job
+        bucket = open_work_bucket(job)
         if ((expected_status is not None and job.get("status") != expected_status)
-                or not (awaits_calendar_date(job) or (parts_on_order(job) and expected_status == "Parts on Order"))
+                or not bucket or (bucket == "parts_on_order" and expected_status != "Parts on Order")
                 or job.get("date") != previous):
             raise ValueError("The ticket's schedule or status changed. Refresh the queue.")
-        self._apply_job_update(data, job_id, {**actor, "date": day, "scheduled_date": day, "status": "Scheduled"})
+        self._apply_job_update(data, job_id, {**actor, "date": day, "scheduled_date": day})
         job["calendar_queue_placed_date"] = day
         self._save(data)
         return job
@@ -924,9 +924,10 @@ class CalendarStore:
             else:
                 extras.append(requested)
             updates = {"schedule_visits": extras}
-        if visit_id=="primary" and not editing_notes and open_work_bucket(job) and (moving_date or requested["employee_ids"]):
-            updates["status"]="Scheduled"
-        elif not (moving_date or editing_notes) and requested["employee_ids"] and job.get("status") in {"Dispatch", "New"}:
+        if visit_id == "primary" and not editing_notes and open_work_bucket(job):
+            updates["_place_visit"] = requested["date"]
+        if not (moving_date or editing_notes) and requested["employee_ids"] and (
+                job.get("status") in {"Dispatch", "New", "Sales Lead"} or visit_id == "primary" and (open_work_bucket(job) or job.get("status") == "Parts on Order" and job.get("calendar_queue_placed_date"))):
             updates["status"] = "Scheduled"
         if all(job.get(key) == value for key, value in updates.items()):
             return {}
@@ -985,6 +986,8 @@ class CalendarStore:
             raise KeyError("Job not found")
 
         j = jobs[idx]
+        schedule_keys = {"date", "kind", "schedule_visits", "assigned_employee_ids", "assigned_lead_id", "assigned_technician_ids"}
+        previous_visits = list(paperwork.assigned_visits(j)) if schedule_keys.intersection(payload) and not str(j.get("source", "")).upper().startswith("LEGACY") else []
         old_number = j.get("job_number")
         old_status = str(j.get("status") or "")
         old_kind = str(j.get("kind") or "dispatch")
@@ -1111,8 +1114,10 @@ class CalendarStore:
         new_status = str(j.get("status") or "")
         if new_status != old_status or any(k in payload for k in ("scheduled_date","assigned_employee_ids","stop_order","scheduled_time")):
             j.pop("calendar_queue_reopened", None)
-        if new_status != old_status and new_status in {"Dispatch", "Sales Lead", "New"}:
-            j.pop("calendar_queue_placed_date", None)
+        if j.get("date") and (payload.get("_place_visit") or j.get("calendar_queue_placed_date") and "date" in payload):
+            j["calendar_queue_placed_date"] = j["date"]
+        if j.get("date") and j.get("intake_calendar_date") == j["date"] and not j.get("calendar_queue_reopened"):
+            j["calendar_queue_placed_date"] = j["date"]
         if payload.get("_pds_update") and payload.get("calendar_date_selected"):
             if j.get("date"):
                 j["calendar_queue_placed_date"] = j["date"]
@@ -1123,6 +1128,8 @@ class CalendarStore:
         if old_status == "Quote Sent" and new_status in {"Dispatch", "Parts on Order", "Complete/Quote", "Complete", "Done"}:
             j["approved"] = True
             j["approved_at"] = _now_iso()
+        if previous_visits:
+            paperwork.retain_past_assignments(j, previous_visits)
         self._append_status_history(j, old_status, new_status)
         self._backfill_approved(j)
 
@@ -1307,7 +1314,7 @@ class CalendarStore:
 
             signature = ""
             if command_id.startswith("field-"):
-                signature = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                signature = hashlib.sha256(json.dumps({k:v for k,v in payload.items() if k != "technician_id"}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             if command_id:
                 prior = next((f for f in j.get("completion_forms", []) if f.get("moses_command") == command_id), None)
                 if prior:
@@ -1349,14 +1356,18 @@ class CalendarStore:
 
             calculated_time_hours = _visit_hours(time_in, time_out)
 
-            time_hours = calculated_time_hours if str(j.get("kind") or "dispatch") != "sales_lead" else payload.get("time_onsite_hours")
+            kind = paperwork.form_kind(j)
+            requested_kind = payload.get("form_kind") or kind
+            if requested_kind != kind and not any(v["date"] == form_date and v["form_kind"] == requested_kind for v in j.get("paperwork_visits", [])):
+                raise ValueError("The ticket changed. Reopen the form for this visit.")
+            time_hours = calculated_time_hours if requested_kind == "completion" else payload.get("time_onsite_hours")
             try:
                 time_hours_f = float(time_hours) if time_hours is not None and str(time_hours).strip() != "" else None
             except Exception:
                 time_hours_f = None
             if time_hours_f is not None:
                 time_hours_f = max(0.0, round_half(time_hours_f))
-            if str(j.get("kind") or "dispatch") != "sales_lead" and time_hours_f is None:
+            if requested_kind == "completion" and time_hours_f is None:
                 raise ValueError("Time onsite is required")
             rollup_includes_lunch = bool(payload.get("rollup_includes_lunch", False))
             rollup_adjusted_hours = time_hours_f
@@ -1377,7 +1388,7 @@ class CalendarStore:
             )
             if j.get("kind") == "sales_lead" and has_recommendation and old_status in {"Sales Lead", "Dispatch", "Scheduled"}:
                 j["status"] = "Quote"
-            elif status_update in STATUSES:
+            elif requested_kind == kind and status_update in STATUSES:
                 j["status"] = status_update
 
             if old_status == "Quote Sent" and str(j.get("status") or "") in {"Dispatch", "Parts on Order", "Complete/Quote", "Complete", "Done"}:
@@ -1387,7 +1398,7 @@ class CalendarStore:
             self._backfill_approved(j)
 
             form = {
-                "form_kind": "recommendation" if j.get("kind") == "sales_lead" else "completion",
+                "form_kind": requested_kind,
                 "door_record_mode": payload.get("door_record_mode") or "auto",
                 "id": form_id,
                 "date": form_date,
@@ -1412,6 +1423,8 @@ class CalendarStore:
                 "attachments": [],
             }
 
+            if payload.get("technician_id"):
+                form["technician_id"] = payload["technician_id"]
             if assisting:
                 form["assisted_on_site"] = True
                 form["attested_by_user_id"] = (editor or {}).get("last_modified_by", "")
@@ -1448,6 +1461,11 @@ class CalendarStore:
                 if str(f.get("id")) != form_id:
                     continue
 
+                if "technician_name" in payload and payload["technician_name"] != f.get("technician_name"):
+                    f.pop("technician_id", None)
+                    f.pop("employee_id", None)
+                if payload.get("technician_id"):
+                    f["technician_id"] = payload["technician_id"]
                 previously_timed = bool(f.get("time_in") and f.get("time_out"))
                 if "form_date" in payload and "date" not in payload:
                     payload["date"] = payload.get("form_date")

@@ -1049,7 +1049,7 @@
           document.querySelector('[data-personal-paperwork]')?.dispatchEvent(new Event('refresh-paperwork'));
           refreshBadges();
         }
-        if (r.schedule_changed && ['Calendar','Weekly Dispatch Scheduler','To-Do List'].includes(workspaceTitle?.textContent)) {
+        if ((r.schedule_changed || r.paperwork_changed) && ['Calendar','Weekly Dispatch Scheduler','To-Do List'].includes(workspaceTitle?.textContent)) {
           Promise.resolve(currentView?.refresh?.()).catch(()=>{});
         }
         if (compact) {
@@ -6049,14 +6049,13 @@ async function apiListForms() {
         // but only invoices explicitly assigned to this user may affect the icon.
         const myInvoices=officeInvoiceToDoJobs(jobs).filter(job=>mine.has(personalInvoiceOwner(job,employees)));
         count = new Set([...assignedQuotes,...myInvoices].map(job=>String(job.id||job.job_number))).size;
-      } else if (activePlatform === 'pds' && ['tech','lead'].includes(String(currentUser.role||''))) {
-        const data = await fetchJSON('/pds-scheduling/my-jobs');
-        count = (data.jobs||[]).length;
-      } else {
+      } else if (activePlatform !== 'pds') {
         const jobs = await apiListJobs({limit:5000});
         count = assignedQuoteJobs(jobs).length;
       }
       if (activePlatform === 'pds') {
+        const visits = await fetchJSON('/pds-scheduling/my-jobs?pending_only=true').catch(()=>({jobs:[]}));
+        count += (visits.jobs||[]).length;
         const tasks = await fetchJSON('/pds-scheduling/paperwork').catch(() => ({items: []}));
         count += (tasks.items || []).length;
         count += (await window.PDSCalendarTasks.list(true).catch(()=>[])).length;
@@ -9310,7 +9309,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
         <input class="input" id="cf_form_date" type="date" />
       `;
       const deviceNow = new Date();
-      formDateRow.querySelector("#cf_form_date").value = ctx?.paperwork?.date || new Date(deviceNow - deviceNow.getTimezoneOffset()*60000).toISOString().slice(0,10);
+      const visitDay = ctx?.visitId === "primary" ? job.date : job.schedule_visits?.find(v=>v.id===ctx?.visitId)?.date;
+      const onlyVisit = activePlatform==="pds" && !job.schedule_visits?.length ? job.calendar_visit_date : "";
+      formDateRow.querySelector("#cf_form_date").value = ctx?.paperwork?.date || visitDay || onlyVisit || new Date(deviceNow - deviceNow.getTimezoneOffset()*60000).toISOString().slice(0,10);
       card.appendChild(formDateRow);
 
       let stSel = null;
@@ -9829,6 +9830,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           const calculatedHours = calculateOnsiteHours(timeIn, timeOut);
           if (calculatedHours === null || calculatedHours <= 0) { alert("Time In and Time Out must create a valid onsite time."); return; }
           const payload = {
+            ...(ctx?.paperwork?.formKind ? {form_kind:ctx.paperwork.formKind} : {}),
             date: selectedDate,
             form_date: selectedDate,
             technician_name: techSel.value,
@@ -11072,7 +11074,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
   function mountTeamTodos(card){
     if(activePlatform!=='pds' || !['office','office_admin'].includes(currentUser?.role))return;
     PDSReview635.teamPanel(card,{
-      form:async(task,group,refresh)=>openCompletionOrRecommendation(await apiGetJob(task.job_id),null,{paperwork:{date:task.date,name:group.name},afterSave:refresh}),
+      form:async(task,group,refresh)=>openCompletionOrRecommendation(await apiGetJob(task.job_id),null,{paperwork:{date:task.date,name:group.name,formKind:task.form_kind},afterSave:refresh}),
       timecard:(task,group,refresh)=>window.PDSOfficePanels('Time card · '+group.name,(panel,overlay)=>renderTimeCardView({panel,date:task.date,employee_id:group.employee_id,saved:async()=>{overlay.remove();await refresh();}}))
     });
   }
@@ -11338,7 +11340,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       try {
         // Read the full assigned schedule once; the date filter only affects
         // the list below, not the upcoming seven-day calendar.
-        const data=await fetchJSON('/pds-scheduling/my-jobs');
+        const data=await fetchJSON('/pds-scheduling/my-jobs?pending_only=true');
         const allJobs=data.jobs||[];
         renderPersonalSchedule(allJobs);
         const visibleJobs=dateField.value?allJobs.filter(j=>String(j.scheduled_date||j.date||'')===dateField.value):allJobs;

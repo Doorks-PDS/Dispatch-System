@@ -153,6 +153,7 @@ class JobUpdate(BaseModel):
 
 
 class CompletionCreate(BaseModel):
+    form_kind: Literal["completion", "recommendation"] | None = None
     form_date: Optional[str] = ""
     technician_name: Optional[str] = ""
     door_type: Optional[str] = ""
@@ -377,12 +378,23 @@ def stop_checkin(request: Request, job_id: str, x_api_key: Optional[str] = Heade
         raise HTTPException(status_code=404, detail="Job not found")
 
 
+def _form_fields(request, payload):
+    fields = payload.model_dump(exclude_unset=True)
+    name = (fields.get("technician_name") or "").strip().casefold()
+    if name and getattr(request, "session", {}).get("active_platform") == "pds" and getattr(request.app.state, "employees_store", None):
+        from app.routers.pds_scheduling import _people
+        people = [p for p in _people(request, include_unlinked=True) if p["name"].strip().casefold() == name]
+        if len(people) == 1:
+            fields["technician_id"] = people[0]["id"]
+    return fields
+
+
 @router.post("/jobs/{job_id}/completion")
 def add_completion(request: Request, job_id: str, payload: CompletionCreate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     try:
         key = request.headers.get("X-Form-Request")
-        form = _store(request).add_completion_form(job_id, payload.dict(exclude_unset=True), command_id="field-"+UUID(key).hex if key else "", editor=editor_fields(request))
+        form = _store(request).add_completion_form(job_id, _form_fields(request, payload), command_id="field-"+UUID(key).hex if key else "", editor=editor_fields(request))
         return {"ok": True, "form": form}
     except FieldFormConflict as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
@@ -402,7 +414,7 @@ def update_completion(
 ):
     _require(request, x_api_key)
     try:
-        form = _store(request).update_completion_form(job_id, form_id, payload.dict(exclude_unset=True), editor=editor_fields(request))
+        form = _store(request).update_completion_form(job_id, form_id, _form_fields(request, payload), editor=editor_fields(request))
         return {"ok": True, "form": form}
     except KeyError:
         raise HTTPException(status_code=404, detail="Completion form not found")

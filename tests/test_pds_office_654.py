@@ -94,7 +94,7 @@ def test_resolve_other_employee(office,monkeypatch,role):
     req.app.state.calendar_store.update_job(job["id"],dict(assigned_employee_ids=["d","steven"],date="2026-12-02"))
     def items(who):
         return next((g["tasks"] for g in paperwork.team(req)["groups"] if g["employee_id"]==who),[])
-    visit=next(t for t in items("d") if t["kind"]=="form")
+    visit=next(t for t in items("d") if t["kind"]=="form" and t["job_id"]==job["id"])
     body=paperwork.Resolution(employee_id="d",date=visit["date"],visit_id=visit["visit_id"],job_id=visit["job_id"])
     paperwork.did_not_visit(body,req);paperwork.did_not_visit(body,req)
     assert any(t["job_id"]==job["id"] for t in items("steven") if t["kind"]=="form")

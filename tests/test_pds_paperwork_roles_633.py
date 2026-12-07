@@ -116,11 +116,11 @@ def test_hybrid_shift_required_then_filed_by_moses(office, monkeypatch):
     req, _, _ = office
     monkeypatch.setattr(work, "office_today", lambda: date(2026, 12, 3))
     as_hybrid(req)
-    assert [(x["kind"], x["date"]) for x in work.reminders(req)["items"]] == [("timecard", "2026-12-02")]
+    assert [(x["kind"], x["date"]) for x in work.reminders(req)["items"] if x["kind"]=="timecard"] == [("timecard", "2026-12-02")]
     c = Conversation(req)
     assert "Drew Hill" in c.send("File my timecard for December 2, 7 AM to 3 PM, no lunch")
     assert "Saved Drew Hill" in c.send("yes")
-    assert not work.reminders(req)["items"]
+    assert not any(t["kind"]=="timecard" for t in work.reminders(req)["items"])
     row, = timecards.list_timecards(req)["items"]
     assert (row["employee_id"], row["entered_by_user_id"]) == ("d", "u-d")
     with pytest.raises(HTTPException) as denial:
@@ -141,7 +141,7 @@ def test_office_filing_for_hybrid_clears_workers_reminder(office, monkeypatch, r
                                       start_time="07:00", end_time="15:00"))["item"]
     assert card["employee_id"] == "d" and card["entered_by_user_id"] == "u-j"
     as_hybrid(req)
-    assert not work.reminders(req)["items"]
+    assert not any(t["kind"]=="timecard" for t in work.reminders(req)["items"])
 
 
 @pytest.mark.parametrize("role", ["tech", "lead", "hybrid", "office", "office_admin"])
@@ -263,9 +263,32 @@ def test_weekend_timecards_are_voluntary_and_friday_carries_to_monday(office, mo
         monkeypatch.setattr(work, 'office_today', lambda: date(2026, 12, day))
         return {t['date'] for t in work.reminders(req)['items'] if t['kind']=='timecard'}
     assert '2026-12-03' in reminders(4)
-    assert reminders(5) == set() and reminders(6) == set()
+    assert reminders(5) == reminders(6) == {'2026-12-03','2026-12-04'}
     assert {'2026-12-05','2026-12-06'}.isdisjoint(reminders(7))
     assert '2026-12-04' in reminders(7)
     timecards.create_timecard(req,timecards.TimeCardCreate(
         employee_id=person['id'],technician_name=person['name'],date='2026-12-05',start_time='08:00',end_time='10:00'))
     assert any(r['date']=='2026-12-05' for r in req.app.state.timecards_store.list())
+
+
+def test_overdue_visit_survives_reassignment_and_clears_on_matching_form(office,monkeypatch):
+    from app.services import pds_visit_paperwork as forms
+    req, _, _ = office
+    as_drew(req)
+    monkeypatch.setattr(work,"office_today",lambda:date(2026,12,6))
+    monkeypatch.setattr(forms,"office_today",lambda:date(2026,12,6))
+    store=req.app.state.calendar_store
+    lead=store.create_job({"kind":"sales_lead","customer":"Old visit","date":"2026-11-12"})
+    store.update_job(lead["id"],{"assigned_employee_ids":["d","alfredo"]})
+    store.update_job(lead["id"],{"assigned_employee_ids":["alfredo"],"date":"2026-12-10"})
+    def due():
+        return [(r["date"],r["form_kind"]) for r in work.reminders(req)["items"] if r.get("job_id")==lead["id"]]
+    assert due()==[("2026-11-12","recommendation")]
+    data=store._load()
+    saved=next(j for j in data["jobs"] if j["id"]==lead["id"])
+    saved["recommendation_forms"]=[dict(form_date="2026-11-12",employee_id="alfredo",technician_name="Drew Hill")]
+    store._save(data)
+    assert due()==[("2026-11-12","recommendation")]
+    saved["recommendation_forms"].append(dict(form_date="2026-11-12",employee_id="d",technician_name="Earlier display name"))
+    store._save(data)
+    assert due()==[]

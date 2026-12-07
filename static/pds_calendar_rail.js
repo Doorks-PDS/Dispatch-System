@@ -58,11 +58,11 @@ window.PdsCalendarRail = (() => {
         if(active()){
           try{await refresh();}catch{ /* The placement is already saved. */ }
           if(active()){
-            status.textContent=row.title+' scheduled for '+day+'.';
+            status.textContent=row.title+' placed on '+day+'.';
             if(row.kind!=='task'){
               const reopen=()=>openJob(row,true).catch(()=>{if(active())status.textContent='Date saved. Open the ticket to finish scheduling.';});
               try{await openJob(row,true);}catch{
-                status.textContent='Date and Scheduled status saved. ';
+                status.textContent='Date saved. ';
                 status.append(button('Open scheduler',reopen,'pds-rail-action'));
               }
             }
@@ -199,7 +199,7 @@ window.PdsCalendarRail = (() => {
           const calendarDate=Object.fromEntries(parts.map(p=>[p.type,p.value]));
           const today=[calendarDate.year,calendarDate.month,calendarDate.day].join('-');
           const [paper,tasks,visits,inbox]=await Promise.allSettled([fetchJSON('/pds-scheduling/paperwork'),window.PDSCalendarTasks.list(true),
-            fetchJSON('/pds-scheduling/my-jobs?day='+today),fetchJSON('/notifications?limit=200')]);
+            fetchJSON('/pds-scheduling/my-jobs?pending_only=true&day='+today),fetchJSON('/notifications?limit=200')]);
           if(!valid())return;
           const rows=paper.value?.items||[],errands=tasks.value||[];content.replaceChildren();
           const notices=(inbox.value?.items||[]).filter(item=>!item.is_mine&&!item.read);

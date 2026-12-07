@@ -53,7 +53,7 @@ def test_place_idempotency_and_other_dispatcher(sites):
     with pytest.raises(HTTPException) as exc:put("2026-12-12")
     assert exc.value.status_code==409
     stored=req.app.state.calendar_store.get_job(key)
-    assert stored["date"]=="2026-12-06" and stored["status"]=="Scheduled"
+    assert stored["date"]=="2026-12-06" and stored["status"]=="Dispatch"
     assert not any(primary_visit(stored)[k] for k in ("employee_ids","time","order"))
     assert key not in {r["id"] for r in queue.queue_items(req)}
 
@@ -149,10 +149,13 @@ def test_scheduled_lead_retains_number_kind_and_history_and_can_reopen(sites):
     queue.place(job["id"],data,req)
     store=req.app.state.calendar_store
     saved=store.get_job(job["id"])
-    assert (saved["kind"],saved["job_number"],saved["status"])==("sales_lead",job["job_number"],"Scheduled")
-    assert len(saved["status_history"])==len(job["status_history"])+1
+    assert (saved["kind"],saved["job_number"],saved["status"])==("sales_lead",job["job_number"],"Sales Lead")
+    assert saved["status_history"]==job["status_history"]
     assert not primary_visit(saved)["employee_ids"]
-    store.update_job(job["id"],{"status":"Sales Lead"})
+    store.update_job(job["id"],{"status":"Scheduled"})
+    changed=store.update_job(job["id"],{"status":"Sales Lead"})
+    assert not any(r["id"]==job["id"] for r in queue.queue_items(req))
+    queue.move_to_open_work(job["id"],queue.Unplace(previous=changed["date"],status=changed["status"],updated_at=changed["updated_at"]),req)
     assert any(r["id"]==job["id"] for r in queue.queue_items(req))
 
 
@@ -184,3 +187,13 @@ def test_overdue_pickup_survives_with_assignee_and_stale_moves_are_rejected(site
     assert not any(r['id']==key for r in queue.queue_items(req))
     assert tasks.read(tasks.path_for(req))[key]['employee_id']=='d'
     with pytest.raises(HTTPException):queue.place(key,move.model_copy(update={'day':date(2026,12,8)}),req)
+
+
+def test_old_placement_that_reverted_to_dispatch(sites):
+    from app.services.pds_visit_slot import open_work_bucket, primary_on_calendar
+    _, jobs = sites
+    job = dict(jobs[0], date="2026-12-08", scheduled_date="2026-12-08",
+               status_history=[{"from":"Scheduled","to":"Dispatch"}])
+    assert primary_on_calendar(job) and not open_work_bucket(job)
+    assert open_work_bucket(dict(job,calendar_queue_reopened=True))=="dispatch"
+    assert open_work_bucket(dict(job,status_history=[]))=="dispatch"

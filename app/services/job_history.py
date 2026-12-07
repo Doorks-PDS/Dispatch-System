@@ -15,7 +15,8 @@ def display_jobs(request, jobs):
     """Resolve pre-snapshot account IDs for this response, without editing job history."""
     if getattr(request, "session", {}).get("active_platform") == "pds":
         from app.services.pds_visit_slot import primary_on_calendar
-        jobs = [dict(job, calendar_visit_date=job.get("date") if primary_on_calendar(job) else "") for job in jobs]
+        jobs = [{**{k:v for k,v in job.items() if k != "paperwork_visits"},
+                 "calendar_visit_date":job.get("date") if primary_on_calendar(job) else ""} for job in jobs]
     if getattr(getattr(request, "state", None), "auth_role", None) not in {"office", "office_admin"}:
         # The personal schedule returns each technician's own instructions.
         def shared_view(record):

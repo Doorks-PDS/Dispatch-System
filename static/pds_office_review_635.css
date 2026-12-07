@@ -25,7 +25,7 @@
 
 .pds654-item:has(.pds-work-kind) {position:relative}
 .pds654-item .pds-work-kind {position:absolute;right:.7rem;top:.7rem;border-radius:.4rem;padding:.2rem .45rem;font-size:.76rem;font-weight:700}
-.pds-work-kind.estimate {background:#ede6ff;color:#50218e}
+.pds-work-kind.estimate {background:#fde3e3;color:#922828}
 .pds-work-kind.invoice {background:#ddf3e8;color:#145937}
 .pds-work-kind + strong {padding-right:5rem}
 .pds654-item .pds649-actions select {width:auto;max-width:100%}

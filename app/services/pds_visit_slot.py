@@ -87,8 +87,22 @@ def dated_intake(job):
                 not job.get("calendar_queue_reopened") and not job.get("status_history"))
 
 
+def placed_date(job):
+    day = job.get("date")
+    if not day or job.get("calendar_queue_reopened"):
+        return False
+    if job.get("calendar_queue_placed_date") == day:
+        return True
+    # Older queue drops recorded the date on both fields, then discarded their
+    # placement marker when the office changed Scheduled back to Dispatch.
+    return job.get("scheduled_date") == day and any(
+        isinstance(entry, dict) and entry.get("from") == "Scheduled" and entry.get("to") == job.get("status")
+        for entry in job.get("status_history") or []
+    )
+
+
 def awaits_calendar_date(job):
-    if dated_intake(job) or job.get("calendar_queue_placed_date") or str(job.get("source") or "").upper().startswith("LEGACY"):
+    if dated_intake(job) or placed_date(job) or str(job.get("source") or "").upper().startswith("LEGACY"):
         return False
     if job.get("calendar_queue_reopened") and job.get("status") in ("Dispatch","Sales Lead"):
         return True
@@ -103,7 +117,7 @@ def awaits_calendar_date(job):
 
 def open_work_bucket(job):
     """The primary ticket can await placement while a separate return visit is booked."""
-    if parts_on_order(job) and not (dated_intake(job) or job.get("calendar_queue_placed_date") and job["calendar_queue_placed_date"] == job.get("date")):
+    if parts_on_order(job) and not (dated_intake(job) or placed_date(job)):
         return "parts_on_order"
     if awaits_calendar_date(job):
         return job.get("kind") or "dispatch"

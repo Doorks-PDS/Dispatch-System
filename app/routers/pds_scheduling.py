@@ -475,7 +475,7 @@ def office_week(request: Request, start: str):
 
 
 @router.get('/my-jobs')
-def my_jobs(request: Request, day: str = ''):
+def my_jobs(request: Request, day: str = '', pending_only: bool = False):
     """Only assigned tickets for the signed-in staff member, including sales leads."""
     user, role = _identity(request)
     if role not in ACCOUNT_ROLES:
@@ -487,16 +487,23 @@ def my_jobs(request: Request, day: str = ''):
         except ValueError:
             raise HTTPException(422, 'Date must be YYYY-MM-DD')
     jobs = request.app.state.calendar_store.list_jobs()
+    from app.services import pds_visit_paperwork as forms
+    from app.services.pds_sick_leave import office_today
+    ids, names = forms.identities(user, _person(request, employee_id)) if pending_only else ({employee_id}, set())
+    today = office_today().isoformat() if pending_only else ""
     found = []
-    for job in scheduled_visits(jobs, calendar_only=bool(day)):
+    for job in scheduled_visits(jobs, calendar_only=bool(day) or pending_only):
         if not isinstance(job, dict):
             continue
         assigned = list(dict.fromkeys((job.get('assigned_employee_ids') or []) + (job.get('assigned_technician_ids') or [])))
-        if employee_id not in assigned and str(job.get('assigned_lead_id') or '') != employee_id:
+        if not ids.intersection([*assigned, job.get('assigned_lead_id')]):
             continue
         if day and str(job.get('date') or '') != day:
             continue
         if str(job.get('status') or '').lower() in ('cancelled', 'canceled'):
+            continue
+        if pending_only and (str(job.get("date") or "") < today or
+                             forms.has_form(job, job.get("date"), forms.required_kind(job, job["visit_id"], job["date"], ids), ids, names)):
             continue
         # Allowlist keeps private office notes and other customers' records out.
         found.append({k: str(job.get(k) or '')[:200] for k in
