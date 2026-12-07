@@ -76,7 +76,7 @@
       };
     });
   }
-  function mount(host, {api, drawer, editCard, saveCard, download, lock, initialMonth}) {
+  function mount(host, {api, drawer, editCard, timeRange, saveCard, download, lock, initialMonth}) {
     const root=elem('section',null,'pay-report'),controls=elem('div',null,'pay-controls');
     const pacific=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     const month=inputField('Month','month',initialMonth || pacific.slice(0,7)), start=inputField('From','date',''), end=inputField('Through','date','');
@@ -203,14 +203,13 @@
             if(day.meal_note)section.append(elem('p',day.meal_note,day.meal_review?'pay-warning':'hint'));
             if(day.week_review)section.append(elem('p','Review workweek overtime.','pay-warning'));
             const suggested=day.cards.reduce((sum,c)=>sum+Number(c.suggested_double_time_hours||0),0);
-            if(suggested>0)section.append(line('California daily · over 12 h',hours(suggested)+' at 2×'));
-            if(day.cards.some(c=>c.double_time_mode==='manual'))section.append(line('Double time','Manual entry'));
+            if(suggested>0)section.append(line('Hours over 12',hours(suggested)));
             for(const l of day.leave)section.append(line('Approved PTO · '+shortDate(l.start)+(l.end!==l.start?' – '+shortDate(l.end):''),hours(l.hours)));
             for(const c of day.cards.filter(c=>key==='pending'?!c.supervisor_approved:key==='approved'?c.supervisor_approved:key==='review'?c.hours_review:true)){
-              const row=elem('div',null,'pay-source'),range=[c.start_time,c.end_time].filter(Boolean).join('–');
+              const row=elem('div',null,'pay-source'),range=timeRange(c.start_time,c.end_time);
               row.append(elem('strong',range || 'Timecard'),elem('span',c.supervisor_approved?'Approved':'Pending'));
-              if(c.lunch_taken)row.append(elem('span','Lunch '+[c.lunch_start,c.lunch_end].filter(Boolean).join('–')));
-              if(c.second_meal==='taken')row.append(elem('span','Second meal '+[c.second_meal_start,c.second_meal_end].filter(Boolean).join('–')));
+              if(c.lunch_taken)row.append(elem('span','Lunch '+timeRange(c.lunch_start,c.lunch_end)));
+              if(c.second_meal==='taken')row.append(elem('span','Second meal '+timeRange(c.second_meal_start,c.second_meal_end)));
               if(c.hours_issue)row.append(elem('span',c.hours_issue,'pay-warning'));
               if(c.notes)row.append(elem('span',c.notes));
               const controls=elem('div',null,'pay-actions');controls.append(button('Open timecard',()=>editCard(c,async()=>{await refresh();render();})));

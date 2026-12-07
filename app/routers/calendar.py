@@ -112,6 +112,7 @@ class JobCreate(BaseModel):
 
 
 class JobUpdate(BaseModel):
+    calendar_date_selected: bool = False
     kind: Optional[str] = None
     job_number: Optional[str] = None
     date: Optional[str] = None
@@ -321,6 +322,17 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
 @router.put("/jobs/{job_id}")
 def update_job(request: Request, job_id: str, payload: JobUpdate, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
+    if payload.calendar_date_selected:
+        from app.services.pds_roles import require_job_author
+        require_job_author(getattr(request.state, "auth_role", None))
+        if request.session.get("active_platform") != "pds" or "date" not in payload.model_fields_set:
+            raise HTTPException(422, "Select a PDS calendar date.")
+        if payload.date:
+            try:
+                if CalendarDate.fromisoformat(payload.date).isoformat() != payload.date:
+                    raise ValueError
+            except ValueError:
+                raise HTTPException(422, "Choose a valid calendar date.")
     if 'invoice_email' in payload.model_fields_set:
         _site_billing_email(request, payload.invoice_email or '')
     try:

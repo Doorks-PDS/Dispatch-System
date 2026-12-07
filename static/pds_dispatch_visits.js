@@ -138,7 +138,7 @@
       if(!noteFields.hidden)instructionsTitle.click();
       recipient="";
       const draft = v.id==='primary' && (job.planned_employee_ids?.length || job.planned_employee_id || job.scheduled_time || job.stop_order || job.scheduled_date);
-      dateInput.value = draft ? job.scheduled_date || v.date : v.date;
+      dateInput.value = v.id==='primary' ? (job.calendar_visit_date ?? (draft ? job.scheduled_date || v.date : v.date)) : v.date;
       crewIds = [...(draft && job.planned_employee_ids?.length ? job.planned_employee_ids :
         draft && job.planned_employee_id ? [job.planned_employee_id] : v.employee_ids)];
       timeInput.value = draft ? job.scheduled_time ?? v.time : v.time;
@@ -159,10 +159,7 @@
     add.onclick = () => {
       if(creating){creating=false;display(origin);return;}
       origin=selected;
-      const last=visits.map(v=>v.date).filter(Boolean).sort().pop();
-      const next=new Date(last ? last+'T12:00:00' : Date.now()); next.setDate(next.getDate()+1);
-      const date=[next.getFullYear(), String(next.getMonth()+1).padStart(2,'0'), String(next.getDate()).padStart(2,'0')].join('-');
-      creating=true;display({id:crypto.randomUUID(),date,employee_ids:crewIds.filter(id=>staff.some(p=>p.id===id)),time:'',order:''});
+      creating=true;display({id:crypto.randomUUID(),date:'',employee_ids:crewIds.filter(id=>staff.some(p=>p.id===id)),time:'',order:''});
       dateInput.focus();
     };
     save.onclick = async () => {

@@ -466,9 +466,8 @@ class CalendarStore:
         highest = max((int(num[len(prefix):]) for num in used
                        if num.startswith(prefix) and num[len(prefix):].isascii() and num[len(prefix):].isdigit()), default=0)
         after_last = max(int(counters.get(mmyy, 1)), highest + 1)
-        # Only recover gaps with proof of an abandoned preview or a deliberate correction.
+        # Only recover gaps with proof of an abandoned preview.
         released = set(data.get("dispatch_reservations", {}).values())
-        released.update(data.get("released_dispatch_numbers", []))
         candidates = (int(num[len(prefix):]) for num in released - used
                       if job_log.reference(num) == num and num.startswith(prefix))
         nxt = min(after_last, min(candidates, default=after_last))
@@ -624,7 +623,7 @@ class CalendarStore:
 
         kind = str(payload.get("kind") or "dispatch").strip().lower()
         date = str(payload.get("date") or "").strip()
-        if not date and not (desk_key and kind in {"dispatch","sales_lead"} and
+        if not date and not ((desk_key or (intake_id and payload.get("pds_register"))) and kind in {"dispatch","sales_lead"} and
                              (payload.get("status") or "Dispatch") in {"Dispatch","Sales Lead","Parts on Order"}):
             raise ValueError("Missing date")
 
@@ -1114,6 +1113,13 @@ class CalendarStore:
             j.pop("calendar_queue_reopened", None)
         if new_status != old_status and new_status in {"Dispatch", "Sales Lead", "New"}:
             j.pop("calendar_queue_placed_date", None)
+        if payload.get("_pds_update") and payload.get("calendar_date_selected"):
+            if j.get("date"):
+                j["calendar_queue_placed_date"] = j["date"]
+                j.pop("calendar_queue_reopened", None)
+            else:
+                j.pop("calendar_queue_placed_date", None)
+                j.pop("intake_calendar_date", None)
         if old_status == "Quote Sent" and new_status in {"Dispatch", "Parts on Order", "Complete/Quote", "Complete", "Done"}:
             j["approved"] = True
             j["approved_at"] = _now_iso()

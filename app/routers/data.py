@@ -300,7 +300,7 @@ def promote_legacy_job(
 
     payload = {
         "kind": "sales_lead" if str(kind or "").strip().lower() == "sales_lead" else "dispatch",
-        "date": (date or row.get("date") or datetime.utcnow().strftime("%Y-%m-%d")),
+        "date": (date or "") if request.session.get("active_platform") == "pds" and intake_id else (date or row.get("date") or datetime.utcnow().strftime("%Y-%m-%d")),
         "status": "Sales Lead" if str(kind or "").strip().lower() == "sales_lead" else "Dispatch",
         "customer": row.get("customer") or row.get("customer_name") or "",
         "contact": row.get("contact") or row.get("contact_name") or "",

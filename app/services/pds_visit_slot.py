@@ -103,7 +103,7 @@ def awaits_calendar_date(job):
 
 def open_work_bucket(job):
     """The primary ticket can await placement while a separate return visit is booked."""
-    if parts_on_order(job) and not dated_intake(job):
+    if parts_on_order(job) and not (dated_intake(job) or job.get("calendar_queue_placed_date") and job["calendar_queue_placed_date"] == job.get("date")):
         return "parts_on_order"
     if awaits_calendar_date(job):
         return job.get("kind") or "dispatch"

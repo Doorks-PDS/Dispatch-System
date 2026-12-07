@@ -5,8 +5,9 @@ from fastapi import HTTPException
 
 from app.services import moses_intake_directory as directory
 from app.services.job_history import editor_fields
+from app.services.pds_intake_date import explicit_visit_date
 from app.services.moses_office_documents import exact_words
-from app.services.pds_conversation_tasks import ask, office_today, review
+from app.services.pds_conversation_tasks import ask, review
 
 COMMAND = re.compile(r"^(?:(?:okay|hey|moses|please|can you|could you|let['’]s)[, ]+)*(?:(?:open|log|start|take|create|make|enter)\s+(?:up\s+)?(?:a\s+|the\s+|this\s+)?(?:new\s+)?|(?:the |a )?new\s+)(?:service call|dispatch(?: ticket)?|service ticket|reception intake|sales lead|task|intake|job(?! (?:description|note|status|number)))\b",re.I)
 LABELS = {"customer":"customer","company":"customer","jobsite":"address","address":"address","contact":"contact",
@@ -106,7 +107,12 @@ def advance(request, task, message, confirm):
         if request.state.auth_role not in {"office", "office_admin"}:
             raise HTTPException(403,"Office access is required for calendar tasks.")
         return calendar_task(request,task,message,confirm,command)
-    fields.setdefault("date",office_today().isoformat())
+    if "date" in task.get("edited_intake_fields", []):
+        task["explicit_visit_date"] = fields.get("date", "")
+    previous_date = fields.get("date", "")
+    fields["date"] = task.get("explicit_visit_date", "")
+    if confirm and previous_date != fields["date"]:
+        return review(task, "The visit date is blank. Save this ticket in Open Work?")
     lead = task["entry_kind"] == "sales_lead"
     if confirm:
         # The operator approves the exact fields in the reviewed draft.
@@ -114,24 +120,18 @@ def advance(request, task, message, confirm):
         from app.services.pds_job_log import directory_links
         fields.pop("job_number", None)
         directory_links(getattr(request.app.state, "crm_store", None), fields)
-        job=request.app.state.calendar_store.create_job({**fields,**editor,"pds_register":True,"kind":task["entry_kind"],
+        job=request.app.state.calendar_store.create_job({**fields,**editor,"pds_register":True,"kind":task["entry_kind"],"intake_calendar_date":fields["date"],
             "created_by":editor["last_modified_by"],"created_by_name":editor["last_modified_by_name"]},intake_id=task["id"])
         task.update(finished=True,job=job["id"])
         return f"Created {'sales lead' if lead else 'dispatch'} #{job['job_number']} for {job['customer']}. The office can now assign the visit."
-    from app.services import moses_schedule_lookup as schedule
     from app.services.pds_conversation_tasks import YES
     if YES.fullmatch(message) and task.get("wait"):
         return task.get("last_question") or "Please give the missing ticket detail."
-    day=schedule.day_from(message)
-    if day: fields["date"]=day
-    stated_days=schedule.DAY.findall(message)
-    if stated_days and not day:
-        revised=re.split(r"\b(?:actually|sorry|i mean|make that|scratch that)\b",message,flags=re.I)
-        corrected=schedule.day_from(revised[-1]) if len(revised)>1 else ""
-        if corrected:
-            fields["date"]=corrected
-        else:
-            fields["date"]=""
+    day = explicit_visit_date(message)
+    if day:
+        fields["date"] = task["explicit_visit_date"] = day
+    elif re.fullmatch(r"(?:please )?(?:(?:leave|keep) (?:it |this job )?)?(?:unscheduled|undated|no date|in open work)(?: for now)?[.! ]*", message, re.I):
+        fields["date"] = task["explicit_visit_date"] = ""
     new=correction(message) or (extract(message) if message else {})
     if COMMAND.match(message):
         body=message[COMMAND.match(message).end():]
@@ -197,7 +197,7 @@ def advance(request, task, message, confirm):
         if new.get("customer") and not new.get("address"):
             from app.services.pds_estimate_intake import company_key
             sites={j.get("address") for j in request.app.state.calendar_store.list_jobs()
-                   if j.get("date")==fields["date"] and company_key(j.get("customer"))==company_key(new["customer"]) and j.get("address")}
+                   if (not fields["date"] or j.get("date")==fields["date"]) and company_key(j.get("customer"))==company_key(new["customer"]) and j.get("address")}
             if len(sites)==1:new["address"]=sites.pop()
     if command:
         # Resolve the natural customer/address/issue boundaries before updating the draft.
@@ -263,8 +263,6 @@ def advance(request, task, message, confirm):
         return ask(task,missing,"Which company called? "+", ".join(owners)+".")
     if missing:
         return ask(task,missing,"What needs service?" if missing=="job_notes" else "What is "+NEEDED[missing]+" for this service call?")
-    if not fields.get("date"):
-        return ask(task,"date","Which date should I put on this ticket?")
     values=[f"{fields['customer']} · {fields['address']}",fields["job_notes"]]
     if fields.get("job_number"):
         values.insert(0,"Job #"+fields["job_number"])
@@ -273,7 +271,9 @@ def advance(request, task, message, confirm):
     contact=" · ".join(fields[k] for k in ("contact","phone","email") if fields.get(k))
     if contact:
         values.append(contact)
-    return review(task,("Create a sales lead dated " if lead else "Create an unassigned dispatch ticket dated ")+fields["date"]+"?\n"+"\n".join(values))
+    kind = "sales lead" if lead else "unassigned dispatch ticket"
+    when = f" for {fields['date']}" if fields["date"] else " in Open Work"
+    return review(task, f"Create this {kind}{when}?\n" + "\n".join(values))
 
 
 def calendar_task(request,task,message,confirm,command):

@@ -83,8 +83,15 @@ def check(base, chrome, screenshots):
         expect(detail).to_contain_text("1 h × $30.00 × 2 = $60.00")
         expect(detail).to_contain_text("Second meal unrecorded")
         if screenshots:page.screenshot(path=str(screenshots/'gross-detail.png'))
+        expect(detail).to_contain_text('8:00 AM - 9:00 PM')
         detail.get_by_role('button',name='Open timecard').click()
         edit=page.locator('.overlay').last
+        expect(edit.get_by_label('Double time calculation')).to_have_count(0)
+        dt=edit.get_by_label('Double time hours',exact=True)
+        expect(dt).to_have_value('1')
+        dt.fill('1.5')
+        edit.get_by_role('button',name='Use calculated hours').click()
+        expect(dt).to_have_value('1')
         edit.locator('#et_lunch_taken').select_option('yes')
         edit.locator('#et_lunch_start').fill('12:00');edit.locator('#et_lunch_end').fill('12:30')
         expect(edit.get_by_label('Double time hours',exact=True)).to_have_value('0.5')
@@ -94,6 +101,8 @@ def check(base, chrome, screenshots):
         expect(edit.locator('.timecard-second-meal small')).to_contain_text('Second meal recorded')
         edit.get_by_role('button',name='Save Changes',exact=True).click()
         expect(page.locator('#et_start')).to_have_count(0)
+        expect(detail).to_contain_text('Lunch 12:00 PM - 12:30 PM')
+        expect(detail).to_contain_text('Second meal 5:00 PM - 5:30 PM')
         expect(detail).to_contain_text('$420.00');close()
         expect(t.locator('[data-metric=approved]')).to_contain_text('1')
         t.locator('[data-metric=balance]').click();detail=page.locator('.pay-detail').last
@@ -120,6 +129,26 @@ def check(base, chrome, screenshots):
         page.locator('.pds-data-center-tabs').get_by_role('button',name=re.compile('Roll Up')).click();unlock()
         roll=page.locator('[data-report-tab=rollup]')
         expect(roll.locator('.rollup-stat').last).to_contain_text('$60.00')
+        for label in ['Roll Up jobs','Entries','Total hours','Technicians','Total cost']:
+            roll.get_by_role('button',name=re.compile('^'+label)).click()
+            drawer=page.locator('.rollup-detail').last
+            if label=='Roll Up jobs':
+                drawer.get_by_role('button',name=re.compile('Sample Warehouse')).click()
+                expect(page.locator('.rollup-detail').last.get_by_role('button',name=re.compile('Open dispatch ticket'))).to_be_visible()
+                close()
+            if label=='Total cost':
+                drawer.get_by_role('button',name=re.compile('Taylor Field')).click()
+                tech=page.locator('.rollup-detail').last
+                expect(tech).to_contain_text('$60.00')
+                tech.get_by_role('button',name=re.compile('Sample Warehouse')).click()
+                expect(page.locator('.rollup-detail').last).to_contain_text('7:00 AM - 9:00 AM')
+                expect(page.locator('.rollup-detail').last).to_contain_text('2 h × $30.00/h = $60.00')
+                close();close()
+            close()
+        roll.locator('.rollup-entry').first.click()
+        expect(page.locator('.rollup-detail').last).to_contain_text('Loading dock');close()
+        roll.locator('.rollup-tech').first.click()
+        expect(page.locator('.rollup-detail').last).to_contain_text('Total hours');close()
         roll.get_by_role('button',name='Edit Wage').click()
         panel=page.locator('.overlay').last;panel.locator('summary').filter(has_text='Wage history').click()
         expect(panel).to_contain_text('Annual raise');expect(panel).to_contain_text('Jason QA')

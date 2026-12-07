@@ -114,3 +114,21 @@ def test_intake_same_location_spoken_in_several_clauses(office,monkeypatch):
     assert (fields["customer"],fields["contact"],fields["date"])==("Remedy Medical Properties","Veronica","2026-12-03")
     assert fields["address"]=="225 East Second Avenue, Escondido, California 92025"
     assert fields["job_notes"]=="building two urgent care doors. The exit device is having intermittent issues"
+
+
+
+def test_moses_dispatch_ignores_incidental_and_quoted_dates(office, monkeypatch):
+    from app.services import moses_reception_intake as intake
+    from app.services.pds_intake_date import explicit_visit_date
+    req, _, _ = office
+    monkeypatch.setattr(intake, "extract", lambda _: {})
+    for message in ("The customer called December 4.", "Don't schedule it for December 4.",
+                    "Schedule this job for December 4 or December 5.",
+                    "From: Customer\nSent: December 4\nSchedule this job for December 4."):
+        assert explicit_visit_date(message) == ""
+    assert explicit_visit_date("Schedule this job for 12/10/2026.\nFrom: Vendor\nSent: 12/04/2026") == "2026-12-10"
+    task = {"id": str(uuid4()), "fields": {"customer":"West","address":"14 Main","job_notes":"Door stuck"}}
+    assert "Open Work" in intake.advance(req, task, "The door stopped working December 4.", False)
+    assert task["fields"]["date"] == ""
+    intake.advance(req, task, "yes", True)
+    assert req.app.state.calendar_store.get_job(task["job"])["date"] == ""

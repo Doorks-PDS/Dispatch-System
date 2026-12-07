@@ -35,3 +35,11 @@
   .pay-summary{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-columns:none}
   .pay-summary .pay-tile{padding:.5rem;overflow-wrap:anywhere}
 }
+
+.rollup-stat,.rollup-entry,.rollup-tech{cursor:pointer;text-align:left;color:inherit;font:inherit}
+.rollup-entry,.rollup-tech{display:block;width:100%}
+.rollup-tech{border:0;background:none;padding:0}
+.rollup-stat:hover,.rollup-entry:hover{border-color:#ac652e}
+.rollup-tech:hover .jobrow-name,.rollup-link:hover span{text-decoration:underline}
+.rollup-detail .pay-line{align-items:flex-start}.rollup-detail .pay-line strong{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(min-width:760px){.pds-office-intake .pds-intake-top{grid-template-columns:repeat(3,minmax(0,1fr))}}

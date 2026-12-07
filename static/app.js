@@ -740,7 +740,7 @@
         voiceStatus.textContent='Review your field changes before confirming.';return;
       }
       const fileChoice=decision?null:pickedFile;
-      const question=decision||input.value.trim()||(fileChoice?(mosesWorkspace==='sdc'?'Read this image':'Attach this document'):'');if(!question||send.disabled)return;
+      const question=decision||input.value.trim()||(fileChoice?(fileChoice.email?'Read this email thread':mosesWorkspace==='sdc'?'Read this image':'Attach this document'):'');if(!question||send.disabled)return;
       if(question.length>24000){voiceStatus.textContent='Send up to 24,000 characters at a time.';return;}
       const spokenRequest=spoken || (!decision && voiceControls.dataset.state==='ready');
       stopSpeaking();if(!compact)chatVoice.reset();syncThread();
@@ -776,6 +776,15 @@
       }
       pollTimer=setTimeout(pollActivity,450);
       if(!decision){input.value='';input.dispatchEvent(new Event('input'))}const userLine=add('You',(displayText||question)+(fileChoice?' · '+fileChoice.raw.name:''));if(fileChoice)window.AssistantTranscript.photo(userLine,fileChoice.raw);send.disabled=true;setMosesMode('thinking');try{
+        if(fileChoice?.email && workspace==='pds'){
+          clearTimeout(pollTimer);polling=false;liveStatus.textContent='Reading the email thread…';
+          const form=new FormData();form.append('thread_question',question);form.append('file',fileChoice.raw);
+          const result=await fetchJSON('/dispatch-ai/extract',{method:'POST',body:form});
+          if(currentThread!==thread||workspace!==document.body.dataset.platform||requestScope!==window.MosesOffice613?.scopeToken())return;
+          add('Moses',result.answer);
+          mosesTurns.push({role:'user',content:question},{role:'assistant',content:result.answer.slice(0,1800)});
+          mosesTurns=mosesTurns.slice(-10);clearChatFile();pendingTurn=null;return;
+        }
         const reading=fileChoice && (workspace==='sdc'||(fileChoice.raw.type.startsWith('image/') &&
           /\b(read|interpret|identify|transcribe|what|which|how much|extract|decode)\b/i.test(question) &&
           !/\b(attach|file this|save|upload to|submit|send|record this)\b/i.test(question)));
@@ -1166,24 +1175,39 @@
     const showFiles=()=>{
       const platform=document.body.dataset.platform;
       attachButton.hidden=toolsRow.hidden=!['pds','sdc'].includes(platform);
-      attachButton.title=platform==='sdc'?'Add an image':'Add a photo or PDF';
-      chooser.accept=platform==='sdc'?'image/png,image/jpeg,image/webp':'.pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp,application/pdf';
+      attachButton.title=platform==='sdc'?'Add an image':'Attach an email, photo or PDF';
+      chooser.accept=platform==='sdc'?'image/png,image/jpeg,image/webp':'.eml,.msg,.pdf,.jpg,.jpeg,.png,.webp,message/rfc822,application/vnd.ms-outlook,image/jpeg,image/png,image/webp,application/pdf';
       if(pickedFile?.workspace!==platform)clearChatFile();
     };
     showFiles();new MutationObserver(showFiles).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
-    function pickFile(file){
+    function pickFile(file, email=false){
       const workspace=document.body.dataset.platform;
       if(!file||send.disabled||!['pds','sdc'].includes(workspace))return;
       if(workspace==='sdc'&&!['image/png','image/jpeg','image/webp'].includes(file.type)){voiceStatus.textContent='Choose a PNG, JPEG or WebP photo.';return;}
       const maxMB=workspace==='sdc'?8:12;
       if(!file.size||file.size>maxMB*1024*1024){voiceStatus.textContent='Choose a file up to '+maxMB+' MB.';return;}
       syncThread();
-      pickedFile={raw:file,scope:chatScope,thread,workspace,id:null};
+      pickedFile={raw:file,scope:chatScope,thread,workspace,id:null,email:email||window.PDSEmailPaste.messageFile(file)};
       fileLabel.textContent=file.name+' ×';fileLabel.hidden=false;
       const preview=document.createElement('span');fileLabel.append(preview);window.AssistantTranscript.photo(preview,file);
       input.focus();
     }
     window.activeAssistantLibrary=window.AssistantLibrary({panel,header,fetchJSON,admin:()=>currentUser?.role==='office_admin',openCenter:()=>window.assistantCenters.open()});
+    input.addEventListener('paste',event=>{
+      if(document.body.dataset.platform!=='pds'||!event.clipboardData||send.disabled)return;
+      const clip=window.PDSEmailPaste.contents(event.clipboardData);
+      const single=clip.mail || (!clip.isThread && clip.files.length===1?clip.files[0]:null);
+      if(single){event.preventDefault();pickFile(single);return;}
+      if(clip.isThread){
+        event.preventDefault();pickFile(new File([clip.body],'Email thread.txt',{type:'text/plain'}),true);return;
+      }
+      if(clip.files.length||clip.referenceOnly && !clip.body.trim()||clip.referenceOnly && /outlook|\.(eml|msg)\b/i.test(clip.body)){
+        event.preventDefault();voiceStatus.textContent='Open the email and copy its body, or attach the .msg or .eml file.';return;
+      }
+      if(!event.clipboardData.getData('text/plain')&&clip.body){
+        event.preventDefault();input.setRangeText(clip.body,input.selectionStart,input.selectionEnd,'end');input.dispatchEvent(new Event('input'));
+      }
+    });
     chooser.onchange=()=>{pickFile(chooser.files[0]);chooser.value=''};
     for(const eventName of ['dragover','drop'])panel.addEventListener(eventName,e=>{
       if(document.body.dataset.platform!=='pds'||!Array.from(e.dataTransfer?.types||[]).includes('Files'))return;
@@ -5014,7 +5038,7 @@
       `;
       dateRow.querySelector("#cf_date").value = new Date().toISOString().slice(0, 10);
       card.appendChild(dateRow);
-      const defaultDate = String(job.date || "").trim() || new Date().toISOString().slice(0, 10);
+      const defaultDate = activePlatform==='pds'?'':String(job.date || "").trim() || new Date().toISOString().slice(0, 10);
       const defaultNumber = String(job.job_number || "").trim();
       card.innerHTML = `
         <div class="grid2">
@@ -7861,7 +7885,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         <h3 style="margin:0;">Create Follow-Up Job</h3>
         <div class="hint" style="margin-top:6px;">Creates a new dispatch from this sent quote and moves the original job to Done.</div>
         <div class="grid2" style="margin-top:12px;">
-          <div><div class="label">Date</div><input class="input" id="fq_date" type="date" value="${new Date().toISOString().slice(0,10)}" /></div>
+          <div><div class="label">Date</div><input class="input" id="fq_date" type="date" autocomplete="off" value="${activePlatform==='pds'?'':new Date().toISOString().slice(0,10)}" /></div>
           <div><div class="label">Job #</div><input class="input" id="fq_job" placeholder="Required" /></div>
           <div><div class="label">Customer</div><input class="input" id="fq_customer" value="${escapeHtml(originalJob.customer || "")}" /></div>
           <div><div class="label">Address</div><input class="input" id="fq_address" value="${escapeHtml(originalJob.address || "")}" /></div>
@@ -8249,10 +8273,11 @@ function renderAttachmentSection(titleText, items, options = {}) {
 
     const left = document.createElement("div");
     const selectedVisit = (job.schedule_visits||[]).find(v=>v.id===ctx?.visitId);
+    const ticketDay = selectedVisit?.date || (job.calendar_visit_date ?? job.date ?? "");
     const idLabel = job.kind === "sales_lead" ? "Sales Lead #" : "Job #";
     left.innerHTML = `
       <h3 style="margin:0;">${job.customer || `${idLabel}${job.job_number || ""}`}</h3>
-      <div class="hint" style="margin-top:4px;"><b>${idLabel}${job.job_number || ""}</b> - ${mmDdYy(selectedVisit?.date||job.date)}</div>
+      <div class="hint" style="margin-top:4px;"><b>${idLabel}${job.job_number || ""}</b>${ticketDay ? " - " + mmDdYy(ticketDay) : ""}</div>
     `;
 
     const right = document.createElement("div");
@@ -8339,7 +8364,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         dateInput.type = 'date';
         dateInput.className = 'input';
         dateInput.style.cssText = 'width:auto;min-width:155px;max-width:100%';
-        dateInput.value = selectedVisit?.date || job.date || '';
+        dateInput.value = selectedVisit?.date || (job.calendar_visit_date ?? job.date ?? '');
         dateInput.setAttribute('aria-label', 'Edit PDS dispatch scheduled date');
         const dateSave = document.createElement('button');
         dateSave.type = 'button';
@@ -8365,7 +8390,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             if (selectedVisit) {
               await window.PdsDispatchVisits.write(fetchJSON,job.id,selectedVisit.id,{date:newDate},selectedVisit);
             } else {
-              await apiUpdateJob(job.id,{date:newDate,scheduled_date:newDate});
+              await apiUpdateJob(job.id,{date:newDate,scheduled_date:newDate,...(activePlatform==="pds"?{calendar_date_selected:true}:{})});
             }
             const confirmed = await apiGetJob(job.id);
             const savedDate = selectedVisit ? confirmed.schedule_visits?.find(v=>v.id===selectedVisit.id)?.date : confirmed.date;
@@ -8979,7 +9004,9 @@ function renderAttachmentSection(titleText, items, options = {}) {
         stSel.appendChild(opt);
       });
       stSel.value = job.status || (job.kind === "sales_lead" ? "Sales Lead" : "Dispatch");
-      row0.querySelector("#ej_date").value = job.date;
+      const editDateField = row0.querySelector("#ej_date");
+      const initialEditDate = job.calendar_visit_date ?? job.date ?? '';
+      editDateField.value = initialEditDate;
 
       const rowJob = document.createElement("div");
       rowJob.className = "grid2";
@@ -9214,7 +9241,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         try {
           const payload = {
             status: stSel.value,
-            date: row0.querySelector("#ej_date").value,
+            ...(editDateField.value!==initialEditDate ? {date:editDateField.value,...(activePlatform==="pds"?{calendar_date_selected:true}:{})} : {}),
             job_number: rowJob.querySelector("#ej_job_number").value.trim(),
             customer: rowJob.querySelector("#ej_customer").value.trim(),
             address: row1.querySelector("#ej_address").value.trim(),
@@ -10118,6 +10145,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const notes = document.createElement("div");
         notes.innerHTML = `<div class="label">Job Notes</div>`;
         const ta = document.createElement("textarea");
+        ta.id="nj_job_notes";
         notes.appendChild(ta);
 
         const addWrap = document.createElement("div");
@@ -10245,38 +10273,41 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const aiPanel=document.createElement("details");
         aiPanel.className="card";
         aiPanel.style.cssText="padding:14px;margin-bottom:14px;border:1px solid #d9dfe8";
-        aiPanel.innerHTML=`<summary>Moses</summary><div style="margin-top:12px"><input class="input" id="nj_ai_file" type="file" accept=".eml,.msg,.pdf,application/pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.tsv,.txt,.md,.html,.htm" aria-label="Attach file" style="margin:8px 0"><textarea class="input" id="nj_ai_email" aria-label="Intake notes" placeholder="Paste or type notes" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
+        aiPanel.innerHTML=`<summary>Moses · Email or document</summary><div style="margin-top:12px"><input class="input" id="nj_ai_file" type="file" accept=".eml,.msg,.pdf,application/pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.tsv,.txt,.md,.html,.htm" aria-label="Attach file" style="margin:8px 0"><textarea class="input" id="nj_ai_email" aria-label="Intake notes" placeholder="Paste an Outlook thread or type notes" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
         const intakeVoice=window.PDSIntakeDictation?.mount({host:aiPanel,textarea:aiPanel.querySelector('#nj_ai_email'),readButton:aiPanel.querySelector('#nj_ai_read')});
         const intakeText=aiPanel.querySelector('#nj_ai_email'),intakeFile=aiPanel.querySelector('#nj_ai_file');
         const intakeRead=aiPanel.querySelector('#nj_ai_read'),intakeStatus=aiPanel.querySelector('#nj_ai_status');
-        let sourceRevision=0,pastedMessage=null;
-        intakeText.addEventListener('input',()=>{sourceRevision++;});
+        let sourceRevision=0,pastedMessage=null,containsPastedText=false;
+        const scheduleInstruction=document.createElement('input');
+        if(activePlatform==='pds'){
+          scheduleInstruction.className='input';scheduleInstruction.maxLength=500;
+          scheduleInstruction.placeholder='e.g. Schedule this job for Thursday';
+          const label=document.createElement('label');label.className='label';label.textContent='Scheduling instruction (optional)';
+          label.append(scheduleInstruction);intakeRead.before(label);
+          scheduleInstruction.addEventListener('input',()=>{sourceRevision++;});
+        }
+        intakeText.addEventListener('input',()=>{sourceRevision++;if(!intakeText.value.trim())containsPastedText=false;});
         intakeFile.addEventListener('change',()=>{
           sourceRevision++;pastedMessage=null;
           if(intakeFile.files.length&&!intakeRead.disabled)intakeRead.click();
         });
-        aiPanel.addEventListener('paste',event=>{
+        card.addEventListener('paste',event=>{
           const data=event.clipboardData;
+          if(event.target===scheduleInstruction)return;
+          if(!aiPanel.contains(event.target)){
+            if(!data || event.target.closest('input,textarea,[contenteditable=true]'))return;
+            const clip=window.PDSEmailPaste.contents(data);
+            if(!clip.mail&&!clip.isThread)return;
+            aiPanel.open=true;
+          }
           if(!data)return;
           if(intakeRead.disabled){event.preventDefault();intakeStatus.textContent='Moses is reading the current request. Paste the next one after it finishes.';return;}
-          const files=Array.from(data.files||[]);
-          if(!files.length){
-            for(const item of Array.from(data.items||[])){
-              if(item.kind==='file'){const file=item.getAsFile();if(file)files.push(file);}
-            }
-          }
-          if(files.length>1){event.preventDefault();intakeStatus.textContent='Choose one file at a time.';return;}
-          const message=files[0];
-          let body=data.getData('text/plain');
-          if(!body.trim()&&data.getData('text/html')){
-            const template=document.createElement('template');template.innerHTML=data.getData('text/html');
-            template.content.querySelectorAll('script,style,head').forEach(n=>n.remove());
-            template.content.querySelectorAll('br,div,p,tr').forEach(n=>n.prepend(document.createTextNode('\n')));
-            body=template.content.textContent;
-          }
+          const clip=window.PDSEmailPaste.contents(data);
+          if(clip.files.length>1&&!clip.mail&&!clip.isThread){event.preventDefault();intakeStatus.textContent='Choose one file at a time.';return;}
+          const message=clip.mail||(!clip.isThread && clip.files[0]),body=clip.body;
           event.preventDefault();
-          if(!message&&(!body.trim()||/^file:\/\//i.test(body.trim())||/^[^\n]{1,250}\.(pdf|msg|eml|docx|xlsx|png|jpe?g|webp)$/i.test(body.trim()))){
-            intakeStatus.textContent='Clipboard has no file contents. Use the paperclip to choose the file.';return;
+          if(!message && clip.referenceOnly){
+            intakeStatus.textContent='Open the email and copy its body, or attach the .msg or .eml file.';return;
           }
           sourceRevision++;intakeFile.value='';pastedMessage=message||null;
           if(message){
@@ -10284,7 +10315,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
               intakeFile.dispatchEvent(new Event('change',{bubbles:true}));return;
             }catch{pastedMessage=message;}
           }
-          else intakeText.setRangeText(body,intakeText.selectionStart,intakeText.selectionEnd,'end');
+          else {containsPastedText=true;intakeText.setRangeText(body,intakeText.selectionStart,intakeText.selectionEnd,'end');}
           intakeRead.click();
         });
         aiPanel.querySelector('#nj_ai_email').addEventListener('keydown',event=>{
@@ -10304,6 +10335,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
             if(!file&&!email){statusBox.textContent="Select a document or type, paste or dictate the details first.";return;}
             if(email.length>30000){statusBox.textContent='Keep intake notes to 30,000 characters or fewer.';return;}
             const fd=new FormData();if(file)fd.append("file",file);fd.append("email_text",email);
+            const directive=scheduleInstruction.value.trim() || (!containsPastedText ? email : '');
+            if(activePlatform==='pds' && directive)fd.append('schedule_instruction',directive);
             statusBox.textContent=file?"Reading "+(file.name||"file")+"…":"Reading…";
             const response=await fetch("/dispatch-ai/extract",{method:"POST",credentials:"same-origin",body:fd});
             const result=await response.json();if(!response.ok)throw Error(result.detail||"AI extraction failed");
@@ -10317,8 +10350,13 @@ function renderAttachmentSection(titleText, items, options = {}) {
             const po=card.querySelector('#nj_po');
             if(po&&customerReference&&!po.value.trim()){po.value=customerReference;po.dispatchEvent(new Event('input',{bubbles:true}));}
             const internalNumber=card.querySelector('#nj_job_number');
-            const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',date:'#nj_date'};
+            const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',...(activePlatform==='pds'?{}:{date:'#nj_date'})};
             let filled=0;
+            const dateField=card.querySelector('#nj_date');
+            if(activePlatform==='pds' && directive && result.explicit_visit_date && !dateField.value){
+              dateField.value=result.explicit_visit_date;
+              dateField.dispatchEvent(new Event('input',{bubbles:true}));filled++;
+            }
             for(const [key,selector] of Object.entries(mapping)){
               const value=String(fields[key]||'').trim(),target=card.querySelector(selector);
               if(!target||!value||String(target.value||'').trim())continue;
@@ -10360,7 +10398,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           block.append(heading,...elements);return block;
         };
         aiPanel.classList.add('pds-moses-intake');
-        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='Moses';
+        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';
         card.appendChild(aiPanel);
         card.appendChild(section('Dispatch & scheduling','Choose the starting status and calendar date.',row0,visitFields,orderFields));
         card.appendChild(section('Customer & service location','Select existing customers and contacts or add new records.',row1,row1b,row2,row3,addWrap));
@@ -10397,6 +10435,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
           newJobPhoneInput.value=pickContactPhone(item)||'';newJobEmailInput.value=item.email||'';
         });
 
+        row0.querySelector("#nj_date").autocomplete="off";
         row0.querySelector("#nj_date").value = activePlatform==='pds'?'':defaultDate;
         const newJobNumberInput = row4.querySelector("#nj_job_number");
         // Intake type controls numbering independently of the workflow status.
@@ -10414,6 +10453,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
         stSel.addEventListener('change',syncIntake);syncIntake();
         const intakeKey=activePlatform==='pds' && currentUser ? crypto.randomUUID() : null;
         if(intakeKey && intakeKind()==='dispatch'){
+          row0.classList.add('pds-intake-top');
+          row0.prepend(newJobNumberInput.parentElement);
           newJobNumberInput.previousElementSibling.textContent='Next job # · assigned on save';
           previewIntakeNumber(newJobNumberInput);
         }
@@ -15277,13 +15318,12 @@ return;
   function bindDailyDoubleTime(form,prefix,item={}) {
     if(activePlatform!=="pds")return null;
     const field=key=>form.querySelector("#"+prefix+"_"+key);
-    const input=field("double_time_hours"),mode=document.createElement("select"),flag=document.createElement("small");
-    mode.className="input";mode.setAttribute("aria-label","Double time calculation");
-    for(const [key,label] of [["ca_daily","California daily"],["manual","California · manual hours"],["other","Other rules · manual hours"]])
-      mode.add(new Option(label,key));
-    mode.value=item.double_time_mode || (Number(item.double_time_hours||item.dt_hours) || item.supervisor_approved?"manual":"ca_daily");
-    input.before(mode);input.min="0";input.max="24";input.step="0.01";input.setAttribute("aria-label","Double time hours");
-    flag.setAttribute("role","status");flag.className="timecard-dt-flag";input.after(flag);
+    const input=field("double_time_hours"),flag=document.createElement("small");
+    let mode=item.double_time_mode || (Number(item.double_time_hours||item.dt_hours) || item.supervisor_approved?"manual":"ca_daily");
+    input.min="0";input.max="24";input.step="0.01";input.setAttribute("aria-label","Double time hours");
+    const reset=document.createElement("button");
+    reset.type="button";reset.className="btn";reset.textContent="Use calculated hours";
+    flag.setAttribute("role","status");flag.className="timecard-dt-flag";input.after(reset,flag);
     const meal=document.createElement("fieldset");
     meal.className="timecard-second-meal";meal.innerHTML=`
       <legend>Second meal</legend>
@@ -15297,12 +15337,12 @@ return;
     input.parentElement.after(meal);
     const status=meal.querySelector('[data-meal]'),secondStart=meal.querySelector('[data-start]'),secondEnd=meal.querySelector('[data-end]');
     status.value=item.second_meal||"";secondStart.value=item.second_meal_start||"";secondEnd.value=item.second_meal_end||"";
-    const payload=()=>({double_time_mode:mode.value,second_meal:status.value,
+    const payload=()=>({double_time_mode:mode,second_meal:status.value,
       second_meal_start:status.value==="taken"?secondStart.value:"",second_meal_end:status.value==="taken"?secondEnd.value:""});
     let timer,version=0;
     function update() {
       const rev=++version;clearTimeout(timer);
-      const manual=mode.value!=="ca_daily";input.readOnly=!manual;
+      const manual=mode!=="ca_daily";reset.hidden=!manual;
       const first=field("start").value,last=field("end").value;
       const lunch=field("lunch_taken").value==="yes",lunchStart=field("lunch_start").value,lunchEnd=field("lunch_end").value;
       const employee=field("employee");
@@ -15313,8 +15353,8 @@ return;
       function show(dt,worked,invalid,mealDue,note) {
         if(rev!==version)return;
         if(!manual)input.value=Number(dt)>0?String(Number(dt)):"";
-        flag.textContent=invalid?"Review shift and meal times.":Number(worked)>12 && mode.value!=="other"?
-          "Over 12 h · "+Number(worked)+" h worked · "+Number(dt)+" h double time on this card":"";
+        flag.textContent=invalid?"Review shift and meal times.":Number(worked)>12 && mode!=="other"?
+          "Over 12 h · "+Number(worked)+" h worked · "+(manual?Number(input.value||0):Number(dt))+" h double time on this card":"";
         meal.hidden=!(mealDue || status.value || form.contains(document.activeElement) && meal.contains(document.activeElement));
         meal.querySelector('small').textContent=note||"";
       }
@@ -15322,7 +15362,7 @@ return;
       const secondLength=withMeal?calcTimeHours(secondStart.value,secondEnd.value,false):0;
       const worked=Math.max(0,+(firstNet-secondLength).toFixed(2));
       show(Math.max(0,+(worked-12).toFixed(2)),worked,Boolean(first&&last&&last<first),
-        firstNet>10&&mode.value!=="other",worked>10&&!status.value?"Record the second meal.":"");
+        firstNet>10&&mode!=="other",worked>10&&!status.value?"Record the second meal.":"");
       if(!first || !last || !field("date").value || !employee.value)return;
       timer=setTimeout(async()=>{
         try{
@@ -15336,8 +15376,10 @@ return;
     for(const el of [status,secondStart,secondEnd,...["start","end","lunch_taken","lunch_start","lunch_end","employee","date"].map(field)]){
       el.addEventListener("input",update);el.addEventListener("change",update);
     }
-    mode.onchange=update;update();
-    return {payload,reset:()=>{mode.value="ca_daily";input.value="";status.value=secondStart.value=secondEnd.value="";update();}};
+    input.addEventListener("input",()=>{if(mode==="ca_daily")mode="manual";update();});
+    reset.onclick=()=>{mode="ca_daily";update();};
+    update();
+    return {payload,reset:()=>{mode="ca_daily";input.value="";status.value=secondStart.value=secondEnd.value="";update();}};
   }
 
   function openTimecardEditor(item, refreshFn) {
@@ -15698,7 +15740,7 @@ return;
     if(!host)setWorkspace("Payroll");
     clearWorkspaceActions();
     window.PDSPayroll.mount(host||workspaceBody,{
-      api:fetchJSON, drawer:window.PDSOfficePanels, editCard:openTimecardEditor, download:downloadFile, initialMonth,
+      api:fetchJSON, drawer:window.PDSOfficePanels, editCard:openTimecardEditor, timeRange:formatTimeRange12, download:downloadFile, initialMonth,
       saveCard:card=>apiUpdateTimecard(card.id,{...card,supervisor_approved:!card.supervisor_approved,
         supervisor_approved_at:card.supervisor_approved?"":new Date().toISOString()}),
       lock:async()=>{await fetchJSON("/pds-office-reports/lock",{method:"POST"});SHARED_SETTINGS_CACHE={};renderDataCenterView();}
@@ -15985,7 +16027,7 @@ return;
             job_number: j.job_number || "",
             door_location: f.door_location || "",
             source: "Completion Form",
-            jobRef: j,
+            formRef: f, jobRef: j,
           });
         });
       });
@@ -16006,7 +16048,7 @@ return;
           job_number: t.job_number || "",
           door_location: "",
           source: "Timecard",
-          jobRef: null,
+          timecardRef: t, jobRef: null,
         });
       });
 
@@ -16039,11 +16081,15 @@ return;
       });
       body.appendChild(exportBtn);
 
+      for(const row of detailRows)row.wage=Number(getRollupProfile(row.technician,row.date).wage||0);
+      const drill=window.PDSRollUpDetail.report({rows:detailRows,jobs:rollUps,month:monthPretty(currentMonth),
+        dateLabel:formatDisplayDate,timeRange:formatTimeRange12,openJob:openDataCenterJob,openTimecard:t=>openTimecardEditor(t,renderActiveTab)});
       const summaryWrap = document.createElement("div");
       summaryWrap.className="rollup-summary";
       for(const [label,value] of [["Roll Up jobs",totalJobs],["Entries",detailRows.length],["Total hours",totalHours.toFixed(2)],
                                 ["Technicians",uniqueTechs],["Total cost",totalCost.toLocaleString("en-US",{style:"currency",currency:"USD"})]]){
-        const card=document.createElement("div");card.className="rollup-stat";
+        const card=document.createElement("button");card.type="button";card.className="rollup-stat";
+        card.setAttribute("aria-haspopup","dialog");card.onclick=()=>drill.metric(label);
         const title=document.createElement("span"),amount=document.createElement("strong");
         title.textContent=label;amount.textContent=value;card.append(title,amount);summaryWrap.append(card);
       }
@@ -16065,9 +16111,8 @@ return;
           .forEach(r => {
             const prof = getRollupProfile(r.technician, r.date);
             const cost = Number(r.hours || 0) * Number(prof.wage || 0);
-            const row = document.createElement("div");
-            row.className = "jobrow";
-            row.style.cursor = r.jobRef ? "pointer" : "default";
+            const row = document.createElement("button");
+            row.type="button";row.className="jobrow rollup-entry";row.setAttribute("aria-haspopup","dialog");
             row.innerHTML = `
               <div class="jobrow-top">
                 <div class="jobrow-name">${escapeHtml(formatDisplayDate(r.date) || r.customer || r.job_number || "Roll Up Entry")}</div>
@@ -16077,7 +16122,7 @@ return;
               <div class="hint" style="margin-top:6px;">${escapeHtml(r.address || "")}</div>
               <div class="hint" style="margin-top:6px;">${escapeHtml(r.technician)} - ${escapeHtml(r.status || "")} - Wage ${Number(prof.wage || 0).toFixed(2)} - Cost ${cost.toFixed(2)}</div>
             `;
-            if (r.jobRef) row.addEventListener("click", () => openDataCenterJob(r.jobRef));
+            row.onclick=()=>drill.entry(r);
             leftList.appendChild(row);
           });
       }
@@ -16110,15 +16155,19 @@ return;
 
           const row = document.createElement("div");
           row.className = "jobrow";
-          row.innerHTML = `
+          const detailButton=document.createElement("button");detailButton.type="button";
+          detailButton.className="rollup-tech";detailButton.setAttribute("aria-haspopup","dialog");
+          detailButton.onclick=()=>drill.technician(tech);
+          detailButton.innerHTML = `
             <div class="jobrow-top">
               <div class="jobrow-name">${escapeHtml(tech)}</div>
               <div class="hint">${Number(data.total).toFixed(2)} hrs</div>
             </div>
-            <div class="jobrow-addr">Total Hours ${Number(data.total).toFixed(2)} | Jobs ${data.jobs || 0}</div>
+            <div class="jobrow-addr">Total Hours ${Number(data.total).toFixed(2)} | Jobs ${new Set(detailRows.filter(r=>r.technician===tech && r.jobRef).map(r=>r.jobRef.id)).size}</div>
             <div class="hint" style="margin-top:6px;">Wage ${Number(prof.wage || 0).toFixed(2)} | Total Cost ${totalCostTech.toFixed(2)}</div>
           `;
 
+          row.append(detailButton);
           const actions = document.createElement("div");
           actions.style.display = "flex";
           actions.style.gap = "8px";

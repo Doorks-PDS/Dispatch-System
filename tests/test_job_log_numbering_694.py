@@ -72,45 +72,17 @@ def test_cancelled_failed_concurrent_and_replayed_intake(office,monkeypatch):
             calendar.update_job(office,actual["id"],calendar.JobUpdate(**update),None)
 
 
-@pytest.mark.parametrize("blocked",["","undated","external","occupied","history"])
-def test_december_repair_and_proven_gaps_only(office, blocked):
-    from app.services import pds_december_number_repair as repair
-    from app.services.pds_visit_slot import open_work_bucket, primary_on_calendar
-    from types import SimpleNamespace
+def test_reclaim_only_old_previews_and_skip_existing_26(office):
     db=office.app.state.calendar_store
-    db.legacy_store=SimpleNamespace(records=[])
+    saved=db.create_job(dict(date="2026-12-07",job_number="1226-26",customer="Existing dispatch"))
     data=db._load()
-    data.update(dispatch_counters={"1226":29},dispatch_reservations={str(n):"1226-"+str(n) for n in (24,25,27,28)})
+    from copy import deepcopy
+    original=deepcopy(data["jobs"][0])
+    data.update(dispatch_counters={"1226":29},dispatch_reservations={str(n):"1226-"+str(n) for n in (24,25,26,27,28)})
     db._save(data)
-    job=intake(office,date="2026-12-07")
-    data=db._load()
-    source=data["jobs"][0]
-    source.update(job_number="1226-26",created_at="2026-12-07T14:30:00+00:00")
-    source.pop("intake_calendar_date",None)  # Saved with the previous release.
-    if blocked=="undated":
-        source["date"]=""
-        source.pop("desk_intake_key",None)
-    row=data["job_log"].pop(job["job_number"])
-    data["job_log"]["1226-26"]={**row,"job_number":"1226-26","logged_date":"2026-12-07"}
-    if blocked=="external":
-        (db.data_dir/"linked.json").write_text('{"document":"WO #12-26-026"}')
-    if blocked=="occupied":
-        db.legacy_store.records.append(dict(job_number="12-26-024"))
-    if blocked=="history":
-        data["job_log"]["1226-26:old"]={**row,"job_id":"another","job_number":"1226-26"}
-    db._save(data)
-    before=db.path.read_bytes()
-    result=repair.correct(db)
-    if blocked in {"external","occupied","history"}:
-        assert result.startswith("held") and db.path.read_bytes()==before
-        return
-    assert result=="applied; calendar=True" and repair.correct(db)=="already applied"
-    corrected=db.get_job(job["id"])
-    assert corrected["job_number"]=="1226-24" and corrected["customer"]==job["customer"]
-    assert primary_on_calendar(corrected) and not open_work_bucket(corrected)
-    assert read(office)["rows"][0]["job_id"]==job["id"] and read(office)["next_number"]=="1226-25"
-    assert [intake(office)["job_number"] for _ in range(5)]==[f"1226-{n}" for n in (25,26,27,28,29)]
-
+    assert read(office)["next_number"]=="1226-24"
+    assert [intake(office)["job_number"] for _ in range(5)]==[f"1226-{n}" for n in (24,25,27,28,29)]
+    assert db.get_job(saved["id"])==original
 
 
 def test_convert_existing_lead_assigns_a_dispatch_number(office):
@@ -120,3 +92,13 @@ def test_convert_existing_lead_assigns_a_dispatch_number(office):
     assert job["job_number"]=="1226-1" and read(office)["rows"][0]["job_id"]==lead["id"]
     with pytest.raises(HTTPException):
         calendar.update_job(office,job["id"],calendar.JobUpdate(job_number=lead["job_number"]),None)
+
+def test_schedule_field_ignores_old_open_work_date(office):
+    db=office.app.state.calendar_store
+    old=db.create_job(dict(kind="dispatch",date="2026-12-04",customer="Open work"))
+    view=calendar.get_job(office,old["id"],None)["job"]
+    assert view["calendar_visit_date"]=="" and view["date"]=="2026-12-04"
+    new=intake(office,date="2026-12-07")
+    assert new["calendar_visit_date"]=="2026-12-07"
+    edit=calendar.JobUpdate(date="2026-12-04",calendar_date_selected=True)
+    assert calendar.update_job(office,old["id"],edit,None)["job"]["calendar_visit_date"]=="2026-12-04"
