@@ -38,9 +38,6 @@
     const label = doc.createElement('span');
     label.textContent = 'Dictate';
     button.append(icon, label);
-    const hint = doc.createElement('span');
-    hint.className = 'pds-intake-dictation-help';
-    hint.textContent = 'Speak your notes, then review the text before Read with AI.';
     const status = doc.createElement('p');
     status.id = 'pds-intake-voice-status-' + (++nextId);
     status.className = 'pds-intake-dictation-status';
@@ -52,7 +49,7 @@
     const interim = doc.createElement('p');
     interim.className = 'pds-intake-dictation-interim';
     interim.hidden = true;
-    controls.append(button, hint, status, interim);
+    controls.append(button, status, interim);
     textarea.insertAdjacentElement('afterend', controls);
 
     let current = null;
@@ -247,8 +244,7 @@
     const controller = {stop, destroy, cancel, supported};
     mounted.set(host, controller);
     if (!supported) {
-      hint.textContent = 'Dictation is unavailable in this browser. ' + FALLBACK;
-      button.title = hint.textContent;
+      button.title = 'Dictation is unavailable in this browser.';
     }
     paint();
     return controller;

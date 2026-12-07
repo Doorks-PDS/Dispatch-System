@@ -9,6 +9,8 @@ from typing import Optional
 import httpx
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 
+from app.services import dispatch_files
+
 router = APIRouter(prefix="/dispatch-ai", tags=["dispatch-ai"])
 ALLOWED = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 MAX_BYTES = 12 * 1024 * 1024
@@ -21,13 +23,25 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
     role = str(getattr(request.state, "auth_role", "") or "")
     if role not in {"office", "office_admin", "lead"}:
         raise HTTPException(403, "Dispatch document intake requires dispatch access")
-    if file and file.filename and Path(file.filename).suffix.lower() in {".eml",".msg"}:
-        from app.services.outlook_intake import message_text
-        raw = await file.read(MAX_BYTES + 1)
-        if not raw or len(raw) > MAX_BYTES:
-            raise HTTPException(400,"Email file must be 1 byte to 12 MB.")
-        email_text = (email_text + "\n" + message_text(raw,Path(file.filename).suffix.lower())).strip()
-        file = None
+    suffix = None
+    if file:
+        raw = await file.read(MAX_BYTES+1)
+        if not raw or len(raw)>MAX_BYTES:
+            raise HTTPException(400,"Choose a file between 1 byte and 12 MB.")
+        suffix = dispatch_files.file_kind(file.filename or "",file.content_type,raw)
+        if suffix in {".eml",".msg"}:
+            from app.services.outlook_intake import message_text
+            email_text = (email_text+"\n"+message_text(raw,suffix)).strip()
+            file = None
+        elif suffix in dispatch_files.TEXT | {".docx",".xlsx"}:
+            email_text = (email_text+"\n"+dispatch_files.office_text(raw,suffix)).strip()
+            file = None
+        elif suffix not in ALLOWED:
+            raise HTTPException(415,"Choose a PDF, email, image, Word, Excel, or text file.")
+        elif suffix==".pdf" and not email_text.strip():
+            fields=dispatch_files.service_request(raw)
+            if fields:
+                return {"ok":True,"fields":fields,"review_required":["customer","address"],"warnings":[]}
     if len(email_text) > 30000:
         raise HTTPException(400, "This thread exceeds 30,000 characters. Paste the current request and its relevant replies.")
     content = [{"type": "input_text", "text": (
@@ -49,13 +63,7 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
         "Do not guess customer, address, PO, or job numbers. "
         "Intake text (pasted or dictated) follows (may be empty):\n" + email_text
     )}]
-    if file is not None and file.filename:
-        suffix = Path(file.filename).suffix.lower()
-        if suffix not in ALLOWED:
-            raise HTTPException(400, "Upload PDF, JPG, PNG, or WEBP")
-        raw = await file.read(MAX_BYTES + 1)
-        if not raw or len(raw) > MAX_BYTES:
-            raise HTTPException(400, "Document must be 1 byte to 12 MB")
+    if file is not None:
         uri = f"data:{ALLOWED[suffix]};base64,{base64.b64encode(raw).decode('ascii')}"
         if suffix == ".pdf":
             content.append({"type": "input_file", "filename": "work_order.pdf", "file_data": uri})

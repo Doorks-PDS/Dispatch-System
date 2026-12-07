@@ -10700,18 +10700,28 @@ function renderAttachmentSection(titleText, items, options = {}) {
         const aiPanel=document.createElement("details");
         aiPanel.className="card";
         aiPanel.style.cssText="padding:14px;margin-bottom:14px;border:1px solid #d9dfe8";
-        aiPanel.innerHTML=`<summary style="font-weight:700;cursor:pointer">Read document with AI (optional)</summary><div style="margin-top:12px"><p class="hint">Upload a work order, paste an email or dictate job details. Review the text, then let Moses suggest the fields.</p><input class="input" id="nj_ai_file" type="file" accept=".eml,.msg,.pdf,.png,.jpg,.jpeg,.webp" aria-label="Upload an Outlook email or work order" style="margin:8px 0"><label class="label" for="nj_ai_email">Paste an email thread for Moses to read</label><textarea class="input" id="nj_ai_email" placeholder="Type, paste or dictate the customer, service location and work needed…" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
+        aiPanel.innerHTML=`<summary>Moses</summary><div style="margin-top:12px"><input class="input" id="nj_ai_file" type="file" accept=".eml,.msg,.pdf,application/pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.tsv,.txt,.md,.html,.htm" aria-label="Attach file" style="margin:8px 0"><textarea class="input" id="nj_ai_email" aria-label="Intake notes" placeholder="Paste or type notes" rows="4" style="width:100%;box-sizing:border-box"></textarea><button class="btn btn-orange" type="button" id="nj_ai_read">Read with AI</button><div id="nj_ai_status" class="hint" role="status" style="margin-top:8px"></div></div>`;
         const intakeVoice=window.PDSIntakeDictation?.mount({host:aiPanel,textarea:aiPanel.querySelector('#nj_ai_email'),readButton:aiPanel.querySelector('#nj_ai_read')});
         const intakeText=aiPanel.querySelector('#nj_ai_email'),intakeFile=aiPanel.querySelector('#nj_ai_file');
         const intakeRead=aiPanel.querySelector('#nj_ai_read'),intakeStatus=aiPanel.querySelector('#nj_ai_status');
         let sourceRevision=0,pastedMessage=null;
         intakeText.addEventListener('input',()=>{sourceRevision++;});
-        intakeFile.addEventListener('change',()=>{sourceRevision++;pastedMessage=null;});
-        intakeText.addEventListener('paste',event=>{
+        intakeFile.addEventListener('change',()=>{
+          sourceRevision++;pastedMessage=null;
+          if(intakeFile.files.length&&!intakeRead.disabled)intakeRead.click();
+        });
+        aiPanel.addEventListener('paste',event=>{
           const data=event.clipboardData;
           if(!data)return;
           if(intakeRead.disabled){event.preventDefault();intakeStatus.textContent='Moses is reading the current request. Paste the next one after it finishes.';return;}
-          const message=Array.from(data.files).find(f=>/\.(msg|eml)$/i.test(f.name));
+          const files=Array.from(data.files||[]);
+          if(!files.length){
+            for(const item of Array.from(data.items||[])){
+              if(item.kind==='file'){const file=item.getAsFile();if(file)files.push(file);}
+            }
+          }
+          if(files.length>1){event.preventDefault();intakeStatus.textContent='Choose one file at a time.';return;}
+          const message=files[0];
           let body=data.getData('text/plain');
           if(!body.trim()&&data.getData('text/html')){
             const template=document.createElement('template');template.innerHTML=data.getData('text/html');
@@ -10720,9 +10730,15 @@ function renderAttachmentSection(titleText, items, options = {}) {
             body=template.content.textContent;
           }
           event.preventDefault();
-          if(!message&&!body.trim()){intakeStatus.textContent='Outlook supplied no message body. Open the message and copy its text, or choose its .msg or .eml file.';return;}
+          if(!message&&(!body.trim()||/^file:\/\//i.test(body.trim())||/^[^\n]{1,250}\.(pdf|msg|eml|docx|xlsx|png|jpe?g|webp)$/i.test(body.trim()))){
+            intakeStatus.textContent='Clipboard has no file contents. Use the paperclip to choose the file.';return;
+          }
           sourceRevision++;intakeFile.value='';pastedMessage=message||null;
-          if(message){intakeText.value='';intakeStatus.textContent='Reading '+message.name;}
+          if(message){
+            try{const selection=new DataTransfer();selection.items.add(message);intakeFile.files=selection.files;
+              intakeFile.dispatchEvent(new Event('change',{bubbles:true}));return;
+            }catch{pastedMessage=message;}
+          }
           else intakeText.setRangeText(body,intakeText.selectionStart,intakeText.selectionEnd,'end');
           intakeRead.click();
         });
@@ -10734,7 +10750,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         aiPanel.querySelector("#nj_ai_read").addEventListener("click",async()=>{
           const button=aiPanel.querySelector("#nj_ai_read"),statusBox=aiPanel.querySelector("#nj_ai_status");
           if(button.disabled)return;
-          button.disabled=true;
+          button.disabled=true;intakeFile.disabled=true;
           try{
             const stopped=await intakeVoice?.stop();
             if(!aiPanel.isConnected)return;
@@ -10743,7 +10759,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
             if(!file&&!email){statusBox.textContent="Select a document or type, paste or dictate the details first.";return;}
             if(email.length>30000){statusBox.textContent='Keep intake notes to 30,000 characters or fewer.';return;}
             const fd=new FormData();if(file)fd.append("file",file);fd.append("email_text",email);
-            statusBox.textContent="Reading intake…";
+            statusBox.textContent=file?"Reading "+(file.name||"file")+"…":"Reading…";
             const response=await fetch("/dispatch-ai/extract",{method:"POST",credentials:"same-origin",body:fd});
             const result=await response.json();if(!response.ok)throw Error(result.detail||"AI extraction failed");
             if(!aiPanel.isConnected)return;
@@ -10789,18 +10805,17 @@ function renderAttachmentSection(titleText, items, options = {}) {
             if(file&&!/\.(eml|msg)$/i.test(file.name)){const existing=row4.querySelector("#nj_files");if(existing&&(!existing.files||!existing.files.length)){
               try{const dt=new DataTransfer();dt.items.add(file);existing.files=dt.files;}catch(_){statusBox.textContent+=" Select the document again under Upload to attach it to the saved job.";}
             }}
-          }catch(err){statusBox.textContent=`Unable to read: ${err.message||err}. Enter details manually.`;}
-          finally{button.disabled=false;}
+          }catch(err){statusBox.textContent=err.message||"Could not read this file.";}
+          finally{button.disabled=false;intakeFile.disabled=false;}
         });
         // Same inputs, IDs, listeners and save handler: group only their DOM presentation.
         const section=(title,hint,...elements)=>{
           const block=document.createElement('section');block.className='pds-office-group';
           const heading=document.createElement('h3');heading.textContent=title;
-          const description=document.createElement('p');description.className='hint';description.textContent=hint;
-          block.append(heading,description,...elements);return block;
+          block.append(heading,...elements);return block;
         };
         aiPanel.classList.add('pds-moses-intake');
-        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='Moses · Paste email or work order';intakeMoses.title='Read or dictate intake details';
+        const intakeMoses=aiPanel.querySelector('summary');intakeMoses.className='btn pds-moses-tool';intakeMoses.textContent='Moses';
         card.appendChild(aiPanel);
         card.appendChild(section('Dispatch & scheduling','Choose the starting status and calendar date.',row0,visitFields,orderFields));
         card.appendChild(section('Customer & service location','Select existing customers and contacts or add new records.',row1,row1b,row2,row3,addWrap));

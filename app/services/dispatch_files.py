@@ -1,0 +1,93 @@
+"""Read common office attachments and structured ServiceChannel PDF exports."""
+from datetime import datetime
+from io import BytesIO
+from pathlib import Path
+import re
+from zipfile import BadZipFile, ZipFile
+from xml.etree import ElementTree
+
+from fastapi import HTTPException
+from pypdf import PdfReader
+from app.services.outlook_intake import html_text
+
+TEXT = {".txt", ".md", ".csv", ".tsv", ".html", ".htm"}
+MIME = {"application/pdf":".pdf","image/jpeg":".jpg","image/png":".png","image/webp":".webp",
+        "message/rfc822":".eml","application/vnd.ms-outlook":".msg","text/plain":".txt",
+        "text/csv":".csv","text/html":".html",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document":".docx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":".xlsx"}
+
+
+def file_kind(filename, mime, raw):
+    if raw[:1024].lstrip().startswith(b"%PDF-"):
+        return ".pdf"
+    return Path(filename).suffix.lower() or MIME.get((mime or "").partition(";")[0].lower())
+
+
+def office_text(raw, suffix):
+    if suffix in TEXT:
+        encoding = "utf-16" if raw.startswith((b"\xff\xfe",b"\xfe\xff")) else "utf-8-sig"
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252",errors="replace")
+        return html_text(text) if suffix in {".html",".htm"} else text
+    try:
+        with ZipFile(BytesIO(raw)) as archive:
+            if sum(entry.file_size for entry in archive.infolist()) > 24*1024*1024:
+                raise HTTPException(413,"This Office document is too large to read.")
+            if suffix == ".docx":
+                root = ElementTree.fromstring(archive.read("word/document.xml"))
+                return "\n".join("".join(t.text or "" for t in p.iterfind(".//{*}t"))
+                                 for p in root.iterfind(".//{*}p"))
+            from openpyxl import load_workbook
+            book = load_workbook(BytesIO(raw),read_only=True,data_only=True)
+            try:
+                lines, length = [], 0
+                for sheet in book:
+                    lines.append(sheet.title)
+                    if (sheet.max_row or 0)*(sheet.max_column or 0)>100000:
+                        raise HTTPException(413,"Choose a smaller worksheet.")
+                    for row in sheet.values:
+                        line = "\t".join("" if value is None else str(value) for value in row).rstrip()
+                        length += len(line)+1
+                        if length>30000:raise HTTPException(413,"Choose a smaller worksheet.")
+                        lines.append(line)
+                return "\n".join(lines)
+            finally:
+                book.close()
+    except (BadZipFile,KeyError,ValueError,OSError,ElementTree.ParseError) as exc:
+        raise HTTPException(422,"This Office file could not be read. Export a PDF and try again.") from exc
+
+
+def service_request(raw):
+    try:
+        reader=PdfReader(BytesIO(raw))
+        if reader.is_encrypted or len(reader.pages)>24:
+            return None
+        text="\n".join(page.extract_text() or "" for page in reader.pages)
+    except Exception:
+        return None  # The existing PDF reader can also handle image-only pages.
+    if "servicechannel" not in text.casefold() or text.count("Problem Description")!=1:
+        return None
+    text=re.sub(r"(?m)^\s*\d+\s*/\s*\d+\s*$","",text)
+    def capture(pattern):
+        match=re.search(pattern,text,re.I|re.M)
+        return " ".join(match[1].split()).strip('"') if match else ""
+    number=capture(r"^Tracking Number\s*\n\s*(\d+)\b")
+    description=capture(r"^Problem Description\s*\n([\s\S]+?)\n\s*View Work Order")
+    references = set(re.findall(r"request\s*#\s*(\d+)",text,re.I))
+    if not number or not description or references != {number}:
+        return None
+    fields=dict(po_number=capture(r"^PO#\s*\n\s*([^\n]+)\s*\n\s*Tracking Number") or number,
+                job_notes=description,customer=capture(r"Location Details\s*\n\s*Customer\s*\n([^\n]+)"),
+                address=capture(r"^Address\s*\n([\s\S]+?)\n\s*Region\b"),
+                phone=capture(r"^Phone\s*\n([^\n]+)"),
+                caller_name=capture(r"C\s*A\s*L\s*L\s*E\s*R\s*:\s*\n([^\n]+)").rstrip("."))
+    date=capture(r"^Scheduled\s*\n([A-Za-z]+ \d{1,2}, \d{4})")
+    try:fields["date"]=datetime.strptime(date,"%B %d, %Y").date().isoformat()
+    except ValueError:pass
+    fields["office_notes"]="\n".join(label+": "+value for label,value in (
+        ("Priority",capture(r"^Priority\s*\n([^\n]+)")),("NTE",capture(r"^NTE\s*\n([\d,.]+)")),
+        ("Scheduled",capture(r"^Scheduled\s*\n([A-Za-z]+ \d{1,2}, \d{4}\s*\n\s*\d{1,2}:\d{2} [AP]M)"))) if value)
+    return fields
