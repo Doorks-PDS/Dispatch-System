@@ -137,7 +137,8 @@ def test_report_reads_do_not_rewrite_legacy_records(tmp_path):
     paths=[calendar.path,cards.path,leave.path,settings.path]
     initial=[p.read_bytes() for p in paths]
     state=SimpleNamespace(shared_settings_store=settings,calendar_store=calendar,timecards_store=cards,timeoff_store=leave,
-                          employees_store=SimpleNamespace(list=lambda:[]))
+                          employees_store=SimpleNamespace(list=lambda:[]),
+                          users_store=SimpleNamespace(list_users=lambda:[dict(id="t", name="Taylor", role="tech")]))
     req=SimpleNamespace(app=SimpleNamespace(state=state),session={"active_platform":"pds","pds_office_report_user":"u"},
                         state=SimpleNamespace(auth_role="office",auth_user={"id":"u"}))
     rollup_month(req,Response(),"2026-12")
@@ -159,3 +160,67 @@ def test_approved_pto_request_persists_and_does_not_pay_twice_across_periods(tmp
     paid=card(date="2026-12-16",start_time="",end_time="",use_pto=True,pto_hours=8)
     assert calc([paid],leave=[approved],end="2026-12-15")["totals"]["pto"]==0
     assert calc([paid],leave=[approved],start="2026-12-16")["totals"]["pto"]==8
+
+
+
+def test_field_roster_scopes_pay_pto_and_csv():
+    from types import SimpleNamespace as Store
+    users = [dict(id=role, role=role, name=role.title()) for role in ("tech", "lead", "hybrid", "office", "office_admin")]
+    users.extend([dict(id="former", role="tech", name="Former", active=False),
+                  dict(id="departed", role="lead", name="Departed")])
+    employees = [dict(id="e1", login_user_id="tech", name="Tech", role="tech"),
+                 dict(id="e2", name="Unlinked", role="tech"), dict(id="e3", name="Departed", role="lead", status="terminated")]
+    data = {"rollup_profiles":{"TECH":{"wage":20}, "Former":{"wage":200}},
+            "pto_bank":{"tEcH":3, "Lead":10, "Office":100}, "pto_accrual_rates":{"TECH":2},
+            "payroll_history":{"History only":{}}, "ot_bank":{"Former":2}}
+    day = "2026-12-07"
+    def paid(**fields):
+        return card(date=day, start_time="", end_time="", use_pto=True, pto_hours=2, **fields)
+    cards = [paid(employee_id="e1"), paid(employee_id="tech"), paid(technician_name=" TECH ")]
+    cards.extend(paid(employee_id=key, technician_name="Tech") for key in ("former","office","unknown"))
+    cards.extend(paid(technician_name=key) for key in ("","Departed","Unlinked","History only"))
+    leave = [dict(employee_name="Office", status="approved", start_date=day, use_pto=True, pto_hours=4)]
+    jobs = [dict(date=day, completion_forms=[dict(tech="Former", door_type="Roll Up", hours=3)])]
+    state = Store(users_store=Store(list_users=lambda:users), employees_store=Store(list=lambda:employees),
+                  shared_settings_store=Store(get_all=lambda:data), calendar_store=Store(report_jobs=lambda:jobs),
+                  timecards_store=Store(payroll_items=lambda:cards), timeoff_store=Store(list_items=lambda **kwargs:leave))
+    request = Store(app=Store(state=state))
+    result = pay.report(request, date(2026,12,1), date(2026,12,15))
+    assert [p["name"] for p in result["people"]] == ["Hybrid","Lead","Tech"]
+    tech = result["people"][-1]
+    assert tech["totals"]["gross"] == 120 and tech["totals"]["used"] == 6
+    assert tech["totals"]["balance"] == 0 and tech["totals"]["pto_shortfall"] == 3
+    assert tech["accrual"] == 2 and tech["accrual_needs_date"] and tech["totals"]["accrued"] == 0
+    assert result["totals"]["gross"] == 120 and result["totals"]["balance"] == 10 and result["totals"]["rollup"] == 0
+    rows = list(csv.DictReader(io.StringIO(pay.export(result).lstrip("\ufeff"))))
+    assert [r["Employee"] for r in rows] == ["Hybrid","Lead","Tech","PDS"]
+    assert rows[-1]["PTO balance hours"] == "10" and rows[-1]["PTO shortfall hours"] == "3"
+    with pytest.raises(HTTPException) as exc:
+        pay.export(result, "Former")
+    assert exc.value.status_code == 404
+    users.clear()
+    empty = pay.report(request, date(2026,12,1), date(2026,12,15))
+    assert empty["people"] == [] and empty["totals"]["gross"] == 0
+
+
+def test_old_profile_spelling_keeps_shared_wage_audit(tmp_path):
+    store = SharedSettingsStore(tmp_path)
+    store.update_all({"rollup_profiles":{"TAYLOR":{"wage":20}}, "pto_bank":{"taylor":6}})
+    prior = pay.revision(store.get_all(), "Taylor")
+    pay.change_setting(store, "Taylor", "wage", "2027-01-01", Decimal(22), prior,
+                       reason="Raise", actor={"id":"office"})
+    data = store.get_all()
+    assert list(data["rollup_profiles"]) == list(data["payroll_history"]) == ["TAYLOR"]
+    assert data["pto_bank"] == {"taylor":6}
+    assert calc([], data)["rate"] == 22
+
+
+def test_pto_shortfall_preserves_usage_and_later_credits():
+    used = card(date="2026-12-07", use_pto=True, pto_hours=8, start_time="", end_time="")
+    data = {"pto_bank":{"Taylor":1}, "payroll_history":{"Taylor":{"accrual":[{"date":"2026-12-01","value":4}]}}}
+    first = calc([used], data, end="2026-12-14")
+    assert [e["balance"] for e in first["events"]] == [5, 0]
+    assert first["totals"]["balance"] == 0 and first["totals"]["pto_shortfall"] == 3 and first["totals"]["used"] == 8
+    next_period = calc([used], data, start="2026-12-15", end="2026-12-31")
+    assert next_period["totals"]["balance"] == 1 and next_period["totals"]["pto_shortfall"] == 0
+    assert next_period["totals"]["accrued"] == 4 and next_period["totals"]["used"] == 0

@@ -18,7 +18,7 @@ FACTORS = {"regular": Decimal(1), "ot": Decimal("1.5"), "dt": Decimal(2),
            "pto": Decimal(1), "holiday": Decimal(1)}
 LABELS = {"regular": "Regular", "ot": "OT", "dt": "Double time", "pto": "PTO", "holiday": "Holiday"}
 COUNTS = ("worked", *FACTORS, *(k + "_pay" for k in FACTORS), "gross", "accrued", "used",
-          "balance", "rollup", "approved", "pending", "unpriced", "review", "week_review", "meal_review")
+          "balance", "pto_shortfall", "rollup", "approved", "pending", "unpriced", "review", "week_review", "meal_review")
 
 
 def number(value):
@@ -48,8 +48,20 @@ def hourly(profile, day):
     return number(value) if value is not None else None
 
 
+def setting_key(section, name):
+    if name in section:
+        return name
+    matches = [key for key in section if key.strip().casefold() == name.strip().casefold()]
+    return matches[0] if len(matches) == 1 else name
+
+
+def employee_setting(data, section, name, default=None):
+    values = data.get(section, {})
+    return values.get(setting_key(values, name), default)
+
+
 def revision(data, name):
-    values = [data.get(key, {}).get(name) for key in
+    values = [employee_setting(data, key, name) for key in
               ("rollup_profiles", "pto_bank", "ot_bank", "pto_accrual_rates", "payroll_history")]
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:24]
 
@@ -61,13 +73,14 @@ def change_setting(store, name, kind, on, value, expected, *, reason="", actor=N
             raise HTTPException(409, "Settings changed. Reopen the employee and try again.")
         if kind == "wage":
             month = on[:7]
-            profile = data["rollup_profiles"].setdefault(name, {})
+            profile = data["rollup_profiles"].setdefault(setting_key(data["rollup_profiles"], name), {})
             previous = hourly(profile, on)
             if not reason.strip() or not actor or not actor.get("id"):
                 raise HTTPException(422, "Enter a reason for the wage change.")
             if previous == value:
                 raise HTTPException(422, "This wage is already in effect.")
-            audit = data["payroll_history"].setdefault(name, {}).setdefault("wage_changes", [])
+            history_name = setting_key(data["payroll_history"], setting_key(data["rollup_profiles"], name))
+            audit = data["payroll_history"].setdefault(history_name, {}).setdefault("wage_changes", [])
             audit.append({"effective_month": month, "previous_wage": float(previous) if previous is not None else None,
                           "wage": float(value), "reason": reason.strip(), "source": origin,
                           "actor_id": actor["id"], "actor_name": actor.get("name") or actor.get("username") or actor["id"],
@@ -80,12 +93,12 @@ def change_setting(store, name, kind, on, value, expected, *, reason="", actor=N
             history.append({"effective_month": month, "wage": float(value)})
             history.sort(key=lambda r: r["effective_month"])
         else:
-            history = data["payroll_history"].setdefault(name, {}).setdefault(kind, [])
+            history = data["payroll_history"].setdefault(setting_key(data["payroll_history"], name), {}).setdefault(kind, [])
             history[:] = [r for r in history if r["date"] != on]
             history.append({"date": on, "value": float(value)})
             history.sort(key=lambda r: r["date"])
             if kind == "accrual":
-                data["pto_accrual_rates"][name] = effective(history, "date", today, 0)
+                data["pto_accrual_rates"][setting_key(data["pto_accrual_rates"], name)] = effective(history, "date", today, 0)
     store.change(edit)
 
 
@@ -105,11 +118,14 @@ def credits(history, cutoff):
 
 
 def person_report(name, cards, leave, rolls, data, start, end, today):
-    profile = data.get("rollup_profiles", {}).get(name, {})
-    settings = data.get("payroll_history", {}).get(name, {})
+    profile = employee_setting(data, "rollup_profiles", name, {})
+    settings = employee_setting(data, "payroll_history", name, {})
     asof = min(end, today)
     days = defaultdict(lambda: {"cards": [], "leave": [], "review": 0})
-    events = credits(settings.get("accrual", []), asof)
+    accrual_history = settings.get("accrual", [])
+    # Older rates were applied manually to the opening bank and have no effective date.
+    legacy_rate = number(employee_setting(data, "pto_accrual_rates", name)) if not accrual_history else ZERO
+    events = credits(accrual_history, asof)
     paid_by_day = defaultdict(Decimal)
     approved_by_day = defaultdict(Decimal)
     lookback = (date.fromisoformat(start) - timedelta(days=6)).isoformat()
@@ -188,20 +204,23 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
             detail.append(row)
 
     events = sorted([e for e in events if e["date"] <= asof], key=lambda e: (e["date"], e["kind"]))
-    opening = number(data.get("pto_bank", {}).get(name))
+    opening = number(employee_setting(data, "pto_bank", name))
     balance = opening
     for event in events:
         balance += event["hours"]
-        event["balance"] = balance
+        event["balance"] = max(ZERO, balance)
+        event["pto_shortfall"] = max(ZERO, -balance)
     period = [e for e in events if e["date"] >= start]
     summary = total(detail)
     summary.update(accrued=sum((e["hours"] for e in period if e["kind"] == "Accrual"), ZERO),
                    used=-sum((e["hours"] for e in period if e["kind"].startswith(("PTO", "Approved"))), ZERO),
-                   balance=balance, rollup=sum((r["hours"] for r in rolls), ZERO))
+                   balance=max(ZERO, balance), pto_shortfall=max(ZERO, -balance),
+                   rollup=sum((r["hours"] for r in rolls), ZERO))
     return {"name": name, "days": detail, "totals": summary, "events": events, "rolls": rolls,
             "opening": opening, "rate": hourly(profile, end), "profile": profile, "settings": settings,
-            "legacy_ot": data.get("ot_bank", {}).get(name, 0),
-            "accrual": effective(settings.get("accrual", []), "date", asof, 0),
+            "legacy_ot": employee_setting(data, "ot_bank", name, 0),
+            "accrual_needs_date": bool(legacy_rate),
+            "accrual": effective(accrual_history, "date", asof, legacy_rate),
             "revision": revision(data, name)}
 
 
@@ -212,32 +231,28 @@ def report(request, start, end):
     start, end = start.isoformat(), end.isoformat()
     state = request.app.state
     data = state.shared_settings_store.get_all()
-    roster = field_staff(request)
-    for person in state.employees_store.list():
-        if person.get("active") is not False and str(person.get("status") or "active").lower()=="active" and person.get("id") and person.get("name"):
-            roster.append({"id": person["id"], "name": person["name"]})
-    canonical = {name.strip().casefold(): name for name in [*(p["name"] for p in roster), *data["rollup_profiles"]]}
-    by_id = {p["id"]: canonical[p["name"].strip().casefold()] for p in roster}
-    names = set(by_id.values())
+    roster = field_staff(request, include_unlinked=False)
+    by_name = {p["name"].strip().casefold(): p["name"] for p in roster}
+    by_id = {identifier: p["name"] for p in roster for identifier in (p["id"], p["login_user_id"])}
     cards, leave, rolls = defaultdict(list), defaultdict(list), defaultdict(list)
+
     def owner(row):
-        name = (row.get("technician_name") or row.get("employee_name") or row.get("employee") or "").strip()
-        return by_id.get(row.get("employee_id")) or canonical.get(name.casefold(), name) or "Unassigned"
+        if row.get("employee_id"):
+            return by_id.get(str(row["employee_id"]))
+        name = row.get("technician_name") or row.get("employee_name") or row.get("employee") or ""
+        return by_name.get(name.strip().casefold())
 
     for card in state.timecards_store.payroll_items():
         if (card.get("platform") or "pds") != "pds":
             continue
         name = owner(card)
         day = str(card.get("date") or "")[:10]
-        if day <= end or card.get("use_pto"):
+        if name and (day <= end or card.get("use_pto")):
             cards[name].append(card)
-        if start <= day <= end or (day <= end and card.get("use_pto")):
-            names.add(name)
     for row in state.timeoff_store.list_items(status="approved", calendar_range=("1900-01-01", end)):
-        if row.get("use_pto"):
-            name = owner(row)
+        name = owner(row)
+        if name and row.get("use_pto") and (row.get("platform") or "pds") == "pds":
             leave[name].append(row)
-            names.add(name)
     for job in state.calendar_store.report_jobs():
         if (job.get("platform") or "pds") != "pds":
             continue
@@ -247,13 +262,14 @@ def report(request, start, end):
             day = str(form.get("date") or form.get("form_date") or form.get("created_at") or job.get("date") or job.get("created_at") or "")[:10]
             if start <= day <= end:
                 name = owner({**form, "technician_name": form.get("technician_name") or form.get("tech") or form.get("technician")})
+                if not name:
+                    continue
                 hours = next((form[k] for k in ("rollup_adjusted_hours", "time_onsite_hours", "hours", "time") if form.get(k) is not None), 0)
                 rolls[name].append({"date": day, "job_number": job.get("job_number"), "customer": job.get("customer"),
                                     "hours": number(hours), "location": form.get("door_location")})
-                names.add(name)
-    names.update(data["rollup_profiles"], data.get("payroll_history", {}), data.get("pto_bank", {}), data.get("ot_bank", {}))
     today = office_today().isoformat()
-    rows = [person_report(n, cards[n], leave[n], rolls[n], data, start, end, today) for n in sorted(names, key=str.casefold)]
+    rows = [person_report(n, cards[n], leave[n], rolls[n], data, start, end, today)
+            for n in sorted(by_name.values(), key=str.casefold)]
     return {"start": start, "end": end, "asof": min(end, today), "people": rows, "totals": total(r["totals"] for r in rows)}
 
 
@@ -266,7 +282,7 @@ def export(result, employee=None):
     columns = [("paid_hours", "Total paid hours"), ("worked", "Worked hours")] + [(k, LABELS[k] + " hours") for k in FACTORS]
     columns += [(k + "_pay", LABELS[k] + " pay") for k in FACTORS]
     columns += [("gross", "Gross pay"), ("rollup", "Roll Up hours"), ("accrued", "PTO earned hours"),
-                ("used", "Approved PTO used hours"), ("balance", "PTO balance hours"), ("approved", "Approved cards"),
+                ("used", "Approved PTO used hours"), ("balance", "PTO balance hours"), ("pto_shortfall", "PTO shortfall hours"), ("approved", "Approved cards"),
                 ("pending", "Pending cards"), ("unpriced", "Days missing wage"), ("review", "Cards needing review"), ("week_review", "Work dates for weekly OT review"), ("meal_review", "Meal review dates")]
     writer.writerow(["Line", "Employee", "Period start", "Period end", "Work date", "Hourly rate",
                      *(label for _, label in columns), "Start", "End", "Lunch start", "Lunch end",
@@ -298,7 +314,7 @@ def export(result, employee=None):
                       source={"id": r["job_number"], "notes": r["customer"]})
             for event in p["events"]:
                 if event["date"] >= result["start"]:
-                    write(event["kind"], p["name"], {"balance": event["balance"]}, event["date"],
+                    write(event["kind"], p["name"], {"balance": event["balance"], "pto_shortfall": event["pto_shortfall"]}, event["date"],
                           source={"id": event.get("id"), "notes": str(event["hours"])+" h"})
         write("Employee total", p["name"], p["totals"], person=p)
     if employee is None:

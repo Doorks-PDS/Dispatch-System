@@ -10,9 +10,15 @@ SERVER = FIXTURE_SERVER.replace("uvicorn.run(app,", """
 from app.services import pds_payroll
 from datetime import date
 pds_payroll.office_today=lambda:date(2026,12,7)
-s.employees_store.create(dict(name='Taylor Field',role='lead',active=True))
-s.employees_store.create(dict(name='Jamie Field',role='tech',active=True))
-s.shared_settings_store.update_all(dict(rollup_profiles={'Taylor Field':{'wage':30},'Jamie Field':{'wage':25}},pto_bank={'Taylor Field':12}))
+for username, name, role, active in [('taylor','Taylor Field','lead',True),('jamie','Jamie Field','tech',True),
+                                     ('casey','Casey Field','hybrid',True),('former','Former Field','lead',False),
+                                     ('backoffice','Office Staff','office',True)]:
+ s.users_store.create_user(username=username,name=name,role=role,active=active,email=username+'@example.test',password='localtest-only-662',pin='8342')
+s.employees_store.create(dict(name='Taylor Field',role='lead'))
+s.employees_store.create(dict(name='Directory Only',role='tech'))
+s.shared_settings_store.update_all(dict(rollup_profiles={'Taylor Field':{'wage':30},'Jamie Field':{'wage':25},'Former Field':{'wage':20}},pto_bank={'Taylor Field':12,'Office Staff':80}))
+s.timecards_store.create(dict(technician_name='Former Field',date='2026-12-07',start_time='07:00',end_time='15:00',supervisor_approved=True))
+s.timecards_store.create(dict(technician_name='Casey Field',date='2026-11-30',use_pto=True,pto_hours=4,supervisor_approved=True))
 s.timecards_store.create(dict(technician_name='Taylor Field',date='2026-12-07',start_time='08:00',end_time='21:00',double_time_mode='ca_daily',supervisor_approved=True))
 s.timecards_store.create(dict(technician_name='Jamie Field',date='2026-12-07',start_time='07:00',end_time='15:00',supervisor_approved=True))
 job=s.calendar_store.create_job(dict(customer='Sample Warehouse',date='2026-12-07',status='Complete'))
@@ -44,10 +50,18 @@ def check(base, chrome, screenshots):
         t=report.locator(".pay-person").filter(has_text="Taylor Field")
         expect(t.locator('[data-metric=gross]')).to_contain_text("$480.00")
         expect(report.locator('.pay-summary [data-metric=gross]')).to_contain_text("$680.00")
+        assert sorted(report.locator('.pay-name').all_text_contents())==['Casey Field','Jamie Field','Taylor Field']
+        summary=report.locator('.pay-summary [data-metric=balance]')
+        expect(summary).to_contain_text('12 h')
+        summary.click();bank=page.locator('.pay-detail').last
+        expect(bank).to_contain_text('PTO shortfall');bank.get_by_role('button',name=re.compile('Casey Field')).click()
+        expect(page.locator('.pay-detail').last).to_contain_text('4 h shortfall');close();close()
         with page.expect_download() as dl:report.get_by_role('button',name='Export payroll CSV').click()
         rows=list(csv.DictReader(io.StringIO(dl.value.path().read_text(encoding="utf-8-sig"))))
         assert rows[-1]['Line']=='Company total' and float(rows[-1]['Gross pay'])==680
         assert sum(float(r['Gross pay']) for r in rows[:-1])==680
+        assert [r['Employee'] for r in rows]==['Casey Field','Jamie Field','Taylor Field','PDS']
+        assert float(rows[-1]['PTO balance hours'])==12 and float(rows[-1]['PTO shortfall hours'])==4
         t.locator('[data-metric=gross]').click()
         detail=page.locator('.pay-detail').last
         expect(detail).to_contain_text("1 h × $30.00 × 2 = $60.00")

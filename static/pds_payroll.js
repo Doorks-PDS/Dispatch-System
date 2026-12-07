@@ -5,7 +5,7 @@
   const hours = value => Number(value || 0).toLocaleString('en-US', {maximumFractionDigits:2}) + ' h';
   const factors = {regular:1, ot:1.5, dt:2, pto:1, holiday:1};
   const labels = {gross:'Est. gross pay', worked:'Hours worked', regular:'Regular', ot:'Overtime', dt:'Double time', holiday:'Holiday',
-    pto:'Paid PTO', accrued:'PTO earned', used:'PTO used', balance:'PTO balance', rollup:'Roll Up', pending:'Pending cards', approved:'Approved cards', meal_review:'Meal reviews'};
+    pto:'Paid PTO', accrued:'PTO earned', used:'PTO used', balance:'Available PTO', rollup:'Roll Up', pending:'Pending cards', approved:'Approved cards', meal_review:'Meal reviews'};
   const isBank = key => ['balance','accrued','used'].includes(key);
   const format = (key,t) => key === 'gross' ? (Number(t.unpriced) ? 'Wage needed' : money(t.gross)) :
     (['approved','pending','meal_review'].includes(key) ? String(t[key]) : hours(t[key]));
@@ -30,7 +30,9 @@
   function tile(key,t,action) {
     const b=button('',action,'pay-tile');
     b.dataset.metric=key;b.setAttribute('aria-haspopup','dialog');
-    b.append(elem('span',labels[key]),elem('strong',format(key,t))); return b;
+    b.append(elem('span',labels[key]),elem('strong',format(key,t)));
+    if(key==='balance' && Number(t.pto_shortfall))b.append(elem('small',hours(t.pto_shortfall)+' shortfall'));
+    return b;
   }
 
   function wageHistory(profile={}, changes=[]) {
@@ -157,12 +159,14 @@
           if(isBank(key)) {
             panel.append(line('Balance through '+shortDate(data.asof),hours(person.totals.balance)),
               line('Accrual · 1st and 15th',hours(person.accrual)),line('Opening bank',hours(person.opening)));
+            if(Number(person.totals.pto_shortfall))panel.append(line('PTO shortfall',hours(person.totals.pto_shortfall)));
+            if(person.accrual_needs_date)panel.append(elem('p','Set an effective date in Edit accrual to start automatic credits.','pay-warning'));
             const history=elem('details');history.append(elem('summary','Accrual settings'));
             for(const r of person.settings.accrual||[])history.append(line(shortDate(r.date),hours(r.value)+' / credit'));
             panel.append(history);
             const list=key==='balance'?person.events:person.events.filter(e=>e.date>=data.start && (key==='accrued'?e.kind==='Accrual':e.kind.startsWith('PTO')||e.kind.startsWith('Approved')));
             for(const event of [...list].reverse()){
-              panel.append(line(shortDate(event.date)+' · '+event.kind,(event.hours>0?'+':'')+hours(event.hours)+' · '+hours(event.balance)+' balance'));
+              panel.append(line(shortDate(event.date)+' · '+event.kind,(event.hours>0?'+':'')+hours(event.hours)+' · '+hours(event.balance)+' available'+(Number(event.pto_shortfall)?' · '+hours(event.pto_shortfall)+' shortfall':'')));
             }
             if(!list.length)panel.append(elem('p','No entries.','hint'));
             return;
@@ -217,8 +221,10 @@
       drawer('PDS · '+labels[key],(panel)=>{
         panel.classList.add('pay-detail');
         panel.append(line(shortDate(data.start)+' – '+shortDate(data.end),format(key,data.totals)));
+        if(key==='balance' && Number(data.totals.pto_shortfall))panel.append(line('PTO shortfall',hours(data.totals.pto_shortfall)));
         for(const p of data.people){
-          const row=button('',()=>personal(p,key),'pay-employee-link');row.append(elem('span',p.name),elem('strong',format(key,p.totals)));panel.append(row);
+          const row=button('',()=>personal(p,key),'pay-employee-link');row.append(elem('span',p.name),elem('strong',format(key,p.totals)+
+            (key==='balance' && Number(p.totals.pto_shortfall)?' · '+hours(p.totals.pto_shortfall)+' shortfall':'')));panel.append(row);
         }
       });
     }
