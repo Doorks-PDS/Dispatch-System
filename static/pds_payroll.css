@@ -24,3 +24,14 @@
 @media(max-width:720px){.pay-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.rollup-layout{grid-template-columns:1fr}.pay-report,.pay-person{padding:.65rem}.pay-summary,.pay-tiles{grid-template-columns:repeat(auto-fit,minmax(min(100%,94px),1fr))}.pay-tile{padding:.4rem}.pay-actions .btn{font-size:.8rem}.pay-search{max-width:100%}.pay-heading{align-items:baseline}}
 .timecard-dt-flag:not(:empty){display:block;margin-top:.35rem;color:#88491c;font-weight:650}select[aria-label="Double time calculation"]{margin-bottom:.35rem}
 .timecard-second-meal{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:.6rem;margin:.35rem 0;padding:.65rem .8rem;border:1px solid #e4ceaf;border-radius:8px;background:#fff8ef;color:#583f22}.timecard-second-meal legend{font-weight:650}.timecard-second-meal label{display:grid;gap:.25rem;font-size:.85rem}.timecard-second-meal small{grid-column:1/-1}.timecard-second-meal[hidden],.timecard-second-meal [hidden]{display:none!important}
+
+.pay-issue-link{justify-self:start;margin:0 0 .6rem;background:none;border:0;padding:.2rem 0;color:#82490c;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit}
+@media(min-width:1000px){
+  .pay-person{padding:.65rem .7rem;gap:.5rem}
+  .pay-tiles{grid-template-columns:minmax(76px,1.4fr) minmax(48px,1fr) minmax(30px,.56fr) repeat(5,minmax(47px,.97fr)) minmax(60px,1.2fr) minmax(45px,.9fr) minmax(64px,1.12fr) minmax(52px,1fr);gap:3px;overflow-x:auto}
+  .pay-tiles .pay-tile{padding:.38rem .24rem;min-height:56px;gap:.16rem}
+  .pay-tiles .pay-tile span,.pay-tiles .pay-tile small{font-size:.71rem;line-height:1.12;overflow-wrap:normal}
+  .pay-tiles .pay-tile strong{font-size:.89rem;line-height:1.2}
+  .pay-summary{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-columns:none}
+  .pay-summary .pay-tile{padding:.5rem;overflow-wrap:anywhere}
+}

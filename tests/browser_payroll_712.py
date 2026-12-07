@@ -21,6 +21,8 @@ s.timecards_store.create(dict(technician_name='Former Field',date='2026-12-07',s
 s.timecards_store.create(dict(technician_name='Casey Field',date='2026-11-30',use_pto=True,pto_hours=4,supervisor_approved=True))
 s.timecards_store.create(dict(technician_name='Taylor Field',date='2026-12-07',start_time='08:00',end_time='21:00',double_time_mode='ca_daily',supervisor_approved=True))
 s.timecards_store.create(dict(technician_name='Jamie Field',date='2026-12-07',start_time='07:00',end_time='15:00',supervisor_approved=True))
+for day in range(1,8):
+ s.timecards_store.create(dict(technician_name='Casey Field',date='2026-12-'+str(day).zfill(2),start_time='08:00',end_time='' if day==1 else '08:00',supervisor_approved=False))
 job=s.calendar_store.create_job(dict(customer='Sample Warehouse',date='2026-12-07',status='Complete'))
 s.calendar_store.add_completion_form(job['id'],dict(date='2026-12-07',technician_name='Taylor Field',door_type='Roll Up',door_location='Loading dock',time_in='07:00',time_out='09:00',tech_notes='Adjusted guides'))
 uvicorn.run(app,""")
@@ -51,11 +53,25 @@ def check(base, chrome, screenshots):
         expect(t.locator('[data-metric=gross]')).to_contain_text("$480.00")
         expect(report.locator('.pay-summary [data-metric=gross]')).to_contain_text("$680.00")
         assert sorted(report.locator('.pay-name').all_text_contents())==['Casey Field','Jamie Field','Taylor Field']
+        pending=report.locator('.pay-summary [data-metric=pending]')
+        expect(pending).to_have_accessible_name('Awaiting approval · 7')
+        pending.click();page.locator('.pay-detail').last.get_by_role('button',name=re.compile('Casey Field')).click()
+        expect(page.locator('.pay-detail').last.get_by_role('button',name='Approve',exact=True)).to_have_count(7)
+        close();close()
+        report.get_by_role('button',name='Timecard hours to check · 1').click()
+        page.locator('.pay-detail').last.get_by_role('button',name=re.compile('Casey Field')).click()
+        flagged=page.locator('.pay-detail').last
+        expect(flagged.get_by_role('button',name='Open timecard')).to_have_count(1)
+        expect(flagged).to_contain_text('Check shift and meal times.');close();close()
         summary=report.locator('.pay-summary [data-metric=balance]')
         expect(summary).to_contain_text('12 h')
         summary.click();bank=page.locator('.pay-detail').last
-        expect(bank).to_contain_text('PTO shortfall');bank.get_by_role('button',name=re.compile('Casey Field')).click()
-        expect(page.locator('.pay-detail').last).to_contain_text('4 h shortfall');close();close()
+        expect(bank).to_contain_text('Used above individual balances');bank.get_by_role('button',name=re.compile('Casey Field')).click()
+        detail=page.locator('.pay-detail').last
+        expect(detail).to_contain_text('4 h used above balance')
+        expect(detail).to_contain_text('0 h · no opening balance entered')
+        expect(detail).to_contain_text('Approved PTO used− 4 h')
+        close();close()
         with page.expect_download() as dl:report.get_by_role('button',name='Export payroll CSV').click()
         rows=list(csv.DictReader(io.StringIO(dl.value.path().read_text(encoding="utf-8-sig"))))
         assert rows[-1]['Line']=='Company total' and float(rows[-1]['Gross pay'])==680
@@ -90,10 +106,16 @@ def check(base, chrome, screenshots):
         form.get_by_label("Hourly wage",exact=True).fill("35")
         form.get_by_label("Reason").fill("Annual raise");form.get_by_role('button',name='Save wage',exact=True).click()
         expect(t.get_by_role('button',name='$30.00/h',exact=True)).to_be_visible()
-        for width in (1360,390,320):
+        for width in (1440,1360,1280,1024,390,320):
             page.set_viewport_size({"width":width,"height":940})
             assert report.evaluate("e=>e.scrollWidth<=e.clientWidth+2"),width
-            if screenshots and width!=320:page.screenshot(path=str(screenshots/f'payroll-{width}.png'))
+            if width>=1000:
+                assert report.locator('.pay-tiles [data-metric=approved] span').first.evaluate("e=>e.clientHeight<=parseFloat(getComputedStyle(e).lineHeight)+1")
+                assert report.locator('.pay-tiles').first.evaluate("e=>new Set([...e.children].map(b=>b.offsetTop)).size===1")
+                if width>=1280:assert report.locator('.pay-tiles').first.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            if screenshots and width in (1360,390):
+                report.locator('.pay-summary').evaluate("e=>e.scrollIntoView({block:'start'})")
+                page.screenshot(path=str(screenshots/f'payroll-{width}.png'))
         page.set_viewport_size({"width":1360,"height":940})
         page.locator('.pds-data-center-tabs').get_by_role('button',name=re.compile('Roll Up')).click();unlock()
         roll=page.locator('[data-report-tab=rollup]')

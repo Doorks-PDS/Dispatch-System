@@ -87,9 +87,14 @@ def allocate(cards):
         entered = Decimal(str(source.get("double_time_hours") or source.get("dt_hours") or 0))
         mode = source.get("double_time_mode") or ("manual" if entered or source.get("supervisor_approved") else "ca_daily")
         actual = suggested if mode == "ca_daily" else entered
+        issue = ""
+        if invalid:
+            issue = "Check shift and meal times."
+        if actual < 0 or actual > Decimal(duration)/60 + Decimal(".005"):
+            issue = (issue + " Double time is outside the worked hours.").strip()
         out.append(dict(source, double_time_mode=mode, double_time_hours=float(actual),
                         worked_hours=round(duration/60, 2), suggested_double_time_hours=float(suggested),
-                        hours_review=bool(invalid or actual<0 or actual>Decimal(duration)/60+Decimal(".005"))))
+                        hours_review=bool(issue), hours_issue=issue))
     note, review = meal_status(worked, breaks, answers)
     for card in out:
         ca = card["double_time_mode"] != "other"

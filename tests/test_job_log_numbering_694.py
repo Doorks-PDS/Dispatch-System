@@ -72,7 +72,7 @@ def test_cancelled_failed_concurrent_and_replayed_intake(office,monkeypatch):
             calendar.update_job(office,actual["id"],calendar.JobUpdate(**update),None)
 
 
-@pytest.mark.parametrize("blocked",["","external","occupied","history"])
+@pytest.mark.parametrize("blocked",["","undated","external","occupied","history"])
 def test_december_repair_and_proven_gaps_only(office, blocked):
     from app.services import pds_december_number_repair as repair
     from app.services.pds_visit_slot import open_work_bucket, primary_on_calendar
@@ -87,8 +87,11 @@ def test_december_repair_and_proven_gaps_only(office, blocked):
     source=data["jobs"][0]
     source.update(job_number="1226-26",created_at="2026-12-07T14:30:00+00:00")
     source.pop("intake_calendar_date",None)  # Saved with the previous release.
+    if blocked=="undated":
+        source["date"]=""
+        source.pop("desk_intake_key",None)
     row=data["job_log"].pop(job["job_number"])
-    data["job_log"]["1226-26"]={**row,"job_number":"1226-26"}
+    data["job_log"]["1226-26"]={**row,"job_number":"1226-26","logged_date":"2026-12-07"}
     if blocked=="external":
         (db.data_dir/"linked.json").write_text('{"document":"WO #12-26-026"}')
     if blocked=="occupied":
@@ -98,7 +101,7 @@ def test_december_repair_and_proven_gaps_only(office, blocked):
     db._save(data)
     before=db.path.read_bytes()
     result=repair.correct(db)
-    if blocked:
+    if blocked in {"external","occupied","history"}:
         assert result.startswith("held") and db.path.read_bytes()==before
         return
     assert result=="applied; calendar=True" and repair.correct(db)=="already applied"

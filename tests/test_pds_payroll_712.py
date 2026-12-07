@@ -224,3 +224,8 @@ def test_pto_shortfall_preserves_usage_and_later_credits():
     next_period = calc([used], data, start="2026-12-15", end="2026-12-31")
     assert next_period["totals"]["balance"] == 1 and next_period["totals"]["pto_shortfall"] == 0
     assert next_period["totals"]["accrued"] == 4 and next_period["totals"]["used"] == 0
+    assert next_period["pto_bank_detail"] == {"opening_recorded":True,"earned":8,"adjustments":0,"used":8}
+    data["payroll_history"]["Taylor"]["pto_adjustment"] = [{"date":"2026-12-18","value":2}]
+    adjusted = calc([used],data,start="2026-12-15",end="2026-12-31")
+    bank = adjusted["pto_bank_detail"]
+    assert adjusted["opening"] + bank["earned"] + bank["adjustments"] - bank["used"] == adjusted["totals"]["balance"] == 3

@@ -218,6 +218,12 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
                    rollup=sum((r["hours"] for r in rolls), ZERO))
     return {"name": name, "days": detail, "totals": summary, "events": events, "rolls": rolls,
             "opening": opening, "rate": hourly(profile, end), "profile": profile, "settings": settings,
+            "pto_bank_detail": {
+                "opening_recorded": employee_setting(data, "pto_bank", name) is not None,
+                "earned": sum((e["hours"] for e in events if e["kind"] == "Accrual"), ZERO),
+                "adjustments": sum((e["hours"] for e in events if e["kind"] == "Bank adjustment"), ZERO),
+                "used": -sum((e["hours"] for e in events if e["kind"].startswith(("PTO","Approved"))), ZERO),
+            },
             "legacy_ot": employee_setting(data, "ot_bank", name, 0),
             "accrual_needs_date": bool(legacy_rate),
             "accrual": effective(accrual_history, "date", asof, legacy_rate),

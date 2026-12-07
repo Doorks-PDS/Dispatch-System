@@ -59,15 +59,19 @@ def correct(store):
         rows = data.get("job_log", {})
         matches = [j for j in data["jobs"] if log.reference(j.get("job_number")) == OLD]
         row = rows.get(OLD, {})
-        if NEW in used or len(matches) != 1:
-            return "held: destination occupied or source not unique"
+        if NEW in used:
+            return "held: 1226-24 is already recorded"
+        if len(matches) != 1:
+            return "held: original dispatch count " + str(len(matches))
         job = matches[0]
-        if (not job.get("pds_register") or not job.get("desk_intake_key") or job.get("kind") != "dispatch"
-                or log.intake_date(job) != "2026-12-07" or job.get("date") != "2026-12-07"
-                or row.get("source") != "dispatch" or row.get("job_id") != job["id"]
-                or row.get("csv_fields") or any(log.reference(r.get("job_number")) == OLD for k,r in rows.items() if k != OLD)
-                or any(log.reference(j.get("job_number")) == OLD for j in getattr(store.legacy_store, "records", []))):
-            return "held: ticket does not match the reported intake"
+        if row.get("source") != "dispatch" or row.get("job_id") != job["id"] or job.get("kind") != "dispatch":
+            return "held: source is not a uniquely linked dispatch log entry"
+        if "2026-12-07" not in (log.intake_date(job), row.get("logged_date")):
+            return "held: dispatch was created and logged on another day"
+        if row.get("csv_fields") or any(log.reference(r.get("job_number")) == OLD for k,r in rows.items() if k != OLD):
+            return "held: another job log entry has this number"
+        if any(log.reference(j.get("job_number")) == OLD for j in getattr(store.legacy_store, "records", [])):
+            return "held: original number also appears in legacy records"
         abandoned = set(data.get("dispatch_reservations", {}).values())
         if not {NEW, "1226-25"} <= abandoned:
             return "held: missing original draft reservations"
@@ -84,6 +88,13 @@ def correct(store):
         referenced = external_reference(store, job["id"])
         if referenced:
             return "held: related data in " + referenced
+        # The office identified this December 7 dispatch by number and requested its visit.
+        # Respect any later reschedule, cancellation or explicit move back to Open Work.
+        if not job.get("calendar_queue_reopened") and job.get("status") in ("New","Dispatch","Scheduled"):
+            if not job.get("date") and not job.get("status_history"):
+                job.update(date="2026-12-07", date_display="12/07/26")
+            if job.get("date"):
+                job["calendar_queue_placed_date"] = job["date"]
         job["job_number"] = NEW
         row["job_number"] = NEW
         rows[NEW] = rows.pop(OLD)
