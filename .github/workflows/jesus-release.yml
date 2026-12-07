@@ -1,5 +1,5 @@
-name: Jesus approved release
-run-name: Jesus release PR ${{ inputs.pr }} at ${{ inputs.sha }}
+name: Atlas approved release
+run-name: Atlas release PR ${{ inputs.pr }} at ${{ inputs.sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -22,14 +22,14 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Verify open Jesus change and approved revision
+      - name: Verify open Atlas change and approved revision
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
         run: |
           [[ "$PR" =~ ^[0-9]+$ && "$SHA" =~ ^[a-f0-9]{40}$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$SHA" '.state == "open" and .base.ref == "main" and .head.repo.full_name == $repo and .head.sha == $sha and (.head.ref | test("^jesus/review-[0-9]+-[0-9]+$"))'
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$SHA" '.state == "open" and .base.ref == "main" and .head.repo.full_name == $repo and .head.sha == $sha and (.head.ref | test("^(atlas|jesus)/review-[0-9]+-[0-9]+$"))'
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.sha }}
@@ -46,7 +46,7 @@ jobs:
     steps:
       - name: Merge only the approved revision
         env:
-          GH_TOKEN: ${{ secrets.JESUS_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.ATLAS_RELEASE_TOKEN || secrets.JESUS_RELEASE_TOKEN }}
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
         run: |

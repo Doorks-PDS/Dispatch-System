@@ -5,9 +5,9 @@
   const finish = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?(?:moses|mosesson|moseson|nosy|mosey)[\s,.:;!?–—-]+send\s+(?:(?:the|this|my)\s+)?(?:chat|message)(?:[\s,.!?]+send\s+(?:the\s+)?message)*[\s,.!?]*$/i;
   const pause = /(?:^|[\s,.;!?–—-])(?:(?:okay|ok)[, ]+)?moses[\s,.:;!?–—-]+(?:stop|pause)\s+(?:(?:the|this|my)\s+)?(?:message|chat|dictation)\b/i;
   const resume = /(?:^|[\s,.;!?–—-])hey[\s,.!?-]+moses[, ]+(?:pick\s+back\s+up|resume(?:\s+(?:the\s+)?message)?)\b[\s,.:;!?–—-]*/i;
-  const assistantName=()=>document.body.dataset.platform==='sdc'?'Jesus':'Moses';
-  const spokenPattern=pattern=>assistantName()==='Jesus'
-    ? new RegExp(pattern.source.replace(/moses\|mosesson\|moseson\|nosy\|mosey|moses/g,'jesus'),pattern.flags)
+  const assistantName=()=>document.body.dataset.platform==='sdc'?'Atlas':'Moses';
+  const spokenPattern=pattern=>assistantName()==='Atlas'
+    ? new RegExp(pattern.source.replace(/moses\|mosesson\|moseson\|nosy\|mosey|moses/g,'atlas'),pattern.flags)
     : pattern;
   const fields = new WeakMap();
   let controller;

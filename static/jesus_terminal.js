@@ -1,12 +1,12 @@
 // The terminal uses an authenticated repository API and isolated GitHub runners.
-window.JesusTerminal = function({fetchJSON, submit, panel}) {
+window.JesusTerminal = function({fetchJSON, submit, panel, openFiles}) {
   const dialog=document.createElement('dialog');
-  dialog.className='jesus-terminal';dialog.setAttribute('aria-label','Jesus development terminal');
+  dialog.className='jesus-terminal';dialog.setAttribute('aria-label','Atlas development terminal');
   dialog.innerHTML='<header><span class="jesus-lights" aria-hidden="true"><i></i><i></i><i></i></span><strong>Development terminal</strong><button type="button" aria-label="Close terminal">Close</button></header><div class="jesus-target"><label>Repository <select></select></label></div><nav aria-label="Repository commands"></nav><pre role="log" aria-live="polite"></pre><form><label for="jesusTerminalCommand">❯</label><input id="jesusTerminalCommand" aria-label="Terminal command" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type a command"><button>Run</button></form>';
   document.body.append(dialog);
   const log=dialog.querySelector('pre'), select=dialog.querySelector('select'), field=dialog.querySelector('input');
   const form=dialog.querySelector('form'), previous=[];
-  let cursor=0,serial=0;
+  let cursor=0,serial=0,projectAlias='';
   const write=text=>{
     for(const line of String(text).slice(0,16000).split('\n')){
       const row=document.createElement('span');row.className=line.startsWith('+')?'diff-add':line.startsWith('-')?'diff-remove':line.includes(' % ')?'term-command':'';
@@ -19,7 +19,7 @@ window.JesusTerminal = function({fetchJSON, submit, panel}) {
     log.scrollTop=log.scrollHeight;
   };
   const available=()=>document.body.dataset.platform==='sdc' && !panel.hidden;
-  const reset=()=>{serial++;dialog.close();log.textContent='';previous.length=0;field.value='';};
+  const reset=()=>{serial++;dialog.close();log.textContent='';previous.length=0;field.value='';projectAlias='';};
   dialog.querySelector('header button').onclick=()=>dialog.close();
   new MutationObserver(()=>{if(!available())reset();}).observe(panel,{attributes:true,attributeFilter:['hidden']});
   new MutationObserver(reset).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
@@ -32,7 +32,7 @@ window.JesusTerminal = function({fetchJSON, submit, panel}) {
     const message='Propose code change for '+select.value+': '+brief.value.trim();
     dialog.close();await submit(message);
   };
-  const help='git log  ·  gh pr list  ·  gh pr view 12  ·  pytest 12\ngh run list  ·  codex <request>  ·  help';
+  const help='git status  ·  git pull  ·  git add  ·  git commit  ·  git push\npytest  ·  release  ·  render deploy  ·  help';
   async function open(coding=false){
     if(!available())return;
     build.hidden=!coding;log.hidden=coding;form.hidden=coding;brief.value='';
@@ -40,17 +40,21 @@ window.JesusTerminal = function({fetchJSON, submit, panel}) {
     field.disabled=true;select.disabled=false;select.replaceChildren();
     const stamp=++serial;
     try{
-      const result=await fetchJSON('/doorks-assistant/jesus/projects');
+      const result=await fetchJSON('/doorks-assistant/atlas/projects');
       if(!available()||stamp!==serial)return;
       for(const [alias,repo] of Object.entries(result.projects))select.add(new Option(repo,alias));
+      if(result.projects[projectAlias])select.value=projectAlias;
+      projectAlias=select.value;
       if(!log.textContent)write('Saddleback Design Co.  /  GitHub project console\n'+help);
       field.disabled=false;(coding?brief:field).focus();
     }catch(err){if(stamp===serial)write(err.message);}
   }
   const codeButton=document.createElement('button');codeButton.textContent='AI coding';codeButton.type='button';
   codeButton.onclick=()=>{build.hidden=false;log.hidden=form.hidden=true;brief.focus();};
-  dialog.querySelector('nav').append(codeButton);
-  for(const [name,command] of [['Build activity','builds'],['Commits','git log'],['Changes','gh pr list'],['Test runs','gh run list'],['Commands','help']]){
+  const files=document.createElement('button');files.type='button';files.textContent='Project files';
+  files.onclick=()=>{if(!select.value||field.disabled)return;dialog.close();openFiles(select.value);};
+  dialog.querySelector('nav').append(codeButton,files);
+  for(const [name,command] of [['Workspace','git status'],['Render','render status'],['Build activity','builds'],['Commits','git log'],['Changes','gh pr list'],['Test runs','gh run list'],['Commands','help']]){
     const shortcut=document.createElement('button');shortcut.type='button';shortcut.textContent=name;
     shortcut.onclick=()=>{if(!field.disabled){build.hidden=true;log.hidden=form.hidden=false;field.value=command;form.requestSubmit();}};
     dialog.querySelector('nav').append(shortcut);
@@ -62,7 +66,7 @@ window.JesusTerminal = function({fetchJSON, submit, panel}) {
     const input=prompt('Which reviewed pull request should be released?');
     if(!input||!/^\d+$/.test(input.trim()))return;
     const number=input.trim(),project=select.value,stamp=serial;
-    const command=line=>fetchJSON('/doorks-assistant/jesus/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project,line})});
+    const command=line=>fetchJSON('/doorks-assistant/atlas/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project,line})});
     build.hidden=true;log.hidden=form.hidden=false;field.disabled=select.disabled=true;
     try{
       const view=await command('gh pr view '+number);
@@ -75,7 +79,7 @@ window.JesusTerminal = function({fetchJSON, submit, panel}) {
     }catch(error){if(stamp===serial)write(error.message);}
     finally{if(stamp===serial)field.disabled=select.disabled=false;}
   };
-  select.onchange=()=>write('Project: '+select.selectedOptions[0].textContent);
+  select.onchange=()=>{projectAlias=select.value;write('Project: '+select.selectedOptions[0].textContent);};
   field.onkeydown=e=>{
     if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;
     e.preventDefault();cursor=Math.max(0,Math.min(previous.length,cursor+(e.key==='ArrowUp'?-1:1)));
@@ -94,7 +98,7 @@ window.JesusTerminal = function({fetchJSON, submit, panel}) {
     }
     field.disabled=select.disabled=true;
     try{
-      const result=await fetchJSON('/doorks-assistant/jesus/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project,line})});
+      const result=await fetchJSON('/doorks-assistant/atlas/terminal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project,line})});
       if(available()&&stamp===serial)write(result.output);
     }catch(err){if(available()&&stamp===serial)write(err.message);}
     finally{if(stamp===serial){select.disabled=field.disabled=false;field.focus();}}

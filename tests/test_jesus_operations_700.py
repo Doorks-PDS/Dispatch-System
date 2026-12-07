@@ -71,14 +71,14 @@ def test_review_and_release_pinned_revision_in_chat(req,monkeypatch):
     path=teaching.location(req,"sdc");path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps([dict(id=reference,kind="change",repo=repo,project="doorks",status="submitted")]))
     current=dict(number=4,html_url="https://example.org/pr",state="open",base={"ref":"main"},
-                 head={"repo":{"full_name":repo},"ref":"jesus/review-22-1","sha":sha})
+                 head={"repo":{"full_name":repo},"ref":"atlas/review-22-1","sha":sha})
     calls=[]
     def github(repo,path,**kw):
         if kw:calls.append(kw);return {}
         if path=="/pulls/4":return current
         if path.startswith("/pulls?"):return [current]
         if "/jobs" in path:return {"jobs":[dict(name="Test proposed revision",conclusion="success",steps=[])]}
-        return {"workflow_runs":[dict(display_title="Jesus review "+reference,id=22,run_attempt=1,html_url="https://example.org/run")]}
+        return {"workflow_runs":[dict(display_title="Atlas review "+reference,id=22,run_attempt=1,html_url="https://example.org/run")]}
     monkeypatch.setattr(delivery,"github",github);monkeypatch.setattr(terminal,"github",github)
     def send(text,i):
         req.state=SimpleNamespace(auth_user={"id":"owner"},auth_role="office_admin")

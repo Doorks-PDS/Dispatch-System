@@ -13,6 +13,15 @@
     node.onclick = action;
     return node;
   }
+  function expandLink(label, url) {
+    const link=el('a','↗','moses-card-expand');
+    link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+    link.title=label;link.setAttribute('aria-label',label);
+    return link;
+  }
+  function scheduleUrl(card){
+    return '/ui?'+new URLSearchParams({chat_page:'schedule',day:card.day,mode:card.mode,person:card.person||'',page:String(card.page||0)});
+  }
   function dateAt(day, offset = 0) {
     const date = new Date(day + 'T12:00:00Z');
     date.setUTCDate(date.getUTCDate() + offset);
@@ -24,6 +33,10 @@
     const top=el('span','','moses-ticket-top');
     top.append(el('small',[row.position && 'Option '+row.position,row.job_number && '#'+row.job_number].filter(Boolean).join(' · ')));
     if(row.status)top.append(el('small',row.status,'moses-ticket-status'));
+    if(onExpand && row.id && row.kind!=='task'){
+      const params=new URLSearchParams({chat_page:'job',job:row.id,visit:row.visit_id||''});
+      top.append(expandLink('Open job ticket in new tab','/ui?'+params));
+    }
     summary.append(top,el('strong',row.customer || row.name || 'Job ticket'));
     if(row.address)summary.append(el('span',row.address,'moses-ticket-address'));
     const slot=[row.source,row.date,row.visit_label,Array.isArray(row.crew) && row.crew.join(', ')].filter(Boolean).join(' · ');
@@ -115,7 +128,7 @@
         frame.remove();toggle.textContent='Open in chat';expand.hidden=true;
       }else{load();toggle.textContent='Close workspace';expand.hidden=false;}
     });
-    bar.append(expand,toggle);shell.append(bar);reply.append(shell);
+    bar.append(expand,toggle,expandLink('Open workspace in new tab','/ui?moses_view='+encodeURIComponent(view.key)));shell.append(bar);reply.append(shell);
     function load(){
       if(!current())return;
       const frame=el('iframe');frame.dataset.mosesNative='true';frame.title=view.title;
@@ -137,14 +150,18 @@
     }
     load();
   }
-  function schedule(reply, initial, fetchJSON, isCurrent, openJob, changed) {
+  function schedule(reply, initial, fetchJSON, isCurrent, openJob, changed, fullPage=false) {
     const section = el('section', '', 'moses-inline-schedule');
     const title = el('strong');
     const controls = el('div', '', 'moses-card-controls');
     const list = el('div');
     const status = el('small');
     status.setAttribute('role', 'status');
-    section.append(title, controls, status, list);
+    const heading=el('div','','moses-card-heading');
+    const expand=expandLink('Open full schedule in new tab',scheduleUrl(initial));
+    heading.append(title);
+    if(!fullPage)heading.append(expand);
+    section.append(heading, controls, status, list);
     reply.append(section);
     let card = initial;
     let generation = 0;
@@ -166,6 +183,9 @@
     }
     function draw() {
       title.textContent = card.title;
+      expand.href=scheduleUrl(card);
+      const footer=reply.querySelector('.moses-schedule-link');
+      if(footer)footer.href=expand.href;
       status.textContent = '';
       controls.replaceChildren();
       list.replaceChildren();orderPreview?.remove();orderPreview=null;drag=null;
@@ -335,7 +355,9 @@
       const url = new URL(card.url, location.origin);
       if (url.origin !== location.origin || !/^\/(?:receipts\/|documents\/download\/|pds-purchase-orders\/)/.test(url.pathname)) continue;
       const details = el('details','','moses-inline-document');
-      details.append(el('summary',[card.title,card.party].filter(Boolean).join(' · ')));
+      const summary=el('summary',[card.title,card.party].filter(Boolean).join(' · '),'moses-card-heading');
+      summary.append(expandLink('Open '+(card.title||'document')+' in new tab',url.href));
+      details.append(summary);
       details.append(el('div',[card.job && 'Job #' + card.job,card.date].filter(Boolean).join(' · ')));
       const open = el('a','Open original','btn');
       open.href = url.href; open.target = '_blank'; open.rel = 'noopener noreferrer';
@@ -464,5 +486,5 @@
     };
     reply.insertBefore(box,reply.querySelector('.moses-review-actions'));
   }
-  window.PdsMosesCards = {schedule, documents, draft, ticket, workspace, mountWorkspace, embedded};
+  window.PdsMosesCards = {schedule, scheduleUrl, documents, draft, ticket, workspace, mountWorkspace, embedded};
 })();

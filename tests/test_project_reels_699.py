@@ -81,7 +81,7 @@ def test_experiment_to_review(req):
 def test_setup_guide_hides_secret(req,monkeypatch):
     monkeypatch.setenv("JESUS_METRICOOL_TOKEN","never-render-this-token")
     answer=coaching.conversational(req,Message(message="Help me connect Metricool"))["answer"]
-    assert "never-render-this-token" not in answer and "JESUS_METRICOOL_TOKEN · present" in answer and "blogId" in answer
+    assert "never-render-this-token" not in answer and "ATLAS_METRICOOL_TOKEN · present" in answer and "blogId" in answer
 
 
 def test_notebook_can_record_result_later(req):

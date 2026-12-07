@@ -3,7 +3,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
   const element=(tag,cls,text)=>{const node=document.createElement(tag);node.className=cls;if(text)node.textContent=text;return node;};
   const button=(label,action)=>{const node=element('button','jesus-link',label);node.type='button';node.onclick=action;return node;};
   const rail=element('aside','jesus-rail');
-  rail.setAttribute('aria-label','Jesus conversations and tools');
+  rail.setAttribute('aria-label','Atlas conversations and tools');
   const studio=element('div','jesus-studio','Saddleback Design Co.');
   const list=element('nav','jesus-list');list.setAttribute('aria-label','Saved conversations');
   const feedback=element('small','jesus-status');feedback.setAttribute('role','status');
@@ -30,7 +30,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
     event.preventDefault();const ticket=++epoch;
     const values=Object.fromEntries(new FormData(linkForm));linkForm.querySelector('fieldset').disabled=true;
     try{
-      const result=await fetchJSON('/doorks-assistant/jesus/connections/metricool',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
+      const result=await fetchJSON('/doorks-assistant/atlas/connections/metricool',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
       if(ticket===epoch){linkForm.reset();linkStatus.textContent='Verified and saved · '+result.brand+' · '+result.blogId;}
     }catch(err){if(ticket===epoch)linkStatus.textContent=err.message;}
     finally{if(ticket===epoch)linkForm.querySelector('fieldset').disabled=false;}
@@ -42,7 +42,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
                 'Marketing':['Connect Metricool','Reel planner','Weekly posting schedule','My schedules','Schedule reel','Campaign results'],
                 'Create & research':['AI research','Research notebook','Create a form','Read an image','Create an image','Research the web'],
                 'Library':['Technical bins','My shortcuts'],
-                'Operations':['Task approvals','Direct PDS','Workspace lessons','Teach Jesus']};
+                'Operations':['SDC work','Sales & inquiries','Task approvals','Workspace lessons','Teach Atlas']};
   for(const [group,labels] of Object.entries(groups)){
     const details=element('details','jesus-tool-group');
     details.append(element('summary','',group));
@@ -58,7 +58,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
     if(!active())return;
     const stamp=++serial;
     try{
-      const data=await fetchJSON('/doorks-assistant/jesus/chats');
+      const data=await fetchJSON('/doorks-assistant/atlas/chats');
       if(!active()||stamp!==serial)return;
       list.replaceChildren();feedback.textContent='';
       for(const row of data.chats){
@@ -66,7 +66,7 @@ window.JesusWorkspace = function ({panel, header, history, input, send, fetchJSO
           if(send.disabled)return;
           const ticket=++serial;
           try{
-            const chat=await fetchJSON('/doorks-assistant/jesus/chats/'+row.id);
+            const chat=await fetchJSON('/doorks-assistant/atlas/chats/'+row.id);
             if(active()&&ticket===serial&&!send.disabled){restore(chat);setMenu(false);await refresh();}
           }catch(error){feedback.textContent=error.message;}
         });

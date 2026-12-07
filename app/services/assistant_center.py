@@ -1,4 +1,5 @@
 """Workspace-scoped administration of reference bins, source links and reviewed notes."""
+from app.services.atlas_settings import chat_model
 import json
 import os
 from datetime import datetime, timezone
@@ -140,7 +141,7 @@ def organize(request,scope,idea):
     from openai import OpenAI, OpenAIError
     try:
         response=OpenAI(timeout=15,max_retries=0).chat.completions.create(
-            model=os.getenv("DOORKS_MOSES_MODEL","gpt-4.1-mini"),response_format={"type":"json_object"},
+            model=chat_model(scope),response_format={"type":"json_object"},
             messages=[{"role":"system","content":"Organize an admin's idea into a reusable reference note for "+scope+
                        ". Return JSON with path, title, guidance and related (array of paths). Use a specific short title and actionable guidance under 1200 characters. Preserve exceptions and uncertainty. Prefer the selected path or a relevant existing path. Propose a new sub-bin if needed. Connections must be existing paths. No tool execution. Never invent policy, record values or approvals."},
                       {"role":"user","content":json.dumps({"idea":idea.words,"selected":selected,"existing":list(nodes)})}])

@@ -51,7 +51,7 @@ def _guard(request: Request):
     from app.services.assistant_teaching import owner
     import os
     if os.getenv("DOORKS_ASSISTANT_OWNER_ID") and not owner(request):
-        raise HTTPException(403,"The configured SDC owner reviews Jesus requests.")
+        raise HTTPException(403,"The configured SDC owner reviews Atlas requests.")
     return user
 
 

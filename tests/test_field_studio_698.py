@@ -50,7 +50,7 @@ def test_feedback_counts_distinct_turns_only(req):
 
 def test_reask_pending_question_keeps_options(req):
     def ask(text,n):return saved_chat(Message(message=text,saved_thread="a"*32,saved_turn=str(n)*32),req)
-    original=ask("Build a new Atlas dashboard for Jesus. Not for Jesus.",1)
+    original=ask("Build a new Atlas dashboard for Atlas. Not for Atlas.",1)
     repeat=ask("Wait, ask me that again",2)
     assert original["clarification"]==repeat["clarification"]
 
@@ -73,7 +73,7 @@ def test_build_activity_uses_selected_repo(req,monkeypatch):
     monkeypatch.setenv("JESUS_CLIENT_REPOSITORIES",'{"shop":"sample/shop"}')
     def read(repo,path):
         assert repo=="sample/shop" and "jesus-review.yml" in path
-        return {"workflow_runs":[dict(display_title="Jesus review abc",conclusion=None,status="queued",id=25,run_attempt=2,html_url="https://github.com/sample/shop/actions/runs/25")]}
+        return {"workflow_runs":[dict(display_title="Atlas review abc",conclusion=None,status="queued",id=25,run_attempt=2,html_url="https://github.com/sample/shop/actions/runs/25")]}
     monkeypatch.setattr(jesus_terminal,"github",read)
     text=jesus_terminal.run(req,"shop","builds")
-    assert "queued" in text and "jesus/review-25-2" in text
+    assert "queued" in text and "atlas/review-25-2" in text

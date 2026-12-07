@@ -258,10 +258,12 @@ def visible_job(request, job, person=None):
 def find_job(request, task, message, pointer):
     store = request.app.state.calendar_store
     # A ticket pointer can select a new task, but cannot silently retarget a pending task.
+    from app.services.pds_spoken_reference import job_number, street_key
+    message = job_number(message) or message
     number = schedule.NUMBER.search(message)
     explicit_open = pointer and re.search(r"\b(?:this|current|open) (?:job|ticket)\b",message,re.I)
     if not explicit_open and not task.get("job") and (
-        schedule.DAY.search(message) or task.get("schedule_ref")
+        schedule.DAY.search(message) or (not number and task.get("schedule_ref"))
     ):
         row, prompt = schedule.task_reference(request, task, message)
         if not row:
@@ -280,33 +282,35 @@ def find_job(request, task, message, pointer):
         if (
             not task.get("job")
             and job
-            and re.search(
+            and (street_key(message) or re.search(
                 r"\b(?:job|ticket|estimate|quote|proposal|form|update) (?:at|for) (?!this\b|the current\b|me\b)",
                 message,
                 re.I,
-            )
+            ))
         ):
             job = None
     else:
         job = None
     if not job and not number and not task.get("job"):
-        options = [
-            j
-            for j in store.list_jobs()
-            if j.get("customer")
-            and re.search(
-                r"(?<!\w)" + re.escape(j["customer"]) + r"(?!\w)", message, re.I
-            )
-            and visible_job(request, j)
-        ]
+        street = street_key(message)
+        person = {} if request.state.auth_role in OFFICE else (employee(request, "", True)[0] or {})
+        visible = [row for row in store.list_jobs() if visible_job(request, row, person)]
+        named = [row for row in visible if row.get("customer") and re.search(
+            r"(?<!\w)" + re.escape(row["customer"]) + r"(?!\w)", message, re.I)]
+        options = named
+        if street:
+            options = [row for row in (named or visible) if street_key(row.get("address") or "") == street]
+            if not options:
+                return None, ask(task, "job", f"I couldn’t match {street} to a ticket. What’s the job number?")
         if len(options) == 1:
             job = options[0]
         elif len(options) > 1:
             return None, ask(
                 task,
                 "job",
-                "Which ticket? "
-                + ", ".join("#" + str(j.get("job_number")) for j in options[:8]),
+                "Which ticket?\n" + "\n".join(
+                    f"- #{j.get('job_number')} · {j.get('address') or 'Address unavailable'} · {j.get('date') or 'Undated'}"
+                    for j in sorted(options, key=lambda row: row.get("date") or "", reverse=True)[:6]),
             )
     if not visible_job(request, job):
         if pointer or number:
@@ -495,6 +499,19 @@ def sick(request, t, m, commit):
     ) + f" {label}. {row['status'].capitalize()} sick leave · request {row['id']}."
 
 
+def conversation_file(request, thread):
+    actor = request.state.auth_user.get("id")
+    if not actor:
+        raise HTTPException(403, "Sign in with your PDS staff account")
+    key = hashlib.sha256((str(actor) + "\0" + thread).encode()).hexdigest()
+    return Path(request.app.state.data_dir) / "moses_conversations" / (key + ".json")
+
+
+def has_handoff(request, thread):
+    path = conversation_file(request,thread)
+    return path.exists() and bool(json.loads(path.read_text()).get("handoff"))
+
+
 def handle(request, payload):
     ctx = payload.task_context
     m = clean(payload.message)
@@ -504,11 +521,7 @@ def handle(request, payload):
         or not ctx
     ):
         return None
-    actor = request.state.auth_user.get("id")
-    if not actor:
-        raise HTTPException(403, "Sign in with your PDS staff account")
-    key = hashlib.sha256((str(actor) + "\0" + ctx.thread).encode()).hexdigest()
-    path = Path(request.app.state.data_dir) / "moses_conversations" / (key + ".json")
+    path = conversation_file(request,ctx.thread)
     from app.services import moses_spoken_office as spoken
     upload = getattr(ctx,"attachment_id","")
     original = m
@@ -537,6 +550,10 @@ def handle(request, payload):
     from app.services import pds_service_history as service_history
     detail = service_history.detail_question(m) if not steps and not upload else ""
     kind = "ticket_evidence" if detail else ("office_lookup" if office_reply else intent(m) or ("attachment" if upload else ""))
+    from app.services import moses_office_handoff as handoff
+    handoff_start = not upload and not steps and not edits and handoff.opening(m)
+    if handoff_start:
+        kind = "office_handoff"
     semantic_fields = {}
     interpreted = False
     dated_lookup = not kind and schedule.lookup_intent(m)
@@ -600,7 +617,7 @@ def handle(request, payload):
         if email_observation:
             kind="update"
         queue=state.setdefault("work_list",[])
-        def queue_reply(text):
+        def queue_reply(text, details=None):
             state["version"]+=1
             response={"answer":text,"task_version":state["version"],"workspace":"pds"}
             if t:
@@ -609,11 +626,37 @@ def handle(request, payload):
                     response["task_decision"]=spoken.decision(t)
             elif queue:
                 response["task_choices"]=[{"label":"Start "+work_list.label(queue[0]["kind"]), "text":"next task"}]
+            response.update(details or {})
             state["last"]=response
             state["receipts"][ctx.turn]={"input":fingerprint,"response":response}
             state["receipts"]=dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path,json.dumps(state,ensure_ascii=False))
             return response
+        if not upload and not edits and not steps and (handoff_start or not t and state.get("handoff")):
+            result = handoff.handle(request,m,state.get("handoff") or {})
+            if result:
+                reply, memo = result
+                state["handoff"] = memo
+                if t:
+                    state.setdefault("paused", {})[t["kind"]] = t
+                    choices = reply.setdefault("task_choices", [])
+                    choices.append({"label":"Resume "+t["kind"].replace("_"," "), "text":"resume "+t["kind"]})
+                    t = state["task"] = None
+                if memo.get("selected"):
+                    state["last_job"] = memo["selected"]
+                    state.pop("service_history",None)
+                # Never replay office data after a role change.
+                reply["dispatch_office"] = True
+                return queue_reply(reply["answer"],reply)
+            state.pop("handoff",None)
+        if t and t["kind"] == "invoice" and not upload and not edits and not t.get("review"):
+            from app.services import moses_invoice_selection
+            selection = moses_invoice_selection.followup(request, t, m)
+            if isinstance(selection, dict):
+                return queue_reply(selection["answer"], selection)
+            if selection:
+                m, kind = selection, "invoice"
+                t.pop("standalone", None)
         if clear_queue:
             count=len(queue)
             queue.clear()
@@ -1179,6 +1222,10 @@ def handle(request, payload):
         }
         if bill_private:
             response["private_accounting"]=True
+        if t and t.get("board_groups"):
+            response["board_groups"] = t.pop("board_groups")
+            full, short = t.pop("board_summary")
+            response["display_answer"] = response["answer"].replace(full, short)
         if ticket_view:
             response["ticket_view"]=ticket_view
         if preview_rows:

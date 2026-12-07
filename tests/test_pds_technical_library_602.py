@@ -267,14 +267,14 @@ def test_moses_exact_part_search_finds_inside_pdf_and_empty_topic_is_not_proof(s
     assert "not evidence" in no_text["scope_note"]
 
 
-def test_technical_tools_read_only_from_pds_or_scoped_sdc_owner():
+def test_private_technical_tools_are_only_registered_for_pds():
     import ast
     root = Path(__file__).resolve().parents[1]
     tree = ast.parse((root / "app/services/moses_agent.py").read_text())
     tools = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
     search = ast.unparse(tools["search_technical_documents"])
     read = ast.unparse(tools["read_technical_document_pages"])
-    assert "search_for_moses(source" in search and "pds_scope(request)" in search
+    assert "search_for_moses(request" in search and "pds_scope" not in search
     assert "for_moses=True" in read
     source = (root / "app/services/moses_agent.py").read_text()
     assert source.count("propose_pds_job_status, search_technical_documents, read_technical_document_pages") == 1
@@ -298,6 +298,10 @@ def test_agent_tool_executes_guarded_library_without_network(setup, monkeypatch)
         @staticmethod
         def run_sync(agent, turns, **kwargs):
             tools = {tool.__name__: tool for tool in agent.tools}
+            if agent.name.endswith("SDC"):
+                assert {"search_technical_documents","read_technical_document_pages"}.isdisjoint(tools)
+                assert "find_technical_bins" in tools
+                return SimpleNamespace(final_output="SDC public references only")
             result = json.loads(tools["search_technical_documents"]("Command Access", "MLRK1-VD", "installation"))
             assert result["items"][0]["id"] == setup.digest
             pages = json.loads(tools["read_technical_document_pages"](setup.digest, [1]))
@@ -321,7 +325,7 @@ def test_agent_tool_executes_guarded_library_without_network(setup, monkeypatch)
     studio.state.auth_user["id"]="studio-owner"
     studio.scope={"type":"http","app":studio.app}
     monkeypatch.setenv("DOORKS_ASSISTANT_OWNER_ID","studio-owner")
-    assert moses_agent.answer(studio,"Find the MLRK1-VD installation manual",[])=="Verified document retrieved"
+    assert moses_agent.answer(studio,"Find the MLRK1-VD installation manual",[])=="SDC public references only"
     assert studio.session["active_platform"]=="sdc"
     assert "do not establish" in json.dumps(lib.search_for_moses(request_for(setup)))
     with pytest.raises(HTTPException) as error:

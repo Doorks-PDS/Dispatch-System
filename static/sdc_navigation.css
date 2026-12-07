@@ -1,0 +1,12 @@
+.sdc-record-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(560px,100%);height:100dvh;max-width:100vw;max-height:none;box-sizing:border-box;border:0;border-left:1px solid #c6d3d5;padding:0 1.25rem 2rem;background:#fff;color:#172d36;font:inherit;overflow:auto}
+.sdc-record-drawer::backdrop{background:#14273266}
+.sdc-record-drawer header{position:sticky;top:0;display:flex;align-items:center;gap:.6rem;padding:1rem 0;background:#fff;border-bottom:1px solid #d9e2e4;z-index:1}
+.sdc-record-drawer h2{flex:1;margin:0;font-size:1.25rem;overflow-wrap:anywhere}
+.sdc-record-drawer button,.sdc-record-drawer input{font:inherit;min-height:44px;padding:.55rem .85rem;border:1px solid #aabdc0;border-radius:9px;background:#fff;color:#203b46}
+.sdc-record-drawer button{cursor:pointer}.sdc-record-drawer input{width:100%;box-sizing:border-box;margin-top:1rem}
+.sdc-record-drawer dl{display:grid;grid-template-columns:minmax(5.5rem,1fr) minmax(0,2fr);gap:.5rem .8rem}
+.sdc-record-drawer dt{text-transform:capitalize;color:#53646d}.sdc-record-drawer dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.sdc-drawer-links{display:grid;gap:.45rem;margin-top:.75rem}.sdc-drawer-links button{text-align:left}.sdc-drawer-links button[aria-pressed=true]{background:#dcecf6;border-color:#53809b}
+.sdc-record-open{appearance:none;background:transparent;color:#214751;border:0;cursor:pointer;font:inherit;font-weight:750;text-align:left;padding:.25rem 0;min-height:40px}.sdc-record-open:hover{text-decoration:underline}
+body[data-platform=sdc] #workspaceMosesBubble::before,.atlas-summit,body[data-platform=sdc] .moses-chat-header>strong::before{content:"";display:inline-block;width:1.18em;height:1em;background:currentColor;mask:url('/static/moses-summit.svg') center/contain no-repeat;vertical-align:-.08em}
+body[data-platform=sdc] #workspaceMosesBubble::before,body[data-platform=sdc] .moses-chat-header>strong::before{margin-right:.35em}

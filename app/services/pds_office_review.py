@@ -121,7 +121,10 @@ def answer(request, message, upload):
         return door_answer(request,message,upload)
     if upload:
         return None
-    if re.search(r"\b(?:team to.?dos|pending team|who.{0,36}(?:missing|owes|still needs|behind on)|(?:missing|overdue) (?:time ?cards?|completion forms?|recommendation forms?))\b",message,re.I):
+    team_tasks = (re.search(r"\b(?:to[ -]?dos?(?: list)?|tasks?)\b",message,re.I) and
+                  re.search(r"\b(?:all (?:the )?(?:employees|staff|techs)|every(?:one|body)|the team|team members)\b",message,re.I)
+                  and re.search(r"^(?:what|which|show|list|who|can you (?:show|list))\b",message,re.I))
+    if team_tasks or re.search(r"\b(?:team to.?dos|pending team|who.{0,36}(?:missing|owes|still needs|behind on)|(?:missing|overdue) (?:time ?cards?|completion forms?|recommendation forms?))\b",message,re.I):
         from app.routers.pds_personal_paperwork import team
         data=team(request)
         kinds=[k for k in ("timecard","completion","recommendation","estimate","invoice") if k in message.lower().replace("time card","timecard")]
@@ -131,9 +134,24 @@ def answer(request, message, upload):
             labels=[f"{n} {k}" for k,n in counts.items() if not kinds or k in kinds]
             if labels:
                 result.append(g["name"]+" · "+", ".join(labels))
+        groups = [*data["groups"], {"name":"Needs an owner","tasks":data["shared"]}]
+        sections = []
+        for group in groups:
+            items = []
+            for task in group["tasks"]:
+                kind = task.get("form_kind") or task.get("kind") or "task"
+                if kinds and kind not in kinds:
+                    continue
+                parts = [kind.replace("_"," ").capitalize(), task.get("customer") or task.get("title"),
+                         ("#"+str(task["number"])) if task.get("number") else "",task.get("date")]
+                items.append(" · ".join(str(value) for value in parts if value))
+            if items:
+                sections.append({"title":group["name"],"items":items})
+        count=sum(len(section["items"]) for section in sections)
         return dict(answer="Pending team paperwork and office work as of "+data["date"]+".\n"+("\n".join(result) or "No assigned items match.")+
                     (f"\nShared office queue: {len(data['shared'])}." if data["shared"] and not kinds else ""),
-                    navigation=[dict(target="employee_activity",label="Open Employee Activity")])
+                    display_answer=f"{count} pending team to-do{'s' if count!=1 else ''} as of {data['date']}.",
+                    board_groups=sections, navigation=[dict(target="employee_activity",label="Open Employee Activity")])
     if re.search(r"\bstatement (?:transactions?|charges?|receipts?)\b",message,re.I) and re.search(r"\b(?:missing|unmatched|unlinked|need|without|linked|matched)\b",message,re.I):
         from app.routers.accounting import paths, read, require_office
         require_office(request)

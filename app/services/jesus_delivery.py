@@ -1,11 +1,12 @@
 """Follow one owner-approved request from its workflow run to a deployment receipt."""
+from app.services.atlas_settings import setting
 import os
 import re
 
 import httpx
 from fastapi import HTTPException
 from app.services.assistant_teaching import location,rows
-from app.services.jesus_studio import projects,require_studio
+from app.services.jesus_studio import projects,render_service,require_studio
 from app.services.jesus_terminal import github
 
 
@@ -23,7 +24,7 @@ def progress(request,reference,prepare_release=False):
     from app.services.assistant_activity import report as report_activity
     report_activity("Checking the GitHub build")
     runs=github(repo,"/actions/workflows/jesus-review.yml/runs?event=workflow_dispatch&branch=main&per_page=100")["workflow_runs"]
-    run=next((r for r in runs if r["display_title"]=="Jesus review "+item["id"]),None)
+    run=next((r for r in runs if r["display_title"] in [brand+" review "+item["id"] for brand in ("Atlas","Jesus")]),None)
     if not run:return report[0]+"\nNo matching run in the latest 100 workflow runs."
     report.append(run["html_url"])
     jobs=github(repo,f"/actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs?per_page=100")["jobs"]
@@ -31,7 +32,8 @@ def progress(request,reference,prepare_release=False):
         report.append(f"{job['name']} · {job.get('conclusion') or job['status']}")
         for step in job.get("steps",[]):
             if step.get("conclusion")=="failure":report.append("  Failed step · "+step["name"])
-    head=f"{repo.split('/')[0]}:jesus/review-{int(run['id'])}-{int(run['run_attempt'])}"
+    prefix="atlas" if run["display_title"].startswith("Atlas ") else "jesus"
+    head=f"{repo.split('/')[0]}:{prefix}/review-{int(run['id'])}-{int(run['run_attempt'])}"
     pulls=github(repo,f"/pulls?state=all&base=main&head={head}")
     if not pulls:return "\n".join(report)
     pr=pulls[0];report.append(pr["html_url"]+"/files")
@@ -50,14 +52,14 @@ def progress(request,reference,prepare_release=False):
             from app.services.assistant_activity import report as report_activity
             report_activity("Checking the GitHub build")
             runs=github(repo,"/actions/workflows/jesus-release.yml/runs?event=workflow_dispatch&branch=main&per_page=50")["workflow_runs"]
-            release=next((r for r in runs if r["display_title"]==f"Jesus release PR {pr['number']} at {pr['head']['sha']}"),None)
+            release=next((r for r in runs if r["display_title"] in [f"{brand} release PR {pr['number']} at {pr['head']['sha']}" for brand in ("Atlas","Jesus")]),None)
             if release:report.extend(["Release · "+str(release.get("conclusion") or release["status"]),release["html_url"]])
         return "\n".join(report+["Awaiting merge."])
     sha=pr.get("merge_commit_sha","")
     report.append("Merged · "+str(sha))
-    service=os.getenv("RENDER_SERVICE_ID","")
-    token=os.getenv("JESUS_RENDER_READ_TOKEN")
-    if item.get("project","doorks")!="doorks" or not token or not re.fullmatch("srv-[a-z0-9]+",service):
+    service=render_service(item.get("project","doorks"))
+    token=setting("ATLAS_RENDER_READ_TOKEN")
+    if not token or not service:
         return "\n".join(report+["Render receipt unavailable for this project."])
     try:
         response=httpx.get(f"https://api.render.com/v1/services/{service}/deploys",headers={"Authorization":"Bearer "+token},params={"limit":20},timeout=8)
@@ -85,7 +87,7 @@ def release(request,reference,number,sha):
         raise HTTPException(409,"Project changed. Review the release again.")
     repo=item["repo"]
     pr=require_pr(repo,number)
-    if pr["head"]["sha"]!=sha or not re.fullmatch(r"jesus/review-\d+-\d+",pr["head"]["ref"]):
+    if pr["head"]["sha"]!=sha or not re.fullmatch(r"(?:atlas|jesus)/review-\d+-\d+",pr["head"]["ref"]):
         raise HTTPException(409,"Revision changed. Review the new code first.")
     path=root(request)/"releases"/(reference+"-"+sha+".json")
     with file_transaction(path):

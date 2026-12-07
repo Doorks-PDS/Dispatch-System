@@ -48,3 +48,8 @@ Retell guides:
 https://docs.retellai.com/get-started/quick-start
 https://docs.retellai.com/build/single-multi-prompt/custom-function
 https://docs.retellai.com/build/single-multi-prompt/transfer-call
+
+
+## Match an account and check a requested visit
+
+Add a Retell custom function named `look_up_caller_context` using POST at `https://YOUR-DOORKS-HOST/pds-phone/caller-context`. Use `caller-context-parameters.json`, the same authorization header, and the full call envelope. This read-only tool works in both practice and live calls. The published voice agent needs the updated prompt and tool before it can use them. Test a shared phone number, two suites on one street, and a two-person visit when only one technician has a clear day. Confirm that transfers go to the configured office or named staffed destination.

@@ -1,4 +1,5 @@
 """Verified Metricool grants for the configured SDC owner."""
+from app.services.atlas_settings import required
 import hashlib
 import json
 import os
@@ -15,9 +16,9 @@ from app.services.jesus_studio import require_studio
 
 def vault(directory):
     try:
-        return Fernet(os.environ["JESUS_CONNECTION_ENCRYPTION_KEY"].encode())
+        return Fernet(required("ATLAS_CONNECTION_ENCRYPTION_KEY").encode())
     except (KeyError,ValueError):
-        raise HTTPException(503,"Configure a stable Fernet key in JESUS_CONNECTION_ENCRYPTION_KEY on Render before saving a connection.") from None
+        raise HTTPException(503,"Configure a stable Fernet key in ATLAS_CONNECTION_ENCRYPTION_KEY on Render before saving a connection.") from None
 
 
 def path_for(directory):

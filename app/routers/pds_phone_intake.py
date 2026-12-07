@@ -22,6 +22,23 @@ router = APIRouter(prefix="/pds-phone", tags=["PDS phone intake"])
 class Call(BaseModel):
     call_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,120}$")
     agent_id: str = Field(min_length=1, max_length=120)
+    from_number: str | None = Field(default=None, max_length=64)
+
+
+class CallerContext(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    company: str = Field(default="", max_length=200)
+    contact: str = Field(default="", max_length=160)
+    phone: str = Field(default="", max_length=35)
+    address: str = Field(default="", max_length=400)
+    issue: str = Field(default="", max_length=1000)
+    requested_day: str = Field(default="", max_length=35)
+    crew_size: int | None = Field(default=None, ge=1, le=12)
+
+
+class ContextCall(BaseModel):
+    call: Call
+    args: CallerContext
 
 
 class Intake(BaseModel):
@@ -47,13 +64,25 @@ class IntakeCall(BaseModel):
     args: Intake
 
 
-def confirmed_fields(payload, authorization: str):
+def authorize_call(payload, authorization: str):
     secret = os.getenv("PDS_PHONE_INTAKE_SECRET", "").strip()
     agent_id = os.getenv("PDS_PHONE_AGENT_ID", "").strip()
     if len(secret) < 32 or not agent_id:
         raise HTTPException(503, "Phone intake is not configured.")
     if not secrets.compare_digest(authorization.encode(), ("Bearer " + secret).encode()) or payload.call.agent_id != agent_id:
         raise HTTPException(403, "Phone intake credential was not accepted.")
+
+@router.post("/caller-context")
+def caller_context(payload: ContextCall, request: Request, authorization: str = Header(default="")):
+    from app.services.reception_evidence import phone_context
+    authorize_call(payload, authorization)
+    fields = payload.args.model_dump()
+    fields["phone"] = fields["phone"] or payload.call.from_number or ""
+    return phone_context(request, fields)
+
+
+def confirmed_fields(payload, authorization: str):
+    authorize_call(payload, authorization)
     if not payload.args.confirmed:
         raise HTTPException(422, "Read back the details and ask the caller to confirm.")
     return payload.args.model_dump(exclude={"confirmed"})
@@ -210,6 +239,7 @@ def starter_bytes(lessons=()):
                     "\n".join("- "+lesson for lesson in lessons))
             else:
                 kit.write(folder / name, name)
+        kit.writestr("caller-context-parameters.json", json.dumps(CallerContext.model_json_schema(), indent=2))
         kit.writestr("message-parameters.json", json.dumps(PhoneMessage.model_json_schema(), indent=2))
         kit.writestr("function-parameters.json", json.dumps(Intake.model_json_schema(), indent=2))
     return buffer.getvalue()

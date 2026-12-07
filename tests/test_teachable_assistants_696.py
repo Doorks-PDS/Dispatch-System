@@ -22,7 +22,7 @@ def test_lessons_require_review_and_are_workspace_scoped(req):
     teach.handle(req,"approve lesson "+key)
     assert teach.active_lessons(req,"pds")==["Ask for the door opening number."]
     req.session["active_platform"]="sdc"
-    assert teach.active_lessons(req,"sdc")==["Ask for the door opening number."]
+    assert not teach.active_lessons(req,"sdc")
     req.session["active_platform"]="pds"
     teach.handle(req,"retire lesson "+key)
     assert not teach.active_lessons(req,"pds")
@@ -63,11 +63,9 @@ def test_delegation_is_one_way_and_requires_approval(req,monkeypatch):
         return {"answer":"Sample schedule","task_version":1}
     monkeypatch.setattr(chat,"chat",run)
     answer=jesus_pds.relay(req,prompt("PDS: show today's schedule"))["answer"]
-    key=re.search("Approve PDS (\\w+)",answer)[1]
-    assert not calls
-    assert jesus_pds.relay(req,prompt("approve PDS "+key))["answer"]=="Sample schedule"
-    with pytest.raises(HTTPException):jesus_pds.relay(req,prompt("approve PDS "+key))
-    assert req.session["active_platform"]=="sdc" and calls==[("show today's schedule","pds")]
+    assert "Open PDS" in answer
+    assert "Open PDS" in jesus_pds.relay(req,prompt("approve PDS "+"a"*12))["answer"]
+    assert req.session["active_platform"]=="sdc" and not calls
 
 
 def test_conversations_remember_verified_history_and_reject_replays(req,monkeypatch):

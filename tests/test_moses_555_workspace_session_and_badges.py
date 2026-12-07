@@ -37,7 +37,8 @@ def test_login_and_pin_both_select_pds_session():
 
 def test_page_waits_for_server_workspace_before_rendering_calendar():
     js=(ROOT/'static/app.js').read_text()
-    assert "await initializePlatform();\n    if(activePlatform!=='pds')return;\n    renderCalendarView()" in js
+    startup = js.split("await initializePlatform();\n    if(activePlatform!=='pds')return;",1)[1]
+    assert startup.index("if(params.has('chat_page'))") < startup.index("    renderCalendarView();")
     assert "await initializePlatform();\n      if(activePlatform==='pds'){renderCalendarView();refreshBadges();}" in js
 
 

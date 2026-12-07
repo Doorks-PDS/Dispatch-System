@@ -199,7 +199,7 @@
     const orbTitle=document.createElement('strong');orbTitle.textContent='Moses is ready';
     orbText.append(orbTitle);orbRow.append(orb,orbText);
     orbTitle.setAttribute('role','status');
-    const assistantName=()=>document.body.dataset.platform==='sdc'?'Jesus':'Moses';
+    const assistantName=()=>document.body.dataset.platform==='sdc'?'Atlas':'Moses';
     const setMosesMode=(mode)=>{panel.dataset.mode=mode;orb.dataset.mode=mode;const label={idle:'Moses is ready',thinking:'Moses is working…',listening:'Listening on this device…',speaking:'Moses is responding…'}[mode]||'Moses is ready';orbTitle.textContent=label.replace("Moses",assistantName());orb.setAttribute('aria-label',orbTitle.textContent)};
     const help=document.createElement('p');help.className='hint moses-help';help.textContent='';
     const agentStatus=document.createElement('small');agentStatus.className='moses-agent-status';
@@ -713,7 +713,9 @@
       }else for(const row of fallback)addCard(row,'');
       (replyHost || history).append(results);history.scrollTop=history.scrollHeight;
     };
-    send.onclick=()=>submitMosesTurn();
+    send.onclick=()=>{
+      if (!chatVoice.finishForSend(()=>submitMosesTurn(undefined,false,true))) submitMosesTurn();
+    };
     document.addEventListener('pds-paperwork-start',event=>{
       if(document.body.dataset.platform!=='pds'||send.disabled)return;
       if(panel.hidden)document.getElementById('workspaceMosesBubble').click();
@@ -727,6 +729,13 @@
       chatScope=identity;mosesWorkspace=workspace;resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();
     }
     async function submitMosesTurn(decision,compact=false,spoken=false,draftEdits=null,displayText=null){if(chatVoice.busy){voiceStatus.textContent='Finish the recording and review the transcript before sending.';return;}
+      if(!currentUser || switchingPlatform)return;
+      if(assistantWorkspaceUser!==currentUser.id){
+        const actor=currentUser.id;
+        const ready=await initializePlatform();
+        if(!ready){voiceStatus.textContent='Could not load your workspace. Your message is still here.';return;}
+        if(currentUser?.id!==actor || switchingPlatform || send.disabled)return;
+      }
       if (/^(?:yes|yes[, ]+confirm|confirm)[.! ]*$/i.test(decision||input.value.trim()) && history.querySelector('.moses-draft-card[data-dirty="true"] input:not(:disabled)')) {
         voiceStatus.textContent='Review your field changes before confirming.';return;
       }
@@ -774,9 +783,9 @@
           clearTimeout(pollTimer);polling=false;liveStatus.textContent='Reading the image…';
           const form=new FormData();form.append('photo',fileChoice.raw);form.append('question',question);
           form.append('thread',currentThread);form.append('turn',pendingTurn.id);
-          const response=await fetchJSON('/doorks-assistant/'+(workspace==='sdc'?'jesus/image':'pds/image-reading'),{method:'POST',body:form});
+          const response=await fetchJSON('/doorks-assistant/'+(workspace==='sdc'?'atlas/image':'pds/image-reading'),{method:'POST',body:form});
           if(currentThread!==thread||workspace!==document.body.dataset.platform||requestScope!==window.MosesOffice613?.scopeToken())return;
-          const line=add(workspace==='sdc'?'Jesus':'Moses',response.answer,response);
+          const line=add(workspace==='sdc'?'Atlas':'Moses',response.answer,response);
           for(const bin of response.technical_bins||[]){
             const view=document.createElement('button');view.type='button';view.className='btn';view.textContent=bin.title;
             view.onclick=()=>{if(currentThread===thread&&requestScope===window.MosesOffice613?.scopeToken())window.activeAssistantLibrary.bins(bin.id);};
@@ -805,7 +814,13 @@
             old.querySelectorAll('input,textarea,select,button').forEach(node=>{node.disabled=true;});
           }
         }
-        if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.length<=1200?question:question.slice(0,500)+' … '+question.slice(-695)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});mosesTurns=mosesTurns.slice(-10);const reply=add('Moses',r.ticket_view?.prompt || r.display_answer || r.answer || 'No response',r);
+        if(Number.isInteger(r.task_version)&&r.task_version!==version)history.querySelectorAll('.moses-review-actions').forEach(el=>el.remove());if(r.catalog_part_updated){document.querySelectorAll('#part_lookup').forEach(el=>el.dispatchEvent(new Event('pds-catalog-updated')));}if(Number.isInteger(r.task_version)){version=r.task_version;mosesLastAction=null;}mosesTurns.push({role:'user',content:question.length<=1200?question:question.slice(0,500)+' … '+question.slice(-695)},{role:'assistant',content:String(r.answer||'No response').slice(0,1200)});const shownCards=r.ticket_view?.cards||r.schedule_card?.visits||r.matches||[];
+        const visibleRefs=shownCards.filter(item=>item.job_number).slice(0,12).map(item=>'#'+item.job_number+' '+(item.customer||''));
+        if(!visibleRefs.length)for(const group of r.board_groups||[]){
+          for(const item of group.items||[])if(visibleRefs.length<12 && /#\d/.test(item))visibleRefs.push(item);
+        }
+        if(visibleRefs.length)mosesTurns.at(-1).content=mosesTurns.at(-1).content.slice(0,700)+'\n'+visibleRefs.join(' · ');
+        mosesTurns=mosesTurns.slice(-10);const reply=add(assistantName(),r.ticket_view?.prompt || r.display_answer || r.answer || 'No response',r);
         if(r.technical_bins?.length){
           const group=document.createElement('div');group.className='moses-ticket-actions';
           for(const bin of r.technical_bins){const b=document.createElement('button');b.className='btn';b.type='button';b.textContent=bin.title;
@@ -915,13 +930,7 @@
           }
           reply.append(controls);
         }
-        for(const ref of r.research_sources||[]){
-          try{
-            const u=new URL(ref.url);if(u.protocol!=='https:')continue;
-            const link=document.createElement('a');link.href=u.href;link.textContent=ref.title||u.hostname;link.target='_blank';link.rel='noopener noreferrer';
-            const line=document.createElement('div');line.append(link);reply.append(line);
-          }catch{}
-        }
+        attachPublicReferences(reply,r);
         const mailLinks=r.business_email_id ? [{id:r.business_email_id,label:'Open email'}] : r.business_email_matches || [];
         for(const item of mailLinks){
           if(workspace!=='pds' || !/^[a-f0-9]{32}$/.test(item.id))continue;
@@ -944,6 +953,12 @@
           reply.append(open);
           if((r.reopen_estimate||r.reopen_invoice) && !compact) await open.onclick();
         }
+        for(const group of r.board_groups||[]){
+          const section=document.createElement('details'),label=document.createElement('summary'),list=document.createElement('ul');
+          label.textContent=group.title+' ('+group.items.length+')';
+          for(const item of group.items){const line=document.createElement('li');line.textContent=item;list.append(line);}
+          section.className='moses-board-group';section.append(label,list);reply.append(section);
+        }
         if (r.field_draft) {
           if (panel.hidden && compact) launch.click();
           const offered=version;
@@ -964,7 +979,9 @@
             });
           if(readButton)readButton.onclick=async()=>{const spoken=await readSchedule();if(spoken && isCurrent())say(spoken,true);};
           reply.append(...actions);
-          if(readButton)reply.append(readButton);
+          if(readButton){readButton.textContent='Read aloud';reply.append(readButton);}
+          const full=document.createElement('a');full.className='btn moses-schedule-link';full.textContent='Read full schedule';
+          full.href=window.PdsMosesCards.scheduleUrl(r.schedule_card);full.target='_blank';full.rel='noopener noreferrer';reply.append(full);
         } else if (r.schedule_title && r.visit_lines && r.matches?.length) {
           const readButton = reply.querySelector('.moses-read-reply');
           const heading = document.createElement('strong');heading.textContent=r.schedule_title;
@@ -982,7 +999,7 @@
           const review=document.createElement('div');history.append(review);
           await window.PdsHolidays.open(review,fetchJSON,officeDayFormat.format(new Date()),r.holiday_draft,()=>currentView?.refresh?.());
         }
-        if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);if(!compact)say(r.ticket_view?.prompt || window.MosesSpokenText.playback(r.answer || 'No response',r).text,false,false,spokenRequest);for(const proposal of r.action_proposals||[]){
+        if(r.sick_call && workspace==='pds')await showSickCall(history,r.sick_call);if(!compact)say(r.ticket_view?.prompt || window.MosesSpokenText.playback(r.display_answer || r.answer || 'No response',r).text,false,false,spokenRequest);for(const proposal of r.action_proposals||[]){
           showAction(proposal,reply);
           if(proposal?.butler_action && /^[a-f0-9]{32}$/.test(String(proposal.id||'')))
             mosesLastAction={kind:proposal.butler_action,proposal_id:proposal.id,workspace};
@@ -1017,7 +1034,7 @@
             window.PdsMosesCards.workspace(reply,{key:related[n.target],title:n.label},()=>currentThread===thread && requestScope===window.MosesOffice613?.scopeToken());
             return;
           }
-          if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+          if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")window.location.assign("/sdc/sales-reports");},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
         if(r.paperwork_changed){
           document.querySelector('[data-personal-paperwork]')?.dispatchEvent(new Event('refresh-paperwork'));
@@ -1044,10 +1061,9 @@
     commandBtn.id='jesusCommandToggle';menu.append(commandBtn);
     const command=document.createElement('section');command.id='jesusCommandCenter';command.hidden=true;command.style.cssText='display:none;gap:10px;margin-top:12px;border-top:1px solid #e1e5e9;padding-top:12px';
     const commandTitle=document.createElement('strong');commandTitle.textContent='Task approvals';command.append(commandTitle);
-    const commandHint=document.createElement('p');commandHint.className='hint';commandHint.textContent='Jesus can use read-only SDC record summaries to prepare drafts. Approval records your decision; automatic execution is not enabled.';command.append(commandHint);
     const capability=document.createElement('select');capability.className='input';['Marketing','Sales','Operations','Accounting','Business Intelligence','Automation'].forEach(name=>{const option=document.createElement('option');option.value=name;option.textContent=name;capability.append(option)});command.append(capability);
     const taskTitle=document.createElement('input');taskTitle.className='input';taskTitle.placeholder='Task title';taskTitle.maxLength=160;command.append(taskTitle);
-    const instructions=document.createElement('textarea');instructions.className='input';instructions.rows=3;instructions.maxLength=8000;instructions.placeholder='What should Jesus prepare?';command.append(instructions);
+    const instructions=document.createElement('textarea');instructions.className='input';instructions.rows=3;instructions.maxLength=8000;instructions.placeholder='What should Atlas prepare?';command.append(instructions);
     const dueAt=document.createElement('input');dueAt.type='datetime-local';dueAt.className='input';dueAt.title='Optional target date and time (no automatic execution)';command.append(dueAt);const dueHint=document.createElement('small');dueHint.textContent='Optional target date — for planning only; Moses will not execute automatically.';command.append(dueHint);
     // Starter workflows only prefill a task; they never run AI or save records.
     const starter=document.createElement('select');starter.className='input';starter.setAttribute('aria-label','Moses starter workflow');
@@ -1089,15 +1105,15 @@
       draftsButton.hidden=document.body.dataset.platform!=='pds';fieldGuide.hidden=draftsButton.hidden;improveBin.hidden=draftsButton.hidden||currentUser?.role!=='office_admin';
       const isSDC=document.body.dataset.platform==='sdc';
       const name=assistantName();
-      centerButton.textContent=name+' Center';centerButton.hidden=currentUser?.role!=='office_admin'||!['sdc','pds'].includes(document.body.dataset.platform);
+      centerButton.textContent=name+' Center';centerButton.hidden=currentUser?.role!=='office_admin'||document.body.dataset.platform!=='pds';
       teach.hidden=currentUser?.role!=='office_admin';change.hidden=!isSDC||teach.hidden;
       title.textContent=name;
-      const launchLabel=Array.from(launch.childNodes).find(node=>node.nodeType===3 && /Moses|Jesus/.test(node.textContent));
+      const launchLabel=Array.from(launch.childNodes).find(node=>node.nodeType===3 && /Moses|Atlas/.test(node.textContent));
       if(launchLabel)launchLabel.textContent=name;
       launch.setAttribute('aria-label','Open '+name+' assistant');
       panel.setAttribute('aria-label',name+' AI assistant');
       close.title='Close '+name;close.setAttribute('aria-label',close.title);
-      attachButton.setAttribute('aria-label',isSDC?'Attach an image to Jesus':'Attach a photo or PDF to '+name);
+      attachButton.setAttribute('aria-label',isSDC?'Attach an image to Atlas':'Attach a photo or PDF to '+name);
       pendingButton.textContent='Review pending '+name+' actions';
       followButton.textContent=name+' · Follow-through';
       more.title='More '+name+' actions';more.setAttribute('aria-label',more.title);
@@ -1183,7 +1199,11 @@
 
     new MutationObserver(()=>{if(panel.hidden)menuOpen(false);}).observe(panel,{attributes:true,attributeFilter:['hidden']});
     panel.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){event.stopPropagation();close.click()}});
-    launch.onclick=()=>{
+    launch.onclick=async()=>{
+      if(!currentUser || switchingPlatform)return;
+      if(assistantWorkspaceUser!==currentUser.id && !await initializePlatform()){
+        voiceStatus.textContent='Your workspace could not be loaded. Tap the assistant to retry.';panel.hidden=false;return;
+      }
       syncMosesWorkspace();
       const editor=document.querySelector('body[data-platform="pds"] .overlay #part_lookup')?.closest('.overlay');
       const bringForward=editor && editor.dataset.mosesEditing!=='true';
@@ -1219,10 +1239,10 @@
       const notebook=model.title==='Research notebook';
       const inputs=model.fields.map((name,index)=>{
         const label=document.createElement('label');label.textContent=name;
-        const input=document.createElement('textarea');input.rows=2;input.maxLength=500;input.value=model.values?.[index]||'';input.readOnly=!!model.values&&!notebook;
+        const input=document.createElement('textarea');input.rows=2;input.maxLength=500;input.value=model.values?.[index]??model.initial?.[index]??'';input.readOnly=!!model.values&&!notebook;
         label.append(input);fields.append(label);return input;
       });
-      const save=document.createElement('button');save.type='submit';save.className='btn';save.textContent=model.values?'Saved in chat':'Save answers';save.disabled=!!model.values;
+      const save=document.createElement('button');save.type='submit';save.className='btn';save.textContent=model.values?(model.saved_label||'Saved in chat'):(model.save_label||'Save answers');save.disabled=!!model.values;
       const status=document.createElement('small');status.setAttribute('role','status');fields.append(save,status);
       if(notebook)fields.oninput=()=>{save.disabled=false;save.textContent='Save notebook';controls.replaceChildren();};
       fields.onsubmit=async event=>{
@@ -1230,8 +1250,8 @@
         save.disabled=true;
         const values=inputs.map(input=>input.value);
         inputs.forEach(input=>input.readOnly=true);
-        try{await fetchJSON('/doorks-assistant/jesus/chats/'+original+'/forms/'+turn,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values,previous:notebook?model.values:null})});
-          model.values=values;inputs.forEach(input=>input.readOnly=!notebook);save.textContent='Saved in chat';status.textContent='';actions();
+        try{const result=await fetchJSON('/doorks-assistant/atlas/chats/'+original+'/forms/'+turn,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values,previous:notebook?model.values:null})});
+          Object.assign(model,result.studio_form);inputs.forEach(input=>input.readOnly=!notebook);save.textContent=model.saved_label||'Saved in chat';status.textContent='';actions();
         }catch(err){inputs.forEach(input=>input.readOnly=false);save.disabled=false;status.textContent=err.message;}
       };
       const controls=document.createElement('div');controls.className='moses-review-actions';
@@ -1248,7 +1268,7 @@
         if(model.title==='Reel planner')addAction('Render MP4 preview',async button=>{
           button.disabled=true;status.textContent='Rendering preview…';
           try{
-            const response=await fetch('/doorks-assistant/jesus/chats/'+original+'/reels/'+turn,{method:'POST'});
+            const response=await fetch('/doorks-assistant/atlas/chats/'+original+'/reels/'+turn,{method:'POST'});
             if(!response.ok){const err=await response.json();throw Error(err.detail||'Render failed.');}
             const url=URL.createObjectURL(await response.blob());
             if(!fields.isConnected){URL.revokeObjectURL(url);return;}
@@ -1290,15 +1310,30 @@
       }
       reply.append(group);
     }
+    function attachPublicReferences(reply,result) {
+        for(const ref of result.research_sources||[]){
+          try{
+            const u=new URL(ref.url);if(u.protocol!=='https:')continue;
+            const link=document.createElement('a');link.href=u.href;link.textContent=ref.title||u.hostname;link.target='_blank';link.rel='noopener noreferrer';
+            const line=document.createElement('div');line.append(link);reply.append(line);
+          }catch{}
+        }
+      if(result.public_topic){
+        const origin=thread,scope=window.MosesOffice613?.scopeToken();
+        const button=document.createElement('button');button.type='button';button.className='btn';button.textContent='Search public sources';
+        button.onclick=()=>{if(!send.disabled && thread===origin && scope===window.MosesOffice613?.scopeToken())submitMosesTurn('Look up this public topic: '+result.public_topic);};
+        reply.append(button);
+      }
+    }
     function openSaved(chat){
       stopSpeaking();chatVoice.reset();resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();lastRead=null;input.value='';
       if(chat){
         thread=chat.id;
-        for(const turn of chat.turns){add('You',turn.display_question||turn.question);const reply=add('Jesus',turn.answer);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
+        for(const turn of chat.turns){add('You',turn.display_question||turn.question);const reply=add('Atlas',turn.answer);attachPublicReferences(reply,turn);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
       }
       command.hidden=true;command.style.display='none';actionPanel.hidden=true;panel.classList.remove('moses-action-view');setMosesMode('idle');input.focus();
     }
-    window.AssistantSwitch({fetchJSON,recent:()=>mosesTurns.slice(-4),thread:()=>thread,id:taskId,menu,panel,closeMenu:()=>menuOpen(false),user:()=>currentUser});
+
     window.assistantCenters=window.AssistantCenters({fetchJSON,openChat:words=>{
       if(panel.hidden)launch.click();
       if(!send.disabled)submitMosesTurn(words);
@@ -1308,14 +1343,14 @@
     const bins=document.createElement('button');bins.type='button';bins.className='btn';bins.textContent='Conversation bins';
     bins.onclick=()=>{menuOpen(false);submitMosesTurn('Show conversation bins');};menu.append(bins);
     const projectFiles=window.JesusFiles({fetchJSON,submit:submitMosesTurn,panel});
-    const terminal=window.JesusTerminal({fetchJSON,submit:submitMosesTurn,current:()=>thread,panel});
+    const terminal=window.JesusTerminal({fetchJSON,submit:submitMosesTurn,current:()=>thread,panel,openFiles:alias=>projectFiles.open(alias)});
     const studioPhoto=document.createElement('input');studioPhoto.type='file';studioPhoto.accept='image/png,image/jpeg,image/webp';studioPhoto.hidden=true;panel.append(studioPhoto);
     studioPhoto.onchange=()=>{pickFile(studioPhoto.files?.[0]);studioPhoto.value='';};
     const jesusDesk=window.JesusWorkspace({panel,header,history,input,send,fetchJSON,current:()=>thread,restore:openSaved,start:()=>openSaved(null),
       tools:{'Technical bins':()=>window.activeAssistantLibrary.bins(),'My shortcuts':()=>window.activeAssistantLibrary.shortcuts(),'AI research':()=>submitMosesTurn('Show AI research'),'Review latest release':()=>submitMosesTurn('Review release latest'),'Research pins':()=>submitMosesTurn('Show research pins'),'Weekly posting schedule':()=>submitMosesTurn('Create a weekly posting schedule form'),'My schedules':()=>submitMosesTurn('Show posting schedules'),'Track latest build':()=>submitMosesTurn('Track build latest'),'Research notebook':()=>submitMosesTurn('Create a research notebook form'),'Setup guides':()=>submitMosesTurn('Show setup guides'),'Project files':()=>projectFiles.open(),'Reel planner':()=>submitMosesTurn('Create a reel planner form'),'Schedule reel':()=>submitMosesTurn('Create a reel publishing form'),'AI coding':()=>terminal.open(true),'Create a form':()=>{input.value='Create a form';send.click();},
         'Research the web':()=>{input.value='Research on the web: ';input.focus();},'Create an image':()=>{input.value='Generate an image of ';input.focus();},'Terminal':()=>terminal.open(),'Read an image':()=>studioPhoto.click(),'Task approvals':()=>{if(command.hidden)commandBtn.click();},'Workspace lessons':()=>lessonsButton.click(),
-        'Campaign results':()=>{input.value='Show Meta campaigns';send.click();},'Improvement bin':()=>{input.value='Show improvement bin';send.click();},'Teach Jesus':()=>teach.click(),
-        'Direct PDS':()=>{input.value='PDS: ';input.focus();},'Connection status':()=>{input.value='Assistant setup';send.click();}}});
+        'Campaign results':()=>{input.value='Show Meta campaigns';send.click();},'Improvement bin':()=>{input.value='Show improvement bin';send.click();},'Teach Atlas':()=>teach.click(),
+        'SDC work':()=>submitMosesTurn('Show SDC open work'),'Sales & inquiries':()=>submitMosesTurn('Show the sales inquiry report'),'Connection status':()=>{input.value='Assistant setup';send.click();}}});
     syncMosesWorkspace();document.body.append(launch,panel);
     new MutationObserver(syncMosesWorkspace).observe(document.body,{attributes:true,attributeFilter:["data-platform"]});
     const quickView=()=>JSON.stringify([window.MosesOffice613.quickJobContext(),visiblePartId(),workspaceTitle?.textContent]);
@@ -1641,7 +1676,9 @@
   }
   // Move the actual controls so focus order follows their phone positions.
   function arrangePdsHeader(){
-    const phone=phoneNavigation.matches && document.body.dataset.platform==='pds';
+    const sdc=document.body.dataset.platform==='sdc';
+    const phone=phoneNavigation.matches && (sdc || document.body.dataset.platform==='pds');
+    menuToggle.setAttribute('aria-controls',sdc?'doorksBusinessSidebar':'pdsSidebar');
     const left=document.querySelector('.topbar-left');
     const right=document.querySelector('.topbar-right');
     const leading=phone?menuToggle:headerCalendarBtn, trailing=phone?headerCalendarBtn:menuToggle;
@@ -1658,7 +1695,8 @@
     menuToggle.setAttribute('aria-expanded','true');
     menuToggle.setAttribute('aria-label','Close navigation');
     menuWorkspace.inert = true;
-    const buttons = [...pdsMenu.querySelectorAll('button')].filter(node => node.offsetWidth);
+    const menu=document.getElementById(menuToggle.getAttribute('aria-controls'))||pdsMenu;
+    const buttons = [...menu.querySelectorAll('button')].filter(node => node.offsetWidth);
     (buttons.find(node => node.classList.contains('navbtn-active')) || buttons[0])?.focus({preventScroll:true});
   };
   el('pdsMenuShade').onclick = () => closePdsMenu(true);
@@ -1675,7 +1713,7 @@
     if (!document.body.classList.contains('pds-nav-open')) return;
     if (event.key === 'Escape') { event.preventDefault(); closePdsMenu(true); }
     if (event.key !== 'Tab') return;
-    const controls = [...document.querySelectorAll('.topbar :is(button,select),#pdsSidebar :is(button,input,select,a[href])')]
+    const controls = [...document.querySelectorAll('.topbar :is(button,select),main.layout > .sidebar :is(button,input,select,a[href])')]
       .filter(node => !node.disabled && node.offsetWidth > 0);
     const first = controls[0], last = controls.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -1684,7 +1722,7 @@
   let focusFromNavigation = false;
   document.addEventListener('click', event => {
     if (event.target.closest('form')?.querySelector('[aria-label="Office PIN"]')) return;
-    if (activePlatform === 'pds' && event.target.closest('#pdsSidebar .navbtn')) {
+    if ((activePlatform === 'pds' && event.target.closest('#pdsSidebar .navbtn')) || (activePlatform === 'sdc' && event.target.closest('#doorksBusinessSidebar .doorks-side-link'))) {
       if (phoneNavigation.matches) {
         closePdsMenu(true);
         window.scrollTo(0,0);
@@ -1804,6 +1842,7 @@
   const platformSelect = el("platformSelect");
   const platformSidebar = document.querySelector("main.layout > aside.sidebar");
   let activePlatform = "pds";
+  let assistantWorkspaceUser=null,platformLoad=null;
   const documentDelivery=window.PdsCustomerDelivery({fetchJSON,listDocuments:apiListDocuments,
     canManage:()=>["office","office_admin"].includes(currentUser?.role),
     scope:()=>activePlatform==='pds' && currentUser?.id ? String(currentUser.id) : ''});
@@ -1966,7 +2005,7 @@
     for(const entry of entries){
       const button=document.createElement('button');button.type='button';button.style.cssText='appearance:none;box-sizing:border-box;min-width:0;width:100%;min-height:136px;padding:20px;border:1px solid #d6dfe9;border-radius:14px;background:var(--card-bg,#fff);color:inherit;cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:13px;white-space:normal;overflow-wrap:anywhere';
       const heading=document.createElement('span');heading.style.cssText='display:flex;align-items:center;gap:10px;font-size:17px;font-weight:750;line-height:1.4';
-      const emoji=document.createElement('span');emoji.textContent=entry.icon;emoji.setAttribute('aria-hidden','true');
+      const emoji=document.createElement('span');emoji.textContent=entry.icon;if(entry.summit)emoji.className='atlas-summit';emoji.setAttribute('aria-hidden','true');
       const title=document.createElement('span');title.textContent=entry.label;heading.append(emoji,title);
       const detail=document.createElement('span');detail.className='hint';detail.style.cssText='font-size:13px;line-height:1.55;white-space:normal;overflow-wrap:anywhere';detail.textContent=entry.description;
       button.append(heading,detail);button.addEventListener('mouseenter',()=>{button.style.borderColor='#59a5cc';button.style.boxShadow='0 5px 16px rgba(24,62,83,.09)'});button.addEventListener('mouseleave',()=>{button.style.borderColor='#d6dfe9';button.style.boxShadow='none'});
@@ -2700,7 +2739,7 @@
       el('businessHubActions').closest('.card').querySelector('.hint').remove();
     }
     makeHubCards(el('businessHubActions'),[
-      ...(platform==='sdc'&&currentUser?.role==='office_admin'?[{icon:'▦',label:'Jesus Center',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
+      ...(platform==='sdc'&&currentUser?.role==='office_admin'?[{icon:'',summit:true,label:'Atlas Center',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
       {icon:'📝',label:'Generator',description:'Create or edit estimate and invoice records.',open:()=>renderWorkspaceEstimateInvoice(platform,true,()=>renderBusinessHub(platform))},
       {icon:'📁',label:'Document Library',description:'Search all saved library documents and upload or analyze new files.',open:()=>renderDocumentVault(platform,'',()=>renderBusinessHub(platform),'business')},
       {icon:'📋',label:'Estimates',description:'Review saved estimates and create a new estimate.',open:()=>docs('Estimate')},
@@ -2724,7 +2763,7 @@
     makeHubCards(el('directoryCards'),kind==='customers'?[
       {icon:'🏢',label:'Customers & Contacts',description:'Company profiles and their contacts together, including contact editing.',open},
       {icon:'📍',label:'Customer Addresses',description:'Addresses grouped under each customer.',open:addresses},
-      {icon:'📬',label:'Customer Inquiries',description:'New customer requests and inquiries awaiting review.',open:()=>platform==='doorks'?renderDoorksInquiryOperations():renderBusinessCollection(platform,'customer_inquiries')}
+      {icon:'📬',label:'Customer Inquiries',description:'New customer requests and inquiries awaiting review.',open:()=>platform==='doorks'?renderDoorksInquiryOperations():window.location.assign('/sdc/sales-reports')}
     ]:[
       {icon:'🏭',label:'Suppliers & Contacts',description:'Supplier profiles and their contacts together.',open},
       {icon:'📍',label:'Supplier Addresses',description:'Addresses grouped under each supplier.',open:addresses},
@@ -2761,8 +2800,8 @@
   function attachDoorksMoses(host,kind,applyDraft){
     if(!host)return;
     const details=document.createElement('details');details.style.cssText='margin:12px 0;border:1px solid #cbd5e1;border-radius:12px;padding:14px;background:#f8fafc';
-    const summary=document.createElement('summary');summary.style.cssText='cursor:pointer;font-weight:800';summary.className='btn pds-moses-tool';summary.textContent=activePlatform==='sdc'?'Jesus':'Moses';summary.title='Draft '+(kind==='purchase_order'?'purchase order':kind);details.append(summary);
-    const hint=document.createElement('p');hint.className='hint';hint.textContent='Describe the job, parts, quantities, prices, customer or supplier. Moses prepares a draft; review and apply it before saving. Existing fields are not automatically overwritten.';if(activePlatform==='sdc')hint.textContent=hint.textContent.replace('Moses','Jesus');details.append(hint);
+    const summary=document.createElement('summary');summary.style.cssText='cursor:pointer;font-weight:800';summary.className='btn pds-moses-tool';summary.textContent=activePlatform==='sdc'?'Atlas':'Moses';summary.title='Draft '+(kind==='purchase_order'?'purchase order':kind);details.append(summary);
+    const hint=document.createElement('p');hint.className='hint';hint.textContent='Describe the job, parts, quantities, prices, customer or supplier. Moses prepares a draft; review and apply it before saving. Existing fields are not automatically overwritten.';if(activePlatform==='sdc')hint.textContent=hint.textContent.replace('Moses','Atlas');details.append(hint);
     const notes=document.createElement('textarea');notes.className='input';notes.rows=4;notes.style.width='100%';notes.placeholder='Example: Customer ABC, job 123, replace two closers, 3 hours single tech labor, trip and fuel…';details.append(notes);
     const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:10px 0';details.append(actions);
     const upload=document.createElement('input');upload.type='file';upload.accept='.pdf,.png,.jpg,.jpeg,.webp';upload.hidden=true;actions.append(upload);
@@ -3439,7 +3478,7 @@
 
   // SDC uses the existing document editors and server stores. The ticket context
   // is kept only in this navigation closure and is discarded on workspace change.
-  async function openSdcOrderTicket(orderOrId){
+  async function openSdcOrderTicket(orderOrId,options={}){
     if(activePlatform!=='sdc')return;
     const orderId=typeof orderOrId==='object'?orderOrId?.id:orderOrId;
     if(!orderId)return;
@@ -3449,7 +3488,7 @@
       await renderBusinessCollection('sdc','orders');
       await reopen();
     }});
-    return window.SdcOrderTickets.open(orderId,{
+    return window.SdcOrderTickets.open(orderId,{...options,
       onEdit:async(order,reopen)=>{const nav=navigation(order,reopen,order.id);await renderBusinessCollection('sdc','orders',false,nav.reopen,nav);},
       onCreate:async(type,order,reopen)=>{
         const nav=navigation(order,reopen);
@@ -3467,7 +3506,7 @@
         const launcher=document.getElementById('workspaceMosesBubble'),panel=document.getElementById('workspaceMosesPanel');
         if(panel?.hidden)launcher?.click();
         const field=document.getElementById('mosesChatMessage');
-        if(!field){await reopen();alert('Jesus chat is unavailable. Refresh and try again.');return;}
+        if(!field){await reopen();alert('Atlas chat is unavailable. Refresh and try again.');return;}
         field.value='Review saved SDC order '+String(brief.order_reference||order.ref||order.id)+' (exact order ID: '+order.id+'). Use the current saved SDC order and its linked estimates, invoices, purchase orders and receipts. Identify the next steps and missing information. Keep this read-only until I approve an action.';
         field.focus();
       }
@@ -3681,7 +3720,7 @@
     const close=()=>{if(businessDirty&&!confirm('Discard unsaved changes?'))return;businessDirty=false;if(businessBackdrop){businessBackdrop.remove();businessBackdrop=null;editor.style.cssText='';workspaceBody.querySelector('#businessRecords').closest('.card').after(editor);}editor.hidden=true;editingId=null;form.reset();message.textContent='';if(kind==='work_orders'){el('businessSearch').closest('.card').hidden=false;el('businessBack').closest('.card').hidden=false;}if(platform==='sdc'&&sdcTicket?.reopen)sdcTicket.reopen();};
     form.addEventListener('input',()=>businessDirty=true);
     cancel.onclick=close;el('businessClose').onclick=close;
-    el('businessBack').textContent=sdcTicket?'← Back to Order':backAction?'← Back to Hub':'← Dashboard';el('businessBack').onclick=()=>backAction?backAction():showPlatformShell(platform);
+    el('businessBack').textContent=sdcTicket?.order?'← Back to Order':backAction?'← Back to Hub':'← Dashboard';el('businessBack').onclick=()=>backAction?backAction():showPlatformShell(platform);
     const open=(item=null)=>{form.reset();message.textContent='';editingId=item?.id||null;for(const f of fields){const input=form.elements.namedItem(f);if(input&&item){const value=(kind==='work_orders'&&f==='status'?doorksFlowStatus(item[f]):item[f])??'';if(platform==='sdc'&&((kind==='expenses'&&f==='category')||(kind==='orders'&&f==='status'))&&input.tagName==='SELECT'&&value&&![...input.options].some(o=>o.value===String(value)))input.add(new Option(String(value)+' (historical)',String(value)));input.value=value;}}const assignmentVendorSelect=el('v47VendorSelect');if(assignmentVendorSelect){assignmentVendorSelect.value=item?.vendor_id||'';const search=form.querySelector('input[aria-label="Search saved vendors"]');if(search)search.value=assignmentVendorSelect.selectedOptions[0]?.textContent||'';}const poSupplierSelect=el('workspacePoSupplierSelect');if(poSupplierSelect)poSupplierSelect.value=item?.vendor_id||'';if(!item&&window.__doorksAiIntakeDraft?.platform===platform){const draft=window.__doorksAiIntakeDraft;const expected=kind==='vendors'?'vendor':kind==='customers'?'customer':'part';if(draft.type===expected){const dest=form.elements.namedItem('notes')||form.elements.namedItem('description');if(dest)dest.value=draft.text;window.__doorksAiIntakeDraft=null;}}el('businessFormTitle').textContent=(item?'Edit ':'New ')+labels[kind];submit.textContent=item?'Update record':'Save record';if(kind==='work_orders'){
       for(const field of fields){const input=form.elements.namedItem(field);const label=input?.closest('label');if(!label)continue;
         const keep=new Set(['customer','contact','address','phone','email','status','po_number','service_type','service_type_other','priority','priority_other','scheduled_date','scheduled_time','description','notes']);
@@ -3701,6 +3740,16 @@
     };
     el('businessNew').onclick=()=>platform==='sdc'?openSdcRecord():open();
     const search=el('businessSearch');
+    const showSdcDetails=item=>window.SdcRecordDrawer({kind,item,fields,edit:()=>openSdcRecord(item),
+      load:()=>fetchJSON(endpoint+'/'+encodeURIComponent(item.id)+'/related'),
+      openRelated:async row=>{
+        const reopen=()=>activePlatform==='sdc'&&renderBusinessCollection(platform,kind,false,backAction,{detailId:item.id});
+        const context={recordId:row.id,reopen};
+        if(row.collection==='orders')return openSdcOrderTicket(row.id,{onClose:reopen});
+        if(row.collection==='estimates_invoices')return renderWorkspaceEstimateInvoice('sdc',false,reopen,'',context);
+        if(row.collection==='purchase_orders')return renderUnifiedPurchaseOrders('sdc',false,reopen,null,context);
+        return renderBusinessCollection('sdc',row.collection,false,reopen,context);
+      }});
     function draw(){const host=el('businessRecords');host.replaceChildren();const q=search.value.toLowerCase().trim();const filtered=records.filter(item=>!q||Object.values(item).some(v=>String(v??'').toLowerCase().includes(q)));
       const count=document.createElement('p');count.className='hint';count.textContent=`Showing ${filtered.length} of ${records.length} records`;host.append(count);
       if(!filtered.length){const empty=document.createElement('p');empty.className='hint';empty.textContent=q?'No matching records.':'No records saved yet. Select New to create the first one.';host.append(empty);return;}
@@ -3719,7 +3768,7 @@
       for(const item of filtered.slice().reverse()){
         const row=document.createElement('div');row.style.cssText='padding:16px;margin:10px 0;border:1px solid #d9dee7;border-radius:12px;background:#fff';
         const title=document.createElement('strong');title.textContent=(kind==='work_orders'&&(item.job_number||item.work_order_number)?(item.job_number||item.work_order_number)+' · ':'')+(item.customer||item.name||item.item||item.description||item.part_number||'Record');row.append(title);
-        const details=document.createElement('div');details.style.cssText='white-space:pre-wrap;margin:10px 0;color:#526071;font-size:14px;line-height:1.55';details.textContent=fields.filter(k=>item[k]!==undefined&&item[k]!=='').map(k=>`${k.replaceAll('_',' ')}: ${item[k]}`).join('\n');if(['customers','vendors'].includes(kind)){const summary=document.createElement('p');summary.className='hint';summary.textContent=[item.contact,item.email,item.phone,item.service_area].filter(Boolean).join(' · ');row.append(summary);details.hidden=true;const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='View Details';view.onclick=()=>{details.hidden=!details.hidden;view.textContent=details.hidden?'View Details':'Hide Details';};row.append(view);}row.append(details);
+        const details=document.createElement('div');details.style.cssText='white-space:pre-wrap;margin:10px 0;color:#526071;font-size:14px;line-height:1.55';details.textContent=fields.filter(k=>item[k]!==undefined&&item[k]!=='').map(k=>`${k.replaceAll('_',' ')}: ${item[k]}`).join('\n');if(platform!=='sdc'&&['customers','vendors'].includes(kind)){const summary=document.createElement('p');summary.className='hint';summary.textContent=[item.contact,item.email,item.phone,item.service_area].filter(Boolean).join(' · ');row.append(summary);details.hidden=true;const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='View Details';view.onclick=()=>{details.hidden=!details.hidden;view.textContent=details.hidden?'View Details':'Hide Details';};row.append(view);}row.append(details);
         if(kind==='work_orders'){
           details.hidden=true;
           row.style.cssText+=';display:flex;align-items:center;gap:10px;flex-wrap:wrap';
@@ -3736,6 +3785,11 @@
           details.hidden=true;title.textContent=(item.order_number||item.ref||item.id)+' · '+(item.customer||item.customer_name||'Order');
           const summary=document.createElement('p');summary.className='hint';summary.textContent=[item.order_date||item.date,item.channel,item.item,item.status].filter(Boolean).join(' · ');row.append(summary);
           const ticket=document.createElement('button');ticket.type='button';ticket.className='btn btn-orange';ticket.textContent='View ticket';ticket.onclick=()=>openSdcOrderTicket(item);row.append(ticket);
+        }
+        if(platform==='sdc'){
+          details.hidden=true;
+          const link=document.createElement('button');link.type='button';link.className='sdc-record-open';link.textContent=title.textContent==='Record'?(item.company||item.vendor||item.invoice_number||item.sku||'Record'):title.textContent;
+          link.onclick=()=>kind==='orders'?openSdcOrderTicket(item):showSdcDetails(item);title.replaceWith(link);
         }
         const edit=document.createElement('button');edit.className='btn';edit.textContent='Edit';edit.onclick=()=>platform==='sdc'?openSdcRecord(item):open(item);row.append(edit);
         if(platform==='doorks'&&kind==='customer_inquiries'){
@@ -3782,6 +3836,7 @@
       finally{submit.disabled=false;}
     };
     try{await refresh();
+      if(platform==='sdc'&&sdcTicket?.detailId){const profile=records.find(row=>row.id===sdcTicket.detailId);if(profile)showSdcDetails(profile);}
       if(platform==='sdc'&&sdcTicket?.recordId){const target=records.find(row=>row.id===sdcTicket.recordId);if(!target)throw Error('This saved record is no longer available.');openSdcRecord(target);}
       else if(openNew){if(platform==='sdc')openSdcRecord();else open();}
     }catch(err){el('businessRecords').textContent=`Unable to load records: ${err.message||'Unknown error'}`;}
@@ -4248,7 +4303,8 @@
       addSdc('sdcOfficeNav','Business Hub',()=>renderBusinessHub('sdc'));
       addSdc('sdcOfficeNav','Accounting Hub',()=>renderSdcAccounting());
       addSdc('sdcOfficeNav','Data Import',()=>renderAIDataImportCenter('sdc'));
-      if(currentUser?.role==='office_admin')addSdc('sdcDevelopmentNav','Jesus Center',()=>window.assistantCenters.open());
+      addSdc('sdcDevelopmentNav','Sales & Inquiry Report',()=>window.location.assign('/sdc/sales-reports'));
+      addSdc('sdcDevelopmentNav','Atlas Software Inquiries',()=>renderAtlasSales('inquiries'));
       addSdc('sdcDevelopmentNav','Atlas Storefront',()=>{window.open('/software','_blank','noopener');});
       addSdc('sdcDevelopmentNav','SDC Storefront',()=>{window.open('/saddleback/doors','_blank','noopener');});
       addSdc('sdcDevelopmentNav','PDS Parts Storefront',()=>{window.open('/pds-parts','_blank','noopener');});
@@ -4381,6 +4437,14 @@
     document.querySelector('main.layout')?.before(notice);
   }
   async function initializePlatform() {
+    const who=currentUser?.id || null;
+    if(platformLoad && platformLoad.who===who)return platformLoad.promise;
+    const load={who,promise:loadPlatform(who)};
+    platformLoad=load;
+    try{return await load.promise;}finally{if(platformLoad===load)platformLoad=null;}
+  }
+  async function loadPlatform(who) {
+    assistantWorkspaceUser=null;
     if (!currentUser) {
       if (platformSwitchWrap) platformSwitchWrap.style.display = "none";
       activePlatform = "pds";
@@ -4398,14 +4462,17 @@
       // The endpoint reconciles the server session before PDS widgets load.
       try { const state=await fetchJSON('/platforms/current');showWorkspaceNotice(state.notice); }
       catch(err) { console.warn('PDS workspace initialization unavailable',err); }
+      if(currentUser?.id!==who)return false;
       showPlatformShell('pds');
-      return;
+      assistantWorkspaceUser=who;return true;
     }
     try {
       const state = await fetchJSON("/platforms/current");
+      if(currentUser?.id!==who)return false;
       showPlatformShell(['pds','sdc'].includes(state.platform)?state.platform:'pds');
       showWorkspaceNotice(state.notice);
-    } catch (err) { console.warn("Platform selection unavailable", err); showPlatformShell("pds"); }
+      assistantWorkspaceUser=who;return true;
+    } catch (err) { console.warn("Platform selection unavailable", err); if(currentUser?.id===who)showPlatformShell("pds");return false; }
   }
   if(platformSelect)for(const option of [...platformSelect.options])if(!['pds','sdc'].includes(option.value))option.remove();
   if (platformSelect) platformSelect.addEventListener("change", async () => {
@@ -5915,7 +5982,7 @@ async function apiListForms() {
   });
   function updateLoginUi(message = "") {
     const loggedIn = !!currentUser;
-    if (!loggedIn) closePdsMenu();
+    if (!loggedIn) {assistantWorkspaceUser=null;closePdsMenu();}
     // Moses is an authenticated workspace tool, never part of the login UI.
     const mosesLauncher=document.getElementById('workspaceMosesBubble');
     const mosesPanel=document.getElementById('workspaceMosesPanel');
@@ -6699,6 +6766,10 @@ function isApprovedEstimateJob(job, monthPrefix = "") {
     return /\.(png|jpe?g|gif|webp|bmp|svg|avif|heic|heif)$/i.test(String(name || ""));
   }
 
+  function attachmentRemovalPath(jobId,formId) {
+    return '/calendar/jobs/'+encodeURIComponent(jobId)+(formId?'/completion/'+encodeURIComponent(formId):'')+'/attachment-records/';
+  }
+
   function buildJobAttachmentUrl(jobId, filename) {
     return `/calendar/jobs/${encodeURIComponent(jobId)}/attachments/${encodeURIComponent(filename || "")}`;
   }
@@ -6755,26 +6826,44 @@ function renderAttachmentSection(titleText, items, options = {}) {
       const gallery=document.createElement('div');gallery.className='job-file-gallery';
       const preview=document.createElement('button');preview.type='button';preview.className='job-file-preview';
       const controls=document.createElement('div');controls.className='job-file-controls';
+      const remove=document.createElement('button');remove.type='button';remove.className='job-file-delete';
+      remove.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
       const previous=document.createElement('button'),next=document.createElement('button');
       for(const [button,label,icon] of [[previous,'Previous attachment','‹'],[next,'Next attachment','›']]){
         button.type='button';button.className='btn';button.setAttribute('aria-label',label);button.textContent=icon;
       }
-      const caption=document.createElement('span');caption.setAttribute('aria-live','polite');
-      controls.append(previous,caption,next);gallery.append(preview,controls);wrap.append(gallery);
+      const caption=document.createElement('strong');caption.setAttribute('aria-live','polite');
+      controls.append(previous,caption,next);gallery.append(preview,remove,controls);wrap.append(gallery);
       let index=0;
       function draw(){
         const file=carouselFiles[index],name=file.filename||'Attachment';preview.replaceChildren();
         const fallback=()=>{preview.textContent=isImageFilename(name)?'Open photo':name.split('.').pop().toUpperCase()+' · Open file';};
         fallback();
         if(isImageFilename(name)&&file.url){
-          const img=document.createElement('img');img.alt=name;img.onerror=()=>{if(preview.contains(img))fallback();};
+          const img=document.createElement('img');img.alt='Attachment '+(index+1);img.onerror=()=>{if(preview.contains(img))fallback();};
           img.src=inlineAttachmentUrl(file.url);preview.replaceChildren(img);
         }
-        preview.setAttribute('aria-label','Open '+name);
-        caption.textContent=(index+1)+' / '+carouselFiles.length+' · '+name;
+        preview.setAttribute('aria-label','Open attachment '+(index+1));
+        caption.textContent=(index+1)+' / '+carouselFiles.length;
+        remove.setAttribute('aria-label','Delete attachment '+(index+1));
+        remove.hidden=!file.attachment_id || !options.removeUrl || activePlatform!=='pds';
         previous.hidden=next.hidden=carouselFiles.length===1;
       }
-      const move=step=>{index=(index+step+carouselFiles.length)%carouselFiles.length;draw();};
+      remove.onclick=async()=>{
+        const file=carouselFiles[index];
+        if(remove.disabled || !confirm('Delete attachment '+(index+1)+' from this ticket?'))return;
+        remove.disabled=true;
+        try{
+          await fetchJSON(options.removeUrl+encodeURIComponent(file.attachment_id),{method:'DELETE'});
+          const at=list.findIndex(item=>item.attachment_id===file.attachment_id);
+          if(at>=0)list.splice(at,1);
+          carouselFiles.splice(carouselFiles.indexOf(file),1);
+          if(!carouselFiles.length){wrap.replaceWith(renderAttachmentSection(titleText,list,options));return;}
+          index=Math.min(index,carouselFiles.length-1);draw();
+        }catch(error){alert(error.message||'Could not delete the attachment.');}
+        finally{remove.disabled=false;}
+      };
+      const move=step=>{if(!remove.disabled){index=(index+step+carouselFiles.length)%carouselFiles.length;draw();}};
       previous.onclick=()=>move(-1);next.onclick=()=>move(1);
       gallery.onkeydown=event=>{
         if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();move(event.key==='ArrowLeft'?-1:1);}
@@ -6902,7 +6991,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
         frame.style.cssText = "width:88vw;height:76vh;background:white;border:0;border-radius:12px;";
         mediaWrap.appendChild(frame);
       }
-      caption.textContent = `${index + 1} of ${attachments.length} — ${file.filename || "Attachment"}`;
+      caption.textContent = `${index + 1} / ${attachments.length}`;
       actions.innerHTML = "";
       const openLink = document.createElement("a");
       openLink.className = "btn";
@@ -7845,6 +7934,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       attachments.dataset.fieldAttachments = f.id || "";
       attachments.dataset.jobId = job.id;
       attachments.append(renderAttachmentSection("Form Attachments", f.attachments || [], {
+        inlinePreview:true, removeUrl:attachmentRemovalPath(job.id,f.id),
         urlBuilder: (file) => buildCompletionAttachmentUrl(job.id, f.id, file.filename),
       }));
       item.append(attachments);
@@ -7863,7 +7953,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
       const job = await apiGetJob(jobId);
       const form = formsOf(job).find(f => f.id === formId);
       if (form) for (const host of hosts) host.replaceChildren(renderAttachmentSection("Form Attachments",form.attachments||[],
-        {urlBuilder:file => buildCompletionAttachmentUrl(jobId,formId,file.filename)}));
+        {inlinePreview:true,removeUrl:attachmentRemovalPath(jobId,formId),urlBuilder:file => buildCompletionAttachmentUrl(jobId,formId,file.filename)}));
     } catch { /* The saved files will also appear on the next ticket refresh. */ }
   });
 
@@ -8936,8 +9026,8 @@ function renderAttachmentSection(titleText, items, options = {}) {
       poCard.append(heading,info);
       card.appendChild(poCard);
     }
-    card.appendChild(renderAttachmentSection(job.kind === "sales_lead" ? "Lead Attachments" : "Job Attachments", job.attachments || [], {
-      inlinePreview:true, urlBuilder: (file) => buildJobAttachmentUrl(job.id, file.filename),
+    card.appendChild(renderAttachmentSection("Attachments", job.attachments || [], {
+      inlinePreview:true, removeUrl:attachmentRemovalPath(job.id), urlBuilder: (file) => buildJobAttachmentUrl(job.id, file.filename),
     }));
     card.appendChild(renderDocumentsSection(job));
     card.appendChild(renderSavedForms(job, container, ctx));
@@ -23913,6 +24003,31 @@ function renderSaddlebackView() {
     }
     await initializePlatform();
     if(activePlatform!=='pds')return;
+    const params=new URLSearchParams(location.search);
+    if(params.has('moses_view')){
+      await window.PdsMosesCards.mountWorkspace(fetchJSON,enterAccounting);return;
+    }
+    if(params.has('chat_page')){
+      const page=params.get('chat_page');
+      try{
+        if(page==='schedule'){
+          const query=new URLSearchParams();
+          for(const key of ['day','mode','person','page'])if(params.has(key))query.set(key,params.get(key));
+          const card=await fetchJSON('/doorks-assistant/pds/chat-schedule?'+query);
+          setWorkspace('Schedule');workspaceBody.replaceChildren();
+          const current=()=>workspaceBody.contains(host)&&activePlatform==='pds';
+          const host=document.createElement('section');workspaceBody.append(host);
+          window.PdsMosesCards.schedule(host,card,fetchJSON,current,(row,trigger)=>
+            document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:row.id,visit_id:row.visit_id,day:row.date,fromSchedule:true,trigger}})),null,true);
+          return;
+        }
+        if(page==='job'){
+          const job=await fetchJSON('/doorks-assistant/pds/chat-ticket/'+encodeURIComponent(params.get('job')||''));
+          setWorkspace('Job #'+(job.job_number||''));workspaceBody.replaceChildren();
+          renderJobDetails(workspaceBody,job,{visitId:params.get('visit')});return;
+        }
+      }catch(error){workspaceBody.textContent=error.message||'Could not open this record.';return;}
+    }
     renderCalendarView();
     apiListTimeOff({ limit: 500 }).then(items => {
       const pendingCount = (items || []).filter(item => isActionableTimeOffRequest(item)).length;

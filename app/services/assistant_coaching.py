@@ -56,7 +56,7 @@ def suggestions(request):
     if not ((active == "sdc" and owner(request)) or (active == "pds" and request.state.auth_role == "office_admin")):
         return []
     result = []
-    for workspace in (("pds","sdc") if active == "sdc" else ("pds",)):
+    for workspace in (active,):
         path = Path(request.app.state.data_dir)/"assistant_teaching"/("feedback-"+workspace+".json")
         from app.services.assistant_efficiency import findings
         result.extend(findings(request.app.state.data_dir,workspace))
@@ -222,7 +222,10 @@ def conversational(request, payload):
             if len(brief)>1200:
                 raise HTTPException(422,"Summarize the experiment in a new build request of up to 1,200 characters.")
             return {"workspace":workspace,"answer":handle(request,"Propose code change: "+brief),"navigation":[]}
-        from app.services import jesus_setup
+        from app.services import jesus_business_design, jesus_setup
+        design = jesus_business_design.handle(request,payload)
+        if design is not None:
+            return {"workspace":workspace,"answer":design,"navigation":[]}
         provider=jesus_setup.requested(text)
         if provider is not None:
             return {"workspace":workspace,"answer":jesus_setup.guide(request,provider),"navigation":[]}
@@ -230,7 +233,7 @@ def conversational(request, payload):
             from app.services.moses_agent import readiness
             status=readiness("sdc")
             if not status["ready_for_live_check"] or not status["internet_research_requested"]:
-                return {"workspace":"sdc","answer":"Web research needs the SDC agent, OpenAI API key and SDC_JESUS_WEB_SEARCH_ENABLED on Render. Open Connection status to check setup.","navigation":[]}
+                return {"workspace":"sdc","answer":"Web research needs the SDC agent, OpenAI API key and SDC_ATLAS_WEB_SEARCH_ENABLED on Render. Open Connection status to check setup.","navigation":[]}
         from app.services.jesus_forms import requested,TEMPLATES
         if text.casefold().strip(".!?") in {"create a form","make a form","build a form"}:
             return {"workspace":"sdc","answer":"What would you like to collect? Choose a starting form or describe the fields you need.","form_options":list(TEMPLATES),"navigation":[]}
@@ -251,6 +254,9 @@ def conversational(request, payload):
             draft = files(request,project,name)
             if draft["revision"] != revision:
                 raise HTTPException(409,"The file changed. Review the latest saved version.")
+            from app.services.jesus_files import CHAT_FILE_BYTES
+            if len(draft["content"].encode()) > CHAT_FILE_BYTES:
+                return {"workspace":workspace,"answer":"This file is ready in Project files. Stage and push it from Terminal to review the full diff.","navigation":[]}
             result = handle(request,"Propose code change: Integrate the reviewed project file "+name+" and test its behavior.",
                             project=project,draft={**draft,"name":name})
             return {"workspace":workspace,"answer":result,"navigation":[]}
@@ -262,16 +268,16 @@ def conversational(request, payload):
             alias = re.sub(r"^(?:use |for )?(?:project )?", "", text.lower()).strip(" .!?")
             if alias in projects():
                 return {"workspace":workspace,"answer":handle(request,"Propose code change: "+previous,project=alias),"navigation":[],"matches":[]}
-        check = re.fullmatch(r"(?:check|verify|test) (?:the |my |our )?(github|codex|render|twilio|resend)(?: connection| status| deployment| workflow)?[?.! ]*", text, re.I)
+        check = re.fullmatch(r"(?:check|verify|test) (?:the |my |our )?(github|codex|render|openai|twilio|resend)(?: connection| status| deployment| workflow)?(?: for (?:project )?([a-z0-9-]+))?[?.! ]*", text, re.I)
         if check:
-            return {"workspace":workspace,"answer":receipt(request,check[1]),"matches":[],"navigation":[]}
+            return {"workspace":workspace,"answer":receipt(request,check[1],(check[2] or "doorks").lower()),"matches":[],"navigation":[]}
         if text.lower().rstrip(".?!") in {"show projects","which projects can you build for"}:
             return {"workspace":workspace,"answer":"Available development projects:\n"+"\n".join(f"{key} · {repo}" for key,repo in projects().items()),"matches":[],"navigation":[]}
-        if re.fullmatch(r"(?:show (?:me )?(?:the )?(?:improvement bin|learning signals)|what (?:is|does) moses (?:getting wrong|struggle with))[?.! ]*", text, re.I):
+        if re.fullmatch(r"(?:show (?:me )?(?:the )?(?:improvement bin|learning signals)|what (?:is|does) atlas (?:getting wrong|struggle with))[?.! ]*", text, re.I):
             rows = suggestions(request)
             improvements = rows[:5]
             answer = "\n\n".join(f"{r['workspace']} · {r['title']}\n"+(r.get("evidence") or str(r["count"])+" possible correction(s).")+"\n"+r["proposal"] for r in rows) or "No workflow corrections have been flagged yet."
-        elif re.match(r"^(?:(?:hey[, ]+)?jesus[, ]+)?(?:please |can you |could you |i (?:want|need) (?:you )?to |let.s )?(?:build|implement|redesign|rewrite|develop|fix|improve)\b",text,re.I) and re.search(r"software|app\b|atlas|dashboard|feature|workflow|moses|website|integration",text,re.I):
+        elif re.match(r"^(?:(?:hey[, ]+)?atlas[, ]+)?(?:please |can you |could you |i (?:want|need) (?:you )?to |let.s )?(?:build|implement|redesign|rewrite|develop|fix|improve)\b",text,re.I) and re.search(r"software|app\b|atlas|dashboard|feature|workflow|moses|website|integration",text,re.I):
             targets = projects()
             named = [key for key in targets if re.search(r"\b(?:for|project|in) (?:project )?"+re.escape(key)+r"\b",text,re.I)]
             if len(named)>1 or (not named and re.search(r"\b(?:client|customer|new (?:app|software)|project)\b",text,re.I)):
@@ -281,13 +287,12 @@ def conversational(request, payload):
                 answer = "Which part should I build first? Give me the first change in a few sentences."
             else:
                 answer = handle(request, "Propose code change: "+text, project=named[0] if named else "doorks")
-        elif re.fullmatch(r"(?:what(?:'s| is)(?: (?:still|in))?|show(?: me)?|check) (?:the |our )?(?:pds )?open work(?: bin)?[?!. ]*", text, re.I):
-            from app.services.jesus_pds import pds_scope
-            # Use the Open Work classifier rather than a status approximation.
-            from app.services.pds_visit_slot import open_work_bucket
-            selected=[j for j in pds_scope(request).app.state.calendar_store.list_jobs() if open_work_bucket(j)]
-            lines=[f"{j.get('job_number') or 'Unnumbered'} · {j.get('customer') or 'Customer unavailable'} · {j.get('status') or 'Status unavailable'}" for j in selected[:8]]
-            answer=f"PDS Open Work · {len(selected)} tickets"+("\n"+"\n".join(lines) if lines else "")
+        elif re.fullmatch(r"(?:what(?:'s| is)(?: (?:still|in))?|show(?: me)?|check) (?:the |our )?(?:(?:pds|sdc|saddleback) )?open work(?: bin)?[?!. ]*", text, re.I):
+            from app.services.sdc_operations import handoff
+            return handoff(request) if "pds" not in text.lower() else relay(request,payload.model_copy(update={"message":"PDS: "+text}))
+        elif re.search(r"\b(?:pds )?parts (?:sales report|orders and inquiries|storefront (?:sales|orders))\b",text,re.I):
+            from app.services.reception_chat import sales_overview
+            return {"workspace":"sdc","read_only":True,"matches":[],**sales_overview(request,"sales report")}
         elif re.match(r"^(?:show|find|pull up|open|check|who|what|schedule|move|assign)\b",text,re.I) and re.search(r"\b(?:pds|open work|dispatch board|technician schedule)\b",text,re.I) and not re.search(r"\b(?:sdc|saddleback|atlas)\b",text,re.I):
             return relay(request,payload.model_copy(update={"message":"PDS: "+text})) if len(text)<=1500 else None
     if not answer and owner(request) and re.match(r"^(?:from now on[, ]+|in future[, ]+|next time[, ]+|going forward[, ]+|remember (?:that |to ))",text,re.I) and len(text)<=1200:

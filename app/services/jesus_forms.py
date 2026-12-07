@@ -29,6 +29,10 @@ def schema(title,fields):
 
 
 def requested(text):
+    text = re.sub(r"^(?:(?:hey[, ]+)?atlas[, ]+|(?:could|would|can) you (?:please )?|please[, ]+)+", "", text.strip(), flags=re.I)
+    from app.services.sdc_operations import intake
+    if operation:=intake(text):
+        return operation
     if not re.match(r"^(?:please )?(?:make|create|build|open|draft|design) (?:me )?(?:an? )?.{0,75}\bform\b",text,re.I):
         return None
     if ":" in text:
@@ -59,6 +63,10 @@ def complete(request,thread,turn,values,previous=None):
         values=[v.strip() for v in values]
         if "values" in form and values!=form["values"] and not (form["fields"]==EXPERIMENT and previous==form["values"]):
             raise HTTPException(409,"This form was already completed. Reopen the chat to see the saved answers.")
+        if form.get("collection") and not form.get("record_id"):
+            from app.services.sdc_operations import save_form
+            record=save_form(request,thread,turn,form["collection"],values)
+            form.update(record_id=record["id"],saved_label=f"Saved · {record['id'][:8]}")
         form["values"]=values
         atomic_write_text(path,json.dumps(data))
         return {"studio_form":form}

@@ -8,7 +8,7 @@ window.JesusFiles = function ({fetchJSON, submit, panel}) {
   const [projects,list]=dialog.querySelectorAll('select'), name=dialog.querySelector('input'), editor=dialog.querySelector('textarea');
   const [close,save,review,download]=dialog.querySelectorAll('button'), box=dialog.querySelector('fieldset'), status=dialog.querySelector('[role=status]');
   let canReview=false,project='',selected='',revision='',dirty=false,serial=0;
-  const url=()=>'/doorks-assistant/jesus/projects/'+encodeURIComponent(project)+'/files';
+  const url=()=>'/doorks-assistant/atlas/projects/'+encodeURIComponent(project)+'/files';
   function reset(){name.value=editor.value=selected=revision='';dirty=false;review.disabled=true;name.readOnly=false;}
   function discard(){return !dirty||confirm('Discard your unsaved file changes?');}
   async function task(work){
@@ -28,7 +28,7 @@ window.JesusFiles = function ({fetchJSON, submit, panel}) {
     if(panel.hidden||document.body.dataset.platform!=='sdc')return;
     dialog.showModal();projects.replaceChildren();list.replaceChildren();reset();
     await task(async active=>{
-      const data=await fetchJSON('/doorks-assistant/jesus/file-projects');
+      const data=await fetchJSON('/doorks-assistant/atlas/file-projects');
       if(!active())return;
       canReview=data.can_review;review.hidden=!canReview;
       for(const [key,repo] of Object.entries(data.projects))projects.add(new Option(repo,key));

@@ -80,7 +80,7 @@ def draft(item,notes):
 
 def handle(request,payload):
     message=payload.message.strip()
-    natural=re.fullmatch(r'(?:teach (?:Moses|Jesus)(?: a shortcut)?[: ,]+)?(?:when|whenever|if) I (?:type|say|write)\s+["“\']?(.{1,55}?)["”\']?(?:\s*,\s*|\s+I (?:want|need) you to\s+)(.{1,3000})',message,re.I|re.S)
+    natural=re.fullmatch(r'(?:teach (?:Moses|Atlas)(?: a shortcut)?[: ,]+)?(?:when|whenever|if) I (?:type|say|write)\s+["“\']?(.{1,55}?)["”\']?(?:\s*,\s*|\s+I (?:want|need) you to\s+)(.{1,3000})',message,re.I|re.S)
     if natural:
         try:
             spec=save(request,Shortcut(trigger=natural[1],instructions=natural[2]))

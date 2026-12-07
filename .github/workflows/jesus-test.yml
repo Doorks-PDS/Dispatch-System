@@ -1,5 +1,5 @@
-name: Jesus project tests
-run-name: Jesus tests ${{ inputs.sha }}
+name: Atlas project tests
+run-name: Atlas tests ${{ inputs.sha }}
 on:
   workflow_dispatch:
     inputs:

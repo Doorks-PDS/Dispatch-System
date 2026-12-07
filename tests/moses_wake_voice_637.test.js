@@ -223,12 +223,12 @@ for(const suffix of ['Mosesson send message','nosy send message Send message']){
   });
 }
 
-test('SDC wakes to Jesus and preserves the dictated message',async()=>{
+test('SDC wakes to Atlas and preserves the dictated message',async()=>{
   const f=fixture({platform:'sdc'});
-  assert.match(f.toggle.textContent,/Hey Jesus/);
+  assert.match(f.toggle.textContent,/Hey Atlas/);
   await f.toggle.onclick();
   f.feed('Hey Moses, skip this. Moses send chat.');
-  f.feed('Hey Jesus, review my orders. Jesus send chat.');
+  f.feed('Hey Atlas, review my orders. Atlas send chat.');
   await settle();
   assert.deepEqual(f.posted,['review my orders.']);
 });

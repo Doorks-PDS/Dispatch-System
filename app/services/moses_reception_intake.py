@@ -242,6 +242,15 @@ def advance(request, task, message, confirm):
                 new["caller_name"] = probe["contact"]
             if not new.get("contact") and not fields.get("contact"):
                 new["contact"] = probe["contact"]
+    if (new.get("phone") or is_call_relay(message)) and not new.get("customer") and not fields.get("customer"):
+        from app.services.reception_evidence import account_matches
+        number = re.search(r"(?<!\d)(?:\+?1[ .-]*)?\(?[2-9]\d{2}\)?[ .-]*\d{3}[ .-]*\d{4}(?!\d)", message)
+        phone = new.get("phone") or (number[0] if number else "")
+        if phone and getattr(request.app.state, "crm_store", None):
+            candidates, _ = account_matches(request, {"phone":phone, "contact":new.get("caller_name","")})
+            new["phone"] = phone
+            if len(candidates) == 1:
+                new["customer"] = candidates[0]["company_name"]
     changes = {k:v[:1200] for k,v in new.items() if v}
     directory.clear_links(task, changes)
     fields.update(changes)

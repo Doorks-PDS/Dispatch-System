@@ -3,7 +3,7 @@ window.AssistantCenters = function({fetchJSON, openChat}) {
   const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
   const btn=(label,click)=>{const b=node('button',label,'btn');b.type='button';b.onclick=click;return b;};
   const platform=()=>document.body.dataset.platform;
-  const name=()=>platform()==='sdc'?'Jesus':'Moses';
+  const name=()=>platform()==='sdc'?'Atlas':'Moses';
   function closeAll(){for(const dialog of [...stack].reverse())dialog.close();}
   new MutationObserver(closeAll).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
   function sheet(title){

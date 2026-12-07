@@ -1,4 +1,5 @@
 """Approved brand publishing and a local, caption-led reel preview."""
+from app.services.atlas_settings import required
 import json
 import os
 import re
@@ -82,10 +83,10 @@ def connection(alias,directory=None):
     if saved:
         return saved["params"],{"X-Mc-Auth":saved["token"]}
     try:
-        brands=json.loads(os.environ["JESUS_METRICOOL_BRANDS"])
+        brands=json.loads(required("ATLAS_METRICOOL_BRANDS"))
         brand=str(brands[alias])
-        user=os.environ["JESUS_METRICOOL_USER_ID"]
-        token=os.environ["JESUS_METRICOOL_TOKEN"]
+        user=required("ATLAS_METRICOOL_USER_ID")
+        token=required("ATLAS_METRICOOL_TOKEN")
         if not (brand.isdigit() and user.isdigit() and token):
             raise ValueError()
     except (KeyError,ValueError,TypeError):

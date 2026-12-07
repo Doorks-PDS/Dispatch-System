@@ -60,12 +60,13 @@
     let clock;
     if (!keepButton) button.classList.add('moses-mic-icon');
     const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
-    let explicitlyStopped = false;
+    let explicitlyStopped = false, sendAfterTranscript = null;
     let state = 'idle', token = 0, sessionScope, clip = null, url = '', stream = null;
     let recorder = null, controller = null, limitTimer, observer;
     const current = () => button.isConnected && scope() === sessionScope;
     const setState = value => {
       state = value;
+      if (['idle','failed','requesting'].includes(value)) sendAfterTranscript = null;
       button.disabled = value === 'uploading' || value === 'stopping' || value === 'failed';
       const label = ({recording:'Stop recording', requesting:'Cancel microphone',
         stopping:'Finishing…', uploading:'Transcribing…'})[value] ||
@@ -99,6 +100,7 @@
       clip = null; url = ''; listen.textContent = 'Play clip';
     }
     function reset() {
+      sendAfterTranscript = null;
       ++token;
       controller?.abort(); controller = null;
       if (recorder?.state === 'recording') recorder.stop();
@@ -133,6 +135,9 @@
         textarea.dispatchEvent(new Event('input', {bubbles:true}));
         setState('ready'); status.textContent = readyLabel;
         onTranscript?.(result.text.trim());
+        const submit = sendAfterTranscript;
+        sendAfterTranscript = null;
+        if (submit && current() && (!active || active())) submit();
       } catch (e) {
         if (generation !== token || !current()) return;
         setState('failed'); status.textContent = (e.message || 'Transcription failed.') + ' Your clip is available here.';
@@ -142,6 +147,7 @@
     }
     function accept(blob) {
       if (!blob.size || blob.size > maxBytes) {
+        sendAfterTranscript = null;
         setState(clip ? 'ready' : 'idle');
         status.textContent = blob.size ? 'Use a shorter recording (under 24 MB).' : 'No audio captured. Tap record to try again.';
         return;
@@ -212,7 +218,13 @@
     file.onchange = () => { const audio = file.files?.[0]; file.value = ''; if (audio && current()) accept(audio); };
     button.onclick = start;
     setState('idle');
-    return {start, stop, reset, pausePlayback:() => player.pause(),
+    function finishForSend(submit) {
+      if (!['recording','stopping','uploading'].includes(state)) return false;
+      sendAfterTranscript ||= submit;
+      if (state === 'recording') stop(true);
+      return true;
+    }
+    return {start, stop, reset, finishForSend, pausePlayback:() => player.pause(),
       get busy() { return ['requesting','recording','stopping','uploading','failed'].includes(state); }};
   }
   window.MosesRecorder = {mount};

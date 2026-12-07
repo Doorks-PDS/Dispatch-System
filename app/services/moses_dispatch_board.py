@@ -35,7 +35,7 @@ COVERAGE = re.compile(r"\b(?:who(?:['’]s| is| else| have we)? (?:still |left |
 NEXT_ROW = re.compile(r"(?:ok(?:ay)?[, ]*)?(?:(?:that(?:['’]s| is)|this (?:one|crew) is) (?:ready|good|set|done)[,. ]*)?(?:let['’]s )?(?:move on(?: down the line)?|(?:go )?on to the next(?: one| crew| job)?|next (?:crew|job|one)|that(?:['’]s| is) ready)[.! ]*",re.I)
 
 
-def coverage(request, day, people, plan=()):
+def coverage(request, day, people, plan=(), task=None, *, counts=None):
     from app.services.pds_roles import FIELD_ROLES
     from app.services.pds_visit_slot import awaits_crew
     jobs=request.app.state.calendar_store.list_jobs()
@@ -79,11 +79,25 @@ def coverage(request, day, people, plan=()):
             away.append(person["name"]+" ("+", ".join(sorted(reasons))+")")
         elif person["id"] not in booked:
             available.append(person["name"])
+    if counts is not None:
+        tentative = {person for job,visit in occurrences(jobs) if visit.get("date")==day
+                     and visit.get("id")=="primary" and job.get("assignment_tentative")
+                     for person in visit.get("employee_ids", [])}
+        counts["unassigned"] = sum(name not in {names.get(p) for p in tentative} for name in set(available))
+        counts["unplaced_visits"] = sum(1 for job,visit in occurrences(jobs) if visit.get("date")==day
+                                       and not visit.get("employee_ids") and (visit.get("id")!="primary" or not open_work_bucket(job)))
+        counts["field_staff"] = sum(p.get("role") in FIELD_ROLES for p in people)
     def listing(title,entries):
         shown=entries[:20]
         return title+": "+(", ".join(shown) if shown else "none")+(f" (+{len(entries)-20} more)" if len(entries)>20 else "")
-    return "\n".join([listing("Already scheduled",schedule),listing("Needs scheduling",open_jobs),
+    full = "\n".join([listing("Already scheduled",schedule),listing("Needs scheduling",open_jobs),
                       listing("Field staff without a stop or recorded leave",available),listing("Recorded leave",away)])
+    if task is not None:
+        groups = (("Scheduled",schedule), ("Needs scheduling",open_jobs),
+                  ("Available field staff",available), ("Recorded leave",away))
+        task["board_groups"] = [{"title":title, "items":items} for title,items in groups if items]
+        task["board_summary"] = [full, f"{day} · {len(schedule)} scheduled · {len(open_jobs)} need scheduling · {len(available)} available staff."]
+    return full
 
 
 def matches(message):
@@ -359,7 +373,7 @@ def review_board(request,task):
     if not plan:
         crew=f.get("current_crew") or []
         question="Which job is first for "+", ".join(crew)+"?" if crew else "Which job is first, and who should be on it?"
-        return ask(task,"board_more",coverage(request,day,people)+"\n"+question)
+        return ask(task,"board_more",coverage(request,day,people,task=task)+"\n"+question)
     for op,preceding,n in note_ops:
         who=op.get("name","")
         matches=crew_member(f.get("aliases",{}).get(who.casefold(),who),people) if who else []
@@ -436,6 +450,7 @@ def spoken_words(text):
 
 def add_instructions(fields, message, people):
     message=spoken_words(message)
+    message=dates.weekday_phrasing(message)
     # Break at a new addressed instruction, even with dictation's run-on punctuation.
     shorthand=re.findall(r"\btech [a-z]\b",message,re.I)
     speakers=[*people,*({"name":name} for name in shorthand)]
@@ -615,7 +630,7 @@ def advance(request,task,message,confirm):
             task["finished"]=True
         return answer
     if f.get("day") and (COVERAGE.search(message) or NEXT_ROW.fullmatch(message.strip())) and not f.get("pending"):
-        summary=coverage(request,f["day"],people,f.get("plan",[]))
+        summary=coverage(request,f["day"],people,f.get("plan",[]),task)
         if f.get("plan") and f.get("phase")=="save":
             return review(task,summary+"\nWhich crew or stop is next? You can also confirm the proposed schedule.")
         return ask(task,"board_more",summary+"\nWhich crew or stop is next?")
@@ -644,7 +659,7 @@ def advance(request,task,message,confirm):
     elif task.get("wait")=="board_day" and dates.day_from(message):
         f["day"]=dates.day_from(message)
         # Keep the rest of a date reply when the dispatcher starts naming the crew.
-        tail=dates.DAY.sub("",spoken_words(message),count=1).strip(" .,:;-")
+        tail=dates.DAY.sub("",dates.weekday_phrasing(spoken_words(message)),count=1).strip(" .,:;-")
         tail=re.sub(r"^(?:please|let['’]s (?:do|use)|make (?:it|that)|we['’]re (?:doing|setting up))\b[, ]*","",tail,flags=re.I).strip(" .,:;-")
         if tail and not re.fullmatch(r"(?:please|for|on|yes|yeah|that(?: is|[’']s)? (?:right|good)|morning|afternoon)[.! ]*",tail,re.I):
             add_instructions(f,tail,people)

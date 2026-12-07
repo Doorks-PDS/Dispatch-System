@@ -125,6 +125,83 @@
       "kind": "Manufacturer manual",
       "finding": "Table 4 maps display characters to status descriptions for the sliding controller covered by this revision.",
       "checked": "2026-12-06"
+    },
+    "eval-710": {
+      "title": "OpenAI · Evaluation best practices",
+      "url": "https://developers.openai.com/api/docs/guides/evaluation-best-practices",
+      "kind": "Developer guide",
+      "finding": "Evaluate tool choice and argument accuracy separately. Use varied cases that resemble real requests.",
+      "checked": "2026-12-06"
+    },
+    "tau-710": {
+      "title": "τ-bench · Tool-agent-user interaction in real-world domains",
+      "url": "https://arxiv.org/abs/2406.12045",
+      "kind": "Research paper",
+      "finding": "The benchmark checks the resulting database state against the task goal and measures consistency across repeated runs.",
+      "checked": "2026-12-06"
+    },
+    "voice-710": {
+      "title": "Google · Conversation design confirmations",
+      "url": "https://developers.google.com/assistant/conversation-design/confirmations",
+      "kind": "Design guidance",
+      "finding": "Reflect understood details in the next useful reply. Choose explicit confirmation according to the consequences of getting a parameter wrong.",
+      "checked": "2026-12-06"
+    },
+    "deploy-710": {
+      "title": "Render · Trigger deploy",
+      "url": "https://api-docs.render.com/reference/create-deploy",
+      "kind": "API reference",
+      "finding": "The deployment request can specify a Git commit ID. The request and the subsequent deployment status are separate events.",
+      "checked": "2026-12-06"
+    },
+    "pr-710": {
+      "title": "GitHub · Pull requests",
+      "url": "https://docs.github.com/en/pull-requests/reference/pull-requests",
+      "kind": "Developer guide",
+      "finding": "A pull request makes a proposed branch change available for review and discussion before merging.",
+      "checked": "2026-12-06"
+    },
+    "workflow-710": {
+      "title": "Anthropic · Building effective agents",
+      "url": "https://www.anthropic.com/research/building-effective-agents",
+      "kind": "Engineering report",
+      "finding": "Use tool results to check progress. Defined workflows suit repeatable steps, while an agent can choose tools for less predictable work.",
+      "checked": "2026-12-06"
+    },
+    "agent-evals": {
+      "title": "Anthropic · Demystifying evals for AI agents",
+      "url": "https://www.anthropic.com/research/demystifying-evals-for-ai-agents",
+      "kind": "Company engineering",
+      "finding": "A conversation evaluation can inspect the transcript, tool calls and final records separately. Latency and turns give additional information about the cost of reaching an outcome.",
+      "checked": "2026-12-06"
+    },
+    "search-fallback": {
+      "title": "OpenAI · Web search",
+      "url": "https://developers.openai.com/api/docs/guides/tools-web-search",
+      "kind": "Provider documentation",
+      "finding": "The web search tool can return a search event and URL annotations alongside its answer. A citation carries the URL and title a user can inspect.",
+      "checked": "2026-12-06"
+    },
+    "reception-routing": {
+      "title": "Anthropic · Building effective agents",
+      "url": "https://www.anthropic.com/engineering/building-effective-agents",
+      "kind": "Engineering research",
+      "finding": "Route a request to tools suited to that request. A customer-service conversation may require distinct evidence and actions for different topics.",
+      "checked": "2026-12-06"
+    },
+    "retell-call-context": {
+      "title": "Retell · Custom functions during a call",
+      "url": "https://docs.retellai.com/build/single-multi-prompt/custom-function",
+      "kind": "Provider documentation",
+      "finding": "A voice agent can request a business API result mid-call using a configured function and call envelope. An actual tool response can ground the next reply.",
+      "checked": "2026-12-06"
+    },
+    "retell-human": {
+      "title": "Retell · Transfer call",
+      "url": "https://docs.retellai.com/build/single-multi-prompt/transfer-call",
+      "kind": "Provider documentation",
+      "finding": "Warm transfer and destination settings belong to the configured telephony tool. The agent needs a fallback when a transfer fails.",
+      "checked": "2026-12-06"
     }
   },
   "cards": {
@@ -1149,7 +1226,7 @@
       ]
     },
     "Research library / Engineering / Build a project form": {
-      "question": "Can Jesus build a printable opening-handoff form from a sentence?",
+      "question": "Can Atlas build a printable opening-handoff form from a sentence?",
       "guidance": "Say “Build a printable form for Opening handoff with site, opening ID and technician.” Open Project files, review the field labels, download and print. Ask for a CSV template when the destination is a spreadsheet.",
       "evidence": "saved filename and actual field list",
       "test": "Download a three-field draft. Confirm each label is present and the document prints.",
@@ -1166,7 +1243,7 @@
       ]
     },
     "Research library / Engineering / Verify a deployment": {
-      "question": "Is the change I asked Jesus to build actually live?",
+      "question": "Is the change I asked Atlas to build actually live?",
       "guidance": "Read the published commit, the deployment receipt and the live health response. Match the deployed revision to the published change, then exercise the affected screen with the correct role.",
       "evidence": "commit, deployed revision, health result and feature observation",
       "test": "Compare a successful build with the live version returned by the health endpoint.",
@@ -1196,6 +1273,452 @@
         {
           "path": "Research library / Engineering / Verify a deployment",
           "reason": "Tie measurements to a deployed revision."
+        }
+      ]
+    },
+    "Software delivery / Business design / Build an operating assistant": {
+      "question": "How do I turn a business idea into software with an assistant that runs the workflow?",
+      "guidance": "Follow one transaction from intake to a finished outcome. Name the staff role, source record and next owner at each handoff. Give the operator a way to inspect the queue, prepare the work and verify the resulting record. Keep the owner’s corrections in the project brief.",
+      "evidence": "one real example, a corrected example and the intended business record",
+      "test": "Walk a booking change through both front desk and fulfillment. Verify the new time appears in both views.",
+      "source": "workflow-710",
+      "links": [
+        {
+          "path": "Software delivery / Verification / Test the saved business outcome",
+          "reason": "Use the finished record as the acceptance criterion."
+        },
+        {
+          "path": "PDS operations / Dispatch / Morning shift handoff",
+          "reason": "A PDS shift illustrates how a real operator chooses the next ticket."
+        },
+        {
+          "path": "Software delivery / Git / Stage commit and push from Atlas",
+          "reason": "Hand off the agreed brief to the selected repository."
+        }
+      ]
+    },
+    "Software delivery / Verification / Test the saved business outcome": {
+      "question": "How can we tell whether the business assistant actually finished the job?",
+      "guidance": "Capture the initial state, expected changes and records that must stay untouched. Exercise the request, an interruption, a correction and a retry. Compare the resulting records, recipient and document count. Keep simulated checks separate from live provider receipts.",
+      "evidence": "before and after records, retry count and execution receipt",
+      "test": "Replay an invoice request after a timeout and check the intended job has one draft and another job has none.",
+      "source": "tau-710",
+      "links": [
+        {
+          "path": "Research library / AI systems / Evaluate tool selection and arguments",
+          "reason": "Evaluate which tool arguments led to the observed record."
+        },
+        {
+          "path": "PDS operations / Billing / Resume an interrupted invoice",
+          "reason": "Invoice preparation makes retry errors visible."
+        }
+      ]
+    },
+    "Software delivery / Git / Stage commit and push from Atlas": {
+      "question": "How do I stage, commit and push a saved project file from Atlas’s terminal?",
+      "guidance": "Open the selected repository in Terminal. Use git pull, import a path, and edit it in Project files. Stage the saved file, inspect git diff --staged and commit. Git push publishes that commit on a review branch. Check the PR repository and head before testing or merging.",
+      "evidence": "project alias, staged diff, local commit and pull request head",
+      "test": "Edit a file after staging. Push the commit and check GitHub contains the staged version while Project files retains the new edit.",
+      "source": "pr-710",
+      "links": [
+        {
+          "path": "Software delivery / Render / Verify the deployed commit",
+          "reason": "A GitHub commit becomes live only after the matching Render deployment."
+        },
+        {
+          "path": "Software delivery / Business design / Build an operating assistant",
+          "reason": "Keep the agreed workflow visible while reviewing the diff."
+        }
+      ]
+    },
+    "Software delivery / Render / Verify the deployed commit": {
+      "question": "How do I verify the deployed commit after releasing a business app on Render?",
+      "guidance": "Match the service to the repository and main branch. Inspect the exact main SHA. If auto-deploy already started, follow that deploy. Otherwise request that SHA from the terminal. Report its returned status and check the relevant application path when live.",
+      "evidence": "service ID, repository, branch, commit and deployment receipt",
+      "test": "Give the provider a live deploy for a different SHA. The release under review must remain unverified.",
+      "source": "deploy-710",
+      "links": [
+        {
+          "path": "Software delivery / Git / Stage commit and push from Atlas",
+          "reason": "Use the merged revision to identify the deployment."
+        },
+        {
+          "path": "Research library / Engineering / Resume a build",
+          "reason": "Preserve the point where provider verification stopped."
+        }
+      ]
+    },
+    "Research library / AI systems / Evaluate tool selection and arguments": {
+      "question": "How do we evaluate AI tool selection and arguments on real business conversations?",
+      "guidance": "Turn an anonymized failure into a dialogue with a known answer. Check intent, selected tool, exact record ID and final outcome separately. Add a close alternative, a correction and an interruption before using the case for regression testing.",
+      "evidence": "expected tool, arguments and saved result",
+      "test": "Use two customers with similar names. Change the address halfway through and ensure the other customer's ticket stays untouched.",
+      "source": "eval-710",
+      "links": [
+        {
+          "path": "Software delivery / Verification / Test the saved business outcome",
+          "reason": "A correct call also needs the intended final state."
+        },
+        {
+          "path": "Dialogue / Follow-ups / Choose a ticket from the previous list",
+          "reason": "A reference to a previous list must resolve to the displayed ticket."
+        }
+      ]
+    },
+    "PDS operations / Dispatch / Morning shift handoff": {
+      "question": "What should the dispatcher tackle first in the morning shift handoff?",
+      "guidance": "Read the current Job Flow queues for estimates and invoices and Open Work for unscheduled dispatch and parts. A completed ticket can have two document obligations. Show it once in the combined list, explain any missing evidence, and remove an obligation when its document is saved.",
+      "evidence": "current ticket, open work bucket and linked document",
+      "test": "Save an invoice while the ticket still says Complete/Quote. Billing should drop off while the outstanding estimate remains.",
+      "source": "workflow-710",
+      "links": [
+        {
+          "path": "PDS operations / Billing / Resume an interrupted invoice",
+          "reason": "Move from handoff to a draft without losing the chosen job."
+        },
+        {
+          "path": "PDS operations / Dispatch / Parts readiness",
+          "reason": "Check receiving before offering a return visit."
+        }
+      ]
+    },
+    "PDS operations / Reception / Repair a misunderstood spoken detail": {
+      "question": "The caller corrected a job number, street or contact halfway through. What should reception keep?",
+      "guidance": "Keep the verified customer and unchanged details. Replace the corrected field, read it back in the next meaningful sentence and match the site again. When two addresses remain plausible, ask about the detail that distinguishes them.",
+      "evidence": "caller’s latest correction, matching site and confirmed callback number",
+      "test": "Change the street number but keep the same caller and door issue. Check the final intake contains exactly one corrected address.",
+      "source": "voice-710",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Two similar addresses",
+          "reason": "Use the site evidence to resolve remaining ambiguity."
+        },
+        {
+          "path": "Dialogue / Follow-ups / Choose a ticket from the previous list",
+          "reason": "Keep speech references tied to the selected record."
+        }
+      ]
+    },
+    "PDS operations / Billing / Resume an interrupted invoice": {
+      "question": "How do I resume an interrupted invoice after asking about the dispatch list?",
+      "guidance": "Keep the draft scoped to its customer and job. Answer the side question from current records, then resume the saved draft. Verify the job, completed work and invoice reference before an external send.",
+      "evidence": "draft ID, selected job, completion notes and existing invoice link",
+      "test": "Start an invoice, ask for a shift handoff, choose a different ticket to inspect and return to the original draft.",
+      "source": "tau-710",
+      "links": [
+        {
+          "path": "PDS operations / Dispatch / Morning shift handoff",
+          "reason": "Shift review may interrupt a draft without changing it."
+        },
+        {
+          "path": "PDS operations / Billing / Multi-visit labor",
+          "reason": "Use each documented visit when returning to billing."
+        }
+      ]
+    },
+    "Dialogue / Follow-ups / Choose a ticket from the previous list": {
+      "question": "What does 'the second one' mean after Moses shows me several tickets?",
+      "guidance": "Resolve the position against the list that was actually shown. Read that ticket again, name it, and explain the next step from its current status. When the list or role changed, resolve the target before preparing further work.",
+      "evidence": "previous display order, current authorized ticket and status",
+      "test": "Show six tickets, request the next page and select the first one. Check the returned ID against that page, including after a status change.",
+      "source": "voice-710",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Repair a misunderstood spoken detail",
+          "reason": "Repair a mistaken selection without collecting every detail again."
+        },
+        {
+          "path": "PDS operations / Dispatch / Morning shift handoff",
+          "reason": "Use the queue that supplied the visible cards."
+        }
+      ]
+    },
+    "Brand studio / Campaign operations / From approval to publication receipt": {
+      "question": "How should Atlas handle a campaign from brief through publishing and measuring a result?",
+      "guidance": "Link the audience and requested outcome to the approved asset, caption, brand account and channel. Track the scheduled post using the provider receipt. Check its network publication status before reporting it live. Use measured responses from that same post when proposing the next variation.",
+      "evidence": "approved version, target brand, publish receipt and network status",
+      "test": "Simulate a successful schedule followed by a failed network publication. Report both stages accurately and keep the approved asset.",
+      "source": "workflow-710",
+      "links": [
+        {
+          "path": "Research library / Creative production / Evaluate a campaign",
+          "reason": "Compare results only after confirming what was published."
+        },
+        {
+          "path": "Software delivery / Verification / Test the saved business outcome",
+          "reason": "Verify the external outcome as well as the chat reply."
+        }
+      ]
+    },
+    "Dialogue / Clarification / Recover from a repeated question": {
+      "question": "Why is the assistant asking for the same visit again?",
+      "guidance": "Keep the current task and any confirmed details. Explain the single missing distinction. Offer an existing record picker, a street and customer together, or the calendar. When the user supplies a correction, apply it before looking for signs of frustration.",
+      "evidence": "unresolved field, previous question and authorized matching ticket",
+      "test": "Start a completion, give an ambiguous address, say you already answered, then give the correct number. Check that the form uses that visit.",
+      "source": "agent-evals",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Repair a misunderstood spoken detail",
+          "reason": "Use the new detail to disambiguate the site."
+        },
+        {
+          "path": "Dialogue / Follow-ups / Choose a ticket from the previous list",
+          "reason": "Let the user select one of the matches already offered."
+        }
+      ]
+    },
+    "PDS operations / Reception / Separate a work order from a job number": {
+      "question": "An Outlook thread has two numbers. Which one belongs in dispatch?",
+      "guidance": "Trace the newest request to its customer, service address and requested work. Keep the external work order as a customer reference. Match an existing PDS job before drafting another. When the thread forwards an older visit, preserve it as history and ask about any conflicting site.",
+      "evidence": "latest email request, service address, external work order and matching internal job",
+      "test": "Paste a forwarded email whose subject uses the customer PO and whose quoted thread has an old job. Check the draft before creating it.",
+      "source": "prov",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Repair a misunderstood spoken detail",
+          "reason": "The caller may correct the property after the email arrives."
+        },
+        {
+          "path": "PDS operations / Dispatch / Morning shift handoff",
+          "reason": "Include the verified request in dispatch after creation."
+        }
+      ]
+    },
+    "PDS operations / Billing / Track external portal delivery": {
+      "question": "A customer requires portal upload. Has this invoice been delivered?",
+      "guidance": "Check the customer’s delivery setting for the document type. A downloaded PDF and an opened portal give the employee a copy to upload. Use the portal confirmation or recorded acknowledgment to establish delivery. Keep the revision and customer work-order reference with it.",
+      "evidence": "customer setting, document number and revision, portal acknowledgment",
+      "test": "Download the invoice, open the portal, then close the tab before uploading. Verify that the invoice is still awaiting delivery.",
+      "source": "tau-710",
+      "links": [
+        {
+          "path": "PDS operations / Billing / Resume an interrupted invoice",
+          "reason": "Return to the same draft after a portal interruption."
+        },
+        {
+          "path": "PDS operations / Reception / Separate a work order from a job number",
+          "reason": "Use the customer reference the portal expects."
+        }
+      ]
+    },
+    "Research library / Evaluation / Test a clarification change": {
+      "question": "How should Atlas decide whether a conversation repair really helped Moses?",
+      "guidance": "Choose an anonymized failure. Replay it against the old and candidate versions with the same records. Try a brief command, a rambling correction, an intentional repeat and an unrelated interruption. Record whether the intended ticket changed, how many turns it took and whether another record changed.",
+      "evidence": "case definition, result on each version, resolved record and turn count",
+      "test": "Compare a corrected spoken reference across both versions. Retire the candidate if it asks fewer questions by picking the wrong visit.",
+      "source": "agent-evals",
+      "links": [
+        {
+          "path": "Dialogue / Clarification / Recover from a repeated question",
+          "reason": "Use a verified case of repeated questions."
+        },
+        {
+          "path": "Software delivery / Verification / Test the saved business outcome",
+          "reason": "Include the record outcome alongside the transcript."
+        }
+      ]
+    },
+    "Software delivery / Project files / Edit a large source file": {
+      "question": "How can Atlas revise a large business application without rewriting the entire file?",
+      "guidance": "Open the project revision, read the relevant section and identify an excerpt unique in that revision. Apply the scoped edit, inspect the diff and exercise the affected workflow. If another change landed, reopen the current file before applying the edit.",
+      "evidence": "selected repository, revision, unique excerpt, reviewed diff and test result",
+      "test": "Edit a handler in the middle of a large file. Check the surrounding code and reject a stale concurrent edit.",
+      "source": "indie",
+      "links": [
+        {
+          "path": "Software delivery / Git / Stage commit and push from Atlas",
+          "reason": "Review the exact files and commit containing the change."
+        },
+        {
+          "path": "Software delivery / Verification / Test the saved business outcome",
+          "reason": "Exercise the business workflow that calls the edited handler."
+        }
+      ]
+    },
+    "Research library / AI systems / Decide whether to adopt an SDK update": {
+      "question": "An AI provider released a new SDK. Would changing it help this business?",
+      "guidance": "Check the exact release and the feature actually used in this project. Write a prediction that can fail, such as fewer turns to resolve a corrected address at the same accuracy. Run a baseline and candidate with the same scope. Record a negative result so the next scan can reuse it.",
+      "evidence": "release link, project version, comparable cases and measured difference",
+      "test": "Try the updated code on a request that needs one tool and a similar request that needs none. Record correctness, latency and provider cost separately.",
+      "source": "eval-710",
+      "links": [
+        {
+          "path": "Research library / AI systems / Evaluate tool selection and arguments",
+          "reason": "Check the selected tool and arguments."
+        },
+        {
+          "path": "Research library / Research operations / Reuse a negative trial",
+          "reason": "Retain the outcome with its original conditions."
+        }
+      ]
+    },
+    "Dialogue / Research / Find a source after a missed answer": {
+      "question": "What should the assistant try when a public question gets no answer?",
+      "guidance": "Decide what kind of evidence can settle it. For a private ticket, return to the permitted records or ask for a distinguishing detail. For a public product, check the reviewed manual or publisher, then look up the specific public topic if needed. Keep a possible lead distinct from a verified answer.",
+      "evidence": "question scope, exact product or topic, source title and citation",
+      "test": "Ask for a public SDK release, then ask whether a private invoice has been paid. Only the release question can be answered by searching the publisher.",
+      "source": "search-fallback",
+      "links": [
+        {
+          "path": "Dialogue / Clarification / Recover from a repeated question",
+          "reason": "Try another evidence path if the same question comes back."
+        },
+        {
+          "path": "PDS operations / Reception / Repair a misunderstood spoken detail",
+          "reason": "Identify a private site from internal evidence."
+        }
+      ]
+    },
+    "Research library / Tool use / Detect unchanged lookup results": {
+      "question": "How can Atlas notice that a tool-using assistant is stuck in a loop?",
+      "guidance": "Record the read tool, normalized arguments and whether its result changed during the turn. On repeated identical evidence, try another approved source, narrow the identifier or reuse the prior result. A changed filter or a subsequent write can make a fresh lookup meaningful.",
+      "evidence": "tool identity, arguments, observation and final business result",
+      "test": "Use the same record query repeatedly, then update a draft and read it again. The redundant lookup should stop, and the later read must see the edit.",
+      "source": "agent-evals",
+      "links": [
+        {
+          "path": "Research library / Evaluation / Test a clarification change",
+          "reason": "Evaluate both the interaction and its result."
+        },
+        {
+          "path": "Research library / AI systems / Evaluate tool selection and arguments",
+          "reason": "Distinguish a repeated call from a revised search."
+        }
+      ]
+    },
+    "PDS operations / Reception / Match the caller to a service site": {
+      "question": "A caller gives a name and phone but the account has two suites.",
+      "guidance": "Use the caller’s company, exact name or normalized number to locate possible records. Have the caller supply the street and suite. A shared line or conflicting company needs clarification. Preserve any newly supplied callback.",
+      "evidence": "The company and site named by the caller agree with one directory record.",
+      "test": "Try the same callback across two accounts. No other property address should appear.",
+      "source": "retell-call-context",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Repair a misunderstood spoken detail",
+          "reason": "Use the related guidance when checking the next step."
+        },
+        {
+          "path": "PDS operations / Reception / Check a realistic visit window",
+          "reason": "Use verified availability only after identifying the caller’s site."
+        }
+      ]
+    },
+    "PDS operations / Reception / Check a realistic visit window": {
+      "question": "Can a two-person crew visit a broken-glass site today?",
+      "guidance": "Ask what was damaged and what crew size is known. Read the dated visits, active field roster and leave. Account for tentative crew and unassigned visits. Explain what dispatch still needs to confirm.",
+      "evidence": "A live capacity check and an explicitly stated crew requirement.",
+      "test": "Give the board two techs and book one. The answer must not offer a two-person appointment.",
+      "source": "reception-routing",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Match the caller to a service site",
+          "reason": "Use the related guidance when checking the next step."
+        },
+        {
+          "path": "Dialogue / Reception / Transfer to a person",
+          "reason": "A callback preserves an urgent request while dispatch checks the crew."
+        }
+      ]
+    },
+    "Dialogue / Reception / Transfer to a person": {
+      "question": "The customer asks for someone by name or interrupts the intake.",
+      "guidance": "Acknowledge the request immediately. Use a configured transfer target. If unavailable, offer a callback, confirm the number and read back the message before submitting.",
+      "evidence": "A transfer receipt or a saved callback after confirmation.",
+      "test": "Interrupt a form and ask for a named employee. Try the reply when the transfer fails.",
+      "source": "retell-human",
+      "links": [
+        {
+          "path": "PDS operations / Reception / Match the caller to a service site",
+          "reason": "Use the related guidance when checking the next step."
+        },
+        {
+          "path": "Dialogue / Reception / Ground a customer reply",
+          "reason": "A customer reply should preserve the requested person and callback."
+        }
+      ]
+    },
+    "Dialogue / Reception / Ground a customer reply": {
+      "question": "A customer asks about a demo, custom door or parts shipment.",
+      "guidance": "Identify which product and transaction the customer means. Read the matching inquiry or order. An unrelated record from the same company cannot establish its status. Keep the reply short and ask only for the missing reference.",
+      "evidence": "Product, record identifier and saved status.",
+      "test": "Create a software lead and a parts order at one company. Check both the selected source and what the customer hears.",
+      "source": "reception-routing",
+      "links": [
+        {
+          "path": "Dialogue / Research / Find a source after a missed answer",
+          "reason": "Use the related guidance when checking the next step."
+        },
+        {
+          "path": "Research library / Evaluation / Test a customer conversation end to end",
+          "reason": "Test what the customer was told against the actual stored outcome."
+        }
+      ]
+    },
+    "Research library / Evaluation / Test a customer conversation end to end": {
+      "question": "How can Atlas validate a reception change for a client business?",
+      "guidance": "Run calls with conflicting hints, an interrupted readback, an unavailable crew and a human request. Verify the saved site, contact, callback and outcome. Compare against the previous behavior with the same test data.",
+      "evidence": "The actual recorded result, scoped sources and number of repeat questions.",
+      "test": "Inspect the saved intake after a retry. Verify practice did not create a ticket or contact anyone.",
+      "source": "eval-710",
+      "links": [
+        {
+          "path": "Dialogue / Reception / Ground a customer reply",
+          "reason": "Use the related guidance when checking the next step."
+        },
+        {
+          "path": "PDS operations / Reception / Match the caller to a service site",
+          "reason": "Repeat the same scenario after correcting a site match."
+        }
+      ]
+    },
+    "Brand studio / Operations / Track a production order": {
+      "question": "Where is the paperwork for this door order?",
+      "guidance": "Open the order ticket from Orders & Production. Read the linked estimate, invoice, PO and receipts. For repeat customers, compare the order reference before using an earlier document.",
+      "evidence": "Saved order ID and links on its ticket.",
+      "test": "Open the second order for a repeat buyer and verify its PO belongs to that order.",
+      "source": "workflow-710",
+      "links": [
+        {
+          "path": "Software delivery / Verification / Test the saved business outcome",
+          "reason": "Verify the workflow against its saved result."
+        },
+        {
+          "path": "Research library / Evaluation / Test a customer conversation end to end",
+          "reason": "Replay corrections and verify the final record."
+        }
+      ]
+    },
+    "Brand studio / Sales / Log a software inquiry": {
+      "question": "A client wants to automate its office. Where do I start?",
+      "guidance": "Log an Atlas inquiry with the company and what they asked for. Record a supplied contact or callback. Save it in the inquiry manager. Use a client software brief to map one workflow and an example of a successful result.",
+      "evidence": "Company, inquiry ID, request and its owner in the Atlas inbox.",
+      "test": "Submit the chat form twice and check for one lead. Open the saved request in the SDC report.",
+      "source": "workflow-710",
+      "links": [
+        {
+          "path": "Software delivery / Business design / Build an operating assistant",
+          "reason": "Verify the workflow against its saved result."
+        },
+        {
+          "path": "Research library / Evaluation / Test a customer conversation end to end",
+          "reason": "Replay corrections and verify the final record."
+        }
+      ]
+    },
+    "Software delivery / Business design / Separate client workspaces": {
+      "question": "Can I use the PDS design for another client?",
+      "guidance": "Reuse the workflow design and create synthetic examples in the client project. The operating assistant reads records, approved rules and conversations from its own company. Ask the operator to open the relevant workspace for live work.",
+      "evidence": "Active workspace and verified project alias.",
+      "test": "Use a similar company name in two workspaces. Confirm the answer cites only the selected company’s records.",
+      "source": "workflow-710",
+      "links": [
+        {
+          "path": "Software delivery / Business design / Build an operating assistant",
+          "reason": "Verify the workflow against its saved result."
+        },
+        {
+          "path": "Research library / Evaluation / Test a customer conversation end to end",
+          "reason": "Replay corrections and verify the final record."
         }
       ]
     }

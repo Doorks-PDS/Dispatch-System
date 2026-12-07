@@ -9,7 +9,7 @@
     return el;
   };
   function mount({launch, panel, record, available, canTalk, busy, syncThread, scope, context, view, submit, speak, silence, openChat}) {
-    const name=()=>document.body.dataset.platform==='sdc'?'Jesus':'Moses';
+    const name=()=>document.body.dataset.platform==='sdc'?'Atlas':'Moses';
     const dock=element('div','moses-quick-dock');
     launch.before(dock);
     const orb=element('button','moses-quick-orb');

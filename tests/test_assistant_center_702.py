@@ -67,7 +67,9 @@ def test_bins_link_history_and_scope(req,monkeypatch):
     assert "Brand studio" not in memory.recall(req)["available"]
     with pytest.raises(HTTPException):center.browse(req,"sdc")
     req.session["active_platform"]="sdc"
-    assert center.browse(req,"sdc",new)["notes"][0]["scope"]=="pds"
+    with pytest.raises(HTTPException) as missing:
+        center.browse(req,"sdc",new)
+    assert missing.value.status_code==404
     ref=center.browse(req,"sdc","Brand studio / Experiments / Recognition")["source"]
     assert ref["test"] and ref["url"].startswith("https://doi.org/")
     req.state.auth_role="lead";req.session["active_platform"]="pds"

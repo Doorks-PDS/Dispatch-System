@@ -17,9 +17,9 @@ def offer(question,choices):
 
 
 def contradiction(text,workspace):
-    match=re.search(r"\b(?:for|in|to) (Jesus|Moses|PDS|SDC)\s*[,.;!?—-]+\s*(?:but |actually )?not (?:for |in |to )?\1[.!? ]*$",text,re.I)
+    match=re.search(r"\b(?:for|in|to) (Atlas|Moses|PDS|SDC)\s*[,.;!?—-]+\s*(?:but |actually )?not (?:for |in |to )?\1[.!? ]*$",text,re.I)
     if match and workspace=="sdc":
-        return offer("Which workspace should get this change?",["Jesus in SDC only","Moses in PDS only","Both assistants"])
+        return offer("Which workspace should get this change?",["Atlas in SDC only","Moses in PDS only","Both assistants"])
     # A trailing exclusion leaves the intended visit day unspecified.
     match=re.search(r"\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[,.;! ]+(?:wait[, ]+|actually[, ]+)?not (?:on )?\1[.!? ]*$",text,re.I)
     if match and re.search(r"schedule|visit|crew|move|book",text,re.I):
@@ -99,7 +99,7 @@ def route(payload,request,run):
                     return {"workspace":workspace,"answer":"Which day works for the visit?"}
                 text=saved["original"]
                 if saved["type"]=="workspace":
-                    text=re.split(r"\b(?:for|in|to) (?:Jesus|Moses|PDS|SDC)\s*[,.;!?—-]+\s*(?:but |actually )?not\b",text,flags=re.I)[0].rstrip(" ,.")
+                    text=re.split(r"\b(?:for|in|to) (?:Atlas|Moses|PDS|SDC)\s*[,.;!?—-]+\s*(?:but |actually )?not\b",text,flags=re.I)[0].rstrip(" ,.")
                     text=f"{text} for {reply}."
                 elif saved["type"]=="day":
                     text=re.sub(r"\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[,.;! ]+(?:wait[, ]+|actually[, ]+)?not (?:on )?\1[.!? ]*$","",text,flags=re.I).strip()+" · "+reply
@@ -111,7 +111,7 @@ def route(payload,request,run):
             path.unlink(missing_ok=True)
         card=contradiction(message,workspace)
         if card:
-            kind="workspace" if "Jesus in SDC only" in card["choices"] else "day"
+            kind="workspace" if "Atlas in SDC only" in card["choices"] else "day"
             if kind=="workspace":
                 card["choices"]=preferred_order(preference,kind,card["choices"])
         else:

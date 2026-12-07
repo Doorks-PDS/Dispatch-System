@@ -66,8 +66,9 @@ def test_invalid_and_mixed_workspace(tmp_path):
 
 
 def test_existing_write_routes_share_lock():
+    assert "return _create(" in inspect.getsource(workspaces.create)
     for fn in (pds_purchase_orders.create_order, pds_purchase_orders.update_order,
-               pds_purchase_orders.receive_po, workspaces.create, workspaces.update,
+               pds_purchase_orders.receive_po, workspaces._create, workspaces.update,
                workspaces.delete, doorks_workflow.receive,
                moses_receiving_actions.propose, moses_receiving_actions.decide):
         assert 'po_write_lock(' in inspect.getsource(fn), fn.__name__

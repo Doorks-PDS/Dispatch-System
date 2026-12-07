@@ -1,4 +1,4 @@
-"""Conversational examples and editable topic notes with one-way inheritance."""
+"""Conversational examples and editable topic notes for each business workspace."""
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -66,7 +66,7 @@ def db(request):
     folder=Path(request.app.state.data_dir)/"assistant_memory"
     if workspace=="sdc" and not owner(request):
         # An unbound SDC admin may teach the assistant in their own notebook.
-        # Historical owner notes and PDS inheritance remain owner-scoped.
+        # Other administrators have their own notebook.
         user=request.state.auth_user
         if isinstance(user,dict) and user.get("id"):
             identity=hashlib.sha256(str(user["id"]).encode()).hexdigest()
@@ -84,10 +84,8 @@ def catalog(request):
     folder,workspace=db(request)
     bins={name:[{"situation":a,"guidance":b} for a,b in pairs] for name,pairs in EXAMPLES.items()
           if workspace=="sdc" or name!="Research and design"}
-    scopes=["pds","sdc"] if workspace=="sdc" and owner(request) else [workspace]
-    for scope in scopes:
-        for name,notes in read(folder/(scope+".json")).items():
-            bins.setdefault(name,[]).extend(dict(situation=title,guidance=row["text"],revision=row["revision"],scope=scope,source=row.get("citation","")) for title,row in notes.items())
+    for name,notes in read(folder/(workspace+".json")).items():
+        bins.setdefault(name,[]).extend(dict(situation=title,guidance=row["text"],revision=row["revision"],scope=workspace,source=row.get("citation","")) for title,row in notes.items())
     return bins
 
 
@@ -124,8 +122,7 @@ def recall(request,topic="",query=""):
 
 def note_rows(request):
     folder,scope=db(request)
-    scopes=["pds","sdc"] if scope=="sdc" and owner(request) else [scope]
-    return [(origin,path,title,row) for origin in scopes for path,notes in read(folder/(origin+".json")).items()
+    return [(scope,path,title,row) for path,notes in read(folder/(scope+".json")).items()
             for title,row in notes.items()]
 
 
@@ -211,13 +208,16 @@ def search_chats(request,query):
     sources=[("Moses",user_archive(request))]
     if scope=="sdc":
         from app.services.jesus_threads import root
-        sources.append(("Jesus",root(request)))
+        sources=[("Atlas",root(request))]
+    from app.services.jesus_pds import legacy_handoff
     words=set(re.findall(r"\w{3,}",query.casefold()))
     matches=[]
     for assistant,directory in sources:
         for path in directory.glob("*.json"):
             if not re.fullmatch("[a-f0-9-]{32,36}",path.stem):continue
             for row in read(path).get("turns",[]):
+                if scope=="sdc" and legacy_handoff(row):
+                    continue
                 text=row["question"]+"\n"+row["answer"]
                 tokens=set(re.findall(r"\w{3,}",text.casefold()))
                 score=len(words & tokens)

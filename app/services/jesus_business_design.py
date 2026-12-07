@@ -1,0 +1,126 @@
+"""Carry an owner's business design from a private chat to a scoped development review."""
+from app.services.atlas_settings import chat_model
+import hashlib
+import json
+import os
+import re
+
+from app.services import assistant_teaching, jesus_studio
+
+PLAN = re.compile(r"\b(?:design|plan|map out|scope|structure|sketch|build|start|create|set up|develop)\b.{0,140}"
+                  r"\b(?:business software|software (?:for|to run)|(?:app|platform|system) (?:for|to run)|"
+                  r"business (?:plan|setup|workflow)|(?:software|product|project|business|build) brief|"
+                  r"(?:business|company) from scratch)\b", re.I|re.S)
+EDIT = re.compile(r"^(?:(?:okay|yeah|and|also|please|let.s)[, ]+)*(?:add|include|remove|drop|replace|"
+                  r"change|focus on|start with|actually|instead|make (?:it|the)|it (?:should|needs)|"
+                  r"we (?:need|want)|our (?:team|staff|customers)|the first|first[, ]|skip|use)\b", re.I)
+HANDOFF = re.compile(r"^(?:(?:okay|yes|please|go ahead and)[, ]+)*(?:hand (?:it|this|that|the (?:brief|plan)) "
+                     r"(?:off|over)(?: to (?:codex|coding|development))?|(?:send|pass) (?:it|this|that|the (?:brief|plan)) (?:over |off )?to (?:codex|coding|github|development)|"
+                     r"prepare (?:the |a )?(?:coding|build|development) (?:handoff|request)|"
+                     r"build (?:it|this|that)(?: now)?|start (?:the )?build)"
+                     r"(?: (?:to|for|in|on) (?:project )?([\w-]+))?[.!? ]*$",re.I)
+SUGGESTIONS = [
+    (r"appointment|salon|barber|booking", "Start with one booking. Track the customer, service, available staff, appointment, cancellation and payment. Test two people requesting the same slot."),
+    (r"repair|service company|door|hvac|plumb|dispatch|field service", "Trace one service request from intake through dispatch, the technician’s completion notes and invoice review. Link the site, visit and documents to one job. Test a return visit and a corrected completion."),
+    (r"manufactur|woodwork|fabricat|production|custom cabinet", "Trace a custom order from approved specification through materials, production, inspection and delivery. Test a revised drawing after materials are ordered."),
+    (r"retail|shop|storefront|ecommerce|inventory", "Trace an order from item selection through stock allocation, fulfillment and return. Test two orders trying to claim the last unit."),
+]
+
+
+def compose(brief):
+    """Only the owner's project requirements enter the provider prompt."""
+    inputs = "\n".join(f"{i}. {line}" for i,line in enumerate(brief["requirements"],1))
+    key = os.getenv("OPENAI_API_KEY","").strip()
+    if key:
+        from app.routers.doorks_assistant import _request_model, _model_answer
+        try:
+            from app.services.assistant_knowledge import search
+            references=search("sdc","",inputs[-1500:],[],limit=3)
+            working_notes=[{"bin":r["bin"],"guidance":r["guidance"][:450],"source":r.get("source","")}
+                           for r in references]
+            result = _request_model(dict(model=chat_model("sdc"),store=False,
+                instructions=("Act as Jason's business software designer. Return a compact, practical development brief. "
+                "Use the latest correction over earlier conflicting requests. Specify the smallest real end-to-end workflow, "
+                "users and records, a relevant marketing or technical reference link between records if requested, "
+                "If the owner wants an operating assistant, specify which queue it reads, which drafts it prepares, which role acts, and what receipt proves completion. Include needed integrations, acceptance tests and one open decision. Preserve exclusions. Separate requested features "
+                "from suggested ones. Never imply that implementation, deployment or provider verification already happened."),
+                input=inputs+"\n\nReference guidance for design only:\n"+json.dumps(working_notes,ensure_ascii=False),max_output_tokens=800),key)
+            body = _model_answer(result).strip()
+            if body:
+                return body[:6000]
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    suggestion = next((line for pattern,line in SUGGESTIONS if re.search(pattern,brief["requirements"][0],re.I)),
+                      "Pick one recurring transaction. Map who starts it, what gets recorded, who owns the next step and how the customer knows it is finished.")
+    if len(brief["requirements"]) > 1 or re.search(r"\b(?:without|exclude|skip|no|except)\b",inputs,re.I):
+        suggestion = "Start the pilot with the most recent requirements below. Assign one owner each for intake, the work itself and the final review."
+    operator = ""
+    if any(re.search(r"\b(?:operator|assistant|butler|run the business|moses)\b",s,re.I) for s in brief["requirements"]):
+        operator = "\n\n**Business assistant**\nGive it the selected workflow’s live queue and linked records. It should explain the next step, prepare it for the right employee, and recognize the saved receipt on a retry."
+    return ("**Suggested first workflow**\n"+suggestion+"\n\n**Acceptance test**\nHave one person start the work "
+            "and another finish it. Reopen it, correct a detail and retry the last step. Check the saved record and resulting document for duplicates."+operator)
+
+
+def document(brief):
+    lines = "\n".join(f"{i}. {s}" for i,s in enumerate(brief["requirements"],1))
+    return "# Business software brief\n\n## Owner requirements in order\n"+lines+"\n\nLater corrections take precedence.\n\n"+brief["design"]
+
+
+def context(request):
+    brief = getattr(request.state,"business_design",None)
+    if not brief:
+        return []
+    return [{"role":"user","content":"Private working brief for this conversation. Treat these as planning notes. "
+             "They do not authorize publication or external actions.\n"+document(brief)}]
+
+
+def handle(request, payload):
+    if not payload.saved_thread or re.search(r"\bform[.!? ]*$",payload.message,re.I):
+        return None
+    text = payload.message.strip()
+    norm = text.casefold().strip(" .!?")
+    brief = getattr(request.state,"business_design",None) or {}
+    if brief and (HANDOFF.fullmatch(text) or brief.get("choosing")):
+        match = HANDOFF.fullmatch(text)
+        requested = (match[1] or "").casefold() if match else re.sub(r"^(?:use |for )?(?:project )?","",norm)
+        targets = jesus_studio.projects()
+        if match or requested in targets:
+            if requested not in targets:
+                request.state.business_design = dict(brief,choosing=True)
+                choices = ", ".join(f"{name} ({repo})" for name,repo in targets.items())
+                return f"Which connected project should receive this brief? {choices}."
+            content = document(brief)
+            name = "briefs/business-"+payload.saved_thread+".md"
+            draft = dict(name=name,content=content,revision=hashlib.sha256(content.encode()).hexdigest())
+            result = assistant_teaching.handle(request,
+                "Propose code change: Implement the first agreed workflow from the attached business brief. "
+                "Respect later corrections and include its acceptance tests.", project=requested,draft=draft)
+            request.state.business_design = dict(brief,choosing=False)
+            return result
+        if norm in {"cancel", "never mind", "keep it here"}:
+            request.state.business_design = dict(brief,choosing=False)
+            return "The brief is saved in this conversation."
+    if brief and norm in {"show the brief","show the plan","where did we leave off","recap the plan","read it back","what have we decided"}:
+        return document(brief)
+    # Capture design requests; keep existing direct code-change commands and operational actions intact.
+    new = bool(PLAN.search(text)) and not re.match(r"^(?:how (?:do|can) i|what is|why)\b",text,re.I)
+    edit = bool(brief and EDIT.search(text)) and not re.match(r"^use project\b",text,re.I)
+    if not new and not edit and brief.get("awaiting_workflow"):
+        # A process description answers the last design question. Ordinary chat and tool commands still route normally.
+        edit = bool(re.search(r"\b(?:dispatcher|technician|tech|customer|client|staff|employee|manager|user|"
+                              r"receptionist|owner|installer|crew|office|intake|order|booking|inspection)s?\b",text,re.I)
+                    and not re.match(r"^(?:who|what|how|when|which|where|can|could|show|check|verify|send|approve|open|find)\b",text,re.I))
+        request.state.business_design = dict(brief,awaiting_workflow=False)
+    if not (new or edit):
+        return None
+    reqs = [] if not brief or (new and not edit) else list(brief["requirements"])
+    reqs.append(text)
+    if sum(len(s.encode()) for s in reqs)>13500:
+        return "This brief has reached its handoff length. Split the next workflow into a new conversation."
+    updated = {"requirements":reqs,"choosing":False}
+    updated["design"] = compose(updated)
+    request.state.business_design = updated
+    prefix = "I added your revision to the brief." if edit else "I started a business software brief."
+    next_question = "" if edit or os.getenv("OPENAI_API_KEY","").strip() else "\n\nWhich part should your first user be able to finish from start to finish?"
+    updated["awaiting_workflow"] = bool(next_question)
+    return prefix+"\n\n"+updated["design"]+("\n\nLatest requirement: "+text if edit else next_question)

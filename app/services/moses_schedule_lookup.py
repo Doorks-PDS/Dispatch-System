@@ -31,7 +31,12 @@ def relative_anchor(text):
     return None
 
 
+def weekday_phrasing(text):
+    return re.sub(r"\b("+"|".join(WEEK)+r") (this|next|last) week\b", r"\2 \1", text, flags=re.I)
+
+
 def day_from(text):
+    text = weekday_phrasing(text)
     days = list(dict.fromkeys(d.casefold() for d in DAY.findall(text)))
     today = office_today()
     explicit = [v for v in days if re.fullmatch(MONTH_DATE,v,re.I) or re.fullmatch(r"\d{4}-\d{2}-\d{2}",v)]

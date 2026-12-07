@@ -42,13 +42,15 @@
 .pds-directory-quickbooks>summary {cursor:pointer;padding:6px 0}
 #pdsQuoteQueue:not([hidden]) {display:grid;gap:12px;margin-top:12px}
 .supplier-part-reference {display:grid;gap:4px;padding:9px 0;border-bottom:1px solid #e5e7e5;overflow-wrap:anywhere}
-.job-file-gallery {max-width:240px;margin-top:8px}
-.job-file-preview {display:grid;place-items:center;aspect-ratio:1;width:100%;overflow:hidden;border:1px solid #d5dedf;border-radius:12px;background:#f3f5f5;color:#374349;font:600 14px inherit;cursor:pointer}
+.job-file-gallery {position:relative;max-width:260px;margin:8px auto}
+.job-file-preview {display:grid;place-items:center;aspect-ratio:1;width:100%;overflow:hidden;border:2px solid #242827;border-radius:12px;background:#f3f5f5;color:#374349;font:600 14px inherit;cursor:pointer}
 .job-file-preview img {height:100%;width:100%;min-height:0;object-fit:contain}
 .job-file-controls {display:flex;align-items:center;gap:6px;margin-top:5px}
-.job-file-controls span {flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;text-align:center}
+.job-file-controls strong {flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;text-align:center}
 .job-file-controls button {min-width:34px;min-height:34px;padding:0;font-size:22px}
-.job-file-controls [hidden],.part-supplier-list[hidden] {display:none}
+.job-file-delete {position:absolute;inset:5px 5px auto auto;display:grid;place-items:center;width:42px;height:42px;border:1px solid #cdd2d2;border-radius:50%;background:#fffffff2;color:#323837;cursor:pointer}
+.job-file-delete svg {width:19px;height:19px}
+.job-file-delete[hidden],.job-file-controls [hidden],.part-supplier-list[hidden] {display:none}
 :root {--moses-orange:#f97316;--moses-light:#fb923c}
 body[data-platform=pds] {--moses-orange:var(--orange);--moses-light:var(--orange2)}
 .btn.pds-moses-tool,.pds-office-intake summary.btn.pds-moses-tool {

@@ -67,6 +67,10 @@ def listing(platform:str,kind:str,request:Request):
 
 @router.post("/{platform}/{kind}")
 def create(platform:str,kind:str,payload:Record,request:Request):
+    return _create(platform,kind,payload,request)
+
+
+def _create(platform,kind,payload,request,*,source_id=None):
     guard(request,platform,kind)
     if platform=='doorks' and kind=='payroll':raise HTTPException(409,'Use calculated Doorks timecard endpoint')
     from app.services.doorks_po_lock import po_write_lock
@@ -76,6 +80,14 @@ def create(platform:str,kind:str,payload:Record,request:Request):
         path=location(request,platform,kind);items=load(path)
         data=clean(payload.data)
         for k in ("authorization_status","authorized_by","authorized_at","unauthorized_by","unauthorized_at"):data.pop(k,None)
+        if source_id:
+            if platform!="sdc" or kind not in {"orders","software_leads"}:
+                raise ValueError("Unsupported chat collection")
+            prior=next((r for r in items if r.get("id")==source_id),None)
+            if prior:
+                if any(prior.get(key)!=value for key,value in data.items() if key!="order_date"):
+                    raise HTTPException(409,"This form already created a different version of the record. Review it in SDC.")
+                return {"item":prior}
         if platform=='sdc':
             # Stable IDs anchor ticket links. Never accept client identity or
             # creation metadata over the server-generated values.
@@ -140,7 +152,7 @@ def create(platform:str,kind:str,payload:Record,request:Request):
             with tmp.open("w",encoding="utf-8") as f:
                 json.dump(state,f);f.flush();os.fsync(f.fileno())
             os.replace(tmp,counter_path)
-        item={"id":uuid.uuid4().hex,"created_at":datetime.now(timezone.utc).isoformat(),**data}
+        item={"id":source_id or uuid.uuid4().hex,"created_at":datetime.now(timezone.utc).isoformat(),**data}
         
         if kind in ("work_orders","orders") and data.get("source_estimate_id"):
             existing=next((x for x in items if x.get("source_estimate_id")==data["source_estimate_id"]),None)
@@ -562,3 +574,9 @@ def delete_contact_record(platform:str,kind:str,record_id:str,request:Request):
                     raise HTTPException(409,'Contact email is referenced by existing records. Deactivate instead.')
         save(path,[x for x in items if x.get('id')!=record_id])
     return {'ok':True}
+
+
+@router.get("/sdc/{kind}/{record_id}/related")
+def sdc_directory_links(kind:str,record_id:str,request:Request):
+    from app.services.sdc_directory_links import links
+    return links(request,kind,record_id)

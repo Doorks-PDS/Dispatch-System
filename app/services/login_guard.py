@@ -1,11 +1,11 @@
 """Persistent login throttling. Shared SQLite volume required across application workers."""
 from contextlib import contextmanager
 import hashlib
-import os
 import sqlite3
 import time
 from pathlib import Path
 from fastapi import HTTPException
+from app.services.file_transaction import file_transaction
 
 WINDOW=900
 LIMIT=3
@@ -15,11 +15,15 @@ ADMIN_UNLOCK=253402300799
 def _db(request):
     base=Path(str(request.app.state.data_dir))
     base.mkdir(parents=True,exist_ok=True)
-    db=sqlite3.connect(str(base/'login_guard.sqlite3'),timeout=15,isolation_level=None)
+    path=base/'login_guard.sqlite3'
+    db=sqlite3.connect(str(path),timeout=15,isolation_level=None)
     try:
         db.execute('PRAGMA busy_timeout=15000')
-        db.execute('PRAGMA journal_mode=WAL')
-        db.execute('CREATE TABLE IF NOT EXISTS login_failures (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, first_at INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)')
+        # SQLite can raise SQLITE_BUSY during concurrent first-time WAL upgrades.
+        with file_transaction(path):
+            if db.execute('PRAGMA journal_mode').fetchone()[0]!='wal':
+                db.execute('PRAGMA journal_mode=WAL')
+            db.execute('CREATE TABLE IF NOT EXISTS login_failures (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, first_at INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)')
         with db:
             yield db
     finally:

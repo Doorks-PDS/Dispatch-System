@@ -15,7 +15,7 @@ from app.services.file_transaction import atomic_write_text, file_transaction
 def root(request):
     from app.routers.doorks_assistant import allowed
     if allowed(request)!="sdc":
-        raise HTTPException(403,"Open Jesus in SDC.")
+        raise HTTPException(403,"Open Atlas in SDC.")
     user=request.state.auth_user
     if not isinstance(user,dict) or not user.get("id"):
         raise HTTPException(403,"A signed-in account is required.")
@@ -50,9 +50,9 @@ def sidebar(request):
     today=datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
     with file_transaction(path):
         tip=json.loads(path.read_text()) if path.exists() else {}
-        if tip.get("day")!=today:
+        if tip.get("day")!=today or tip.get("scope")!="atlas-sdc":
             rules=rows(location(request,"sdc"))
-            tip={"day":today}
+            tip={"day":today,"scope":"atlas-sdc"}
             pending=[r for r in rules if r["status"]=="pending"]
             if pending:
                 tip.update(title="Review an improvement",text=pending[-1]["text"],
@@ -67,7 +67,7 @@ def sidebar(request):
                            text=f"{recent_failures} recent replies reported unavailable tools or unverified results.",
                            command="Propose code change: When an SDC tool is unavailable, show which connection needs attention and preserve the unfinished request.")
             elif not any(r["kind"]=="lesson" and r["status"]=="approved" for r in rules):
-                tip.update(title="Teach Jesus your first house rule",text="How should an SDC estimate describe the next step for the customer?",command="Teach Jesus: ")
+                tip.update(title="Teach Atlas your first house rule",text="How should an SDC estimate describe the next step for the customer?",command="Teach Atlas: ")
             atomic_write_text(path,json.dumps(tip))
     if request.state.auth_role=="office_admin":
         from app.services.technical_bins import discover_lessons
@@ -91,9 +91,12 @@ def respond(request,payload,run):
         if prior:
             if prior["question"]!=payload.message:
                 raise HTTPException(409,"This message changed. Start a new turn.")
-            return {"workspace":"sdc","answer":prior["answer"],"navigation":[],"assistant_review":prior.get("assistant_review"),"clarification":prior.get("clarification"),"studio_image_url":prior.get("studio_image_url"),"studio_form":prior.get("studio_form"),"form_turn":prior["id"],"conversation_bins":prior.get("conversation_bins")}
+            return {"workspace":"sdc","answer":prior["answer"],"navigation":[],"assistant_review":prior.get("assistant_review"),"clarification":prior.get("clarification"),"studio_image_url":prior.get("studio_image_url"),"studio_form":prior.get("studio_form"),"form_turn":prior["id"],"conversation_bins":prior.get("conversation_bins"),"public_topic":prior.get("public_topic"),"research_sources":prior.get("research_sources",[])}
+        from app.services.jesus_pds import legacy_handoff
         context=[]
         for turn in data["turns"][-5:]:
+            if legacy_handoff(turn):
+                continue
             question=turn.get("display_question",turn["question"])
             excerpt=question if len(question)<=1200 else question[:500]+" … "+question[-695:]
             context.extend([{"role":"user","content":excerpt},{"role":"assistant","content":turn["answer"][:1200]}])
@@ -102,8 +105,11 @@ def respond(request,payload,run):
                 context[-1]["content"]+="\nUser-entered form data: "+json.dumps(dict(zip(form["fields"],form["values"])),ensure_ascii=False)[:3000]
         request.state.jesus_thread = key
         last = data["turns"][-1] if data["turns"] else {}
-        request.state.jesus_previous_question = last.get("question","") if last.get("choose_project") else ""
+        request.state.jesus_previous_question = last.get("project_request",last.get("question","")) if last.get("choose_project") else ""
+        request.state.business_design = data.get("business_design")
         result=run(payload.model_copy(update={"history":context}),request)
+        if request.state.business_design:
+            data["business_design"] = request.state.business_design
         image_url=getattr(request.state,"studio_image_url",None)
         if image_url:
             result={**result,"studio_image_url":image_url}
@@ -112,5 +118,10 @@ def respond(request,payload,run):
             result={**result,"studio_form":form,"form_turn":payload.saved_turn}
         data["updated"]=datetime.now(ZoneInfo("UTC")).isoformat()
         data["turns"].append({"at":data["updated"],"id":payload.saved_turn,"question":payload.message,"display_question":getattr(request.state,"clarified_answer",payload.message),"answer":str(result.get("answer") or ""),"choose_project":bool(result.get("choose_project")),"assistant_review":result.get("assistant_review"),"clarification":result.get("clarification"),"studio_image_url":image_url,"studio_form":form,"conversation_bins":result.get("conversation_bins")})
+        for key in ("research_sources","public_topic"):
+            if result.get(key):
+                data["turns"][-1][key]=result[key]
+        if result.get("choose_project") and result.get("dialogue_recovery"):
+            data["turns"][-1]["project_request"] = request.state.jesus_previous_question or payload.message
         atomic_write_text(path,json.dumps(data))
     return result

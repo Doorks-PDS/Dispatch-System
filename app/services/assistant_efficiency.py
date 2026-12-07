@@ -24,6 +24,13 @@ def record(request,payload,result,seconds):
         if digest in bucket["recent"]:
             return
         bucket["turns"]+=1
+        bucket["recoveries"]=bucket.get("recoveries",0)+int(bool(result.get("dialogue_recovery")))
+        topic=result.get("recovery_topic")
+        if topic in {"ticket","project","details"} and result.get("dialogue_recovery"):
+            topics=bucket.setdefault("recovery_topics",{})
+            topics[topic]=topics.get(topic,0)+1
+        if result.get("tool_loop"):
+            bucket["tool_loops"]=bucket.get("tool_loops",0)+1
         bucket["slow"]+=int(seconds>=10)
         bucket["questions"]+=int(bool(result.get("clarification")))
         bucket["recent"]=(bucket["recent"]+[digest])[-1024:]
@@ -45,4 +52,24 @@ def findings(directory,workspace):
             observation="took at least 10 seconds" if key=="slow" else "opened a clarification card"
             results.append(dict(title=title,workspace=workspace.upper(),count=count,proposal=fix,
                                 evidence=f"{count} of {total} measured turns {observation} over the last 7 days."))
+    repairs=sum(row.get("recoveries",0) for row in recent)
+    if repairs>=2:
+        topics={name:sum(row.get("recovery_topics",{}).get(name,0) for row in recent)
+                for name in ("ticket","project","details")}
+        detail=max(topics,key=topics.get)
+        examples={"ticket":("identifying the visit","Replay a spoken job number followed by a corrected site address. Check the ticket on the resulting form."),
+                  "project":("choosing a project","Interrupt a build handoff and then name the repository. Check the complete original brief reaches that project."),
+                  "details":("collecting a missing field","Interrupt a form, then correct one detail. Check that the other confirmed fields survive.")}
+        label,test=examples[detail]
+        evidence=f"{repairs} turns needed a different question in the last seven days."
+        if topics[detail]:
+            evidence+=f" {topics[detail]} involved {label}."
+        results.append(dict(title="Repeated clarification",workspace=workspace.upper(),count=repairs,evidence=evidence,
+            proposal=(test if topics[detail] else "Replay an ambiguous request on both versions.")+
+                     " Compare turns to completion and the final saved record."))
+    tool_loops=sum(row.get("tool_loops",0) for row in recent)
+    if tool_loops>=2:
+        results.append(dict(title="Repeated tool lookup",workspace=workspace.upper(),count=tool_loops,
+            evidence=f"{tool_loops} turns stopped after identical lookup results.",
+            proposal="Replay the failing lookup. Compare switching bins, searching a reviewed public source, and asking for one distinguishing detail. Verify the final answer and count tool calls."))
     return results

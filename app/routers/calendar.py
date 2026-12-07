@@ -411,6 +411,22 @@ async def upload_job_attachments(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.delete("/jobs/{job_id}/attachment-records/{attachment_id}")
+@router.delete("/jobs/{job_id}/completion/{form_id}/attachment-records/{attachment_id}")
+def remove_attachment(request: Request, job_id: str, attachment_id: UUID, form_id: Optional[str] = None,
+                      x_api_key: Optional[str] = Header(default=None)):
+    from app.services.pds_conversation_tasks import visible_job
+    _require(request, x_api_key)
+    if request.session.get("active_platform") != "pds":
+        raise HTTPException(403, "Open the PDS ticket to remove an attachment.")
+    try:
+        _store(request).remove_attachment(job_id, attachment_id.hex, form_id, editor=editor_fields(request),
+                                          can_edit=lambda job: visible_job(request, job))
+    except KeyError:
+        raise HTTPException(404, "Attachment not found on this ticket.")
+    return {"ok": True}
+
+
 @router.get("/jobs/{job_id}/attachments/{filename}")
 def get_job_attachment(
     request: Request,

@@ -1,4 +1,5 @@
 """Owner-approved weekly publishing schedules, processed independently of chat."""
+from app.services.atlas_settings import setting
 import hashlib
 import json
 import logging
@@ -146,7 +147,7 @@ class Publisher:
         while not self.stop_event.is_set():
             try:
                 process(self.directory)
-                if os.getenv("JESUS_DAILY_RESEARCH",os.getenv("RENDER","false")).lower()=="true" and os.getenv("DOORKS_ASSISTANT_OWNER_ID"):
+                if setting("ATLAS_DAILY_RESEARCH",os.getenv("RENDER","false")).lower()=="true" and os.getenv("DOORKS_ASSISTANT_OWNER_ID"):
                     from app.services.jesus_radar import refresh
                     refresh(self.directory)
             except Exception:

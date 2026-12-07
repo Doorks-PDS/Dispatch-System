@@ -1,4 +1,5 @@
 """Owner-reviewed creative generation and Meta campaign reporting."""
+from app.services.atlas_settings import setting
 import json
 import os
 import re
@@ -13,9 +14,9 @@ from app.services.jesus_studio import require_studio
 
 
 def meta_account():
-    account=os.getenv("JESUS_META_AD_ACCOUNT","").removeprefix("act_")
-    version=os.getenv("JESUS_META_GRAPH_VERSION","")
-    token=os.getenv("JESUS_META_TOKEN","")
+    account=setting("ATLAS_META_AD_ACCOUNT","").removeprefix("act_")
+    version=setting("ATLAS_META_GRAPH_VERSION","")
+    token=setting("ATLAS_META_TOKEN","")
     if not re.fullmatch(r"\d+",account) or not re.fullmatch(r"v\d+\.\d+",version) or not token:
         raise HTTPException(503,"Configure the Meta token, ad account and Graph API version.")
     return account,f"https://graph.facebook.com/{version}/act_{account}",{"Authorization":"Bearer "+token}

@@ -352,6 +352,12 @@ class CalendarStore:
                     job["status"] = normalized
                     changed = True
                 forms = job.get("completion_forms") or []
+                groups = [job, *(f for f in forms if isinstance(f, dict))]
+                for group in groups:
+                    for file in group.get("attachments") or []:
+                        if isinstance(file, dict) and not file.get("attachment_id"):
+                            file["attachment_id"] = uuid.uuid4().hex
+                            changed = True
                 if isinstance(forms, list):
                     for form in forms:
                         if not isinstance(form, dict):
@@ -1500,9 +1506,15 @@ class CalendarStore:
             j.setdefault("attachments", [])
             for (filename, content) in files:
                 safe = filename.replace("/", "_").replace("\\", "_")
+                if not safe or safe in {".", ".."}:
+                    raise ValueError("Choose a file with a filename.")
                 dest = job_dir / safe
+                suffix = 1
+                while dest.exists() or any(f.get("filename") == dest.name for f in j["attachments"]):
+                    suffix += 1
+                    dest = job_dir / f"{Path(safe).stem}-{suffix}{Path(safe).suffix}"
                 dest.write_bytes(content)
-                meta = {"filename": safe, "path": str(dest), "bytes": len(content), "created_at": _now_iso()}
+                meta = {"attachment_id": uuid.uuid4().hex, "filename": dest.name, "path": str(dest), "bytes": len(content), "created_at": _now_iso()}
                 j["attachments"].append(meta)
                 saved_meta.append(meta)
 
@@ -1512,6 +1524,32 @@ class CalendarStore:
             return saved_meta
 
         raise KeyError("Job not found")
+
+    @transactional
+    def remove_attachment(self, job_id, attachment_id, form_id=None, *, editor=None, can_edit):
+        data = self._load()
+        job = next((j for j in data["jobs"] if str(j["id"]) == job_id), None)
+        if not job or not can_edit(job):
+            raise KeyError("Attachment not found")
+        owner = job if form_id is None else next((f for f in job.get("completion_forms", [])
+                                                   if f.get("id") == form_id), None)
+        files = (owner or {}).get("attachments") or []
+        file = next((f for f in files if f.get("attachment_id") == attachment_id), None)
+        if file is None:
+            raise KeyError("Attachment not found")
+        files.remove(file)
+        _touch_job(job, editor)
+        if owner is not job:
+            owner["updated_at"] = job["updated_at"]
+        self._save(data)
+        # Old camera uploads sometimes share a filename and therefore the same file.
+        name = file.get("filename")
+        directory = self.upload_root / job_id
+        directory = directory / "job" if form_id is None else directory / "completion" / form_id
+        if (name and Path(name).name == name and name not in {".", ".."}
+                and directory.resolve().is_relative_to(self.upload_root.resolve())
+                and not any(f.get("filename") == name for f in files)):
+            (directory / name).unlink(missing_ok=True)
 
     @transactional
     def add_completion_attachments(self, job_id: str, form_id: str, files: List[Tuple[str, bytes]], *, upload_key="", editor=None) -> List[Dict[str, Any]]:
@@ -1567,7 +1605,7 @@ class CalendarStore:
                             tmp_path.replace(dest)
                         finally:
                             tmp_path.unlink(missing_ok=True)
-                        prior = {"filename": dest.name, "path": str(dest), "bytes": len(content),
+                        prior = {"attachment_id": uuid.uuid4().hex, "filename": dest.name, "path": str(dest), "bytes": len(content),
                                  "sha256": digest, "created_at": _now_iso()}
                         if upload_key:
                             prior["upload_key"] = upload_key

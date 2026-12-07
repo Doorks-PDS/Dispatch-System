@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from fastapi import HTTPException,Request
+from fastapi import HTTPException
 
 from app.services.assistant_teaching import owner
 from app.services.file_transaction import atomic_write_text,file_transaction
@@ -15,17 +15,18 @@ def scoped(request,assistant,origin):
     platform=allowed(request)
     if not owner(request):
         raise HTTPException(403,"The configured office admin can switch assistants.")
-    target={"Jesus":"sdc","Moses":"pds"}[assistant]
+    target={"Atlas":"sdc","Moses":"pds"}[assistant]
+    if platform != target:
+        raise HTTPException(403,"Switch to the assistant’s business workspace first.")
     uid=request.state.auth_user["id"]
-    conversation=hashlib.sha256(f"{uid}/{platform}/{origin}/{assistant}".encode()).hexdigest()[:32]
-    local=Request({**request.scope,"session":{"active_platform":target,"user_id":uid},
-                   "state":{"auth_user":dict(request.state.auth_user),"auth_role":request.state.auth_role}})
-    return local,conversation
+    archive_name="Jesus" if assistant=="Atlas" else assistant
+    conversation=hashlib.sha256(f"{uid}/{platform}/{origin}/{archive_name}".encode()).hexdigest()[:32]
+    return request,conversation
 
 
 def archive(request,assistant,origin):
     local,key=scoped(request,assistant,origin)
-    if assistant=="Jesus":
+    if assistant=="Atlas":
         return local,key,jesus_threads.root(local)/(key+".json")
     return local,key,Path(local.app.state.data_dir)/"assistant_side_chats"/(key+".json")
 
@@ -38,7 +39,7 @@ def history(request,assistant,origin):
 def respond(request,assistant,origin,message,turn):
     from app.routers.doorks_assistant import _reviewed_chat,Message,MosesTaskContext
     local,key,path=archive(request,assistant,origin)
-    if assistant=="Jesus":
+    if assistant=="Atlas":
         return jesus_threads.respond(local,Message(message=message,saved_thread=key,saved_turn=turn),_reviewed_chat)
     with file_transaction(path):
         chat=json.loads(path.read_text()) if path.exists() else {"turns":[],"version":0}

@@ -75,3 +75,12 @@ body[data-platform=pds] .topbar .brand::before {
 }
 .moses-card-edit .moses-visit-crew{grid-column:1/-1;min-width:0;border:0;padding:0;display:flex;flex-wrap:wrap;gap:.35rem .65rem}
 .moses-card-edit .moses-visit-crew label{display:flex;align-items:center;gap:.3rem}.moses-card-edit .moses-visit-crew input{width:auto}
+
+.moses-card-heading {display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.moses-card-expand {display:inline-grid;place-items:center;min-width:42px;min-height:42px;margin-inline-start:auto;border-radius:.45rem;color:#25574e;font-size:1.3rem;font-weight:700;text-decoration:none}
+.moses-card-expand:hover,.moses-card-expand:focus-visible {background:#eaf2ef}
+.moses-ticket-top .moses-card-expand {flex:none}
+
+.moses-board-group {margin-block:.35rem;padding:.35rem .6rem;border:1px solid #d3ddda;border-radius:.5rem}
+.moses-board-group summary {cursor:pointer;font-weight:650;min-height:32px;align-content:center}
+.moses-board-group li {margin-block:.3rem}

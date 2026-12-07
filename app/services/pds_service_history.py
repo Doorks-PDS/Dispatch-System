@@ -15,7 +15,7 @@ ALIASES = dict(street="st", avenue="ave", road="rd", drive="dr", boulevard="blvd
                properties="property", testing="test", tested="test", tests="test",
                doors="door", openings="opening", installed="install", repaired="repair")
 STOP = set("a an the and or is are was were has have had it its s their that this these those at in on to for from of by our we i me us you they them do did done perform performed go went can could would will please tell show pull up find look what which when where how many much who about approximately roughly around maybe last latest most recent recently previous previously time times visit visits job jobs ticket tickets history service serviced work worked working customer customers location address site jobsite during there here back year years month months ago before over with records record cost price total quoted quote estimate estimates proposal list give ever been out come actually did again send sent amount propertys all my so like again ago please find happened really information prior remember details check see let lookup".split())
-HISTORY = re.compile(r"\b(?:last time|(?:when|where) (?:were we|did we) last|(?:last|recent|previous|latest|past|prior|most recent)\s+(?:\w+\s+){0,2}(?:jobs?|visits?|tickets?|estimate|drop test)|(?:job|service|work|visit) history|(?:when|what|how many|how much)\b.{0,60}\b(?:were we|did we|we (?:were|worked|visited|did|tested|charged|quoted))|(?:year|months?) ago.{0,40}\b(?:job|visit|work))\b",re.I)
+HISTORY = re.compile(r"\b(?:what happened (?:at|with|on|to)|last time|(?:when|where) (?:were we|did we) last|(?:last|recent|previous|latest|past|prior|most recent)\s+(?:\w+\s+){0,2}(?:jobs?|visits?|tickets?|estimate|drop test)|(?:job|service|work|visit) history|(?:when|what|how many|how much)\b.{0,60}\b(?:were we|did we|we (?:were|worked|visited|did|tested|charged|quoted))|(?:year|months?) ago.{0,40}\b(?:job|visit|work))\b",re.I)
 CALLBACK = re.compile(r"\b(?:warranty|call[\s-]?back)\b",re.I)
 FOLLOW = re.compile(r"\b(?:there|that (?:job|ticket|site|visit|estimate)|that one|those doors|for it)\b",re.I)
 FORM_KEYS = ("door_location","door_type","tech_notes","work_performed","recommendations","additional_recommendations","parts_used","parts_required")
@@ -178,6 +178,11 @@ def lookup(request, message, previous, pointer=""):
     from app.services.pds_tax_report import tax_details
     today=office_today()
     query=re.sub(r"\b(?:a|one|two|three|\d+) (?:years?|months?) ago\b"," ",message,flags=re.I)
+    week = re.search(r"\b(last|this|previous|past) week\b", query, re.I)
+    week_start = None
+    if week:
+        week_start = today - timedelta(days=today.weekday() + (0 if week[1].lower()=="this" else 7))
+        query = query[:week.start()] + query[week.end():]
     terms=tokens(query) - STOP
     year=re.search(r"\b(?:in|during) (20\d\d)\b",message,re.I)
     if year:
@@ -219,6 +224,8 @@ def lookup(request, message, previous, pointer=""):
         attached={d.get("filename") or d.get("number"):d for d in candidates if linked(d,j) and (as_day(d.get("date")) or today)<=today}
         primary=as_day(j.get("date") or j.get("scheduled_date"))
         fs=[f for f in forms(j) if (as_day(f.get("date")) or primary or date.max)<=today]
+        if week_start:
+            fs = [f for f in fs if week_start <= (as_day(f.get("date")) or primary or date.min) < week_start + timedelta(days=7)]
         available={**j,"completion_forms":fs,"recommendation_forms":[]}
         if not terms <= tokens(ticket_text(available)+" "+" ".join(doc_text(d) for d in attached.values())):
             continue
@@ -227,6 +234,8 @@ def lookup(request, message, previous, pointer=""):
         relevant=[f for f in work if focus and focus <= tokens(" ".join(str(f.get(k) or "") for k in FORM_KEYS))]
         selected=max(relevant or work,key=lambda f:as_day(f.get("date")) or primary or date.min,default={})
         day=as_day(selected.get("date")) or primary
+        if day and week_start and not week_start <= day < week_start + timedelta(days=7):
+            continue
         if not day or day>today or year and day.year!=int(year[1]):
             continue
         actual=selected.get("work_performed") or selected.get("tech_notes") or j.get("work_performed") or j.get("tech_notes")

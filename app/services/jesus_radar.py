@@ -1,4 +1,5 @@
 """Daily read-only research intake and paired, project-scoped evaluation records."""
+from app.services.atlas_settings import setting
 from functools import lru_cache
 from html.parser import HTMLParser
 import hashlib
@@ -19,6 +20,8 @@ from app.services import jesus_pins
 
 SOURCES={
     "OpenAI SDK":"https://api.github.com/repos/openai/openai-python/releases?per_page=6",
+    "Gemini SDK":"https://api.github.com/repos/googleapis/python-genai/releases?per_page=6",
+    "OpenAI Codex":"https://api.github.com/repos/openai/codex/releases?per_page=6",
     "Claude SDK":"https://api.github.com/repos/anthropics/anthropic-sdk-python/releases?per_page=6",
     "Grok SDK":"https://api.github.com/repos/xai-org/xai-sdk-python/releases?per_page=6",
     "Stanford HELM":"https://api.github.com/repos/stanford-crfm/helm/releases?per_page=6",
@@ -38,7 +41,7 @@ FOUNDATIONS=[
      "https://www.anthropic.com/research/building-effective-agents"),
     ("Evaluation","Replay representative tasks and inspect the final state. For a schedule change, check the saved visit, crew and date.",
      "https://www.anthropic.com/research/demystifying-evals-for-ai-agents"),
-    ("Retrieval","Measure whether Jesus found the right source and whether the answer follows from it. A good citation alone cannot establish both.",
+    ("Retrieval","Measure whether Atlas found the right source and whether the answer follows from it. A good citation alone cannot establish both.",
      "https://aclanthology.org/2024.eacl-demo.16/"),
     ("Coding research","Use fresh, representative fixtures and inspect real diffs. Check that a passing evaluation would catch the failure you care about.",
      "https://openai.com/index/separating-signal-from-noise-coding-evaluations/"),
@@ -99,7 +102,7 @@ class ReleaseText(HTMLParser):
 
 
 def fetch(source,url):
-    with httpx.stream("GET",url,headers={"User-Agent":"SDC-Jesus-Research/1"},timeout=8) as response:
+    with httpx.stream("GET",url,headers={"User-Agent":"SDC-Atlas-Research/1"},timeout=8) as response:
         response.raise_for_status()
         body=bytearray()
         for chunk in response.iter_bytes():
@@ -153,6 +156,8 @@ def refresh(directory,now=None):
                     source_tests = {
                         "Stanford HELM":"Compare current and candidate models on the same project tasks, including a correction and an ambiguous match.",
                         "Datasette":"Inspect the release for a relevant data-handling change and test it on a synthetic catalog before adopting it.",
+                        "Gemini SDK":"Compare a corrected multi-turn tool request against the existing assistant using the same records and expected final state.",
+                        "OpenAI Codex":"Test the release on a small business code change, review the diff and compare time and regression results with the current build path.",
                         "Vega-Lite":"Compare an existing report and a prototype against the same grouped data, totals and labels.",
                     }
                     if name in PDS_SOURCES:
@@ -302,7 +307,7 @@ class DailyIndexWorker:
 
     def start(self):
         import threading
-        enabled=os.getenv("JESUS_DAILY_RESEARCH",os.getenv("RENDER","false")).lower()=="true"
+        enabled=setting("ATLAS_DAILY_RESEARCH",os.getenv("RENDER","false")).lower()=="true"
         if not enabled or os.getenv("DOORKS_ASSISTANT_OWNER_ID"):
             return
         self.stop_event.clear()
