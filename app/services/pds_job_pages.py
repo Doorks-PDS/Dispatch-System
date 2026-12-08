@@ -60,6 +60,8 @@ def card(job, *, board=False):
               "invoice_no", "po_number", "po_no", "quote_assigned_to", "sent_quote_number", "qb_documents")
     item = {key: job[key] for key in fields if job.get(key)}
     if board:
+        if job.get("status")=="Complete/Quote":
+            item["invoice_assigned_to"]=invoice_owner(job)
         item["pending_documents"] = pending_documents(job)
         if job.get("status") in ("Complete", "Complete/Quote", "Done"):
             item["completion_forms"] = [

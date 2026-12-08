@@ -77,3 +77,23 @@ def test_sent_reference_is_independent_and_stale_edits_conflict(ctx):
     with pytest.raises(HTTPException) as conflict:
         paperwork.edit_quote(job["id"],change,request)
     assert conflict.value.status_code == 409
+
+
+def test_combined_owner_edits_are_atomic_and_respect_office_roles(ctx):
+    request, job = ctx
+    store = request.app.state.calendar_store
+    store.update_job(job["id"], {"status":"Complete/Quote", "sent_quote_number":"SENT-OLD"})
+    edit = paperwork.QuoteQuickEdit(previous_status="Complete/Quote", previous_owner="", previous_number="",
+                                    previous_invoice_owner="", employee_id="j", invoice_employee_id="j")
+    request.state.auth_role="lead"
+    with pytest.raises(HTTPException) as forbidden:
+        paperwork.edit_quote(job["id"],edit,request)
+    assert forbidden.value.status_code==403 and not store.get_job(job["id"]).get("quote_assigned_to")
+    request.state.auth_role="office_admin"
+    paperwork.edit_quote(job["id"],edit,request)
+    old = store.get_job(job["id"])
+    assert (old["quote_assigned_to"],old["invoice_assigned_to"],old["sent_quote_number"])==("Jason Office","Jason Office","SENT-OLD")
+    stale = edit.model_copy(update={"previous_owner":"Jason Office","employee_id":"","invoice_employee_id":""})
+    with pytest.raises(HTTPException) as conflict:
+        paperwork.edit_quote(job["id"],stale,request)
+    assert conflict.value.status_code==409 and store.get_job(job["id"])==old

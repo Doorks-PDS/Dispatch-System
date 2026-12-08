@@ -96,3 +96,23 @@ def test_missing_ap_returns_saved_number_without_sending_or_creating_twice(invoi
     first,again=run(),run()
     assert again==first and first["needs_recipient"] and first["number"]
     assert len(req.app.state.documents_store.list_indexed_documents())==1 and not board.mail._load(board.mail._file(req))
+
+
+def test_email_receipt_is_reversible_and_old_upload_receipts_keep_their_channel(invoice):
+    import json
+    req, job = invoice
+    doc = req.app.state.documents_store.create_pdf("invoice",dict(job_id=job["id"],customer=job["customer"],work="Service"))
+    args = (req,"invoice",doc["number"])
+    version = board.upload_status(*args)["version"]
+    board.record_upload(*args,version,True,"email")
+    assert board.upload_status(*args)==dict(version=version,uploaded=False,method="email")
+    with pytest.raises(HTTPException) as stale:
+        board.record_upload(*args,version,False,"upload")
+    assert stale.value.status_code==409
+    board.record_upload(*args,version,False,"email")
+    assert not board.upload_status(*args)["method"]
+    path=board.upload_log(req)
+    path.write_text(json.dumps({"invoice/"+doc["number"]:[dict(version=version,uploaded=True,by="Legacy operator")]}))
+    assert board.upload_status(*args)==dict(version=version,uploaded=True,method="upload")
+    board.record_upload(*args,version,False)
+    assert not board.upload_status(*args)["uploaded"]

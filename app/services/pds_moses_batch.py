@@ -130,10 +130,12 @@ def upload_status(request, kind, number):
         raise HTTPException(409, "Choose a unique saved PDS document.")
     version = signature(matches[0])
     events = read_packet(upload_log(request)).get(kind + "/" + number, [])
-    return {"version": version, "uploaded": bool(events and events[-1]["version"]==version and events[-1]["uploaded"])}
+    event = events[-1] if events and events[-1]["version"]==version and events[-1]["uploaded"] else {}
+    method = event.get("method","upload") if event else ""
+    return {"version":version,"uploaded":method=="upload","method":method}
 
 
-def record_upload(request, kind, number, version, uploaded):
+def record_upload(request, kind, number, version, uploaded, method="upload"):
     guard(request, True)
     store = request.app.state.documents_store
     path = upload_log(request)
@@ -143,11 +145,13 @@ def record_upload(request, kind, number, version, uploaded):
             raise HTTPException(409, "This document changed. Reopen the saved version.")
         log = read_packet(path)
         events = log.setdefault(kind + "/" + number, [])
-        if status["uploaded"] != uploaded:
-            events.append(dict(version=version, uploaded=uploaded, by=actor(request), at=mail._now()))
+        if status["method"] and status["method"]!=method:
+            raise HTTPException(409,"The handoff changed. Refresh the board.")
+        if bool(status["method"]) != uploaded:
+            events.append(dict(version=version, uploaded=uploaded, method=method, by=actor(request), at=mail._now()))
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(path, json.dumps(log))
-    return {"uploaded": uploaded}
+    return {"uploaded": uploaded and method=="upload", "method": method if uploaded else ""}
 
 
 def rows(request, saved=False):
@@ -158,7 +162,8 @@ def rows(request, saved=False):
         events = uploads.get(doc["type"] + "/" + doc["number"], [])
         version = signature(doc)
         receipt = events[-1] if events and events[-1]["version"]==version and events[-1]["uploaded"] else {}
-        return dict(upload_version=version, upload_receipt=receipt)
+        bucket="Marked emailed" if receipt.get("method")=="email" else "Marked uploaded"
+        return dict(upload_version=version, upload_receipt=receipt, receipt_bucket=bucket if receipt else "")
 
     overrides = customer_delivery.read(customer_delivery.path(request))
     with closing(queue.connection(request)) as db:
@@ -166,6 +171,10 @@ def rows(request, saved=False):
     result, accounts = [], {}
     crm=getattr(request.app.state,"crm_store",None)
     customers=crm.list_customers() if crm else []
+    def uses_portal(record,kind,linked_id=""):
+        cid=record.get("customer_id") or linked_id or account_candidate(record,customers)
+        return bool(overrides.get(cid,{}).get(kind,customer_delivery.defaults(record.get("customer"))[kind]))
+
     supplier_needs = {}
     if request.state.auth_role in {"office","office_admin"}:
         supplier_needs = {r["id"]:r["needs"] for r in pricing_flags.queue(request)["items"]}
@@ -221,7 +230,6 @@ def rows(request, saved=False):
                             (("tech_notes","technician_notes","work_performed") if kind=="invoice" else
                              ("recommendations","additional_recommendations","parts_required","tech_notes")))
             if kind=="estimate" and has_scope(str(job.get("recommendations") or "").strip()): has_notes=True
-            upload = {**customer_delivery.defaults(job.get("customer")) ,**overrides.get(billing_id,{})}.get(kind)
             estimate_sources = {e["number"]:signature(e) for e in links[ident,"estimate"]} if kind=="invoice" else {}
             source_docs = unsent + ([None] if not unsent or multi and plan["saved"] < plan["required"] else [])
             for doc in source_docs:
@@ -230,6 +238,9 @@ def rows(request, saved=False):
                 if archive_only and doc and kind=="estimate" and doc["number"]==job.get("sent_quote_number"):
                     continue
                 handoff = upload_fields(doc) if doc else {}
+                delivery_record = doc if doc and (doc.get("customer_id") or doc.get("customer")) else job
+                same_customer = not doc or not doc.get("customer") or str(doc["customer"]).strip().casefold()==str(job.get("customer","")).strip().casefold()
+                upload=uses_portal(delivery_record,kind,cid if same_customer else "")
                 uploaded = bool(handoff.get("upload_receipt"))
                 if uploaded and not saved:
                     continue
@@ -253,7 +264,7 @@ def rows(request, saved=False):
                 phase = "Saved document" if doc else "Needs field notes" if not has_notes and not packet else "Needs review" if issues else "Draft ready" if packet else "To prepare"
                 deferred=bool(packet.get("deferred") and not doc)
                 if deferred: phase="Set aside"
-                if uploaded: phase="Marked uploaded"
+                if uploaded: phase=handoff["receipt_bucket"]
                 rev = signature([estimate_sources,key,number,doc,packet,accounts[cid],bool(upload),multi,needs,job.get("quote_assigned_to"),job.get("invoice_assigned_to")])
                 result.append(dict(job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
                     address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
@@ -280,7 +291,7 @@ def rows(request, saved=False):
             result.append(dict(**handoff,kind=kind,number=number,job_id="",job_number=doc.get("job_number",""),
                 customer=doc.get("customer",""),address=doc.get("service_address",""),
                 customer_po=doc.get("po_number",""),prepared_by=doc.get("completed_by",""),updated_at=doc.get("updated_at"),
-                archive_only=True,bucket="Marked uploaded" if handoff["upload_receipt"] else "Saved document",scope=doc.get("work",""),parts=material_summary(doc),
+                upload=uses_portal(doc,kind),archive_only=True,bucket=handoff["receipt_bucket"] or "Saved document",scope=doc.get("work",""),parts=material_summary(doc),
                 issues=[],draft=False,email_ready=False,qb=False))
     return sorted(result,key=lambda r:(r["kind"],r["customer"] or "",r["job_number"] or "",r["number"]))
 

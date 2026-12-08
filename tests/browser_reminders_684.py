@@ -23,8 +23,12 @@ def check(base,chrome,screenshots):
         p=ctx.new_page();p.set_default_timeout(6500);p.goto(base+'/ui')
         def accounting():
             p.locator('#navAccounting').click()
-            p.get_by_label('Office PIN').fill('1234')
-            p.get_by_role('button',name='Unlock',exact=True).click()
+            pin=p.get_by_label('Office PIN')
+            hub=p.locator('#pdsAcctHubCards')
+            expect(pin.or_(hub)).to_be_visible()
+            if pin.is_visible():
+                pin.fill('1234')
+                p.get_by_role('button',name='Unlock',exact=True).click()
             p.get_by_role('button',name='Accounts Receivable',exact=False).last.click()
         accounting()
         def toggle(number,name):

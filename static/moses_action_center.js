@@ -384,7 +384,7 @@
             section.dataset.mosesTab='review';
             section.append(text('strong','Ready for Review ('+(review.count||0)+')'));
             const inside=document.createElement('div');inside.style.cssText='display:grid;gap:10px';
-            for(const doc of (review.items||[]).slice(0,30)){
+            for(const doc of (review.items||[])){
               const card=document.createElement('article');card.className='moses-center-card';
               card.dataset.mosesSearch=[doc.ready_label,doc.number,doc.job_number,doc.to].join(' ').toLowerCase();
               card.append(text('strong',(doc.ready_label||'Ready for Review')+' · '+doc.number));

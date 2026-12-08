@@ -256,3 +256,33 @@ def test_concurrent_first_office_login_uses_one_guard_database(ctx):
         login_guard.check(request,"office-account-"+str(i))
     with ThreadPoolExecutor(8) as workers:
         list(workers.map(check,range(8)))
+
+
+@pytest.mark.parametrize("business,correction", [
+    ("repair business", "No, I meant"), ("retail shop", "What I meant was"),
+    ("cabinet shop", "Sorry, I meant"), ("salon", "I actually meant"),
+])
+def test_owner_can_correct_restore_and_back_out_of_handoff(req, monkeypatch, business, correction):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("JESUS_CLIENT_REPOSITORIES", '{"sample":"example/sample"}')
+    never_dispatch = Mock(side_effect=AssertionError("Unexpected external handoff"))
+    monkeypatch.setattr(assistant_teaching, "dispatch", never_dispatch)
+    thread = uuid4().hex
+    send = studio_chat(req, thread)
+    start = "Plan software for a "+business
+    send(start)
+    initial = "Add a document register"
+    send(initial)
+    send(correction+" a payroll register with effective dates")
+    brief = history(req, thread)["business_design"]
+    assert brief["requirements"] == [start, "a payroll register with effective dates"]
+    assert "closed period" in brief["design"]
+    assert "Which connected project" in send("Hand this off")["answer"]
+    send("Go back one step")
+    assert not history(req, thread)["business_design"]["choosing"]
+    restore = send("Undo the last change")["answer"]
+    assert initial in restore and "payroll register" not in restore
+    assert history(req, thread)["business_design"]["requirements"] == [start, initial]
+    send("Scratch that")
+    assert history(req, thread)["business_design"]["requirements"] == [start]
+    never_dispatch.assert_not_called()

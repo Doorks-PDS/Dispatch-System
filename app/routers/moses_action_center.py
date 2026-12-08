@@ -130,6 +130,7 @@ def billing_tickets(request: Request, saved: bool = False):
 class BoardUpload(BaseModel):
     version: str = Field(pattern=r"^[a-f0-9]{64}$")
     uploaded: bool
+    method: Literal["upload","email"] = "upload"
 
 
 @router.get('/pds/billing-board/{kind}/documents/{number}/upload-status')
@@ -139,7 +140,7 @@ def get_board_upload(kind: Literal["estimate","invoice"], number: str, request: 
 
 @router.post('/pds/billing-board/{kind}/documents/{number}/upload-status')
 def board_upload(kind: Literal["estimate","invoice"], number: str, payload: BoardUpload, request: Request):
-    return billing_board.record_upload(request,kind,number,payload.version,payload.uploaded)
+    return billing_board.record_upload(request,kind,number,payload.version,payload.uploaded,payload.method)
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/prepare')

@@ -65,3 +65,19 @@ body[data-platform="pds"]:has(.overlay #part_lookup,.overlay #upoPartNew) .moses
 .pds-pricing-state {padding:3px 8px;border-radius:8px;background:#fff0d9;color:#7b4215;font-size:.8rem;font-weight:650}
 .pds-supplier-ticket footer .btn {width:auto}
 @media(max-width:520px){.pds-flow-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.pds-flow-filter .pill{white-space:normal}}
+
+.pds-flow-filters .pds-flow-filter {display:grid;grid-template-columns:minmax(0,1fr) auto;text-align:left;align-content:center}
+.pds-flow-filters .pds-flow-filter>.badge {position:static;inset:auto;transform:none;margin:0;justify-self:end;min-width:2ch;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pds-flow-filter>.pill {display:block;padding-inline:7px;min-width:0;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;line-height:1.2;justify-self:start}
+.pds-flow-filter .pds-filter-review {color:#27516c;border:1px solid #b6cfdf;background:#edf4f8}
+.pds-flow-filter .pds-filter-supplier {color:#76501a;border:1px solid #dbc59b;background:#faf1df}
+.pds-supplier-history {border-top:1px solid #d8e0e3;padding-top:10px}
+.pds-supplier-history>summary {cursor:pointer;font-weight:650}
+.pds-supplier-history[open]>article {margin-top:8px}
+.pds-quote-actions .pds-quote-quick-edit {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),14rem));align-items:end;gap:.6rem;padding:.4rem 0}
+.pds-quote-actions .pds-quote-quick-edit label {width:auto}
+.pds-quote-actions .pds-quote-quick-edit button {justify-self:start}
+@media(max-width:520px){.pds-quote-actions .pds-quote-quick-edit{grid-template-columns:minmax(0,1fr)}.pds-quote-quick-edit .input{max-width:none}}
+@media(max-width:900px) and (pointer:coarse){
+  #loginBody input.input,.pds-quote-quick-edit select.input,.moses-queue-layout input[type=search],.moses-queue-layout select,#pdsMosesWorkQueue input[type=search],body .topbar .platform-select-shell select.platform-select {font-size:16px!important}
+}

@@ -1073,6 +1073,7 @@ class CalendarStore:
                 elif k == "invoice_assigned_to":
                     j[k] = str(payload[k] or "").strip()
                     j.pop("invoice_assignee",None)
+                    j.pop("office_assigned_to",None)
                 elif k == "technician_notes":
                     j[k] = dict(payload[k])
                 elif k == "schedule_visits":

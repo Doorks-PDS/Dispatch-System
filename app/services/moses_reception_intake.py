@@ -76,6 +76,11 @@ EDIT_FIELD = re.compile(r"(?:^|[,;]\s*|\s+and\s+)(?:(?:actually|sorry|correction
                         r"(?:(?:change|set|update|correct)\s+)?(?:the |our |their )?("+EDIT_LABEL+r")"
                         r"\s+(?:is(?: now)?|should be|to|will be)\s+", re.I)
 
+REVISIT = re.compile(r"(?:(?:wait|actually|sorry|no|please)[, ]+)*(?:(?:can|could) we )?(?:go back to|revisit|correct|change) (?:the |that )?(address|jobsite address|customer name|contact|phone|email|job description)[?.! ]*", re.I)
+REVISIT_FIELDS = {"address":"address", "jobsite address":"address", "customer name":"customer", "contact":"contact",
+                  "phone":"phone", "email":"email", "job description":"job_notes"}
+
+
 def correction(message):
     matches = list(EDIT_FIELD.finditer(message))
     if not matches or matches[0].start() or re.search(r"\b(?:job|ticket)\s*#?\s*(?:\d{4}-\d+|\d{6})\b", message, re.I):
@@ -127,6 +132,10 @@ def advance(request, task, message, confirm):
     from app.services.pds_conversation_tasks import YES
     if YES.fullmatch(message) and task.get("wait"):
         return task.get("last_question") or "Please give the missing ticket detail."
+    revisit = REVISIT.fullmatch(message)
+    if revisit:
+        label = revisit[1].lower()
+        return ask(task, REVISIT_FIELDS[label], "What "+label+" should I use?")
     day = explicit_visit_date(message)
     if day:
         fields["date"] = task["explicit_visit_date"] = day
@@ -170,9 +179,9 @@ def advance(request, task, message, confirm):
     if message and not new and not COMMAND.match(message) and not day and (
             task.get("review") or waiting=="correction") and not re.fullmatch(r"(?:review|repeat|show)(?: it| the ticket)?[.!?]*",message,re.I):
         return ask(task,"correction","Which detail should I change? For example, say “the address is 68 Main Street” or “the contact is Dana.” Say “review the ticket” to see it again.")
-    if waiting in NEEDED and not new and not COMMAND.match(message):
+    if waiting in REVISIT_FIELDS.values() and not new and not COMMAND.match(message):
         if re.match(r"^(?:actually|correction|change|set|update)\b", message, re.I) and not correction(message):
-            question = "What needs service?" if waiting == "job_notes" else "What is "+NEEDED[waiting]+"?"
+            question = "What needs service?" if waiting == "job_notes" else "What is "+NEEDED.get(waiting, "the "+waiting)+"?"
             return ask(task, waiting, question+" You can also say “the address is” or “the contact is” followed by the correction.")
         new={waiting:message.strip()}
     if not new and message and getattr(request.app.state,"crm_store",None):

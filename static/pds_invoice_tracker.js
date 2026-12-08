@@ -44,7 +44,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     const tools=el('div','','qbh-toolbar');
     const reminders=window.pdsReminderSwitch('Automatic invoice reminders',data.enabled,value=>change('reminders',value));
     reminders.title='Automatic invoice reminders run at 7:00 AM Pacific';
-    const receiving=window.pdsReminderSwitch('Sync fully received POs to QuickBooks',data.receiving,value=>change('receiving',value));
+    const receiving=window.pdsReminderSwitch('Create QuickBooks item receipts for fully received POs',data.receiving,value=>change('receiving',value));
     for(const control of [reminders,receiving])control.querySelector('input').disabled=!data.connected;
     if(fixedMode!=='po')tools.append(reminders);
     if(fixedMode!=='invoice')tools.append(receiving);

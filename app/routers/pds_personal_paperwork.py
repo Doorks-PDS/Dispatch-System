@@ -121,6 +121,8 @@ class QuoteQuickEdit(BaseModel):
     previous_status: str = Field(max_length=80)
     previous_owner: str = Field(max_length=240)
     previous_number: str = Field(max_length=240)
+    previous_invoice_owner: str | None = Field(default=None, max_length=240)
+    invoice_employee_id: str | None = Field(default=None, max_length=160)
     previous_sent_number: str | None = Field(default=None, max_length=240)
     sent_quote_number: str | None = Field(default=None, max_length=240)
     employee_id: str | None = Field(default=None, max_length=160)
@@ -136,16 +138,21 @@ def edit_quote(job_id: str, data: QuoteQuickEdit, request: Request):
     _, role = _identity(request)
     require_job_author(role)
     changes = {}
+    if data.invoice_employee_id is not None and role not in {"office","office_admin"}:
+        raise HTTPException(403,"Office access required to assign invoice work.")
+    roster = _people(request) if data.employee_id or data.invoice_employee_id else []
+    def assignee(identifier):
+        if not identifier:
+            return ""
+        person = next((p for p in roster if p.get("id") == identifier and
+                       p.get("role") in {"office_admin","office","hybrid","lead"}), None)
+        if not person:
+            raise HTTPException(422,"Choose a current office, lead or hybrid employee.")
+        return person["name"] if sum(p["name"].casefold() == person["name"].casefold() for p in roster) == 1 else person["id"]
     if data.employee_id is not None:
-        name = ""
-        if data.employee_id:
-            roster = _people(request)
-            person = next((p for p in roster if p.get("id") == data.employee_id and
-                           p.get("role") in {"office_admin", "office", "hybrid", "lead"}), None)
-            if not person:
-                raise HTTPException(422, "Choose a current estimator.")
-            name = person["name"] if sum(p["name"].casefold() == person["name"].casefold() for p in roster) == 1 else person["id"]
-        changes["quote_assigned_to"] = name
+        changes["quote_assigned_to"] = assignee(data.employee_id)
+    if data.invoice_employee_id is not None:
+        changes["invoice_assigned_to"] = assignee(data.invoice_employee_id)
     if data.sent_quote_number is not None:
         changes["sent_quote_number"] = data.sent_quote_number.strip()
     if data.estimate_number is not None:
@@ -159,12 +166,16 @@ def edit_quote(job_id: str, data: QuoteQuickEdit, request: Request):
         job = store.get_job(job_id)
         if not job:
             raise HTTPException(404, "Job no longer exists.")
+        if data.invoice_employee_id is not None:
+            from app.services.pds_quote_followup import invoice_owner
+            if job.get("status") != "Complete/Quote" or data.previous_invoice_owner != invoice_owner(job):
+                raise HTTPException(409,"Invoice assignment changed. Reopen the ticket.")
         if data.sent_quote_number is not None and data.previous_sent_number != (job.get("sent_quote_number") or ""):
-            raise HTTPException(409, "The sent quote changed. Reopen Quick edit.")
+            raise HTTPException(409, "The sent quote changed. Reopen the ticket.")
         if (job.get("status") not in {"Quote", "Complete/Quote", "To Be Quoted"} or
                 (job.get("status"), job.get("quote_assigned_to") or "", job.get("estimate_number") or "") !=
                 (data.previous_status, data.previous_owner, data.previous_number)):
-            raise HTTPException(409, "The quote changed. Reopen Quick edit.")
+            raise HTTPException(409, "The quote changed. Reopen the ticket.")
         if changes:
             store.update_job(job_id, {**changes, **editor_fields(request)})
     return {"ok": True}

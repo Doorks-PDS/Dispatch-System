@@ -15,7 +15,7 @@
   function draftCount(board,kind){
     if(!board)return null;
     const matches=r=>billable(r)&&(!kind||r.kind===kind);
-    return board.rows.filter(r=>matches(r)&&r.bucket!=='Marked uploaded'&&(r.draft||r.number)).length+
+    return board.rows.filter(r=>matches(r)&&!r.upload_receipt?.uploaded&&(r.draft||r.number)).length+
       (board.other_drafts||[]).filter(matches).length;
   }
   function confirmJobs(kind,rows,section){
@@ -145,9 +145,9 @@
       for(const {box} of choices)box.onchange=()=>{send.disabled=!choices.some(c=>c.box.checked);};
       feedback.append(send,cancel);
     }
-    for(const bucket of ['Draft ready','Needs review','To prepare','Needs field notes','Set aside','Saved document','Marked uploaded']){
+    for(const bucket of ['Draft ready','Needs review','To prepare','Needs field notes','Set aside','Saved document','Marked uploaded','Marked emailed']){
       const group=rows.filter(r=>r.bucket===bucket);if(!group.length)continue;
-      const folded=['Saved document','Marked uploaded'].includes(bucket);
+      const folded=['Saved document','Marked uploaded','Marked emailed'].includes(bucket);
       const bin=el(folded?'details':'section',null,'moses-work-bin');
       const label=bucket==='Saved document'?'Saved documents':bucket;
       bin.append(el(folded?'summary':'h4',label+' ('+group.length+')'));section.append(bin);if(folded)bin.addEventListener('toggle',controls);
@@ -218,12 +218,16 @@
         if(row.upload)card.append(el('small','Customer portal upload','billing-board-flag'));
         const actions=el('div',null,'moses-center-actions');
         actions.append(button(row.deferred?'Resume draft':row.number?'Edit '+row.number:'Open '+kind,open));
-        if(row.upload_receipt?.by)card.append(el('small','Marked uploaded by '+row.upload_receipt.by+' · '+stamp(row.upload_receipt.at).replace(/^Updated /,''),'hint'));
+        const receipt=row.upload_receipt, recorded=Boolean(receipt?.uploaded);
+        const method=recorded?(receipt.method||'upload'):(row.upload?'upload':'email');
+        const past=method==='upload'?'uploaded':'emailed';
+        if(receipt?.by)card.append(el('small','Marked '+past+' by '+receipt.by+' · '+stamp(receipt.at).replace(/^Updated /,''),'hint'));
         if(board.can_prepare && row.number && row.upload_version){
-          const uploaded=bucket==='Marked uploaded';
-          actions.append(button(uploaded?'Return to saved documents':'Mark already uploaded',async()=>{
-            if(!confirm((uploaded?'Return '+row.number+' to saved documents?':'Confirm '+row.number+' was already uploaded or handed off elsewhere?')))return;
-            try{await api(base+'/'+kind+'/documents/'+encodeURIComponent(row.number)+'/upload-status',{version:row.upload_version,uploaded:!uploaded});await reload();}
+          actions.append(button(recorded?'Return to saved documents':'Mark already '+past,async()=>{
+            const question=recorded?'Return '+row.number+' to saved documents?':'Confirm '+row.number+' was already '+past+' to the customer'+(method==='upload'?' portal':'')+'?';
+            if(!confirm(question))return;
+            try{await api(base+'/'+kind+'/documents/'+encodeURIComponent(row.number)+'/upload-status',
+              {version:row.upload_version,uploaded:!recorded,method});await reload();}
             catch(error){msg.textContent=error.message;}
           }));
         }

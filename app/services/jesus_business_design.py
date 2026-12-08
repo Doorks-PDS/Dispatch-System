@@ -19,6 +19,17 @@ HANDOFF = re.compile(r"^(?:(?:okay|yes|please|go ahead and)[, ]+)*(?:hand (?:it|
                      r"prepare (?:the |a )?(?:coding|build|development) (?:handoff|request)|"
                      r"build (?:it|this|that)(?: now)?|start (?:the )?build)"
                      r"(?: (?:to|for|in|on) (?:project )?([\w-]+))?[.!? ]*$",re.I)
+# Corrections apply to the latest edit in this private project brief.
+BACK = re.compile(r"(?:please )?(?:go back(?: one step)?|back up(?: one step)?|undo (?:that|the last (?:edit|change|requirement))|scratch (?:that|the last (?:edit|change)))[.!? ]*", re.I)
+RESTATE = re.compile(r"^(?:(?:wait|sorry|actually|no|nope)[, ]+)*(?:I (?:actually )?meant(?: to say)?|what I meant was)[,: ]+(.+)", re.I | re.S)
+BUILD_CHECKS = (
+    (r"document|invoice|quot(?:e|ing)|numbering", "Open two drafts, discard one and save the other. Reopen the saved document and verify its identity and number. Retry the save and check for duplicates."),
+    (r"payroll|wage|salary|accrual|rate history", "Change a rate with an effective date and a reason. Compare a prior closed period with the next period and verify the audit entry."),
+    (r"customer|accounting|quickbooks|billing", "Use one billing customer with two jobsites. Reopen both jobs and verify the saved customer link and each site's own address."),
+    (r"screen|panel|mobile|tablet", "Open a child panel on desktop and phone. Close it and check that the parent returns to the same record with its edits intact."),
+    (r"deploy|release|rollout", "Exercise the workflow on isolated records, record the tested revision and check the live revision and entry screen after release."),
+)
+
 SUGGESTIONS = [
     (r"appointment|salon|barber|booking", "Start with one booking. Track the customer, service, available staff, appointment, cancellation and payment. Test two people requesting the same slot."),
     (r"repair|service company|door|hvac|plumb|dispatch|field service", "Trace one service request from intake through dispatch, the technician’s completion notes and invoice review. Link the site, visit and documents to one job. Test a return visit and a corrected completion."),
@@ -30,6 +41,7 @@ SUGGESTIONS = [
 def compose(brief):
     """Only the owner's project requirements enter the provider prompt."""
     inputs = "\n".join(f"{i}. {line}" for i,line in enumerate(brief["requirements"],1))
+    checks = [check for pattern, check in BUILD_CHECKS if re.search(pattern, inputs, re.I)][:2]
     key = os.getenv("OPENAI_API_KEY","").strip()
     if key:
         from app.routers.doorks_assistant import _request_model, _model_answer
@@ -44,7 +56,7 @@ def compose(brief):
                 "users and records, a relevant marketing or technical reference link between records if requested, "
                 "If the owner wants an operating assistant, specify which queue it reads, which drafts it prepares, which role acts, and what receipt proves completion. Include needed integrations, acceptance tests and one open decision. Preserve exclusions. Separate requested features "
                 "from suggested ones. Never imply that implementation, deployment or provider verification already happened."),
-                input=inputs+"\n\nReference guidance for design only:\n"+json.dumps(working_notes,ensure_ascii=False),max_output_tokens=800),key)
+                input=inputs+"\n\nRelevant workflow checks:\n"+"\n".join(checks)+"\n\nReference guidance for design only:\n"+json.dumps(working_notes,ensure_ascii=False),max_output_tokens=800),key)
             body = _model_answer(result).strip()
             if body:
                 return body[:6000]
@@ -58,7 +70,7 @@ def compose(brief):
     if any(re.search(r"\b(?:operator|assistant|butler|run the business|moses)\b",s,re.I) for s in brief["requirements"]):
         operator = "\n\n**Business assistant**\nGive it the selected workflow’s live queue and linked records. It should explain the next step, prepare it for the right employee, and recognize the saved receipt on a retry."
     return ("**Suggested first workflow**\n"+suggestion+"\n\n**Acceptance test**\nHave one person start the work "
-            "and another finish it. Reopen it, correct a detail and retry the last step. Check the saved record and resulting document for duplicates."+operator)
+            "and another finish it. "+(" ".join(checks) if checks else "Reopen it, correct a detail and retry the last step. Check the saved record for duplicates.")+operator)
 
 
 def document(brief):
@@ -80,6 +92,23 @@ def handle(request, payload):
     text = payload.message.strip()
     norm = text.casefold().strip(" .!?")
     brief = getattr(request.state,"business_design",None) or {}
+    back = bool(brief and BACK.fullmatch(text))
+    restated = RESTATE.fullmatch(text) if brief else None
+    if brief.get("choosing") and (back or norm in {"cancel", "never mind", "keep it here", "back to the plan"}):
+        request.state.business_design = dict(brief, choosing=False)
+        return "Back to your working brief. Which requirement would you like to change?"
+    if back:
+        if len(brief["requirements"]) == 1:
+            return "This is the original brief. What would you like to change?"
+        requirements = brief["requirements"][:-1]
+        reversals = list(brief.get("reversals", []))
+        replaced = reversals.pop() if reversals else None
+        if replaced is not None:
+            requirements.append(replaced)
+        updated = dict(brief, requirements=requirements, reversals=reversals, choosing=False, awaiting_workflow=False)
+        updated["design"] = compose(updated)
+        request.state.business_design = updated
+        return "I removed the last requirement.\n\n"+document(updated)
     if brief and (HANDOFF.fullmatch(text) or brief.get("choosing")):
         match = HANDOFF.fullmatch(text)
         requested = (match[1] or "").casefold() if match else re.sub(r"^(?:use |for )?(?:project )?","",norm)
@@ -97,14 +126,11 @@ def handle(request, payload):
                 "Respect later corrections and include its acceptance tests.", project=requested,draft=draft)
             request.state.business_design = dict(brief,choosing=False)
             return result
-        if norm in {"cancel", "never mind", "keep it here"}:
-            request.state.business_design = dict(brief,choosing=False)
-            return "The brief is saved in this conversation."
     if brief and norm in {"show the brief","show the plan","where did we leave off","recap the plan","read it back","what have we decided"}:
         return document(brief)
     # Capture design requests; keep existing direct code-change commands and operational actions intact.
     new = bool(PLAN.search(text)) and not re.match(r"^(?:how (?:do|can) i|what is|why)\b",text,re.I)
-    edit = bool(brief and EDIT.search(text)) and not re.match(r"^use project\b",text,re.I)
+    edit = bool(brief and (restated or EDIT.search(text))) and not re.match(r"^use project\b",text,re.I)
     if not new and not edit and brief.get("awaiting_workflow"):
         # A process description answers the last design question. Ordinary chat and tool commands still route normally.
         edit = bool(re.search(r"\b(?:dispatcher|technician|tech|customer|client|staff|employee|manager|user|"
@@ -114,13 +140,23 @@ def handle(request, payload):
     if not (new or edit):
         return None
     reqs = [] if not brief or (new and not edit) else list(brief["requirements"])
+    reversals = list(brief.get("reversals", [])) if edit else []
+    replaced = None
+    if restated:
+        text = restated[1].strip()
+        if len(reqs) > 1:
+            replaced = reqs.pop()
     reqs.append(text)
     if sum(len(s.encode()) for s in reqs)>13500:
         return "This brief has reached its handoff length. Split the next workflow into a new conversation."
-    updated = {"requirements":reqs,"choosing":False}
+    if edit:
+        reversals.append(replaced)
+    updated = {"requirements":reqs,"choosing":False,"reversals":reversals[-12:]}
     updated["design"] = compose(updated)
     request.state.business_design = updated
     prefix = "I added your revision to the brief." if edit else "I started a business software brief."
+    if restated:
+        prefix = "I updated the requirement in your brief."
     next_question = "" if edit or os.getenv("OPENAI_API_KEY","").strip() else "\n\nWhich part should your first user be able to finish from start to finish?"
     updated["awaiting_workflow"] = bool(next_question)
     return prefix+"\n\n"+updated["design"]+("\n\nLatest requirement: "+text if edit else next_question)

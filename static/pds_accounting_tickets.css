@@ -36,3 +36,28 @@
 .pds-report-tile small{display:block;color:#526358}
 .pds-period-modes{display:flex;flex-wrap:wrap;gap:.25rem}
 .pds-period-modes button[aria-pressed=true]{background:#e8f0ed;border-color:#91aea0;color:#224537}
+
+.pds-accounting-nav {
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid #dce3e6;
+  border-radius: 12px;
+  background: #f6f8f9;
+}
+.pds-accounting-nav button { border-radius: 8px; border: 1px solid transparent; }
+.pds-accounting-nav button[aria-current=page] { background: #fff; border-color: #e5ad85; color: #843708; }
+.pds-accounting-section, .pds-accounting-nav ~ #acct_content { width: 100%; box-sizing: border-box; min-width: 0; }
+.pds-accounting-header h2 { font-size: 1.25rem; line-height: 1.3; margin: 0; }
+.pds-accounting-header .hint { margin: .35rem 0 0; }
+.pds-accounting-nav ~ .pds-report-period,
+.pds-ledger-filters > div:first-child { border-radius: 10px; background: #f5f8f6; padding: 10px 12px; }
+.pds-stock-views { border-bottom: 1px solid #dce3e6; padding-bottom: 10px; }
+.pds-receiving-sync { border: 1px solid #dce3e6; border-radius: 10px; padding: 12px; margin-top: 16px; }
+.pds-receiving-sync > summary { font-weight: 650; cursor: pointer; }
+.pds-receiving-sync[open] > summary { margin-bottom: 12px; }
+@media(max-width: 650px) {
+  .pds-accounting-nav { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pds-accounting-nav button { min-height: 40px; text-align: left; }
+  .pds-ledger-filters > div:first-child .input { font-size: 16px; }
+  .pds-accounting-nav ~ * input, .pds-accounting-nav ~ * select { max-width: 100%; box-sizing: border-box; }
+}

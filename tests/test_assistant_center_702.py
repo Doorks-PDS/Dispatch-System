@@ -49,7 +49,14 @@ def test_bins_link_history_and_scope(req,monkeypatch):
     assert len(books)==11
     assert sum(len(c["cases"]) for b in books.values() for c in b["chapters"])==2000
     assert all(sum(graph.practice_count(b,c) for c in b["chapters"])>=2000 for b in books.values())
-    assert sum(len(b["chapters"]) for b in books.values())==88
+    from pathlib import Path
+    source = Path(graph.__file__).resolve().parents[1] / "knowledge" / "workflows.tsv"
+    authored = {line.split("|",1)[0] for line in source.read_text().splitlines()}
+    loaded = [c["path"] for b in books.values() for c in b["chapters"]]
+    assert set(loaded)==authored and len(loaded)==len(authored)
+    assert "Software delivery / Testing / Document lifecycle" in authored
+    assert graph.permitted("Software delivery / Testing / Document lifecycle","sdc")
+    assert not graph.permitted("Software delivery / Testing / Document lifecycle","pds")
     p="Business / Estimates / Pricing / Parts / Manufacturers"
     req.session["active_platform"]="pds"
     note=center.Note(path=p+" / Local practice",title="Match the complete unit",guidance="Keep the full closer distinct from its plate.",related=["Purchasing / Catalog"])

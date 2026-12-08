@@ -117,11 +117,18 @@ def run_case(folder, family, i, monkey, trace):
         if family=='cancel and resume':
             turns('I need to upload a packing slip.','packing')
             turns(decline,'Cancel')
-            turns('Resume the service call.','address')
+            turns(['Resume the service call.','Go back to my other task.','Return to where we left off.','Okay, pick up my last draft.'][i%4],'address')
         turns(address,'service')
         turns(note,name,address)
         if family=='correct intake':
-            turns(f'Actually the address is {alternate} and the contact is {contact}.',alternate,contact)
+            if i%2:
+                turns('Wait, can we go back to the address?', 'address')
+                turns('What were you asking me again?', 'address')
+                turns(alternate,alternate)
+                turns('Go back to the contact.', 'contact')
+                turns(contact,alternate,contact)
+            else:
+                turns(f'Actually the address is {alternate} and the contact is {contact}.',alternate,contact)
         elif i%4==0:
             turns(BEFORE[i//4%3],address)
         assert before==snapshot()

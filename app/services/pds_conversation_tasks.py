@@ -686,8 +686,8 @@ def handle(request, payload):
             if COVERAGE.search(m) or NEXT_ROW.fullmatch(m.strip()):
                 kind="dispatch_board"
         if t and t["kind"] == "reception_intake":
-            from app.services.moses_reception_intake import correction
-            if correction(m):
+            from app.services.moses_reception_intake import REVISIT, correction
+            if correction(m) or REVISIT.fullmatch(m):
                 kind = "reception_intake"
         if not t and not kind and state.get("document_lookup") and re.match(r"^(?:actually[, ]+)?(?:I meant|use|try|no[, ]+use)\s+",m,re.I):
             day = schedule.day_from(m)
@@ -696,7 +696,7 @@ def handle(request, payload):
                 kind = previous_doc["kind"]
                 m = "Draft an "+kind+" for the "+previous_doc["customer"]+" job on "+day
         # Explicit conversation controls take precedence over canned schedule/date interpretations.
-        if not t and state.get("paused") and re.fullmatch(r"(?:resume|continue|pick up|go back to) (?:what we were doing|where we left off|the previous (?:task|request))[.!?]*",m,re.I):
+        if not t and state.get("paused") and re.fullmatch(r"(?:(?:please|okay|yeah)[, ]+)*(?:resume|continue|pick up|go back to|return to) (?:what we were doing|where we left off|(?:the|my) (?:other|previous|last) (?:task|request|draft))[.!?]*",m,re.I):
             pending = state["paused"]
             if len(pending) != 1:
                 names = [dialogue.TASK_NAMES.get(k,k.replace("_"," ")) for k in pending]
@@ -877,7 +877,7 @@ def handle(request, payload):
             atomic_write_text(path,json.dumps(state,ensure_ascii=False))
             return answer
         resuming = bool(resume)
-        repeat = bool(t and re.fullmatch(r"(?:answer|repeat|show)(?: me)? (?:the |your )?last question[.!?]?",m,re.I))
+        repeat = bool(t and re.fullmatch(r"(?:(?:answer|repeat|show)(?: me)? (?:the |your )?last question|(?:wait[, ]+)?what (?:did you (?:ask|need)|were you asking)(?: me)?(?: again)?|(?:can you )?ask (?:me )?that again)[.!? ]*",m,re.I))
         why = bool(t and dialogue.WHY.fullmatch(m))
         recap = bool(t and (why or dialogue.RECAP.fullmatch(m)))
         if resuming or repeat or recap:
