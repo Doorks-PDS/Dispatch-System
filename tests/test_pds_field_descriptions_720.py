@@ -43,3 +43,7 @@ def test_unfamiliar_wording_requires_its_own_evidence(http_client, monkeypatch, 
         assert body in output["description"] and "\n\nDescription\n" in output["description"]
     else:
         assert output["description"]=="" and output["office_review"]
+
+@pytest.mark.parametrize("note", ["We wouldn't recommend replacing the motor.", "I don’t recommend replacing the motor.", "Reset the closer."])
+def test_completed_or_discouraged_repairs_do_not_become_proposal_scope(note):
+    assert documents.generate_description_from_data({"completion_forms":[{"tech_notes":note}]}) == ""

@@ -442,7 +442,7 @@ def _shorten_findings(text: str, door_location: str, door_type: str, tech: str) 
 
 _PROPOSED_ACTION = re.compile(
     r"^(?:furnish|install|replace|repair|adjust|inspect|service|perform|provide|lubricate|"
-    r"remove|realign|rebuild|retrofit|supply|return to|re-?tension|reset|test)\b", re.I)
+    r"remove|realign|rebuild|retrofit|supply|return to|re-?tension|test)\b", re.I)
 _SCOPE_CUE = re.compile(
     r"\b(?:(?:(?:we|I)\s+)?recommend(?:ed)?\b|quote to\b|proposal to\b|"
     r"(?:we|I) (?:will|need to|propose to)\b|(?:customer|client) (?:requests?|asked us to)\b)", re.I)
@@ -453,7 +453,7 @@ def _scope_from_notes(form: dict) -> list[str]:
     scopes = []
     for sentence in re.split(r'(?<=[.!?])\s+|[;\n]+', field_note_text(form)):
         sentence = sentence.strip(' •-')
-        if not sentence or re.search(r'\b(?:not recommend|never recommend|do not quote|no recommendations?)\b', sentence, re.I):
+        if not sentence or re.search(r"\b(?:(?:not|never|(?:would|do|did|does)n['’]t) (?:recommend|quote)|no recommendations?)\b", sentence, re.I):
             continue
         cue = _SCOPE_CUE.search(sentence)
         if cue:
