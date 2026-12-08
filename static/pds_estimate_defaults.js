@@ -5,12 +5,12 @@
   }
 
   function customerTerms(dom, customers, initialId, preserveTerms) {
-    const normalize=s=>String(s||'').trim().toLowerCase();
+    const normalize=s=>String(s||'').trim().replace(/\s+/g,' ').toLowerCase();
     let linked=customers.find(c=>initialId && c.id===initialId && normalize(c.company_name)===normalize(dom.customer.value));
     let lastName=dom.customer.value, manual=preserveTerms;
     function resolve(force=false) {
       const name=dom.customer.value;
-      if (name!==lastName) { linked=null; manual=false; lastName=name; }
+      if (normalize(name)!==normalize(lastName)) { linked=null; manual=false; lastName=name; }
       const hits=customers.filter(c=>normalize(c.company_name)===normalize(name));
       if(!linked) linked=hits.length===1 ? hits[0] : null;
       if(force || !manual) setTerms(dom.terms,linked?.payment_terms);

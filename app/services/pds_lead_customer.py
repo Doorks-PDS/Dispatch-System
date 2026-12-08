@@ -80,9 +80,9 @@ def preview(request, record, db, job):
     local = next((r for r in entries if r["id"] == cid), None)
     if cid and not local:
         raise HTTPException(409, "The saved billing customer is missing. Review the ticket first.")
-    state = ""
+    state, detail = "", ""
     if local:
-        state, _ = masters.catalog_state(db, record, "customers", cid, local["company_name"])
+        state, detail = masters.catalog_state(db, record, "customers", cid, local["company_name"])
         if state == "review":
             state = "needs_match"
     return dict(
@@ -101,6 +101,7 @@ def preview(request, record, db, job):
         email=job.get("email", ""),
         linked=state == "linked",
         queue_state=state,
+        match_detail=detail,
         customers=[dict(id=r["id"], name=r["company_name"]) for r in entries],
     )
 

@@ -37,9 +37,9 @@ window.PDSLeadCustomer650 = function (job, fetchJSON, afterSave) {
       node('div',data.address || 'No job site saved.'));
     body.insertBefore(summary,info);
     const state=data.linked ? 'linked' : data.queue_state;
-    if(['linked','created','issued'].includes(state)) {info.textContent=progress[state]; return;}
+    if(['linked','created','issued'].includes(state)) {info.textContent=data.match_detail || progress[state]; return;}
     if(!data.revision) {info.textContent='Reopen this ticket to review the latest customer details.';return;}
-    info.textContent='';
+    info.textContent=state==='needs_match' ? data.match_detail || '' : '';
     const form=node('form','','qbd-edit');
     const select=node('select','','input');
     const contacts=Array.isArray(data.customers) ? data.customers : [];

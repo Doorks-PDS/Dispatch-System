@@ -6,7 +6,7 @@ from browser_document_flags_668 import SERVER
 SETUP = """
 import os
 from app.services import moses_email_transport as transport
-os.environ.update(MOSES_EMAIL_PROVIDER='resend',RESEND_API_KEY='re_test_fixture',
+os.environ.update(DOORKS_ACCOUNTING_PIN='9660',MOSES_EMAIL_PROVIDER='resend',RESEND_API_KEY='re_test_fixture',
     MOSES_DOCUMENTS_FROM='office@example.test',MOSES_PDS_DOCUMENT_SEND_ENABLED='true',
     MOSES_PDS_ESTIMATES_REPLY_TO='estimates@example.test',MOSES_PDS_INVOICES_REPLY_TO='invoices@example.test',
     MOSES_PDS_GENERAL_EMAIL='office@example.test')
@@ -65,7 +65,7 @@ def check(base,chrome,screenshots):
             box.get_by_role('button',name='Send email',exact=True).click()
         assert pdf.value.ok
         box.get_by_text('Email accepted.',exact=False).wait_for()
-        assert box.get_by_role('button',name='Send email',exact=True).is_disabled()
+        assert box.get_by_role('button',name='Send again',exact=True).is_enabled()
         p.goto(base+'/ui')
         p.get_by_role('button',name='Accounting Hub',exact=False).first.click()
         p.get_by_label('Office PIN').fill('9660');p.get_by_role('button',name='Unlock',exact=True).click()

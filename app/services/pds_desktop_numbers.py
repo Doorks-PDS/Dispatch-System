@@ -49,7 +49,7 @@ def source_and_check(request, record, kind, number, *, include_references=False)
         source = request.app.state.documents_store.get_document(number+'.pdf')
         row = qb._rows(request).get(number)
         ledger = qb._ledger_path(request)
-        party_kind, local, name = 'customers', (source or {}).get('customer_id'), (row or {}).get('customer')
+        party_kind, local, name = 'customers', (row or {}).get('customer_id'), (row or {}).get('customer')
     else:
         if not po.PO_RE.fullmatch(number):
             raise HTTPException(422, 'Choose a saved purchase order.')

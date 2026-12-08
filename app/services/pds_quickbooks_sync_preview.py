@@ -65,7 +65,7 @@ def preview_invoice(request, number):
                       'amount':_money_str(quantity*rate),
                       'taxable_in_pds':bool(line.get('taxable', True)),
                       'qb_item_reference':None, 'qb_tax_code_reference':None})
-    match = directory.reference(request, 'customers', source.get('customer_id'), current['customer'])
+    match = directory.reference(request, 'customers', current['customer_id'], current['customer'])
     policies,_ = numbers._policies(request)
     return {'kind':'invoice', 'pds_number':number, 'job_number':current['job_number'],
             'pds_customer':current['customer'], 'date':current['date'],

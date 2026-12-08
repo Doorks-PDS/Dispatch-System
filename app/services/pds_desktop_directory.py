@@ -406,8 +406,11 @@ def reference_for(request, record, kind, local, name):
 
 def annotate_matches(request, rows, kind):
     from app.services import pds_qbwc as desktop
-    prepared = [r for r in rows.values() if r.get('handoff_status') == 'prepared_for_review' or (r.get('ready') and r.get('handoff_status') == 'not_prepared')]
-    if not prepared or qb._mode(request) != 'desktop' or not database(request).exists():
+    customer = kind == 'customers'
+    candidates = rows.values() if customer else [
+        r for r in rows.values() if r.get('handoff_status') == 'prepared_for_review'
+        or (r.get('ready') and r.get('handoff_status') == 'not_prepared')]
+    if not candidates or qb._mode(request) != 'desktop' or not database(request).exists():
         return
     with qb._lock(desktop._path(request)):
         record = qb._load(desktop._path(request))['items']
@@ -424,11 +427,8 @@ def annotate_matches(request, rows, kind):
         for acct in local_rows(request,kind):
             by_name.setdefault(norm(local_name(acct,kind)),[]).append(acct['id'])
             by_id.add(acct['id'])
-        customer = kind == 'customers'
-        ids = {doc.get('number'):doc.get('customer_id') for doc in request.app.state.documents_store.list_documents()
-               if doc.get('type') == 'invoice'} if customer else {}
-        for row in prepared:
-            local = ids.get(row['number']) if customer else row.get('supplier_id')
+        for row in candidates:
+            local = row.get('customer_id' if customer else 'supplier_id')
             matches = [local] if local else by_name.get(norm(row.get('customer' if customer else 'vendor')),[])
             if len(matches) == 1 and matches[0] in by_id:
                 row['local_account_id'] = matches[0]

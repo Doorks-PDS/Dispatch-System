@@ -29,3 +29,12 @@ body[data-pds-jobflow-child] #pdsMosesWorkQueue {visibility:hidden!important;poi
 #pdsMosesWorkQueue .billing-board-ticket {display:grid;gap:8px;border:1px solid #d3dce3;border-radius:12px;padding:12px}
 #pdsMosesWorkQueue .moses-center-toolbar,#pdsMosesWorkQueue .moses-center-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .billing-select-all {display:inline-flex;align-items:center;gap:6px}
+
+#pdsMosesWorkQueue .pds-draft-toolbar {justify-content:center;gap:8px}
+.billing-board .moses-center-toolbar {justify-content:flex-start;gap:10px}
+.billing-board details.moses-work-bin>summary,.billing-material-review>summary {cursor:pointer;font-weight:700;padding:8px 0}
+.billing-material-review {padding:0 8px;background:#fff2da;border-radius:5px}
+.billing-material-review ul {margin-top:0}
+#pdsMosesWorkQueue details.moses-work-bin {display:block}
+.billing-board details.moses-work-bin[open]>.billing-board-ticket {margin-top:10px}
+body[data-platform="pds"]:has(.overlay #part_lookup,.overlay #upoPartNew) .moses-quick-dock {left:12px!important;right:auto!important}

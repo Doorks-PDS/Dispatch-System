@@ -24,28 +24,36 @@
     return data;
   }
   const url=(row,suffix='')=>base+'/'+row.kind+'/'+encodeURIComponent(row.job_id)+suffix;
-  function section(kind,board,reload,prepared=reload){
+  function section(kind,board,reload,prepared=reload,draftsOnly=false){
     const section=el('section',null,'moses-center-group billing-board');section.dataset.mosesTab=kind;
     const rows=board.rows.filter(r=>r.kind===kind);
     const head=el('div',null,'moses-center-toolbar');
     head.append(el('strong',(kind==='estimate'?'Estimates':'Invoices')+' ('+rows.length+')'));section.append(head);
+    const selectionKey=r=>[draftsOnly?'draft':'queue',r.bucket,key(r)].join(':');
     const choose=new Map(), msg=el('small',''), feedback=el('div',null,'billing-batch-feedback');
     msg.setAttribute('role','status');feedback.setAttribute('role','status');
     const prepare=button('Prepare drafts',()=>run('prepare'),'btn btn-orange');
     const review=button('Save & review emails',()=>run('email-review'));
     const all=switchInput('Select all',true), allLabel=el('label',null,'billing-select-all');
     allLabel.append(all,el('span','Select all'));
-    if(board.can_prepare)head.append(allLabel,prepare,review);
+    if(board.can_prepare){
+      head.append(allLabel);
+      if(!draftsOnly)head.append(prepare);
+      head.append(review);
+    }
     all.onchange=()=>{
-      for(const [id,toggle] of choose){toggle.checked=all.checked;remembered.set(id,all.checked);}
+      for(const [id,toggle] of choose){if(visible(toggle)){toggle.checked=all.checked;remembered.set(id,all.checked);}}
       controls();
     };
     section.append(msg,feedback);
     let busy=false;
-    function selection(){return rows.filter(r=>choose.get(key(r))?.checked);}
+    function visible(toggle){return !toggle.closest('details:not([open])');}
+    function selection(){return rows.filter(r=>{const box=choose.get(selectionKey(r));return box?.checked && visible(box);});}
     function controls(){
-      all.checked=choose.size>0 && selection().length===choose.size;
-      all.disabled=busy||!choose.size;
+      const count=[...choose.values()].filter(visible).length;
+      all.checked=count>0 && selection().length===count;
+      all.indeterminate=selection().length>0 && selection().length<count;
+      all.disabled=busy||!count;
       for(const toggle of choose.values())toggle.disabled=busy;
       prepare.disabled=busy||!selection().some(r=>!r.number&&!r.draft&&!r.multi&&r.bucket==='To prepare');
       review.disabled=busy||!selection().some(r=>r.email_ready);
@@ -58,19 +66,25 @@
       if(action==='email-review' && targets.some(r=>!r.number) && !confirm('Save selected drafts as numbered documents and review their email recipients?'))return;
       busy=true;section.dataset.busy='true';controls();
       feedback.replaceChildren();
-      const previews=[], errors=[];
+      const previews=[], errors=[], manual=[];
       for(const [index,row] of targets.entries()){
         if(!section.isConnected || document.body.dataset.platform!=='pds')break;
         msg.textContent=(action==='prepare'?'Preparing ':'Reviewing ')+(index+1)+' of '+targets.length+' · '+row.customer;
         try{
           const data=await api(url(row,'/'+action),{revision:row.revision,number:row.number});
-          if(action==='email-review')previews.push({...data,customer:row.customer,address:row.address,job_number:row.job_number});
+          if(data.needs_recipient)manual.push(data);
+          else if(action==='email-review')previews.push({...data,customer:row.customer,address:row.address,job_number:row.job_number});
         }catch(error){errors.push(row.customer+' · '+error.message);}
       }
       if(!section.isConnected)return;
       for(const err of errors)reason(err);
+      for(const item of manual){
+        const row=el('div');row.append(el('span',item.number+' saved · Recipient needed '),
+          button('Review recipient for '+item.number,()=>fire('pds-billing-board-recipient',item)));
+        feedback.append(row);
+      }
       if(action==='prepare' || !previews.length){
-        if(errors.length){msg.textContent='Review results';feedback.append(button('Refresh board',reload));}
+        if(errors.length || manual.length){msg.textContent='Review results';feedback.append(button('Refresh board',reload));}
         else await (action==='prepare'?prepared:reload)();
         busy=false;delete section.dataset.busy;controls();return;
       }
@@ -98,12 +112,15 @@
       },'btn btn-orange');
       feedback.append(send,cancel);
     }
-    for(const bucket of ['Draft ready','Needs review','Saved document','To prepare','Needs field notes','Set aside']){
+    for(const bucket of ['Draft ready','Needs review','To prepare','Needs field notes','Set aside','Saved document','Marked uploaded']){
       const group=rows.filter(r=>r.bucket===bucket);if(!group.length)continue;
-      const bin=el('section',null,'moses-work-bin');bin.append(el('h4',bucket+' ('+group.length+')'));section.append(bin);
+      const folded=['Saved document','Marked uploaded'].includes(bucket);
+      const bin=el(folded?'details':'section',null,'moses-work-bin');
+      const label=bucket==='Saved document'?'Saved documents':bucket;
+      bin.append(el(folded?'summary':'h4',label+' ('+group.length+')'));section.append(bin);if(folded)bin.addEventListener('toggle',controls);
       for(const row of group){
         const card=el('article',null,'moses-center-card billing-board-ticket');
-        card.dataset.mosesSearch=[row.customer,row.job_number,row.address,row.scope,...row.issues].join(' ').toLowerCase();
+        card.dataset.mosesSearch=[row.customer,row.job_number,row.number,row.address,row.scope,...row.issues].join(' ').toLowerCase();
         const title=el('header'),identity=[row.customer,row.job_number&&'#'+row.job_number].filter(Boolean).join(' · ');
         async function change(action){
           if(action==='refresh' && row.scope && !confirm('Replace this draft description with fresh wording from the field forms?'))return;
@@ -112,22 +129,27 @@
           }catch(error){msg.textContent=error.message;}
         }
         const open=()=>row.deferred?change('resume'):fire('pds-billing-board-open',{row});
-        if(board.can_prepare && !row.deferred){
-          const toggle=switchInput('Include '+identity,remembered.get(key(row))??true);
-          toggle.onchange=()=>{remembered.set(key(row),toggle.checked);controls();};
-          title.append(toggle);choose.set(key(row),toggle);
+        if(board.can_prepare && !row.deferred && (row.email_ready || (!draftsOnly && !row.number && !row.draft && !row.multi && row.bucket==='To prepare'))){
+          const toggle=switchInput('Include '+identity,remembered.get(selectionKey(row))??(row.bucket==='To prepare'));
+          toggle.onchange=()=>{remembered.set(selectionKey(row),toggle.checked);controls();};
+          title.append(toggle);choose.set(selectionKey(row),toggle);
         }
         const site=el('div',null,'billing-ticket-site');
         site.append(button(identity,open,'moses-ticket-link'),el('span',row.address || 'Jobsite address missing'));
-        title.append(site,el('small',row.number || bucket));
+        title.append(site,el('small',row.number ? (kind==='invoice'?'Invoice ':'Estimate ')+row.number : bucket));
         const qb=button(row.qb?'QB linked':'Link QuickBooks',()=>fire('pds-billing-board-qb',{row}));
         qb.dataset.linked=String(row.qb);qb.classList.add('billing-qb');
         qb.title=row.qb?'Linked QuickBooks customer':'Match QuickBooks customer';
         if(row.job_id && !row.archive_only)title.append(qb);card.append(title);
-        const metadata=[row.customer_po && 'Customer PO '+row.customer_po,row.created_by && 'Created by '+row.created_by,
+        const dates=row.form_dates||[];
+        const dateLabel=value=>new Date(value+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+        const metadata=[dates.length && 'Latest field form '+dateLabel(dates[0]),row.customer_po && 'Customer PO '+row.customer_po,row.created_by && 'Created by '+row.created_by,
           row.prepared_by && row.prepared_by!==row.created_by && 'Prepared by '+row.prepared_by,
           row.updated_by && row.updated_by!==row.created_by && 'Updated by '+row.updated_by,stamp(row.updated_at)].filter(Boolean);
         if(metadata.length)card.append(el('small',metadata.join(' · '),'hint'));
+        if(dates.length>1){
+          const history=el('details');history.append(el('summary','Field form dates'),el('small',dates.map(dateLabel).join(' · ')));card.append(history);
+        }
         const detail=el('div',null,'billing-board-detail');
         detail.append(el('p',row.scope || (bucket==='Needs field notes'?'Manual entry needed.':row.draft?'Enter scope in the draft.':'Ready to prepare.')));
         const lines=el('div',null,'billing-board-lines');
@@ -137,7 +159,14 @@
           const previous=el('details'),summary=el('summary','Previous draft wording');
           previous.append(summary,el('p',row.previous_scope));card.append(previous);
         }
-        for(const issue of row.issues)card.append(el('small',issue,'billing-board-flag'));
+        const materialIssues=row.issues.filter(i=>i.startsWith('Confirm recommended material · '));
+        if(materialIssues.length){
+          const materials=el('details',null,'billing-material-review');
+          materials.append(el('summary','Review proposed materials ('+materialIssues.length+')'));
+          const list=el('ul');for(const i of materialIssues)list.append(el('li',i.split(' · ').slice(1).join(' · ')));
+          materials.append(list);card.append(materials);
+        }
+        for(const issue of row.issues)if(!materialIssues.includes(issue))card.append(el('small',issue,'billing-board-flag'));
         if(row.paperwork_changed && board.can_prepare)card.append(button('Confirm paperwork reviewed',async()=>{
           if(!confirm('Confirm that '+row.number+' matches the current field paperwork?'))return;
           try{await api(url(row,'/confirm-paperwork'),{number:row.number,revision:row.revision});await reload();}
@@ -146,6 +175,15 @@
         if(row.upload)card.append(el('small','Customer portal upload','billing-board-flag'));
         const actions=el('div',null,'moses-center-actions');
         actions.append(button(row.deferred?'Resume draft':row.number?'Edit '+row.number:'Open '+kind,open));
+        if(row.upload_receipt?.by)card.append(el('small','Marked uploaded by '+row.upload_receipt.by+' · '+stamp(row.upload_receipt.at).replace(/^Updated /,''),'hint'));
+        if(board.can_prepare && row.number && row.upload_version){
+          const uploaded=bucket==='Marked uploaded';
+          actions.append(button(uploaded?'Return to saved documents':'Mark already uploaded',async()=>{
+            if(!confirm((uploaded?'Return '+row.number+' to saved documents?':'Confirm '+row.number+' was already uploaded or handed off elsewhere?')))return;
+            try{await api(base+'/'+kind+'/documents/'+encodeURIComponent(row.number)+'/upload-status',{version:row.upload_version,uploaded:!uploaded});await reload();}
+            catch(error){msg.textContent=error.message;}
+          }));
+        }
         if(row.job_id)actions.append(button('Moses · Job brief',()=>fire('pds-billing-board-brief',{row})));
         if(board.can_prepare && row.draft && !row.number && !row.deferred){
           actions.append(button('Refresh wording',()=>change('refresh')),button('Set aside',()=>change('defer')));

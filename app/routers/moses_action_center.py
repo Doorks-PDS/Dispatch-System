@@ -121,6 +121,21 @@ def billing_tickets(request: Request, saved: bool = False):
     return {**({"other_drafts":billing_board.other_drafts(request)} if saved else {}),"rows":billing_board.rows(request,saved=saved),"can_prepare":request.state.auth_role in {"office","office_admin"}}
 
 
+class BoardUpload(BaseModel):
+    version: str = Field(pattern=r"^[a-f0-9]{64}$")
+    uploaded: bool
+
+
+@router.get('/pds/billing-board/{kind}/documents/{number}/upload-status')
+def get_board_upload(kind: Literal["estimate","invoice"], number: str, request: Request):
+    return billing_board.upload_status(request,kind,number)
+
+
+@router.post('/pds/billing-board/{kind}/documents/{number}/upload-status')
+def board_upload(kind: Literal["estimate","invoice"], number: str, payload: BoardUpload, request: Request):
+    return billing_board.record_upload(request,kind,number,payload.version,payload.uploaded)
+
+
 @router.post('/pds/billing-board/{kind}/{job_id}/prepare')
 def prepare_ticket(kind: Literal["estimate","invoice"],job_id: str, payload: BoardTicket,request: Request):
     return billing_board.prepare(request,kind,job_id,payload.revision)

@@ -243,6 +243,8 @@ def _row(request, doc, jobs, issued, *, reporting=False):
         json.dumps(doc, sort_keys=True, default=str).encode('utf-8')).hexdigest()
     fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     payload['fingerprint'] = fingerprint
+    # A saved invoice owns its payer. Older invoices can inherit the verified job's selection.
+    payload['customer_id'] = doc.get('customer_id') or (matches[0].get('customer_id') if valid_job else '') or ''
     # A manual review must bind the exact PDF as well as the saved line items.
     # Keep the existing fingerprint for previously prepared emailed invoices.
     payload['document_version'] = hashlib.sha256(

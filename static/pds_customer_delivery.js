@@ -102,6 +102,21 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage}){
     const status=el('p');status.setAttribute('role','status');
     const close=btn('Done');close.onclick=()=>dialog.close();
     dialog.append(heading,file,preview,copy,details,status);
+    if(canManage()){
+      const endpoint='/moses-action-center/pds/billing-board/'+kind+'/documents/'+encodeURIComponent(number)+'/upload-status';
+      const mark=btn('Mark already uploaded');mark.disabled=true;dialog.append(mark);
+      fetchJSON(endpoint).then(receipt=>{
+        if(!dialog.isConnected || token!==scope())return;
+        mark.disabled=receipt.uploaded;mark.textContent=receipt.uploaded?'Marked uploaded':'Mark already uploaded';
+        mark.onclick=async()=>{
+          if(token!==scope() || !confirm('Confirm '+number+' was uploaded to the customer portal?'))return;
+          mark.disabled=true;
+          try{await fetchJSON(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:receipt.version,uploaded:true})});
+            mark.textContent='Marked uploaded';document.dispatchEvent(new Event('pds-job-work-changed'));
+          }catch(error){status.textContent=error.message;mark.disabled=false;}
+        };
+      }).catch(()=>{mark.remove();});
+    }
     function portal(url){
       const link=el('a','Open upload portal');link.className='btn';link.href=url;link.target='_blank';link.rel='noopener noreferrer';dialog.insertBefore(link,close);
       if(tab&&!tab.closed){tab.location.replace(url);tab=null;}else link.click();

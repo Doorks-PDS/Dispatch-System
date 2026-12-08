@@ -130,6 +130,11 @@
       for(const card of contents.querySelectorAll('.moses-center-card')){
         card.hidden=!!value&&!String(card.dataset.mosesSearch||'').includes(value);
       }
+      for(const group of contents.querySelectorAll('details.moses-work-bin')){
+        if(value && group.querySelector('.billing-board-ticket:not([hidden])')){
+          if(!group.open){group.open=true;group.dataset.searchOpened='true';}
+        }else if(group.dataset.searchOpened){group.open=false;delete group.dataset.searchOpened;}
+      }
     };
     search.addEventListener('input',filterCards);
     const renderCards = (source, title, actionType) => {

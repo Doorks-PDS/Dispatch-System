@@ -21,6 +21,8 @@ from app.services.pds_document_activity import _linked_job
 from app.services.pds_quote_followup import has_scope
 from app.services.pds_lead_customer import account_candidate
 from app.services.pds_invoice_description import invoice_description
+from app.services.pds_field_visits import service_day
+from app.services.pds_proposal_review import field_tool, paired_threshold_scope
 from app.services.pds_sick_leave import office_today
 
 
@@ -115,9 +117,48 @@ def qb_link(request, job):
         return None
 
 
+def upload_log(request):
+    return Path(request.app.state.data_dir) / "moses_pds" / "billing_board_uploads.json"
+
+
+def upload_status(request, kind, number):
+    guard(request, True)
+    matches = [d for d in request.app.state.documents_store.list_indexed_documents()
+               if d.get("number")==number and d.get("type")==kind and (d.get("platform") or "pds")=="pds"]
+    if len(matches)!=1:
+        raise HTTPException(409, "Choose a unique saved PDS document.")
+    version = signature(matches[0])
+    events = read_packet(upload_log(request)).get(kind + "/" + number, [])
+    return {"version": version, "uploaded": bool(events and events[-1]["version"]==version and events[-1]["uploaded"])}
+
+
+def record_upload(request, kind, number, version, uploaded):
+    guard(request, True)
+    store = request.app.state.documents_store
+    path = upload_log(request)
+    with file_transaction(store.index_path), file_transaction(path):
+        status = upload_status(request, kind, number)
+        if status["version"]!=version:
+            raise HTTPException(409, "This document changed. Reopen the saved version.")
+        log = read_packet(path)
+        events = log.setdefault(kind + "/" + number, [])
+        if status["uploaded"] != uploaded:
+            events.append(dict(version=version, uploaded=uploaded, by=actor(request), at=mail._now()))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(path, json.dumps(log))
+    return {"uploaded": uploaded}
+
+
 def rows(request, saved=False):
     guard(request)
     jobs, work, links, sent, deposits = snapshot(request)
+    uploads = read_packet(upload_log(request))
+    def upload_fields(doc):
+        events = uploads.get(doc["type"] + "/" + doc["number"], [])
+        version = signature(doc)
+        receipt = events[-1] if events and events[-1]["version"]==version and events[-1]["uploaded"] else {}
+        return dict(upload_version=version, upload_receipt=receipt)
+
     overrides = customer_delivery.read(customer_delivery.path(request))
     with closing(queue.connection(request)) as db:
         previous = {(j,k):(d,t) for j,k,d,t in db.execute("SELECT job,kind,digest,scope FROM packets")}
@@ -174,6 +215,7 @@ def rows(request, saved=False):
             prior = previous.get((ident,kind))
             prior_scope = prior[1] if prior and prior[0]==queue.source(job,kind)[2] else ""
             forms = form_sources(job,kind)
+            form_dates = sorted({d for f in forms if (d := service_day(f))}, reverse=True)
             has_notes = any(has_scope(str(f.get(k) or "").strip()) for f in forms for k in
                             (("tech_notes","technician_notes","work_performed") if kind=="invoice" else
                              ("recommendations","additional_recommendations","parts_required","tech_notes")))
@@ -184,6 +226,10 @@ def rows(request, saved=False):
                 if saved and not doc and (not packet or packet.get("number")):
                     continue
                 if archive_only and doc and kind=="estimate" and doc["number"]==job.get("sent_quote_number"):
+                    continue
+                handoff = upload_fields(doc) if doc else {}
+                uploaded = bool(handoff.get("upload_receipt"))
+                if uploaded and not saved:
                     continue
                 editor = doc or packet.get("editor",{})
                 issues = [] if doc else list(packet.get("issues",[]))
@@ -203,17 +249,18 @@ def rows(request, saved=False):
                 phase = "Saved document" if doc else "Needs field notes" if not has_notes and not packet else "Needs review" if issues else "Draft ready" if packet else "To prepare"
                 deferred=bool(packet.get("deferred") and not doc)
                 if deferred: phase="Set aside"
+                if uploaded: phase="Marked uploaded"
                 rev = signature([key,number,doc,packet,accounts[cid],bool(upload),multi,needs,job.get("quote_assigned_to"),job.get("invoice_assigned_to")])
                 result.append(dict(job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
                     address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
-                    archive_only=archive_only, customer_po=editor.get("po_number") or job.get("po_number") or "",
+                    **handoff, form_dates=form_dates, archive_only=archive_only, customer_po=editor.get("po_number") or job.get("po_number") or "",
                     created_by=packet.get("created_by","") if not doc else "",prepared_by=editor.get("completed_by",""),
                     updated_by=packet.get("updated_by","") if not doc else "",
                     updated_at=editor.get("updated_at") if doc else changed,
                     billing_id=billing_id,deferred=deferred,paperwork_changed=bool(doc and packet.get("number")==number and packet.get("source")!=key),
                     source=key,revision=rev,packet_version=signature(packet),bucket=phase,draft=bool(packet),scope=editor.get("work",""),parts=material_summary(editor),
                     issues=list(dict.fromkeys(issues)),qb=bool(accounts[cid]),upload=bool(upload),multi=bool(multi),
-                    email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload and not deferred and not archive_only),
+                    email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload and not uploaded and not deferred and not archive_only),
                     previous_scope=prior_scope,estimate_choices=[e["number"] for e in links[ident,"estimate"]] if kind=="invoice" else []))
     if saved:
         # Standalone native documents have no calendar queue. Open them in the normal document editor.
@@ -225,10 +272,11 @@ def rows(request, saved=False):
                     or doc.get("job_id") or (kind,number) in sent or (kind,number) in represented
                     or (doc.get("job_number") and (doc["job_number"],str(doc.get("customer") or "").casefold()) in job_numbers)):
                 continue
-            result.append(dict(kind=kind,number=number,job_id="",job_number=doc.get("job_number",""),
+            handoff=upload_fields(doc)
+            result.append(dict(**handoff,kind=kind,number=number,job_id="",job_number=doc.get("job_number",""),
                 customer=doc.get("customer",""),address=doc.get("service_address",""),
                 customer_po=doc.get("po_number",""),prepared_by=doc.get("completed_by",""),updated_at=doc.get("updated_at"),
-                archive_only=True,bucket="Saved document",scope=doc.get("work",""),parts=material_summary(doc),
+                archive_only=True,bucket="Marked uploaded" if handoff["upload_receipt"] else "Saved document",scope=doc.get("work",""),parts=material_summary(doc),
                 issues=[],draft=False,email_ready=False,qb=False))
     return sorted(result,key=lambda r:(r["kind"],r["customer"] or "",r["job_number"] or "",r["number"]))
 
@@ -316,13 +364,22 @@ def build(request, job, kind):
         material={}
         for form in forms:
             for raw in re.split(r"[;\n]",str(form.get("parts_required") or "")):
-                if not has_scope(raw.strip()):continue
+                if not has_scope(raw.strip()) or field_tool(raw):continue
                 match, found=pds_field_parts.options_for(raw,catalog,{})
-                if len(found)==1 and match in ("model","selected") and found[0].get("item_type")!="service":
+                if len(found)==1 and match in ("model","selected") and found[0].get("item_type")!="service" and (
+                        match=="selected" or raw.strip().casefold()==found[0]["part_number"].casefold()
+                        or bool(re.search(r"[a-z]",found[0]["part_number"],re.I))):
                     part=found[0]
+                    qty=pds_field_parts.quantity(raw)
+                    if part["id"] in material and material[part["id"]]["qty"]!=qty:
+                        issues.append("Verify conflicting reported quantities · "+part["part_number"])
+                        material[part["id"]]["qty"]=None
+                        continue
                     material[part["id"]]=line(part["part_number"],part.get("description") or part["part_number"],
-                        pds_field_parts.quantity(raw),part.get("price"),"part",True,catalog_part_id=part["id"])
+                        qty,part.get("price"),"part",True,catalog_part_id=part["id"])
                 issues.append("Confirm recommended material · "+raw.strip())
+        if paired_threshold_scope(forms):
+            issues.append("Verify the front and rear threshold profiles, dimensions and supplier availability.")
         items.extend(material.values())
         for form in forms:
             recommendation=" ".join(str(form.get(k) or "") for k in ("recommendations","additional_recommendations"))
@@ -375,6 +432,15 @@ def current_packet(job,kind,path):
             packet["editor"]["work"]=work
             packet["issues"]=[i for i in packet["issues"] if i not in
                               ("Select another form or enter the completed work.","Enter the customer description.")]
+    if (kind=="estimate" and packet and not packet.get("number") and not packet.get("edited")
+            and not packet.get("reviewed") and packet.get("source")==source_key(job,kind)):
+        forms=form_sources(job,kind)
+        old=packet["editor"].get("work") or ""
+        if old.startswith("Proposal Includes - ") and "Materials requested:" in old and paired_threshold_scope(forms):
+            packet["editor"]["work"]=documents.generate_description_from_data({"doc_type":"estimate","completion_forms":forms})
+            issues=[item for item in packet.get("issues",[]) if not (
+                item.startswith("Confirm recommended material · ") and field_tool(item.partition(" · ")[2]))]
+            packet["issues"]=list(dict.fromkeys([*issues,"Verify the front and rear threshold profiles, dimensions and supplier availability."]))
     return packet
 
 
@@ -490,13 +556,15 @@ def email_review(request,kind,job_id,number,revision):
             packet["number"]=number
             atomic_write_text(path,json.dumps(packet))
     preview=mail.preview(request,kind,number)
-    if preview.get("job_id")!=job_id or not preview["to_recipients"] or not preview["send_enabled"]:
+    if preview.get("job_id")!=job_id or not preview["send_enabled"]:
         raise HTTPException(409,"Review the email recipient and delivery settings in the document.")
     if kind=="invoice":
         billing=preview.get("billing_review") or {}
         site=queue.job_index(request)[job_id].get("invoice_email")
         if not (site or billing.get("current")):
-            raise HTTPException(409,"Select the accounts-payable recipient in the invoice email editor.")
+            return dict(needs_recipient=True, kind=kind, number=number, job_id=job_id)
+    if not preview["to_recipients"]:
+        return dict(needs_recipient=True, kind=kind, number=number, job_id=job_id)
     audience={"to":preview["to_recipients"],"cc":preview["cc_recipients"]}
     proposal=mail.propose(request,kind,number,audience)["proposal"]
     stored=next((r for r in mail._load(mail._file(request)) if r["id"]==proposal["id"] and r["state"]=="pending"),None)
