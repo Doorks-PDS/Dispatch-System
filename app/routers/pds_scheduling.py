@@ -115,7 +115,7 @@ def _people(request: Request, *, include_unlinked=False):
 
 
 def _person(request: Request, person_id: str):
-    matches = [e for e in _people(request, include_unlinked=True) if e['id'] == person_id]
+    matches = [e for e in _people(request) if e['id'] == person_id]
     if len(matches) != 1:
         raise HTTPException(404, 'Active staff profile not found')
     return matches[0]
@@ -167,7 +167,7 @@ def _current_employee_id(request: Request, user: dict):
 @router.get('/assignable-staff')
 def assignable_staff(request: Request, field_only: bool = False, job_id: str = "", visits_only: bool = False):
     _dispatcher(request)
-    people = visit_roster(request) if visits_only else _people(request, include_unlinked=not field_only)
+    people = visit_roster(request) if visits_only else _people(request)
     staff = [{"id": p["id"], "name": p["name"], "role": p["role"]}
              for p in people if not field_only or p["role"] in FIELD_ROLES]
     result = {"ok": True, "staff": staff}
@@ -443,7 +443,7 @@ def office_week(request: Request, start: str):
     except ValueError as exc:
         raise HTTPException(422, 'Week start must be a Monday in YYYY-MM-DD format') from exc
     end = monday + timedelta(days=7)
-    staff = _people(request, include_unlinked=True)
+    staff = _people(request)
     names = {key: person['name'] for person in staff for key in (person['id'], person.get('login_user_id')) if key}
     jobs = request.app.state.calendar_store.list_jobs()
     if not isinstance(jobs, list):

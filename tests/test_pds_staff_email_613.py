@@ -35,8 +35,10 @@ class FileStore:
         self.path.write_text(json.dumps(payload))
 
 
-def roster(tmp_path, rows, users=(), role='office_admin', platform='pds'):
+def roster(tmp_path, rows, users=None, role='office_admin', platform='pds'):
     store = FileStore(tmp_path / 'employees.json', deepcopy(rows))
+    if users is None:
+        users = [dict(id='login-'+r['id'],name=r['name'],email=r.get('email',''),role=r.get('role','tech'),active=r.get('active',True)) for r in rows]
     logins = FileStore(tmp_path / 'users.json', deepcopy(list(users)))
     request = SimpleNamespace(state=SimpleNamespace(auth_user={'id': 'actor'}, auth_role=role),
         session={'active_platform': platform},

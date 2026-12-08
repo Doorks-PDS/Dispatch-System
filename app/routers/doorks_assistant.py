@@ -2807,6 +2807,7 @@ def dispatch_delivery_history(platform: Literal['pds', 'doorks'], record_id: str
 
 # Rev74: vendor PO email requires a separately approved, explicit action.
 class POEmailChoices(BaseModel):
+    resend_of: str = Field(default="", max_length=64)
     selected_cc: list[str] = Field(default_factory=list, max_length=35)
 
 
@@ -2819,7 +2820,7 @@ def po_email_recipients(platform: Literal['pds', 'doorks', 'sdc'], record_id: st
 @router.post('/{platform}/purchase-orders/{record_id}/email-proposal')
 def propose_po_email(platform: Literal['pds', 'doorks', 'sdc'], record_id: str, request: Request, payload: POEmailChoices | None = None):
     from app.services.moses_po_delivery import propose
-    return propose(request, platform, record_id, payload.selected_cc if payload else [])
+    return propose(request, platform, record_id, payload.selected_cc if payload else [], resend_of=payload.resend_of if payload else "")
 
 @router.post('/{platform}/purchase-orders/email-proposal/{proposal_id}/decision')
 def decide_po_email(platform: Literal['pds', 'doorks', 'sdc'], proposal_id: str,

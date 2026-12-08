@@ -55,7 +55,7 @@ def test_split_day_and_manual_override():
 
 def settings():
     return {"rollup_profiles": {"Taylor":{"wage":20,"wage_history":[{"effective_month":"2027-01","wage":25}]}},
-            "pto_bank":{"Taylor":9},"payroll_history":{"Taylor":{"accrual":[{"date":"2026-12-01","value":2.5}]}}}
+            "pto_bank":{"Taylor":9},"payroll_history":{"Taylor":{"opening_balance":[{"date":"2026-11-30","value":9}],"accrual":[{"date":"2026-12-01","value":2.5}]}}}
 
 
 def calc(cards, data=None, leave=(), start="2026-12-01", end="2027-01-15", today="2026-12-20"):
@@ -104,6 +104,7 @@ def test_wage_history_conflicts_and_repeatable_accrual(tmp_path, monkeypatch):
     assert pay.hourly(data["rollup_profiles"]["Taylor"],"2026-12-07")==20
     assert pay.hourly(data["rollup_profiles"]["Taylor"],"2027-01-01")==28
     pay.change_setting(store,"Taylor","accrual","2026-12-01",Decimal(3),pay.revision(data,"Taylor"))
+    pay.change_setting(store,"Taylor","opening_balance","2026-11-30",Decimal(0),pay.revision(store.get_all(),"Taylor"),actor=actor,reason="Verified closing balance")
     paid=store.get_all()
     assert calc([],paid)["totals"]["accrued"]==6==calc([],paid)["totals"]["accrued"]
     assert calc([],paid,today="2026-12-07")["totals"]["accrued"]==3
@@ -189,12 +190,12 @@ def test_field_roster_scopes_pay_pto_and_csv():
     assert [p["name"] for p in result["people"]] == ["Hybrid","Lead","Tech"]
     tech = result["people"][-1]
     assert tech["totals"]["gross"] == 120 and tech["totals"]["used"] == 6
-    assert tech["totals"]["balance"] == 0 and tech["totals"]["pto_shortfall"] == 3
+    assert tech["totals"]["balance"] == 3 and tech["totals"]["pto_shortfall"] == 0
     assert tech["accrual"] == 2 and tech["accrual_needs_date"] and tech["totals"]["accrued"] == 0
-    assert result["totals"]["gross"] == 120 and result["totals"]["balance"] == 10 and result["totals"]["rollup"] == 0
+    assert result["totals"]["gross"] == 120 and result["totals"]["balance"] == 13 and result["totals"]["rollup"] == 0
     rows = list(csv.DictReader(io.StringIO(pay.export(result).lstrip("\ufeff"))))
     assert [r["Employee"] for r in rows] == ["Hybrid","Lead","Tech","PDS"]
-    assert rows[-1]["PTO balance hours"] == "10" and rows[-1]["PTO shortfall hours"] == "3"
+    assert rows[-1]["PTO balance hours"] == "13" and rows[-1]["PTO shortfall hours"] == "0"
     with pytest.raises(HTTPException) as exc:
         pay.export(result, "Former")
     assert exc.value.status_code == 404
@@ -217,14 +218,14 @@ def test_old_profile_spelling_keeps_shared_wage_audit(tmp_path):
 
 def test_pto_shortfall_preserves_usage_and_later_credits():
     used = card(date="2026-12-07", use_pto=True, pto_hours=8, start_time="", end_time="")
-    data = {"pto_bank":{"Taylor":1}, "payroll_history":{"Taylor":{"accrual":[{"date":"2026-12-01","value":4}]}}}
+    data = {"pto_bank":{"Taylor":1}, "payroll_history":{"Taylor":{"opening_balance":[{"date":"2026-11-30","value":1}],"accrual":[{"date":"2026-12-01","value":4}]}}}
     first = calc([used], data, end="2026-12-14")
     assert [e["balance"] for e in first["events"]] == [5, 0]
     assert first["totals"]["balance"] == 0 and first["totals"]["pto_shortfall"] == 3 and first["totals"]["used"] == 8
     next_period = calc([used], data, start="2026-12-15", end="2026-12-31")
     assert next_period["totals"]["balance"] == 1 and next_period["totals"]["pto_shortfall"] == 0
     assert next_period["totals"]["accrued"] == 4 and next_period["totals"]["used"] == 0
-    assert next_period["pto_bank_detail"] == {"opening_recorded":True,"earned":8,"adjustments":0,"used":8}
+    assert next_period["pto_bank_detail"] == {"opening_recorded":True,"opening_date":"2026-11-30","earned":8,"adjustments":0,"used":8}
     data["payroll_history"]["Taylor"]["pto_adjustment"] = [{"date":"2026-12-18","value":2}]
     adjusted = calc([used],data,start="2026-12-15",end="2026-12-31")
     bank = adjusted["pto_bank_detail"]

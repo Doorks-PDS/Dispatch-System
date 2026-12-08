@@ -483,12 +483,14 @@ def active_pending(request, rows):
         return []
     linked=[row['snapshot'] for row in pending if row.get('snapshot',{}).get('job_id')]
     jobs=job_index(request,linked) if linked else {}
-    sent={(r.get('snapshot',{}).get('kind'),r.get('snapshot',{}).get('number')) for r in rows if r.get('state') in {'sending','sent','uncertain'}}
+    blocked = {(r["snapshot"]["kind"], r["snapshot"]["number"]) for r in rows if r.get("state") in ("sending", "uncertain")}
+    accepted = {(r["snapshot"]["kind"], r["snapshot"]["number"]):r["id"] for r in rows if r.get("state") == "sent"}
     active=[]
     for row in pending:
         snap=row.get('snapshot',{})
         job=jobs.get(str(snap.get('job_id')))
-        if (snap.get('kind'),snap.get('number')) in sent:
+        identity = (snap.get('kind'), snap.get('number'))
+        if identity in blocked or row.get('resend_of', '') != accepted.get(identity, ''):
             continue
         if not job:
             if snap.get('standalone') and not snap.get('job_id'):
@@ -497,7 +499,7 @@ def active_pending(request, rows):
         status=str(job.get('status') or '').strip().casefold()
         if status in {'cancelled','canceled'}:
             continue
-        if snap.get('kind')=='estimate':
+        if snap.get('kind')=='estimate' and not row.get('resend_of'):
             number=str(job.get('sent_quote_number') or '').casefold()
             if number and number==str(snap.get('number')).casefold():
                 continue
@@ -534,9 +536,11 @@ def propose(request, kind, number, recipients=None, *, service_note=""):
         if any(r.get('snapshot', {}).get('kind') == kind and r.get('snapshot', {}).get('number') == number
                and r.get('state') in ('sending', 'uncertain') for r in rows):
             raise HTTPException(409, 'Prior send outcome requires manual provider review')
-        if any(r.get('snapshot', {}).get('kind') == kind and r.get('snapshot', {}).get('number') == number
-               and r.get('state') == 'sent' for r in rows):
-            raise HTTPException(409, 'This saved document was already accepted by Resend; review delivery history before any new send')
+        accepted = next((r['id'] for r in reversed(rows) if r.get('state') == 'sent'
+                         and r['snapshot'].get('kind') == kind and r['snapshot'].get('number') == number), '')
+        resend = (recipients or {}).get('resend_of', '')
+        if accepted != resend:
+            raise HTTPException(409, 'Review the latest delivery before sending this document again.')
         fp = _fingerprint(snap)
         def matches_prior(row):
             if row.get('fingerprint') == fp:
@@ -544,14 +548,14 @@ def propose(request, kind, number, recipients=None, *, service_note=""):
             old = row.get('snapshot', {})
             missing = {'tax_record', 'accounting_source_hash'} - old.keys()
             return bool(missing) and row.get('fingerprint') == _fingerprint({k:v for k,v in snap.items() if k not in missing})
-        prior = next((r for r in rows if r.get('state') in ('pending', 'sent') and matches_prior(r)), None)
+        prior = next((r for r in rows if r.get('state') == 'pending' and r.get('resend_of', '') == resend and matches_prior(r)), None)
         if prior:
             if prior.get('state') == 'pending' and getattr(request.state, 'auth_role', None) in ('tech', 'lead') and prior.get('requested_by') != _actor(request):
                 raise HTTPException(409, 'Another employee has an active approval for this document')
             if prior['state'] == 'sent':
                 raise HTTPException(409, 'Already sent; review delivery history before resending')
             return {'proposal': _public(prior), 'approval_required': True, 'sent': False}
-        row = {'id': uuid.uuid4().hex, 'state': 'pending', 'snapshot': snap,
+        row = {'id': uuid.uuid4().hex, 'state': 'pending', 'snapshot': snap, 'resend_of': resend,
                'fingerprint': fp, 'requested_at': _now(), 'requested_by': _actor(request),
                'requested_role': str(getattr(request.state, 'auth_role', '') or '')}
         rows.append(row)
@@ -649,6 +653,23 @@ def _sync_sent_document_status(request, snapshot):
             updates.update(invoice_quote_followup=snapshot['number'], invoice_quote_followup_at=_now())
     else:
         return current
+    paired = current == 'Complete/Quote' or (current in ('Quote', 'Complete') and
+              (job.get('cq_estimate_sent') or job.get('cq_invoice_sent')))
+    if paired:
+        # A new Complete/Quote starts a new pair, even when this job has older receipts.
+        quote = '' if current == 'Complete/Quote' else job.get('cq_estimate_sent', '')
+        invoice = '' if current == 'Complete/Quote' else job.get('cq_invoice_sent') or job.get('invoice_quote_followup', '')
+        if kind == 'estimate':
+            quote = snapshot['number']
+        else:
+            invoice = snapshot['number']
+        updates.update(cq_estimate_sent=quote, cq_invoice_sent=invoice,
+                       invoice_quote_followup=invoice if not quote else '',
+                       invoice_quote_followup_at=_now() if invoice and not quote else '')
+        if quote:
+            updates['sent_quote_number'] = quote
+            if key: updates['quoted_recommendation_key'] = key
+        target = 'Done' if invoice and quote else ('Quote' if invoice else 'Complete')
     if target != current:
         updates['status'] = target
     if not updates:
@@ -763,7 +784,7 @@ def decide(request, proposal_id, approve):
         _save(path, rows)
         # The email was already accepted. Never attempt another send if status
         # synchronization fails; show the follow-up rather than claiming success.
-        if snap.get('standalone'):
+        if snap.get('standalone') or row.get('resend_of'):
             row['status_sync'] = 'not_applicable'
         else:
             try:
@@ -782,7 +803,7 @@ def decide(request, proposal_id, approve):
     result = {'state': 'sent', 'sent': True, 'provider_message_id': provider_id,
               'delivery_status': 'accepted_by_provider', 'status_sync': row['status_sync'],
               'job_status': row.get('job_status')}
-    if snap['kind'] == 'invoice':
+    if snap['kind'] == 'invoice' and not row.get('resend_of'):
         from app.services.pds_sent_handoffs import after_send
         result['accounting_review'] = after_send(request, 'invoice', row)
     return result

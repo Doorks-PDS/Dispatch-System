@@ -118,3 +118,15 @@
 .billing-editor .pds-private-pricing {display:block;color:#445c51;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
 .billing-editor .doc-part-field {max-width:100%;min-width:0}
 .billing-editor .doc-part-field input {flex:1 1 0;min-width:0}
+.pds-body-heading{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.4rem}
+.pds-body-heading .btn{min-height:32px}
+table .pds-doc-inline-results:not(:empty){position:static;display:grid;max-height:12rem;overflow:auto;min-width:12rem}
+#helper_manual_inputs>div:not(:empty){padding:12px;border:1px solid #dde4eb;border-radius:10px;background:#f7f9fc;margin-block:10px}
+#helper_manual_inputs>div:has(#helper_part_search){background:#f0f6fc}
+#helper_manual_inputs>div:has(#helper_labor_type){background:#fff7ec}
+#helper_manual_inputs .label{margin-bottom:5px}
+.pds-doc-options:empty{display:none}
+.pds-doc-options{flex-basis:100%;max-height:225px;overflow:auto}
+.pds-estimate-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.pds-estimate-tabs [aria-pressed="true"]{border-color:#c75d17;background:#fff1e5}
+#helper_scopes>button{margin:6px 6px 0 0}

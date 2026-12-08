@@ -10,7 +10,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import HTTPException
 
 from app.services.pds_sick_leave import office_today
-from app.services.pds_daily_hours import allocate, work_hours
+from app.services.pds_daily_hours import allocate, shift, work_hours
 
 ZERO = Decimal(0)
 CENT = Decimal(".01")
@@ -92,6 +92,13 @@ def change_setting(store, name, kind, on, value, expected, *, reason="", actor=N
             history[:] = [r for r in history if r["effective_month"] != month]
             history.append({"effective_month": month, "wage": float(value)})
             history.sort(key=lambda r: r["effective_month"])
+        elif kind == "opening_balance":
+            if on > today or value < 0 or not actor or not actor.get("id") or not reason.strip():
+                raise HTTPException(422, "Enter a verified closing balance, date and reason.")
+            entries = data["payroll_history"].setdefault(setting_key(data["payroll_history"], name), {}).setdefault(kind, [])
+            entries.append({"date": on, "value": float(value), "reason": reason.strip(),
+                            "actor": actor.get("name") or actor["id"], "actor_id": actor["id"],
+                            "recorded_at": datetime.now(timezone.utc).isoformat()})
         else:
             history = data["payroll_history"].setdefault(setting_key(data["payroll_history"], name), {}).setdefault(kind, [])
             history[:] = [r for r in history if r["date"] != on]
@@ -172,6 +179,8 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
     for day, row in sorted(days.items()):
         worked, dt, pto, holiday = (ZERO,) * 4
         row["cards"] = allocate(row["cards"])
+        rate = hourly(profile, day)
+        prior_hours = dict.fromkeys(FACTORS, ZERO)
         for card in row["cards"]:
             duration, invalid = work_hours(card)
             recorded_dt = number(card.get("double_time_hours") or card.get("dt_hours"))
@@ -180,6 +189,21 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
             row["review"] += int(card["hours_review"])
             pto += number(card.get("pto_hours")) if card.get("use_pto") else ZERO
             holiday += number(card.get("holiday_hours")) if card.get("is_holiday") else ZERO
+            base_so_far = max(ZERO, rounded(worked) - dt)
+            cumulative = dict(regular=min(Decimal(8), base_so_far), ot=max(ZERO, base_so_far - 8),
+                              dt=dt, pto=pto, holiday=holiday)
+            lines = {}
+            for k, factor in FACTORS.items():
+                hours = cumulative[k] - prior_hours[k]
+                if hours:
+                    amount = rounded(cumulative[k] * (rate or ZERO) * factor) - rounded(prior_hours[k] * (rate or ZERO) * factor)
+                    lines[k] = {"hours": hours, "amount": amount if rate is not None else None}
+            minutes, meals, _ = shift(card)
+            meal_minutes = sum(end - begin for _, begin, end in meals)
+            card["pay_detail"] = {"lines": lines, "elapsed_minutes": minutes + meal_minutes, "meal_minutes": meal_minutes,
+                                  "worked_minutes": minutes, "gross": sum((v["amount"] for v in lines.values()), ZERO)
+                                  if rate is not None and not card["hours_review"] else None}
+            prior_hours = cumulative
         worked = rounded(worked)
         base = max(ZERO, worked - dt)
         pto += sum((x["hours"] for x in row["leave"]), ZERO)
@@ -204,7 +228,16 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
             detail.append(row)
 
     events = sorted([e for e in events if e["date"] <= asof], key=lambda e: (e["date"], e["kind"]))
-    opening = number(employee_setting(data, "pto_bank", name))
+    verified = [r for r in settings.get("opening_balance", []) if r["date"] <= asof]
+    baseline = max(verified, key=lambda r: (r["date"], r.get("recorded_at", "")), default={})
+    legacy = employee_setting(data, "pto_bank", name)
+    opening = number(baseline.get("value", legacy))
+    period_usage = -sum((e["hours"] for e in events if e["date"] >= start and
+                         e["kind"].startswith(("PTO", "Approved"))), ZERO)
+    # An undated starting balance cannot establish which past credits or leave it already includes.
+    excluded_usage = [e for e in events if e["kind"].startswith(("PTO", "Approved")) and e["date"] >= start and
+                      (not baseline or e["date"] <= baseline["date"])]
+    events = [e for e in events if baseline and e["date"] > baseline["date"]]
     balance = opening
     for event in events:
         balance += event["hours"]
@@ -213,13 +246,14 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
     period = [e for e in events if e["date"] >= start]
     summary = total(detail)
     summary.update(accrued=sum((e["hours"] for e in period if e["kind"] == "Accrual"), ZERO),
-                   used=-sum((e["hours"] for e in period if e["kind"].startswith(("PTO", "Approved"))), ZERO),
+                   used=period_usage,
                    balance=max(ZERO, balance), pto_shortfall=max(ZERO, -balance),
                    rollup=sum((r["hours"] for r in rolls), ZERO))
     return {"name": name, "days": detail, "totals": summary, "events": events, "rolls": rolls,
-            "opening": opening, "rate": hourly(profile, end), "profile": profile, "settings": settings,
+            "prior_usage": excluded_usage, "opening": opening, "rate": hourly(profile, end), "profile": profile, "settings": settings,
             "pto_bank_detail": {
-                "opening_recorded": employee_setting(data, "pto_bank", name) is not None,
+                "opening_recorded": bool(baseline) or legacy is not None,
+                "opening_date": baseline.get("date"),
                 "earned": sum((e["hours"] for e in events if e["kind"] == "Accrual"), ZERO),
                 "adjustments": sum((e["hours"] for e in events if e["kind"] == "Bank adjustment"), ZERO),
                 "used": -sum((e["hours"] for e in events if e["kind"].startswith(("PTO","Approved"))), ZERO),

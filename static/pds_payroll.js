@@ -121,24 +121,29 @@
     function editSetting(person, kind, afterSave) {
       if(kind==='wage')return wageEditor({drawer,api,person,month:data.end.slice(0,7),source:'payroll',
         saved:async()=>{await refresh();if(data)afterSave();}});
-      const config={accrual:['PTO accrual','Hours per credit',person.accrual],
+      const config={opening_balance:['Set opening balance','Balance at end of day (hours)',person.opening],accrual:['PTO accrual','Hours per credit',person.accrual],
         pto_adjustment:['PTO adjustment','Hours (+/−)',0],ot_adjustment:['OT adjustment','Hours (+/−)',0]}[kind];
       drawer(config[0]+' · '+person.name,(panel,overlay)=>{
         const form=elem('form',null,'pay-setting');
         const effective=inputField('Effective date','date',pacific);
         const value=inputField(config[1],'number',config[2]);value.input.step='0.01';value.input.required=effective.input.required=true;
-        if(kind==='accrual')value.input.min='0';
+        if(kind==='accrual'||kind==='opening_balance')value.input.min='0';
         const save=elem('button','Save','btn btn-orange');save.type='submit';
         const warning=elem('p','','pay-status');warning.setAttribute('role','status');
         form.append(effective.wrap,value.wrap);
+        const reason=inputField('Reason','text','');
+        if(kind==='opening_balance'){
+          effective.input.max=pacific;reason.input.required=true;
+          form.append(reason.wrap,elem('small','Credits and approved usage count from the following day.'));
+        }
         if(kind==='accrual')form.append(elem('small','Credit dates · 1st and 15th'));
         if(kind.endsWith('adjustment'))form.append(elem('small','One adjustment per date. Saving replaces that date’s entry.'));
         form.append(save,warning);panel.append(form);
         form.onsubmit=async e=>{
           e.preventDefault();save.disabled=true;
           try {
-            await api(base+'/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-              employee:person.name,kind,effective:effective.input.value,value:value.input.value,revision:person.revision})});
+            await api(kind==='opening_balance'?'/employees/payroll/opening-balance':base+'/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+              employee:person.name,kind,effective:effective.input.value,value:value.input.value,reason:reason.input.value,revision:person.revision})});
             overlay.remove();await refresh();if(data)afterSave();
           } catch(err){warning.textContent=err.message;save.disabled=false;}
         };
@@ -156,14 +161,14 @@
           panel.append(head);
           const tabs=elem('div',null,'pay-actions');
           tabs.append(button('Edit wage',()=>editSetting(person,'wage',render)),button('Employee CSV',()=>exportReport(person.name)));
-          if(isBank(key) || key==='pto')tabs.append(button('Edit accrual',()=>editSetting(person,'accrual',render)),
+          if(isBank(key) || key==='pto')tabs.append(button('Set opening balance',()=>editSetting(person,'opening_balance',render)),button('Edit accrual',()=>editSetting(person,'accrual',render)),
             button('Adjust PTO',()=>editSetting(person,'pto_adjustment',render)));
           if(key==='ot')tabs.append(button('Adjust OT',()=>editSetting(person,'ot_adjustment',render)));
           panel.append(tabs);
           if(isBank(key)) {
             const bank=person.pto_bank_detail;
             panel.append(elem('h4','PTO through '+shortDate(data.asof)),
-              line('Opening balance',bank.opening_recorded?hours(person.opening):'0 h · no opening balance entered'),
+              line(bank.opening_date?'Opening · '+shortDate(bank.opening_date):'Opening · date needed',bank.opening_recorded?hours(person.opening):'0 h · no opening balance entered'),
               line('Credits earned','+ '+hours(bank.earned)),
               line('Bank adjustments',(bank.adjustments>=0?'+ ':'− ')+hours(Math.abs(bank.adjustments))),
               line('Approved PTO used','− '+hours(bank.used)),
@@ -173,12 +178,14 @@
             if(person.accrual_needs_date)panel.append(elem('p','Set an effective date in Edit accrual to start automatic credits.','pay-warning'));
             const history=elem('details');history.append(elem('summary','Accrual settings'));
             for(const r of person.settings.accrual||[])history.append(line(shortDate(r.date),hours(r.value)+' / credit'));
+            for(const r of person.settings.opening_balance||[])history.append(line(shortDate(r.date)+' · Opening '+hours(r.value),[r.actor,r.reason].filter(Boolean).join(' · ')));
             panel.append(history);
             const list=key==='balance'?person.events:person.events.filter(e=>e.date>=data.start && (key==='accrued'?e.kind==='Accrual':e.kind.startsWith('PTO')||e.kind.startsWith('Approved')));
             for(const event of [...list].reverse()){
               panel.append(line(shortDate(event.date)+' · '+event.kind,(event.hours>0?'+':'')+hours(event.hours)+' · '+hours(event.balance)+' available'+(Number(event.pto_shortfall)?' · '+hours(event.pto_shortfall)+' used above balance':'')));
             }
-            if(!list.length)panel.append(elem('p','No entries.','hint'));
+            if(key==='used')for(const r of person.prior_usage||[])panel.append(line(shortDate(r.date)+' · '+r.kind,hours(-r.hours)+' · outside dated bank'));
+            if(!list.length && !(key==='used'&&person.prior_usage?.length))panel.append(elem('p','No entries.','hint'));
             return;
           }
           if(key==='rollup'){
@@ -208,6 +215,15 @@
             for(const c of day.cards.filter(c=>key==='pending'?!c.supervisor_approved:key==='approved'?c.supervisor_approved:key==='review'?c.hours_review:true)){
               const row=elem('div',null,'pay-source'),range=timeRange(c.start_time,c.end_time);
               row.append(elem('strong',range || 'Timecard'),elem('span',c.supervisor_approved?'Approved':'Pending'));
+              const detail=c.pay_detail;
+              if(detail){
+                const cost=button(detail.gross==null?'Review pay':money(detail.gross),()=>drawer(range||'Timecard pay',panel=>{
+                  panel.append(line('Shift',range),line('Elapsed',detail.elapsed_minutes+' min'),line('Meals',detail.meal_minutes+' min'),line('Worked',detail.worked_minutes+' min'));
+                  for(const [k,v] of Object.entries(detail.lines))panel.append(line(labels[k],hours(v.hours)+' × '+(day.rate==null?'Wage needed':money(day.rate))+(factors[k]!==1?' × '+factors[k]:'')+(v.amount==null?'':' = '+money(v.amount))));
+                  if(detail.gross!=null)panel.append(line('Timecard gross',money(detail.gross)));
+                }),'pay-rate');
+                row.append(cost);
+              }
               if(c.lunch_taken)row.append(elem('span','Lunch '+timeRange(c.lunch_start,c.lunch_end)));
               if(c.second_meal==='taken')row.append(elem('span','Second meal '+timeRange(c.second_meal_start,c.second_meal_end)));
               if(c.hours_issue)row.append(elem('span',c.hours_issue,'pay-warning'));
@@ -266,7 +282,7 @@
           const card=elem('article',null,'pay-person'),heading=elem('div',null,'pay-heading');
           const name=button(p.name,()=>personal(p,'gross'),'pay-name');
           heading.append(name,button(p.rate==null?'Set wage':money(p.rate)+'/h',()=>editSetting(p,'wage',()=>{}),'pay-rate'));
-          card.append(heading);const blocks=elem('div',null,'pay-tiles');
+          card.append(heading,button('Opening PTO · '+(p.pto_bank_detail.opening_recorded?hours(p.opening):'unset')+' · '+(p.pto_bank_detail.opening_date?shortDate(p.pto_bank_detail.opening_date):'date needed'),()=>personal(p,'balance'),'pay-rate'));const blocks=elem('div',null,'pay-tiles');
           for(const key of ['gross','regular','ot','dt','holiday','pto','accrued','used','balance','rollup','approved','pending'])
             blocks.append(tile(key,p.totals,()=>personal(p,key),true));
           card.append(blocks);list.append(card);

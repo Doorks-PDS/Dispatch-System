@@ -18,6 +18,9 @@ def dispatch(ctx,monkeypatch):
     req.app.state.employees_store.list().extend([
         {"id":"steven","name":"Steven Carpenter","role":"tech"},
         {"id":"alfredo","name":"Alfredo Lemus","role":"tech"}])
+    from types import SimpleNamespace
+    req.app.state.users_store=SimpleNamespace(list_users=lambda:[
+        dict(e,id=e.get("login_user_id") or e["id"]) for e in req.app.state.employees_store.list()])
     store=req.app.state.calendar_store
     def create(customer,num,day):
         return store.create_job({"customer":customer,"kind":"dispatch","date":day,"job_number":num,

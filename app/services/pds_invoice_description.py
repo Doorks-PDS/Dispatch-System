@@ -14,7 +14,7 @@ from app.services.pds_invoice_wording import field_language, opening_label, poli
 
 _ACTION = re.compile(
     r"\b(?:removed|replaced|installed|repaired|adjusted|lubricated|tightened|secured|"
-    r"aligned|realigned|re-aligned|reset|reprogrammed|programmed|serviced|inspected|"
+    r"cleaned|unlocked|freed|fastened|straightened|greased|oiled|recalibrated|refitted|mounted|spliced|soldered|wired|rewired|aligned|realigned|re-aligned|reset|reprogrammed|programmed|serviced|inspected|"
     r"diagnosed|tested|verified|confirmed|reconnected|connected|disconnected|"
     r"reattached|reinforced|welded|fabricated|measured|sealed|patched|balanced|"
     r"calibrated|supplied|furnished|rekeyed|troubleshot|restored|attempted|"
@@ -54,7 +54,7 @@ _IDENTITY_KEYS = ('technician_name', 'tech_name', 'technicianName', 'techName',
                   'technician', 'tech', 'completed_by', 'employee_name', 'employee',
                   'techs', 'additional_techs_onsite')
 _NOTE_KEYS = ('tech_notes', 'techNotes', 'work_performed', 'work_completed',
-              'completion_tech_notes', 'completion_work_performed', 'notes')
+              'completion_tech_notes', 'completion_work_performed', 'technician_notes', 'workPerformed', 'workCompleted', 'completed_work', 'work', 'notes')
 
 
 def _text(value: Any) -> str:
@@ -249,7 +249,7 @@ def invoice_source(data: dict) -> dict:
 
 
 COMPLETION_MARKER = '***** JOB COMPLETE *****'
-_FINISHED = {'complete', 'completed', 'done', 'to be invoiced', 'invoiced'}
+_FINISHED = {'complete/quote', 'complete / quote', 'complete', 'completed', 'done', 'to be invoiced', 'invoiced'}
 _UNFINISHED = re.compile(r"\b(?:job (?:is |was )?(?:not complete|incomplete)|further work (?:is )?(?:needed|required)|(?:must|need to|will) return to (?:finish|complete)|still (?:inoperative|not working|does not close))\b", re.I)
 
 

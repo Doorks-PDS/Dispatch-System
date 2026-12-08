@@ -37,6 +37,8 @@ def _document_permission(request: Request, x_api_key: Optional[str], kind: str, 
 
 
 class DocCreate(BaseModel):
+    save_key: str = Field(default="", pattern=r"^(?:[a-zA-Z0-9-]{16,80})?$")
+    expected_updated_at: str = Field(default="", max_length=80)
     source_estimate_number: str = Field(default="", max_length=40)
     external_estimate_id: str = Field(default="",max_length=100)
     customer_id: str = Field(default="", max_length=100)
@@ -458,6 +460,11 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
                            lambda m: {'replacing':'Replace','adjusting':'Adjust','installing':'Install',
                                       'repairing':'Repair','inspecting':'Inspect'}[m[1].lower()], piece, flags=re.I)
             piece = re.sub(r'^quote to\s+', '', piece, flags=re.I)
+            piece = re.sub(r"^(?:(?:the )?(?:customer|client) (?:asked (?:us )?to|requests?(?: that we)?|wants us to)|(?:can|could) you (?:please )?(?:provide (?:an? )?(?:quote|estimate) to )?|please (?:provide (?:a )?quote to )?|(?:we(?:'ll| will| need to| propose to)|our recommendation is to))\s*", "", piece, flags=re.I)
+            piece = re.sub(r"^(?:we (?:would )?recommend|recommendation:)\s+(?:that we |to )?", "", piece, flags=re.I)
+            piece = piece.strip(" ?.")
+            if not piece:
+                continue
             sentence = piece[:1].upper() + piece[1:].rstrip('.') + '.'
             group = groups.setdefault(title, [])
             if sentence.casefold() not in {s.casefold() for s in group}:
@@ -478,6 +485,7 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
                 if label:
                     add(title, 'Material: '+label)
         add(title,data.get('custom_parts_text'))
+        add(title,data.get("scope_intent"))
     if not groups:
         return ''
     headings = [name for name in groups if name]
@@ -511,6 +519,60 @@ def _doc_response(item: dict) -> dict:
     row["download_url"] = f"/documents/download/{row['filename']}"
     row["open_url"] = f"/documents/download/{row['filename']}?inline=1"
     return row
+
+
+class EstimateTab(BaseModel):
+    id: str = Field(pattern=r"^[a-zA-Z0-9-]{16,80}$")
+    text: str = Field(default="", max_length=12000)
+    form_id: str = Field(default="", max_length=160)
+    editor: DocCreate | None = None
+
+
+class EstimateTabs(BaseModel):
+    revision: int = Field(ge=0)
+    rows: list[EstimateTab] = Field(min_length=1, max_length=50)
+
+
+def _tab_file(request, job_id):
+    from pathlib import Path
+    from app.services.moses_pds_estimate_scopes import inspect
+    inspect(request, job_id)
+    return Path(request.app.state.data_dir) / "estimate_tabs" / (job_id + ".json")
+
+
+@router.get("/estimate-tabs/{job_id}")
+def read_estimate_tabs(job_id: str, request: Request):
+    import json
+    path = _tab_file(request, job_id)
+    draft = json.loads(path.read_text()) if path.exists() else {"rows": [], "revision": 0}
+    saved = {r["save_key"]: r["number"] for r in _store(request).list_indexed_documents()
+             if r.get("job_id") == job_id and r.get("type") == "estimate" and r.get("save_key")}
+    return {**draft, "issued": saved}
+
+
+@router.put("/estimate-tabs/{job_id}")
+def save_estimate_tabs(job_id: str, payload: EstimateTabs, request: Request):
+    import json
+    from app.services.file_transaction import atomic_write_text, file_transaction
+    path = _tab_file(request, job_id)
+    rows = [row.model_dump(exclude_none=True) for row in payload.rows]
+    if len({r["id"] for r in rows}) != len(rows) or len(json.dumps(rows)) > 750000:
+        raise HTTPException(422, "Review estimate draft sizes and identifiers.")
+    with file_transaction(path):
+        prior = json.loads(path.read_text()) if path.exists() else {"revision": 0}
+        if prior["revision"] != payload.revision:
+            raise HTTPException(409, "These estimates changed in another window. Reopen the helper.")
+        revision = prior["revision"] + 1
+        atomic_write_text(path, json.dumps({"revision": revision, "rows": rows}))
+    return {"revision": revision}
+
+
+@router.get("/next-number/{kind}")
+def next_document_number(kind: str, request: Request, x_api_key: Optional[str] = Header(default=None)):
+    if kind not in ("estimate", "invoice"):
+        raise HTTPException(404, "Unknown document type")
+    _document_permission(request, x_api_key, kind)
+    return {"number": _store(request).preview_number(kind)}
 
 
 @router.get("")
@@ -696,6 +758,31 @@ def delete_document(request: Request, filename: str, x_api_key: Optional[str] = 
         raise HTTPException(status_code=404, detail="Document not found")
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+def _revisions(request, filename, key):
+    _require(request, key)
+    if not re.fullmatch(r"(?:RE|JS)[0-9]+\.pdf", filename) or not _store(request).get_document(filename):
+        raise HTTPException(404, "Saved document not found")
+    return _store(request).index_path.parent / "document_revisions" / filename
+
+
+@router.get("/revisions/{filename}")
+def prior_pdfs(filename: str, request: Request, x_api_key: Optional[str] = Header(default=None)):
+    from datetime import datetime, timezone
+    directory = _revisions(request, filename, x_api_key)
+    versions = sorted(directory.glob("*.pdf"), key=lambda p:p.stat().st_mtime_ns, reverse=True)
+    return {"items": [{"id":p.stem,"date":datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat()}
+                      for p in versions]}
+
+
+@router.get("/revisions/{filename}/{version}")
+def prior_pdf(filename: str, version: str, request: Request, x_api_key: Optional[str] = Header(default=None)):
+    directory = _revisions(request, filename, x_api_key)
+    if not re.fullmatch(r"[0-9a-f]{64}", version) or not (directory / (version + ".pdf")).is_file():
+        raise HTTPException(404, "Previous PDF not found")
+    return FileResponse(directory / (version + ".pdf"), media_type="application/pdf",
+                        headers={"Cache-Control":"private, no-store"})
 
 
 @router.get("/download/{filename}")
@@ -905,8 +992,4 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
     except Exception as exc:
         print(f"Auto-description OpenAI fallback: {exc}")
 
-    if len(draft.partition('\n\nDescription\n')[2].partition('\n\nPlease allow')[0])>950:
-        return {"ok":True, "description":"", "template":draft.partition('\n\nDescription\n')[0] +
-                "\n\nDescription\n\nPlease allow"+draft.split("\n\nPlease allow",1)[1],
-                "ai_used":False, "office_review":["Review the selected recommendations and enter a concise proposed scope."]}
     return {"ok": True, "description": draft, "ai_used": False}

@@ -9,8 +9,9 @@ window.PdsPurchaseLines = (() => {
     function reset() {
       ++revision;
       clearTimeout(timer);
-      results.replaceChildren();
+      if(results.hidden && !results.childElementCount)return;
       results.hidden = true;
+      if(results.childNodes.length)results.replaceChildren();
     }
     input.addEventListener('input', () => {
       reset();
@@ -24,6 +25,7 @@ window.PdsPurchaseLines = (() => {
             const option = document.createElement('button');
             option.type = 'button';
             option.textContent = [part.Item || part.part_number, part.Description || part.description].filter(Boolean).join(' — ');
+            option.onmousedown = event => event.preventDefault();
             option.onclick = () => { reset(); choose(part); };
             results.append(option);
           }
@@ -40,7 +42,7 @@ window.PdsPurchaseLines = (() => {
       if (event.key === 'Enter') { event.preventDefault(); results.querySelector('button')?.click(); }
     });
     const host = results.parentElement;
-    host.addEventListener('focusout', event => { if (!host.contains(event.relatedTarget)) reset(); });
+    host.addEventListener('focusout', event => { if (!host.contains(event.relatedTarget) && !results.hidden) reset(); });
     return reset;
   }
 

@@ -19,6 +19,10 @@ def state(job):
 
 def settled(job, kind):
     status = state(job)
+    if status == "complete/quote":
+        return False
+    if status == "complete" and kind == "invoice" and job.get("cq_estimate_sent"):
+        return bool(job.get("cq_invoice_sent"))
     if kind == "estimate" and job.get("invoice_quote_followup") and status not in {"cancelled", "canceled"}:
         return False
     if status in CLOSED:

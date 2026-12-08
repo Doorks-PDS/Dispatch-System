@@ -431,34 +431,59 @@
     };
     return {button,clear(){recorder.reset();transcript.value='';status.textContent='';},get busy(){return recorder.busy;}};
   }
-  function scopes(host, forms, previous, source, jobId, api) {
-    let index=previous?.index||0;
-    const rows=(previous?.rows||[{text:'',index:null}]).map(r=>({...r}));
-    const label=node('label','Estimates ','label'),count=node('input','','input');count.type='number';count.min='1';count.max='50';count.value=String(rows.length);count.disabled=index>0;
-    label.append(count);const list=node('div','','pds-scope-list');host.append(label,list);
-    function draw(){
-      list.replaceChildren();if(rows.length<2)return;
-      list.append(node('strong','Estimate '+(index+1)+' of '+rows.length));
-      rows.forEach((row,i)=>{
-        const wrap=node('label','Scope '+(i+1),'label'),field=node('textarea','','input');field.rows=2;field.value=row.text;field.disabled=i<index;field.oninput=()=>row.text=field.value;
-        wrap.append(field);
-        if(forms.length>1){const pick=node('select','','input');pick.setAttribute('aria-label','Source for scope '+(i+1));
-          pick.add(new Option('Choose source form',''));forms.forEach((f,j)=>pick.add(new Option('Form '+(j+1)+(f.door_location?' · '+f.door_location:''),String(j))));
-          pick.value=row.index==null?'':String(row.index);pick.disabled=i<index;pick.onchange=()=>{row.index=pick.value===''?null:Number(pick.value);if(i===index&&row.index!==null)source.value=pick.value;};wrap.append(pick);}
-        list.append(wrap);
-      });
-      if(!index && jobId && forms.length && rows.length<=12){
-        const suggest=node('button','Suggest scopes from forms','btn'),msg=node('small','','hint');
-        suggest.onclick=async()=>{suggest.disabled=true;try{const data=await post(api,'/moses-action-center/pds/jobs/'+encodeURIComponent(jobId)+'/scope-suggestions?count='+rows.length,{});
-          if(!suggest.isConnected)return;
-          if(data.rows.length!==rows.length){msg.textContent='Enter the scope for each estimate.';return;}
-          data.rows.forEach((r,i)=>{if(!rows[i].text.trim())Object.assign(rows[i],r);});draw();
-        }catch(err){msg.textContent=err.message;}finally{suggest.disabled=false;}};
-        list.append(suggest,msg);
-      }
+  async function scopes(host, forms, previous, source, jobId, api) {
+    const path='/documents/estimate-tabs/'+encodeURIComponent(jobId);
+    const fresh=()=>({id:crypto.randomUUID(),text:'',form_id:''});
+    let data;
+    try{data=await api(path);}catch(error){
+      host.textContent=error.message;
+      return ()=>{throw Error('Reopen the helper to load saved estimate drafts.');};
     }
-    count.onchange=()=>{const n=Math.min(50,Math.max(1,Math.floor(Number(count.value)||1)));count.value=String(n);while(rows.length<n)rows.push({text:'',index:forms.length===1?0:null});rows.length=n;draw();};draw();
-    return ()=> rows.length===1?null:{index,rows:rows.map(r=>({...r,text:r.text.trim()}))};
+    let revision=data.revision, index=0;
+    const issued=data.issued||{}, rows=data.rows.length?data.rows:[fresh()];
+    const tabs=node('div','','pds-estimate-tabs'),title=node('label','Scope','label'),scope=node('textarea','','input');
+    const note=node('small','','hint'),add=node('button','+ Estimate','btn'),save=node('button','Save drafts','btn');
+    scope.rows=3;title.append(scope);
+    const suggest=node('button','Suggest scopes from forms','btn');
+    for(const button of [add,save,suggest])button.type='button';
+    host.replaceChildren(tabs,title,add,save,suggest,note);
+    const sourceChanged=()=>{rows[index].form_id=forms[Number(source.value)]?.id||'';if(!source.value)rows[index].form_id='';};
+    source?.addEventListener('change',sourceChanged);
+    function draw(){
+      tabs.replaceChildren();
+      rows.forEach((r,i)=>{const tab=node('button',issued[r.id]||'Estimate '+(i+1),'btn');tab.type='button';
+        tab.setAttribute('aria-pressed',String(i===index));tab.onclick=()=>{index=i;draw();};tabs.append(tab);});
+      scope.value=rows[index].text;scope.disabled=!!issued[rows[index].id];
+      if(source && (rows[index].form_id||rows.length>1)){
+        const j=forms.findIndex(f=>f.id && f.id===rows[index].form_id);source.value=j<0?'':String(j);
+      }
+      add.disabled=rows.length>=50;suggest.hidden=!forms.length||rows.length<2||rows.length>12;
+    }
+    scope.oninput=()=>{rows[index].text=scope.value;note.textContent='';};
+    add.onclick=()=>{rows.push(fresh());index=rows.length-1;draw();scope.focus();};
+    let writing=false;
+    async function persist(){
+      if(writing)throw Error('Saving drafts. Try again when finished.');
+      writing=true;save.disabled=true;
+      try{const result=await api(path,{method:'PUT',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({revision,rows})});revision=result.revision;note.textContent='Drafts saved.';}
+      finally{writing=false;save.disabled=false;}
+    }
+    save.onclick=()=>persist().catch(e=>{note.textContent=e.message;});
+    suggest.onclick=async()=>{suggest.disabled=true;try{
+      const d=await post(api,'/moses-action-center/pds/jobs/'+encodeURIComponent(jobId)+'/scope-suggestions?count='+rows.length,{});
+      d.rows.forEach((r,i)=>{if(rows[i]&&!rows[i].text&&!issued[rows[i].id]){rows[i].text=r.text;rows[i].form_id=forms[r.index]?.id||'';}});draw();
+    }catch(e){note.textContent=e.message;}finally{suggest.disabled=false;}};
+    draw();
+    return async()=>{
+      const row=rows[index];
+      if(issued[row.id])throw Error('Estimate '+issued[row.id]+' is already saved. Open it in Documents to edit.');
+      if(!row.text.trim() && rows.length===1 && !row.editor)return null;
+      if(!row.text.trim() && !row.editor)throw Error('Enter the scope for this estimate.');
+      await persist();
+      const j=forms.findIndex(f=>f.id && f.id===row.form_id);
+      return {rows,index,sourceIndex:j<0?null:j,persist};
+    };
   }
   function stopOrder(value){
     const input=node('input','','input');input.type='number';input.min='1';input.max='99';input.step='1';input.placeholder='Optional';input.value=value||'';input.setAttribute('aria-label','Stop order');return input;

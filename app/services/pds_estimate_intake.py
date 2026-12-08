@@ -112,8 +112,6 @@ def review_details(request, card):
         catalog_unavailable = True
     scope = re.sub(r"^(furnish and install) (?:a|one) (?:new )?", r"\1 (1x) ", scope, flags=re.I)
     wording = scope[:1].upper() + scope[1:].rstrip(" .") + "."
-    if re.search(r"\bclosers?\b",scope,re.I) and re.search(r"\b(?:install|replace|secure|adjust|repair)\b",scope,re.I):
-        wording += " Adjust the closer and check the door through a full opening and closing cycle."
     title = re.search(r"\b(?:exit device|overhead concealed (?:door )?closer|surface[- ]mount(?:ed|ing)? (?:door )?closer|door closer|closer)\b",scope,re.I)
     source = {"project":title[0].title() if title else "Proposed door work", "doc_type":"estimate","customer":card["customer"],"address":card.get("address",""),
               "completion_forms":[{"recommendations":wording}],"custom_parts_text":wording}

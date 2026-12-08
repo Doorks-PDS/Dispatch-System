@@ -242,6 +242,12 @@ if not app.state.users_store.list_users():
     if len(initial_password) >= 12 and len(initial_pin) == 4 and initial_pin.isascii() and initial_pin.isdigit():
         app.state.users_store.ensure_seed_user(**SEED_ADMIN, password_hash=hash_secret(initial_password), pin_hash=hash_secret(initial_pin))
 
+@app.get("/static/app.js", include_in_schema=False)
+def workspace_asset(request: Request):
+    from app.services.workspace_asset import workspace_response
+    return workspace_response(request, STATIC_DIR / "app.js")
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 from app.routers.pds_prio_trials import router as pds_prio_trials_router

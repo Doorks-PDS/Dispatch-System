@@ -320,8 +320,8 @@ def _create_moses_order(payload, request, actor):
                   'updated_by': actor['name'], 'updated_by_id': actor['id'],
                   'moses_draft_id': row['id'], 'moses_draft_version': payload.moses_draft_version,
                   'moses_payload_sha256': fingerprint}
-        atomic_json(sequence, {'last': last + 1})
         atomic_json(records, items + [record])
+        atomic_json(sequence, {'last': last + 1})
         # If filing fails or the response is lost, the next identical request
         # finds this durable PO receipt and cannot allocate another number.
         try:
@@ -435,7 +435,6 @@ def create_order(payload: POInput, request: Request):
             match = re.fullmatch(r'PO-(\d+)', str(item.get('po_number', '')))
             if match: last = max(last, int(match.group(1)))
         number = f'PO-{last+1:05d}'
-        _write(sequence, {'last':last+1})
         now = datetime.now(timezone.utc).isoformat()
         record = {'id':str(uuid.uuid4()), 'po_number':number, 'created_at':now, 'updated_at':now,
                   **cleaned, 'created_by':actor['name'],
@@ -445,6 +444,7 @@ def create_order(payload: POInput, request: Request):
         if record.get("job_id") and record["status"] == "Ordered":
             record["dispatch_order_pending"] = True
         _write(records, items)
+        _write(sequence, {"last": last+1})
         _finish_order_transition(request, records, items, record)
         # The job's po_number is the CUSTOMER purchase-order reference.
         # A supplier PO is linked through this record's verified job_id and

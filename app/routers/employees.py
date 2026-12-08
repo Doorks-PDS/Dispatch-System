@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from app.services.pds_roles import ACCOUNT_ROLES
-from typing import Optional
+from typing import Literal, Optional
+from app.routers.pds_office_reports import PayrollSetting, payroll_setting
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
@@ -55,6 +56,15 @@ class StaffEmailUpdate(BaseModel):
     expected_email: StrictStr = Field(max_length=254)
 
 
+class OpeningBalance(PayrollSetting):
+    kind: Literal["opening_balance"] = "opening_balance"
+
+
+@router.put("/payroll/opening-balance")
+def set_opening_balance(payload: OpeningBalance, request: Request):
+    return payroll_setting(request, payload)
+
+
 @router.get('/email-directory')
 def staff_email_directory(request: Request):
     from app.services.pds_account_recipients import directory
@@ -80,7 +90,7 @@ def staff_email_update(request: Request, employee_id: str, payload: StaffEmailUp
 
 
 @router.get("")
-def list_employees(request: Request, x_api_key: Optional[str] = Header(default=None)):
+def list_employees(request: Request, x_api_key: Optional[str] = Header(default=None), active_accounts: bool = False):
     _require(request, x_api_key)
     items = list(_store(request).list())
     users_store = getattr(request.app.state, "users_store", None)
@@ -142,6 +152,11 @@ def list_employees(request: Request, x_api_key: Optional[str] = Header(default=N
             })
             seen.add(key)
 
+    if active_accounts:
+        from app.routers.pds_scheduling import _people
+        by_id = {str(row.get("id")): row for row in merged}
+        merged = [{**by_id.get(person["id"], {}), **person, "active": True, "login_active": True}
+                  for person in _people(request) if person.get("login_user_id")]
     merged.sort(key=lambda x: str((x.get("name") or "")).lower())
     return {"ok": True, "items": merged}
 

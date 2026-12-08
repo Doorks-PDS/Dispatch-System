@@ -25,7 +25,7 @@ window.PDSPOEmailReview = async function ({record, base, request, current}) {
     label.append(input,node('span',[row.name,row.email,row.group].filter(Boolean).join(' · '))); select.append(label);
   }
   select.hidden=!contacts.choices.length;
-  const actions=node('div','','pds649-actions'), cancel=node('button','Close','btn'), go=node('button','Review email','btn btn-orange');
+  const actions=node('div','','pds649-actions'), cancel=node('button','Close','btn'), go=node('button',contacts.resend_of?'Review resend':'Review email','btn btn-orange');
   const note=node('p','','hint');note.setAttribute('role','status');
   cancel.type=go.type='button'; cancel.onclick=()=>dialog.close();
   actions.append(cancel,go);dialog.append(heading,fields,select,note,actions);document.body.append(dialog);
@@ -38,7 +38,7 @@ window.PDSPOEmailReview = async function ({record, base, request, current}) {
     try {
       if(!proposal) {
         const selected_cc=[...select.querySelectorAll(':checked')].map(e=>e.value);
-        const result=await post(url+'/email-proposal',{selected_cc});
+        const result=await post(url+'/email-proposal',{selected_cc,resend_of:contacts.resend_of||""});
         if(!current() || !dialog.open) return;
         if(!result.proposal?.id || result.proposal.number!==record.po_number || result.proposal.record_id!==record.id)
           throw Error('The order changed. Close this review and reopen the purchase order.');

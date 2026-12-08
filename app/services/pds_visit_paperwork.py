@@ -1,5 +1,5 @@
 """Assigned visit dates and the employee forms that satisfy them."""
-from datetime import date
+from datetime import date, datetime
 
 from app.services.pds_visit_slot import primary_visit, scheduled_visits
 from app.services.pds_sick_leave import office_today
@@ -51,17 +51,30 @@ def required_kind(job, visit_id, day, ids):
 def has_form(job, day, kind, ids, names):
     for key in ("completion_forms", "recommendation_forms", "completionForms", "recommendationForms"):
         for form in job.get(key) or ():
-            if not isinstance(form, dict) or (form.get("date") or form.get("form_date")) != day:
+            if not isinstance(form, dict):
                 continue
-            document_kind = form.get("form_kind") or ("recommendation" if key.startswith("recommendation") else form_kind(job))
+            recorded = str(form.get("visit_date") or form.get("form_date") or form.get("formDate") or form.get("date") or "")[:10]
+            if "/" in recorded:
+                try: recorded = datetime.strptime(recorded, "%m/%d/%Y").date().isoformat()
+                except ValueError: continue
+            if recorded != day:
+                continue
+            document_kind = str(form.get("form_kind") or form.get("formKind") or "").lower()
+            if not document_kind:
+                if key.startswith("recommendation") or ("ready_to_quote" in form and not form.get("status_update")):
+                    document_kind = "recommendation"
+                elif form.get("status_update") or form.get("work_performed") or form.get("tech_notes"):
+                    document_kind = "completion"
+                else:
+                    document_kind = form_kind(job)
             if document_kind != kind:
                 continue
-            person = form.get("technician_id") or form.get("employee_id")
+            person = form.get("technician_id") or form.get("employee_id") or form.get("technicianId") or form.get("employeeId")
             if person:
                 if person in ids:
                     return True
             else:
-                name = str(form.get("technician_name") or form.get("tech_name") or "")
+                name = str(form.get("technician_name") or form.get("tech_name") or form.get("technicianName") or form.get("completed_by") or "")
                 if " ".join(name.casefold().split()) in names:
                     return True
     return False

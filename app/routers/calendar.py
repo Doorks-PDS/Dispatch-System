@@ -383,7 +383,7 @@ def _form_fields(request, payload):
     name = (fields.get("technician_name") or "").strip().casefold()
     if name and getattr(request, "session", {}).get("active_platform") == "pds" and getattr(request.app.state, "employees_store", None):
         from app.routers.pds_scheduling import _people
-        people = [p for p in _people(request, include_unlinked=True) if p["name"].strip().casefold() == name]
+        people = [p for p in _people(request) if p["name"].strip().casefold() == name]
         if len(people) == 1:
             fields["technician_id"] = people[0]["id"]
     return fields

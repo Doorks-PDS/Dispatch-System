@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -99,12 +103,8 @@ def _printed_item_code(code: str, width: float) -> str:
 
 def _parse_doc_number(value: Any, prefix: str) -> int:
     text = str(value or "").strip().upper()
-    if not text.startswith(prefix):
-        return 0
-    try:
-        return int(text[len(prefix):])
-    except Exception:
-        return 0
+    match = re.fullmatch(re.escape(prefix) + r"([0-9]+)(?:\.PDF)?", text)
+    return int(match[1]) if match else 0
 
 
 def _wrap_text(text: str, font_name: str, font_size: int, max_width: float) -> List[str]:
@@ -135,7 +135,9 @@ class DocumentsStore:
         self.dir = bootstrap_data_dir(self.project_root, "documents")
         self.index_path = bootstrap_data_file(self.project_root, "documents_index.json")
         self.dir.mkdir(parents=True, exist_ok=True)
-        self._ensure()
+        from app.services.file_transaction import file_transaction
+        with file_transaction(self.index_path):
+            self._ensure()
 
     def _ensure(self):
         """Create the document index only when it does not already exist.
@@ -156,16 +158,9 @@ class DocumentsStore:
         _write_json(self.index_path, base)
 
     def _load(self) -> Dict[str, Any]:
-        self._ensure()
-        data = _read_json(self.index_path, {})
-        if not isinstance(data, dict):
-            data = {}
-        data.setdefault("estimate_next", DOC_NUMBER_FLOORS["estimate"])
-        data.setdefault("invoice_next", DOC_NUMBER_FLOORS["invoice"])
-        data.setdefault("items", [])
-        if not isinstance(data["items"], list):
-            data["items"] = []
-        self._normalize_counters(data)
+        data = json.loads(self.index_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ValueError("Document index is unreadable. Existing documents have been preserved.")
         return data
 
     def _save(self, data: Dict[str, Any]) -> None:
@@ -173,21 +168,22 @@ class DocumentsStore:
         _write_json(self.index_path, data)
 
     def _normalize_counters(self, data: Dict[str, Any]) -> None:
-        items = data.get("items", []) if isinstance(data.get("items"), list) else []
+        references = [p.name for p in self.dir.iterdir() if p.suffix.lower() == ".pdf"]
+        references.extend(data.get("retired_invoice_numbers") or [])
+        for row in data["items"]:
+            references.extend(row.get(k) for k in ("number", "filename", "invoice_number", "estimate_number"))
+        calendar_path = self.index_path.parent / "calendar_jobs.json"
+        if calendar_path.exists():
+            jobs = json.loads(calendar_path.read_text(encoding="utf-8"))["jobs"]
+            for job in jobs:
+                references.extend(job.get(k) for k in ("invoice_number", "estimate_number", "sent_quote_number"))
         for doc_type, prefix in DOC_NUMBER_PREFIXES.items():
-            key = "estimate_next" if doc_type == "estimate" else "invoice_next"
+            key = doc_type + "_next"
             floor = DOC_NUMBER_FLOORS[doc_type]
-            max_seen = 0
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                max_seen = max(
-                    max_seen,
-                    _parse_doc_number(item.get("number"), prefix),
-                    _parse_doc_number(item.get("filename"), prefix),
-                    _parse_doc_number(item.get("estimate_number"), prefix),
-                    _parse_doc_number(item.get("invoice_number"), prefix),
-                )
+            # PDS confirmed its production sequence through JS00049 on December 7.
+            if doc_type == "invoice" and os.getenv("RENDER") == "true":
+                floor = max(floor, 50)
+            max_seen = max((_parse_doc_number(value, prefix) for value in references), default=0)
             try:
                 current = int(data.get(key, floor) or floor)
             except Exception:
@@ -208,8 +204,10 @@ class DocumentsStore:
                 return True
         return False
 
-    def _next_number(self, doc_type: str) -> str:
-        data = self._load()
+    def preview_number(self, doc_type: str, data=None) -> str:
+        if data is None:
+            data = self._load()
+            self._normalize_counters(data)
         if doc_type not in DOC_NUMBER_PREFIXES:
             raise ValueError("Unknown doc_type")
         key = "estimate_next" if doc_type == "estimate" else "invoice_next"
@@ -218,8 +216,6 @@ class DocumentsStore:
         n = max(int(data.get(key, floor) or floor), floor)
         while self._number_exists(data, f"{prefix}{n:05d}"):
             n += 1
-        data[key] = n + 1
-        self._save(data)
         return f"{prefix}{n:05d}"
 
     def _valid_requested_number(self, doc_type: str, requested_number: str, data: Dict[str, Any]) -> bool:
@@ -227,7 +223,7 @@ class DocumentsStore:
             return False
         prefix = DOC_NUMBER_PREFIXES[doc_type]
         n = _parse_doc_number(requested_number, prefix)
-        if n < DOC_NUMBER_FLOORS[doc_type]:
+        if not re.fullmatch(prefix + r"[0-9]+", requested_number) or n < data[doc_type + "_next"]:
             return False
         if self._number_exists(data, requested_number):
             return False
@@ -324,6 +320,20 @@ class DocumentsStore:
         c.setFillColor(colors.HexColor("#111827"))
         c.setFont("Helvetica-Bold", 9)
         c.drawString(x + 10, y_top - 15, title)
+
+    def _publish_pdf(self, path, kind, payload, number, *, creating):
+        # Render completely before publishing. A new PDF must never replace an existing file.
+        fd, name = tempfile.mkstemp(dir=self.dir, suffix=".tmp")
+        os.close(fd)
+        ready = Path(name)
+        try:
+            self._write_pdf(ready, kind, payload, number)
+            if creating:
+                os.link(ready, path)
+            else:
+                os.replace(ready, path)
+        finally:
+            ready.unlink(missing_ok=True)
 
     def _write_pdf(self, path: Path, doc_type: str, payload: Dict[str, Any], number: str, *, desktop_confirmed=False) -> None:
         c = canvas.Canvas(str(path), pagesize=letter)
@@ -522,6 +532,7 @@ class DocumentsStore:
             "type": doc_type,
             "number": number,
             "filename": filename,
+            **({"save_key":payload["save_key"]} if payload.get("save_key") else {}),
             "path": str(path),
             "job_id": str(payload.get("job_id") or ""),
             **({"platform": payload["platform"]} if payload.get("platform") else {}),
@@ -557,6 +568,11 @@ class DocumentsStore:
     def create_pdf(self, doc_type: str, payload: Dict[str, Any], *, command_id="") -> Dict[str, Any]:
         from app.services.file_transaction import file_transaction
         with file_transaction(self.index_path):
+            if payload.get("save_key"):
+                saved = next((r for r in self._load()["items"] if r.get("save_key") == payload["save_key"]
+                              and r.get("job_id") == (payload.get("job_id") or "") and r.get("type") == doc_type), None)
+                if saved:
+                    return saved
             if command_id:
                 prior = next((r for r in self._load()["items"] if r.get("moses_command") == command_id), None)
                 if prior:
@@ -573,19 +589,17 @@ class DocumentsStore:
             payload.pop("reference", None)
         requested_number = str(payload.get("number") or "").strip()
         data = self._load()
-        number = requested_number if self._valid_requested_number(doc_type, requested_number, data) else self._next_number(doc_type)
+        self._normalize_counters(data)
+        number = requested_number if self._valid_requested_number(doc_type, requested_number, data) else self.preview_number(doc_type, data)
         payload = dict(payload)
-        payload["number"] = number
+        payload["number"] = payload[doc_type + "_number"] = number
         filename = f"{number}.pdf"
         path = self.dir / filename
-        self._write_pdf(path, doc_type, payload, number)
+        self._publish_pdf(path, doc_type, payload, number, creating=True)
         item = self._build_item(doc_type, number, filename, path, payload)
         if command_id:
             item["moses_command"] = command_id
-        data = self._load()
-        items = [x for x in data.get("items", []) if str(x.get("filename") or "") != filename]
-        items.append(item)
-        data["items"] = items
+        data["items"].append(item)
         self._save(data)
         return item
 
@@ -595,7 +609,11 @@ class DocumentsStore:
             return self._update_document(filename, payload)
 
     def _update_document(self, filename: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        existing = self.get_document(filename)
+        data = self._load()
+        matches = [r for r in data["items"] if r.get("filename") == filename]
+        if len(matches) > 1:
+            raise ValueError("Two saved entries point to this PDF. Its records have been preserved for review.")
+        existing = next(iter(matches), None)
         if not existing:
             raise KeyError("Document not found")
         payload = dict(payload)
@@ -605,37 +623,56 @@ class DocumentsStore:
         elif doc_type != "estimate":
             payload.pop("reference", None)
         number = str(payload.get("number") or existing.get("number") or "").strip()
-        if not number:
-            number = self._next_number(doc_type)
+        if (number != existing.get("number") or doc_type != existing.get("type")
+                or not re.fullmatch(DOC_NUMBER_PREFIXES.get(doc_type, "(?!)") + r"[0-9]+", number)
+                or filename != number + ".pdf"):
+            raise ValueError("A saved document keeps its number and type. Create a new document for another estimate or invoice.")
+        if payload.get("expected_updated_at") and existing.get("updated_at") != payload["expected_updated_at"]:
+            raise ValueError("This document was edited since you opened it. Reopen the latest version.")
+        if existing.get("job_id") and payload.get("job_id") and existing["job_id"] != payload["job_id"]:
+            raise ValueError("This document belongs to another job.")
+        payload[doc_type + "_number"] = number
         new_filename = f"{number}.pdf"
         new_path = self.dir / new_filename
         merged = dict(existing)
         if ("customer_id" not in payload and "customer" in payload
                 and str(payload["customer"]).strip().casefold() != str(existing.get("customer", "")).strip().casefold()):
             merged.pop("customer_id", None)
+        if existing.get("job_id") and not payload.get("job_id"):
+            payload["job_id"] = existing["job_id"]
         merged.update(payload)
+        if existing.get("save_key"):
+            merged["save_key"] = existing["save_key"]
         if doc_type != "estimate":
             merged.pop("reference", None)
         merged["type"] = doc_type
         merged["number"] = number
-        self._write_pdf(new_path, doc_type, merged, number)
+        prior_pdf = None
+        if new_path.exists():
+            with new_path.open("rb") as pdf:
+                digest = hashlib.file_digest(pdf, "sha256").hexdigest()
+            prior_pdf = self.index_path.parent / "document_revisions" / filename / (digest + ".pdf")
+            prior_pdf.parent.mkdir(parents=True, exist_ok=True)
+            if not prior_pdf.exists():
+                os.link(new_path, prior_pdf)
+        self._publish_pdf(new_path, doc_type, merged, number, creating=False)
         item = self._build_item(doc_type, number, new_filename, new_path, merged, created_at=str(existing.get("created_at") or _now_iso()))
 
-        data = self._load()
-        items = []
-        for row in data.get("items", []):
-            if str(row.get("filename") or "") == str(filename):
-                continue
-            items.append(row)
-        items.append(item)
-        data["items"] = items
-        self._save(data)
-        old_path = self.dir / filename
-        if old_path.exists() and old_path.name != new_filename:
-            try:
-                old_path.unlink()
-            except Exception:
-                pass
+        updated = {**existing, **item}
+        if doc_type != "estimate":
+            updated.pop("reference", None)
+        data["items"][data["items"].index(existing)] = updated
+        try:
+            self._save(data)
+        except Exception:
+            if prior_pdf:
+                with tempfile.TemporaryDirectory(dir=self.dir) as stage:
+                    rollback = Path(stage) / "previous.pdf"
+                    os.link(prior_pdf, rollback)
+                    os.replace(rollback, new_path)
+            else:
+                new_path.unlink(missing_ok=True)
+            raise
         return item
 
     def delete_document(self, filename: str) -> None:

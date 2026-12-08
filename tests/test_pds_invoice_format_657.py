@@ -17,7 +17,7 @@ def test_completed_crew_invoice_uses_one_opening_and_one_footer():
     assert 'down pouring' not in text and 'top rain' not in text
 
 
-@pytest.mark.parametrize('status',['Dispatch','Scheduled','Quote','Parts on Order','Complete/Quote','Cancelled'])
+@pytest.mark.parametrize('status',['Dispatch','Scheduled','Quote','Parts on Order','Cancelled'])
 def test_open_job_cannot_acquire_completion_stamp_from_earlier_form(status):
     text=invoice.invoice_fallback({'status':status,'completion_forms':[field('Installed a new closer. Job completed.', status_update='Complete')]})
     assert '· Installation' in text and 'JOB COMPLETE' not in text

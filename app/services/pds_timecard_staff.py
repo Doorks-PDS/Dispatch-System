@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from app.routers.pds_scheduling import _people, _current_employee_id
 
 
-def field_staff(request, *, include_unlinked=True):
+def field_staff(request, *, include_unlinked=False):
     return [p for p in _people(request, include_unlinked=include_unlinked) if p["role"] in FIELD_ROLES
             and (include_unlinked or p.get("login_user_id"))]
 

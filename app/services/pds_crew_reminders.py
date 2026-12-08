@@ -43,7 +43,7 @@ def contacts(request):
     employees = {str(r["id"]): r for r in request.app.state.employees_store.list() if r.get("id")}
     users = {str(r["id"]): r for r in request.app.state.users_store.list_users() if r.get("id")}
     out = {}
-    for person in _people(request, include_unlinked=True):
+    for person in _people(request):
         emp = employees.get(person["id"], {})
         user = users.get(person["login_user_id"], {})
         try:
@@ -76,7 +76,7 @@ class Stop(NamedTuple):
 
 def daily_stops(request, day):
     people = {}
-    directory = _people(request, include_unlinked=True)
+    directory = _people(request)
     by_login = {}
     for person in directory:
         if person.get("login_user_id"):

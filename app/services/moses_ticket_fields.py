@@ -21,7 +21,7 @@ CHANGE = r"\b(?:change|update|set|put|enter|add|replace|switch|use|save|correct)
 # These names correspond to editable fields on the dispatch, independent of issued documents.
 DETAILS = {
     "status": ("Job status", r"(?:job |ticket |dispatch )?status"),
-    "job_notes": ("Job description", r"(?:job|ticket|dispatch|work) description|description"),
+    "job_notes": ("Job description", r"(?:job|ticket|dispatch|work) (?:description|notes?)|description"),
     "office_notes": ("Office notes", r"office notes?"),
     "estimate_number": ("Estimate number", r"(?:estimate|quote) (?:number|reference|no\.?)|estimate\s*#"),
     "invoice_number": ("Invoice number", r"invoice (?:number|reference|no\.?)|invoice\s*#"),
@@ -51,8 +51,11 @@ def detail_field(text):
 
 def detail_input(text, key, match):
     tail=text[match.end():]
-    if key in {"job_notes","office_notes"} and re.search(r"\b(?:append|add)\b",text[:match.start()],re.I):
-        value=re.sub(r"^\s*(?:(?:that|also|saying|to (?:say|read))\b[,: ]*|[:=]\s*)*", "",tail,flags=re.I)
+    if key in {"job_notes","office_notes"} and re.search(r"\b(?:append|add|include)\b",text[:match.start()],re.I):
+        before=re.search(r"\b(?:append|add|include)\s+(.+?)\s+(?:in(?:to)?|to)\s+(?:the\s+)?$",text[:match.start()],re.I)
+        if before and before[1].strip().casefold() not in {"it","this","that","a note"}:
+            return before[1].strip(' ,"'),text[:before.start()]+tail
+        value=re.sub(r"^[\s,:;=–—-]*(?:(?:that|also|saying|to (?:say|read))\b[,: ]*|[:=]\s*)*", "",tail,flags=re.I)
         if value.strip():
             return value.strip(),text[:match.start()]
     if key == "status":
@@ -281,13 +284,19 @@ def advance(request,task,text,commit,pointer):
         return review(task,summary)
     if detail:
         field,marker=detail_field(text)
+        instruction=text[:marker.start()] if marker else text
+        if wait not in {"value","job"} or field:
+            if re.search(r"\b(?:append|add|include)\b",instruction,re.I):
+                d["append"]=True
+            elif re.search(r"\b(?:replace|overwrite|set|change)\b",instruction,re.I):
+                d["append"]=False
         if field and (field == d.get("field") or not d.get("field") or intent(text)=="ticket_detail"):
             d["field"]=field
             value,selector=detail_input(text,field,marker)
             # Leave the named job before or after the field available for matching.
             selector=re.sub(r"\b(?:"+DETAILS[field][1]+r")(?=\W|$)"," ",selector,flags=re.I)
             selector=re.sub(r"\b(?:as|mark|edit|revise|append|move|reads?|says?)\b"," ",selector,flags=re.I)
-            d["append"]=bool(re.search(r"\b(?:append|add(?:\s+(?:in|into|to))?)\b",text,re.I))
+
         else:
             value=""
         if value:
@@ -336,9 +345,13 @@ def advance(request,task,text,commit,pointer):
             db_key=key
         previous=job.get(db_key) or ""
         if d.get("append") and key in {"job_notes","office_notes"}:
-            value=(previous+"\n"+value).strip()
+            if value.strip() in [line.strip() for line in previous.splitlines()]:
+                raise ValueError("That note is already on the ticket.")
+            value=previous+("\n" if previous and not previous.endswith("\n") else "")+value
         changes={db_key:value}
         description=f"{label}: {previous or 'blank'} → {value}"
+        if key in {"job_notes","office_notes"} and d.get("append"):
+            description=f"{label} after adding the note:\n{value}"
         if key=="status" and previous=="Quote Sent" and value in {"Dispatch","Parts on Order","Complete/Quote","Complete","Done"}:
             description+="\nThis status change also records estimate approval on the ticket."
         d["field_key"]=db_key

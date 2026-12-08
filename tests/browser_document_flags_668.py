@@ -1,21 +1,25 @@
 """Exercise document reminders and saved customer terms against temporary data."""
+import secrets
 from playwright.sync_api import sync_playwright
-from browser_moses_office_662 import FIXTURE_SERVER,run_fixture
+from browser_moses_office_662 import run_fixture
+from browser_document_integrity_719 import SERVER as DOCUMENT_SERVER, TEST_PASSWORD, TEST_PIN
 
-SERVER=FIXTURE_SERVER.replace('uvicorn.run',"""import os
-os.environ['DOORKS_ACCOUNTING_PIN']='9660'
+ACCOUNTING_PIN = str(secrets.randbelow(9000) + 1000)
+
+SERVER=DOCUMENT_SERVER.replace('uvicorn.run',"""import os
+os.environ['DOORKS_ACCOUNTING_PIN']=ACCOUNTING_PLACEHOLDER
 s.employees_store.create({'name':'Office Tester','role':'office'})
 from app.routers.data import _parts_path,_write_json_file
 from types import SimpleNamespace
 _write_json_file(_parts_path(SimpleNamespace(app=app)),{'items':[{'id':'qa668','part_number':'TEST668','description':'Commercial door closer','price':100,'stock_on_hand':0}]})
-uvicorn.run""")
+uvicorn.run""".replace("ACCOUNTING_PLACEHOLDER", repr(ACCOUNTING_PIN)))
 
 
 def check(base,chrome,screenshots):
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=chrome,args=['--no-sandbox'])
         ctx=browser.new_context()
-        for url,data in [('login',dict(username='officeqa',password='localtest-only-662')),('login-pin',dict(pin='8341'))]:
+        for url,data in [('login',dict(username='documentqa',password=TEST_PASSWORD)),('login-pin',dict(pin=TEST_PIN))]:
             assert ctx.request.post(base+'/auth/'+url,data=data).ok
         p=ctx.new_page()
         p.set_default_timeout(6500)
@@ -49,7 +53,7 @@ def check(base,chrome,screenshots):
         editor('estimate')
         assert p.locator('#doc_terms').input_value()=='Net 30'
         p.locator('#doc_work').fill('Install replacement hardware at the main entrance.')
-        p.locator('#doc_completed_by').select_option(label='Office Tester')
+        p.locator('#doc_completed_by').select_option(label='Jason QA')
         p.locator('#doc_tax_rate_select').select_option('7.75')
         p.locator('#part_lookup').fill('TEST668')
         p.get_by_role('option',name='TEST668',exact=False).click()
@@ -87,7 +91,7 @@ def check(base,chrome,screenshots):
         assert ctx.request.get(base+'/accounting/quickbooks-paid').status==403
         p.goto(base+'/ui')
         p.get_by_role('button',name='Accounting Hub',exact=False).first.click()
-        p.get_by_label('Office PIN').fill('9660')
+        p.get_by_label('Office PIN').fill(ACCOUNTING_PIN)
         p.get_by_role('button',name='Unlock',exact=True).click()
         p.get_by_text('Accounting Settings',exact=True).filter(visible=True).first.click()
         p.wait_for_function("document.querySelector('[name=standard]')?.value === '39.25'")

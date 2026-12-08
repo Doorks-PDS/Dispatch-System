@@ -1,0 +1,267 @@
+diff --git a/static/app.js b/static/app.js
+index 14babf7..7506fa7 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -959,2 +959,3 @@
+             if(requestScope!==window.MosesOffice613?.scopeToken() || workspace!==document.body.dataset.platform)return;
++            panel.hidden=true;
+             await openEstimateInvoiceDrawer(null,kind,null,{skipHelper:true,standaloneEstimate:r.standalone_estimate,standaloneInvoice:r.standalone_invoice,estimateReview:r.estimate_review});
+@@ -4803,2 +4804,4 @@
+   function openDrawer(titleText, renderFn, options = {}) {
++    const chat=document.getElementById('workspaceMosesPanel');
++    if(chat && !chat.hidden && !chat.classList.contains('moses-action-view') && chat.contains(document.activeElement))chat.hidden=true;
+     // Nested job inspection preserves the open Estimate/Invoice Helper and unsaved inputs.
+@@ -5186,4 +5189,4 @@
+ 
+-  async function apiListEmployees() {
+-    const data = await fetchJSON("/employees");
++  async function apiListEmployees(directory=false) {
++    const data = await fetchJSON(directory ? "/employees" : "/employees?active_accounts=true");
+     return data.items || [];
+@@ -6489,2 +6492,24 @@ function isApprovedEstimateJob(job, monthPrefix = "") {
+ 
++  function wireDocumentSuggestions(input, values) {
++    if(!input)return;
++    input.removeAttribute('list');
++    const menu=document.createElement('div');menu.className='pds-address-options pds-doc-options';
++    input.after(menu);
++    function close(){menu.replaceChildren();}
++    function show(){
++      close();const query=input.value.trim().toLowerCase();if(!query)return;
++      const found=[...new Set(values().filter(Boolean))].filter(v=>v.toLowerCase().includes(query)).slice(0,12);
++      for(const value of found){
++        const choice=document.createElement('button');choice.type='button';choice.textContent=value;
++        choice.onmousedown=e=>e.preventDefault();
++        choice.onclick=()=>{input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));input.focus();close();};menu.append(choice);
++      }
++    }
++    input.addEventListener('input',show);input.addEventListener('focus',show);
++    input.addEventListener('keydown',e=>{if(e.key==='Escape')close();if(e.key==='ArrowDown'&&menu.firstChild){e.preventDefault();menu.firstChild.focus();}});
++    menu.addEventListener('keydown',e=>{const button=e.target;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();(e.key==='ArrowDown'?button.nextElementSibling:button.previousElementSibling)?.focus();}if(e.key==='Escape'){input.focus();close();}});
++    const leave=e=>{if(!menu.contains(e.relatedTarget)&&e.relatedTarget!==input)close();};
++    input.addEventListener('focusout',leave);menu.addEventListener('focusout',leave);
++  }
++
+   function wireKnownAddressAutofill({input, customerInput, knownAddresses = [], extraAddresses = [], customerRecords = [], serviceOnly = false}) {
+@@ -6619,16 +6644,2 @@ function isApprovedEstimateJob(job, monthPrefix = "") {
+ 
+-  function formatDocNumber(prefix, num) {
+-    return `${prefix}${String(Math.max(1, Number(num || 1))).padStart(5, "0")}`;
+-  }
+-
+-  function nextDocNumberFromStorage(kind) {
+-    const key = kind === "estimate" ? "doorks_estimate_next" : "doorks_invoice_next";
+-    const prefix = kind === "estimate" ? "RE" : "JS";
+-    const floor = kind === "estimate" ? 75 : 20;
+-    let cur = Number(localStorage.getItem(key) || String(floor));
+-    if (!Number.isFinite(cur) || cur < floor) cur = floor;
+-    localStorage.setItem(key, String(cur + 1));
+-    return formatDocNumber(prefix, cur);
+-  }
+-
+   function formatBytes(bytes) {
+@@ -17103,3 +17114,3 @@ function renderEmployeesView(fromAccounting=false) {
+         apiListAuthUsers().catch(() => []),
+-        apiListEmployees().catch(() => []),
++        apiListEmployees(true).catch(() => []),
+         currentUser?.role==='office_admin'?fetchJSON('/auth/password-help').catch(()=>({items:[]})):Promise.resolve({items:[]}),
+@@ -17805,2 +17816,3 @@ function renderEmployeesView(fromAccounting=false) {
+     };
++    let lastAccepted = "";
+     const showHistory = async () => {
+@@ -17811,3 +17823,5 @@ function renderEmployeesView(fromAccounting=false) {
+         const records = Array.isArray(result.items) ? result.items : [];
+-        send.disabled = !maySend || submitting || records.some(item => ['sending','uncertain','sent'].includes(item.state));
++        lastAccepted = records.filter(item=>item.state==='sent').at(-1)?.id || '';
++        if(lastAccepted && maySend)send.textContent='Send again';
++        send.disabled = !maySend || submitting || records.some(item => ['sending','uncertain'].includes(item.state));
+         const title = document.createElement("strong");
+@@ -17965,3 +17979,3 @@ function renderEmployeesView(fromAccounting=false) {
+         try {
+-          const submittedRecipients={to:toInput.value,cc:ccInput.value,...(coverage?.checked?{covers_followup:true}:{})};
++          const submittedRecipients={to:toInput.value,cc:ccInput.value,resend_of:lastAccepted,...(coverage?.checked?{covers_followup:true}:{})};
+           const proposed = await request(base + "/proposal", { method: "POST",
+@@ -17999,3 +18013,2 @@ function renderEmployeesView(fromAccounting=false) {
+           if (result.state === "sent") {
+-            maySend=false;
+             const print=savedDocumentPrint({...doc,filename:preview.filename});
+@@ -18230,3 +18243,3 @@ function serializeDocItems(items, laborOnly) {
+         <div id="doc_reference_wrap" style="margin-top:12px;" hidden></div>
+-        <div style="margin-top:12px;"><div class="label">Proposal / Invoice Body</div><div class="pds-scope-entry"><textarea id="doc_work" aria-label="Document description"></textarea><div class="pds-scope-tools"><button id="doc_dictate" type="button" class="btn"></button></div></div><small id="doc_dictate_status" aria-live="polite"></small></div>
++        <div style="margin-top:12px;"><div class="pds-body-heading"><label class="label" for="doc_work">Proposal / Invoice Body</label><div><button id="doc_dictate" type="button" class="btn"></button></div></div><div class="pds-scope-entry"><textarea id="doc_work" aria-label="Document description"></textarea></div><small id="doc_dictate_status" aria-live="polite"></small></div>
+         <div class="card pds-doc-source" id="doc_source_wrap" style="padding:12px; margin-top:12px;">
+@@ -18287,2 +18300,19 @@ function serializeDocItems(items, laborOnly) {
+       };
++      if(editDoc){
++        const path='/documents/revisions/'+encodeURIComponent(editDoc.filename);
++        const versions=document.createElement('details');
++        versions.append(Object.assign(document.createElement('summary'),{textContent:'Previous PDFs'}));
++        versions.ontoggle=async()=>{if(!versions.open)return;
++          const list=versions.querySelector('div')||versions.appendChild(document.createElement('div'));
++          try{
++            const result=await fetchJSON(path);list.replaceChildren();
++            if(!result.items.length)list.textContent='No previous PDFs.';
++            for(const row of result.items){
++              const link=document.createElement('a');link.href=path+'/'+row.id;link.target='_blank';link.rel='noopener';
++              link.textContent=new Date(row.date).toLocaleString();list.append(link,document.createElement('br'));
++            }
++          }catch(error){list.textContent=error.message;}
++        };
++        card.querySelector('.billing-actions').before(versions);
++      }
+       const completedSel = card.querySelector("#doc_completed_by");
+@@ -18294,2 +18324,6 @@ function serializeDocItems(items, laborOnly) {
+       };
++      if(activePlatform==='pds'){
++        wireDocumentSuggestions(dom.customer,()=>customers.map(c=>c.company_name||c.name));
++        wireDocumentSuggestions(dom.ship,()=>customers.filter(c=>!dom.customer.value || (c.company_name||c.name)===dom.customer.value).map(c=>c.billing_address||[c.address,c.city,c.state,c.zip_code].filter(Boolean).join(', ')));
++      }
+       const mic=card.querySelector('#doc_dictate');
+@@ -18435,3 +18469,17 @@ function serializeDocItems(items, laborOnly) {
+       if (editDoc) { dom.customer.value=editDoc.customer||dom.customer.value;dom.address.value=editDoc.service_address||job?.address||editDoc.address||dom.address.value;dom.ship.value=editDoc.ship_to||"";dom.work.value = editDoc.work || ""; setTaxRateValue(editDoc.tax_rate ?? ""); dom.completedBy.value = editDoc.completed_by || ""; dom.number.value = editDoc.number || ""; }
+-      function applyDocTypeMeta(){ docType=dom.type.value; syncEstimateReference(); const defaultNumber=nextDocNumberFromStorage(docType); dom.numberLabel.textContent = docType === "estimate" ? "Estimate #" : "Invoice #"; if (editDoc) return; if (!String(dom.number.value||"").trim() || (docType==="estimate" && String(dom.number.value||"").startsWith("JS")) || (docType==="invoice" && String(dom.number.value||"").startsWith("RE"))) dom.number.value = docType === "estimate" ? defaultNumber : (job?.invoice_number || defaultNumber); }
++      let previewKind = '';
++      function applyDocTypeMeta(){
++        docType=dom.type.value;
++        syncEstimateReference();
++        dom.numberLabel.textContent=docType==='estimate'?'Estimate #':'Invoice #';
++        dom.number.readOnly=true;
++        if(editDoc || previewKind===docType)return;
++        const kind=previewKind=docType;
++        dom.number.readOnly=true;
++        dom.number.value='';
++        dom.number.placeholder='Assigned on save';
++        fetchJSON('/documents/next-number/'+kind).then(result=>{
++          if(previewKind===kind)dom.number.value=result.number;
++        }).catch(()=>{});
++      }
+       function updateTotals(){
+@@ -18539,2 +18587,3 @@ function serializeDocItems(items, laborOnly) {
+             btn.textContent=choice.charge?choice.item.description+' · $'+money(choice.item.rate):(choice.item.Item||'Part')+' — '+(choice.item.Description||'')+' · $'+money(choice.item.Price);
++            btn.onmousedown=e=>e.preventDefault();
+             btn.onclick=()=>{if(choice.charge){delete line.catalog_part_id;Object.assign(line,createDocLineItem(choice.item));renderItems();}else selectCatalogLine(line,choice.item);};
+@@ -18639,3 +18688,4 @@ function serializeDocItems(items, laborOnly) {
+             door_id: (job && (job.door_id || job.opening_id)) || "",
+-            office_notes: (job && job.office_notes) || "",
++            status:job?.status||'',
++              office_notes: (job && job.office_notes) || "",
+             job_notes: (job && job.job_notes) || "",
+@@ -18662,3 +18712,4 @@ function serializeDocItems(items, laborOnly) {
+           else if(result?.office_review?.length && (!previousWork.trim() || previousWork===workTemplates[docType])){
+-            dom.work.value=result.template || workTemplates[docType];
++            dom.work.value="";
++            dom.work.placeholder="Choose a form or enter the work performed.";
+           }
+@@ -18735,3 +18786,3 @@ function serializeDocItems(items, laborOnly) {
+           try {
+-            const completionForms = helper.sourceIndex != null
++            const completionForms = docType==="invoice" && helper.visitForms?.length ? helper.visitForms : helper.sourceIndex != null
+               ? jobFormsForDescriptions.slice(helper.sourceIndex,helper.sourceIndex+1)
+@@ -18746,2 +18797,3 @@ function serializeDocItems(items, laborOnly) {
+               door_id: (job && (job.door_id || job.opening_id)) || "",
++              status:job?.status||'',
+               office_notes: (job && job.office_notes) || "",
+@@ -18779,3 +18831,7 @@ function serializeDocItems(items, laborOnly) {
+       if(ctx.estimateSeries||ctx.queueDraft)dom.type.disabled=true;
+-      if(ctx.helperPrefill?.scopeText)dom.work.value=(docType==='estimate'?'Proposal Includes -':'Invoice Includes -')+'\n'+ctx.helperPrefill.scopeText;
++      if(ctx.helperPrefill?.scopeText && !ctx.estimateSeries?.rows[ctx.estimateSeries.index]?.editor){
++        const scope=ctx.helperPrefill.scopeText;
++        const result=docType==='estimate'?await apiAutoFillDescription({doc_type:'estimate',completion_forms:[{recommendations:scope}]}).catch(()=>null):null;
++        dom.work.value=result?.description||((docType==='estimate'?'Proposal Includes -':'Invoice Includes -')+'\n'+scope);
++      }
+       if(ctx.externalEstimate && !editDoc && docType==='invoice'){
+@@ -18939,2 +18995,21 @@ function serializeDocItems(items, laborOnly) {
+       }
++      const scopeDraft=ctx.estimateSeries?.rows[ctx.estimateSeries.index];
++      const restored=scopeDraft?.editor;
++      const saveKey=scopeDraft?.id||crypto.randomUUID();
++      if(restored){
++        for(const [field,key] of Object.entries({customer:'customer',address:'address',ship:'ship_to',po:'po_number',work:'work',completedBy:'completed_by',date:'date',reference:'reference'})){
++          if(dom[field] && restored[key]!=null)dom[field].value=restored[key];
++        }
++        window.PdsEstimateDefaults.setTerms(dom.terms,restored.terms||'');
++        setTaxRateValue(restored.tax_rate??'');
++        items=(restored.items||[]).map(createDocLineItem);
++      }
++      if(scopeDraft){
++        const draftButton=document.createElement('button');draftButton.className='btn';draftButton.textContent='Save draft';
++        card.querySelector('#doc_generate').before(draftButton);
++        draftButton.onclick=async()=>{draftButton.disabled=true;try{
++          scopeDraft.editor=buildCurrentDocPayloadForExport();await ctx.estimateSeries.persist();
++          showDoorksToast('Estimate draft saved.');
++        }catch(error){alert(error.message);}finally{draftButton.disabled=false;}};
++      }
+       renderItems();
+@@ -19027,3 +19102,3 @@ function serializeDocItems(items, laborOnly) {
+       if (!lineCheck.valid) { alert(lineCheck.errors.join("\n")); return; }
+-      const draftCheck=window.DoorksSharedTicket?.validateDocumentDraft?.({role:'office',items:enteredDocItems(),customer:dom.customer.value,number:dom.number.value,preparedBy:dom.completedBy.value,taxRate:Number(getCurrentTaxRateValue())});
++      const draftCheck=window.DoorksSharedTicket?.validateDocumentDraft?.({role:'office',items:enteredDocItems(),customer:dom.customer.value,number:editDoc?dom.number.value:(dom.number.value||"Assigned on save"),preparedBy:dom.completedBy.value,taxRate:Number(getCurrentTaxRateValue())});
+       if(!draftCheck){alert('Shared document draft validation is unavailable. Please reload.');return;}
+@@ -19053,3 +19128,3 @@ function serializeDocItems(items, laborOnly) {
+       }
+-      const payload = buildCurrentDocPayloadForExport(); const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
++      const payload = buildCurrentDocPayloadForExport(); if(editDoc)payload.expected_updated_at=editDoc.updated_at||""; if(!editDoc){payload.save_key=saveKey;payload.number=payload.invoice_number=payload.estimate_number="";} const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
+ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(ctx.mosesOfficeDraft.draft_id)+'/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:ctx.mosesOfficeDraft.version,document_id:resp.doc?.filename||''})});}catch(linkError){console.warn('Document saved; working draft linkage needs review',linkError);}}
+@@ -19079,6 +19154,2 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+           }
+-          const series=ctx.estimateSeries;
+-          if(docType==='estimate' && series && series.index+1<series.rows.length){
+-            openEstimateInvoiceHelper(latest,'estimate',ticket,{...ticketCtx,estimateSeries:{rows:series.rows,index:series.index+1},documentEditorState:ctx.documentEditorState});
+-          }
+           refreshBadges();
+@@ -19249,6 +19320,3 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+         return !!(form && (
+-          form.form_kind === 'recommendation' || form.ready_to_quote ||
+-          form.parts_required ||
+-          form.time_required ||
+-          form.recommendations
++          form.form_kind === 'recommendation' || (!form.form_kind && !form.tech_notes && !form.work_performed && (form.ready_to_quote || form.parts_required || form.time_required || form.recommendations))
+         ));
+@@ -19394,3 +19462,3 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+       const referenceInput=card.querySelector('#helper_document_reference');
+-      const readScopes=job?.id && initialType==='estimate' ? window.PdsWork617.scopes(card.querySelector('#helper_scopes'),forms,ctx.estimateSeries,card.querySelector('#helper_source_form'),job.id,fetchJSON):()=>null;
++      const readScopes=job?.id && initialType==='estimate' ? await window.PdsWork617.scopes(card.querySelector('#helper_scopes'),forms,ctx.estimateSeries,card.querySelector('#helper_source_form'),job.id,fetchJSON):()=>null;
+       const referenceJobNumber=String(job?.job_number||'').trim();
+@@ -19440,11 +19508,5 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+           for(const doc of linkedEstimates)linkedSelect.append(new Option('Estimate '+doc.number+' · '+(doc.date||'Saved')+' · '+(doc.completed_by||'PDS'),doc.filename));
+-          const preferred=[job.sent_quote_number,job.estimate_number].map(cleanDocRef).filter(Boolean);
+-          const matches=linkedEstimates.filter(doc=>preferred.includes(cleanDocRef(doc.number)));
+-          if(ctx.sourceFormId)linkedSelect.value='';
+-          else if(matches.length===1)linkedSelect.value=matches[0].filename;
+-          else if(linkedEstimates.length===1)linkedSelect.value=linkedEstimates[0].filename;
+-          if(!ctx.sourceFormId && linkedEstimates.length>1 && matches.length!==1){
+-            linkedSelect.prepend(new Option('Choose a saved estimate or independent T&M','choose'));
+-            linkedSelect.value='choose';
+-          }
++          const paired = /complete\s*\/\s*quote/i.test(job.status||'') || job.invoice_quote_followup || job.cq_estimate_sent;
++          const source = linkedEstimates.find(doc=>cleanDocRef(doc.number)===cleanDocRef(job.estimate_number));
++          linkedSelect.value = !ctx.sourceFormId && source && (!paired || cleanDocRef(source.number)!==cleanDocRef(job.sent_quote_number)) ? source.filename : '';
+           const updateSourceNote=()=>{
+@@ -19608,3 +19670,3 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+         }
+-        const series=readScopes();
++        let series;try{series=await readScopes();}catch(error){alert(error.message);return;}
+         if(series && !series.rows[series.index].text){alert('Enter the work for estimate '+(series.index+1)+'.');return;}
+@@ -19646,3 +19708,3 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+           helperPrefill.scopeText=series.rows[series.index].text;helperPrefill.autoFill=false;
+-          if(series.rows[series.index].index!=null)helperPrefill.sourceIndex=series.rows[series.index].index;
++          if(series.sourceIndex!=null)helperPrefill.sourceIndex=series.sourceIndex;
+         }else if(ctx.queueDraft?.scope){helperPrefill.scopeText=ctx.queueScopeText??ctx.queueDraft.scope;helperPrefill.autoFill=false;}
+@@ -20635,2 +20697,3 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+     if(isPds){
++      wireDocumentSuggestions(customerSearch,()=>customers.map(c=>c.company_name||c.name));
+       wireKnownAddressAutofill({input:form.elements.service_address,customerInput:customerSearch,customerRecords:customers,serviceOnly:true});
+@@ -20781,2 +20844,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+       }
++      if(isPds && !item){
++        const names=String(currentUser?.name||currentUser?.full_name||'').trim().split(/\s+/).filter(Boolean);
++        form.elements.salesperson.value=names.length?(names[0][0]+(names.length>1?names.at(-1)[0]:'' )).toUpperCase():'';
++      }
++      if(isPds && item && (item.tracking_number||item.arrival_date||!['','Draft','Cancelled'].includes(item.status||'')))shipping.open=true;
+       form.dataset.linkedJobId=String(item?.job_id||'');
+@@ -20869,3 +20937,4 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+         const receiving=document.createElement('small');receiving.className='hint';receiving.textContent='Received is confirmed in Receiving & Inventory.';
+-        poQuickStatus.append(field('Order Status',status),field('Tracking #',tracking),field('Expected Arrival',arrival),saveTracking,note,receiving);
++        const title=document.createElement('h4');title.textContent='Shipping & tracking';title.style.cssText='flex-basis:100%;margin:0';
++        poQuickStatus.append(title,field('Order Status',status),field('Tracking #',tracking),field('Expected Arrival',arrival),saveTracking,note,receiving);
+       }

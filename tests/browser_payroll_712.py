@@ -66,18 +66,18 @@ def check(base, chrome, screenshots):
         summary=report.locator('.pay-summary [data-metric=balance]')
         expect(summary).to_contain_text('12 h')
         summary.click();bank=page.locator('.pay-detail').last
-        expect(bank).to_contain_text('Used above individual balances');bank.get_by_role('button',name=re.compile('Casey Field')).click()
+        expect(bank).not_to_contain_text('Used above individual balances');bank.get_by_role('button',name=re.compile('Casey Field')).click()
         detail=page.locator('.pay-detail').last
-        expect(detail).to_contain_text('4 h used above balance')
+        expect(detail).to_contain_text('Opening · date needed')
         expect(detail).to_contain_text('0 h · no opening balance entered')
-        expect(detail).to_contain_text('Approved PTO used− 4 h')
+        expect(detail).to_contain_text('Approved PTO used− 0 h')
         close();close()
         with page.expect_download() as dl:report.get_by_role('button',name='Export payroll CSV').click()
         rows=list(csv.DictReader(io.StringIO(dl.value.path().read_text(encoding="utf-8-sig"))))
         assert rows[-1]['Line']=='Company total' and float(rows[-1]['Gross pay'])==680
         assert sum(float(r['Gross pay']) for r in rows[:-1])==680
         assert [r['Employee'] for r in rows]==['Casey Field','Jamie Field','Taylor Field','PDS']
-        assert float(rows[-1]['PTO balance hours'])==12 and float(rows[-1]['PTO shortfall hours'])==4
+        assert float(rows[-1]['PTO balance hours'])==12 and float(rows[-1]['PTO shortfall hours'])==0
         t.locator('[data-metric=gross]').click()
         detail=page.locator('.pay-detail').last
         expect(detail).to_contain_text("1 h × $30.00 × 2 = $60.00")
@@ -106,6 +106,13 @@ def check(base, chrome, screenshots):
         expect(detail).to_contain_text('$420.00');close()
         expect(t.locator('[data-metric=approved]')).to_contain_text('1')
         t.locator('[data-metric=balance]').click();detail=page.locator('.pay-detail').last
+        detail.get_by_role('button',name='Set opening balance').click()
+        form=page.locator('.pay-setting')
+        form.get_by_label('Effective date').fill('2026-11-30')
+        form.get_by_label('Balance at end of day (hours)').fill('12')
+        form.get_by_label('Reason').fill('Verified starting hours')
+        form.get_by_role('button',name='Save',exact=True).click()
+        expect(detail).to_contain_text('Opening · Nov 30, 2026')
         detail.get_by_role('button',name='Edit accrual').click()
         form=page.locator('.pay-setting');form.get_by_label("Effective date").fill("2026-12-01")
         form.get_by_label("Hours per credit").fill("2.50");form.get_by_role('button',name='Save',exact=True).click()

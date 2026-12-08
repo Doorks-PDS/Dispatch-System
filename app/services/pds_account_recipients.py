@@ -1,16 +1,12 @@
 """Recipient suggestions for the PDS estimate and invoice editors."""
 from app.services.pds_roles import ACCOUNT_ROLES
-from app.services.pds_staff_email_613 import _active, _guard, _read_store, _valid_email, directory as legacy_directory
+from app.services.pds_staff_email_613 import _active, _guard, _read_store, _valid_email
 
 
 def directory(request):
     _guard(request)
     store = getattr(request.app.state, 'users_store', None)
     accounts = _read_store(store, 'Login directory')['items']
-    if not accounts:
-        # Legacy installations may still have an employee roster only.
-        return legacy_directory(request)
-
     items = []
     seen = set()
     for account in sorted(accounts, key=lambda row: str(row.get('name') or row.get('username') or '').casefold()):

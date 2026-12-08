@@ -17,17 +17,7 @@ def require_office(request):
 def directory(request):
     from app.routers.pds_scheduling import _people
 
-    staff = {}
-    for row in request.app.state.employees_store.list():
-        name = str(row.get("name") or "").strip()
-        if row.get("id") and name and row.get("active") is not False and str(row.get("status") or "active").strip().lower() == "active":
-            identifier = str(row["id"])
-            staff[identifier] = {"id": identifier, "name": name}
-    for row in _people(request):
-        name = row["name"].strip()
-        if name:
-            staff.setdefault(row["id"], {"id": row["id"], "name": name})
-    return list(staff.values())
+    return [{"id": row["id"], "name": row["name"]} for row in _people(request)]
 
 
 def office_today():

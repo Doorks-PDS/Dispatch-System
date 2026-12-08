@@ -121,7 +121,9 @@ def recipients(request, platform, record_id):
     to = _supplier_email(request, platform, item) or data.get('to', '')
     if not to:
         raise HTTPException(409, 'Add a verified vendor email before sending.')
-    return envelope(request, platform, item, to, data.get('cc'), include_choices=True)
+    rows = _read(_path(request, platform))
+    last = next((r['id'] for r in reversed(rows) if r.get('record_id') == record_id and r.get('state') == 'sent'), '')
+    return {**envelope(request, platform, item, to, data.get('cc'), include_choices=True), 'resend_of': last}
 
 
 def _snapshot(request, platform, record_id, selected=()):
@@ -207,7 +209,7 @@ def _public(row):
             'transport':row.get('transport'),'delivery_status':row.get('delivery_status'),
             'provider_message_id':row.get('provider_message_id')}
 
-def propose(request, platform, record_id, selected=()):
+def propose(request, platform, record_id, selected=(), *, resend_of=""):
     snap = _snapshot(request, platform, record_id, selected)
     fp = _fingerprint(snap)
     path = _path(request, platform)
@@ -215,16 +217,19 @@ def propose(request, platform, record_id, selected=()):
         rows = _read(path)
         if any(r.get('record_id') == record_id and r.get('state') in ('sending', 'uncertain') for r in rows):
             raise HTTPException(409, 'A previous PO delivery is unconfirmed; reconcile it before preparing another send')
-        if any(r.get('record_id') == record_id and r.get('state') == 'sent'
-               and same_document(r.get('snapshot', {}), snap) for r in rows):
+        accepted = [r for r in rows if r.get('record_id') == record_id and r.get('state') == 'sent']
+        if resend_of and (not accepted or accepted[-1]['id'] != resend_of):
+            raise HTTPException(409, 'Review the latest PO delivery.')
+        if not resend_of and any(same_document(r.get('snapshot', {}), snap) for r in accepted):
             raise HTTPException(409, 'This PO was already sent. Review its email history.')
-        existing = next((r for r in rows if r.get('requested_by') == _actor(request) and r.get('fingerprint') == fp and r.get('state') in ('pending','sending','sent','uncertain')), None)
+        existing = next((r for r in rows if r.get('requested_by') == _actor(request) and
+                         r.get('fingerprint') == fp and r.get('resend_of', '') == resend_of and r.get('state') == 'pending'), None)
         if existing:
             if existing['state'] == 'pending':
                 return {'proposal':_public(existing), 'approval_required':True, 'sent':False}
             raise HTTPException(409, 'Identical PO email already sent or may have been sent; review history')
         row={'id':uuid.uuid4().hex, 'platform':platform, 'record_id':record_id,
-             'selected_cc':list(selected), 'fingerprint':fp, 'snapshot':snap, 'state':'pending',
+             'resend_of':resend_of, 'selected_cc':list(selected), 'fingerprint':fp, 'snapshot':snap, 'state':'pending',
              'requested_at':_now(), 'requested_by':_actor(request)}
         rows.append(row)
         _write(path, rows)
@@ -316,9 +321,12 @@ def decide(request, platform, proposal_id, approve):
         if _fingerprint(snap)!=row['fingerprint']:
             row.update(state='stale',decided_at=_now());_write(path,rows)
             raise HTTPException(409,'PO details or recipient changed; prepare a new proposal')
+        accepted = [r for r in rows if r.get('record_id') == row['record_id'] and r.get('state') == 'sent']
+        if row.get('resend_of') and (not accepted or accepted[-1]['id'] != row['resend_of']):
+            raise HTTPException(409, 'A newer PO email was sent. Refresh its history.')
         if any(other is not row and other.get('record_id') == row['record_id']
                and (other.get('state') in ('sending', 'uncertain') or
-                    (other.get('state') == 'sent' and same_document(other.get('snapshot', {}), snap))) for other in rows):
+                    (not row.get('resend_of') and other.get('state') == 'sent' and same_document(other.get('snapshot', {}), snap))) for other in rows):
             raise HTTPException(409, 'Another send was submitted for this PO. Review its email history.')
         # Validate connection setup and create PDF before moving to 'sending'.
         from app.services.moses_email_transport import ready
@@ -336,14 +344,14 @@ def decide(request, platform, proposal_id, approve):
                     'message':'SMTP acceptance not confirmed. Verify with provider before retrying.'}
         row.update(state='sent',completed_at=_now(),**receipt);_write(path,rows)
         followup = ''
-        if platform == 'pds':
+        if platform == 'pds' and not row.get('resend_of'):
             from app.services import pds_sent_orders
             try:
                 followup = pds_sent_orders.apply(request, row)
             except (OSError, ValueError, HTTPException):
                 followup = 'The email was accepted. Review the PO and its linked dispatch before retrying the status update.'
     result = {'state':'sent','sent':True,'proposal_id':proposal_id,'recipient':snap['to'], 'followup':followup}
-    if platform == 'pds':
+    if platform == 'pds' and not row.get('resend_of'):
         from app.services.pds_sent_handoffs import after_send
         result['accounting_review'] = after_send(request, 'supplier_po', row)
     return result

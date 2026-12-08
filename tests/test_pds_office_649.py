@@ -1,3 +1,4 @@
+import secrets
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -27,18 +28,20 @@ def test_assigned_employee_gets_personal_schedule(office, role, login_on_visit):
     assert office.send()[0]["status"]!="Submitted" and len(office.envelopes)==1
 
 
-def test_site_and_unlinked_active_assignment(tmp_path):
+def test_unlinked_employee_unavailable_for_new_assignment(tmp_path):
     req, jobs, employees = setup(tmp_path)
     employees.append(dict(id="helper",name="New Hire",role="technician",email="new@example.test"))
     jobs[0].update(assigned_employee_ids=[], assigned_technician_ids=["helper"],address="135 Pine St")
     row = next(j for j in pds_scheduling.office_week(req,"2026-11-30")["jobs"] if j["id"]==jobs[0]["id"])
-    assert row["address"]=="135 Pine St" and "New Hire" in row["assigned_names"]
-    assert pds_scheduling._person(req,"helper")["role"]=="tech"
+    assert row["address"]=="135 Pine St" and "New Hire" not in row["assigned_names"]
+    with pytest.raises(HTTPException) as exc:
+        pds_scheduling._person(req,"helper")
+    assert exc.value.status_code==404
 
 
 @pytest.mark.parametrize("choice, expected", [(1,"Replaced the closer."),(30,"Arrived on site."),("invented","Arrived on site.")])
 def test_quick_read_selects_only_saved_words(monkeypatch,choice,expected):
-    monkeypatch.setenv("OPENAI_API_KEY","local-fixture")
+    monkeypatch.setenv("OPENAI_API_KEY",secrets.token_hex(20))
     response=Mock()
     import json
     response.json.return_value={"output":[{"content":[{"type":"output_text","text":json.dumps({"Field notes":choice})}]}]}
@@ -160,7 +163,7 @@ def test_spoken_takeoff_preserves_fractions_from_fenced_model_response(monkeypat
         assert "7 1/8" in request.content.decode()
         return httpx.Response(200,json={"output":[{"content":[{"type":"output_text","text":
             '```json\n{"hinge_top":"7 1/8 in","lock_center":"39 in"}\n```'}]}]})
-    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("OPENAI_API_KEY", secrets.token_hex(20))
     monkeypatch.setattr(pds_takeoffs.httpx,"AsyncClient",
         lambda **kw:client(transport=httpx.MockTransport(response),**kw))
     fields=asyncio.run(pds_takeoffs.extract_takeoff(req, None, "Top hinge 7 1/8 in, lock center 39 in."))["fields"]
@@ -176,7 +179,7 @@ def test_background_records_keep_the_selected_workspace(path, renew):
     from app.services.workspace_session import WorkspaceSessionMiddleware
 
     service=FastAPI()
-    service.add_middleware(WorkspaceSessionMiddleware, secret_key="local-test-six-four-nine")
+    service.add_middleware(WorkspaceSessionMiddleware, secret_key=secrets.token_bytes(32))
     @service.post("/switch/{workspace}")
     def select(workspace:str,request:Request):
         request.session["active_platform"]=workspace
