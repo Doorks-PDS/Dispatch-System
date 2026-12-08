@@ -294,7 +294,8 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             (not doc_job_id and doc_job_num and str(j.get('job_number') or '').casefold() == doc_job_num.casefold()))]
         if len(matched) != 1:
             raise HTTPException(409, 'Document must link to one unique PDS job')
-        job = matched[0]
+        from app.services.pds_lead_customer import inherited_account
+        job = inherited_account(request, matched[0])
         # Reject stale job links and mismatched customer names; do not send a PDF
         # about one account to a contact selected from another account.
         if doc_job_num and str(job.get('job_number') or '').casefold() != doc_job_num.casefold():

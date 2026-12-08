@@ -6,6 +6,7 @@ import re
 import uuid
 from collections import defaultdict
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -18,6 +19,8 @@ from app.services import pds_job_pages, pds_supplier_quote_needs as pricing_flag
 from app.services.file_transaction import file_transaction, atomic_write_text
 from app.services.pds_document_activity import _linked_job
 from app.services.pds_quote_followup import has_scope
+from app.services.pds_lead_customer import account_candidate
+from app.services.pds_invoice_description import invoice_description
 from app.services.pds_sick_leave import office_today
 
 
@@ -112,25 +115,48 @@ def qb_link(request, job):
         return None
 
 
-def rows(request):
+def rows(request, saved=False):
     guard(request)
     jobs, work, links, sent, deposits = snapshot(request)
     overrides = customer_delivery.read(customer_delivery.path(request))
     with closing(queue.connection(request)) as db:
         previous = {(j,k):(d,t) for j,k,d,t in db.execute("SELECT job,kind,digest,scope FROM packets")}
     result, accounts = [], {}
+    crm=getattr(request.app.state,"crm_store",None)
+    customers=crm.list_customers() if crm else []
     supplier_needs = {}
     if request.state.auth_role in {"office","office_admin"}:
         supplier_needs = {r["id"]:r["needs"] for r in pricing_flags.queue(request)["items"]}
 
+    pending = {(ident,kind) for ident,kinds in work.items() for kind in kinds}
+    if saved:
+        work = {ident:set(kinds) for ident,kinds in work.items()}
+        for ident,kind in links:
+            work.setdefault(ident,set()).add(kind)
+        folder = Path(request.app.state.data_dir)/"moses_pds"/"billing_board"
+        for path in folder.glob("*.json"):
+            packet = read_packet(path)
+            ident = packet.get("editor",{}).get("job_id")
+            if ident not in jobs or packet.get("number"):
+                continue
+            for kind in ("invoice","estimate"):
+                if path == packet_path(request,ident,kind):
+                    work.setdefault(ident,set()).add(kind)
+
     for ident,kinds in work.items():
         job = jobs[ident]
-        cid = job.get("customer_id") or ""
+        cid = account_candidate(job,customers)
         if cid not in accounts:
-            accounts[cid] = qb_link(request,job)
+            accounts[cid] = qb_link(request,{**job,"customer_id":cid})
+        billing_id = cid if job.get("customer_id") or accounts[cid] else ""
         for kind in kinds:
+            archive_only=(ident,kind) not in pending
             key = source_key(job,kind)
-            packet = read_packet(packet_path(request,ident,kind))
+            path = packet_path(request,ident,kind)
+            packet = current_packet(job,kind,path)
+            changed = packet.get("updated_at") or packet.get("reviewed")
+            if packet and not changed:
+                changed = datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat()
             docs = links[ident,kind]
             unsent = [d for d in docs if (kind,d["number"]) not in sent]
             plan = {}
@@ -152,9 +178,13 @@ def rows(request):
                             (("tech_notes","technician_notes","work_performed") if kind=="invoice" else
                              ("recommendations","additional_recommendations","parts_required","tech_notes")))
             if kind=="estimate" and has_scope(str(job.get("recommendations") or "").strip()): has_notes=True
-            upload = {**customer_delivery.defaults(job.get("customer")) ,**overrides.get(cid,{})}.get(kind)
+            upload = {**customer_delivery.defaults(job.get("customer")) ,**overrides.get(billing_id,{})}.get(kind)
             source_docs = unsent + ([None] if not unsent or multi and plan["saved"] < plan["required"] else [])
             for doc in source_docs:
+                if saved and not doc and (not packet or packet.get("number")):
+                    continue
+                if archive_only and doc and kind=="estimate" and doc["number"]==job.get("sent_quote_number"):
+                    continue
                 editor = doc or packet.get("editor",{})
                 issues = [] if doc else list(packet.get("issues",[]))
                 if doc and packet and packet.get("number")==doc["number"]:
@@ -171,18 +201,72 @@ def rows(request):
                 if not doc and not packet and not has_notes: issues.append("Enter field notes or prepare manually.")
                 number = doc["number"] if doc else ""
                 phase = "Saved document" if doc else "Needs field notes" if not has_notes and not packet else "Needs review" if issues else "Draft ready" if packet else "To prepare"
-                rev = signature([key,number,doc,packet,accounts[cid],bool(upload),multi,needs])
+                deferred=bool(packet.get("deferred") and not doc)
+                if deferred: phase="Set aside"
+                rev = signature([key,number,doc,packet,accounts[cid],bool(upload),multi,needs,job.get("quote_assigned_to"),job.get("invoice_assigned_to")])
                 result.append(dict(job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
-                    paperwork_changed=bool(doc and packet.get("number")==number and packet.get("source")!=key),
+                    address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
+                    archive_only=archive_only, customer_po=editor.get("po_number") or job.get("po_number") or "",
+                    created_by=packet.get("created_by","") if not doc else "",prepared_by=editor.get("completed_by",""),
+                    updated_by=packet.get("updated_by","") if not doc else "",
+                    updated_at=editor.get("updated_at") if doc else changed,
+                    billing_id=billing_id,deferred=deferred,paperwork_changed=bool(doc and packet.get("number")==number and packet.get("source")!=key),
                     source=key,revision=rev,packet_version=signature(packet),bucket=phase,draft=bool(packet),scope=editor.get("work",""),parts=material_summary(editor),
                     issues=list(dict.fromkeys(issues)),qb=bool(accounts[cid]),upload=bool(upload),multi=bool(multi),
-                    email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload),
+                    email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload and not deferred and not archive_only),
                     previous_scope=prior_scope,estimate_choices=[e["number"] for e in links[ident,"estimate"]] if kind=="invoice" else []))
+    if saved:
+        # Standalone native documents have no calendar queue. Open them in the normal document editor.
+        represented={(row["kind"],row["number"]) for row in result if row["number"]}
+        job_numbers={(j.get("job_number"),str(j.get("customer") or "").casefold()) for j in jobs.values()}
+        for doc in request.app.state.documents_store.list_indexed_documents():
+            kind,number=doc.get("type"),doc.get("number")
+            if ((doc.get("platform") or "pds")!="pds" or kind not in ("estimate","invoice") or not number
+                    or doc.get("job_id") or (kind,number) in sent or (kind,number) in represented
+                    or (doc.get("job_number") and (doc["job_number"],str(doc.get("customer") or "").casefold()) in job_numbers)):
+                continue
+            result.append(dict(kind=kind,number=number,job_id="",job_number=doc.get("job_number",""),
+                customer=doc.get("customer",""),address=doc.get("service_address",""),
+                customer_po=doc.get("po_number",""),prepared_by=doc.get("completed_by",""),updated_at=doc.get("updated_at"),
+                archive_only=True,bucket="Saved document",scope=doc.get("work",""),parts=material_summary(doc),
+                issues=[],draft=False,email_ready=False,qb=False))
     return sorted(result,key=lambda r:(r["kind"],r["customer"] or "",r["job_number"] or "",r["number"]))
 
 
-def locate(request, kind, job_id, number, revision):
-    row=next((r for r in rows(request) if (r["job_id"],r["kind"],r["number"])==(job_id,kind,number)),None)
+def other_drafts(request):
+    """Read separately saved office drafts and estimate scopes through their existing permissions."""
+    from app.routers import moses_drafts
+    from app.services import moses_pds_document_drafts_613 as office
+    guard(request)
+    jobs=queue.job_index(request)
+    out=[]
+    def add(kind,origin,row):
+        job=jobs.get(row["job_id"],{})
+        out.append(dict(kind=kind,origin=origin,id=row["id"],job_id=row["job_id"],
+            customer=row.get("customer") or job.get("customer",""),job_number=row.get("job_number") or job.get("job_number",""),
+            address=job.get("address") or row.get("address",""),customer_po=job.get("po_number",""),
+            title=row.get("scope_title") or row.get("summary") or "",updated_at=row.get("updated_at"),
+            created_by=row.get("created_by","")))
+    if request.state.auth_role=="office_admin":
+        for row in office.list_drafts(request)["items"]:
+            add(row["document_type"],"office",row)
+    for row in moses_drafts.list_drafts(request)["items"]:
+        if row.get("state") not in ("declined","cancelled") and not row.get("linked_estimate_number"):
+            add("estimate","scope",row)
+    for path in (Path(request.app.state.data_dir)/"estimate_tabs").glob("*.json"):
+        ident=path.stem
+        if ident not in jobs:continue
+        plan=read_packet(path)
+        issued=pds_estimate_progress.progress(request,ident,plan=plan)["issued"]
+        open_slots=[slot for slot in plan.get("rows",[]) if slot.get("included",True) and not slot.get("moses_review")
+                    and slot["id"] not in issued and (slot.get("editor") or str(slot.get("text") or "").strip())]
+        if open_slots:
+            add("estimate","plan",dict(id=ident,job_id=ident,summary=" · ".join(str(slot.get("text") or "Estimate scope") for slot in open_slots)))
+    return out
+
+
+def locate(request, kind, job_id, number, revision, *, saved=False):
+    row=next((r for r in rows(request,saved=saved) if (r["job_id"],r["kind"],r["number"])==(job_id,kind,number)),None)
     if not row or row["revision"]!=revision:
         raise HTTPException(409,"The draft, job or QuickBooks link changed. Refresh the board.")
     return row
@@ -279,21 +363,70 @@ def build(request, job, kind):
     return editor,list(dict.fromkeys(issues))
 
 
+def current_packet(job,kind,path):
+    packet=read_packet(path)
+    # Old unnumbered blank drafts can recover proven work without overwriting a person's wording.
+    if (kind=="invoice" and packet and not packet.get("number") and not packet.get("edited")
+            and not packet.get("reviewed") and not packet["editor"].get("work")
+            and packet.get("source")==source_key(job,kind)
+            and "Select another form or enter the completed work." in packet.get("issues",[])):
+        work,_=invoice_description({**job,"completion_forms":form_sources(job,kind)})
+        if work:
+            packet["editor"]["work"]=work
+            packet["issues"]=[i for i in packet["issues"] if i not in
+                              ("Select another form or enter the completed work.","Enter the customer description.")]
+    return packet
+
+
+def actor(request):
+    user=request.state.auth_user
+    return user.get("name") or user.get("username") or user.get("id","")
+
+
+def change_draft(request,kind,job_id,revision,action):
+    guard(request,True)
+    path=packet_path(request,job_id,kind)
+    row=locate(request,kind,job_id,"",revision,saved=True)
+    job=queue.job_index(request)[job_id]
+    wording=""
+    if action=="refresh":
+        args={**job,"job_id":job_id,"doc_type":kind,"completion_forms":form_sources(job,kind),"recommendation_forms":[]}
+        wording=documents.auto_description(args,request,None).get("description","")
+        if not wording:
+            raise HTTPException(422,"The selected paperwork needs a written scope.")
+    with file_transaction(path):
+        row=locate(request,kind,job_id,"",revision,saved=True)
+        packet=current_packet(job,kind,path)
+        if not packet or packet.get("number"):
+            raise HTTPException(409,"Choose an unnumbered draft.")
+        if action=="refresh":
+            packet["editor"]["work"]=wording
+            packet["issues"]=[v for v in packet.get("issues",[]) if v not in
+                              ("Select another form or enter the completed work.","Enter the customer description.")]
+        else:
+            packet["deferred"]=action=="defer"
+        packet.update(updated_at=mail._now(),updated_by=actor(request))
+        atomic_write_text(path,json.dumps(packet))
+    return {"saved": True}
+
+
 def prepare(request,kind,job_id,revision):
     guard(request,True)
-    row=locate(request,kind,job_id,"",revision)
     path=packet_path(request,job_id,kind)
+    row=locate(request,kind,job_id,"",revision,saved=path.is_file())
     if row["multi"]: raise HTTPException(409,"Open the separate estimates in the job editor.")
     job=queue.job_index(request)[job_id]
-    current=read_packet(path)
+    if row["deferred"]:raise HTTPException(409,"Resume the draft before opening it.")
+    current=current_packet(job,kind,path)
     if current:return {**current,"version":signature(current)}
-    editor,issues=build(request,job,kind)
+    editor,issues=build(request,{**job,"customer_id":row["billing_id"]},kind)
     with file_transaction(path):
-        other=read_packet(path)
+        other=current_packet(job,kind,path)
         if other:return {**other,"version":signature(other)}
         if source_key(queue.job_index(request)[job_id],kind)!=row["source"]:
             raise HTTPException(409,"Job changed while preparing the draft.")
-        packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex)
+        packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex,created_by=actor(request))
+        packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))
     return {**packet,"version":signature(packet)}
 
@@ -309,9 +442,10 @@ def save(request,kind,job_id,revision,editor,review):
     if size>384000 or not isinstance(items,list) or len(items)>500 or any(not isinstance(item,dict) for item in items):
         raise HTTPException(422,"Draft exceeds the document size limit.")
     with file_transaction(path):
-        row=locate(request,kind,job_id,"",revision)
-        packet=read_packet(path)
-        if not packet:raise HTTPException(409,"Prepare this draft first.")
+        row=locate(request,kind,job_id,"",revision,saved=True)
+        packet=current_packet(queue.job_index(request)[job_id],kind,path)
+        packet["edited"]=True
+        if not packet.get("editor"):raise HTTPException(409,"Prepare this draft first.")
         allowed=("work","items","date","completed_by","terms","po_number","address","service_address","reference","tax_rate","tax_exemption","ship_to","source_estimate_number")
         packet["editor"].update({k:v for k,v in editor.items() if k in allowed})
         if review:
@@ -321,6 +455,7 @@ def save(request,kind,job_id,revision,editor,review):
                     raise HTTPException(409,"Record or resolve the supplier quote in Job Flow before marking pricing verified.")
             if blockers(packet["editor"]):raise HTTPException(422,"Complete the description, line items, tax and preparer before marking reviewed.")
             packet.update(issues=[],source=row["source"],reviewed_by=request.state.auth_user["id"],reviewed=mail._now())
+        packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))
     return {"saved":True}
 
@@ -346,7 +481,9 @@ def email_review(request,kind,job_id,number,revision):
         path=packet_path(request,job_id,kind)
         with file_transaction(path),file_transaction(request.app.state.documents_store.index_path):
             row=locate(request,kind,job_id,"",revision)
-            packet=read_packet(path)
+            packet=current_packet(queue.job_index(request)[job_id],kind,path)
+            if row["billing_id"] and not packet["editor"].get("customer_id"):
+                packet["editor"]["customer_id"]=row["billing_id"]
             data=documents.DocCreate(**packet["editor"],save_key=packet["save_key"])
             create=documents.create_estimate if kind=="estimate" else documents.create_invoice
             number=create(request,data,None)["doc"]["number"]

@@ -23,7 +23,7 @@ def section(start, end):
 
 
 def test_job_flow_shows_saved_documents_not_second_draft():
-    queue = section('async function openPdsJobFlowWorkQueue()', 'function renderJobFlowView(')
+    queue = section('async function openPdsJobFlowWorkQueue(', 'function renderJobFlowView(')
     assert "documents=loadedDocuments" in queue
     assert 'apiListDocuments()' in queue
     assert "const saved=pdsJobFlowLinkedDocuments(job,documents,type)" in queue

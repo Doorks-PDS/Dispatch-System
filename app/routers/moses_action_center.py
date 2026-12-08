@@ -117,8 +117,8 @@ class BoardConfirmation(BaseModel):
 
 
 @router.get('/pds/billing-board')
-def billing_tickets(request: Request):
-    return {"rows":billing_board.rows(request),"can_prepare":request.state.auth_role in {"office","office_admin"}}
+def billing_tickets(request: Request, saved: bool = False):
+    return {**({"other_drafts":billing_board.other_drafts(request)} if saved else {}),"rows":billing_board.rows(request,saved=saved),"can_prepare":request.state.auth_role in {"office","office_admin"}}
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/prepare')
@@ -134,6 +134,12 @@ def edit_ticket(kind: Literal["estimate","invoice"],job_id: str,payload: BoardEd
 @router.post('/pds/billing-board/{kind}/{job_id}/confirm-paperwork')
 def confirm_saved_paperwork(kind: Literal["estimate","invoice"],job_id: str,payload: BoardTicket,request: Request):
     return billing_board.confirm_paperwork(request,kind,job_id,payload.number,payload.revision)
+
+
+@router.post('/pds/billing-board/{kind}/{job_id}/draft/{action}')
+def change_board_draft(kind: Literal["estimate","invoice"],job_id: str,action: Literal["defer","resume","refresh"],
+                       payload: BoardTicket,request: Request):
+    return billing_board.change_draft(request,kind,job_id,payload.revision,action)
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/email-review')

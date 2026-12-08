@@ -87,6 +87,7 @@
     picker.setAttribute('aria-label','Action Center queue');
     layout.prepend(picker);
     picker.onchange=()=>selectTab(picker.value);
+    const sites=new Map();
     const selectTab = (key) => {
       picker.value=key;
       search.hidden=key==='quickbooks';
@@ -100,6 +101,22 @@
         }
       }
       activeTab=key;search.value='';
+      for(const card of contents.querySelectorAll('[data-moses-tab="'+key+'"] [data-job-id]')){
+        const label=card.querySelector('[data-jobsite]');
+        if(!label || label.dataset.loaded)continue;
+        label.dataset.loaded='true';
+        const apply=address=>{
+          if(!card.isConnected)return;
+          label.textContent=address||'Jobsite address missing';
+          card.dataset.mosesSearch+=' '+String(address||'').toLowerCase();filterCards();
+        };
+        if(sites.has(card.dataset.jobId))apply(sites.get(card.dataset.jobId));
+        else request('/calendar/jobs/'+encodeURIComponent(card.dataset.jobId)).then(result=>{
+          const job=result.job||{};
+          const address=job.address||job.service_address||job.jobsite_address||'';
+          sites.set(card.dataset.jobId,address);apply(address);
+        }).catch(()=>{label.textContent='Address unavailable';delete label.dataset.loaded;});
+      }
       for(const card of contents.querySelectorAll('.moses-center-card'))card.hidden=false;
       for(const group of contents.children) group.hidden=group.dataset.mosesTab!==activeTab;
       for(const tab of tabs.children){
@@ -275,6 +292,9 @@
     const sendAction=(name,detail)=>document.dispatchEvent(new CustomEvent(name,{detail}));
     function linkTicket(card, heading, id){
       card.dataset.jobId=id;
+      if(card.closest('[data-moses-tab]')?.dataset.mosesTab!=='dispatch' && !card.dataset.hasAddress){
+        const site=text('small','');site.dataset.jobsite='';heading.after(site);
+      }
       const open=text('button',heading.textContent,'moses-ticket-link');
       open.type='button';open.setAttribute('aria-label','Open ticket for '+heading.textContent);
       open.onclick=()=>sendAction('moses-open-pds-job',{job_id:id});
@@ -375,6 +395,7 @@
           try{
             office=await request('/moses-action-center/pds/billing-board');
             if(sequence!==count || document.body.dataset.platform!==workspace)return;
+            sites.clear();for(const row of office.rows)if(row.address)sites.set(row.job_id,row.address);
             jobVersion=JSON.stringify(office);
             const dispatch=text('section','','moses-center-group');
             dispatch.dataset.mosesTab='dispatch';
@@ -388,7 +409,7 @@
                 const title=text('strong',job.customer||'Dispatch ticket');
                 row.append(title,text('small',[job.job_number,job.address].filter(Boolean).join(' · ')));
                 row.dataset.mosesSearch=[job.customer,job.job_number,job.address].join(' ').toLowerCase();
-                linkTicket(row,title,job.id);dispatch.append(row);
+                row.dataset.hasAddress='true';linkTicket(row,title,job.id);dispatch.append(row);
               }
               if(!pending.items.length)dispatch.append(text('p','No dispatch tickets waiting for a crew.'));
             } catch(error){dispatch.append(text('p','Dispatch queue unavailable. Refresh to retry.'));}
@@ -398,7 +419,7 @@
               const summary=text('p');summary.dataset.qbSummary='';books.append(text('h3','QuickBooks'),summary);
               for(const [key,label,detail] of [['invoices','Review invoices','Prepare and queue invoices using saved item matches.'],['purchase-orders','Review purchase orders','Match suppliers and queue approved purchase orders.'],['activity','Posting activity','Check Web Connector receipts and returned numbers.']]){
                 const row=text('article','','moses-center-card'),open=text('button',label,'btn');
-                open.type='button';open.onclick=()=>{button.click();panel.hidden=true;sendAction('moses-open-quickbooks',key);};
+                open.type='button';open.onclick=()=>sendAction('moses-open-quickbooks',key);
                 row.append(open,text('small',detail));books.append(row);
               }
               contents.append(books);
@@ -427,6 +448,8 @@
           renderCards(data.drafts,'Saved drafts','draft');
           if(office){
             const links=text('div','','moses-center-actions');
+            const library=text('button','Draft Board','btn btn-orange');library.type='button';
+            library.onclick=()=>document.dispatchEvent(new Event('pds-open-draft-library'));links.append(library);
             for(const [kind,label] of [['invoice','Invoice drafts'],['estimate','Estimate drafts']]){
               const count=office.rows.filter(r=>r.kind===kind && (r.draft||r.number)).length;
               const open=text('button',label+' ('+count+')','btn');
@@ -465,7 +488,7 @@
       } finally { refresh.disabled = false; }
     };
     async function sync(){
-      if(area.hidden||panel.hidden||!panel.isConnected||document.hidden||document.body.dataset.platform!=='pds'||checking||refresh.disabled)return;
+      if(document.body.hasAttribute('data-pds-action-child')||area.hidden||panel.hidden||!panel.isConnected||document.hidden||document.body.dataset.platform!=='pds'||checking||refresh.disabled)return;
       checking=true;
       try{
         if(contents.querySelector('.billing-board[data-busy]'))return;
@@ -496,7 +519,8 @@
       }
     }
     button.onclick=async()=>{const open=area.hidden;showAction(open);if(open)await load();};
-    new MutationObserver(()=>{if(panel.hidden)showAction(false);}).observe(panel,{attributes:true,attributeFilter:['hidden']});
+    const navigation=window.PDSActionNavigation(panel,area,()=>showAction(true),()=>sync());
+    new MutationObserver(()=>{if(panel.hidden && !navigation.active())showAction(false);}).observe(panel,{attributes:true,attributeFilter:['hidden']});
     document.addEventListener('moses-billing-board',async e=>{
       if(document.body.dataset.platform!=='pds' || !['invoice','estimate'].includes(e.detail))return;
       if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();

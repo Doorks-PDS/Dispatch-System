@@ -7,7 +7,7 @@ failed repair. The original forms remain unchanged; this is an editable draft.
 from __future__ import annotations
 
 import re
-from app.services.pds_field_visits import field_visits, service_day
+from app.services.pds_field_visits import narrative_visits, service_day
 from typing import Any
 from app.services.pds_invoice_wording import field_language, opening_label, polished_copy
 
@@ -285,6 +285,33 @@ def _combine_actions(facts):
     return [fact for fact in facts if _fact_key(fact) not in included]
 
 
+def _concurrent_reports(forms):
+    from app.services.pds_field_visits import field_visits, interval
+    for day, key, group in field_visits(forms):
+        if day and key is not None and all(interval(f) for f in group):
+            yield group
+
+
+def _warranty_handoff(raw):
+    """A documented vendor disposition is billable visit context, even without a repair."""
+    text = " ".join(piece for piece in re.split(r"(?<=[.!?])\s+|[;\n]", raw)
+                    if not _PRIVATE.search(piece) and not _META.match(piece.strip()))
+    if not re.search(r"\b(?:arrived|on ?site|met|waited for (?:the )?contact|reviewed|discussed|went over)\b", text, re.I):
+        return []
+    if not re.search(r"\bwarrant(?:y|ee)\b",text,re.I):
+        return []
+    vendor = r"(?:original |door |installing |previous |their )?(?:vendor|installer|manufacturer|contractor)"
+    decision = re.search(r"(?:\b(?:will|agreed to|decided to|decision to|decision yo)\s+(?:have|get|use)\b.{0,60}"+vendor+
+                         r"|\b"+vendor+r"\b.{0,48}\b(?:to (?:come|return|perform|handle|make)|will (?:return|handle|perform|come)))",text,re.I)
+    if not decision or re.search(r"\b(?:may|might|could|won't|not|declined|refused|cannot|unable)\b.{0,36}"+vendor,text,re.I):
+        return []
+    if re.search(r"\b(?:not|denied|expired|no)\s+(?:under |covered (?:by |under )?)?(?:a |the )?warranty",text,re.I):
+        return []
+    return ["Reviewed the reported issue on site. The site contact referred the work to the original vendor for warranty service."
+            if re.search(r"original vendor|vendor they used|installing contractor|original installer",text,re.I)
+            else "Reviewed the reported issue on site. The site contact referred the work for warranty service."]
+
+
 def invoice_source(data: dict, reviewed: dict | None = None) -> dict:
     """Allowlisted completed-work clauses, without job notes, prices or staff."""
     names = _names(data)
@@ -297,12 +324,26 @@ def invoice_source(data: dict, reviewed: dict | None = None) -> dict:
             return {'document_type': 'invoice', 'openings': []}
         forms = [{'tech_notes': manual}]
     records = []
+    openings = {id(f): _opening(f,data,names) for f in forms}
+    for group in _concurrent_reports(forms):
+        by_type = {}
+        for f in group:
+            if not f.get("door_id") and (f.get("door_location") or f.get("doorLocation")):
+                by_type.setdefault(_first(f,("door_type","doorType")).casefold(),set()).add(openings[id(f)])
+        for f in group:
+            candidates = by_type.get(_first(f,("door_type","doorType")).casefold(),set())
+            if not any(f.get(k) for k in ("door_id","doorId","door_location","doorLocation")) and len(candidates)==1:
+                openings[id(f)] = next(iter(candidates))
     for form in forms:
         if str(form.get('form_kind') or '').casefold()=='recommendation':
             continue
         raw = field_note_text(form)
         facts = (reviewed or {}).get(id(form)) or _fact_sentences(field_language(raw), names)
-        opening = _opening(form, data, names)
+        disposition = _warranty_handoff(raw)
+        for fact in disposition:
+            if fact not in facts:
+                facts = [*facts, fact]
+        opening = openings[id(form)]
         existing = next((row for row in records if row['opening'].casefold() == opening.casefold()), None)
         if existing is None:
             existing = {'opening':opening, 'completed_work':[]}
@@ -460,7 +501,7 @@ def _visit_intro(draft: str, data: dict, source: dict) -> str:
 def invoice_description(data: dict, wording_call=None, reviewed: dict | None = None) -> tuple[str, bool]:
     """Render an evidence-based draft, optionally polishing substantial field narratives."""
     source=invoice_source(data, reviewed)
-    groups = field_visits([form for form in _forms(data) if _text(form.get("form_kind")).casefold() != "recommendation"])
+    groups = narrative_visits([form for form in _forms(data) if _text(form.get("form_kind")).casefold() != "recommendation"])
     if len(groups) > 1:
         draft = invoice_fallback(data,source)
         if not draft:

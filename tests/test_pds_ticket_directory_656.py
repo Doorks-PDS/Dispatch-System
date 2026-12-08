@@ -121,3 +121,16 @@ def test_ticket_roster_access_and_customer_queue_replaced_before_transmission(cl
     ticket,progress=begin(client,auth)
     assert progress=='100'
     close(client,ticket)
+
+
+def test_second_job_reuses_confirmed_account_without_rewriting_site(client,case):
+    url,account,_=case
+    assert client.post(url,json=selection(client,url,account)).is_success
+    store=client.app.state.calendar_store
+    second=store.create_job(dict(kind="dispatch",date=DAY,customer=account["company_name"],address="Second test site"))
+    read=lambda:client.get(BASE+'/lead-customer/'+second["id"]).json()
+    assert read()["linked"] and read()["customer_id"]==account["id"] and read()["address"]=="Second test site"
+    assert not store.get_job(second["id"]).get("customer_id")
+    other=client.app.state.crm_store.create_customer({"company_name":"Another test company"})
+    store.update_job(second["id"],{"customer_id":other["id"]})
+    assert read()["customer_id"]==other["id"] and not read()["linked"]

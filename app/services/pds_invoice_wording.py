@@ -83,6 +83,42 @@ def proposal_language(text):
 
 def field_language(raw):
     """Expand documented actions from informal notes; retain originals on the saved form."""
+    # Normalize recurring service dictation before sentence selection so an
+    # observation, unsuccessful adjustment or recommendation keeps its meaning.
+    corrections={"buidling":"building","feom":"from","fiund":"found","itbworked":"it worked",
+                 "couldnt":"couldn't","wouldnt":"wouldn't","wasnt":"wasn't","bike rm":"bike room",
+                 "checked iut":"checked out","is to high":"is too high"}
+    raw=re.sub(r"\b(?:"+"|".join(corrections)+r")\b",lambda m:corrections[m[0].lower()],raw,flags=re.I)
+    observations=(
+        (r"(?:we )?(?:stayed on ?site and )?looked at (the [^.!?]{3,54}?) (?:which|that) was (?:behaving faulty|malfunctioning) (?:on|during) (?:the )?rainy days? it wouldn't (?:open or close|operate) unless used manually",
+         r"Inspected \1 after reports that it required manual operation during rain"),
+        (r"(?:we )?inspected and tested (the [\w -]{2,32}?) for [^.!?]{1,38}? (?:seeing if|to see if) [^.!?]{1,62}? but it (?:worked|operated) the whole time",
+         r"Tested \1 and could not reproduce the reported fault"),
+        (r"(?:when )?we tested (?:the )?(door|gate) was working,? opened (?:the )?operator to (?:see|check) if there were any issues",
+         r"Inspected the operator and verified that the \1 operated during testing"),
+        (r"test(?:ed)? (\d+[-–]\d+) times (?:but )?could not get (?:the )?(operator|gate|door) to fail",
+         r"Cycled the \2 \1 times without reproducing the fault"),
+        (r",? possible water got inside (?:the )?(\d+)[ -]button station", r". Water intrusion at the \1-button station was a possible cause"),
+        (r"tenant complaint:\s*(.+?) (?:were|was) not working(?: \([^)]{1,18}\))? had to use (?:the )?([\w -]{2,26}?) when raining",
+         r"The tenant reported using the \2 because the \1 failed during rain"),
+        (r"(?:the )?safety edge (?:is|was) not working after (?:running )?(?:several )?tests? [^.]*?\b(?:conclude|confirmed) (?:that )?[^.!?]{2,60}? needs a new safety edge and (?:also )?requires photo ?eyes?[^.!?]*",
+         "Testing identified a failed safety edge. Confirmed safety edge replacement and photo eye installation as follow-up work"),
+        (r"(?:we )?made adjustments to ([^.!?]{1,85}?) after completion we found out it was the wrong door and (?:was|were) directed to the ([^.!?]{1,48}?) which wasn't coming to a secure close",
+         r"Adjusted the \1. The site then directed the crew to the \2, which would not latch securely"),
+        (r"(?:we )?could (?:instantly )?tell that there wasn't any [\w /-]{2,35}pressure release system so the room [^.]{1,54}?not allowing the door to latch",
+         "Excess room pressure prevented the door from latching"),
+        (r"(?:we )?turned up the tension all the way and still couldn't get the (door|gate) to (?:the )?latch",
+         r"Increased closer tension to its maximum setting. The \1 still would not latch"),
+        (r"(?:a |the )?(?:building )?maintenance engineer [^.!?]{1,86}?agreed (?:that )?(?:the )?([\w /-]{2,45}?) (?:wasn't working|was not working) and needed to be checked (?:out )?before [^.!?]+",
+         r"Building maintenance confirmed that the \1 needed evaluation before further door work"),
+        (r"looked at ([\w -]{1,40}?) door as door is not latching, adjusted power to max on ([a-z]{2,6}[- ]?\d+)",
+         r"Adjusted the \2 closer on the \1 door to its maximum setting"),
+        (r"(?:also )?adjusted closer on door next to ([\w -]{2,30})(?=[.!?]|$)",r"Adjusted the closer at the door adjacent to the \1"),
+        (r"\b[a-z]+ (?:also )?wanted (?:a )?new key for (?:the )?([\w -]{1,30}?) key switch,? found could not change (?:the )?cylinder as (?:you need|we needed) a key to open (?:the )?cover",
+         r"The \1 key-switch cylinder could not be changed without a key to open its cover"),
+    )
+    for pattern,replacement in observations:
+        raw=re.sub(pattern,replacement,raw,flags=re.I)
     raw = service_language(raw)
     text=re.sub(r'\bsaw\s+horses\b','sawhorses',raw,flags=re.I)
     text=re.sub(r'\bside\s+light\b','sidelight',text,flags=re.I)

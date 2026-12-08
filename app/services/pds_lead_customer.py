@@ -31,6 +31,33 @@ def identity_fields(job):
     }
 
 
+def account_candidate(job, accounts):
+    """A stored ID wins. A legacy ticket can reuse only one exact billing identity."""
+    if job.get("customer_id"):
+        return job["customer_id"]
+    def name(value):
+        return " ".join(str(value or "").casefold().split())
+    target = name(job.get("customer"))
+    matches = [row for row in accounts if target and name(row.get("company_name")) == target]
+    if len(matches) == 1 and not matches[0].get("deactivated_at") and matches[0].get("active") is not False:
+        return matches[0].get("id") or ""
+    return ""
+
+
+def inherited_account(request, job):
+    if not job or job.get("customer_id") or not getattr(request.app.state,"crm_store",None):
+        return job
+    cid = account_candidate(job, request.app.state.crm_store.list_customers())
+    if cid:
+        try:
+            if directory.reference(request, "customers", cid, job.get("customer","")):
+                return {**job, "customer_id":cid}
+        except HTTPException as exc:
+            if exc.status_code not in (403,404,409,422,503):
+                raise
+    return job
+
+
 def candidate_accounts(request, job):
     words = directory.search_words(job.get("customer"))
     return [
@@ -47,7 +74,9 @@ def candidate_accounts(request, job):
 def preview(request, record, db, job):
     scope = directory.company_scope(record)
     entries = candidate_accounts(request, job)
-    cid = job.get("customer_id") or ""
+    cid = account_candidate(job, entries)
+    if not job.get("customer_id") and cid and not directory.link_row(db, scope, "customers", cid):
+        cid = ""
     local = next((r for r in entries if r["id"] == cid), None)
     if cid and not local:
         raise HTTPException(409, "The saved billing customer is missing. Review the ticket first.")

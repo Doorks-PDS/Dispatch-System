@@ -89,3 +89,24 @@ def field_visits(forms):
         groups.sort(key=lambda g: min((slot[0] for f in g[1] if (slot := interval(f))), default=1440))
         visits.extend((day, key, group) for key, group in groups)
     return visits
+
+
+def narrative_visits(forms):
+    """Continuous work at one site can have a separate field report for each opening."""
+    visits = []
+    last_crew = set()
+    last_end = None
+    for day, key, group in field_visits(forms):
+        intervals = [(interval(f), str(f.get("technician_name") or f.get("tech_name") or "").strip().casefold()) for f in group]
+        complete = bool(day and key == "" and all(slot and name for slot, name in intervals))
+        start = min(slot[0] for slot, _ in intervals) if complete else None
+        end = max(slot[1] for slot, _ in intervals) if complete else None
+        at_start = {name for slot, name in intervals if slot and slot[0] == start}
+        if (complete and visits and visits[-1][0] == day and last_end is not None
+                and 0 <= start - last_end <= 10 and at_start & last_crew):
+            visits[-1][2].extend(group)
+        else:
+            visits.append((day, key, list(group)))
+        last_crew = {name for slot, name in intervals if slot and slot[1] == end}
+        last_end = end
+    return visits

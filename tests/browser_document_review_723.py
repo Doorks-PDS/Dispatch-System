@@ -32,6 +32,12 @@ def check(base, chrome, screenshots):
         def status_tab(name):board.locator("button.navbtn").filter(has=page.locator("div>span",has_text=re.compile("^"+re.escape(name)+"$"))).first.click()
         status_tab("Quote")
         row=board.locator(".jobrow").filter(has_text="North Lobby")
+        def persistent_fields(row):
+            expect(row.get_by_role("button",name="Quick edit")).to_have_count(0)
+            expect(row.get_by_label("Job status")).to_be_visible()
+            boxes=[row.get_by_label(label).bounding_box() for label in ("Quote assigned to","Sent quote #")]
+            assert abs(boxes[0]["width"]-boxes[1]["width"])<=1, boxes
+        persistent_fields(row)
         expect(row.get_by_label("Sent quote #")).to_have_value("")
         row.get_by_label("Quote assigned to").select_option(label="Document QA")
 
@@ -47,6 +53,7 @@ def check(base, chrome, screenshots):
         assert fresh["quote_assigned_to"]=="Document QA" and fresh["status"]=="Quote"
         status_tab("Complete/Quote")
         row=board.locator(".jobrow").filter(has_text="Shared Entrance")
+        persistent_fields(row)
         for label in ("Draft estimate","Draft invoice"):expect(row.get_by_role("button",name=label,exact=True)).to_be_visible()
         expect(board.get_by_text("Flag specialty item",exact=True)).to_have_count(0)
         board.get_by_role("button",name="Moses — Job Flow assistant").click()
@@ -58,7 +65,7 @@ def check(base, chrome, screenshots):
         for label,customer in (("My Assigned Quotes","North Lobby"),("My Assigned Invoices","Shared Entrance"),("Office Invoices To Review","Office Review")):
             heading=board.get_by_role("heading",name=re.compile("^"+label+" "))
             expect(heading).to_be_visible()
-            expect(heading.locator("xpath=following-sibling::div[1]")).to_contain_text(customer)
+            expect(heading.locator("xpath=../following-sibling::div[1]")).to_contain_text(customer)
         expect(board).to_contain_text("Purchase Orders To Review")
         expect(board).not_to_contain_text("Closed Walkthrough")
         data=api.get(base+"/pds-scheduling/paperwork/team").json()

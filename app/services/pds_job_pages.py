@@ -86,6 +86,14 @@ def review_jobs(request, groups):
     receipts = mail._load(mail._file(request)) if directory else []
     delivered = {(s.get("job_id"), s.get("number")) for r in receipts
                  if r.get("state") == "sent" and (s := r.get("snapshot") or {}).get("kind") == "invoice"}
+    # A receipt also settles a combined job when its calendar reference was never copied back.
+    from app.services.pds_quote_followup import combined_cycle
+    sent_in_cycle = defaultdict(set)
+    for receipt in receipts:
+        snap = receipt.get("snapshot") or {}
+        if (receipt.get("state") == "sent" and snap.get("document_cycle") and snap.get("job_id")
+                and snap.get("invoice_purpose") != "materials_deposit" and snap.get("workspace") in (None, "", "pds")):
+            sent_in_cycle[snap["job_id"],snap["document_cycle"]].add(snap.get("kind"))
     saved = {(d.get("job_id"), d.get("number"), str(d.get("customer") or "").strip().casefold())
              for d in documents if d.get("type") == "invoice" and d.get("invoice_purpose") != "materials_deposit"
              and (d.get("job_id"), d.get("number")) not in delivered}
@@ -101,9 +109,14 @@ def review_jobs(request, groups):
             more = (directory and job.get("sent_quote_number") and status in {"Quote", "Complete/Quote"}
                     and awaiting_estimates(request, job["id"]))
             kinds = review_documents(job, saved_invoice=unsent, open_estimates=bool(more))
+            if status == "Complete/Quote":
+                settled = sent_in_cycle.get((job.get("id"),combined_cycle(job)), set())
+                if "estimate" in settled and awaiting_estimates(request,job["id"]):
+                    settled = settled - {"estimate"}
+                kinds = tuple(k for k in kinds if k not in settled)
             if kinds:
                 rows.append({**{k:job[k] for k in keys if k in job}, "invoice_assigned_to":invoice_owner(job),
-                             "review_documents":kinds, "pending_documents":pending_documents(job)})
+                             "review_documents":kinds, "pending_documents":tuple(k for k in pending_documents(job) if k in kinds)})
     return rows
 
 
