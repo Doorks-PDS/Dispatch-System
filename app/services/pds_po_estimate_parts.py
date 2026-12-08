@@ -15,7 +15,16 @@ def _amount(value, *, positive=False):
     return None
 
 
-def approved_parts(job, jobs, documents, approvals, catalog):
+def approved_parts(job, jobs, documents, approvals, catalog, *, include_sales=False):
+    target = job or {}
+    job_map = {j.get("id"): j for j in jobs}
+    def same_customer(doc):
+        if not target:
+            return True
+        cid, other = target.get("customer_id"), doc.get("customer_id")
+        if cid and other and cid != other:
+            return False
+        return bool(target.get("customer") and str(target["customer"]).strip().casefold() == str(doc.get("customer") or "").strip().casefold())
     estimates = [doc for doc in documents if doc.get('type') == 'estimate'
                  and (doc.get('platform') or 'pds') == 'pds']
     numbers = Counter(str(doc.get('number') or '').strip().upper() for doc in estimates)
@@ -31,15 +40,17 @@ def approved_parts(job, jobs, documents, approvals, catalog):
 
     result = []
     for doc in estimates:
-        if doc.get('job_id') and doc['job_id'] != job['id']:
-            continue
-        if not doc.get('job_id') and doc.get('job_number') != job.get('job_number'):
-            continue
         number = str(doc.get('number') or '').strip().upper()
         if not number or numbers[number] != 1:
             continue
-        linked = _linked_job(doc, jobs)
-        if not linked or linked['id'] != job['id'] or not _approved('estimate', number, linked, approvals):
+        linked = _linked_job(doc, jobs) if doc.get('job_id') or doc.get('job_number') else None
+        same_job = bool(linked and linked['id'] == target.get('id') and same_customer(doc))
+        sales = not (doc.get('job_id') or doc.get('job_number')) or (linked and
+            job_map[linked['id']].get('kind') == 'sales_lead')
+        if not same_job and not (include_sales and sales and same_customer(doc)):
+            continue
+        approved = _approved('estimate', number, linked, approvals)
+        if not approved and (not include_sales or approvals.get('estimate:'+number, {}).get('approved') is False):
             continue
         lines = []
         for index, line in enumerate(doc.get('items') or []):
@@ -67,5 +78,6 @@ def approved_parts(job, jobs, documents, approvals, catalog):
                               unit=str(line.get('unit') or ''), supplier_rate=_amount(part.get('supplier_rate')),
                               supplier_id=part.get('supplier_id') or '', supplier=part.get('supplier') or ''))
         if lines:
-            result.append(dict(number=number, lines=lines))
+            result.append(dict(number=number, lines=lines, source="job" if same_job else "sales",
+                               customer=doc.get("customer") or "", approved=approved))
     return sorted(result, key=lambda record: record['number'])

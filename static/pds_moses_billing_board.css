@@ -1,0 +1,11 @@
+.billing-board-ticket {border-inline-start:4px solid #d48237!important;padding:12px!important;cursor:pointer}
+.billing-board-ticket header,.billing-recipient {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.billing-board-ticket header .moses-ticket-link {flex:1;text-align:left}
+.billing-board-detail {display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:12px}
+.billing-board-detail p {margin:.4rem 0;white-space:pre-line;overflow-wrap:anywhere}
+.billing-board-detail p:only-child {grid-column:1/-1}
+.billing-board-lines>div {display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #d4d9dd;padding:5px 0}
+.billing-board-lines strong {white-space:nowrap}.billing-board-flag {display:block;padding:.2rem .4rem;background:#fff2da;color:#6f3c0c;border-radius:4px}
+.billing-recipient {border:1px solid #c8d8cf;border-radius:8px;padding:8px;align-items:flex-start}.billing-recipient span>* {display:block}
+.billing-batch-feedback:not(:empty) {padding:10px;display:grid;gap:6px;background:#f6f8fa}
+@media(max-width:650px){.billing-board-detail {grid-template-columns:minmax(0,1fr)}}

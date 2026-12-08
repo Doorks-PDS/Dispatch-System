@@ -46,26 +46,43 @@ window.PdsPurchaseLines = (() => {
     return reset;
   }
 
-  function estimatePicker(form, fetchEstimates, insert, hasLine) {
+  function estimatePicker(form, fetchEstimates, insert, hasLine, acceptCustomer) {
     const select = form.querySelector('#upoEstimates');
     const button = form.querySelector('#upoUseEstimate');
     const status = form.querySelector('#upoEstimateStatus');
     let estimates = [], revision = 0, activeJob = '';
-    const key = (estimate, line) => JSON.stringify([activeJob, estimate.number, line.index]);
+    const key = (estimate,line) => JSON.stringify(estimate.source==='sales'?['sales',activeJob,estimate.number,line.index]:[activeJob,estimate.number,line.index]);
+    const vendors=document.createElement('select');vendors.className='input';vendors.setAttribute('aria-label','Supplier for estimate parts');
+    select.after(vendors);vendors.hidden=true;
+    const vendor=line=>line.supplier_id||line.supplier||'__unknown';
+    const picked=estimate=>estimate.lines.filter(line=>vendors.hidden||vendor(line)===vendors.value);
     function update() {
       const estimate = estimates[select.selectedIndex];
       select.hidden = estimates.length < 2;
       button.hidden = !estimate;
       if (estimate) {
         button.textContent = 'Use estimate parts' + (estimates.length === 1 ? ' · ' + estimate.number : '');
-        button.disabled = estimate.lines.every(line => hasLine(key(estimate, line)));
+        button.disabled = !picked(estimate).length || picked(estimate).every(line => hasLine(key(estimate, line)));
       }
     }
-    select.onchange = update;
+    function suppliers(){
+      vendors.replaceChildren();vendors.hidden=true;
+      const estimate=estimates[select.selectedIndex];
+      if(estimate){
+        const names=new Map(estimate.lines.map(line=>[vendor(line),line.supplier||line.supplier_id||'Supplier unspecified']));
+        if([...names.keys()].filter(key=>key!=='__unknown').length>1){
+          vendors.hidden=false;vendors.add(new Option('Choose supplier…',''));
+          for(const [key,name] of names)vendors.add(new Option(name,key));
+        }
+      }
+      update();
+    }
+    select.onchange=suppliers;vendors.onchange=update;
     button.onclick = () => {
       const estimate = estimates[select.selectedIndex];
       if (!estimate || activeJob !== form.dataset.linkedJobId) return;
-      for (const line of estimate.lines) {
+      if (acceptCustomer && !acceptCustomer(estimate))return;
+      for (const line of picked(estimate)) {
         const source = key(estimate, line);
         if (!hasLine(source)) insert(line, source);
       }
@@ -78,13 +95,13 @@ window.PdsPurchaseLines = (() => {
       select.replaceChildren();
       status.replaceChildren();
       update();
-      if (!activeJob) return;
+      vendors.hidden=true;
       try {
         const data = await fetchEstimates(jobId);
         if (current !== revision || !form.isConnected) return;
         estimates = data.estimates;
-        for (const estimate of estimates) select.append(new Option(estimate.number, estimate.number));
-        update();
+        for (const estimate of estimates) select.append(new Option([estimate.source==='sales'?'Sales estimate':'Job estimate',estimate.number,estimate.customer,estimate.approved?'Approved':''].filter(Boolean).join(' · '), estimate.number));
+        suppliers();
       } catch {
         if (current !== revision || !form.isConnected) return;
         const retry = document.createElement('button');

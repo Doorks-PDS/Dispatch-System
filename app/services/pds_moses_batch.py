@@ -1,0 +1,405 @@
+"""Unnumbered office drafts and first-send review for PDS Job Flow."""
+import hashlib
+import json
+import math
+import re
+import uuid
+from collections import defaultdict
+from contextlib import closing
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from app.routers import documents
+from app.services import customer_delivery, moses_pds_document_email as mail
+from app.services import pds_desktop_directory as directory, pds_document_brief as brief
+from app.services import pds_document_queue as queue, pds_estimate_progress, pds_field_parts
+from app.services import pds_job_pages, pds_supplier_quote_needs as pricing_flags
+from app.services.file_transaction import file_transaction, atomic_write_text
+from app.services.pds_document_activity import _linked_job
+from app.services.pds_quote_followup import has_scope
+from app.services.pds_sick_leave import office_today
+
+
+def guard(request, write=False):
+    queue._guard(request)
+    if write and request.state.auth_role not in {"office_admin", "office"}:
+        raise HTTPException(403, "Office access is required.")
+
+
+def signature(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def packet_path(request, job_id, kind):
+    return Path(request.app.state.data_dir) / "moses_pds" / "billing_board" / (signature([job_id,kind])+".json")
+
+
+def read_packet(path):
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def snapshot(request):
+    jobs = queue.job_index(request)
+    groups = defaultdict(list)
+    for job in jobs.values():
+        groups[job.get("status")].append(job)
+    work = {r["id"]:r["review_documents"] for r in pds_job_pages.review_jobs(request, groups)}
+    linked, deposits = defaultdict(list), defaultdict(list)
+    deliveries = mail._load(mail._file(request))
+    sent = {(r["snapshot"]["kind"],r["snapshot"]["number"]) for r in deliveries
+            if r.get("state")=="sent" and r.get("snapshot",{}).get("kind") in ("invoice","estimate")}
+    for doc in request.app.state.documents_store.list_indexed_documents():
+        kind, number = doc.get("type"), doc.get("number")
+        if kind not in ("estimate","invoice") or not number or (doc.get("platform") or "pds")!="pds":
+            continue
+        parent = _linked_job(doc, [jobs[doc['job_id']]] if doc.get('job_id') in jobs else jobs.values())
+        if parent and doc.get("invoice_purpose")=="materials_deposit":
+            deposits[parent["id"]].append(number)
+        elif parent:
+            linked[parent["id"],kind].append(doc)
+    return jobs, work, linked, sent, deposits
+
+
+def form_sources(job, kind):
+    forms = [f for f in job.get("completion_forms") or [] if isinstance(f,dict)]
+    forms.extend(dict(f,form_kind="recommendation") for f in job.get("recommendation_forms") or [] if isinstance(f,dict))
+    return [f for f in forms if kind=="estimate" or not brief.recommendation(f,job)]
+
+
+def source_key(job, kind):
+    return signature([kind, {k:job.get(k) for k in ("customer","customer_id","address","job_number","status","description","recommendations","po_number","status_history")},form_sources(job,kind)])
+
+
+def material_summary(doc):
+    return [dict(code=str(i.get("code") or ""),description=str(i.get("description") or ""),qty=i.get("qty"),rate=i.get("rate"))
+            for i in doc.get("items") or [] if isinstance(i,dict)]
+
+
+def blockers(editor):
+    out = []
+    if not str(editor.get("work") or "").strip():
+        out.append("Enter the customer description.")
+    items = editor.get("items") or []
+    def valid(v, minimum):
+        try:
+            value = float(v)
+            return math.isfinite(value) and value >= minimum
+        except (TypeError, ValueError):
+            return False
+    if not items or any(not isinstance(i,dict) or not str(i.get("description") or "").strip() or
+                        not valid(i.get("qty"),0.000001) or not valid(i.get("rate"),0) for i in items):
+        out.append("Review line items, quantities and prices.")
+    elif not any(float(i["rate"])>0 for i in items):
+        out.append("Enter the billable amount.")
+    if not str(editor.get("terms") or "").strip():
+        out.append("Select payment terms.")
+    if not str(editor.get("completed_by") or "").strip():
+        out.append("Choose who prepared the document.")
+    tax = editor.get("tax_rate")
+    if not valid(tax,0) or float(tax)>100:
+        out.append("Select the jobsite sales tax rate.")
+    return out
+
+
+def qb_link(request, job):
+    if not job.get("customer_id"):
+        return None
+    try:
+        return directory.reference(request,"customers",job["customer_id"],job.get("customer",""))
+    except HTTPException as exc:
+        if exc.status_code not in (403,404,409,422,503): raise
+        return None
+
+
+def rows(request):
+    guard(request)
+    jobs, work, links, sent, deposits = snapshot(request)
+    overrides = customer_delivery.read(customer_delivery.path(request))
+    with closing(queue.connection(request)) as db:
+        previous = {(j,k):(d,t) for j,k,d,t in db.execute("SELECT job,kind,digest,scope FROM packets")}
+    result, accounts = [], {}
+    supplier_needs = {}
+    if request.state.auth_role in {"office","office_admin"}:
+        supplier_needs = {r["id"]:r["needs"] for r in pricing_flags.queue(request)["items"]}
+
+    for ident,kinds in work.items():
+        job = jobs[ident]
+        cid = job.get("customer_id") or ""
+        if cid not in accounts:
+            accounts[cid] = qb_link(request,job)
+        for kind in kinds:
+            key = source_key(job,kind)
+            packet = read_packet(packet_path(request,ident,kind))
+            docs = links[ident,kind]
+            unsent = [d for d in docs if (kind,d["number"]) not in sent]
+            plan = {}
+            if kind=="estimate":
+                path=pds_estimate_progress.plan_path(request,ident)
+                scopes=read_packet(path) if path else {}
+                plan=pds_estimate_progress.progress(request,ident,plan=scopes)
+                optional={plan["issued"].get(slot["id"]) for slot in scopes.get("rows",[]) if not slot.get("included",True)}
+                unsent=[d for d in unsent if d["number"] not in optional]
+            multi = bool(plan.get("tracked") and plan["sent"]<plan["required"])
+            needs = [n for n in supplier_needs.get(ident,[]) if n["status"] not in ("quote_received","ready_for_estimate")] if kind=="estimate" else []
+
+            if docs and not unsent and not multi:
+                continue
+            prior = previous.get((ident,kind))
+            prior_scope = prior[1] if prior and prior[0]==queue.source(job,kind)[2] else ""
+            forms = form_sources(job,kind)
+            has_notes = any(has_scope(str(f.get(k) or "").strip()) for f in forms for k in
+                            (("tech_notes","technician_notes","work_performed") if kind=="invoice" else
+                             ("recommendations","additional_recommendations","parts_required","tech_notes")))
+            if kind=="estimate" and has_scope(str(job.get("recommendations") or "").strip()): has_notes=True
+            upload = {**customer_delivery.defaults(job.get("customer")) ,**overrides.get(cid,{})}.get(kind)
+            source_docs = unsent + ([None] if not unsent or multi and plan["saved"] < plan["required"] else [])
+            for doc in source_docs:
+                editor = doc or packet.get("editor",{})
+                issues = [] if doc else list(packet.get("issues",[]))
+                if doc and packet and packet.get("number")==doc["number"]:
+                    issues=list(packet.get("issues",[]))
+                if packet and packet.get("source")!=key and (not doc or packet.get("number")==doc["number"]):
+                    issues.append("Field notes or job details changed. Review the current paperwork.")
+                if kind=="invoice" and deposits[ident] and not doc and not editor.get("source_estimate_number"):
+                    issues.append("Apply the materials deposit in the invoice editor · "+", ".join(deposits[ident]))
+                if needs and (doc or packet):
+                    issues.extend("Supplier pricing · "+n["assembly"]+" · "+n["status"].replace("_"," ") for n in needs)
+                if doc or packet:
+                    issues.extend(blockers(editor))
+                if multi and not doc: issues.append("Choose the next estimate scope in the job editor.")
+                if not doc and not packet and not has_notes: issues.append("Enter field notes or prepare manually.")
+                number = doc["number"] if doc else ""
+                phase = "Saved document" if doc else "Needs field notes" if not has_notes and not packet else "Needs review" if issues else "Draft ready" if packet else "To prepare"
+                rev = signature([key,number,doc,packet,accounts[cid],bool(upload),multi,needs])
+                result.append(dict(job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
+                    paperwork_changed=bool(doc and packet.get("number")==number and packet.get("source")!=key),
+                    source=key,revision=rev,packet_version=signature(packet),bucket=phase,draft=bool(packet),scope=editor.get("work",""),parts=material_summary(editor),
+                    issues=list(dict.fromkeys(issues)),qb=bool(accounts[cid]),upload=bool(upload),multi=bool(multi),
+                    email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload),
+                    previous_scope=prior_scope,estimate_choices=[e["number"] for e in links[ident,"estimate"]] if kind=="invoice" else []))
+    return sorted(result,key=lambda r:(r["kind"],r["customer"] or "",r["job_number"] or "",r["number"]))
+
+
+def locate(request, kind, job_id, number, revision):
+    row=next((r for r in rows(request) if (r["job_id"],r["kind"],r["number"])==(job_id,kind,number)),None)
+    if not row or row["revision"]!=revision:
+        raise HTTPException(409,"The draft, job or QuickBooks link changed. Refresh the board.")
+    return row
+
+
+def line(code, description, qty, rate, kind, taxable=False, **fields):
+    return dict(code=code,description=description,qty=qty,rate=rate,kind=kind,taxable=taxable,**fields)
+
+
+def build(request, job, kind):
+    forms=form_sources(job,kind)
+    pricing=request.app.state.pricing_store.load()
+    data={**job,"completion_forms":forms,"recommendation_forms":[],"doc_type":kind}
+    wording=documents.auto_description({**data,"job_id":job["id"]},request,None)
+    work=wording.get("description","")
+    issues, items=list(wording.get("office_review") or []), []
+    if kind=="invoice":
+        facts=brief.prepare(request,job)
+        issues.extend(facts["warnings"])
+        for v in facts["labor"]:
+            code="CREW" if v["crew"] else "LABOR"
+            items.append(line(code,("Crew" if v["crew"] else "Single tech")+" labor · "+v["date"],v["hours"],
+                              pricing.get("crew_labor" if v["crew"] else "labor"),"labor"))
+        trips=1 if facts["labor"] else 0
+        if trips:
+            for code,label,key in (("TRIP","Trip Charge","trip"),("FUEL","Fuel Surcharge","fuel")):
+                items.append(line(code,label,trips,pricing.get(key),key))
+        for part in facts["parts"]:
+            items.append(line(part["Item"],part["Description"] or part["Item"],part["quantity"],part["Price"],"part",True,catalog_part_id=part["id"]))
+            if not all(r["source"]=="Van stock" for r in facts["part_reports"][part["id"]]):
+                issues.append("Confirm reported part and quantity · "+part["Item"])
+        for form in forms:
+            for clause in re.split(r"[.;!?\n]",str(form.get("tech_notes") or "")):
+                mention=re.search(r"\b(?:installed|used|fitted|supplied)\s+(.+)",clause,re.I)
+                if not mention or pds_field_parts.NEGATIVE.search(clause) or pds_field_parts.FUTURE.search(clause):
+                    continue
+                if not re.search(r"\b(?:closers?|pivots?|hinges?|sensors?|locks?|strikes?|rollers?|controllers?|operators?|exit devices?|push buttons?)\b",mention[1],re.I):
+                    continue
+                explicit=str(form.get("parts_used") or "")
+                if any(p["Item"].casefold() in clause.casefold() for p in facts["parts"]):
+                    continue
+                if not explicit or not has_scope(explicit) or not all(word in explicit.casefold() for word in mention[1].strip().casefold().split()):
+                    issues.append("Review material mentioned in field notes · "+clause.strip()[:240])
+        if not facts["labor"]:issues.append("Confirm labor or enter the agreed invoice price.")
+    else:
+        catalog=[r for r in brief.pds_technical_library._catalog(request).values() if r.get("part_number") and r.get("id") and not r.get("catalog_archived") and r.get("item_type")!="service"]
+        material={}
+        for form in forms:
+            for raw in re.split(r"[;\n]",str(form.get("parts_required") or "")):
+                if not has_scope(raw.strip()):continue
+                match, found=pds_field_parts.options_for(raw,catalog,{})
+                if len(found)==1 and match in ("model","selected") and found[0].get("item_type")!="service":
+                    part=found[0]
+                    material[part["id"]]=line(part["part_number"],part.get("description") or part["part_number"],
+                        pds_field_parts.quantity(raw),part.get("price"),"part",True,catalog_part_id=part["id"])
+                issues.append("Confirm recommended material · "+raw.strip())
+        items.extend(material.values())
+        for form in forms:
+            recommendation=" ".join(str(form.get(k) or "") for k in ("recommendations","additional_recommendations"))
+            if has_scope(str(form.get("parts_required") or "")):
+                continue
+            for clause in re.split(r"[.;!?\n]",recommendation):
+                if re.search(r"\b(?:replace|furnish|supply|install)\b.{0,55}\b(?:closers?|pivots?|hinges?|locks?|sensors?|strikes?|rollers?|controllers?|exit devices?|push buttons?)\b",clause,re.I):
+                    if not pricing_flags.NEGATIVE.search(clause):
+                        issues.append("Confirm proposed material · "+clause.strip()[:240])
+        for entry in pricing_flags.queue(request)["items"]:
+            if entry["id"]==job["id"]:
+                issues.extend("Supplier pricing · "+n["assembly"]+" · "+n["status"].replace("_"," ") for n in entry["needs"] if n["status"] not in ("quote_received","ready_for_estimate"))
+        hours_reported = [str(f["time_required"]).strip() for f in forms if f.get("time_required")]
+        labor = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\s*[,·/-]?\s*(single(?: tech(?:nician)?)?|one tech(?:nician)?|crew|two tech(?:nician)?s)", hours_reported[0], re.I) if len(hours_reported)==1 else None
+        if labor and 0<float(labor[1])<=24:
+            crew = labor[2].lower().startswith(("crew","two"))
+            items.extend([line("CREW" if crew else "LABOR","Crew labor" if crew else "Single tech labor",
+                               float(labor[1]),pricing.get("crew_labor" if crew else "labor"),"labor"),
+                          line("TRIP","Trip Charge",1,pricing.get("trip"),"trip"),
+                          line("FUEL","Fuel Surcharge",1,pricing.get("fuel"),"fuel")])
+        else:
+            issues.append("Confirm proposed labor and pricing.")
+    if not work:issues.append("Enter the customer description.")
+    for item in items:
+        if item["kind"]=="part" and not item.get("rate"):
+            issues.append("Confirm selling price · "+item["code"])
+    taxable=any(i.get("taxable") for i in items)
+    tax=job.get("tax_rate")
+    if tax is None and not taxable:tax=pricing.get("tax")
+    user=request.state.auth_user
+    accounts=request.app.state.crm_store.list_customers() if getattr(request.app.state,"crm_store",None) else []
+    customer=next((c for c in accounts if c.get("id") and c["id"]==job.get("customer_id")), {})
+    editor=dict(work=work,items=items,tax_rate=tax,terms=customer.get("payment_terms") or pricing.get("default_terms",""),customer=job.get("customer") or "",
+                customer_id=job.get("customer_id") or "",job_number=job.get("job_number") or "",job_id=job["id"],
+                po_number=job.get("po_number") or "",address=job.get("billing_address") or job.get("address") or "",
+                service_address=job.get("address") or "",completed_by=user.get("name") or user.get("username") or "",
+                date=office_today().isoformat(),type=kind)
+    return editor,list(dict.fromkeys(issues))
+
+
+def prepare(request,kind,job_id,revision):
+    guard(request,True)
+    row=locate(request,kind,job_id,"",revision)
+    path=packet_path(request,job_id,kind)
+    if row["multi"]: raise HTTPException(409,"Open the separate estimates in the job editor.")
+    job=queue.job_index(request)[job_id]
+    current=read_packet(path)
+    if current:return {**current,"version":signature(current)}
+    editor,issues=build(request,job,kind)
+    with file_transaction(path):
+        other=read_packet(path)
+        if other:return {**other,"version":signature(other)}
+        if source_key(queue.job_index(request)[job_id],kind)!=row["source"]:
+            raise HTTPException(409,"Job changed while preparing the draft.")
+        packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex)
+        atomic_write_text(path,json.dumps(packet))
+    return {**packet,"version":signature(packet)}
+
+
+def save(request,kind,job_id,revision,editor,review):
+    guard(request,True)
+    path=packet_path(request,job_id,kind)
+    items=editor.get("items",[])
+    try:
+        size=len(json.dumps(editor,allow_nan=False))
+    except (TypeError,ValueError) as exc:
+        raise HTTPException(422,"Draft fields must have valid text and numbers.") from exc
+    if size>384000 or not isinstance(items,list) or len(items)>500 or any(not isinstance(item,dict) for item in items):
+        raise HTTPException(422,"Draft exceeds the document size limit.")
+    with file_transaction(path):
+        row=locate(request,kind,job_id,"",revision)
+        packet=read_packet(path)
+        if not packet:raise HTTPException(409,"Prepare this draft first.")
+        allowed=("work","items","date","completed_by","terms","po_number","address","service_address","reference","tax_rate","tax_exemption","ship_to","source_estimate_number")
+        packet["editor"].update({k:v for k,v in editor.items() if k in allowed})
+        if review:
+            if kind=="estimate" and any(issue.startswith("Supplier pricing") for issue in row["issues"]):
+                remaining=next((r["needs"] for r in pricing_flags.queue(request)["items"] if r["id"]==job_id),[])
+                if any(n["status"] not in ("quote_received","ready_for_estimate") for n in remaining):
+                    raise HTTPException(409,"Record or resolve the supplier quote in Job Flow before marking pricing verified.")
+            if blockers(packet["editor"]):raise HTTPException(422,"Complete the description, line items, tax and preparer before marking reviewed.")
+            packet.update(issues=[],source=row["source"],reviewed_by=request.state.auth_user["id"],reviewed=mail._now())
+        atomic_write_text(path,json.dumps(packet))
+    return {"saved":True}
+
+
+def confirm_paperwork(request,kind,job_id,number,revision):
+    guard(request,True)
+    path=packet_path(request,job_id,kind)
+    with file_transaction(path):
+        row=locate(request,kind,job_id,number,revision)
+        if not number or not row["paperwork_changed"]:
+            raise HTTPException(409,"Refresh the saved document.")
+        packet=read_packet(path)
+        packet.update(source=row["source"],reviewed_by=request.state.auth_user["id"],reviewed=mail._now())
+        atomic_write_text(path,json.dumps(packet))
+    return {"saved":True}
+
+
+def email_review(request,kind,job_id,number,revision):
+    guard(request,True)
+    row=locate(request,kind,job_id,number,revision)
+    if not row["email_ready"]:raise HTTPException(409,"Resolve the ticket’s review flags and QuickBooks link first.")
+    if not number:
+        path=packet_path(request,job_id,kind)
+        with file_transaction(path),file_transaction(request.app.state.documents_store.index_path):
+            row=locate(request,kind,job_id,"",revision)
+            packet=read_packet(path)
+            data=documents.DocCreate(**packet["editor"],save_key=packet["save_key"])
+            create=documents.create_estimate if kind=="estimate" else documents.create_invoice
+            number=create(request,data,None)["doc"]["number"]
+            packet["number"]=number
+            atomic_write_text(path,json.dumps(packet))
+    preview=mail.preview(request,kind,number)
+    if preview.get("job_id")!=job_id or not preview["to_recipients"] or not preview["send_enabled"]:
+        raise HTTPException(409,"Review the email recipient and delivery settings in the document.")
+    if kind=="invoice":
+        billing=preview.get("billing_review") or {}
+        site=queue.job_index(request)[job_id].get("invoice_email")
+        if not (site or billing.get("current")):
+            raise HTTPException(409,"Select the accounts-payable recipient in the invoice email editor.")
+    audience={"to":preview["to_recipients"],"cc":preview["cc_recipients"]}
+    proposal=mail.propose(request,kind,number,audience)["proposal"]
+    stored=next((r for r in mail._load(mail._file(request)) if r["id"]==proposal["id"] and r["state"]=="pending"),None)
+    if not stored:
+        raise HTTPException(409,"Reopen email review to check the current delivery.")
+    snap=stored["snapshot"]
+    return dict(id=stored["id"],job_id=job_id,number=number,kind=kind,to=snap["to_recipients"],cc=snap["cc_recipients"],
+                fingerprint=stored["fingerprint"],subject=snap["subject"])
+
+
+def send(request,kind,job_id,number,proposal_id,fingerprint):
+    guard(request,True)
+    row=next((r for r in rows(request) if (r["job_id"],r["kind"],r["number"])==(job_id,kind,number)),{})
+    if not row.get("email_ready"):raise HTTPException(409,"Refresh the document and its delivery review.")
+    proposal=next((p for p in mail._load(mail._file(request)) if p["id"]==proposal_id),{})
+    snap=proposal.get("snapshot",{})
+    if (proposal.get("state")!="pending" or proposal.get("resend_of") or proposal.get("fingerprint")!=fingerprint or
+            (snap.get("job_id"),snap.get("kind"),snap.get("number"))!=(job_id,kind,number)):
+        raise HTTPException(409,"This email review changed or was already processed.")
+    return mail.decide(request,proposal_id,True)
+
+
+
+def chat_intent(message, role):
+    """Open a review board only for a queue-level request. Individual jobs stay in the normal flow."""
+    if role not in {"office","office_admin","lead"}: return None
+    text = " ".join(message.casefold().split())
+    kinds = []
+    for kind,pattern in (("invoice",r"\binvoic(?:es?|ing)\b"),("estimate",r"\b(?:estimates?|quotes?)\b")):
+        if re.search(pattern,text): kinds.append(kind)
+    if not kinds and re.search(r"\b(?:billing draft board|billing drafts)\b",text):
+        kinds=["invoice","estimate"]
+    if not kinds or re.search(r"\b(?:\d{4}-\d+|(?:js|re)\d{3,}|purchase orders?)\b",text): return None
+    collective = re.search(r"\b(?:draft board|action cent(?:er|re)|batch|bulk|all (?:of )?(?:my |our |those |the |these )?(?:pending |ready |open )?(?:estimates|invoices|quotes)|(?:estimates|invoices|quotes) (?:that are |are )?(?:waiting|pending|ready)|(?:five|six|ten|\d+) (?:estimates|invoices|quotes))\b",text)
+    if not collective:
+        collective=re.search(r"\b(?:my |the |our )?(?:(?:invoice|estimate|quote) drafts?|(?:unassigned|outstanding|pending|ready|waiting) (?:invoices|estimates|quotes)|(?:invoices|quotes|estimates) (?:to (?:do|review|prepare|send)|in (?:my |our |the )?(?:queue|bin|to.do list)))\b",text)
+    if not collective or not re.search(r"\b(?:show|see|open|check|which|how many|prepare|draft|review|go through|send|put together|pull up|work on)\b",text): return None
+    labels={"invoice":"Invoice drafts","estimate":"Estimate drafts"}
+    answer="Open the board to review the current tickets. Prepare drafts fills in the selected jobs. You choose the recipients and documents before sending."
+    if re.search(r"\b(?:pricing|supplier|hollow metal|glass|gate|grille?)\b",text):
+        answer+=" Tickets waiting on supplier pricing stay in review."
+    return {"workspace":"pds","answer":answer,"read_only":True,"matches":[],
+            "navigation":[{"target":"billing_board","kind":k,"label":labels[k]} for k in kinds]}

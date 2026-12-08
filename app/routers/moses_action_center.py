@@ -1,7 +1,4 @@
-"""Read-only source-backed action center for the same Moses agent and office UI.
-
-No new data store, no cross-workspace aggregation, and no execution endpoints.
-"""
+"""Moses Action Center queues, office draft editing and reviewed delivery."""
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from app.services.moses_action_center import overview, pds_draft_detail
@@ -98,3 +95,52 @@ def quickbooks_handoff(request: Request):
 def quickbooks_queue(request: Request):
     from app.services.pds_quickbooks_bridge import job_flow_queue
     return job_flow_queue(request)
+
+
+from app.services import pds_moses_batch as billing_board
+
+
+class BoardTicket(BaseModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    number: str = Field(default="", max_length=40)
+
+
+class BoardEdit(BoardTicket):
+    editor: dict
+    reviewed: bool = False
+
+
+class BoardConfirmation(BaseModel):
+    number: str = Field(min_length=1,max_length=40)
+    proposal_id: str = Field(min_length=1,max_length=80)
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.get('/pds/billing-board')
+def billing_tickets(request: Request):
+    return {"rows":billing_board.rows(request),"can_prepare":request.state.auth_role in {"office","office_admin"}}
+
+
+@router.post('/pds/billing-board/{kind}/{job_id}/prepare')
+def prepare_ticket(kind: Literal["estimate","invoice"],job_id: str, payload: BoardTicket,request: Request):
+    return billing_board.prepare(request,kind,job_id,payload.revision)
+
+
+@router.put('/pds/billing-board/{kind}/{job_id}')
+def edit_ticket(kind: Literal["estimate","invoice"],job_id: str,payload: BoardEdit,request: Request):
+    return billing_board.save(request,kind,job_id,payload.revision,payload.editor,payload.reviewed)
+
+
+@router.post('/pds/billing-board/{kind}/{job_id}/confirm-paperwork')
+def confirm_saved_paperwork(kind: Literal["estimate","invoice"],job_id: str,payload: BoardTicket,request: Request):
+    return billing_board.confirm_paperwork(request,kind,job_id,payload.number,payload.revision)
+
+
+@router.post('/pds/billing-board/{kind}/{job_id}/email-review')
+def review_ticket_email(kind: Literal["estimate","invoice"],job_id: str,payload: BoardTicket,request: Request):
+    return billing_board.email_review(request,kind,job_id,payload.number,payload.revision)
+
+
+@router.post('/pds/billing-board/{kind}/{job_id}/send')
+def confirm_ticket_email(kind: Literal["estimate","invoice"],job_id: str,payload: BoardConfirmation,request: Request):
+    return billing_board.send(request,kind,job_id,payload.number,payload.proposal_id,payload.fingerprint)

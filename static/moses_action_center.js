@@ -284,64 +284,6 @@
         if(!e.target.closest('button,input,select,textarea,label,a,summary,details,.moses-inline-draft,.moses-inline-delivery,.moses-packet-review') && !window.getSelection()?.toString())open.click();
       });
     }
-    function queueSection(kind, board){
-      const section=text('section','','moses-center-group');section.dataset.mosesTab=kind;
-      const rows=board.rows.filter(r=>r.kind===kind);
-      const head=text('div','','moses-center-toolbar');head.append(text('strong',kind==='estimate'?'Estimates':'Invoices'));
-      if(board.can_prepare){
-        const prepare=text('button','Prepare drafts','btn btn-orange');prepare.type='button';
-        prepare.disabled=!rows.some(r=>r.bucket==='To prepare');
-        prepare.onclick=async()=>{prepare.disabled=true;try{
-          const res=await fetch('/moses-action-center/pds/document-work/'+kind+'/prepare',{method:'POST',credentials:'same-origin'});
-          if(!res.ok)throw Error((await res.json()).detail||'Preparation failed');
-          await load();
-        }catch(e){status.textContent=e.message;prepare.disabled=false;}};
-        head.append(prepare);
-      }
-      section.append(head);
-      for(const bucket of ['To prepare','Needs parts pricing','Draft ready','Saved document','Needs field notes']){
-        const matches=rows.filter(row=>row.bucket===bucket);
-        if(!matches.length)continue;
-        const group=text('section','','moses-work-bin');group.append(text('h4',bucket+' ('+matches.length+')'));
-        for(const row of matches){
-          const card=text('article','','moses-center-card moses-work-row');card.dataset.mosesSearch=[row.customer,row.job_number,bucket,...row.parts].join(' ').toLowerCase();
-          const info=text('div');info.append(text('strong',row.customer||'Job'),text('small','Job #'+(row.job_number||'—')));
-          if(bucket==='Needs parts pricing')info.append(text('small',row.parts.join(' · ')));
-          const actions=text('div','','moses-center-actions');
-          const btn=(label,fn)=>{const b=text('button',label,'btn');b.type='button';b.onclick=fn;actions.append(b);};
-          linkTicket(card,info.firstElementChild,row.job_id);
-          if(bucket==='Needs parts pricing')btn('Supplier pricing',()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:'supplier'}));
-          if(row.draft){
-            btn('Review draft',()=>{
-              if(card.querySelector('.moses-packet-review'))return;
-              const review=text('section','','moses-packet-review');
-              const field=text('textarea');field.className='input';field.value=row.scope;field.setAttribute('aria-label','Draft scope');
-              field.readOnly=!board.can_prepare;
-              const message=text('small');message.setAttribute('role','status');
-              const save=text('button','Save scope','btn');save.type='button';save.hidden=!board.can_prepare;
-              save.onclick=async()=>{
-                save.disabled=true;
-                try{
-                  const res=await fetch('/moses-action-center/pds/document-work/'+kind+'/'+encodeURIComponent(row.job_id)+'/scope',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({digest:row.digest,previous:row.scope,scope:field.value})});
-                  const data=await res.json();if(!res.ok)throw Error(typeof data.detail==='string'?data.detail:'Could not save scope');
-                  row.scope=data.scope;field.value=data.scope;message.textContent='Scope saved.';
-                }catch(e){message.textContent=e.message;}finally{save.disabled=false;}
-              };
-              const open=text('button','Open '+kind,'btn btn-orange');open.type='button';
-              open.onclick=()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:kind,digest:row.digest,scope:field.value});
-              const close=text('button','Close review','btn');close.type='button';close.onclick=()=>review.remove();
-              review.append(field,save,open,close,message);card.append(review);field.focus();
-            });
-          }else if(bucket!=='Needs field notes'){
-            btn(bucket==='Saved document'?'Open document':'Prepare manually',()=>sendAction('moses-open-pds-jobflow-action',{job_id:row.job_id,action:kind,savedOnly:bucket==='Saved document'}));
-          }
-          card.append(info,actions);group.append(card);
-        }
-        section.append(group);
-      }
-      if(!rows.length)section.append(text('small','No jobs in this queue.','moses-center-empty'));
-      contents.append(section);
-    }
     async function load(){
       const workspace = document.body.dataset.platform || '';
       const sequence = ++count;
@@ -431,7 +373,7 @@
         let office=null;
         if(workspace==='pds'){
           try{
-            office=await request('/moses-action-center/pds/document-work');
+            office=await request('/moses-action-center/pds/billing-board');
             if(sequence!==count || document.body.dataset.platform!==workspace)return;
             jobVersion=JSON.stringify(office);
             const dispatch=text('section','','moses-center-group');
@@ -461,7 +403,7 @@
               }
               contents.append(books);
             }
-            queueSection('estimate',office);queueSection('invoice',office);
+            for(const kind of ['estimate','invoice'])contents.append(window.PDSBillingBoard.section(kind,office,load));
             const inv=text('section','','moses-center-group');inv.dataset.mosesTab='inventory';inv.append(text('strong','Inventory'));
             const stock=await request('/pds-van-stock').catch(()=>null);
             for(const [name,kind,sub] of [['Van & warehouse stock','stock',stock?'Warehouse reorder alerts · '+Number(stock.alerts?.warehouse||0):'Review stock levels'],['Receiving','receiving','Record parts received against a purchase order']]){
@@ -483,6 +425,15 @@
             data.drafts={available:true,count:items.length,items};
           }catch(error){data.drafts={available:false,note:error.message};}
           renderCards(data.drafts,'Saved drafts','draft');
+          if(office){
+            const links=text('div','','moses-center-actions');
+            for(const [kind,label] of [['invoice','Invoice drafts'],['estimate','Estimate drafts']]){
+              const count=office.rows.filter(r=>r.kind===kind && (r.draft||r.number)).length;
+              const open=text('button',label+' ('+count+')','btn');
+              open.type='button';open.onclick=()=>selectTab(kind);links.append(open);
+            }
+            contents.querySelector('[data-moses-tab="draft"]')?.prepend(links);
+          }
         }
         renderCards(data.approvals, 'Approvals', 'approval');
         if (workspace === 'pds') renderCards(data.work, 'PDS jobs needing attention', 'work');
@@ -517,7 +468,8 @@
       if(area.hidden||panel.hidden||!panel.isConnected||document.hidden||document.body.dataset.platform!=='pds'||checking||refresh.disabled)return;
       checking=true;
       try{
-        const board=await request('/moses-action-center/pds/document-work');
+        if(contents.querySelector('.billing-board[data-busy]'))return;
+        const board=await request('/moses-action-center/pds/billing-board');
         const pending=activeTab==='dispatch' ? await request('/moses-action-center/pds/ready-to-schedule') : null;
         const changed=jobVersion!==JSON.stringify(board) || (pending && dispatchVersion!==JSON.stringify(pending.items));
         if(changed&&!area.hidden&&!panel.hidden){
@@ -545,6 +497,12 @@
     }
     button.onclick=async()=>{const open=area.hidden;showAction(open);if(open)await load();};
     new MutationObserver(()=>{if(panel.hidden)showAction(false);}).observe(panel,{attributes:true,attributeFilter:['hidden']});
+    document.addEventListener('moses-billing-board',async e=>{
+      if(document.body.dataset.platform!=='pds' || !['invoice','estimate'].includes(e.detail))return;
+      if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();
+      activeTab=e.detail;
+      if(area.hidden)await button.onclick();else{await load();selectTab(activeTab);}
+    });
     document.addEventListener('moses-ready-dispatch',async()=>{
       if(document.body.dataset.platform!=='pds')return;
       if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();

@@ -1880,6 +1880,10 @@ def chat(payload: Message, request: Request):
         return delegated
     if platform=="pds" and re.search(r"\b(?:show|read|change|open|list|log|create|search|look up|find)\b.*\b(?:sdc (?:production |door )?orders?|atlas (?:software )?(?:leads|inquiries))\b",payload.message,re.I):
         return {"workspace":"pds","answer":"Open SDC to work with Atlas on Saddleback orders and Atlas inquiries.","read_only":True,"matches":[],"navigation":[]}
+    if platform=="pds" and not payload.job_context and not getattr(payload.task_context,"job_id",None) and not getattr(payload.task_context,"attachment_id",None):
+        from app.services.pds_moses_batch import chat_intent
+        if board := chat_intent(payload.message,request.state.auth_role):
+            return board
     from app.services.assistant_routes import answer as reference_answer
     if reference := reference_answer(request, platform, payload.message):
         return {"workspace":platform, "answer":reference, "matches":[], "navigation":[]}

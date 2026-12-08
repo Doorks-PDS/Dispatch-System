@@ -128,13 +128,22 @@ def _order_data(request: Request, data: dict, *, existing=None, verified_job=Non
         cleaned['work_order'] = ''
         cleaned['work_order_number'] = ''
     raw_lines = str(cleaned.get('line_items') or '')
-    if '"estimate_source"' in raw_lines:
+    if '"estimate_source"' in raw_lines and (not existing or raw_lines!=existing.get("line_items") or any(cleaned.get(key)!=existing.get(key) for key in ("job_id","customer"))):
         try:
+            sales_sources = None
             for line in json.loads(raw_lines):
                 if 'estimate_source' not in line:
                     continue
                 origin = json.loads(line['estimate_source'])
-                if not isinstance(origin, list) or len(origin) != 3 or not job or origin[0] != job['id']:
+                if isinstance(origin, list) and len(origin) == 4 and origin[0] == 'sales':
+                    target = job['id'] if job else ''
+                    if sales_sources is None:
+                        sales_sources = {(e['number'], l['index']): e['customer'] for e in _estimate_sources(request, target)['estimates']
+                                         if e['source'] == 'sales' for l in e['lines']}
+                    customer=sales_sources.get((origin[2], origin[3]))
+                    if origin[1] != target or not customer or str(cleaned['customer'] or '').strip().casefold()!=customer.strip().casefold():
+                        raise HTTPException(409, 'Recheck the sales estimate for this purchase order.')
+                elif not isinstance(origin, list) or len(origin) != 3 or not job or origin[0] != job['id']:
                     raise HTTPException(409, 'Remove parts copied from another job before saving.')
                 qty, cost = Decimal(str(line['quantity'])), Decimal(str(line['rate']))
                 if not qty.is_finite() or not cost.is_finite() or qty <= 0 or cost < 0:
@@ -351,6 +360,15 @@ def list_orders(request: Request):
 
 @router.get('/jobs/{job_id}/estimate-parts')
 def job_estimate_parts(job_id: str, request: Request):
+    return _estimate_sources(request, job_id)
+
+
+@router.get('/sales-estimate-parts')
+def sales_estimate_parts(request: Request):
+    return _estimate_sources(request, "")
+
+
+def _estimate_sources(request, job_id):
     from app.routers.data import _read_parts_catalog
     from app.services.storage import first_existing_data_path
     from app.services.pds_document_activity import _records, read_approval_items
@@ -360,11 +378,11 @@ def job_estimate_parts(job_id: str, request: Request):
     state = request.app.state
     jobs = _records(state.calendar_store.path, 'Saved jobs', 'jobs')
     job = next((row for row in jobs if row.get('id') == job_id), None)
-    if not job:
+    if job_id and not job:
         raise HTTPException(404, 'PDS job not found')
     documents = _records(state.documents_store.index_path, 'Saved estimates', 'items')
     catalog = _read_parts_catalog(first_existing_data_path(state.project_root, 'parts_catalog.json'))
-    return {'estimates': approved_parts(job, jobs, documents, read_approval_items(request), catalog['items'])}
+    return {'estimates': approved_parts(job, jobs, documents, read_approval_items(request), catalog['items'], include_sales=True)}
 
 
 @router.get('/{record_id}/document.pdf')

@@ -1,0 +1,148 @@
+"""Exercise the batch office UI with disposable documents and a local-only mail adapter."""
+from playwright.sync_api import expect, sync_playwright
+from browser_document_integrity_719 import SERVER, TEST_PASSWORD, TEST_PIN
+from browser_moses_office_662 import run_fixture
+
+
+SETUP = """
+from app.services import pds_moses_batch as board, moses_email_transport as transport
+import os
+os.environ.update(MOSES_DOCUMENTS_FROM="office@example.test",MOSES_PDS_DOCUMENT_SEND_ENABLED="true")
+board.qb_link=lambda request,job: None if job["customer"]=="No Desktop match" else {"list_id":"fixture"}
+transport.ready=lambda *args: "resend"
+transport.send_resend_attachment=lambda *args,**kwargs:"fixture-delivery"
+for customer in ("North Entry","South Entry","No field notes","No Desktop match"):
+    account=s.crm_store.create_customer({"company_name":customer})
+    s.crm_store.confirm_billing_email(account["id"],"","ap@example.test")
+    job=s.calendar_store.create_job({"customer":customer,"customer_id":account["id"],"kind":"dispatch",
+                                    "address":"20 Entry St","date":"2026-12-07"})
+    s.calendar_store.update_job(job["id"],{"status":"Complete","customer_id":account["id"]})
+    if customer!="No field notes":
+        s.calendar_store.add_completion_form(job["id"],{"date":"2026-12-07","form_kind":"completion","time_in":"08:00",
+            "time_out":"10:00","technician_name":"Field A","door_type":"Storefront Door","parts_used":"None",
+            "tech_notes":"Adjusted the entrance door closer and tested the closing speed."})
+for name,scope in [("Estimate Labor","Adjust the entry closer and test closing speed."),("Estimate Pricing","Replace the hollow metal door and frame.")]:
+    account=s.crm_store.create_customer({"company_name":name,"email":"buyer@example.test"})
+    job=s.calendar_store.create_job({"customer":name,"kind":"sales_lead","date":"2026-12-07","email":"buyer@example.test"})
+    s.calendar_store.update_job(job["id"],{"customer_id":account["id"],"status":"Quote"})
+    s.calendar_store.add_completion_form(job["id"],{"date":"2026-12-07","time_in":"08:00","time_out":"10:00",
+        "technician_name":"Field A","door_type":"Storefront Door","recommendations":scope,"ready_to_quote":True,
+        "time_required":"2 hours single tech","parts_required":"None"})
+"""
+
+
+def check(base,chrome,screenshots):
+    with sync_playwright() as playwright:
+        browser=playwright.chromium.launch(executable_path=chrome,args=["--no-sandbox"])
+        ctx=browser.new_context(viewport={"width":1450,"height":960})
+        api=ctx.request
+        assert api.post(base+"/auth/login",data={"username":"documentqa","password":TEST_PASSWORD}).ok
+        assert api.post(base+"/auth/login-pin",data={"pin":TEST_PIN}).ok
+        page=ctx.new_page()
+        failures=[]
+        page.on("pageerror",lambda e:failures.append(str(e)))
+        page.on("dialog",lambda d:d.accept())
+        for prompt,kinds in (
+            ("Can you pull up the six invoices, leave the one missing notes for me, and show the estimates waiting for supplier pricing?",{"estimate","invoice"}),
+            ("Open the billing draft board",{"estimate","invoice"}),
+            ("Show my invoice drafts. Please don’t send anything.",{"invoice"}),
+        ):
+            response=api.post(base+"/doorks-assistant/chat",data={"message":prompt})
+            assert response.ok,response.text()
+            answer=response.json()
+            assert answer["read_only"] and {v["kind"] for v in answer["navigation"]}==kinds,answer
+        page.goto(base+"/ui")
+        page.locator("#workspaceMosesBubble").click()
+        page.locator("#mosesActionCenterBtn").click()
+        page.locator('button[data-moses-tab="draft"]').click()
+        page.locator('section[data-moses-tab="draft"]').get_by_role("button",name="Invoice drafts (0)").click()
+        board=page.locator('section.billing-board[data-moses-tab="invoice"]')
+        card=lambda name:board.locator("article").filter(has_text=name)
+        expect(card("No field notes")).to_contain_text("Manual entry needed")
+        expect(card("No Desktop match")).to_contain_text("QB ×")
+        card("South Entry").get_by_role("checkbox").uncheck()
+        board.get_by_role("button",name="Prepare drafts").click()
+        expect(card("North Entry")).to_contain_text("Single tech labor",timeout=25000)
+        expect(card("South Entry")).to_contain_text("Ready to prepare.")
+        expect(card("No Desktop match")).to_contain_text("Single tech labor")
+        endpoint=base+"/moses-action-center/pds/billing-board"
+        records=lambda:api.get(endpoint).json()["rows"]
+        assert not any(x["number"] for x in records())
+        card("North Entry").get_by_role("button",name="Open invoice").click()
+        work=page.locator("#doc_work")
+        expect(work).to_be_visible(timeout=8000)
+        assert work.input_value().startswith("Invoice Includes -")
+        work.fill(work.input_value().replace("Invoice Includes -","Invoice Includes - Reviewed"))
+        page.get_by_role("button",name="Save board draft").click()
+        expect(work).to_be_hidden()
+        expect(card("North Entry")).to_contain_text("Reviewed")
+        board.get_by_role("button",name="Save & review emails").click()
+        feedback=board.locator(".billing-batch-feedback")
+        expect(feedback).to_contain_text("ap@example.test")
+        expect(feedback.locator(".billing-recipient")).to_have_count(1)
+        expect(feedback).not_to_contain_text("South Entry")
+        assert len([x for x in records() if x["number"]])==1
+        feedback.get_by_role("button",name="Back to board").click()
+        expect(card("North Entry").get_by_role("button",name="Edit JS00020")).to_be_visible()
+        board.get_by_role("button",name="Save & review emails").click()
+        feedback.get_by_role("button",name="Send selected emails").click()
+        expect(feedback).to_contain_text("· Sent",timeout=10000)
+        feedback.get_by_role("button",name="Refresh board").click()
+        expect(card("North Entry")).to_have_count(0)
+        expect(card("No Desktop match")).to_contain_text("QB ×")
+        page.locator('button[data-moses-tab="estimate"]').click()
+        estimates=page.locator('section.billing-board[data-moses-tab="estimate"]')
+        estimates.get_by_role("button",name="Prepare drafts").click()
+        good=estimates.locator("article").filter(has_text="Estimate Labor")
+        hold=estimates.locator("article").filter(has_text="Estimate Pricing")
+        expect(good).to_contain_text("Proposal Includes -")
+        expect(hold).to_contain_text("Supplier pricing")
+        expect(hold.get_by_role("button",name="Request supplier quote")).to_be_visible()
+        estimates.get_by_role("button",name="Save & review emails").click()
+        review=estimates.locator(".billing-batch-feedback")
+        expect(review).to_contain_text("buyer@example.test")
+        expect(review.locator(".billing-recipient")).to_have_count(1)
+        expect(review).not_to_contain_text("Estimate Pricing")
+        review.get_by_role("button",name="Back to board").click()
+        page.set_viewport_size({"width":390,"height":820})
+        expect(good).to_be_visible()
+        assert good.evaluate("n=>n.scrollWidth<=n.clientWidth+2")
+        page.set_viewport_size({"width":1450,"height":960})
+        # A standalone native sales estimate with two suppliers: import one order at vendor cost.
+        def post(path,payload):
+            response=api.post(base+path,data=payload)
+            assert response.ok,response.text()
+            return response.json()
+        items=[]
+        for code,vendor,rate in [("SENS-A","Fixture Supplier A",22),("ROLLER-B","Fixture Supplier B",41)]:
+            supplier=post("/pds-purchase-orders/suppliers",{"data":{"name":vendor}})["item"]
+            part=post("/data/parts",{"part_number":code,"description":code,"price":180,"supplier_rate":rate,
+                                     "supplier":vendor,"supplier_id":supplier["id"]})["item"]
+            items.append({"code":code,"catalog_part_id":part["id"],"description":code,"qty":2,"rate":180,"kind":"part"})
+        sales=post("/documents/estimate",{"customer":"Sales Customer","items":items})["doc"]
+        page.reload()
+        page.locator("#navEstimateInvoice").evaluate("b=>b.click()")
+        page.locator("#pdsBusinessCards").get_by_text("Purchase Orders",exact=True).click()
+        page.locator("#upoNew").click()
+        use=page.locator("#upoUseEstimate")
+        expect(use).to_contain_text(sales["number"])
+        vendors=page.get_by_label("Supplier for estimate parts")
+        expect(use).to_be_disabled()
+        vendors.select_option(label="Fixture Supplier A")
+        use.click()
+        expect(page.locator("#upoLines tr")).to_have_count(1)
+        expect(page.locator("#upoLines [data-key=item]")).to_have_value("SENS-A")
+        expect(page.locator("#upoLines [data-key=rate]")).to_have_value("22")
+        expect(page.locator("#upoEditor [name=customer]")).to_have_value("Sales Customer")
+        with page.expect_response(lambda r:r.url==base+"/pds-purchase-orders" and r.request.method=="POST") as saved:
+            page.locator("#upoSave").click()
+        assert saved.value.ok,saved.value.text()
+        po=api.get(base+"/pds-purchase-orders").json()["items"][0]
+        assert (po["vendor"],po["salesperson"],po["customer"])==("Fixture Supplier A","DQ","Sales Customer")
+        assert not failures,failures
+        browser.close()
+        print("Verified both batch boards, Moses chat routing, a simulated invoice delivery, supplier holds, mobile tickets and a sales-estimate PO at vendor cost.")
+
+
+if __name__=="__main__":
+    run_fixture(SERVER.replace("uvicorn.run",SETUP+"\nuvicorn.run"),check)

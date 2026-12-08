@@ -27,7 +27,7 @@ ASSEMBLIES = (
     ("Frame",r"(?:door )?frames?"),
 )
 VERB = re.compile(r"\b(?:replac(?:es?|ing|ement(?: (?:of|for))?)|re-glaze|reglaze|furnish (?:and|&) install|f\s*&\s*i|install (?:a |an |new )?new|(?:quote|pricing) (?:for|on)|needs? (?:a |an )?new)\s+",re.I)
-HARDWARE = re.compile(r"^\s*(?:[-/]\s*)?(?:(?:door |frame |operator |limit )?(?:locks?|hinges?|closers?|arms?|brackets?|switches?|motors?)|operators?|pivots?|hinges?|springs?|stops?|sweeps?|locks?|rollers?|arms?|motors?|track|gearbox|seals?|gasket|bead|hardware|sensor|panel clips?|handles?|switch|brackets?|bottom bars?|slats?|curtains?|guides?|limits?|photo eyes?|lite kit|glazing stops?)\b",re.I)
+HARDWARE = re.compile(r"^\s*(?:[-/]\s*)?(?:(?:door |frame |operator |limit )?(?:locks?|hinges?|closers?|arms?|brackets?|switches?|motors?)|operators?|pivots?|hinges?|springs?|stops?|sweeps?|locks?|rollers?|arms?|motors?|track|gearbox|seals?|gasket|bead|hardware|sensor|panel clips?|exit (?:devices?|bars?)|panic (?:devices?|bars?|hardware)|push bars?|strikes?|thresholds?|handles?|switch|brackets?|bottom bars?|slats?|curtains?|guides?|limits?|photo eyes?|lite kit|glazing stops?)\b",re.I)
 NEGATIVE = re.compile(r"\b(?:no need to|do not|don't|not (?:to|going to|recommend|necessary to)|instead of|rather than|avoid|declined to|if (?:we|they)|already)\b",re.I)
 QUOTE_STATES={"quote","to be quoted","to be quoted/complete","complete/quote","sales lead","sales_lead"}
 
@@ -119,6 +119,7 @@ def queue(request):
         if status in {"cancelled","canceled","invoiced","done","quote sent","complete","approved","parts on order","to be invoiced"} or job.get("sent_quote_number"):
             continue
         forms=[f for f in job.get("completion_forms") or [] if isinstance(f,dict)]
+        forms.extend(f for f in job.get("recommendation_forms") or [] if isinstance(f,dict))
         active=status in QUOTE_STATES or (not status and job.get("kind")=="sales_lead")
         decision=flags.get(str(job.get("id") or ""),{})
         if not active and not decision.get("manual") and not any(f.get("ready_to_quote") is True for f in forms):
