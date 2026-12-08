@@ -1,5 +1,5 @@
 diff --git a/static/app.js b/static/app.js
-index 14babf7..7506fa7 100644
+index 14babf7..b9ab5a4 100644
 --- a/static/app.js
 +++ b/static/app.js
 @@ -959,2 +959,3 @@
@@ -18,8 +18,10 @@ index 14babf7..7506fa7 100644
 +  async function apiListEmployees(directory=false) {
 +    const data = await fetchJSON(directory ? "/employees" : "/employees?active_accounts=true");
      return data.items || [];
-@@ -6489,2 +6492,24 @@ function isApprovedEstimateJob(job, monthPrefix = "") {
- 
+@@ -6487,2 +6490,24 @@
+     input.addEventListener("change", apply);
++  }
++
 +  function wireDocumentSuggestions(input, values) {
 +    if(!input)return;
 +    input.removeAttribute('list');
@@ -40,11 +42,11 @@ index 14babf7..7506fa7 100644
 +    menu.addEventListener('keydown',e=>{const button=e.target;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();(e.key==='ArrowDown'?button.nextElementSibling:button.previousElementSibling)?.focus();}if(e.key==='Escape'){input.focus();close();}});
 +    const leave=e=>{if(!menu.contains(e.relatedTarget)&&e.relatedTarget!==input)close();};
 +    input.addEventListener('focusout',leave);menu.addEventListener('focusout',leave);
-+  }
-+
-   function wireKnownAddressAutofill({input, customerInput, knownAddresses = [], extraAddresses = [], customerRecords = [], serviceOnly = false}) {
-@@ -6619,16 +6644,2 @@ function isApprovedEstimateJob(job, monthPrefix = "") {
- 
+   }
+@@ -6617,16 +6642,2 @@
+     }, 0);
+-  }
+-
 -  function formatDocNumber(prefix, num) {
 -    return `${prefix}${String(Math.max(1, Number(num || 1))).padStart(5, "0")}`;
 -  }
@@ -57,40 +59,38 @@ index 14babf7..7506fa7 100644
 -    if (!Number.isFinite(cur) || cur < floor) cur = floor;
 -    localStorage.setItem(key, String(cur + 1));
 -    return formatDocNumber(prefix, cur);
--  }
--
-   function formatBytes(bytes) {
-@@ -17103,3 +17114,3 @@ function renderEmployeesView(fromAccounting=false) {
+   }
+@@ -17103,3 +17114,3 @@
          apiListAuthUsers().catch(() => []),
 -        apiListEmployees().catch(() => []),
 +        apiListEmployees(true).catch(() => []),
          currentUser?.role==='office_admin'?fetchJSON('/auth/password-help').catch(()=>({items:[]})):Promise.resolve({items:[]}),
-@@ -17805,2 +17816,3 @@ function renderEmployeesView(fromAccounting=false) {
+@@ -17805,2 +17816,3 @@
      };
 +    let lastAccepted = "";
      const showHistory = async () => {
-@@ -17811,3 +17823,5 @@ function renderEmployeesView(fromAccounting=false) {
+@@ -17811,3 +17823,5 @@
          const records = Array.isArray(result.items) ? result.items : [];
 -        send.disabled = !maySend || submitting || records.some(item => ['sending','uncertain','sent'].includes(item.state));
 +        lastAccepted = records.filter(item=>item.state==='sent').at(-1)?.id || '';
 +        if(lastAccepted && maySend)send.textContent='Send again';
 +        send.disabled = !maySend || submitting || records.some(item => ['sending','uncertain'].includes(item.state));
          const title = document.createElement("strong");
-@@ -17965,3 +17979,3 @@ function renderEmployeesView(fromAccounting=false) {
+@@ -17965,3 +17979,3 @@
          try {
 -          const submittedRecipients={to:toInput.value,cc:ccInput.value,...(coverage?.checked?{covers_followup:true}:{})};
 +          const submittedRecipients={to:toInput.value,cc:ccInput.value,resend_of:lastAccepted,...(coverage?.checked?{covers_followup:true}:{})};
            const proposed = await request(base + "/proposal", { method: "POST",
-@@ -17999,3 +18013,2 @@ function renderEmployeesView(fromAccounting=false) {
+@@ -17999,3 +18013,2 @@
            if (result.state === "sent") {
 -            maySend=false;
              const print=savedDocumentPrint({...doc,filename:preview.filename});
-@@ -18230,3 +18243,3 @@ function serializeDocItems(items, laborOnly) {
+@@ -18230,3 +18243,3 @@
          <div id="doc_reference_wrap" style="margin-top:12px;" hidden></div>
 -        <div style="margin-top:12px;"><div class="label">Proposal / Invoice Body</div><div class="pds-scope-entry"><textarea id="doc_work" aria-label="Document description"></textarea><div class="pds-scope-tools"><button id="doc_dictate" type="button" class="btn"></button></div></div><small id="doc_dictate_status" aria-live="polite"></small></div>
 +        <div style="margin-top:12px;"><div class="pds-body-heading"><label class="label" for="doc_work">Proposal / Invoice Body</label><div><button id="doc_dictate" type="button" class="btn"></button></div></div><div class="pds-scope-entry"><textarea id="doc_work" aria-label="Document description"></textarea></div><small id="doc_dictate_status" aria-live="polite"></small></div>
          <div class="card pds-doc-source" id="doc_source_wrap" style="padding:12px; margin-top:12px;">
-@@ -18287,2 +18300,19 @@ function serializeDocItems(items, laborOnly) {
+@@ -18287,2 +18300,19 @@
        };
 +      if(editDoc){
 +        const path='/documents/revisions/'+encodeURIComponent(editDoc.filename);
@@ -110,14 +110,18 @@ index 14babf7..7506fa7 100644
 +        card.querySelector('.billing-actions').before(versions);
 +      }
        const completedSel = card.querySelector("#doc_completed_by");
-@@ -18294,2 +18324,6 @@ function serializeDocItems(items, laborOnly) {
+@@ -18294,2 +18324,6 @@
        };
 +      if(activePlatform==='pds'){
 +        wireDocumentSuggestions(dom.customer,()=>customers.map(c=>c.company_name||c.name));
 +        wireDocumentSuggestions(dom.ship,()=>customers.filter(c=>!dom.customer.value || (c.company_name||c.name)===dom.customer.value).map(c=>c.billing_address||[c.address,c.city,c.state,c.zip_code].filter(Boolean).join(', ')));
 +      }
        const mic=card.querySelector('#doc_dictate');
-@@ -18435,3 +18469,17 @@ function serializeDocItems(items, laborOnly) {
+@@ -18356,2 +18390,3 @@
+         dom.sourceForm.value = jobFormsForDescriptions.length === 1 ? "idx:0" : "";
++        if(ctx.helperPrefill?.sourceIndex!=null)dom.sourceForm.value='idx:'+ctx.helperPrefill.sourceIndex;
+         dom.sourceForm.disabled = !jobFormsForDescriptions.length;
+@@ -18435,3 +18470,17 @@
        if (editDoc) { dom.customer.value=editDoc.customer||dom.customer.value;dom.address.value=editDoc.service_address||job?.address||editDoc.address||dom.address.value;dom.ship.value=editDoc.ship_to||"";dom.work.value = editDoc.work || ""; setTaxRateValue(editDoc.tax_rate ?? ""); dom.completedBy.value = editDoc.completed_by || ""; dom.number.value = editDoc.number || ""; }
 -      function applyDocTypeMeta(){ docType=dom.type.value; syncEstimateReference(); const defaultNumber=nextDocNumberFromStorage(docType); dom.numberLabel.textContent = docType === "estimate" ? "Estimate #" : "Invoice #"; if (editDoc) return; if (!String(dom.number.value||"").trim() || (docType==="estimate" && String(dom.number.value||"").startsWith("JS")) || (docType==="invoice" && String(dom.number.value||"").startsWith("RE"))) dom.number.value = docType === "estimate" ? defaultNumber : (job?.invoice_number || defaultNumber); }
 +      let previewKind = '';
@@ -136,32 +140,96 @@ index 14babf7..7506fa7 100644
 +        }).catch(()=>{});
 +      }
        function updateTotals(){
-@@ -18539,2 +18587,3 @@ function serializeDocItems(items, laborOnly) {
+@@ -18539,2 +18588,3 @@
              btn.textContent=choice.charge?choice.item.description+' · $'+money(choice.item.rate):(choice.item.Item||'Part')+' — '+(choice.item.Description||'')+' · $'+money(choice.item.Price);
 +            btn.onmousedown=e=>e.preventDefault();
              btn.onclick=()=>{if(choice.charge){delete line.catalog_part_id;Object.assign(line,createDocLineItem(choice.item));renderItems();}else selectCatalogLine(line,choice.item);};
-@@ -18639,3 +18688,4 @@ function serializeDocItems(items, laborOnly) {
+@@ -18628,3 +18678,13 @@
+       });
+-      card.querySelector("#doc_auto_fill").addEventListener("click", async ()=> {
++      let generation = 0, generatedWork = null;
++      const autoFillButton = card.querySelector("#doc_auto_fill");
++      function showDescriptionStatus(message) {
++        let note=card.querySelector('.invoice-wording-review');
++        if(!note){note=document.createElement('small');note.className='invoice-wording-review';note.setAttribute('role','status');dom.work.after(note);}
++        note.textContent=message;
++      }
++      async function generateSelectedDescription(addDefaultCharges=false) {
++        const request = ++generation;
++        const kind = docType;
++        showDescriptionStatus("Reading selected field notes…");
+         try {
+@@ -18639,3 +18699,4 @@
              door_id: (job && (job.door_id || job.opening_id)) || "",
 -            office_notes: (job && job.office_notes) || "",
 +            status:job?.status||'',
 +              office_notes: (job && job.office_notes) || "",
              job_notes: (job && job.job_notes) || "",
-@@ -18662,3 +18712,4 @@ function serializeDocItems(items, laborOnly) {
-           else if(result?.office_review?.length && (!previousWork.trim() || previousWork===workTemplates[docType])){
+@@ -18651,7 +18712,21 @@
+           });
++          if(request !== generation || kind !== docType)return;
+           applyDescription(resp, workBeforeRequest);
+-          if (!items.some(it => it.kind === "trip")) items.push(createDocLineItem({ code:"TRIP", description:"Trip Charge", qty:1, rate:Number(pricing.trip ?? 190), kind:"trip", taxable:false }));
+-          if (!items.some(it => it.kind === "fuel")) items.push(createDocLineItem({ code:"FUEL", description:"Fuel Surcharge", qty:1, rate:Number(pricing.fuel ?? 20), kind:"fuel", taxable:false }));
+-          renderItems();
+-        } catch (e) { alert(e.message || String(e)); }
++          if(addDefaultCharges){
++            if (!items.some(it => it.kind === "trip")) items.push(createDocLineItem({ code:"TRIP", description:"Trip Charge", qty:1, rate:Number(pricing.trip ?? 190), kind:"trip", taxable:false }));
++            if (!items.some(it => it.kind === "fuel")) items.push(createDocLineItem({ code:"FUEL", description:"Fuel Surcharge", qty:1, rate:Number(pricing.fuel ?? 20), kind:"fuel", taxable:false }));
++            renderItems();
++          }
++        } catch (e) {
++          if(request === generation)showDescriptionStatus("Description unavailable. Select Moses to retry. " + (e.message || ""));
++        }
++      }
++      autoFillButton.onclick=()=>generateSelectedDescription(true);
++      dom.sourceForm?.addEventListener("change", ()=>{
++        ++generation;
++        if(!dom.work.value.trim() || dom.work.value===generatedWork || dom.work.value===workTemplates[docType]){
++          generateSelectedDescription();
++        }else{
++          showDescriptionStatus("Select Moses to replace your edited description with this form.");
++        }
+       });
+@@ -18660,10 +18735,10 @@
+         if(dom.work.value===previousWork){
+-          if(text)dom.work.value=text;
+-          else if(result?.office_review?.length && (!previousWork.trim() || previousWork===workTemplates[docType])){
 -            dom.work.value=result.template || workTemplates[docType];
++          if(text){dom.work.value=text;generatedWork=text;}
++          else if(result?.office_review?.length && (!previousWork.trim() || previousWork===generatedWork || previousWork===workTemplates[docType])){
 +            dom.work.value="";
-+            dom.work.placeholder="Choose a form or enter the work performed.";
++            generatedWork=null;
++            dom.work.placeholder=docType==="invoice"?"Enter completed work.":"Enter proposed work.";
            }
-@@ -18735,3 +18786,3 @@ function serializeDocItems(items, laborOnly) {
+         }
+-        let note=card.querySelector('.invoice-wording-review');
+-        if(!note){note=document.createElement('small');note.className='invoice-wording-review';note.setAttribute('role','status');dom.work.after(note);}
+-        note.textContent=(result?.office_review||[]).join(' ');
++        showDescriptionStatus((result?.office_review||[]).join(' '));
+       }
+@@ -18734,2 +18809,3 @@
+         if (helper.autoFill) {
++          const request=++generation;
            try {
--            const completionForms = helper.sourceIndex != null
-+            const completionForms = docType==="invoice" && helper.visitForms?.length ? helper.visitForms : helper.sourceIndex != null
+@@ -18737,3 +18813,3 @@
                ? jobFormsForDescriptions.slice(helper.sourceIndex,helper.sourceIndex+1)
-@@ -18746,2 +18797,3 @@ function serializeDocItems(items, laborOnly) {
+-              : helper.visitForms?.length ? helper.visitForms : selectedDescriptionForms();
++              : selectedDescriptionForms();
+             const crew = helper.laborType === "crew" || helper.laborType === "other" || !!helper.visitLabor?.some(v=>v.crew);
+@@ -18746,2 +18822,3 @@
                door_id: (job && (job.door_id || job.opening_id)) || "",
 +              status:job?.status||'',
                office_notes: (job && job.office_notes) || "",
-@@ -18779,3 +18831,7 @@ function serializeDocItems(items, laborOnly) {
+@@ -18760,5 +18837,5 @@
+             });
+-            applyDescription(resp, workBeforeRequest);
++            if(request===generation)applyDescription(resp, workBeforeRequest);
+           } catch (e) {
+-            console.warn("helper autofill failed", e);
++            if(request===generation)showDescriptionStatus("Description unavailable. Select Moses to retry. " + (e.message||""));
+           }
+@@ -18779,3 +18856,7 @@
        if(ctx.estimateSeries||ctx.queueDraft)dom.type.disabled=true;
 -      if(ctx.helperPrefill?.scopeText)dom.work.value=(docType==='estimate'?'Proposal Includes -':'Invoice Includes -')+'\n'+ctx.helperPrefill.scopeText;
 +      if(ctx.helperPrefill?.scopeText && !ctx.estimateSeries?.rows[ctx.estimateSeries.index]?.editor){
@@ -170,8 +238,13 @@ index 14babf7..7506fa7 100644
 +        dom.work.value=result?.description||((docType==='estimate'?'Proposal Includes -':'Invoice Includes -')+'\n'+scope);
 +      }
        if(ctx.externalEstimate && !editDoc && docType==='invoice'){
-@@ -18939,2 +18995,21 @@ function serializeDocItems(items, laborOnly) {
-       }
+@@ -18853,3 +18934,2 @@
+         const host=document.createElement('div');dom.partResults.after(host);
+-        if(ctx.helperPrefill?.sourceIndex!=null && dom.sourceForm)dom.sourceForm.value='idx:'+ctx.helperPrefill.sourceIndex;
+         const read=()=>{
+@@ -18938,2 +19018,21 @@
+         }
++      }
 +      const scopeDraft=ctx.estimateSeries?.rows[ctx.estimateSeries.index];
 +      const restored=scopeDraft?.editor;
 +      const saveKey=scopeDraft?.id||crypto.randomUUID();
@@ -190,26 +263,25 @@ index 14babf7..7506fa7 100644
 +          scopeDraft.editor=buildCurrentDocPayloadForExport();await ctx.estimateSeries.persist();
 +          showDoorksToast('Estimate draft saved.');
 +        }catch(error){alert(error.message);}finally{draftButton.disabled=false;}};
-+      }
-       renderItems();
-@@ -19027,3 +19102,3 @@ function serializeDocItems(items, laborOnly) {
+       }
+@@ -19027,3 +19126,3 @@
        if (!lineCheck.valid) { alert(lineCheck.errors.join("\n")); return; }
 -      const draftCheck=window.DoorksSharedTicket?.validateDocumentDraft?.({role:'office',items:enteredDocItems(),customer:dom.customer.value,number:dom.number.value,preparedBy:dom.completedBy.value,taxRate:Number(getCurrentTaxRateValue())});
 +      const draftCheck=window.DoorksSharedTicket?.validateDocumentDraft?.({role:'office',items:enteredDocItems(),customer:dom.customer.value,number:editDoc?dom.number.value:(dom.number.value||"Assigned on save"),preparedBy:dom.completedBy.value,taxRate:Number(getCurrentTaxRateValue())});
        if(!draftCheck){alert('Shared document draft validation is unavailable. Please reload.');return;}
-@@ -19053,3 +19128,3 @@ function serializeDocItems(items, laborOnly) {
+@@ -19053,3 +19152,3 @@
        }
 -      const payload = buildCurrentDocPayloadForExport(); const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
 +      const payload = buildCurrentDocPayloadForExport(); if(editDoc)payload.expected_updated_at=editDoc.updated_at||""; if(!editDoc){payload.save_key=saveKey;payload.number=payload.invoice_number=payload.estimate_number="";} const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
  if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(ctx.mosesOfficeDraft.draft_id)+'/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:ctx.mosesOfficeDraft.version,document_id:resp.doc?.filename||''})});}catch(linkError){console.warn('Document saved; working draft linkage needs review',linkError);}}
-@@ -19079,6 +19154,2 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
-           }
+@@ -19078,6 +19177,2 @@
+             if(ctx.mosesJobFlow)reopened.style.zIndex=String(Math.max(11250,Number(reopened.style.zIndex||0)));
+-          }
 -          const series=ctx.estimateSeries;
 -          if(docType==='estimate' && series && series.index+1<series.rows.length){
 -            openEstimateInvoiceHelper(latest,'estimate',ticket,{...ticketCtx,estimateSeries:{rows:series.rows,index:series.index+1},documentEditorState:ctx.documentEditorState});
--          }
-           refreshBadges();
-@@ -19249,6 +19320,3 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+           }
+@@ -19249,6 +19344,3 @@
          return !!(form && (
 -          form.form_kind === 'recommendation' || form.ready_to_quote ||
 -          form.parts_required ||
@@ -217,12 +289,12 @@ index 14babf7..7506fa7 100644
 -          form.recommendations
 +          form.form_kind === 'recommendation' || (!form.form_kind && !form.tech_notes && !form.work_performed && (form.ready_to_quote || form.parts_required || form.time_required || form.recommendations))
          ));
-@@ -19394,3 +19462,3 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+@@ -19394,3 +19486,3 @@
        const referenceInput=card.querySelector('#helper_document_reference');
 -      const readScopes=job?.id && initialType==='estimate' ? window.PdsWork617.scopes(card.querySelector('#helper_scopes'),forms,ctx.estimateSeries,card.querySelector('#helper_source_form'),job.id,fetchJSON):()=>null;
 +      const readScopes=job?.id && initialType==='estimate' ? await window.PdsWork617.scopes(card.querySelector('#helper_scopes'),forms,ctx.estimateSeries,card.querySelector('#helper_source_form'),job.id,fetchJSON):()=>null;
        const referenceJobNumber=String(job?.job_number||'').trim();
-@@ -19440,11 +19508,5 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+@@ -19440,11 +19532,5 @@
            for(const doc of linkedEstimates)linkedSelect.append(new Option('Estimate '+doc.number+' · '+(doc.date||'Saved')+' · '+(doc.completed_by||'PDS'),doc.filename));
 -          const preferred=[job.sent_quote_number,job.estimate_number].map(cleanDocRef).filter(Boolean);
 -          const matches=linkedEstimates.filter(doc=>preferred.includes(cleanDocRef(doc.number)));
@@ -237,21 +309,25 @@ index 14babf7..7506fa7 100644
 +          const source = linkedEstimates.find(doc=>cleanDocRef(doc.number)===cleanDocRef(job.estimate_number));
 +          linkedSelect.value = !ctx.sourceFormId && source && (!paired || cleanDocRef(source.number)!==cleanDocRef(job.sent_quote_number)) ? source.filename : '';
            const updateSourceNote=()=>{
-@@ -19608,3 +19670,3 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+@@ -19608,3 +19694,3 @@
          }
 -        const series=readScopes();
 +        let series;try{series=await readScopes();}catch(error){alert(error.message);return;}
          if(series && !series.rows[series.index].text){alert('Enter the work for estimate '+(series.index+1)+'.');return;}
-@@ -19646,3 +19708,3 @@ if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-dr
+@@ -19638,3 +19724,2 @@
+             if(laborEdited){helperPrefill.hours=Number(hoursInput.value||0);helperPrefill.laborType=laborType.value;}
+-            helperPrefill.visitForms=billed.forms;
+             if(billed.labor.length && !laborEdited){helperPrefill.visitLabor=billed.labor;helperPrefill.hours=0;}
+@@ -19646,3 +19731,3 @@
            helperPrefill.scopeText=series.rows[series.index].text;helperPrefill.autoFill=false;
 -          if(series.rows[series.index].index!=null)helperPrefill.sourceIndex=series.rows[series.index].index;
 +          if(series.sourceIndex!=null)helperPrefill.sourceIndex=series.sourceIndex;
          }else if(ctx.queueDraft?.scope){helperPrefill.scopeText=ctx.queueScopeText??ctx.queueDraft.scope;helperPrefill.autoFill=false;}
-@@ -20635,2 +20697,3 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+@@ -20635,2 +20720,3 @@
      if(isPds){
 +      wireDocumentSuggestions(customerSearch,()=>customers.map(c=>c.company_name||c.name));
        wireKnownAddressAutofill({input:form.elements.service_address,customerInput:customerSearch,customerRecords:customers,serviceOnly:true});
-@@ -20781,2 +20844,7 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+@@ -20781,2 +20867,7 @@
        }
 +      if(isPds && !item){
 +        const names=String(currentUser?.name||currentUser?.full_name||'').trim().split(/\s+/).filter(Boolean);
@@ -259,7 +335,7 @@ index 14babf7..7506fa7 100644
 +      }
 +      if(isPds && item && (item.tracking_number||item.arrival_date||!['','Draft','Cancelled'].includes(item.status||'')))shipping.open=true;
        form.dataset.linkedJobId=String(item?.job_id||'');
-@@ -20869,3 +20937,4 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+@@ -20869,3 +20960,4 @@
          const receiving=document.createElement('small');receiving.className='hint';receiving.textContent='Received is confirmed in Receiving & Inventory.';
 -        poQuickStatus.append(field('Order Status',status),field('Tracking #',tracking),field('Expected Arrival',arrival),saveTracking,note,receiving);
 +        const title=document.createElement('h4');title.textContent='Shipping & tracking';title.style.cssText='flex-basis:100%;margin:0';

@@ -13,7 +13,7 @@ from app.services.pds_invoice_wording import field_language, opening_label, poli
 
 
 _ACTION = re.compile(
-    r"\b(?:removed|replaced|installed|repaired|adjusted|lubricated|tightened|secured|"
+    r"\b(?:performed|carried out|completed (?:a |the )?(?:service|inspection|maintenance)|cycled|tensioned|tuned|torqued|flushed|lubed|removed|replaced|installed|repaired|adjusted|lubricated|tightened|secured|"
     r"cleaned|unlocked|freed|fastened|straightened|greased|oiled|recalibrated|refitted|mounted|spliced|soldered|wired|rewired|aligned|realigned|re-aligned|reset|reprogrammed|programmed|serviced|inspected|"
     r"diagnosed|tested|verified|confirmed|reconnected|connected|disconnected|"
     r"reattached|reinforced|welded|fabricated|measured|sealed|patched|balanced|"
@@ -27,6 +27,11 @@ _PROBLEM = re.compile(
     r"burn(?:ed|t) out|binding|binds|rubbing|rubs|leaking|leaks|jammed|stuck|"
     r"does not|did not|could not|will not|not working|not operating|not functioning|"
     r"still (?:open|closed|loose|noisy))\b", re.I)
+_FIELD_OBSERVATION = re.compile(
+    r"\b(?:doors?|rollers?|shutters?|curtains?|bearings?|tracks?|operators?|motors?|"
+    r"springs?|hinges?|closers?|cables?|guides?|chains?|brakes?)\b.*"
+    r"\b(?:loose|tight|smooth(?:ly)?|freely|uneven|frayed|slack|off track|out of alignment|"
+    r"dragging|rattling|squeaking|slipping|sticking|overheating|intermittent)\b", re.I)
 _OUTCOME = re.compile(
     r"\b(?:door|gate|operator|closer|lock|latch|strike|device|opener)\b.*"
     r"\b(?:closed|latched|operated|functioned|closes|latches|operates|functions|working|operational)\b", re.I)
@@ -54,7 +59,25 @@ _IDENTITY_KEYS = ('technician_name', 'tech_name', 'technicianName', 'techName',
                   'technician', 'tech', 'completed_by', 'employee_name', 'employee',
                   'techs', 'additional_techs_onsite')
 _NOTE_KEYS = ('tech_notes', 'techNotes', 'work_performed', 'work_completed',
-              'completion_tech_notes', 'completion_work_performed', 'technician_notes', 'workPerformed', 'workCompleted', 'completed_work', 'work', 'notes')
+              'completion_tech_notes', 'completion_work_performed', 'technician_notes', 'workPerformed', 'workCompleted', 'completed_work', 'field_notes', 'fieldNotes', 'technicianNotes', 'work', 'notes')
+
+
+# Older field forms and dictation use free text for service activity.
+_MAINTENANCE = re.compile(
+    r"\b(?:PM(?:['’]?d|ed|s)?|prevent(?:at)?ive maintenance|annual maintenance|"
+    r"lube[d]?|cycled|tensioned|tuned|torqued|unwound|wound|re-?tensioned|"
+    r"traced|flushed|vacuumed|swept|exercised|operational check)\b", re.I)
+_PRIVATE = re.compile(
+    r"\$|https?://|[\w.+-]+@[\w.-]+|\b(?:alarm code|access code|gate code|password|"
+    r"internal note|margin|profit|unit cost|labor cost|material cost)\b", re.I)
+_FIELD_DETAIL = re.compile(
+    r"\b(?:[a-z]{3,}ed|went|ran|made|got|put|took|brought|gave|came|was|were|"
+    r"is|are|has|have|had|loose|off track|out of (?:level|alignment)|intermittent)\b", re.I)
+
+
+def field_note_text(form: dict) -> str:
+    values = (form.get(key) for key in _NOTE_KEYS)
+    return "\n".join(dict.fromkeys(value.strip() for value in values if isinstance(value, str) and value.strip()))
 
 
 def _text(value: Any) -> str:
@@ -106,6 +129,14 @@ def _deidentify(sentence: str, names: tuple[list[str], list[str]]) -> str:
     return re.sub(r'\s+([.,!?;:])', r'\1', _text(sentence)).strip(' ,:;—-')
 
 
+def reviewable_notes(form: dict) -> str:
+    """Supply only the selected form's de-identified field writing to the wording editor."""
+    names = _names({"completion_forms": [form]})
+    pieces = re.split(r'(?<=[.!?])\s+|[;\n]+', field_note_text(form))
+    return " ".join(_deidentify(piece, names) for piece in pieces
+                    if piece.strip() and not _PRIVATE.search(piece) and not _META.match(piece.strip()))[:4000]
+
+
 def _strip_visit_details(sentence: str) -> str:
     # Dates/times are visit metadata, not quantities or model numbers.
     sentence = re.sub(r'(?:^|\bon\s+)\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b[:,]?', '', sentence)
@@ -134,7 +165,7 @@ def _reported_problem(sentence: str, names) -> str:
 
 def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
     facts = []
-    for raw_sentence in re.split(r'(?<=[.!?])\s+|[\r\n;]+', raw):
+    for raw_sentence in re.split(r'(?<=[.!?])\s+|[\r\n;]+|,\s*(?=(?:then |we |I ))', raw, flags=re.I):
         sentence = _text(raw_sentence).lstrip('-• ')
         if not sentence or _META.match(sentence):
             continue
@@ -154,7 +185,7 @@ def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
             pieces = re.split(r'\s+(?:and then|then|and|but)\s+', sentence, flags=re.I)
             candidates = [_deidentify(piece, names) for piece in pieces[1:]]
             start = next((index for index, piece in enumerate(candidates)
-                          if (_ACTION.match(piece) or _NEGATION.match(piece))
+                          if (_ACTION.match(piece) or _MAINTENANCE.match(piece) or _NEGATION.match(piece))
                           and not _NARRATIVE_START.search(piece)), None)
             sentence = ' and '.join(candidates[start:]) if start is not None else ''
             if not sentence:
@@ -199,10 +230,19 @@ def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
             continue
         # Preserve equipment subjects and the entire negated clause. Cutting
         # to "repaired" would reverse "The motor has not been repaired".
-        if not (_ACTION.search(sentence) or _PROBLEM.search(sentence)
+        if _PRIVATE.search(sentence):
+            continue
+        # A completed-work field can describe a visit in ordinary prose. Preserve the
+        # recorded wording when the service verb is outside the polishing vocabulary.
+        # Future work and administrative chatter cannot supply a completed-work fact.
+        ordinary_field_note = (not proposal and not _COMMUNICATION.search(sentence)
+                               and not re.search(r"\b(?:maybe|possibly|might|could have|orders?|ordered|approval|quote|invoice|paid|payment|estimate|office|lunch|weather|rain|contact|parking pass|waited|coordinate)\b", sentence, re.I)
+                               and (_MAINTENANCE.search(sentence) or _FIELD_OBSERVATION.search(sentence) or
+                                    (_FIELD_DETAIL.search(sentence) and len(sentence.split()) >= 3)))
+        if not (ordinary_field_note or _ACTION.search(sentence) or _PROBLEM.search(sentence)
                 or _NEGATION.search(sentence) or _OUTCOME.search(sentence)):
             continue
-        if re.search(r'\bJOB COMPLETE\b', sentence, re.I):
+        if re.search(r'\b(?:job|work) (?:is |was )?complete(?:d)?\b', sentence, re.I):
             continue
         sentence = sentence[0].upper() + sentence[1:]
         if sentence[-1] not in '.!?':
@@ -214,7 +254,7 @@ def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
     return facts
 
 
-def invoice_source(data: dict) -> dict:
+def invoice_source(data: dict, reviewed: dict | None = None) -> dict:
     """Allowlisted completed-work clauses, without job notes, prices or staff."""
     names = _names(data)
     forms = _forms(data)
@@ -229,8 +269,8 @@ def invoice_source(data: dict) -> dict:
     for form in forms:
         if str(form.get('form_kind') or '').casefold()=='recommendation':
             continue
-        raw = '\n'.join(dict.fromkeys(form[key] for key in _NOTE_KEYS if _text(form.get(key))))
-        facts = _fact_sentences(field_language(raw), names)
+        raw = field_note_text(form)
+        facts = (reviewed or {}).get(id(form)) or _fact_sentences(field_language(raw), names)
         location = _first(form, ('door_location', 'doorLocation')) or _first(data, ('door_location', 'doorLocation'))
         door_type = _first(form, ('door_type', 'doorType')) or _first(data, ('door_type', 'doorType'))
         opening_id = _first(form, ('door_id', 'doorId'))
@@ -352,9 +392,9 @@ def _visit_intro(draft: str, data: dict, source: dict) -> str:
 
 
 
-def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
+def invoice_description(data: dict, wording_call=None, reviewed: dict | None = None) -> tuple[str, bool]:
     """Render an evidence-based draft, optionally polishing substantial field narratives."""
-    source=invoice_source(data)
+    source=invoice_source(data, reviewed)
     draft=_visit_intro(invoice_fallback(data,source), data, source)
     by_day = {}
     for form in _forms(data):
@@ -369,7 +409,7 @@ def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
         visits = []
         for day in sorted(by_day, key=lambda value: (not value, value)):
             selected = {**data, "completion_forms": by_day[day]}
-            evidence = invoice_source(selected)
+            evidence = invoice_source(selected, reviewed)
             wording = _visit_intro(invoice_fallback(selected, evidence), selected, evidence)
             body = wording.partition("\n\nDescription\n")[2].removesuffix("\n\n" + COMPLETION_MARKER)
             if body:
@@ -382,7 +422,7 @@ def invoice_description(data: dict, wording_call=None) -> tuple[str, bool]:
     names=_names(data)
     for f in _forms(data):
         if f.get("form_kind")=="recommendation":continue
-        text=" ".join(dict.fromkeys(f[k] for k in _NOTE_KEYS if _text(f.get(k))))
+        text=field_note_text(f)
         if text:
             forms.append({"opening":opening_label(_text(f.get("door_location")),_text(f.get("door_type"))),
                           "notes":_deidentify(text,names)[:5000]})

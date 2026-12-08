@@ -43,9 +43,12 @@ def call_openai_json(system_prompt: str, user_prompt: str, model: Optional[str] 
         return {"raw": content}
 
 
-def call_openai_text(system_prompt: str, user_prompt: str, model: Optional[str] = None) -> str:
+def call_openai_text(system_prompt: str, user_prompt: str, model: Optional[str] = None, *, timeout: float | None = None) -> str:
     model = model or DEFAULT_MODEL
     client = _client()
+    if timeout is not None:
+        client = client.with_options(timeout=timeout, max_retries=0)
+
     resp = client.chat.completions.create(
         model=model,
         messages=[
