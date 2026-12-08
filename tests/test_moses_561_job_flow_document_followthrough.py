@@ -12,7 +12,8 @@ import pytest
 from app.services.moses_pds_document_email import _sync_sent_document_status
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = (ROOT / 'static/app.js').read_text()
+from app.services.workspace_asset import workspace_script
+APP = workspace_script(ROOT / 'static/app.js').decode()
 EMAIL = (ROOT / 'app/services/moses_pds_document_email.py').read_text()
 
 
@@ -26,7 +27,7 @@ def test_job_flow_shows_saved_documents_not_second_draft():
     assert "documents=loadedDocuments" in queue
     assert 'apiListDocuments()' in queue
     assert "const saved=pdsJobFlowLinkedDocuments(job,documents,type)" in queue
-    assert "action('View/Edit'" in queue
+    assert "action(doc.number" in queue and "__docEdit:doc" in queue
     assert "action('Email'" in queue
     assert "openEstimateInvoiceEmail(doc,type," in queue
     assert "{mosesJobFlow:true,refreshDocs:reloadWorkQueue}" in queue
@@ -78,12 +79,15 @@ class FakeCalendarStore:
 
 def send(kind, status, sent_quote_number=''):
     store = FakeCalendarStore(status, sent_quote_number)
-    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(calendar_store=store)))
+    from tempfile import TemporaryDirectory
+    directory = TemporaryDirectory()
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(calendar_store=store,data_dir=directory.name)))
     snapshot = {'job_id': 'job-1', 'job_number': '1126-15', 'number': 'RE00101' if kind == 'estimate' else 'JS00101', 'kind': kind}
-    return store, _sync_sent_document_status(req, snapshot)
+    with directory:
+        return store, _sync_sent_document_status(req, snapshot)
 
 
-@pytest.mark.parametrize('status', ['Dispatch','Sales Lead','Quote', 'Complete/Quote', 'To Be Quoted'])
+@pytest.mark.parametrize('status', ['Dispatch','Sales Lead','To Be Quoted'])
 def test_confirmed_estimate_sets_sent_status_and_sent_number_without_overwriting_original(status):
     store, result = send('estimate', status)
     assert result == 'Quote Sent'
@@ -94,9 +98,9 @@ def test_confirmed_estimate_sets_sent_status_and_sent_number_without_overwriting
 
 def test_previous_sent_estimate_is_not_overwritten():
     store, result = send('estimate', 'Quote', 'RE00020')
-    assert result == 'Quote Sent'
+    assert result == 'Quote'
     assert store.job['sent_quote_number'] == 'RE00020'
-    assert store.writes == [{'status': 'Quote Sent'}]
+    assert not store.writes
 
 
 @pytest.mark.parametrize('status', ['Complete', 'To Be Invoiced','Dispatch','Scheduled','Quote','Parts on Order'])
@@ -108,7 +112,7 @@ def test_confirmed_invoice_sets_done(status):
 
 def test_accepted_invoice_preserves_completed_quoting_work_and_cancelled_jobs():
     store, result = send('invoice', 'Complete/Quote')
-    assert result == 'Quote' and store.job['invoice_quote_followup'] == 'JS00101'
+    assert result == 'Complete/Quote' and not store.writes
     for status in ('Done','Cancelled'):
         store,result=send('invoice',status)
         assert result==status and not store.writes

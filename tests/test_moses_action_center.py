@@ -58,7 +58,7 @@ def test_saved_draft_job_and_pending_approval_are_combined_read_only(connected):
     assert result['approvals']['count']==1
     assert result['drafts']['count']==1
     assert result['drafts']['items'][0]['draft_id']=='d123'
-    assert result['work']['count']==1
+    assert result['work']['count']==0
     assert result['delivery']['available'] is False
     assert result['delivery']['count'] is None
     assert hashlib.sha256(p.read_bytes()).hexdigest()==before

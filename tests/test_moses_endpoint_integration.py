@@ -32,7 +32,7 @@ def test_verified_http_api_returns_saved_workspace_sources(connected):
     result=c.get('/moses-action-center/overview')
     assert result.status_code==200,result.text
     data=result.json()
-    assert data['drafts']['count']==1 and data['work']['count']==1
+    assert data['drafts']['count']==1 and data['work']['count']==0
     details=c.get('/moses-action-center/pds/drafts/d123')
     assert details.status_code==200 and details.json()['draft']['job_id']=='j1'
 

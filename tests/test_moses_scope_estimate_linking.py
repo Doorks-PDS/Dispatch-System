@@ -48,6 +48,9 @@ def test_two_scopes_link_to_two_distinct_existing_estimates(tmp_path):
     assert m.delivery_documents(one,req)['linked_estimate_number']=='RE00081'
     second=_link(req,two,'RE00082')
     assert second['item']['linked_estimate_number']=='RE00082'
+    from app.services.pds_estimate_progress import progress
+    stats=progress(req,job['id'])
+    assert (stats['required'],stats['saved'],stats['sent'])==(2,2,0)
     assert len(docs.rows)==3 and job['status']=='Quote'
     assert m.delivery_documents(two,req)['items'][0]['linked_to_this_scope'] is True
 

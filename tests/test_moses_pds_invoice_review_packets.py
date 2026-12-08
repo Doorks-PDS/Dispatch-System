@@ -22,6 +22,8 @@ def test_invoice_packet_is_idempotent_and_does_not_create_invoice(tmp_path):
     assert review['ready_for_manual_review']
     assert review['official_invoice_created'] is False
     assert invoices.inspect(r,'a2')['ready_for_manual_review'] is False
+    assert invoices.prepare(r)["count"] == 0
+    r.app.state.calendar_store.rows[0]["status"] = "To Be Invoiced"
     first=invoices.prepare(r)
     assert first['count']==1 and first['official_invoices_created']==0
     second=invoices.prepare(r)

@@ -189,7 +189,7 @@ def test_estimate_numbered_only_after_review(ctx):
     assert not r.app.state.documents_store.list_documents(job_id=job["id"])
     assert "Saved estimate RE" in c.send("yes")
     [doc] = r.app.state.documents_store.list_documents(job_id=job["id"])
-    assert "Repair the bottom pivot" in doc["work"] and doc["number"].startswith("RE")
+    assert "repair the bottom pivot" in doc["work"].lower() and doc["number"].startswith("RE")
 
 
 def test_direct_receipt_and_transfer_are_different(ctx):

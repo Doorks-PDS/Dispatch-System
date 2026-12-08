@@ -27,9 +27,7 @@ def check(base, chrome, screenshots):
         for attempt in range(2):
             page.goto(base+"/ui")
             page.get_by_role("button",name="Business Hub").first.click()
-            page.get_by_text("Generator",exact=True).filter(visible=True).first.click()
-            page.locator("#newDocumentKind").select_option("invoice")
-            page.locator("#openDocBuilder").click()
+            page.locator("#pdsBusinessCards").get_by_role("button",name="New "+"invoice".replace("_"," "),exact=True).click()
             page.locator("#doc_customer").fill("Irvine Company")
             button = page.locator("#doc_save_email")
             expect(button).to_have_text("Save & Upload")

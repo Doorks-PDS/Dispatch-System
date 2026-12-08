@@ -94,7 +94,7 @@ def test_direct_estimate_scope_uses_catalog_and_configured_prices_without_quote_
     assert not result['missing_fields']
     editor = result['editor']
     assert editor['reference'] == 'Job #1126-613' and editor['number'] == ''
-    assert 'Furnish and install an Adams Rite 8600' in editor['work']
+    assert 'furnish and install an adams rite 8600' in editor['work'].casefold()
     assert 'Proposal Includes' in editor['work']
     rates = {line['code']: line['rate'] for line in editor['items']}
     assert rates == {'8600-36-628': 631, 'TRIP': 190, 'FUEL': 20, 'LABOR': 190}

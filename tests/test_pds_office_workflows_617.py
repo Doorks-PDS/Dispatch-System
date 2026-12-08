@@ -93,7 +93,9 @@ def test_active_bins_follow_jobflow_and_keep_unsent_billing_scope(tmp_path,monke
     j=jobs[0];j.update(status='Complete/Quote',completion_forms=[{'tech_notes':'Repaired hinges','recommendations':'Replace threshold','parts_required':'Threshold'}])
     monkeypatch.setattr(queue,'language_fields',lambda *_:{'a':'Replace the threshold.'})
     def rows():return {r['kind']:r for r in queue.board(req)['rows'] if r['job_id']=='a'}
-    assert set(rows())=={'invoice','estimate'}
+    assert not rows()
+    j['status'] = 'To Be Quoted'
+    assert set(rows()) == {'estimate'}
     queue.board(req,'estimate')
     assert rows()['estimate']['bucket']=='Needs parts pricing' and rows()['estimate']['scope']=='Replace the threshold.'
     assert queue.board(req,'estimate')==queue.board(req)
@@ -103,11 +105,13 @@ def test_active_bins_follow_jobflow_and_keep_unsent_billing_scope(tmp_path,monke
     assert not rows()
     assert not queue.active_draft(j,{'document_type':'invoice','state':'pending_review'})
     j['status']='Complete'
+    assert not rows()
+    j['status']='To Be Invoiced'
     assert rows()['invoice']['bucket']=='To prepare'
     assert not queue.active_draft(j,{'state':'pending_review'})
     j['invoice_number']='JS00067'
     assert not rows()
-    j.update(status='Quote',sent_quote_number='',invoice_number='')
+    j.update(status='To Be Quoted',sent_quote_number='',invoice_number='')
     req.app.state.documents_store.list_documents=lambda:[{'type':'estimate','job_id':'a','number':'RE00085'}]
     assert rows()['estimate']['bucket']=='Saved document'
     req.state.auth_role='tech'
@@ -130,7 +134,7 @@ def test_invoice_queue_and_saved_scope_respect_current_job_and_concurrent_edits(
     req, jobs, _ = setup(tmp_path)
     monkeypatch.setattr(queue, 'compose_batch', lambda *args: {})
     job = jobs[0]
-    job.update(status='Complete/Quote', completion_forms=[{'tech_notes': 'Installed closer.'}])
+    job.update(status='To Be Invoiced', completion_forms=[{'tech_notes': 'Installed closer.'}])
     packet = next(r for r in queue.board(req, 'invoice')['rows'] if r['kind'] == 'invoice')
     args = (req, 'invoice', job['id'], packet['digest'], packet['scope'])
     assert queue.save_scope(*args, 'Installed and checked closer.')['scope'] == 'Installed and checked closer.'

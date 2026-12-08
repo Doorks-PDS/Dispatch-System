@@ -54,8 +54,8 @@ def test_open_cancel_save_and_collision(document_api, kind, prefix):
     assert client.get(path).json() == before
 
 
-@pytest.mark.parametrize("first,intermediate", [("estimate","Complete"),("invoice","Quote")])
-def test_both_deliveries_and_resend_to_ap(tmp_path, monkeypatch, first, intermediate):
+@pytest.mark.parametrize("first", ["estimate","invoice"])
+def test_both_deliveries_and_resend_to_ap(tmp_path, monkeypatch, first):
     req, job, base = context(tmp_path, role="office_admin",kind=first)
     job.update(status="Complete/Quote",invoice_email="old-ap@example.test")
     second="invoice" if first=="estimate" else "estimate"
@@ -72,11 +72,11 @@ def test_both_deliveries_and_resend_to_ap(tmp_path, monkeypatch, first, intermed
         recipients.append(message["to"])
         return "fixture-"+str(len(recipients))
     monkeypatch.setattr(transport,"send_resend_attachment",accept)
-    for kind, expected in [(first,intermediate),(second,"Done")]:
+    for kind in (first, second):
         before=job["status"]
         proposal=delivery.propose(req,kind,docs[kind]["number"])["proposal"]
         assert job["status"] == before
-        assert delivery.decide(req,proposal["id"],True)["job_status"] == expected
+        assert delivery.decide(req,proposal["id"],True)["job_status"] == "Complete/Quote"
         if kind=="invoice": invoice_id=proposal["id"]
     job["status"]="Dispatch"
     number=docs["invoice"]["number"]

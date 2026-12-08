@@ -130,3 +130,24 @@ table .pds-doc-inline-results:not(:empty){position:static;display:grid;max-heigh
 .pds-estimate-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .pds-estimate-tabs [aria-pressed="true"]{border-color:#c75d17;background:#fff1e5}
 #helper_scopes>button{margin:6px 6px 0 0}
+
+.doc-split-workspace {align-items:stretch}
+.doc-split-workspace>.billing-drawer {flex:0 0 auto}
+.doc-field-reference {height:100%;box-sizing:border-box;flex:0 1 465px;min-width:0;display:flex;flex-direction:column;background:#f5f7f8;border-left:1px solid #cbd6dc}
+.doc-field-reference[hidden],.doc-split-workspace .drawer-hd>button[hidden]{display:none!important}
+.doc-field-reference>header {display:flex;align-items:center;justify-content:space-between;background:white;padding:11px 16px;border-bottom:1px solid #d5dfe2}
+.doc-field-reference>header button{font-size:19px;min-width:34px}
+.doc-reference-scroll{min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px;display:grid;align-content:start;gap:12px;overflow-wrap:anywhere}
+.doc-job-overview,.doc-reference-form{background:white;padding:12px;border:1px solid #d5dfe2;border-radius:10px}
+.doc-job-overview h3{margin:3px 0 8px}.doc-job-overview dl{margin:0;display:grid;gap:3px}
+.doc-job-overview dt{font-weight:650;color:#53646a;font-size:12px}.doc-job-overview dd{margin:0 0 5px;white-space:pre-wrap}
+.doc-reference-form>.jobrow{padding:0;border:0;display:block}
+.doc-reference-form.doc-reference-selected{border-color:#bd5e1a}
+.doc-work-options{margin:8px 0}.doc-work-options>summary{cursor:pointer;font-weight:650}
+.doc-work-options>div{display:grid;gap:7px;margin:8px 0}
+@media(min-width:801px){.doc-split-workspace:has(>.doc-field-reference:not([hidden]))>.billing-drawer:not(.document-editor-expanded){width:min(760px,61vw)}}
+@media(max-width:800px){.doc-split-workspace>.doc-field-reference:not([hidden]){position:absolute;inset:0;z-index:3;width:100%}.doc-split-workspace .drawer-hd{gap:5px}.doc-split-workspace .drawer-title{flex-basis:95px}}
+.doc-estimate-count{display:flex;gap:8px;align-items:center}.doc-estimate-count .input{width:5rem}
+.doc-work-options section>button{margin:5px 5px 0 0}
+.doc-work-options [aria-label="Number of estimates required"]{max-width:6rem}
+.pds-new-document-actions{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 12px}

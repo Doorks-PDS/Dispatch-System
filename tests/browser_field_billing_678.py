@@ -11,6 +11,7 @@ for n in ['Sam Service','Ali Service']:
     people.append(s.employees_store.create(dict(name=n,role='tech')))
 s.users_store.create_user(username='field678',name='Sam Service',role='tech',email='tech678@example.test',
     password='localtest-only-678',pin='4378',active=True)
+s.users_store.create_user(username='peer678',name='Ali Service',role='tech',email='peer678@example.test',password='fixture-pass-678',pin='2768',active=True)
 j=s.calendar_store.create_job(dict(kind='dispatch',customer='Billing 678 Fixture',date='2026-12-07',
     address='7067 Friars Road San Diego California',status='Dispatch'))
 forms=[dict(id='f1',technician_name='Sam Service',form_date='2026-12-04',door_location='Front entry',
@@ -50,8 +51,10 @@ def check(base,chrome,shots):
         print('Online PO ordered, job moved to Parts on Order, explicit unplacement cleared its date.',flush=True)
         p.get_by_label('Update PDS job status').select_option('Complete')
         p.get_by_role('button',name='Invoice',exact=True).filter(visible=True).last.click()
-        p.locator('#helper_source_form').select_option('0')
-        expect(p.locator('#helper_hours')).to_have_value('2');expect(p.locator('#helper_labor_type')).to_have_value('crew')
+        with p.expect_response(lambda r:r.url.endswith('/documents/auto-description') and len(r.request.post_data_json['completion_forms'])==1) as description:
+            p.locator('#doc_source_form').select_option('idx:0')
+        crew_qty=p.locator('#doc_items input[data-k="qty"]').last
+        expect(crew_qty).to_have_value('2')
         p.get_by_role('button',name='Reported labor & parts').click()
         expect(p.locator('.drawer').last).to_contain_text('Crew · 2 hr')
         p.locator('.drawer-close').last.click()
@@ -59,9 +62,7 @@ def check(base,chrome,shots):
         expect(p.locator('.drawer').last).to_contain_text('Sam Service')
         expect(p.locator('.drawer').last).not_to_contain_text('threshold')
         p.locator('.drawer-close').last.click()
-        p.locator('#helper_hours').fill('2.5')
-        with p.expect_response(lambda r:r.url.endswith('/documents/auto-description')) as description:
-            p.get_by_role('button',name='Continue to Editable Invoice',exact=False).click()
+        crew_qty.fill('2.5')
         chosen=description.value.request.post_data_json['completion_forms']
         assert [f['id'] for f in chosen]==['f1']
         expect(p.locator('#doc_work')).to_be_visible()

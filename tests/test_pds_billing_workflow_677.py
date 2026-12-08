@@ -22,13 +22,13 @@ def proposal():
 
 def test_repair_and_proposal_use_separate_field_evidence():
     text = invoice_description(front_entry())[0]
-    assert 'Technicians arrived on site' in text
+    assert 'had to wait' not in text.lower() and text.count('Invoice Includes -') == 1
     for detail in ('top rail','old setting cement','fresh Rockite','sidelight','other door in the pair'):
         assert detail in text
     assert text.endswith('***** JOB COMPLETE *****')
     assert 'tested' not in text.lower() and 'rain' not in text.lower()
     text = documents.generate_description_from_data(proposal())
-    assert 'Rear staff entrance' in text and 'Replace (1x) leaking' in text
+    assert 'Rear staff entrance' in text and 'replace (1x) leaking' in text.lower()
     assert 'Main entrance' not in text and 'tested' not in text.lower()
     assert '1-3 weeks' in text
 

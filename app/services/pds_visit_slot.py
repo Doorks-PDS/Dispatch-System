@@ -43,8 +43,8 @@ def scheduled_visits(jobs, *, calendar_only=False):
                 'date_display': '', 'scheduled_date': visit['date'],
                 'assigned_employee_ids': ids, 'assigned_technician_ids': [], 'assigned_lead_id': '',
                 'planned_employee_ids': ids, 'planned_employee_id': next(iter(ids), ''),
-                'scheduled_time': visit['time'], 'published_visit_time': visit['time'],
-                'stop_order': visit['order'], 'published_stop_order': visit['order'],
+                'scheduled_time': visit.get('time',''), 'published_visit_time': visit.get('time',''),
+                'stop_order': visit.get('order',''), 'published_stop_order': visit.get('order',''),
                 'assignment_tentative': False,
                 'crew_note': visit.get('crew_note', ''), 'technician_notes': visit.get('technician_notes', {}),
             }

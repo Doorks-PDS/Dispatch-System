@@ -88,7 +88,7 @@ def test_office_review_and_send_via_existing_resend(tmp_path,monkeypatch):
     result=delivery.decide(req,pid,True)
     assert result['state']=='sent' and result['sent']
     assert seen[1]==('send','customer@example.com')
-    assert job['status']=='Quote Sent'
+    assert job['status']=='Quote'
     assert delivery.review_queue(req)['count']==0
 
 

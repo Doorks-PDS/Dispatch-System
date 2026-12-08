@@ -8,6 +8,7 @@ ACCOUNTING_PIN = str(secrets.randbelow(9000) + 1000)
 
 SERVER=DOCUMENT_SERVER.replace('uvicorn.run',"""import os
 os.environ['DOORKS_ACCOUNTING_PIN']=ACCOUNTING_PLACEHOLDER
+s.users_store.create_user(username='officefixture',name='Office Tester',role='office',email='fixture@example.test',password='local-preparer-only',pin='6483',active=True)
 s.employees_store.create({'name':'Office Tester','role':'office'})
 from app.routers.data import _parts_path,_write_json_file
 from types import SimpleNamespace
@@ -29,9 +30,7 @@ def check(base,chrome,screenshots):
             p.get_by_role('button',name='Business Hub',exact=False).first.click()
         def editor(kind):
             hub()
-            p.get_by_text('Generator',exact=True).filter(visible=True).first.click()
-            p.locator('#newDocumentKind').select_option(kind)
-            p.locator('#openDocBuilder').click()
+            p.locator("#pdsBusinessCards").get_by_role("button",name="New "+kind.replace("_"," "),exact=True).click()
             p.locator('#doc_customer').fill('Alexandria Properties')
         hub()
         p.get_by_text('Business Settings',exact=True).last.click()

@@ -931,6 +931,7 @@ def handle(request, payload):
         mail_draft_id = None
         mail_matches = []
         invoice_editor = None
+        followup_offer = None
         standalone_card = None
         office_card = None
         sources = []
@@ -1186,6 +1187,7 @@ def handle(request, payload):
                         doc_job=request.app.state.calendar_store.get_job(t["job"])
                         if doc_job:
                             state["document_lookup"]={"kind":t["kind"],"customer":doc_job["customer"]}
+                followup_offer = t.pop("document_followup_offer",None)
                 standalone_card = t.pop("standalone_card",None)
                 office_card=t.pop("office_card",None)
                 purchase_editor = t.pop("purchase_editor", None)
@@ -1220,6 +1222,8 @@ def handle(request, payload):
             "matches": [],
             "navigation": [],
         }
+        if followup_offer:
+            response["followup_offer"] = followup_offer
         if bill_private:
             response["private_accounting"]=True
         if t and t.get("board_groups"):

@@ -13,12 +13,18 @@
     return [form.parts_required, form.recommendations, form.additional_recommendations].filter(Boolean).join('\n')
       || [form.parts_used, form.tech_notes].filter(Boolean).join('\n');
   }
-  function panel(host, {read, intent, select, has, fetchJSON, showUnmatched=false, compact=false}) {
+  function sources(forms,type) {
+    const lines=forms.filter(form=>type!=='invoice'||form.form_kind!=='recommendation')
+      .flatMap(form=>source(form,type).split('\n')).map(line=>line.trim()).filter(Boolean);
+    return [...new Set(lines)].join('\n');
+  }
+  function panel(host, {read, intent, select, has, fetchJSON, showUnmatched=false, compact=false, openMatches=false}) {
     const output = el('div'), state = el('small', '', 'hint'), actions = el('div', undefined, 'field-part-actions');
     host.classList.add('field-parts-review');
     state.setAttribute('role', 'status');
     const refine = el('button', 'Refine with Moses', 'btn'); refine.type='button';
-    const heading=el(compact?'summary':'strong','Catalog suggestions');
+    const heading=el(compact?'summary':'strong','Suggested catalog parts');
+    let firstMatches=true;
     if(compact){
       const disclosure=el('details');disclosure.className='doc-catalog-suggestions';
       actions.append(refine);disclosure.append(heading,state,output,actions);host.append(disclosure);
@@ -46,7 +52,7 @@
           if (!group.options.length) box.append(el('small','No catalog match. Your wording is kept.','hint'));
           for (const part of group.options) {
             const row=el('div',undefined,'field-part-option');
-            const already=has(part,group), button=el('button',already?'✓ Selected':'✓ Select','btn');
+            const already=has(part,group), button=el('button',already?'Added':'Add '+group.quantity+' ×','btn');
             button.type='button';button.disabled=already || !Number.isSafeInteger(group.quantity) || group.quantity<1 || group.quantity>100000;
             const words=el('span'); words.append(el('strong',part.code),el('small',part.description));
             const details=[part.manufacturer, group.match==='description'?'Check model and fit':group.match==='Moses description'?'Moses suggestion · verify fit':group.match];
@@ -54,15 +60,17 @@
             if(part.quickbooks?.length) details.push('QB · '+part.quickbooks.join(', '));
             words.append(el('small',details.filter(Boolean).join(' · '),'hint'));
             const manual=el('a','Manuals');manual.href='/pds/technical-documents?part_id='+encodeURIComponent(part.id);manual.target='_blank';manual.rel='noopener';
-            button.setAttribute('aria-label',(already?'Selected ':'Select ')+part.code+' for '+group.line);
+            button.setAttribute('aria-label',(already?'Added ':'Add ')+part.code+' for '+group.line);
             button.onclick=()=>{if(!has(part,group)){select(part,group);refresh();}};
             row.append(words,manual,button);box.append(row);
           }
           if(group.total>group.options.length)box.append(el('small','More matches in the Parts List. Add the model or finish to narrow the choices.','hint'));
           output.append(box);
         }
-        if(compact)heading.textContent=groups?'Catalog suggestions ('+groups+')':'Find suggestions with Moses';
-        state.textContent=(result.truncated?'Showing the first 40 lines. ':'')+(useAI&&!result.refined?'Showing catalog matches. ':'')+(groups?'Choose the exact part and check the quantity.':compact?'No catalog matches in these notes.':'No material matches for this source.');
+        if(compact)heading.textContent=groups?'Suggested catalog parts ('+groups+')':'Find catalog parts';
+        if(compact && openMatches && groups && firstMatches){heading.parentElement.open=true;firstMatches=false;}
+        if(compact && openMatches && !groups && !result.truncated)host.hidden=true;
+        state.textContent=(result.truncated?'Showing the first 40 lines. ':'')+(useAI&&!result.refined?'Showing catalog matches. ':'')+(groups?'':compact?'No catalog matches in these notes.':'No material matches for this source.');
       } catch (_) {
         if (current===version) state.textContent='Parts lookup unavailable. Your notes and manual part search are still available.';
       }
@@ -94,10 +102,10 @@
         try{
           const data=await fetchJSON(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({notes:query,intent,refine:false})});
           if(seq!==sequence)return;
-          pick.replaceChildren(new Option('Select a matching catalog part…',''));
+          pick.replaceChildren(new Option('Choose a catalog match…',''));
           const choices=[];
           for(const group of data.groups)for(const part of group.options){
-            choices.push({group,part});pick.add(new Option(part.code+' — '+part.description,String(choices.length)));
+            choices.push({group,part});pick.add(new Option(group.quantity+' × '+part.code+' — '+part.description,String(choices.length)));
           }
           pick.hidden=!choices.length;
           pick.onchange=()=>{
@@ -112,5 +120,5 @@
       },300);
     };
   }
-  window.PdsFieldParts={source,panel,attachField,savedText};
+  window.PdsFieldParts={source,sources,panel,attachField,savedText};
 })();

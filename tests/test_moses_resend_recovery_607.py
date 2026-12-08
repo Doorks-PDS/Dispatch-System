@@ -288,7 +288,7 @@ def test_new_proposal_after_resolution_needs_separate_fresh_approval(context, mo
     assert sent['sent'] is True and sent['state'] == 'sent'
     assert len(captured) == 1
     assert json.loads(captured[0].data)['text'] == result['proposal']['text']
-    assert context.job['status'] == 'Quote Sent'
+    assert context.job['status'] == 'Quote' and context.job['sent_quote_number']
     assert len(context.updates) == 1
     rows = records(context)
     assert rows[0]['state'] == 'not_sent_confirmed'

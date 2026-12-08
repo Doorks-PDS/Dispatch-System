@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix='/moses-drafts', tags=['moses-drafts'])
+
 QUOTE_STATUSES = frozenset(('quote', 'to be quoted', 'complete/quote'))
 # A sent first estimate must not block reviewing *additional*, explicitly
 # separated work. Legacy one-job reviews retain their stricter safeguards.
@@ -219,7 +220,12 @@ def list_drafts(request: Request):
         items = _read(path)
     from app.services.pds_document_queue import active_draft, job_index
     jobs = job_index(request,items)
-    items = [row for row in items if not row.get('archived_at') and active_draft(jobs.get(str(row.get('job_id'))),row)]
+    def visible(row):
+        job=jobs.get(str(row.get('job_id')))
+        linked=bool(job and row.get('scope_key') and row.get('linked_estimate_number') and
+                    str(job.get('status') or '').casefold() in SEPARATE_SCOPE_STATUSES)
+        return not row.get('archived_at') and (linked or active_draft(job,row))
+    items = [row for row in items if visible(row)]
     return {'items': [_safe_ticket(row) for row in items[-300:][::-1]],
             'count': len(items), 'workspace': 'pds', 'storage': 'server_data_dir'}
 
@@ -235,6 +241,7 @@ def prepare_batch(request: Request):
         raise HTTPException(503, 'PDS jobs unavailable; no draft prepared')
     candidates = []
     for job in jobs:
+        # Office explicitly requested preparation. Only use forms marked ready for a quote.
         if not isinstance(job, dict) or str(job.get('status') or '').strip().casefold() not in QUOTE_STATUSES:
             continue
         if not str(job.get('id') or '').strip():
@@ -423,6 +430,8 @@ def prepare_job_scopes(payload: SeparateScopesRequest, request: Request):
             result.append({'created':True,'item':_safe_ticket(record)})
         if any(x['created'] for x in result):
             _write(path,rows)
+    from app.services.pds_estimate_progress import register_reviews
+    register_reviews(request,job_id,[entry['item'] for entry in result])
     return {'workspace':'pds','job_id':job_id,'items':result,
             'created':sum(x['created'] for x in result),
             'no_documents_issued':True,'approval_required':True,
@@ -740,6 +749,15 @@ def link_saved_estimate(draft_id: str, payload: LinkSavedEstimate, request: Requ
         # legacy number), customer and document type. Never select by name alone.
         if number not in {str(doc.get('number') or '').upper() for doc in candidates}:
             raise HTTPException(409, 'Saved estimate does not match this exact PDS job')
+        from app.services.pds_estimate_progress import plan_path, progress
+        slot_path = plan_path(request, item['job_id'])
+        if slot_path and slot_path.is_file():
+            plan = json.loads(slot_path.read_text())
+            owned_slots = {slot['id'] for slot in plan.get('rows', [])
+                           if draft_id in (slot['id'], slot.get('review_id'))}
+            issued = progress(request, item['job_id'], plan, deliveries=[])['issued']
+            if any(saved == number and slot not in owned_slots for slot, saved in issued.items()):
+                raise HTTPException(409, 'This estimate is already linked to another scope on this job')
         if linked == number:
             return {'ok': True, 'existing': True, 'item': _safe_ticket(item), 'document_created': False, 'sent': False}
         stamp = _now()

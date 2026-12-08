@@ -71,6 +71,10 @@ def priorities(request, limit=12):
             counts[queue] = None  # Missing collection is unknown, not zero.
             continue
         candidates = [r for r in rows if str(r.get('status') or '').strip().casefold() in statuses]
+        if platform == 'pds' and queue in ('needs_quote','needs_invoice'):
+            from app.services.pds_quote_followup import pending_documents
+            kind = 'estimate' if queue == 'needs_quote' else 'invoice'
+            candidates = [r for r in rows if kind in pending_documents(r)]
         if queue == 'unpaid_invoices':
             candidates = [r for r in candidates if str(r.get('document_type') or r.get('type') or '').casefold() == 'invoice']
         counts[queue] = len(candidates)

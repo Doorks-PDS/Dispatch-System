@@ -155,7 +155,7 @@ def test_exact_office_copy_survives_preview_approval_and_real_transport(make_con
     assert base64.b64decode(sent['attachments'][0]['content']) == original_pdf
     assert ctx.pdf.read_bytes() == original_pdf and ctx.doc == original_doc
     assert delivery.history(ctx.request, kind, ctx.number)[0]['text'] == text
-    expected_update = ({'status': 'Quote Sent', 'sent_quote_number': ctx.number}
+    expected_update = ({'sent_quote_number': ctx.number}
                        if kind == 'estimate' else {'status': 'Done'})
     expected_update.update(last_modified_by='offline-608-office_admin', last_modified_by_name='Document Sender')
     assert ctx.writes == [expected_update]

@@ -46,10 +46,10 @@ def check(base,chrome,screenshots):
             panel.locator('#mosesChatMessage').fill(text)
             with p.expect_response(lambda r:r.url.endswith('/doorks-assistant/chat')) as res:
                 panel.get_by_role('button',name='Send message',exact=True).click()
-            reply=res.value.json()['answer'];print(text,'→',reply,flush=True);assert want in reply
+            reply=res.value.json()['answer'];print(text,'→',reply,flush=True);assert want.casefold() in reply.casefold()
         p.reload();p.locator('#navReceptionist').click()
-        expect(p.get_by_text('Moses phone intake',exact=True)).to_be_visible()
-        expect(p.get_by_text('Recent confirmed calls',exact=True)).to_be_visible()
+        expect(p.get_by_role('heading',name='Receptionist',exact=True)).to_be_visible()
+        expect(p.get_by_role('heading',name='Recent intake',exact=True)).to_be_visible()
         p.get_by_text('Practice a call',exact=True).click()
         p.get_by_label('Caller’s message').fill('Customer: Test Office. Address: 200 Example Road. Issue: Entry door sticks.')
         p.get_by_role('button',name='Preview readback').click()
@@ -79,8 +79,7 @@ def check(base,chrome,screenshots):
         p.on('dialog',lambda d:d.accept())
         for kind in ('invoice','estimate'):
             p.goto(base+'/ui');p.get_by_role('button',name='Business Hub',exact=False).first.click()
-            p.get_by_text('Generator',exact=True).filter(visible=True).first.click()
-            p.locator('#newDocumentKind').select_option(kind);p.locator('#openDocBuilder').click()
+            p.locator("#pdsBusinessCards").get_by_role("button",name="New "+kind.replace("_"," "),exact=True).click()
             p.locator('#doc_customer').fill('Billing Fixture');p.locator('#doc_work').fill('Main entrance inspection.')
             p.locator('#doc_completed_by').select_option(label='Office Tester')
             p.locator('#doc_tax_rate_select').select_option('7.75');p.locator('#doc_terms').select_option('Net 30')

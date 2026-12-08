@@ -719,7 +719,7 @@ def _pds_work_queue(request):
     if not isinstance(jobs, list):
         return {'error': 'PDS job records unavailable', 'read_only': True}
     categories = {
-        'needs_quote': {'to be quoted', 'quote', 'complete/quote'},
+        'needs_quote': {'to be quoted'},
         'quote_sent': {'quote sent'},
         'approved': {'approved'},
         'needs_invoice': {'to be invoiced'},
@@ -742,6 +742,10 @@ def _pds_work_queue(request):
                       {'complete', 'completed', 'done', 'cancelled', 'canceled', 'invoiced'}
                       and group == 'open_jobs') or
                      (statuses is not None and str(j.get('status') or '').strip().casefold() in statuses))]
+        if document_work is None and group in {"needs_invoice","needs_quote"}:
+            from app.services.pds_quote_followup import pending_documents
+            kind = "invoice" if group == "needs_invoice" else "estimate"
+            matching = [j for j in matching if kind in pending_documents(j)]
         if document_work is not None and group in {"needs_invoice","needs_quote"}:
             matching = [j for j in jobs if isinstance(j,dict) and j.get("id") in document_work[group]]
         if group == 'open_jobs':

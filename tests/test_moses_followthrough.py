@@ -26,7 +26,7 @@ def test_office_admin_only(tmp_path):
     assert exc.value.status_code==403
 
 def test_pds_queue_uses_saved_statuses_and_filters(tmp_path):
-    jobs=[{'id':'a','job_number':'0126-01','customer':'Acme','status':'Quote'},
+    jobs=[{'id':'a','job_number':'0126-01','customer':'Acme','status':'To Be Quoted'},
           {'id':'b','job_number':'0126-02','customer':'Beta','status':'To Be Invoiced'},
           {'id':'c','job_number':'0126-03','status':'Parts on Order'},
           {'id':'d','status':'Complete'}, {'id':'e','status':'Cancelled'}]

@@ -1,6 +1,5 @@
 """Read-only field-form briefing and editable time-and-materials invoice inputs."""
 from collections import defaultdict
-from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import json
 import os
@@ -10,22 +9,10 @@ import httpx
 from fastapi import HTTPException
 
 from app.services import pds_field_parts as matching, pds_technical_library
+from app.services.pds_invoice_wording import opening_label
 from app.services.pds_quick_read import field_details
 from app.services.pds_invoice_description import invoice_source
-
-
-def service_day(form):
-    return str(form.get("form_date") or form.get("date") or "")[:10]
-
-
-def clock(value):
-    for fmt in ("%H:%M", "%I:%M %p", "%I:%M%p"):
-        try:
-            t=datetime.strptime(str(value or "").strip().upper(),fmt)
-            return t.hour*60+t.minute
-        except ValueError:
-            continue
-    return None
+from app.services.pds_field_visits import clock, field_visits, service_day
 
 
 def duration(form):
@@ -81,26 +68,66 @@ def form_parts(form,catalog):
     return stock,quantities,review
 
 
+def visit_parts(group, catalog, day, warnings):
+    reports = defaultdict(list)
+    for form in group:
+        stock, text, checks = form_parts(form, catalog)
+        warnings.extend(day + ": " + message for message in checks)
+        location = str(form.get("door_location") or "").strip()
+        name = opening_label(location, str(form.get("door_type") or "")) if location else ""
+        opening_id = str(form.get("door_id") or form.get("opening_id") or "").strip()
+        for part_id, qty in {**text, **stock}.items():
+            reports[part_id].append(dict(day=day, form_id=form.get("id") or "",
+                technician=form.get("technician_name") or form.get("tech_name") or "",
+                opening=name, opening_id=opening_id, quantity=qty, source="Van stock" if part_id in stock else "Parts used"))
+    totals = {}
+    for part_id, entries in reports.items():
+        by_name = defaultdict(set)
+        for entry in entries:
+            if entry["opening"] and entry["opening_id"]:
+                by_name[entry["opening"].casefold()].add(entry["opening_id"])
+        openings = defaultdict(list)
+        for entry in entries:
+            name = entry["opening"].casefold()
+            ids = by_name.get(name, set())
+            identity = entry["opening_id"] or (next(iter(ids)) if len(ids)==1 else "")
+            key = ("id", identity) if identity else ("name", name) if name and not ids else None
+            openings[key].append(entry["quantity"])
+        unspecified = openings.pop(None, [])
+        qty = max(sum(max(values) for values in openings.values()), max(unspecified, default=0))
+        totals[part_id] = qty
+        if any(len(values)>1 for values in openings.values()) or unspecified and len(entries)>1:
+            code = catalog[part_id]["part_number"]
+            warnings.append(f"{day}: overlapping {code} reports. Review the draft quantity of {qty}.")
+    return totals, reports
+
+
 def prepare(request,job,selection=None):
     forms=[f for f in job.get("completion_forms") or [] if isinstance(f,dict)]
     forms.extend(dict(f,form_kind="recommendation") for f in job.get("recommendation_forms") or [] if isinstance(f,dict))
-    def group_key(f):
-        return (service_day(f),str(f.get("visit_id") or f.get("schedule_visit_id") or ""))
     chosen=forms
-    billing=forms
+    groups = field_visits([f for f in forms if not recommendation(f,job)])
     if selection:
         if selection.id:
             found=[f for f in forms if f.get("id")==selection.id]
         else:
             found=forms[selection.index:selection.index+1] if selection.index is not None else []
-            if found and (found[0].get("id") or [service_day(found[0]),found[0].get("technician_name") or "",found[0].get("door_location") or ""]!=selection.identity):
+            if found and (found[0].get("id") or [str(found[0].get("form_date") or found[0].get("date") or "")[:10],found[0].get("technician_name") or "",found[0].get("door_location") or ""]!=selection.identity):
                 found=[]
-        if len(found)!=1:raise HTTPException(409,"The selected form changed. Reopen the helper.")
+        if len(found)!=1:raise HTTPException(409,"The selected form changed. Reopen the document.")
         chosen=found
-        billing=[f for f in forms if group_key(f)==group_key(found[0])] if service_day(found[0]) else found
+        # A single-form description keeps the crew labor for that same visit.
+        selected = found[0]
+        if recommendation(selected,job) and service_day(selected):
+            with_selected = field_visits([f for f in forms if f is selected or not recommendation(f,job)])
+            groups = [(day, key, [f for f in group if f is not selected]) for day, key, group in with_selected
+                      if any(f is selected for f in group) and len(group)>1]
+        else:
+            groups = [(day, key, group if day else [selected]) for day, key, group in groups
+                      if any(f is selected for f in group)]
     catalog={k:v for k,v in pds_technical_library._catalog(request).items()
              if v.get("part_number") and not v.get("catalog_archived") and v.get("item_type")!="service"}
-    warnings=[]; groups=defaultdict(list);parts={}; labor=[]; rows=[]
+    warnings=[]; parts={}; part_reports=defaultdict(list); labor=[]; labor_reports=[]; rows=[]
     for f in chosen:
         facts=invoice_source({"completion_forms":[f]})["openings"]
         summary=" ".join(text for entry in facts for text in entry["completed_work"])
@@ -111,9 +138,7 @@ def prepare(request,job,selection=None):
             notes=f.get("tech_notes") or f.get("work_performed") or "",parts=f.get("parts_used") or "",
             recommended=recommendation_text(f.get("recommendations") or f.get("additional_recommendations")),
             required=f.get("parts_required") or "",estimated_time=f.get("time_required") or ""))
-    for f in billing:
-        if not recommendation(f,job):groups[group_key(f)].append(f)
-    for (day,visit),group in sorted(groups.items()):
+    for day,visit,group in groups:
         label=day or "Undated"
         names={str(f.get("technician_name") or f.get("tech_name") or "").strip().casefold() for f in group}
         hours=[duration(f)[0] for f in group]; recorded=[v for v in hours if v is not None]
@@ -121,19 +146,18 @@ def prepare(request,job,selection=None):
         if any(duration(f)[1] for f in group):warnings.append(label+": recorded hours differ from clock times. Check the visit.")
         if None in hours or "" in names:warnings.append(label+": missing time or technician. Verify the visit before billing.")
         if not day:warnings.append("Undated forms need a service date before labor can be calculated.")
+        if visit is None:
+            warnings.append(label+": confirm which visit the unmatched report belongs to before adding its labor or parts.")
+            continue
         if day and recorded:
             labor.append(dict(date=day,visit=visit,hours=max(recorded),crew=len(names-{""})>1 or ("" in names and len(group)>1)))
-        reported=defaultdict(list); used=defaultdict(int)
-        for f in group:
-            stock,quantities,checks=form_parts(f,catalog)
-            warnings.extend(label+": "+msg for msg in checks)
-            for k,v in stock.items():used[k]+=v
-            for k,v in quantities.items():reported[k].append(v)
-        for k in used.keys()|reported.keys():
-            qty=used.get(k) or max(reported[k])
-            if len(reported[k])>1 or (used.get(k) and max(reported[k],default=0)>used[k]):
-                warnings.append(f"{label}: check overlapping reports of {catalog[k]['part_number']}. Draft quantity {qty}.")
-            parts[k]=parts.get(k,0)+qty
+            labor_reports.append([{"technician":str(f.get("technician_name") or f.get("tech_name") or ""),
+                                   "start":f.get("time_in") or "", "end":f.get("time_out") or "", "hours":value}
+                                  for f,value in zip(group,hours)])
+        quantities, evidence = visit_parts(group, catalog, label, warnings)
+        for part_id, quantity in quantities.items():
+            parts[part_id] = parts.get(part_id, 0) + quantity
+            part_reports[part_id].extend(evidence[part_id])
     priced=[]
     for k,qty in sorted(parts.items()):
         part=catalog[k]
@@ -145,8 +169,8 @@ def prepare(request,job,selection=None):
     photo_job=dict(job,completion_forms=chosen,recommendation_forms=[])
     media=[image for section in field_details(photo_job,photo_links=True) for image in section.get("images",[]) if image.get("url")]
     return dict(scope="Selected form" if selection else "All saved forms",days=len({r["day"] for r in rows if r["day"]}),
-                requested=job.get("description") or job.get("job_notes") or "",forms=rows,labor=labor,parts=priced,
-                billing_indices=[index for index,f in enumerate(forms) if any(f is selected for group in groups.values() for selected in group)],
+                requested=job.get("description") or job.get("job_notes") or "",forms=rows,labor=labor,labor_reports=labor_reports,parts=priced,part_reports=part_reports,
+                billing_indices=[index for index,f in enumerate(forms) if any(f is selected for _,key,group in groups if key is not None for selected in group)],
                 warnings=list(dict.fromkeys(warnings)),photos=media)
 
 

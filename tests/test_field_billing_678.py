@@ -30,7 +30,7 @@ def test_two_recommendations_saved_at_same_time():
     lobby = dict(created_at="2026-12-04T17:00:00Z", door_location="Lobby", recommendations="Replace the closer.")
     rear = dict(lobby, door_location="Rear exit", recommendations="Install a latch guard.")
     result = generate_description_from_data(dict(doc_type="estimate", recommendation_forms=[lobby, rear, lobby]))
-    assert result.count("Replace the closer.") == result.count("Install a latch guard.") == 1
+    assert result.lower().count("replace the closer.") == result.lower().count("install a latch guard.") == 1
     assert "Lobby" in result and "Rear exit" in result
 
 
@@ -90,7 +90,7 @@ def test_invoice_keeps_different_visits_in_order_and_skips_proposed_work():
     proposal = dict(first, form_kind="recommendation", tech_notes="Replaced the rear hinges.")
     doc = generate_description_from_data(dict(doc_type="invoice", status="Complete",
         completion_forms=[last, first, proposal, last]))
-    early, later = doc.split("Visit · 2026-12-03")
-    assert "Visit · 2026-12-01" in early and "leaking closer" in early
+    early, later = doc.split("Trip 2 · 2026-12-03")
+    assert "Trip 1 · 2026-12-01" in early and "leaking closer" in early
     assert "replaced" not in early.lower() and later.lower().count("replaced the closer") == 1
     assert "rear hinges" not in doc and doc.count("***** JOB COMPLETE *****") == 1

@@ -52,15 +52,16 @@ def test_independent_followup():
 def test_document_assignment_and_stale_status(office):
     req, job, _ = office
     store = req.app.state.calendar_store
-    store.update_job(job["id"], {"status":"Complete/Quote"})
-    command = work.DocumentWorkChange(kind="estimate", previous_owner="", previous_status="Complete/Quote", employee_id="alfredo")
+    from test_pds_document_followup_721 import accept_handoff
+    accept_handoff(store, job["id"], "invoice")
+    command = work.DocumentWorkChange(kind="estimate", previous_owner="", previous_status="Quote", employee_id="alfredo")
     assert work.change_document_work(job["id"], command, req)["ok"]
     current = store.get_job(job["id"])
-    assert dict(work.document_work(current)) == {"estimate":"Alfredo Lemus","invoice":""}
+    assert dict(work.document_work(current)) == {"estimate":"Alfredo Lemus"}
     with pytest.raises(HTTPException) as error:
         work.change_document_work(job["id"], command, req)
     assert error.value.status_code == 409
-    status = work.DocumentWorkChange(kind="invoice", previous_owner="", previous_status="Complete/Quote",status="Done")
+    status = work.DocumentWorkChange(kind="estimate", previous_owner="Alfredo Lemus", previous_status="Quote",status="Done")
     work.change_document_work(job["id"], status, req)
     assert not dict(work.document_work(store.get_job(job["id"])))
     req.state.auth_role="tech"

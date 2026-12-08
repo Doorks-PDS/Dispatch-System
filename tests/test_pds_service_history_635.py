@@ -138,6 +138,8 @@ def test_team_panel_uses_employee_role_and_real_backlog(ctx, monkeypatch):
     s.timecards_store=TimeCardsStore(s.data_dir)
     monkeypatch.setattr(paperwork,"office_today",lambda:date(2026,12,1))
     s.calendar_store.update_job(j["id"],{"assigned_employee_ids":["j","d"],"status":"Quote","quote_assigned_to":"Jason Office"})
+    from test_pds_document_followup_721 import accept_handoff
+    accept_handoff(s.calendar_store, j["id"], "invoice")
     groups={g["name"]:g["tasks"] for g in paperwork.team(req)["groups"]}
     assert {t["kind"] for t in groups["Jason Office"]}=={"form","estimate"}
     assert {t["kind"] for t in groups["Drew Hill"]}=={"form","timecard"}

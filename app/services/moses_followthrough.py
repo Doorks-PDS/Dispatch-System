@@ -118,23 +118,22 @@ def _pds_work(request):
     results = []
     for job in jobs:
         state = str(job.get('status') or '').strip().casefold()
-        queue = next((kind for kind, states in PDS_WORK.items() if state in states), None)
-        from app.services.pds_document_queue import settled
-        if queue in ('needs_quote','needs_invoice') and settled(job,'estimate' if queue=='needs_quote' else 'invoice'):
-            continue
-        if not queue:
-            continue
+        from app.services.pds_quote_followup import pending_documents
+        queues = ['needs_quote' if kind == 'estimate' else 'needs_invoice' for kind in pending_documents(job)]
+        if state in PDS_WORK["parts_on_order"]:
+            queues.append("parts_on_order")
         exact_id = str(job.get('id') or '')
         if not exact_id or len(exact_id) > 80:
             continue
-        results.append({'type': 'work', 'kind': queue, 'record_id': exact_id,
-                        'job_number': str(job.get('job_number') or '')[:80],
-                        'customer': str(job.get('customer') or '')[:100],
-                        'status': str(job.get('status') or '')[:40],
-                        'when': str(job.get('date') or '')[:40],
-                        'title': {'needs_quote': 'Needs estimate review',
-                                  'needs_invoice': 'Needs invoice review',
-                                  'parts_on_order': 'Parts require follow-up'}[queue]})
+        for queue in queues:
+            results.append({'type': 'work', 'kind': queue, 'record_id': exact_id,
+                            'job_number': str(job.get('job_number') or '')[:80],
+                            'customer': str(job.get('customer') or '')[:100],
+                            'status': str(job.get('status') or '')[:40],
+                            'when': str(job.get('date') or '')[:40],
+                            'title': {'needs_quote': 'Needs estimate review',
+                                      'needs_invoice': 'Needs invoice review',
+                                      'parts_on_order': 'Parts require follow-up'}[queue]})
     rank = {'needs_quote': 0, 'needs_invoice': 1, 'parts_on_order': 2}
     results.sort(key=lambda x: (rank[x['kind']], x['when'], x['job_number']))
     return {'available': True, 'count': len(results), 'items': results[:30],

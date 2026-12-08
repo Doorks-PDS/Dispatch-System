@@ -6,7 +6,7 @@ source records must be re-read by the PDS editor when a user opens a job.
 from __future__ import annotations
 from fastapi import HTTPException
 
-QUOTE_STATUSES = frozenset({'to be quoted', 'quote', 'complete/quote'})
+from app.services.pds_quote_followup import pending_documents
 SCOPE_KEYS = ('recommendations', 'additional_recommendations', 'parts_required', 'time_required')
 
 
@@ -63,7 +63,7 @@ def triage(request, *, limit=80):
         raise HTTPException(503, 'PDS job record format invalid')
     buckets = {key: [] for key in ('ready', 'review', 'missing')}
     for job in rows:
-        if str(job.get('status') or '').strip().casefold() not in QUOTE_STATUSES:
+        if "estimate" not in pending_documents(job):
             continue
         classification, reason, forms = _evaluate(job)
         row = {key: _clean(job.get(key)) for key in ('id','job_number','customer','date','status','address')}

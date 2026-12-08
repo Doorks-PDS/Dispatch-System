@@ -89,7 +89,11 @@ def brief(request):
             raise HTTPException(503, 'PDS CalendarStore currently unavailable') from exc
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise HTTPException(503, 'PDS job records are unavailable')
+        from app.services.pds_quote_followup import pending_documents
         queues = {name: _section(rows, statuses) for name, statuses in _PDS_QUEUES.items()}
+        for name, kind in (("needs_quote", "estimate"), ("needs_invoice", "invoice")):
+            pending = [row for row in rows if kind in pending_documents(row)]
+            queues[name] = {"count":len(pending), "examples":[_safe_row(r) for r in pending[:4]]}
         return {'workspace': platform, 'read_only': True, 'source': 'PDS CalendarStore',
                 'total_jobs': len(rows), 'queues': queues, 'records_changed': False}
 

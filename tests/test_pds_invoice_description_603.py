@@ -27,7 +27,7 @@ def test_fallback_is_past_tense_scope_without_names_visit_or_invented_outcomes()
                               'Recommend replacing the panic device next visit.', parts_used='LCN 4040XP'))
     before = deepcopy(data)
     result = invoice.invoice_fallback(data)
-    assert result == ('Invoice Includes - North entry aluminum door · Replacement\n\nDescription\n'
+    assert result == ('Invoice Includes - North entry aluminum door Replacement\n\n'
                       'Replaced the LCN 4040XP closer. Adjusted the closer sweep speed.')
     for excluded in ('Jordan', 'Technician', 'checked in', 'panic device', 'Tested', 'cleaned', 'JOB COMPLETE'):
         assert excluded not in result
@@ -118,7 +118,7 @@ def test_estimate_generation_stays_future_scope_and_recommendations():
           recommendations='Furnish and install a new closer.',ready_to_quote=True)]}
     result=documents.generate_description_from_data(data)
     assert result.startswith('Proposal Includes -')
-    assert 'Furnish and install a new closer.' in result
+    assert 'We are proposing to furnish and install a new closer.' in result
     assert 'Adjusted the closer.' not in result
     assert 'Please allow 1-3 weeks' in result
 
@@ -306,7 +306,7 @@ def test_http_pds_estimate_keeps_existing_ai_and_future_scope(http_client,monkey
     response=http_client.post('/documents/auto-description',json={
         'job_id':'job-1','doc_type':'estimate','completion_forms':[
             completion('Adjusted the closer.',recommendations='Furnish and install a new closer.',ready_to_quote=True)]})
-    assert response.status_code==200 and expected in response.json()['description']
+    assert response.status_code==200 and expected.lower() in response.json()['description'].lower()
     assert response.json()['ai_used'] is True and len(calls)==2
     assert 'only proposed-work paragraphs' in calls[0][0]
     assert 'Adjusted the closer.' not in calls[0][1]

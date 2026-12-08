@@ -31,7 +31,7 @@ def test_multiple_to_cc_approval_and_saved_pdf(tmp_path, monkeypatch):
     assert sent['state']=='sent'
     assert observed[0]['to']==['customer@example.com','ap@example.com']
     assert observed[0]['cc']==['manager@example.com','estimates@prioritydoors.com']
-    assert job['status']=='Quote Sent'
+    assert job['status']=='Quote' and job['sent_quote_number']==record['number']
     assert docmail.history(request,'estimate',record['number'])[0]['to_recipients']==['customer@example.com','ap@example.com']
 
 

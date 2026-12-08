@@ -8,6 +8,7 @@ retry a potentially accepted provider request.
 from __future__ import annotations
 
 from app.services.job_history import editor_fields
+from app.services.pds_quote_followup import chosen_document, combined_cycle
 import fcntl
 import hashlib
 import json
@@ -88,7 +89,6 @@ def _email_content(kind, number, customer, job):
             'template_version': EMAIL_TEMPLATE_VERSION}
 
 
-from app.services.pds_quote_followup import scope as recommendation_scope
 
 
 def _content_fingerprint(snapshot):
@@ -376,12 +376,10 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
         content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
     from app.services.pds_tax_report import tax_details
     tax_record = tax_details(doc, job)
-    key = recommendation_scope(job)
     followup = {}
-    if key and (key == 'status-followup' or key != job.get('quoted_recommendation_key') or job.get('invoice_quote_followup')):
-        followup['recommendation_key'] = key
-        if kind == 'estimate' and (recipients or {}).get('covers_followup') is True:
-            followup['covers_followup'] = True
+    cycle = combined_cycle(job, doc.get("created_at") or "") if not standalone else ""
+    if cycle and doc.get("invoice_purpose") != "materials_deposit":
+        followup["document_cycle"] = cycle
     if kind == 'invoice' and doc.get('invoice_purpose') == 'materials_deposit':
         followup['invoice_purpose'] = 'materials_deposit'
     return {**({'standalone':True, 'document_customer_id':customer_id or ''} if standalone else {}), **followup, **({'accounting_source_hash': desktop.source_hash('invoice', doc)} if kind == 'invoice' else {}),
@@ -634,42 +632,28 @@ def _sync_sent_document_status(request, snapshot):
     current = str(job.get('status') or '')
     if current.casefold() in ('cancelled', 'canceled'):
         return current
-    key = recommendation_scope(job)
-    pending = bool(key and (key == 'status-followup' or key != job.get('quoted_recommendation_key')))
-    flagged = job.get('invoice_quote_followup')
     updates = {}
     if kind == 'estimate':
-        covers = bool(key and snapshot.get('covers_followup') and key == snapshot.get('recommendation_key'))
-        target = 'Quote' if flagged and not covers else 'Quote Sent'
-        if covers:
-            updates['quoted_recommendation_key'] = key
-            if flagged:
-                updates.update(invoice_quote_followup='', invoice_quote_followup_at='')
-        if not str(job.get('sent_quote_number') or '').strip():
+        from app.services.pds_estimate_progress import progress
+        plan=progress(request,job_id)
+        if plan["tracked"] and (plan["sent"]<plan["required"] or snapshot["number"] not in plan["sent_by_id"].values()):
+            return current
+        if not job.get('sent_quote_number'):
             updates['sent_quote_number'] = snapshot['number']
+        target = current if current in ('Done', 'Complete', 'Quote', 'Complete/Quote') else 'Quote Sent'
     elif kind == 'invoice':
-        target = 'Quote' if flagged or pending else 'Done'
-        if target == 'Quote' and not flagged:
-            updates.update(invoice_quote_followup=snapshot['number'], invoice_quote_followup_at=_now())
+        target = current if current == 'Complete/Quote' else 'Done'
     else:
         return current
-    paired = current == 'Complete/Quote' or (current in ('Quote', 'Complete') and
-              (job.get('cq_estimate_sent') or job.get('cq_invoice_sent')))
-    if paired:
-        # A new Complete/Quote starts a new pair, even when this job has older receipts.
-        quote = '' if current == 'Complete/Quote' else job.get('cq_estimate_sent', '')
-        invoice = '' if current == 'Complete/Quote' else job.get('cq_invoice_sent') or job.get('invoice_quote_followup', '')
-        if kind == 'estimate':
-            quote = snapshot['number']
-        else:
-            invoice = snapshot['number']
-        updates.update(cq_estimate_sent=quote, cq_invoice_sent=invoice,
-                       invoice_quote_followup=invoice if not quote else '',
-                       invoice_quote_followup_at=_now() if invoice and not quote else '')
-        if quote:
-            updates['sent_quote_number'] = quote
-            if key: updates['quoted_recommendation_key'] = key
-        target = 'Done' if invoice and quote else ('Quote' if invoice else 'Complete')
+
+    chosen = chosen_document(job)
+    if chosen:
+        target = 'Done' if kind == chosen else current
+    elif snapshot.get("document_cycle"):
+        # A manual status decision made since this document was created takes precedence.
+        target = current
+    if kind=="estimate" and plan["tracked"] and plan["sent"]==plan["required"] and current=="Quote" and not chosen and not snapshot.get("document_cycle"):
+        target="Quote Sent"
     if target != current:
         updates['status'] = target
     if not updates:
@@ -793,6 +777,10 @@ def decide(request, proposal_id, approve):
                 calendar_path = getattr(request.app.state.calendar_store, 'path', None)
                 with file_transaction(calendar_path) if calendar_path else nullcontext():
                     job_status = _sync_sent_document_status(request, snap)
+                    cycle = snap.get("document_cycle")
+                    from app.services.pds_estimate_progress import pending
+                    if cycle and (snap["kind"]!="estimate" or not pending(request,snap["job_id"])) and job_status == "Complete/Quote" and combined_cycle(request.app.state.calendar_store.get_job(snap["job_id"])) == cycle and not _other_sent_in_cycle(rows, row):
+                        row["offer_followup"] = True
                 row['job_status'] = job_status
                 row['status_sync'] = 'verified'
             except Exception:
@@ -803,10 +791,53 @@ def decide(request, proposal_id, approve):
     result = {'state': 'sent', 'sent': True, 'provider_message_id': provider_id,
               'delivery_status': 'accepted_by_provider', 'status_sync': row['status_sync'],
               'job_status': row.get('job_status')}
+    if row.get("offer_followup"):
+        result["followup_offer"] = {"id":row["id"], "kind":snap["kind"], "job_number":snap["job_number"]}
     if snap['kind'] == 'invoice' and not row.get('resend_of'):
         from app.services.pds_sent_handoffs import after_send
         result['accounting_review'] = after_send(request, 'invoice', row)
     return result
+
+
+def _other_sent_in_cycle(rows, row):
+    snap = row["snapshot"]
+    return any(other.get("state") == "sent" and not other.get("resend_of")
+               and other.get("snapshot", {}).get("job_id") == snap["job_id"]
+               and other["snapshot"].get("document_cycle") == snap.get("document_cycle")
+               and other["snapshot"].get("kind") != snap["kind"] for other in rows)
+
+
+def choose_followup(request, proposal_id, accept):
+    _guard(request)
+    path = _file(request)
+    with _locked(path):
+        rows = _load(path)
+        row = next((r for r in rows if r.get("id") == proposal_id), None)
+        if not row or row.get("state") != "sent" or not row.get("offer_followup") or row.get("resend_of"):
+            raise HTTPException(409, "No follow-up is available for this email.")
+        snap = row["snapshot"]
+        _guard(request, snap["kind"])
+        if request.state.auth_role not in ("office", "office_admin") and row.get("decided_by") != _actor(request):
+            raise HTTPException(403, "Choose a follow-up only for an email you sent.")
+        if "followup_accepted" in row:
+            if row["followup_accepted"] != accept:
+                raise HTTPException(409, "This follow-up was already reviewed.")
+            return {"job_status":row.get("followup_status")}
+        if accept:
+            from app.services.pds_estimate_progress import pending
+            if snap["kind"]=="estimate" and pending(request,snap["job_id"]):
+                raise HTTPException(409,"More estimates are awaiting delivery.")
+            if _other_sent_in_cycle(rows, row):
+                raise HTTPException(409, "Both documents have already been emailed.")
+            try:
+                row["followup_status"] = request.app.state.calendar_store.choose_document_followup(
+                    snap["job_id"], snap["job_number"], snap["document_cycle"], proposal_id,
+                    snap["kind"], editor_fields(request))
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from error
+        row.update(followup_accepted=accept, followup_decided_by=_actor(request), followup_decided_at=_now())
+        _save(path, rows)
+        return {"job_status":row.get("followup_status")}
 
 
 def _delivery_events(request, provider_ids):

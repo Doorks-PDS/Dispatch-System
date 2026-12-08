@@ -61,30 +61,6 @@ def _strip_prefix(q: str) -> str:
     return s
 
 
-def _guess_location_reference(notes: str) -> str:
-    n = (notes or "").strip()
-    patterns = [
-        r"\b(main entrance|rear exit|front entrance|side entrance|side patio|shipping door|receiving door|lobby|er|icu|pharmacy)\b",
-        r"\b(door)\b.*?\b(\d+)\b",
-    ]
-    for pat in patterns:
-        m = re.search(pat, n, re.I)
-        if m:
-            return m.group(0).strip().title()
-    return "Door / Opening"
-
-
-def _service_label(notes: str) -> str:
-    t = (notes or "").lower()
-    if any(w in t for w in ["install", "furnish and install", "f&i", "replace", "retrofit"]):
-        return "Install / Replace"
-    if any(w in t for w in ["repair", "fix", "adjust", "troubleshoot"]):
-        return "Repair / Service"
-    if any(w in t for w in ["pm", "preventative", "preventive maintenance", "inspect", "tune"]):
-        return "Service / PM"
-    return "Repairs / Services"
-
-
 def _search_jobs_text(q: str) -> Optional[str]:
     jobs = _calendar().query_jobs(q=q, limit=10)
     if not jobs:
@@ -95,27 +71,6 @@ def _search_jobs_text(q: str) -> Optional[str]:
             f"- {j.get('job_number','')} | {j.get('status','')} | {j.get('customer','')} | {j.get('address','')} | {j.get('date_display') or j.get('date') or ''}"
         )
     return "\n".join(lines)
-
-
-def _deterministic_office_draft(mode: str, notes: str) -> str:
-    location = _guess_location_reference(notes)
-    label = _service_label(notes)
-    header = "Proposal Includes" if mode == "proposal" else "Invoice Includes"
-    body_bits = []
-    lower = notes.lower()
-    if "overhead concealed closer" in lower or "ohc" in lower:
-        body_bits.append("This proposal covers replacement of the existing overhead concealed closer at the referenced opening.")
-    elif "closer" in lower:
-        body_bits.append("This proposal covers replacement of the existing door closer at the referenced opening.")
-    elif any(w in lower for w in ["replace", "installation", "install"]):
-        body_bits.append("This proposal covers furnishing and installing the required material at the referenced opening.")
-    else:
-        body_bits.append("This proposal covers the required repair work at the referenced opening.")
-    if any(w in lower for w in ["remove", "cut", "trim"]):
-        body_bits.append("A crew will be required to complete the scope of work.")
-    if mode == "proposal":
-        return f"{header} – {location} {label}\n\n{' '.join(body_bits)}\n\n{DEFAULT_LEAD}\n{EXCLUDES_LINE}"
-    return f"{header} – {location} {label}\n\n{' '.join(body_bits)}\n\n********JOB COMPLETE*********"
 
 
 def moses_generate(q: str, attachments: Optional[List[Dict[str, Any]]] = None, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -156,34 +111,18 @@ def moses_generate(q: str, attachments: Optional[List[Dict[str, Any]]] = None, c
         )
         return {"mode": "chat", "text": (resp.choices[0].message.content or "").strip()}
 
-    deterministic = _deterministic_office_draft(mode, notes)
-    if not client:
-        return {"mode": mode, "text": deterministic}
-
-    system = (
-        "You are Moses, writing QuickBooks-ready proposal/invoice text for a commercial door company.\n"
-        "Follow the house format closely.\n"
-        "Keep the wording concise and field-usable.\n"
-        "Do not add markdown bullets.\n"
-        "Preserve the final lead-time / excludes line for proposals and job complete line for invoices.\n"
-        "Use the provided draft as the base and improve it without drifting from the format.\n"
-    )
-    user = {"q": q, "draft": deterministic, "attachments": attachments[:6], "context": context}
-    resp = client.chat.completions.create(
-        model=MOSES_MODEL,
-        temperature=0.15,
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
-        ],
-    )
-    text = (resp.choices[0].message.content or "").strip() or deterministic
-    if mode == "proposal":
-        if DEFAULT_LEAD not in text:
-            text = text.rstrip() + "\n\n" + DEFAULT_LEAD
-        if EXCLUDES_LINE not in text:
-            text = text.rstrip() + "\n" + EXCLUDES_LINE
-    else:
-        if "********JOB COMPLETE*********" not in text:
-            text = text.rstrip() + "\n\n********JOB COMPLETE*********"
+    from app.routers.documents import generate_description_from_data, _ai_document_description
+    kind = "estimate" if mode == "proposal" else "invoice"
+    source = {"tech_notes": notes}
+    if kind == "estimate" and not generate_description_from_data({"completion_forms":[source]}):
+        source = {"recommendations":notes} if re.match(r"^(?:furnish|install|replace|repair|provide|adjust|inspect)\b", notes, re.I) else source
+    data = {"doc_type":kind, "completion_forms":[source], "status":context.get("status","")}
+    text = generate_description_from_data(data)
+    if client:
+        try:
+            text = _ai_document_description(data) or text
+        except Exception:
+            pass
+    if not text:
+        text = "Enter the proposed work." if kind == "estimate" else "Enter the completed work."
     return {"mode": mode, "text": text}

@@ -439,34 +439,66 @@
       host.textContent=error.message;
       return ()=>{throw Error('Reopen the helper to load saved estimate drafts.');};
     }
-    let revision=data.revision, index=0;
+    let revision=data.revision, index=Math.max(0,data.rows.findIndex(row=>row.id===previous?.id)), tracked=!!data.progress?.tracked;
     const issued=data.issued||{}, rows=data.rows.length?data.rows:[fresh()];
     const tabs=node('div','','pds-estimate-tabs'),title=node('label','Scope','label'),scope=node('textarea','','input');
     const note=node('small','','hint'),add=node('button','+ Estimate','btn'),save=node('button','Save drafts','btn');
     scope.rows=3;title.append(scope);
     const suggest=node('button','Suggest scopes from forms','btn');
     for(const button of [add,save,suggest])button.type='button';
-    host.replaceChildren(tabs,title,add,save,suggest,note);
-    const sourceChanged=()=>{rows[index].form_id=forms[Number(source.value)]?.id||'';if(!source.value)rows[index].form_id='';};
+    const count=node('input','','input');count.type='number';count.min=1;count.max=50;
+    count.setAttribute('aria-label','Number of estimates required');
+    const set=node('button','Set count','btn');set.type='button';
+    const included=node('input');included.type='checkbox';
+    const inclusion=node('label','Include this estimate in the total');inclusion.prepend(included);
+    const progress=node('p','','hint');
+    const controls=node('div','','doc-estimate-count');controls.append(count,set);
+    const receipt=node('a','Open saved PDF');receipt.target='_blank';receipt.rel='noopener';
+    host.replaceChildren(controls,progress,tabs,title,inclusion,receipt,add,save,suggest,note);
+    function updateCount(){
+      const active=rows.filter(row=>row.included!==false),sent=active.filter(row=>data.progress?.sent_by_id?.[row.id]).length;
+      count.value=active.length;
+      progress.textContent=active.length>1?sent+' of '+active.length+' estimates sent · '+(active.length-sent)+' remaining':'';
+    }
+    included.onchange=()=>{
+      if(!included.checked && rows.filter(r=>r.included!==false).length===1){included.checked=true;note.textContent='Keep at least one estimate.';return;}
+      rows[index].included=included.checked;tracked=true;draw();
+    };
+    set.onclick=()=>{
+      const n=Number(count.value);
+      if(!Number.isInteger(n)||n<1||n>50){note.textContent='Choose 1 to 50 estimates.';return;}
+      while(rows.length<n)rows.push(fresh());
+      const priority=row=>row.included===false?4:data.progress?.sent_by_id?.[row.id]?0:issued[row.id]?1:2;
+      const keep=new Set([...rows].sort((a,b)=>priority(a)-priority(b)).slice(0,n).map(row=>row.id));
+      rows.forEach(row=>row.included=keep.has(row.id));tracked=true;draw();
+      persist().catch(e=>{note.textContent=e.message;});
+    };
+    const sourceChanged=()=>{rows[index].form_id=forms[Number(source.value.replace(/^idx:/,''))]?.id||'';if(!source.value)rows[index].form_id='';};
     source?.addEventListener('change',sourceChanged);
     function draw(){
       tabs.replaceChildren();
-      rows.forEach((r,i)=>{const tab=node('button',issued[r.id]||'Estimate '+(i+1),'btn');tab.type='button';
+      rows.forEach((r,i)=>{const tab=node('button',issued[r.id]||'Estimate '+(i+1),'btn');
+        if(r.included===false)tab.textContent+=' · Optional';
+        else if(data.progress?.sent_by_id?.[r.id])tab.textContent+=' · Sent';
+        else if(issued[r.id])tab.textContent+=' · Saved';tab.type='button';
         tab.setAttribute('aria-pressed',String(i===index));tab.onclick=()=>{index=i;draw();};tabs.append(tab);});
       scope.value=rows[index].text;scope.disabled=!!issued[rows[index].id];
       if(source && (rows[index].form_id||rows.length>1)){
-        const j=forms.findIndex(f=>f.id && f.id===rows[index].form_id);source.value=j<0?'':String(j);
+        const j=forms.findIndex(f=>f.id && f.id===rows[index].form_id);source.value=j<0?'':(source.querySelector('option[value^="idx:"]')?'idx:':'')+j;
       }
+      included.checked=rows[index].included!==false;inclusion.hidden=rows.length<=1;
+      receipt.hidden=!issued[rows[index].id];if(!receipt.hidden)receipt.href='/documents/download/'+encodeURIComponent(issued[rows[index].id]+'.pdf')+'?inline=1';
+      updateCount();
       add.disabled=rows.length>=50;suggest.hidden=!forms.length||rows.length<2||rows.length>12;
     }
     scope.oninput=()=>{rows[index].text=scope.value;note.textContent='';};
-    add.onclick=()=>{rows.push(fresh());index=rows.length-1;draw();scope.focus();};
+    add.onclick=()=>{tracked=true;rows.push(fresh());index=rows.length-1;draw();scope.focus();};
     let writing=false;
     async function persist(){
       if(writing)throw Error('Saving drafts. Try again when finished.');
       writing=true;save.disabled=true;
       try{const result=await api(path,{method:'PUT',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({revision,rows})});revision=result.revision;note.textContent='Drafts saved.';}
+        body:JSON.stringify({revision,rows,tracked})});revision=result.revision;data.progress=result.progress;updateCount();note.textContent='Drafts saved.';document.dispatchEvent(new Event('pds-estimate-plan-changed'));}
       finally{writing=false;save.disabled=false;}
     }
     save.onclick=()=>persist().catch(e=>{note.textContent=e.message;});
@@ -479,7 +511,8 @@
       const row=rows[index];
       if(issued[row.id])throw Error('Estimate '+issued[row.id]+' is already saved. Open it in Documents to edit.');
       if(!row.text.trim() && rows.length===1 && !row.editor)return null;
-      if(!row.text.trim() && !row.editor)throw Error('Enter the scope for this estimate.');
+      if(row.included===false)throw Error('Include this estimate before opening it.');
+      if(!row.text.trim() && !row.editor && !tracked)throw Error('Enter the scope for this estimate.');
       await persist();
       const j=forms.findIndex(f=>f.id && f.id===row.form_id);
       return {rows,index,sourceIndex:j<0?null:j,persist};

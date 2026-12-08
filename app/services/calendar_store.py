@@ -967,6 +967,24 @@ class CalendarStore:
         return job.get('status')
 
     @transactional
+    def choose_document_followup(self, job_id, number, cycle, proposal_id, kind, editor):
+        from app.services.pds_quote_followup import combined_cycle
+        data = self._load()
+        job = next((j for j in data["jobs"] if j.get("id") == job_id), None)
+        if not job or job.get("job_number") != number:
+            raise ValueError("Job changed.")
+        history = job.get("status_history") or []
+        if history and history[-1].get("document_email_id") == proposal_id:
+            return job["status"]
+        if not cycle or combined_cycle(job) != cycle:
+            raise ValueError("The job status has changed.")
+        target = {"invoice":"Quote", "estimate":"Complete"}[kind]
+        self._apply_job_update(data, job_id, {"status":target, **editor})
+        job["status_history"][-1]["document_email_id"] = proposal_id
+        self._save(data)
+        return target
+
+    @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()
@@ -1386,7 +1404,7 @@ class CalendarStore:
                 or str(payload.get("parts_required") or "").strip()
                 or str(payload.get("time_required") or "").strip()
             )
-            if j.get("kind") == "sales_lead" and has_recommendation and old_status in {"Sales Lead", "Dispatch", "Scheduled"}:
+            if not payload.get("status_update") and j.get("kind") == "sales_lead" and has_recommendation and old_status in {"Sales Lead", "Dispatch", "Scheduled"}:
                 j["status"] = "Quote"
             elif requested_kind == kind and status_update in STATUSES:
                 j["status"] = status_update
@@ -1517,7 +1535,7 @@ class CalendarStore:
 
                 old_status = str(j.get("status") or "")
 
-                if (j.get("kind") == "sales_lead" and old_status in {"Sales Lead", "Dispatch", "Scheduled"}
+                if (not payload.get("status_update") and j.get("kind") == "sales_lead" and old_status in {"Sales Lead", "Dispatch", "Scheduled"}
                     and (bool(f.get("ready_to_quote")) or str(f.get("recommendations") or "").strip()
                          or str(f.get("parts_required") or "").strip()
                          or str(f.get("time_required") or "").strip())):
@@ -1525,14 +1543,7 @@ class CalendarStore:
                     f["status_update"] = "Quote"
                 elif "status_update" in payload:
                     st = _normalize_status(payload.get("status_update"), str(j.get("status") or "Dispatch"))
-                    if j.get("kind") == "sales_lead" and (
-                        bool(f.get("ready_to_quote")) or str(f.get("recommendations") or "").strip()
-                        or str(f.get("parts_required") or "").strip()
-                        or str(f.get("time_required") or "").strip()
-                    ) and old_status in {"Sales Lead", "Dispatch", "Scheduled"}:
-                        j["status"] = "Quote"
-                        f["status_update"] = "Quote"
-                    elif st in STATUSES:
+                    if st in STATUSES and payload.get("status_update"):
                         j["status"] = st
                         f["status_update"] = st
 

@@ -6,6 +6,7 @@ from heapq import merge
 
 from app.services import pds_service_history as history
 from app.services.pds_visit_slot import scheduled_visits
+from app.services.pds_quote_followup import pending_documents
 
 _lock = threading.RLock()
 PAGE_SIZE = 100
@@ -22,8 +23,6 @@ def current_snapshot(request):
         groups = defaultdict(list)
         for job in rows:
             groups[job.get("status", "")].append(job)
-            if job.get("invoice_quote_followup") and job.get("status") not in ("Quote","Cancelled"):
-                groups["Quote"].append(job)
         # The store can migrate older jobs when reading. A concurrent writer must
         # invalidate this snapshot even if it finishes before the next request.
         saved = (signature, rows, dict(groups))
@@ -61,8 +60,7 @@ def card(job, *, board=False):
               "invoice_no", "po_number", "po_no", "quote_assigned_to", "qb_documents")
     item = {key: job[key] for key in fields if job.get(key)}
     if board:
-        if job.get("invoice_quote_followup"):
-            item["invoice_quote_followup"] = job["invoice_quote_followup"]
+        item["pending_documents"] = pending_documents(job)
         if job.get("status") in ("Complete", "Complete/Quote", "Done"):
             item["completion_forms"] = [
                 {key: form[key] for key in ("technician_name", "time_onsite_hours", "door_type") if key in form}
@@ -86,7 +84,7 @@ def board_page(request, status, page, include_assignments=False):
         keys = ("id","job_number","kind","status","quote_assigned_to","invoice_assigned_to",
                 "invoice_assignee","office_assigned_to","invoice_number")
         data["assignments"] = [
-            {k: job[k] for k in keys if k in job}
+            {**{k: job[k] for k in keys if k in job}, "pending_documents":pending_documents(job)}
             for group in ("Quote", "Complete/Quote", "Complete", "To Be Invoiced") for job in groups.get(group, ())
             if any(job.get(k) for k in ("quote_assigned_to","invoice_assigned_to","invoice_assignee","office_assigned_to"))]
     return data

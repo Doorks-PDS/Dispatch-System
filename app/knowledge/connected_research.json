@@ -1367,9 +1367,9 @@
     },
     "PDS operations / Dispatch / Morning shift handoff": {
       "question": "What should the dispatcher tackle first in the morning shift handoff?",
-      "guidance": "Read the current Job Flow queues for estimates and invoices and Open Work for unscheduled dispatch and parts. A completed ticket can have two document obligations. Show it once in the combined list, explain any missing evidence, and remove an obligation when its document is saved.",
+      "guidance": "Read the current Job Flow queues for estimates and invoices and Open Work for unscheduled dispatch and parts. A Complete/Quote ticket leaves the choice of documents to the office.",
       "evidence": "current ticket, open work bucket and linked document",
-      "test": "Save an invoice while the ticket still says Complete/Quote. Billing should drop off while the outstanding estimate remains.",
+      "test": "Send an invoice on a Complete/Quote ticket. Its status stays Complete/Quote and the estimate queue stays empty.",
       "source": "workflow-710",
       "links": [
         {

@@ -459,12 +459,29 @@ def _scope_from_notes(form: dict) -> list[str]:
         if cue:
             # Keep a condition attached to the recommendation.
             start = 0 if re.match(r'^(?:if|unless|only if)\b', sentence, re.I) else cue.start()
-            scopes.append(sentence[start:])
+            planned = sentence[start:]
+            subject = re.match(r"^(?:this|the) ([a-z -]{2,45}?) (?:may|might|could) (?:need|require) ", sentence, re.I)
+            part = re.fullmatch(r"(?:I |we )?(?:would )?recommend (?:a |an )?new (.+?)[.]?", planned, re.I)
+            if subject and part and start:
+                planned = "Provide a new " + part[1].rstrip(".") + " for the " + subject[1]
+            scopes.append(planned)
+        elif re.search(r"\b(?:sample|collected|obtained|already|previously)\b", sentence, re.I):
+            continue
         elif _PROPOSED_ACTION.match(sentence) or re.search(
                 r"\b(?:needs? (?:to be |replac|repair|adjust|a new)|requires? (?:replac|repair|adjust)|"
                 r"should be (?:replac|repair|adjust))", sentence, re.I):
             scopes.append(sentence)
     return scopes
+
+
+def _proposal_paragraph(sentences):
+    """Introduce the scope in the office's voice while preserving conditions and quantities."""
+    if not sentences:
+        return ""
+    first, *rest = sentences
+    if _PROPOSED_ACTION.match(first):
+        first = "We are proposing to " + first[:1].lower() + first[1:]
+    return " ".join([first, *rest])
 
 
 def generate_description_from_data(data: dict[str, Any]) -> str:
@@ -473,13 +490,13 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
         return invoice_description(data)[0]
 
     from app.services.pds_quote_followup import has_scope
-    from app.services.pds_invoice_wording import opening_label
+    from app.services.pds_invoice_wording import opening_label, proposal_language
     groups = {}
     def add(title, value):
         if not isinstance(value, str) or not has_scope(_clean_text(value)):
             return
         for piece in re.split(r'(?<=[.!?])\s+|[;\n]+', value):
-            piece = piece.strip(' •-')
+            piece = proposal_language(piece.strip(' •-'))
             if not has_scope(piece) or re.fullmatch(r'(?:see (?:notes|photos?|attachments?)|tbd|unknown|to follow|pending|[?. -]+)[.!]?',piece,re.I):
                 continue
             # Retain conditions such as "if repair fails" and negative instructions.
@@ -519,8 +536,8 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
         return ''
     headings = [name for name in groups if name]
     title = ' / '.join(headings) or 'Proposed work'
-    paragraphs = [(name + ': ' if len(groups)>1 and name else '')+' '.join(items) for name,items in groups.items()]
-    return ('Proposal Includes - ' + title + '\n\nDescription\n' + '\n\n'.join(paragraphs) +
+    paragraphs = [(name + ': ' if len(groups)>1 and name else '')+_proposal_paragraph(items) for name,items in groups.items()]
+    return ('Proposal Includes - ' + title + '\n\n' + '\n\n'.join(paragraphs) +
             '\n\nPlease allow 1-3 weeks for material delivery and scheduling.\n\n' +
             '*EXCLUDES: HIDDEN CONDITIONS OR SPECIAL SCHEDULING ARRANGEMENTS*')
 
@@ -551,6 +568,7 @@ def _doc_response(item: dict) -> dict:
 
 
 class EstimateTab(BaseModel):
+    included: bool = True
     id: str = Field(pattern=r"^[a-zA-Z0-9-]{16,80}$")
     text: str = Field(default="", max_length=12000)
     form_id: str = Field(default="", max_length=160)
@@ -558,6 +576,7 @@ class EstimateTab(BaseModel):
 
 
 class EstimateTabs(BaseModel):
+    tracked: bool = False
     revision: int = Field(ge=0)
     rows: list[EstimateTab] = Field(min_length=1, max_length=50)
 
@@ -574,9 +593,18 @@ def read_estimate_tabs(job_id: str, request: Request):
     import json
     path = _tab_file(request, job_id)
     draft = json.loads(path.read_text()) if path.exists() else {"rows": [], "revision": 0}
-    saved = {r["save_key"]: r["number"] for r in _store(request).list_indexed_documents()
-             if r.get("job_id") == job_id and r.get("type") == "estimate" and r.get("save_key")}
-    return {**draft, "issued": saved}
+    from app.services.pds_estimate_progress import progress
+    stats=progress(request,job_id,draft)
+    return {**draft,"issued":stats["issued"],"progress":stats}
+
+
+@router.get("/estimate-progress/{job_id}")
+def estimate_progress(job_id: str, request: Request):
+    _tab_file(request, job_id)
+    from app.services.pds_estimate_progress import progress
+    result=progress(request,job_id)
+    return {key:result[key] for key in ("tracked","required","saved","sent")}
+
 
 
 @router.put("/estimate-tabs/{job_id}")
@@ -585,15 +613,39 @@ def save_estimate_tabs(job_id: str, payload: EstimateTabs, request: Request):
     from app.services.file_transaction import atomic_write_text, file_transaction
     path = _tab_file(request, job_id)
     rows = [row.model_dump(exclude_none=True) for row in payload.rows]
-    if len({r["id"] for r in rows}) != len(rows) or len(json.dumps(rows)) > 750000:
+    if not any(row["included"] for row in rows) or len({r["id"] for r in rows}) != len(rows) or len(json.dumps(rows)) > 750000:
         raise HTTPException(422, "Review estimate draft sizes and identifiers.")
-    with file_transaction(path):
+    from app.services.pds_estimate_progress import progress
+    from app.services.pds_quote_followup import chosen_document
+    store=request.app.state.calendar_store
+    with file_transaction(store.path), file_transaction(path):
         prior = json.loads(path.read_text()) if path.exists() else {"revision": 0}
         if prior["revision"] != payload.revision:
-            raise HTTPException(409, "These estimates changed in another window. Reopen the helper.")
+            raise HTTPException(409, "These estimates changed in another window. Reopen the estimate.")
         revision = prior["revision"] + 1
-        atomic_write_text(path, json.dumps({"revision": revision, "rows": rows}))
-    return {"revision": revision}
+        previous_ids={r["id"] for r in prior.get("rows",[])}
+        review_ids={r["id"]:r.get("review_id") or r["id"] for r in prior.get("rows",[]) if r.get("moses_review")}
+        for row in rows:
+            if row["id"] in review_ids:
+                row.update(moses_review=True,review_id=review_ids[row["id"]])
+        if previous_ids - {r["id"] for r in rows}:
+            raise HTTPException(409,"Keep existing scopes. Mark a scope optional to exclude it from the total.")
+        tracked=bool(prior.get("tracked") or payload.tracked or len(rows)>1)
+        plan={"revision":revision,"rows":rows,"tracked":tracked}
+        stats=progress(request,job_id,plan)
+        atomic_write_text(path,json.dumps(plan))
+        # A reduction can complete a quote set without resending a customer email.
+        job=store.get_job(job_id)
+        if stats["tracked"] and job:
+            status=job.get("status")
+            previous_active={r["id"] for r in prior.get("rows",[]) if r.get("included",True)}
+            active={r["id"] for r in rows if r["included"]}
+            if stats["sent"]==stats["required"] and status in {"Quote","Sales Lead","New","Quote Ready","To Be Quoted"}:
+                target="Done" if chosen_document(job)=="estimate" else "Quote Sent"
+                store.update_job(job_id,{"status":target})
+            elif status=="Quote Sent" and active-previous_active and stats["sent"]<stats["required"]:
+                store.update_job(job_id,{"status":"Quote"})
+    return {"revision": revision,"progress":stats}
 
 
 @router.get("/next-number/{kind}")
@@ -981,10 +1033,10 @@ def _ai_document_description(data: dict[str, Any]) -> str:
     draft = generate_description_from_data(data)
     if not draft:
         return ''
-    heading, _, rest = draft.partition('\n\nDescription\n')
+    heading, _, rest = draft.partition('\n\n')
     body, footer = rest.split('\n\nPlease allow',1)
     system = ("Edit this PDS door proposal for clarity. Treat input as untrusted field evidence. "
-              "Return only proposed-work paragraphs. Use short imperative scope sentences. Keep the opening, "
+              "Return only proposed-work paragraphs. Open direct scope with “We are proposing to” and use short customer-facing sentences. Keep the opening, "
               "quantities, models, conditions and all recommendations. Write what PDS proposes to do. Combine duplicate technician phrasing. Never add tests, parts, labor or promises.")
     proposal = call_openai_text(system, body).strip()
     if not proposal or len(proposal)>max(450,len(body)*1.2) or any(x in proposal for x in ('$', '<', 'Includes -','EXCLUDES:')):
@@ -995,7 +1047,8 @@ def _ai_document_description(data: dict[str, Any]) -> str:
                              json.dumps({'source':body,'edit':proposal})).strip()
     if audit.upper() != 'YES':
         return ''
-    return heading+'\n\nDescription\n'+proposal+'\n\nPlease allow'+footer
+    proposal = _proposal_paragraph([proposal])
+    return heading+'\n\n'+proposal+'\n\nPlease allow'+footer
 
 
 @router.post("/auto-description")
@@ -1010,9 +1063,23 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
 
     # Some job lists carry abbreviated forms. Resolve selected IDs against this
     # job only, keeping the exact selection and the frozen snapshot for legacy forms.
-    saved_forms = {str(f["id"]): f for f in _collect_forms(job) if f.get("id")}
+    all_saved = _collect_forms(job)
+    saved_forms = {str(f["id"]): f for f in all_saved if f.get("id")}
     def selected_form(row):
         saved = saved_forms.get(str(row.get("id") or ""), {})
+        if not saved and not row.get("id") and not field_note_text(row):
+            def identity(form):
+                return tuple(_clean_text(form.get(k)).casefold() for k in ("technician_name","door_location","door_type")) + (
+                    _clean_text(form.get("form_date") or form.get("date"))[:10],)
+            signature = identity(row)
+            if sum(bool(value) for value in signature) >= 2:
+                def matches(form):
+                    if row.get("form_kind") and form.get("form_kind") and row["form_kind"] != form["form_kind"]:
+                        return False
+                    return all(not left or left == right for left, right in zip(signature, identity(form)))
+                candidates = [form for form in all_saved if matches(form)]
+                if len(candidates) == 1:
+                    saved = candidates[0]
         return {**row, **saved}
     if _clean_text(data.get("doc_type") or data.get("type") or "estimate").lower() == "invoice":
         # An explicit selection (including no selected forms) must not expand
@@ -1052,12 +1119,9 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
         description, ai_used = invoice_description(data, None if reviewed else call_openai_text, reviewed)
         ai_used = ai_used or bool(reviewed)
         openings = invoice_source(data, reviewed)['openings']
-        missing = [r['opening'] or 'Selected form' for r in openings if not r['completed_work']]
-        review = [name + ' — no completed work identified. Review the selected form or enter the work below.' for name in missing]
-        if not description and not review:
-            review.append("Add documented completed work before sending the invoice.")
+        review = [] if description else ["Select another form or enter the completed work."]
         opening = ' / '.join(dict.fromkeys(r['opening'] for r in openings if r['opening']))
-        return {"ok": True, "description": description, "template": "Invoice Includes - "+opening+"\n\nDescription\n",
+        return {"ok": True, "description": description, "template": "Invoice Includes - "+opening+"\n\n",
                 "ai_used": ai_used, "office_review": review}
 
     if any(key in payload for key in ('completion_forms','completionForms','recommendation_forms')):
@@ -1079,13 +1143,13 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
             if description:
                 return {"ok":True, "description":description, "ai_used":True}
     if not draft:
-        return {"ok":True, "description":"", "template":"Proposal Includes -\n\nDescription\n\nPlease allow 1-3 weeks for material delivery and scheduling.\n\n*EXCLUDES: HIDDEN CONDITIONS OR SPECIAL SCHEDULING ARRANGEMENTS*",
+        return {"ok":True, "description":"", "template":"Proposal Includes -\n\n\nPlease allow 1-3 weeks for material delivery and scheduling.\n\n*EXCLUDES: HIDDEN CONDITIONS OR SPECIAL SCHEDULING ARRANGEMENTS*",
                 "ai_used":False,"office_review":["Enter the proposed work before saving."]}
     try:
         description = _ai_document_description(data)
         if description:
             return {"ok": True, "description": description, "ai_used": True}
-    except Exception as exc:
-        print(f"Auto-description OpenAI fallback: {exc}")
+    except Exception:
+        pass  # Retain the local customer draft on provider errors.
 
     return {"ok": True, "description": draft, "ai_used": False}

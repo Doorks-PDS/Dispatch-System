@@ -1,4 +1,10 @@
 window.PdsDocumentBrief = (() => {
+  const displayTime=value=>{
+    const match=/^(\d{1,2}):(\d{2})$/.exec(value);
+    if(!match)return value;
+    const hour=Number(match[1]);
+    return (hour%12||12)+':'+match[2]+' '+(hour>=12?'PM':'AM');
+  };
   const el=(tag,text='')=>{const n=document.createElement(tag);n.textContent=text;return n;};
   const button=(text,run)=>{const b=el('button',text);b.type='button';b.className='btn';b.onclick=run;return b;};
   function mount(host,{job,forms,source,invoiceSource,kind,request,photos,openForm,manual}){
@@ -22,7 +28,7 @@ window.PdsDocumentBrief = (() => {
     host.append(status,billing,disclosure);
     function selection(){
       if(source.value==='')return null;
-      const index=Number(source.value),f=forms[index];
+      const index=Number(source.value.replace(/^idx:/,'')),f=forms[index];
       return f?{id:f.id||'',index,identity:[String(f.form_date||f.date||'').slice(0,10),f.technician_name||'',f.door_location||'']}:null;
     }
     function post(question=''){
@@ -33,9 +39,10 @@ window.PdsDocumentBrief = (() => {
       const independent=kind==='invoice' && !invoiceSource.value;
       billing.hidden=kind==='invoice' && !independent;
       using=independent && !!bill && toggle.checked;
-      manual(using ? bill.labor : [], serial);
+      manual(using ? bill.labor : [], serial, using ? bill.parts : []);
     }
     async function load(){
+      if(!host.isConnected)return;
       const rev=++serial;bill=null;sync();userHistory=[];history.replaceChildren();billing.replaceChildren();
       renderPaperwork=null;summary.textContent='Reading saved forms…';
       status.textContent=kind==='invoice' && !invoiceSource.value?'Checking reported labor and parts…':'';prompt.disabled=send.disabled=true;
@@ -76,13 +83,24 @@ window.PdsDocumentBrief = (() => {
           const lines=el('div');
           lines.className='doc-brief-lines';
           lines.append(el('strong','Labor by visit'));
-          for(const row of bill.labor)lines.append(el('div',row.date+' · '+(row.crew?'Crew':'Single technician')+' · '+row.hours+' hr'));
+          bill.labor.forEach((row,index)=>{
+            const item=el('article');item.className='doc-brief-visit';
+            item.append(el('strong',row.date+' · '+(row.crew?'Crew':'Single technician')+' · '+row.hours+' hr'));
+            for(const report of result.labor_reports?.[index]||[]){
+              const time=[displayTime(report.start),displayTime(report.end)].filter(Boolean).join(' – ');
+              item.append(el('small',[report.technician,time,report.hours==null?'':report.hours+' hr reported'].filter(Boolean).join(' · ')));
+            }
+            lines.append(item);
+          });
           if(!bill.labor.length)lines.append(el('small','No billable hours recorded.'));
           lines.append(el('strong','Catalog parts'));
           for(const part of bill.parts){
             const row=el('div');
             row.className='doc-reported-part';
             row.append(el('b',part.quantity+' × '+part.Item),el('span',part.Description||''));
+            for(const evidence of result.part_reports?.[part.id]||[]){
+              row.append(el('small',[evidence.day,evidence.technician,evidence.opening,evidence.source+' · '+evidence.quantity].filter(Boolean).join(' · ')));
+            }
             lines.append(row);
           }
           if(!count)lines.append(el('small','No catalog parts linked to this visit.'));

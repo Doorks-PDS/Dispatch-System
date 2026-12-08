@@ -118,10 +118,11 @@ def reminders(request: Request):
 
 
 def document_work(job):
-    status = job.get("status")
-    if status in {"Quote", "Complete/Quote", "To Be Quoted"}:
+    from app.services.pds_quote_followup import pending_documents
+    pending = pending_documents(job)
+    if "estimate" in pending:
         yield "estimate", job.get("quote_assigned_to")
-    if status in {"To Be Invoiced", "Complete", "Complete/Quote"} and not job.get("invoice_number") and job.get("kind") != "sales_lead":
+    if "invoice" in pending and job.get("kind") != "sales_lead":
         yield "invoice", job.get("invoice_assigned_to", job.get("invoice_assignee") or job.get("office_assigned_to"))
 
 

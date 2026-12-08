@@ -53,6 +53,15 @@ def propose(kind: str, number: str, request: Request, payload: Recipients | None
 def decide(proposal_id: str, payload: Approval, request: Request):
     return delivery.decide(request, proposal_id, payload.approve)
 
+class FollowupChoice(BaseModel):
+    accept: StrictBool
+
+
+@router.post('/proposals/{proposal_id}/followup')
+def choose_followup(proposal_id: str, payload: FollowupChoice, request: Request):
+    return delivery.choose_followup(request, proposal_id, payload.accept)
+
+
 @router.post('/proposals/{proposal_id}/resolve-unsent')
 def resolve_unsent(proposal_id: str, payload: UnsentReview, request: Request):
     return delivery.resolve_unsent(request, proposal_id, payload.fingerprint,

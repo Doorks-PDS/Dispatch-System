@@ -7,13 +7,13 @@ failed repair. The original forms remain unchanged; this is an editable draft.
 from __future__ import annotations
 
 import re
-from datetime import date
+from app.services.pds_field_visits import field_visits, service_day
 from typing import Any
 from app.services.pds_invoice_wording import field_language, opening_label, polished_copy
 
 
 _ACTION = re.compile(
-    r"\b(?:performed|carried out|completed (?:a |the )?(?:service|inspection|maintenance)|cycled|tensioned|tuned|torqued|flushed|lubed|removed|replaced|installed|repaired|adjusted|lubricated|tightened|secured|"
+    r"\b(?:collected|obtained|performed|carried out|completed (?:a |the )?(?:service|inspection|maintenance)|cycled|tensioned|tuned|torqued|flushed|lubed|removed|replaced|installed|repaired|adjusted|lubricated|tightened|secured|"
     r"cleaned|unlocked|freed|fastened|straightened|greased|oiled|recalibrated|refitted|mounted|spliced|soldered|wired|rewired|aligned|realigned|re-aligned|reset|reprogrammed|programmed|serviced|inspected|"
     r"diagnosed|tested|verified|confirmed|reconnected|connected|disconnected|"
     r"reattached|reinforced|welded|fabricated|measured|sealed|patched|balanced|"
@@ -48,7 +48,7 @@ _COMMUNICATION = re.compile(
     r"checked (?:in|out)|arrived|departed|left (?:the )?site|cleaned up)\b", re.I)
 _NARRATIVE_START = re.compile(
     r"^(?:(?:the )?customer\b|(?:the )?office\b|"
-    r"arrived\b|checked (?:in|out|with)\b|spoke\b|talked\b|met\b|called\b|"
+    r"(?:had to )?wait(?:ed)?\b|arrived\b|checked (?:in|out|with)\b|spoke\b|talked\b|met\b|called\b|"
     r"texted\b|emailed\b|discussed\b|told\b|drove\b|traveled\b|cleaned up\b)", re.I)
 _CONNECTOR = re.compile(r"\s+(?:and|but|then|after|before|while|when|as)\s+|,\s*", re.I)
 _TRAILING_JOIN = re.compile(r"\s+(?:and|but|also|then|as|we|I)\s*$", re.I)
@@ -225,7 +225,7 @@ def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
             else:
                 sentence = prefix
 
-        sentence = _trim_join(_deidentify(sentence, names))
+        sentence = re.sub(r"\s+(?:which|that)\s*$", "", _trim_join(_deidentify(sentence, names)), flags=re.I)
         if not sentence:
             continue
         # Preserve equipment subjects and the entire negated clause. Cutting
@@ -254,6 +254,37 @@ def _fact_sentences(raw: str, names: tuple[list[str], list[str]]) -> list[str]:
     return facts
 
 
+def _opening(form, data, names):
+    location = _first(form, ('door_location', 'doorLocation')) or _first(data, ('door_location', 'doorLocation'))
+    door_type = _first(form, ('door_type', 'doorType')) or _first(data, ('door_type', 'doorType'))
+    location = re.sub(r'\bdoor(?:[ ,]+door)+\b','door',location,flags=re.I)
+    if door_type.lower() == "door" and re.search(r"\bdoor\b", location, re.I):
+        door_type = ""
+    label = opening_label(location, door_type)
+    opening_id = _first(form, ('door_id','doorId'))
+    return _deidentify(" ".join(filter(None,(label,opening_id))), (names[0], []))
+
+
+def _fact_key(sentence):
+    text = re.sub(r"\blubed\b","lubricated",sentence.casefold())
+    text = re.sub(r"\b(?:the|a|an)\b", "", text)
+    text = re.sub(r"\bphoto[ -]eyes?\b",lambda m: "photo eyes" if m[0].endswith("s") else "photo eye",text)
+    return " ".join(text.strip(" .").split())
+
+
+def _combine_actions(facts):
+    # Remove an exact restatement of one completed action when a fuller report
+    # already includes it. Keep qualifiers, failures, and independent outcomes.
+    included = set()
+    for fact in facts:
+        if not _ACTION.match(fact) or _NEGATION.search(fact) or _PROPOSAL.search(fact):
+            continue
+        pieces = re.split(r",?\s+(?:and then|and|then)\s+", fact)
+        if len(pieces) > 1 and all(_ACTION.match(p) and len(p.split()) >= 2 for p in pieces):
+            included.update(_fact_key(piece) for piece in pieces)
+    return [fact for fact in facts if _fact_key(fact) not in included]
+
+
 def invoice_source(data: dict, reviewed: dict | None = None) -> dict:
     """Allowlisted completed-work clauses, without job notes, prices or staff."""
     names = _names(data)
@@ -271,20 +302,19 @@ def invoice_source(data: dict, reviewed: dict | None = None) -> dict:
             continue
         raw = field_note_text(form)
         facts = (reviewed or {}).get(id(form)) or _fact_sentences(field_language(raw), names)
-        location = _first(form, ('door_location', 'doorLocation')) or _first(data, ('door_location', 'doorLocation'))
-        door_type = _first(form, ('door_type', 'doorType')) or _first(data, ('door_type', 'doorType'))
-        opening_id = _first(form, ('door_id', 'doorId'))
-        location = re.sub(r'\bdoor(?:[ ,]+door)+\b','door',location,flags=re.I)
-        if door_type and (location.casefold().endswith(door_type.casefold()) or
-                          (door_type.casefold()=='door' and re.search(r'\bdoor\b',location,re.I))):
-            door_type=''
-        opening = _deidentify(' '.join(filter(None, (opening_label(location,door_type), opening_id))), (names[0], []))
+        opening = _opening(form, data, names)
         existing = next((row for row in records if row['opening'].casefold() == opening.casefold()), None)
         if existing is None:
-            records.append({'opening': opening, 'completed_work': facts})
-        else:
-            existing['completed_work'].extend(fact for fact in facts
-                if fact.casefold() not in {old.casefold() for old in existing['completed_work']})
+            existing = {'opening':opening, 'completed_work':[]}
+            records.append(existing)
+        known = {_fact_key(fact) for fact in existing['completed_work']}
+        for fact in facts:
+            key = _fact_key(fact)
+            if key not in known:
+                existing['completed_work'].append(fact)
+                known.add(key)
+    for record in records:
+        record["completed_work"] = _combine_actions(record["completed_work"])
     return {'document_type': 'invoice', 'openings': records}
 
 
@@ -300,8 +330,8 @@ def _job_complete(data: dict) -> bool:
         return False
     # Check the latest selected service day. Earlier visits may have documented
     # an outstanding repair that was subsequently completed.
-    last_day = max((_first(form, ('form_date', 'date'))[:10] for form in forms), default='')
-    latest = [form for form in forms if _first(form, ('form_date', 'date'))[:10] in ('', last_day)]
+    last_day = max((service_day(form) for form in forms), default='')
+    latest = [form for form in forms if service_day(form) in ('', last_day)]
     notes = '\n'.join(_first(form, _NOTE_KEYS) for form in latest)
     if _UNFINISHED.search(notes):
         return False
@@ -323,7 +353,8 @@ def _work_category(facts: list[str]) -> str:
         ('Repair', r'\b(?:repaired|reset|rehung|resecured|re-secured|patched|reassembled|reconnected)\b'),
         ('Adjustment', r'\b(?:adjusted|realigned|aligned|calibrated|balanced)\b'),
         ('Maintenance', r'\b(?:lubricated|serviced)\b'),
-        ('Inspection', r'\b(?:inspected|tested|measured|diagnosed|troubleshot)\b'),
+        ('Troubleshooting', r'\b(?:diagnosed|troubleshot|traced|isolated)\b'),
+        ('Inspection', r'\b(?:inspected|tested|measured)\b'),
     ):
         if re.search(pattern, actions, re.I):
             return label
@@ -335,20 +366,29 @@ def invoice_fallback(data: dict, source: dict | None = None) -> str:
     records = [r for r in source.get('openings', []) if r['completed_work']]
     if not records:
         return ''
-    titles = list(dict.fromkeys(row['opening'] for row in records if row['opening']))
-    headings = list(dict.fromkeys(' · '.join(filter(None, (row['opening'], _work_category(row['completed_work'])))) for row in records))
-    title = '\n'.join(headings)
+    category = _work_category([fact for row in records for fact in row["completed_work"]])
+    if category == "Repair":
+        category = "Repairs"
+    if len(records) == 1:
+        area = records[0]["opening"]
+    else:
+        types = {opening_label("", _first(f, ("door_type","doorType"))) for f in _forms(data)
+                 if _text(f.get("form_kind")).casefold() != "recommendation"}
+        area = next(iter(types)) if len(types) == 1 else "Door"
+    if area.casefold().endswith("automatic door") and category in {"Adjustment","Replacement"}:
+        category = "Repairs"
+    title = " ".join(filter(None, (area, category)))
     paragraphs = []
     for record in records:
         facts=record['completed_work']
         if any('placed it on sawhorses' in fact.lower() for fact in facts) and any('removed the rail' in fact.lower() for fact in facts):
             facts=[fact for fact in facts if fact.casefold().rstrip('.') != 'removed the door and started removing the rail']
         body = ' '.join(facts)
-        if len(titles) > 1 and record['opening']:
+        if len(records) > 1 and record['opening']:
             body = record['opening'] + ': ' + body
         if body not in paragraphs:
             paragraphs.append(body)
-    description = f'Invoice Includes - {title}\n\nDescription\n' + '\n\n'.join(paragraphs)
+    description = f'Invoice Includes - {title}\n\n' + '\n\n'.join(paragraphs)
     if _job_complete(data):
         description += '\n\n' + COMPLETION_MARKER
     return description
@@ -359,8 +399,33 @@ def _visit_intro(draft: str, data: dict, source: dict) -> str:
     forms = [f for f in _forms(data) if _text(f.get('form_kind')).lower() != 'recommendation']
     if not draft or not forms or len(records) != 1 or not records[0]['opening']:
         return draft
+    if len(forms) > 1:
+        heading, sep, body = draft.partition("\n\n")
+        people = {_first(f, _IDENTITY_KEYS).casefold() for f in forms} - {""}
+        if len(people) > 1 and _ACTION.match(body):
+            narrative, marker, footer = body.partition("\n\n"+COMPLETION_MARKER)
+            lines = []
+            can_join = False
+            for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z])", narrative):
+                if not _ACTION.match(sentence):
+                    lines.append(sentence)
+                    can_join = False
+                    continue
+                action = sentence[:1].lower() + sentence[1:]
+                if can_join and len(lines[-1]) + len(action) < 145:
+                    join = ", " if " and " in action else " and "
+                    lines[-1] = lines[-1].rstrip(".") + join + action
+                    can_join = False
+                else:
+                    lines.append(("They " if lines else "Technicians ") + action)
+                    can_join = " and " not in action
+            body = " ".join(lines) + marker + footer
+        return heading + sep + body
     if not any(_first(f, ('time_in','timeIn','time_on_site')) or
                re.search(r'\barrived (?:on ?site|at the)', _first(f, _NOTE_KEYS), re.I) for f in forms):
+        return draft
+    # A detailed scope should lead with the work itself, without a generic arrival sentence.
+    if sum(len(field_note_text(f).split()) for f in forms) > 85:
         return draft
     crew = len({name.casefold() for f in forms if (name := _first(f, _IDENTITY_KEYS))}) > 1 or data.get('crew') is True
     who = 'Technicians' if crew else 'The technician'
@@ -370,7 +435,7 @@ def _visit_intro(draft: str, data: dict, source: dict) -> str:
         area, side = opening.split(', ',1)
         if re.match(r'^(left|right)\b',side,re.I):
             opening = side + ' at the ' + area
-    heading, sep, body = draft.partition('\n\nDescription\n')
+    heading, sep, body = draft.partition('\n\n')
     narrative, marker, footer = body.partition('\n\n'+COMPLETION_MARKER)
     if re.match(r'(?:(?:the )?(?:service )?tech(?:nician)?s?|they|we) (?:arrived|were on site|was on site)\b', narrative, re.I):
         return draft
@@ -395,44 +460,56 @@ def _visit_intro(draft: str, data: dict, source: dict) -> str:
 def invoice_description(data: dict, wording_call=None, reviewed: dict | None = None) -> tuple[str, bool]:
     """Render an evidence-based draft, optionally polishing substantial field narratives."""
     source=invoice_source(data, reviewed)
-    draft=_visit_intro(invoice_fallback(data,source), data, source)
-    by_day = {}
-    for form in _forms(data):
-        if _text(form.get("form_kind")).casefold() == "recommendation":
-            continue
-        try:
-            day = date.fromisoformat(_first(form, ("form_date", "date"))[:10]).isoformat()
-        except ValueError:
-            day = ""
-        by_day.setdefault(day, []).append(form)
-    if draft and len(by_day) > 1 and any(by_day):
+    groups = field_visits([form for form in _forms(data) if _text(form.get("form_kind")).casefold() != "recommendation"])
+    if len(groups) > 1:
+        draft = invoice_fallback(data,source)
+        if not draft:
+            return "", False
         visits = []
-        for day in sorted(by_day, key=lambda value: (not value, value)):
-            selected = {**data, "completion_forms": by_day[day]}
+        used_ai = False
+        trip_count = 0
+        all_openings = {r["opening"] for r in source["openings"] if r["completed_work"]}
+        for day, visit, forms in groups:
+            selected = {**data, "completion_forms":forms}
             evidence = invoice_source(selected, reviewed)
-            wording = _visit_intro(invoice_fallback(selected, evidence), selected, evidence)
-            body = wording.partition("\n\nDescription\n")[2].removesuffix("\n\n" + COMPLETION_MARKER)
+            wording, used = _visit_description(selected, evidence, wording_call)
+            used_ai = used_ai or used
+            body = wording.partition("\n\n")[2].removesuffix("\n\n" + COMPLETION_MARKER)
             if body:
-                visits.append((f"Visit · {day}" if day else "Undated field report") + "\n" + body)
+                if day and visit is not None:
+                    trip_count += 1
+                    trip = f"Trip {trip_count} · {day}"
+                else:
+                    trip = f"Field report · {day}" if day else "Undated field report"
+                if len(all_openings) > 1:
+                    openings = [r["opening"] for r in evidence["openings"] if r["completed_work"]]
+                    if len(openings) == 1 and openings[0]:
+                        trip += " · " + openings[0]
+                visits.append(trip + "\n" + body)
         footer = "\n\n" + COMPLETION_MARKER if draft.endswith(COMPLETION_MARKER) else ""
-        return draft.partition("\n\nDescription\n")[0] + "\n\nDescription\n" + "\n\n".join(visits) + footer, False
+        return draft.partition("\n\n")[0] + "\n\n" + "\n\n".join(visits) + footer, used_ai
+    return _visit_description(data, source, wording_call)
+
+
+def _visit_description(data, source, wording_call):
+    draft = _visit_intro(invoice_fallback(data, source), data, source)
     if not draft or wording_call is None:
         return draft,False
     forms=[]
     names=_names(data)
     for f in _forms(data):
         if f.get("form_kind")=="recommendation":continue
-        text=field_note_text(f)
+        text=reviewable_notes(f)
         if text:
-            forms.append({"opening":opening_label(_text(f.get("door_location")),_text(f.get("door_type"))),
+            forms.append({"opening":_opening(f, data, names),
                           "notes":_deidentify(text,names)[:5000]})
     polished, used = polished_copy(source,forms,draft)
     if not used:
         return draft, False
     # The model supplies verified body copy only. Job metadata owns the heading and footer.
-    body = polished.partition('\n\nDescription\n')[2].strip()
+    body = polished.partition('\n\n')[2].strip()
     if not body or re.search(r'\bJOB COMPLETE(?:D)?\b', body, re.I):
         return draft, False
-    heading = draft.partition('\n\nDescription\n')[0]
+    heading = draft.partition('\n\n')[0]
     footer = '\n\n'+COMPLETION_MARKER if draft.endswith(COMPLETION_MARKER) else ''
-    return _visit_intro(heading+'\n\nDescription\n'+body+footer, data, source), True
+    return _visit_intro(heading+'\n\n'+body+footer, data, source), True

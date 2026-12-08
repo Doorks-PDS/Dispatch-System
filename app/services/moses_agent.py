@@ -1667,6 +1667,7 @@ def read_only_recovery(request, message: str, history: list[dict[str,str]]) -> s
         start=today-timedelta(days=today.weekday())
         end=start+timedelta(days=7)
         raw=calendar.all() if hasattr(calendar,'all') else calendar.list_jobs()
+        from app.services.pds_quote_followup import pending_documents
         week=[];needs_action=[]
         for job in raw:
             if not isinstance(job,dict):continue
@@ -1679,7 +1680,7 @@ def read_only_recovery(request, message: str, history: list[dict[str,str]]) -> s
                   'employee':str(job.get('planned_employee_name') or job.get('tech_name') or '')[:80],
                   'time':str(job.get('scheduled_time') or '')[:12]}
             if start.isoformat()<=date<end.isoformat() and len(week)<120:week.append(item)
-            if status in ('Dispatch','New','Quote','Complete/Quote','To Be Quoted') and len(needs_action)<80:
+            if (status in ('Dispatch','New') or pending_documents(job)) and len(needs_action)<80:
                 needs_action.append(item)
         context['week_start']=start.isoformat()
         context['week_jobs']=week

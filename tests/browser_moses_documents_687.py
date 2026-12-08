@@ -25,7 +25,9 @@ def check(base,chrome,screenshots):
             assert turn(scope)['standalone_'+kind]['customer']=='Alexandria Properties'
             p.locator('#workspaceMosesPanel').get_by_role('button',name='Open '+kind,exact=True).last.click()
             expect(p.locator('#doc_customer')).to_have_value('Alexandria Properties')
-            assert scope.rstrip('.') in p.locator('#doc_work').input_value()
+            text=p.locator('#doc_work').input_value()
+            assert text.startswith('Proposal Includes -' if kind=='estimate' else 'Invoice Includes -')
+            assert ('replace the side door closer' if kind=='estimate' else 'adjusted the main entry door') in text.lower()
             assert p.locator('#doc_type').input_value()==kind
         p.goto(base+'/ui');p.locator('#workspaceMosesBubble').click()
         assert 'supplier' in turn('Make me a PO for three bronze hinges.')['answer'].lower()

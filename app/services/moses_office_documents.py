@@ -1,5 +1,6 @@
 """Prepare reviewed working documents using the same evidence and builders as the office."""
 from app.services.pds_roles import may_purchase
+from app.services.pds_quote_followup import can_prepare_invoice
 import re
 
 from fastapi import HTTPException
@@ -116,8 +117,7 @@ def advance(request,t,message,job,commit):
     kind = t["kind"]
     handoff = kind == "purchase_order" and request.state.auth_role != "office_admin"
     if kind == "invoice" and request.state.auth_role in {"lead","hybrid","office"}:
-        from app.services.pds_document_queue import eligible
-        if not job or not eligible(job,kind):
+        if not can_prepare_invoice(job):
             t["finished"]=True
             return "Which completed job is ready to invoice?" if not job else f"Job #{job['job_number']} is still {job.get('status')}. Complete the visit before preparing the invoice."
         hours, ambiguous = spoken_labor(message)
@@ -135,8 +135,7 @@ def advance(request,t,message,job,commit):
     fields=t["fields"]
     location=f"{job['customer']} · #{job['job_number']}" if job else "Shop / van stock"
     if kind=="invoice":
-        from app.services.pds_document_queue import eligible
-        if not eligible(job,kind):
+        if not can_prepare_invoice(job):
             t["finished"]=True
             return f"Job #{job['job_number']} is {job.get('status') or 'open'}. Open its invoice draft when the ticket is ready for billing."
     request.state.moses_user_inputs = t["inputs"]

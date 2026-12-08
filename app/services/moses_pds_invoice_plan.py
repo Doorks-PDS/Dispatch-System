@@ -46,6 +46,9 @@ def _source(request,job_id):
     return job
 
 
+from app.services.pds_quote_followup import can_prepare_invoice, pending_documents
+
+
 def _snapshot(job):
     keys=('id','job_number','customer','status','date','address',
           'invoice_number','estimate_number','sent_quote_number')
@@ -66,7 +69,7 @@ def inspect(request,job_id):
     linked=[d for d in docs if isinstance(d,dict) and str(d.get('job_id') or '')==job_id]
     existing=[d for d in linked if str(d.get('type') or '').lower()=='invoice']
     has_invoice=bool(snap['invoice_number']) or bool(existing)
-    eligible=snap['status'].strip().casefold() in ('complete','complete/quote') and not has_invoice
+    eligible=can_prepare_invoice(job) and not has_invoice
     return {'workspace':'pds','job':snap,'source_hash':_hash(job),
             'existing_invoices':[str(d.get('number') or '')[:50] for d in existing],
             'ready_for_manual_review':eligible, 'official_invoice_created':False,
@@ -87,7 +90,7 @@ def prepare(request,limit=25):
         raise HTTPException(503,'PDS jobs unavailable')
     # Match the current dispatch statuses shown in the office invoice queue.
     candidates=[j for j in jobs if isinstance(j,dict) and
-                str(j.get('status') or '').strip().casefold() in ('complete','complete/quote')]
+                "invoice" in pending_documents(j)]
     candidates.sort(key=lambda x:(str(x.get('date') or ''),str(x.get('id') or '')))
     saved=[]
     with _connect(request) as db:

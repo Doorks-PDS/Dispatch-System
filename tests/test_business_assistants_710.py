@@ -106,6 +106,8 @@ def test_shift_to_ticket_to_document(ctx,opening):
     r,j=ctx
     store=r.app.state.calendar_store
     store.update_job(j["id"],{"status":"Complete","completion_forms":[{"tech_notes":"Aligned the entrance."}]})
+    from test_pds_document_followup_721 import accept_handoff
+    accept_handoff(store, j["id"], "estimate")
     send=office_chat(r)
     handoff=send(opening)
     assert handoff["ticket_view"]["cards"][0]["id"]==j["id"],handoff
@@ -141,18 +143,20 @@ def test_saved_document_is_not_offered_twice_and_interruption_keeps_draft(ctx):
     r,j=ctx
     store=r.app.state.calendar_store
     store.update_job(j["id"],{"status":"Complete/Quote","completion_forms":[{"tech_notes":"Adjusted closer."}]})
+    from test_pds_document_followup_721 import accept_handoff
+    accept_handoff(store, j["id"], "estimate")
     send=office_chat(r)
     assert "customer" in send("Create an invoice")["answer"]
     handoff=send("Give me the shift handoff")
     assert len(handoff["ticket_view"]["cards"])==1
-    assert "Invoices to prepare · 1" in handoff["answer"] and "Estimates to prepare · 1" in handoff["answer"]
+    assert "Invoices to prepare · 1" in handoff["answer"] and "Estimates to prepare · 0" in handoff["answer"]
     assert any(c["text"]=="resume invoice" for c in handoff["task_choices"])
     assert "Needs" not in send("Show me just invoices")["answer"]
     r.app.state.documents_store.create_pdf("invoice",dict(number="JS00710",customer=j["customer"],
         job_id=j["id"],job_number=j["job_number"],items=[dict(code="TEST",qty=1,rate=10,taxable=False)]))
     assert "Invoices to prepare · 0" in send("Show me just invoices")["answer"]
     queue=_pds_work_queue(r)["queues"]
-    assert queue["needs_invoice"]["count"]==0 and queue["needs_quote"]["count"]==1
+    assert queue["needs_invoice"]["count"]==0 and queue["needs_quote"]["count"]==0
     assert "invoice" in send("resume invoice")["answer"].casefold()
 
 

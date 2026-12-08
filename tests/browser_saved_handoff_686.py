@@ -22,9 +22,7 @@ def check(base, chrome, screenshots):
             for email in (False, True):
                 p.goto(base+'/ui')
                 p.get_by_role('button',name='Business Hub',exact=False).first.click()
-                p.get_by_text('Generator',exact=True).filter(visible=True).first.click()
-                p.locator('#newDocumentKind').select_option('invoice')
-                p.locator('#openDocBuilder').click()
+                p.locator("#pdsBusinessCards").get_by_role("button",name="New "+"invoice".replace("_"," "),exact=True).click()
                 p.locator('#doc_customer').fill('Billing Fixture')
                 p.locator('#doc_work').fill('Main entrance inspection.')
                 p.locator('#doc_completed_by').select_option(label='Office Tester')

@@ -374,6 +374,8 @@ def correspondence(request, t, m, job, commit):
                     + ". "
                     + str(r.get("message") or "Check its delivery history.")
                 )
+            if r.get("followup_offer"):
+                t["document_followup_offer"] = r["followup_offer"]
             return f"Resend accepted {d['number']} for {d['to']}. Provider receipt {r['provider_message_id']}."
         r = notify.decide(request, t["proposal"], True)
         return f"Resend accepted the update for {d['to']}. Provider receipt {r['provider_id']}."
@@ -579,9 +581,7 @@ def correspondence(request, t, m, job, commit):
         p=mail.propose(request,doc_type,number,recipients,service_note=note)["proposal"]
         t.update(proposal=p["id"],delivery_service="pdf")
         d.update(number=number,to=p["to"])
-        eligible=job.get("status") in ({"Quote","Complete/Quote","To Be Quoted"} if doc_type=="estimate" else {"Complete","Complete/Quote","To Be Invoiced"})
-        effect=("On provider acceptance, Job Flow moves to "+("Quote Sent." if doc_type=="estimate" else "Done.")) if eligible else ""
-        return review(t,"Email "+p["to"]+"\nCC: "+str(p.get("cc") or "none")+"\nAttachment: "+p["filename"]+"\n"+p["subject"]+"\n"+p["text"]+"\n"+effect+receipt_note)
+        return review(t,"Email "+p["to"]+"\nCC: "+str(p.get("cc") or "none")+"\nAttachment: "+p["filename"]+"\n"+p["subject"]+"\n"+p["text"]+receipt_note)
     if d["channel"]=="sms":
         p=sms.propose(request,job["id"],recipient,"Priority Door Systems: "+d["body"])["proposal"]
         t.update(proposal=p["id"],delivery_service="sms")

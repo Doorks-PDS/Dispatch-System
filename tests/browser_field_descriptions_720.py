@@ -36,13 +36,13 @@ def check(base, chrome, screenshots):
             page.locator("#navAllJobs").evaluate("button => button.click()")
             page.locator(".jobrow").filter(has_text=job["customer"]).first.click()
             page.locator(".drawer").last.get_by_role("button",name=kind.capitalize(),exact=True).click()
-            page.locator("#helper_source_form").select_option("0")
-            page.locator("#helper_continue").click()
+            page.locator("#doc_source_form").select_option("idx:0")
             body = page.locator("#doc_work")
             expect(body).to_have_value(re.compile(expected,re.I))
+            expect(body).not_to_have_value(re.compile(other,re.I))
             text = body.input_value()
             assert text.startswith("Invoice Includes -" if kind=="invoice" else "Proposal Includes -")
-            assert "\n\nDescription\n" in text
+            assert "\n\n" in text and "\nDescription\n" not in text
             assert other not in text.lower() and excluded not in text.lower()
             if kind=="invoice":
                 assert text.endswith("***** JOB COMPLETE *****")
