@@ -1,4 +1,5 @@
 """Run the save/download/portal handoff against a disposable application instance."""
+from browser_document_integrity_719 import open_blank_document
 from pathlib import Path
 import secrets
 
@@ -27,7 +28,7 @@ def check(base, chrome, screenshots):
         for attempt in range(2):
             page.goto(base+"/ui")
             page.get_by_role("button",name="Business Hub").first.click()
-            page.locator("#pdsBusinessCards").get_by_role("button",name="New "+"invoice".replace("_"," "),exact=True).click()
+            open_blank_document(page, "invoice")
             page.locator("#doc_customer").fill("Irvine Company")
             button = page.locator("#doc_save_email")
             expect(button).to_have_text("Save & Upload")

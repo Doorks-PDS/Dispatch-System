@@ -74,3 +74,22 @@
   .pds-data-center[data-tab="dashboard"] > .pds-data-center-month button span {display:none}
   .pds-data-center[data-tab="dashboard"] > .pds-data-center-month button {min-height:44px;width:44px}
 }
+
+.pds-tax .pds-tax-city {
+  margin: .75rem 0;
+  border: 1px solid #bed2c5;
+  border-left: 4px solid #5a8069;
+  border-radius: .65rem;
+}
+.pds-tax button.pds-tax-city, .pds-tax .pds-tax-city > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem 1rem;
+  padding: .9rem 1rem;
+  background: #f2f7f3;
+}
+.pds-tax .pds-tax-city strong {font-size:1.04rem}
+.pds-tax button.pds-tax-city {width:100%;justify-content:space-between;white-space:normal;text-align:left;height:auto;min-height:3.25rem}
+.pds-tax button.pds-tax-city:focus-visible {outline:2px solid #42694e;outline-offset:2px}
+.pds-tax .pds-tax-city article {margin:.65rem .8rem;padding:.65rem .8rem}

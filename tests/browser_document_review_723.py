@@ -1,0 +1,67 @@
+"""Verify status-board quick edits, real to-do lists and direct Business Hub entry points."""
+import re
+from playwright.sync_api import expect,sync_playwright
+from browser_document_integrity_719 import SERVER,TEST_PASSWORD,TEST_PIN
+from browser_moses_office_662 import run_fixture
+
+
+def check(base, chrome, screenshots):
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=chrome,args=["--no-sandbox"])
+        ctx=browser.new_context(viewport={"width":1380,"height":940})
+        api=ctx.request
+        assert api.post(base+"/auth/login",data={"username":"documentqa","password":TEST_PASSWORD}).ok
+        assert api.post(base+"/auth/login-pin",data={"pin":TEST_PIN}).ok
+        def ticket(customer,status,**fields):
+            new=api.post(base+"/calendar/jobs",data={"kind":"dispatch","customer":customer,"date":"2026-12-07"})
+            assert new.ok,new.text()
+            ident=new.json()["job"]["id"]
+            assert api.put(base+"/calendar/jobs/"+ident,data={"status":status,**fields}).ok
+            return ident
+        quote=ticket("North Lobby","Quote")
+        ticket("Shared Entrance","Complete/Quote",invoice_assigned_to="Document QA")
+        ticket("Office Review","Complete")
+        ticket("Closed Walkthrough","Done",quote_assigned_to="Document QA")
+        po=api.post(base+"/pds-purchase-orders",data={"data":{"vendor":"Fixture Hardware","status":"Draft"}})
+        assert po.ok,po.text()
+        page=ctx.new_page();page.set_default_timeout(6000);page.goto(base+"/ui")
+        def nav(selector):page.locator(selector).evaluate("b=>b.click()")
+        nav("#navJobFlow")
+        board=page.locator("#workspaceBody")
+        def status_tab(name):board.locator("button.navbtn").filter(has=page.locator("div>span",has_text=re.compile("^"+re.escape(name)+"$"))).first.click()
+        status_tab("Quote")
+        row=board.locator(".jobrow").filter(has_text="North Lobby")
+        row.get_by_role("button",name="Quick edit").click()
+        row.get_by_label("Quote assigned to").select_option(label="Document QA")
+        row.get_by_label("Quote number").fill("EXT-723")
+        row.get_by_role("button",name="Save",exact=True).click()
+        expect(row).to_contain_text("EXT-723")
+        fresh=api.get(base+"/calendar/jobs/"+quote).json()["job"]
+        assert fresh["quote_assigned_to"]=="Document QA" and fresh["status"]=="Quote"
+        status_tab("Complete/Quote")
+        row=board.locator(".jobrow").filter(has_text="Shared Entrance")
+        for label in ("Draft estimate","Draft invoice"):expect(row.get_by_role("button",name=label,exact=True)).to_be_visible()
+        expect(board.get_by_text("Flag specialty item",exact=True)).to_have_count(0)
+        board.get_by_role("button",name="Moses — Job Flow assistant").click()
+        moses=page.locator("#pdsMosesWorkQueue");expect(moses).to_contain_text("North Lobby")
+        moses.get_by_role("button",name=re.compile("^Invoices ")).click();expect(moses).to_contain_text("Shared Entrance")
+        moses.get_by_role("button",name=re.compile("^Purchase Orders ")).click();expect(moses).to_contain_text("Fixture Hardware")
+        moses.get_by_role("button",name=re.compile("^Close")).first.click()
+        nav("#navMyAssignments")
+        for label,customer in (("My Assigned Quotes","North Lobby"),("My Assigned Invoices","Shared Entrance"),("Office Invoices To Review","Office Review")):
+            heading=board.get_by_role("heading",name=re.compile("^"+label+" "))
+            expect(heading).to_be_visible()
+            expect(heading.locator("xpath=following-sibling::div[1]")).to_contain_text(customer)
+        expect(board).to_contain_text("Purchase Orders To Review")
+        expect(board).not_to_contain_text("Closed Walkthrough")
+        data=api.get(base+"/pds-scheduling/paperwork/team").json()
+        assert any(t["kind"]=="purchase_order" for g in data["groups"] for t in g["tasks"])
+        nav("#navEstimateInvoice")
+        hub=page.locator("#pdsBusinessCards")
+        for name in ("New estimate","New invoice","New purchase order"):expect(hub.get_by_role("button",name=name,exact=True)).to_have_count(0)
+        for name in ("Estimates","Invoices","Purchase Orders"):expect(hub.get_by_text(name,exact=True)).to_be_visible()
+        browser.close()
+        print("Verified office to-do lists, Moses queues, quick editing, both combined ticket actions and Business Hub.")
+
+if __name__=="__main__":
+    run_fixture(SERVER,check)

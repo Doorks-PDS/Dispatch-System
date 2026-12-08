@@ -1,4 +1,5 @@
 """Exercise document reminders and saved customer terms against temporary data."""
+from browser_document_integrity_719 import open_blank_document
 import secrets
 from playwright.sync_api import sync_playwright
 from browser_moses_office_662 import run_fixture
@@ -30,7 +31,7 @@ def check(base,chrome,screenshots):
             p.get_by_role('button',name='Business Hub',exact=False).first.click()
         def editor(kind):
             hub()
-            p.locator("#pdsBusinessCards").get_by_role("button",name="New "+kind.replace("_"," "),exact=True).click()
+            open_blank_document(p, kind)
             p.locator('#doc_customer').fill('Alexandria Properties')
         hub()
         p.get_by_text('Business Settings',exact=True).last.click()

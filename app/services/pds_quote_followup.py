@@ -50,17 +50,33 @@ def chosen_document(job):
     return None
 
 
-def pending_documents(job):
-    """Only an explicitly requested estimate or invoice belongs in its queue."""
+def invoice_owner(job):
+    return job.get("invoice_assigned_to") or job.get("invoice_assignee") or job.get("office_assigned_to") or ""
+
+
+def review_documents(job, *, saved_invoice=False, open_estimates=False):
+    """Documents the office can review for the ticket in its current status."""
     status = str(job.get("status") or "").strip().casefold().replace(" / ", "/")
     chosen = chosen_document(job)
     if chosen:
         return (chosen,)
-    if status == "to be quoted" and not job.get("sent_quote_number"):
-        return ("estimate",)
-    if status == "to be invoiced" and not job.get("invoice_number"):
-        return ("invoice",)
-    return ()
+    kinds = []
+    if status in {"quote", "complete/quote", "to be quoted"} and (not job.get("sent_quote_number") or open_estimates):
+        kinds.append("estimate")
+    if status in {"complete", "complete/quote", "to be invoiced"} and job.get("kind") != "sales_lead":
+        if saved_invoice or not (job.get("invoice_number") or job.get("invoice_no")):
+            kinds.append("invoice")
+    return tuple(kinds)
+
+
+def pending_documents(job):
+    """A named assignment or an accepted handoff is an actual to-do."""
+    review = review_documents(job)
+    status = str(job.get("status") or "").strip().casefold()
+    if chosen_document(job) or status in {"to be quoted", "to be invoiced"}:
+        return review
+    return tuple(kind for kind in review if
+                 (job.get("quote_assigned_to") if kind == "estimate" else invoice_owner(job)))
 
 
 def can_prepare_invoice(job):

@@ -220,7 +220,7 @@
     const trigger=button('☷ Pending team To-Dos',show);trigger.classList.add('pds-team-pending');card.append(trigger);
     const endpoint='/pds-scheduling/paperwork';
     const post=body=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const kind=t=>({form:t.form_kind==='recommendation'?'Recommendation form':'Completion form',timecard:'Time card',estimate:'Estimate',invoice:'Invoice',task:'Task'}[t.kind] || 'To-do');
+    const kind=t=>({form:t.form_kind==='recommendation'?'Recommendation form':'Completion form',timecard:'Time card',estimate:'Estimate',invoice:'Invoice',purchase_order:'Purchase order',task:'Task'}[t.kind] || 'To-do');
     let owners=[], statuses=[];
     async function read(){
       const data=await request(endpoint+'/team');
@@ -287,6 +287,7 @@
                     await refresh();
                   });
                 }
+                if(task.kind==='purchase_order')add('Open purchase order',()=>editors.purchaseOrder(task.po_id));
                 if(task.kind==='task'){
                   add('Edit task',()=>window.PDSCalendarTasks.edit(task,true,refresh));
                   add('Mark complete',async()=>{

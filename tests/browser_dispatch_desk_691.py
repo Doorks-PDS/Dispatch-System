@@ -33,6 +33,12 @@ def check(base,chrome,screenshots):
         page.get_by_label('Period',exact=True).select_option('all')
         tile=page.get_by_role('button',name='Projected tax on estimates',exact=False)
         expect(tile).to_contain_text('$8.00')
+        city=page.locator('.pds-tax button.pds-tax-city').filter(has_text='Vista').first
+        expect(city).to_be_visible()
+        assert city.evaluate("e=>parseFloat(getComputedStyle(e).borderLeftWidth)>=3 && e.getBoundingClientRect().height>=48")
+        city.click()
+        expect(page.locator('.drawer').last).to_contain_text('RE00691')
+        page.locator('.drawer').last.locator('.drawer-close').click()
         tile.click()
         drawer=page.locator('.drawer').last
         expect(drawer).to_contain_text('RE00691')

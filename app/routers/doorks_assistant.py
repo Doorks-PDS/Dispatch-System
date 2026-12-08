@@ -745,7 +745,7 @@ def _pds_work_queue(request):
         if document_work is None and group in {"needs_invoice","needs_quote"}:
             from app.services.pds_quote_followup import pending_documents
             kind = "invoice" if group == "needs_invoice" else "estimate"
-            matching = [j for j in matching if kind in pending_documents(j)]
+            matching = [j for j in jobs if isinstance(j, dict) and kind in pending_documents(j)]
         if document_work is not None and group in {"needs_invoice","needs_quote"}:
             matching = [j for j in jobs if isinstance(j,dict) and j.get("id") in document_work[group]]
         if group == 'open_jobs':

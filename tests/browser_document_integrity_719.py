@@ -10,6 +10,12 @@ TEST_PIN = str(secrets.randbelow(9000) + 1000)
 SERVER = FIXTURE_SERVER.replace("uvicorn.run", f"s.users_store.create_user(username='documentqa',name='Document QA',role='office_admin',active=True,email='documentqa@example.test',password={TEST_PASSWORD!r},pin={TEST_PIN!r})\nuvicorn.run")
 
 
+def open_blank_document(page, kind):
+    label = {"estimate":"Estimates", "invoice":"Invoices", "purchase_order":"Purchase Orders"}[kind]
+    page.locator("#pdsBusinessCards").get_by_text(label, exact=True).click()
+    page.locator("#upoNew" if kind == "purchase_order" else "#doc_new_button").click()
+
+
 def check(base, chrome, screenshots):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=chrome, args=['--no-sandbox'])

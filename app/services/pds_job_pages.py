@@ -6,7 +6,7 @@ from heapq import merge
 
 from app.services import pds_service_history as history
 from app.services.pds_visit_slot import scheduled_visits
-from app.services.pds_quote_followup import pending_documents
+from app.services.pds_quote_followup import invoice_owner, pending_documents, review_documents
 
 _lock = threading.RLock()
 PAGE_SIZE = 100
@@ -75,18 +75,46 @@ def card(job, *, board=False):
     return item
 
 
+def review_jobs(request, groups):
+    """Read existing paperwork across all board pages without changing tickets or billing status."""
+    from app.services import moses_pds_document_email as mail
+    from app.services.pds_estimate_progress import pending as awaiting_estimates
+
+    store = getattr(request.app.state, "documents_store", None)
+    documents = store.list_indexed_documents() if hasattr(store, "list_indexed_documents") else []
+    directory = getattr(request.app.state, "data_dir", None)
+    receipts = mail._load(mail._file(request)) if directory else []
+    delivered = {(s.get("job_id"), s.get("number")) for r in receipts
+                 if r.get("state") == "sent" and (s := r.get("snapshot") or {}).get("kind") == "invoice"}
+    saved = {(d.get("job_id"), d.get("number"), str(d.get("customer") or "").strip().casefold())
+             for d in documents if d.get("type") == "invoice" and d.get("invoice_purpose") != "materials_deposit"
+             and (d.get("job_id"), d.get("number")) not in delivered}
+    keys = ("id", "job_number", "customer", "address", "date", "kind", "status", "quote_assigned_to",
+            "estimate_number", "invoice_number", "parts_needed", "recommendations")
+    rows = []
+    for status in ("Quote", "To Be Quoted", "Complete/Quote", "Complete", "To Be Invoiced"):
+        for job in groups.get(status, ()):
+            if str(job.get("source") or "").upper().startswith("LEGACY"):
+                continue
+            number = job.get("invoice_number") or job.get("invoice_no")
+            unsent = (job.get("id"), number, str(job.get("customer") or "").strip().casefold()) in saved
+            more = (directory and job.get("sent_quote_number") and status in {"Quote", "Complete/Quote"}
+                    and awaiting_estimates(request, job["id"]))
+            kinds = review_documents(job, saved_invoice=unsent, open_estimates=bool(more))
+            if kinds:
+                rows.append({**{k:job[k] for k in keys if k in job}, "invoice_assigned_to":invoice_owner(job),
+                             "review_documents":kinds, "pending_documents":pending_documents(job)})
+    return rows
+
+
 def board_page(request, status, page, include_assignments=False):
     _, _, groups = current_snapshot(request)
     counts = {key: len(group) for key, group in groups.items()}
     rows, info = page_of(groups.get(status, []), page)
     data = dict(**info, counts=counts, jobs=[card(row, board=True) for row in rows])
     if include_assignments:
-        keys = ("id","job_number","kind","status","quote_assigned_to","invoice_assigned_to",
-                "invoice_assignee","office_assigned_to","invoice_number")
-        data["assignments"] = [
-            {**{k: job[k] for k in keys if k in job}, "pending_documents":pending_documents(job)}
-            for group in ("Quote", "Complete/Quote", "Complete", "To Be Invoiced") for job in groups.get(group, ())
-            if any(job.get(k) for k in ("quote_assigned_to","invoice_assigned_to","invoice_assignee","office_assigned_to"))]
+        data["assignments"] = [job for job in review_jobs(request, groups)
+                               if job.get("quote_assigned_to") or job.get("invoice_assigned_to")]
     return data
 
 

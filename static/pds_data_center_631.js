@@ -93,6 +93,7 @@ window.PdsSalesTax = (() => {
       }
       const panels=()=>{for(const detail of content.querySelectorAll(':scope > details')){
         const summary=detail.querySelector('summary');const trigger=el('button',null,'btn pds649-report-link');trigger.type='button';
+        if(detail.classList.contains('pds-tax-city'))trigger.classList.add('pds-tax-city');
         const title=summary.innerText||summary.textContent;trigger.append(...summary.childNodes);const fields=[...detail.children].filter(n=>n!==summary);
         trigger.onclick=()=>window.PDSOfficePanels(title,panel=>{panel.classList.add('pds-tax');panel.append(...fields);});detail.replaceWith(trigger);
       }};
@@ -105,7 +106,7 @@ window.PdsSalesTax = (() => {
         groups.get(key).push(r);
       }
       for(const city of data.cities) {
-        const details=el('details'), header=el('summary');
+        const details=el('details',null,'pds-tax-city'), header=el('summary');
         const rows=groups.get(JSON.stringify([city.city,city.rate,city.tax_exemption||""]))||[];
         header.append(el('strong',city.city+({tribal:" · Tribal exemption",government:" · Government exemption"}[city.tax_exemption]||"")+(city.rate!==''?' · '+city.rate+'%':'')),
                       el('span',money(city.invoice_tax)+' invoiced'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' estimated':'')+' · '+rows.length+(rows.length===1?' record':' records')));

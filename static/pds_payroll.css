@@ -43,3 +43,48 @@
 .rollup-tech:hover .jobrow-name,.rollup-link:hover span{text-decoration:underline}
 .rollup-detail .pay-line{align-items:flex-start}.rollup-detail .pay-line strong{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(min-width:760px){.pds-office-intake .pds-intake-top{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+.pay-person, .pay-day {
+  border: 1px solid #c1cfd9;
+  border-left: 4px solid #5e8299;
+  border-radius: 10px;
+  background: #fbfdff;
+}
+.pay-day .pay-source {
+  border: 1px solid #c9d9d1;
+  border-left: 3px solid #5b8874;
+  background: #f5faf7;
+  padding: .75rem;
+  margin-top: .65rem;
+}
+.pay-detail .pay-employee-link {
+  box-sizing: border-box;
+  padding: .8rem .95rem;
+  margin: .25rem 0;
+  border: 1px solid #c0cfd8;
+  border-left: 4px solid #587c94;
+  border-radius: 9px;
+  background: #f5f9fc;
+  align-items: center;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.rollup-detail .rollup-link {
+  border-color: #e0c8af;
+  border-left-color: #b66e32;
+  background: #fff9f2;
+}
+.pay-detail .pay-employee-link:hover, .pay-detail .pay-employee-link:focus-visible {
+  border-color: #496c81;
+  background: #eef4f7;
+}
+.pds-quote-quick-edit {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .65rem;
+  padding: .65rem 0;
+}
+.pds-quote-quick-edit label {display:grid;gap:.25rem;font-weight:650;max-width:100%}
+.pds-quote-quick-edit .input {width:100%;max-width:14rem;box-sizing:border-box}

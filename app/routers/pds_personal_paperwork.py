@@ -117,13 +117,70 @@ def reminders(request: Request):
     return {"items":pending(request,user,person,state(path),office_today())}
 
 
-def document_work(job):
-    from app.services.pds_quote_followup import pending_documents
-    pending = pending_documents(job)
+class QuoteQuickEdit(BaseModel):
+    previous_status: str = Field(max_length=80)
+    previous_owner: str = Field(max_length=240)
+    previous_number: str = Field(max_length=240)
+    employee_id: str | None = Field(default=None, max_length=160)
+    estimate_number: str | None = Field(default=None, max_length=240)
+    status: str | None = Field(default=None, max_length=80)
+
+
+@router.post("/jobs/{job_id}/quote")
+def edit_quote(job_id: str, data: QuoteQuickEdit, request: Request):
+    from app.routers.pds_scheduling import _people
+    from app.services.job_history import editor_fields
+    from app.services.pds_roles import require_job_author
+    _, role = _identity(request)
+    require_job_author(role)
+    changes = {}
+    if data.employee_id is not None:
+        name = ""
+        if data.employee_id:
+            roster = _people(request)
+            person = next((p for p in roster if p.get("id") == data.employee_id and
+                           p.get("role") in {"office_admin", "office", "hybrid", "lead"}), None)
+            if not person:
+                raise HTTPException(422, "Choose a current estimator.")
+            name = person["name"] if sum(p["name"].casefold() == person["name"].casefold() for p in roster) == 1 else person["id"]
+        changes["quote_assigned_to"] = name
+    if data.estimate_number is not None:
+        changes["estimate_number"] = data.estimate_number.strip()
+    if data.status is not None:
+        if data.status not in work_statuses():
+            raise HTTPException(422, "Choose a current job status.")
+        changes["status"] = data.status
+    store = request.app.state.calendar_store
+    with file_transaction(store.path):
+        job = store.get_job(job_id)
+        if not job:
+            raise HTTPException(404, "Job no longer exists.")
+        if (job.get("status") not in {"Quote", "Complete/Quote", "To Be Quoted"} or
+                (job.get("status"), job.get("quote_assigned_to") or "", job.get("estimate_number") or "") !=
+                (data.previous_status, data.previous_owner, data.previous_number)):
+            raise HTTPException(409, "The quote changed. Reopen Quick edit.")
+        if changes:
+            store.update_job(job_id, {**changes, **editor_fields(request)})
+    return {"ok": True}
+
+
+@router.get("/document-review")
+def document_review(request: Request):
+    from app.services.pds_job_pages import current_snapshot, review_jobs
+    from app.services.pds_roles import require_job_author
+    _, role = _identity(request)
+    require_job_author(role)
+    _, _, groups = current_snapshot(request)
+    return {"jobs": review_jobs(request, groups)}
+
+
+def document_work(job, review=None):
+    from app.services.pds_quote_followup import invoice_owner, pending_documents
+    pending = pending_documents(job) if review is None else review
     if "estimate" in pending:
         yield "estimate", job.get("quote_assigned_to")
     if "invoice" in pending and job.get("kind") != "sales_lead":
-        yield "invoice", job.get("invoice_assigned_to", job.get("invoice_assignee") or job.get("office_assigned_to"))
+        yield "invoice", invoice_owner(job)
 
 
 def work_statuses():
@@ -163,7 +220,9 @@ def change_document_work(job_id: str, data: DocumentWorkChange, request: Request
         job = store.get_job(job_id)
         if not job:
             raise HTTPException(404, "Job no longer exists.")
-        owners = dict(document_work(job))
+        from app.services.pds_job_pages import review_jobs
+        current = review_jobs(request, {job["status"]: [job]})
+        owners = dict(document_work(job, current[0]["review_documents"] if current else ()))
         if data.kind not in owners or job.get("status") != data.previous_status or (owners[data.kind] or "") != data.previous_owner:
             raise HTTPException(409, "This to-do changed. Reopen the list to review it.")
         store.update_job(job_id, {**changes, **editor_fields(request)})
@@ -184,10 +243,17 @@ def team(request: Request):
     snapshot = {"jobs":jobs}
     tasks = {p["id"]: pending(request, users.get(p.get("login_user_id"),{}), p, ledger, today, snapshot)
              for p in people}
+    from app.services.pds_job_pages import review_jobs
+    from collections import defaultdict
+    by_status = defaultdict(list)
+    for job in jobs:
+        by_status[job.get("status")].append(job)
+    review = {job["id"]: job["review_documents"] for job in review_jobs(request, by_status)}
     shared = []
+    office_invoices = []
     for job in jobs:
         status = job.get("status")
-        for kind, assignee in document_work(job):
+        for kind, assignee in document_work(job, review.get(job.get("id"), ())):
             key = str(assignee or "").strip().casefold()
             matches = [p for p in people if key and key in {p["id"].casefold(), p["name"].casefold(),
                        p["name"].split()[0].casefold(), "".join(w[0] for w in p["name"].split()).casefold()}]
@@ -195,11 +261,25 @@ def team(request: Request):
                         status=status, owner=assignee or "", address=job.get("address"),
                         description=(job.get("description") or job.get("job_notes") or "")[:240],
                         reference=job.get("estimate_number" if kind == "estimate" else "invoice_number"))
-            (tasks[matches[0]["id"]] if len(matches)==1 else shared).append(task)
+            if len(matches) == 1:
+                tasks[matches[0]["id"]].append(task)
+            elif kind == "invoice" and status == "Complete" and not assignee:
+                office_invoices.append(task)
+            else:
+                shared.append(task)
     for row in errands.listing(request)["items"]:
         group=tasks.get(row["employee_id"],shared)
         group.append({**row,"kind":"task","customer":row["title"]})
     groups = [{"employee_id":p["id"],"name":p["name"],"tasks":tasks[p["id"]]} for p in people if tasks[p["id"]]]
+    if office_invoices:
+        groups.append({"employee_id":"__office_invoice_review", "name":"Office invoices to review", "tasks":office_invoices})
+    from app.routers import pds_purchase_orders
+    order_path, _ = pds_purchase_orders._paths(request, create=False)
+    order_tasks = [dict(kind="purchase_order", po_id=po["id"], number=po.get("po_number"),
+                        customer=po.get("vendor") or po.get("customer"), date=po.get("date"), job_id=po.get("job_id"))
+                   for po in pds_purchase_orders._read(order_path, []) if po.get("status") == "Draft" and po.get("id")]
+    if order_tasks:
+        groups.append({"employee_id":"__purchase_order_review", "name":"Purchase orders to review", "tasks":order_tasks})
     return {"date":today.isoformat(),"groups":sorted(groups,key=lambda row:row["name"]),"shared":shared,
             "owners":[{"id":p["id"],"name":p["name"]} for p in people], "statuses":work_statuses()}
 

@@ -140,6 +140,9 @@ def check(base, chrome, screenshots):
             roll.get_by_role('button',name=re.compile('^'+label)).click()
             drawer=page.locator('.rollup-detail').last
             if label=='Roll Up jobs':
+                ticket=drawer.get_by_role('button',name=re.compile('Sample Warehouse'))
+                expect(ticket).to_be_visible()
+                assert ticket.evaluate("e=>parseFloat(getComputedStyle(e).borderLeftWidth)>=3 && getComputedStyle(e).borderTopStyle==='solid'")
                 drawer.get_by_role('button',name=re.compile('Sample Warehouse')).click()
                 expect(page.locator('.rollup-detail').last.get_by_role('button',name=re.compile('Open dispatch ticket'))).to_be_visible()
                 close()

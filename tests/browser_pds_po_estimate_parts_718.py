@@ -1,4 +1,5 @@
 """Purchase from an approved estimate and build lines in-place on a disposable PDS job."""
+from browser_document_integrity_719 import open_blank_document
 import json
 from playwright.sync_api import expect, sync_playwright
 from browser_moses_office_662 import FIXTURE_SERVER, run_fixture
@@ -117,7 +118,7 @@ def check(base, chrome, screenshots):
             p.reload(wait_until='domcontentloaded')
             p.locator('#workspaceMosesBubble').wait_for()
             nav('#navEstimateInvoice')
-            p.locator("#pdsBusinessCards").get_by_role("button",name="New "+kind.replace("_"," "),exact=True).click()
+            open_blank_document(p, kind)
             expect(p.locator('#part_lookup')).to_be_visible()
             p.locator('#part_lookup_new').click()
             new=p.get_by_role('dialog',name='✨ New Part or Service')

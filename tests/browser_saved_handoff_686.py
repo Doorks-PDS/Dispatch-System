@@ -1,4 +1,5 @@
 """Exercise Save and Save & Email with separate local office and administrator sessions."""
+from browser_document_integrity_719 import open_blank_document
 from browser_billing_workflow_677 import SERVER, SETUP
 from browser_moses_office_662 import run_fixture
 from playwright.sync_api import sync_playwright, expect
@@ -22,7 +23,7 @@ def check(base, chrome, screenshots):
             for email in (False, True):
                 p.goto(base+'/ui')
                 p.get_by_role('button',name='Business Hub',exact=False).first.click()
-                p.locator("#pdsBusinessCards").get_by_role("button",name="New "+"invoice".replace("_"," "),exact=True).click()
+                open_blank_document(p, "invoice")
                 p.locator('#doc_customer').fill('Billing Fixture')
                 p.locator('#doc_work').fill('Main entrance inspection.')
                 p.locator('#doc_completed_by').select_option(label='Office Tester')

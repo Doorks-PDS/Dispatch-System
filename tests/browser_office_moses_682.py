@@ -1,4 +1,5 @@
 """Exercise ordinary typed office conversations, the customer drawer, and outbound PDFs locally."""
+from browser_document_integrity_719 import open_blank_document
 import base64
 import json
 import subprocess
@@ -79,7 +80,7 @@ def check(base,chrome,screenshots):
         p.on('dialog',lambda d:d.accept())
         for kind in ('invoice','estimate'):
             p.goto(base+'/ui');p.get_by_role('button',name='Business Hub',exact=False).first.click()
-            p.locator("#pdsBusinessCards").get_by_role("button",name="New "+kind.replace("_"," "),exact=True).click()
+            open_blank_document(p, kind)
             p.locator('#doc_customer').fill('Billing Fixture');p.locator('#doc_work').fill('Main entrance inspection.')
             p.locator('#doc_completed_by').select_option(label='Office Tester')
             p.locator('#doc_tax_rate_select').select_option('7.75');p.locator('#doc_terms').select_option('Net 30')
