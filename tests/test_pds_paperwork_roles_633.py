@@ -263,7 +263,7 @@ def test_weekend_timecards_are_voluntary_and_friday_carries_to_monday(office, mo
         monkeypatch.setattr(work, 'office_today', lambda: date(2026, 12, day))
         return {t['date'] for t in work.reminders(req)['items'] if t['kind']=='timecard'}
     assert '2026-12-03' in reminders(4)
-    assert reminders(5) == reminders(6) == {'2026-12-03','2026-12-04'}
+    assert reminders(5) == reminders(6) == {'2026-12-03'}
     assert {'2026-12-05','2026-12-06'}.isdisjoint(reminders(7))
     assert '2026-12-04' in reminders(7)
     timecards.create_timecard(req,timecards.TimeCardCreate(

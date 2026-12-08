@@ -280,7 +280,9 @@ def test_owner_can_correct_restore_and_back_out_of_handoff(req, monkeypatch, bus
     assert "Which connected project" in send("Hand this off")["answer"]
     send("Go back one step")
     assert not history(req, thread)["business_design"]["choosing"]
-    restore = send("Undo the last change")["answer"]
+    readback = send("Can you remind me what we decided?")["answer"]
+    assert "payroll register with effective dates" in readback
+    restore = send("Actually, scratch that last change.")["answer"]
     assert initial in restore and "payroll register" not in restore
     assert history(req, thread)["business_design"]["requirements"] == [start, initial]
     send("Scratch that")

@@ -76,9 +76,14 @@ EDIT_FIELD = re.compile(r"(?:^|[,;]\s*|\s+and\s+)(?:(?:actually|sorry|correction
                         r"(?:(?:change|set|update|correct)\s+)?(?:the |our |their )?("+EDIT_LABEL+r")"
                         r"\s+(?:is(?: now)?|should be|to|will be)\s+", re.I)
 
-REVISIT = re.compile(r"(?:(?:wait|actually|sorry|no|please)[, ]+)*(?:(?:can|could) we )?(?:go back to|revisit|correct|change) (?:the |that )?(address|jobsite address|customer name|contact|phone|email|job description)[?.! ]*", re.I)
-REVISIT_FIELDS = {"address":"address", "jobsite address":"address", "customer name":"customer", "contact":"contact",
-                  "phone":"phone", "email":"email", "job description":"job_notes"}
+REVISIT_FIELDS = {"address":"address", "jobsite address":"address", "customer name":"customer",
+                  "contact":"contact", "contact name":"contact", "phone":"phone", "phone number":"phone",
+                  "email":"email", "job description":"job_notes"}
+REVISIT = re.compile(
+    r"(?:(?:hang on|hold on|wait|actually|sorry|no|please)[, ]+)*"
+    r"(?:(?:(?:can|could) (?:we|I|you) )?(?:go back to|revisit|correct|change) (?:the |that |my )?"
+    r"|(?:that(?:['’]s| is)|I (?:gave you|entered)) the wrong )"
+    r"(" + "|".join(REVISIT_FIELDS) + r")[?.! ]*", re.I)
 
 
 def correction(message):

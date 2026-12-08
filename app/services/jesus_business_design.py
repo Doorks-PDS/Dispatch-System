@@ -20,7 +20,16 @@ HANDOFF = re.compile(r"^(?:(?:okay|yes|please|go ahead and)[, ]+)*(?:hand (?:it|
                      r"build (?:it|this|that)(?: now)?|start (?:the )?build)"
                      r"(?: (?:to|for|in|on) (?:project )?([\w-]+))?[.!? ]*$",re.I)
 # Corrections apply to the latest edit in this private project brief.
-BACK = re.compile(r"(?:please )?(?:go back(?: one step)?|back up(?: one step)?|undo (?:that|the last (?:edit|change|requirement))|scratch (?:that|the last (?:edit|change)))[.!? ]*", re.I)
+BACK = re.compile(
+    r"(?:(?:actually|wait|sorry|please|hold on)[, ]+)*(?:(?:can|could) (?:we|you) )?"
+    r"(?:go back(?: one step)?|back up(?: one step)?|(?:undo|scratch) (?:just )?"
+    r"(?:that|(?:that|the|my) last (?:edit|change|requirement)))"
+    r"(?:,? please)?[.!? ]*", re.I)
+RECAP = re.compile(
+    r"(?:(?:can|could) you )?(?:remind me (?:what we (?:decided|agreed on)|where we left off)|"
+    r"show (?:me )?the (?:brief|plan)|where (?:did we leave off|were we with (?:this|the) plan)|"
+    r"recap the plan|read it back|what (?:have we|did we) decide(?:d)?)[.!? ]*", re.I)
+
 RESTATE = re.compile(r"^(?:(?:wait|sorry|actually|no|nope)[, ]+)*(?:I (?:actually )?meant(?: to say)?|what I meant was)[,: ]+(.+)", re.I | re.S)
 BUILD_CHECKS = (
     (r"document|invoice|quot(?:e|ing)|numbering", "Open two drafts, discard one and save the other. Reopen the saved document and verify its identity and number. Retry the save and check for duplicates."),
@@ -108,7 +117,10 @@ def handle(request, payload):
         updated = dict(brief, requirements=requirements, reversals=reversals, choosing=False, awaiting_workflow=False)
         updated["design"] = compose(updated)
         request.state.business_design = updated
-        return "I removed the last requirement.\n\n"+document(updated)
+        action = "I restored your previous requirement." if replaced is not None else "I removed the last requirement."
+        return action+"\n\n"+document(updated)
+    if brief and RECAP.fullmatch(text):
+        return document(brief)
     if brief and (HANDOFF.fullmatch(text) or brief.get("choosing")):
         match = HANDOFF.fullmatch(text)
         requested = (match[1] or "").casefold() if match else re.sub(r"^(?:use |for )?(?:project )?","",norm)
@@ -126,8 +138,6 @@ def handle(request, payload):
                 "Respect later corrections and include its acceptance tests.", project=requested,draft=draft)
             request.state.business_design = dict(brief,choosing=False)
             return result
-    if brief and norm in {"show the brief","show the plan","where did we leave off","recap the plan","read it back","what have we decided"}:
-        return document(brief)
     # Capture design requests; keep existing direct code-change commands and operational actions intact.
     new = bool(PLAN.search(text)) and not re.match(r"^(?:how (?:do|can) i|what is|why)\b",text,re.I)
     edit = bool(brief and (restated or EDIT.search(text))) and not re.match(r"^use project\b",text,re.I)

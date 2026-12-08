@@ -262,3 +262,22 @@ def test_open_form_date_must_be_on_the_assigned_schedule(office):
     req.app.state.calendar_store.update_job(other["id"],{"assigned_employee_ids":["d"],"date":"2026-12-01"})
     message=Conversation(req,job["id"]).send("Do my completion form for this job today")
     assert "type of door" not in message and "confirm" not in message,message
+
+
+def test_timecard_notice_waits_for_next_business_day_and_survives_weekend(office):
+    from app.routers import pds_personal_paperwork as work
+    req,_,_ = office
+    as_drew(req)
+    user,person = work.employee(req)
+    ledger = {"start":"2026-12-31","skipped":[]}
+    cards = [dict(employee_id="different-worker", technician_name=person["name"], date="2026-12-31")]
+    def dates(on):
+        items = work.pending(req,user,person,ledger,date.fromisoformat(on),{"jobs":[],"cards":cards,"leave":[]})
+        return [item["date"] for item in items if item["kind"]=="timecard"]
+    assert dates("2026-12-31")==[]
+    assert dates("2027-01-01")==["2026-12-31"]
+    assert dates("2027-01-02")==dates("2027-01-03")==["2026-12-31"]
+    assert dates("2027-01-04")==["2026-12-31","2027-01-01"]
+    cards.extend([dict(employee_id=user["id"],date="2026-12-31"),dict(employee_id=person["id"],date="2027-01-01")])
+    assert dates("2027-01-04")==[]
+    assert dates("2027-01-05")==["2027-01-04"]

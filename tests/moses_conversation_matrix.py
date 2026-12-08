@@ -122,7 +122,9 @@ def run_case(folder, family, i, monkey, trace):
         turns(note,name,address)
         if family=='correct intake':
             if i%2:
-                turns('Wait, can we go back to the address?', 'address')
+                prompts = ("Wait, can we go back to the address?", "Hang on, that's the wrong address.",
+                           "I gave you the wrong address.", "Hold on, could I change the jobsite address?")
+                turns(prompts[i//2 % len(prompts)], 'address')
                 turns('What were you asking me again?', 'address')
                 turns(alternate,alternate)
                 turns('Go back to the contact.', 'contact')

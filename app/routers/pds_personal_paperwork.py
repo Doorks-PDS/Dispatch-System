@@ -94,15 +94,17 @@ def pending(request, user, person, ledger, today, snapshot=None):
     # Older timecards and leave files identify the worker by name.
     names={str(n).casefold() for n in (person["name"],user.get("name")) if n}
     cards = {r.get("date") for r in records("cards",stores.timecards_store.path,"Timecards","items")
-             if (r.get("employee_id") == person["id"] if r.get("employee_id")
+             if (r.get("employee_id") in ids if r.get("employee_id")
                  else str(r.get("technician_name") or "").casefold() in names)}
     leave=[(r["start_date"],r.get("end_date") or r["start_date"])
           for r in records("leave",stores.timeoff_store.path,"Time off","items")
-          if r.get("start_date") and (r.get("employee_id")==person["id"] if r.get("employee_id")
+          if r.get("start_date") and (r.get("employee_id") in ids if r.get("employee_id")
              else str(r.get("employee_name") or "").casefold() in names)
           and (r.get("status")=="approved" or (r.get("reason")=="sick" and r.get("status")=="pending"))]
+    # On weekends the last workday is still within its filing window.
+    cutoff = today - timedelta(days=max(0, today.weekday() - 4))
     day=start
-    while day<today:
+    while day<cutoff:
         text=day.isoformat()
         if day.weekday()<5 and text not in cards and not any(a<=text<=b for a,b in leave):
             tasks.append(dict(kind="timecard",date=text,order=999))

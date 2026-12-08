@@ -78,3 +78,20 @@ def test_preview_checks_access_and_leaves_source_files_untouched(tmp_path, monke
     request.session['active_platform'] = 'pds'
     assert job_estimate_parts('a',request)['estimates'][0]['lines'][0]['supplier_rate']=='24.50'
     assert snapshot() == before
+
+
+def test_standalone_search_lists_verified_job_and_sales_sources_with_location():
+    jobs = [{**JOB,'address':'20 Example Lane'}, OTHER]
+    sales = {**DOC, 'number':'RE010','job_id':'','job_number':'','service_address':'30 Fixture Court'}
+    foreign = {**DOC,'number':'RE011','customer':'Former customer'}
+    declined = {**DOC,'number':'RE012'}
+    older_decline = {**DOC,'number':'RE014'}
+    duplicate = {**DOC,'number':'RE013'}
+    docs = [sales,foreign,declined,older_decline,duplicate,duplicate,DOC]
+    def search(job):
+        return approved_parts(job,jobs,docs,{'estimate:RE012':{'approved':False},'estimate:RE014':{'approved':'no'}},[PART],include_sales=True,all_jobs=not job)
+    rows = search(None)
+    assert [(r['number'],r['source'],r['address']) for r in rows] == [
+        ('RE001','job','20 Example Lane'),('RE010','sales','30 Fixture Court')]
+    assert rows[0]['job_id']==JOB['id'] and len(rows[0]['lines'])==1
+    assert [r['number'] for r in search(OTHER)] == ['RE010']

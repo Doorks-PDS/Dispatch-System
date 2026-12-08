@@ -53,9 +53,6 @@ body[data-platform="pds"]:has(.overlay #part_lookup,.overlay #upoPartNew) .moses
 #pdsMosesWorkQueue .pds-draft-toolbar {justify-content:flex-start}
 #pdsMosesWorkQueue .billing-board-ticket {border-left:4px solid #b85b19}
 #pdsMosesWorkQueue article[hidden] {display:none}
-.pds-flow-filters {display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:6px!important}
-.pds-flow-filters .pds-flow-filter {display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;padding:7px 9px;gap:6px;min-height:42px}
-.pds-flow-filter .badge {flex:none}.pds-flow-filter[aria-pressed=true] {border-color:#aa4b0b}
 .pds-supplier-ticket {display:grid;gap:12px;padding:14px 16px;background:white;border:1px solid #d6dfe2;border-inline-start:4px solid #ad5415;border-radius:12px;margin:8px 0}
 .pds-supplier-ticket header,.pds-supplier-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .pds-supplier-ticket header>div {display:grid;justify-items:start;gap:3px}
@@ -64,13 +61,20 @@ body[data-platform="pds"]:has(.overlay #part_lookup,.overlay #upoPartNew) .moses
 .pds-supplier-ticket p {margin:7px 0;line-height:1.45;max-width:90ch;overflow-wrap:anywhere}
 .pds-pricing-state {padding:3px 8px;border-radius:8px;background:#fff0d9;color:#7b4215;font-size:.8rem;font-weight:650}
 .pds-supplier-ticket footer .btn {width:auto}
-@media(max-width:520px){.pds-flow-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.pds-flow-filter .pill{white-space:normal}}
-
-.pds-flow-filters .pds-flow-filter {display:grid;grid-template-columns:minmax(0,1fr) auto;text-align:left;align-content:center}
-.pds-flow-filters .pds-flow-filter>.badge {position:static;inset:auto;transform:none;margin:0;justify-self:end;min-width:2ch;white-space:nowrap;font-variant-numeric:tabular-nums}
-.pds-flow-filter>.pill {display:block;padding-inline:7px;min-width:0;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;line-height:1.2;justify-self:start}
-.pds-flow-filter .pds-filter-review {color:#27516c;border:1px solid #b6cfdf;background:#edf4f8}
-.pds-flow-filter .pds-filter-supplier {color:#76501a;border:1px solid #dbc59b;background:#faf1df}
+.pds-flow-filters {display:flex!important;flex-wrap:wrap;gap:7px!important}
+.pds-flow-filters .navbtn.pds-flow-filter {display:inline-flex;align-items:center;justify-content:flex-start;gap:7px;
+  width:auto;min-width:0;min-height:36px;padding:6px 10px;border-radius:10px;background:var(--filter-bg);
+  color:var(--filter-color);border:1px solid var(--filter-border);box-shadow:none}
+.pds-flow-filters .pds-flow-filter[aria-pressed=true] {border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
+.pds-flow-filter:focus-visible {outline:2px solid var(--filter-color);outline-offset:2px}
+.pds-flow-filters .pds-flow-filter>.pill {border:0;background:transparent;color:inherit;font-size:inherit;
+  padding:0;min-width:0;white-space:normal;text-align:start;line-height:1.2}
+.pds-flow-filters .pds-flow-filter>.badge {position:static;transform:none;flex:none;margin:0 0 0 auto;
+  min-width:2ch;color:inherit;background:#ffffffc9;border:0;padding:2px 5px;font-variant-numeric:tabular-nums}
+.pds-flow-filter>svg {flex:0 0 15px;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+@media(pointer:coarse){.pds-flow-filters .navbtn.pds-flow-filter{min-height:44px}}
+@media(max-width:520px){.pds-flow-filters{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pds-flow-filters .navbtn.pds-flow-filter {width:100%;gap:5px;padding-inline:7px}}
 .pds-supplier-history {border-top:1px solid #d8e0e3;padding-top:10px}
 .pds-supplier-history>summary {cursor:pointer;font-weight:650}
 .pds-supplier-history[open]>article {margin-top:8px}
@@ -81,3 +85,25 @@ body[data-platform="pds"]:has(.overlay #part_lookup,.overlay #upoPartNew) .moses
 @media(max-width:900px) and (pointer:coarse){
   #loginBody input.input,.pds-quote-quick-edit select.input,.moses-queue-layout input[type=search],.moses-queue-layout select,#pdsMosesWorkQueue input[type=search],body .topbar .platform-select-shell select.platform-select {font-size:16px!important}
 }
+.pds-timecard-reminder:not([hidden]) {display:flex;grid-column:1/-1;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:#fff4e8;border-radius:8px;margin-bottom:8px}
+.pds-estimate-search {display:grid;gap:4px;position:relative;min-width:0;flex:1 1 100%}
+.pds-estimate-search>label {font-size:.84rem;font-weight:700}
+.pds-estimate-results {max-height:240px;overflow:auto;display:grid;border:1px solid #d1dce0;border-radius:8px;background:white}
+.pds-estimate-results>button {padding:8px;text-align:start;background:white;color:#20363c;border:0;border-bottom:1px solid #e4eaec;cursor:pointer}
+.pds-estimate-results>button:hover,.pds-estimate-results>button:focus-visible {background:#f1f6f5}
+#upoEstimateSelected {font-size:.86rem;font-weight:650;color:#305550}
+.pds-po-workspace {min-width:0}
+.pds-po-workspace>form {min-width:0}
+.pds-po-catalog {box-sizing:border-box;display:grid;align-content:start;gap:9px;background:#f7faf9;border:1px solid #d5dfdc;padding:12px;border-radius:10px;overflow:auto;overscroll-behavior:contain}
+.pds-po-catalog header,.pds-po-catalog footer,.pds-po-catalog-list>div {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.pds-po-catalog input {width:100%;min-width:0;box-sizing:border-box}
+.pds-po-catalog-list>div {padding:8px 0;border-top:1px solid #dae4e2}
+.pds-po-catalog-list>div>div {display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.pds-po-catalog-list span,.pds-po-catalog small {font-size:.85rem;color:#4f6567}
+.pds-po-catalog .btn {padding:5px 8px;min-height:32px}
+@media(min-width:761px){
+  #upoEditor.pds-po-with-catalog:not(.document-editor-expanded),.drawer.pds-po-with-catalog:not(.document-editor-expanded){width:min(1080px,98vw)!important;max-width:98vw!important}
+  .pds-po-with-catalog .pds-po-workspace {display:grid;grid-template-columns:clamp(210px,23vw,300px) minmax(0,1fr);gap:14px;align-items:start}
+  .pds-po-catalog {position:sticky;top:60px;max-height:calc(100dvh - 90px)}
+}
+@media(max-width:760px){.pds-po-catalog{max-height:43dvh}.pds-po-with-catalog .pds-po-workspace{display:grid;gap:10px}}

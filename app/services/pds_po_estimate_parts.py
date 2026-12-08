@@ -15,7 +15,7 @@ def _amount(value, *, positive=False):
     return None
 
 
-def approved_parts(job, jobs, documents, approvals, catalog, *, include_sales=False):
+def approved_parts(job, jobs, documents, approvals, catalog, *, include_sales=False, all_jobs=False):
     target = job or {}
     job_map = {j.get("id"): j for j in jobs}
     def same_customer(doc):
@@ -47,10 +47,11 @@ def approved_parts(job, jobs, documents, approvals, catalog, *, include_sales=Fa
         same_job = bool(linked and linked['id'] == target.get('id') and same_customer(doc))
         sales = not (doc.get('job_id') or doc.get('job_number')) or (linked and
             job_map[linked['id']].get('kind') == 'sales_lead')
-        if not same_job and not (include_sales and sales and same_customer(doc)):
+        job_source = same_job or bool(all_jobs and not target and linked and not sales)
+        if not job_source and not (include_sales and sales and same_customer(doc)):
             continue
         approved = _approved('estimate', number, linked, approvals)
-        if not approved and (not include_sales or approvals.get('estimate:'+number, {}).get('approved') is False):
+        if not approved and (not include_sales or 'approved' in approvals.get('estimate:'+number, {})):
             continue
         lines = []
         for index, line in enumerate(doc.get('items') or []):
@@ -78,6 +79,8 @@ def approved_parts(job, jobs, documents, approvals, catalog, *, include_sales=Fa
                               unit=str(line.get('unit') or ''), supplier_rate=_amount(part.get('supplier_rate')),
                               supplier_id=part.get('supplier_id') or '', supplier=part.get('supplier') or ''))
         if lines:
-            result.append(dict(number=number, lines=lines, source="job" if same_job else "sales",
+            result.append(dict(number=number, lines=lines, source="job" if job_source else "sales",
+                               job_id=(linked or {}).get("id", ""), job_number=(linked or {}).get("job_number", ""),
+                               address=(linked or {}).get("address") or doc.get("service_address") or doc.get("job_address") or doc.get("address") or "",
                                customer=doc.get("customer") or "", approved=approved))
-    return sorted(result, key=lambda record: record['number'])
+    return sorted(result, key=lambda r: (r['source'] != 'job', not r['approved'], r['number']))

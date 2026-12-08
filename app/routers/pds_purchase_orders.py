@@ -368,7 +368,12 @@ def sales_estimate_parts(request: Request):
     return _estimate_sources(request, "")
 
 
-def _estimate_sources(request, job_id):
+@router.get('/estimate-parts')
+def purchase_estimate_parts(request: Request):
+    return _estimate_sources(request, "", all_jobs=True)
+
+
+def _estimate_sources(request, job_id, *, all_jobs=False):
     from app.routers.data import _read_parts_catalog
     from app.services.storage import first_existing_data_path
     from app.services.pds_document_activity import _records, read_approval_items
@@ -382,7 +387,7 @@ def _estimate_sources(request, job_id):
         raise HTTPException(404, 'PDS job not found')
     documents = _records(state.documents_store.index_path, 'Saved estimates', 'items')
     catalog = _read_parts_catalog(first_existing_data_path(state.project_root, 'parts_catalog.json'))
-    return {'estimates': approved_parts(job, jobs, documents, read_approval_items(request), catalog['items'], include_sales=True)}
+    return {'estimates': approved_parts(job, jobs, documents, read_approval_items(request), catalog['items'], include_sales=True, all_jobs=all_jobs)}
 
 
 @router.get('/{record_id}/document.pdf')
