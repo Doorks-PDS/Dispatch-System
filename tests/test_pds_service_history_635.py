@@ -144,7 +144,8 @@ def test_team_panel_uses_employee_role_and_real_backlog(ctx, monkeypatch):
     assert {t["kind"] for t in groups["Jason Office"]}=={"form","estimate"}
     assert {t["kind"] for t in groups["Drew Hill"]}=={"form","timecard"}
     s.calendar_store.update_job(j["id"], {"quote_assigned_to": ""})
-    assert any(t["kind"] == "estimate" and t["job_id"] == j["id"] for t in paperwork.team(req)["shared"])
+    office = next(group for group in paperwork.team(req)["groups"] if group["employee_id"] == "__office_estimate_review")
+    assert any(t["kind"] == "estimate" and t["job_id"] == j["id"] for t in office["tasks"])
     for role in ("tech","lead","hybrid"):
         req.state.auth_role=role
         with pytest.raises(HTTPException):

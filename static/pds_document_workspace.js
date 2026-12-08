@@ -27,18 +27,12 @@
     reveal.setAttribute('aria-controls', pane.id);
     const compact = matchMedia('(max-width: 800px)');
     function show(open, focus=false) {
-      if (open && drawer.classList.contains('document-editor-expanded')) drawer.__documentEditorView.setExpanded(false);
       pane.hidden = !open;
       reveal.hidden = open && !compact.matches;
       reveal.setAttribute('aria-expanded', String(open));
       if (focus) (open ? hide : reveal).focus({preventScroll:true});
     }
     const toggle = header.querySelector('.document-editor-view-toggle');
-    let beforeExpand;
-    toggle.addEventListener('click', () => {
-      if (drawer.classList.contains('document-editor-expanded')) {beforeExpand=!pane.hidden;show(false);}
-      else show(Boolean(beforeExpand) && !compact.matches);
-    });
     header.insertBefore(reveal, toggle);
     head.append(node('strong','Job paperwork'), hide);
     const overview = node('section', '', 'doc-job-overview');
@@ -66,7 +60,7 @@
     pane.append(head,body);
     overlay.classList.add('doc-split-workspace');
     overlay.insertBefore(pane,drawer);
-    show(!compact.matches && !drawer.classList.contains('document-editor-expanded'));
+    show(!compact.matches);
     return index => {
       for (const row of pane.querySelectorAll('[data-form-index]')) {
         const selected = index !== '' && row.dataset.formIndex === String(index);

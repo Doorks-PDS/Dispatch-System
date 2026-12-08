@@ -62,3 +62,18 @@ def test_quick_edit_preserves_numbering_and_rejects_stale_or_field_changes(ctx):
     with pytest.raises(HTTPException) as denied:
         paperwork.edit_quote(job["id"],edit,request)
     assert denied.value.status_code==403
+
+
+def test_sent_reference_is_independent_and_stale_edits_conflict(ctx):
+    request, job = ctx
+    store = request.app.state.calendar_store
+    store.update_job(job["id"], {"status":"Quote", "estimate_number":"INTERNAL-31"})
+    change = paperwork.QuoteQuickEdit(previous_status="Quote",previous_owner="",previous_number="INTERNAL-31",
+                                      sent_quote_number="EXT-88",previous_sent_number="")
+    paperwork.edit_quote(job["id"], change, request)
+    row = store.get_job(job["id"])
+    assert (row["estimate_number"],row["sent_quote_number"]) == ("INTERNAL-31","EXT-88")
+    assert job["id"] not in {j["id"] for j in paperwork.document_review(request)["jobs"]}
+    with pytest.raises(HTTPException) as conflict:
+        paperwork.edit_quote(job["id"],change,request)
+    assert conflict.value.status_code == 409

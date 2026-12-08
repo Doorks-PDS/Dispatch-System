@@ -69,8 +69,21 @@ def check(base, chrome, screenshots):
         expect(reference).to_be_hidden()
         page.get_by_role("button",name="Job paperwork",exact=True).click()
         expect(reference).to_be_visible()
+        width=reference.bounding_box()["width"]
+        dock=page.locator(".moses-quick-dock")
+        expect(dock).to_be_visible()
+        assert dock.bounding_box()["x"] > page.viewport_size["width"]/2
         page.get_by_role("button",name="Expand editor to full screen").click()
+        expect(reference).to_be_visible()
+        assert abs(reference.bounding_box()["width"]-width)<2
+        editor=page.locator(".billing-drawer.document-editor-expanded")
+        assert abs(editor.bounding_box()["width"]+width-page.viewport_size["width"])<3
+        reference.get_by_role("button",name="Collapse job paperwork").click()
         expect(reference).to_be_hidden()
+        assert abs(editor.bounding_box()["width"]-page.viewport_size["width"])<3
+        page.get_by_role("button",name="Job paperwork",exact=True).click()
+        expect(editor).to_be_visible()
+        expect(reference).to_be_visible()
         page.get_by_role("button",name="Collapse editor to side panel").click()
         expect(reference).to_be_visible()
         expect(body).to_have_value("Wording reviewed by office.")
@@ -99,9 +112,13 @@ def check(base, chrome, screenshots):
         page.locator(".drawer").last.get_by_role("button",name="Estimate",exact=True).click()
         ref=page.get_by_role("complementary",name="Job paperwork",include_hidden=True)
         expect(ref).to_be_hidden()
+        expect(dock).to_be_visible()
+        assert dock.bounding_box()["x"] > 195
+        page.get_by_role("button",name="Expand editor to full screen").click()
         page.get_by_role("button",name="Job paperwork",exact=True).click()
         expect(ref).to_be_visible()
         ref.get_by_role("button",name="Collapse job paperwork").click()
+        expect(page.locator(".billing-drawer.document-editor-expanded")).to_be_visible()
         expect(page.locator("#doc_work")).to_be_visible()
         page.set_viewport_size({"width":1360,"height":920})
         for kind in ("Invoices","Estimates"):

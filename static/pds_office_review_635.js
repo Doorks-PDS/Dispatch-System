@@ -226,7 +226,10 @@
       const data=await request(endpoint+'/team');
       owners=data.owners||[];statuses=data.statuses||[];
       const groups=[...data.groups];
-      if(data.shared.length)groups.push({employee_id:'',name:'Needs an owner',tasks:data.shared});
+      if(data.shared.length){
+        const office=groups.findIndex(g=>g.employee_id.startsWith('__'));
+        groups.splice(office<0?groups.length:office,0,{employee_id:'',name:'Needs an owner',tasks:data.shared});
+      }
       const count=groups.reduce((n,group)=>n+group.tasks.length,0);
       trigger.textContent='☷ Pending team To-Dos · '+count;
       return groups;

@@ -123,9 +123,9 @@ def rollup_month(request: Request, response: Response, month: str):
 
 class PayrollSetting(BaseModel):
     employee: str = Field(min_length=1, max_length=180)
-    kind: Literal["wage", "accrual", "pto_adjustment", "ot_adjustment"]
+    kind: Literal["wage", "salary", "accrual", "pto_adjustment", "ot_adjustment"]
     effective: date
-    value: Decimal = Field(ge=-10000, le=10000, decimal_places=2)
+    value: Decimal = Field(ge=-10000, le=1000000, decimal_places=2)
     revision: str = Field(min_length=24, max_length=24)
     reason: str = Field(default="", max_length=300)
     source: Literal["payroll","rollup"] = "payroll"
@@ -150,9 +150,17 @@ def payroll_csv(request: Request, start: date, end: date, employee: Optional[str
 @router.put("/payroll/settings")
 def payroll_setting(request: Request, payload: PayrollSetting):
     require_rollup_pin(request)
-    if not 2000 <= payload.effective.year < 2100 or (payload.kind in {"wage", "accrual"} and payload.value < 0):
+    if not 2000 <= payload.effective.year < 2100 or (payload.kind in {"wage", "salary", "accrual"} and payload.value < 0):
         raise HTTPException(422, "Check the effective date and amount.")
+    if payload.kind != "salary" and payload.value > 10000:
+        raise HTTPException(422, "Check the amount.")
     name = payload.employee.strip()
+    if payload.kind == "salary":
+        from app.routers.pds_scheduling import _people
+        matches = [p for p in _people(request) if p.get("login_user_id") and p["name"].casefold() == name.casefold()]
+        if len(matches) != 1 or matches[0]["role"] not in {"office", "office_admin"} or payload.source != "payroll":
+            raise HTTPException(422, "Select an active office employee in Payroll.")
+        name = matches[0]["name"]
     if not name:
         raise HTTPException(422, "Select an employee.")
     pds_payroll.change_setting(request.app.state.shared_settings_store, name, payload.kind,

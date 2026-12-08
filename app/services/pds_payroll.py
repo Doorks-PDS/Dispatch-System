@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -18,7 +19,7 @@ FACTORS = {"regular": Decimal(1), "ot": Decimal("1.5"), "dt": Decimal(2),
            "pto": Decimal(1), "holiday": Decimal(1)}
 LABELS = {"regular": "Regular", "ot": "OT", "dt": "Double time", "pto": "PTO", "holiday": "Holiday"}
 COUNTS = ("worked", *FACTORS, *(k + "_pay" for k in FACTORS), "gross", "accrued", "used",
-          "balance", "pto_shortfall", "rollup", "approved", "pending", "unpriced", "review", "week_review", "meal_review")
+          "balance", "pto_shortfall", "salary_pay", "rollup", "approved", "pending", "unpriced", "review", "week_review", "meal_review")
 
 
 def number(value):
@@ -92,6 +93,15 @@ def change_setting(store, name, kind, on, value, expected, *, reason="", actor=N
             history[:] = [r for r in history if r["effective_month"] != month]
             history.append({"effective_month": month, "wage": float(value)})
             history.sort(key=lambda r: r["effective_month"])
+        elif kind == "salary":
+            if not reason.strip() or not actor or not actor.get("id") or int(on[-2:]) not in (1, 16):
+                raise HTTPException(422, "Choose the 1st or 16th and enter a reason.")
+            records = data["payroll_history"].setdefault(setting_key(data["payroll_history"], name), {}).setdefault("salary", [])
+            if number(salary_rate(records, on)) == value:
+                raise HTTPException(422, "This salary is already in effect.")
+            records.append({"date": on, "value": float(value), "reason": reason.strip(),
+                            "actor_id": actor["id"], "actor": actor.get("name") or actor["id"],
+                            "recorded_at": datetime.now(timezone.utc).isoformat()})
         elif kind == "opening_balance":
             if on > today or value < 0 or not actor or not actor.get("id") or not reason.strip():
                 raise HTTPException(422, "Enter a verified closing balance, date and reason.")
@@ -124,9 +134,33 @@ def credits(history, cutoff):
     return out
 
 
-def person_report(name, cards, leave, rolls, data, start, end, today):
+def salary_rate(records, day):
+    entry = max((r for r in records if r["date"] <= day),
+                key=lambda r: (r["date"], r["recorded_at"]), default=None)
+    return number(entry["value"]) if entry else None
+
+
+def salary_periods(records, start, end):
+    current, stop = date.fromisoformat(start), date.fromisoformat(end)
+    while current <= stop:
+        first = current.replace(day=1 if current.day <= 15 else 16)
+        last = first.replace(day=15 if first.day == 1 else monthrange(first.year, first.month)[1])
+        through = min(last, stop)
+        rate = salary_rate(records, first.isoformat())
+        if rate is not None:
+            length = (last - first).days + 1
+            before = (current - first).days
+            after = (through - first).days + 1
+            # Round cumulative amounts so adjacent partial periods reconcile to the cent.
+            yield {"start": current.isoformat(), "end": through.isoformat(), "rate": rate,
+                   "pay": rounded(rate * after / length) - rounded(rate * before / length)}
+        current = through + timedelta(days=1)
+
+
+def person_report(name, cards, leave, rolls, data, start, end, today, *, office=False, jobs=None):
     profile = employee_setting(data, "rollup_profiles", name, {})
     settings = employee_setting(data, "payroll_history", name, {})
+    salaries = settings.get("salary", [])
     asof = min(end, today)
     days = defaultdict(lambda: {"cards": [], "leave": [], "review": 0})
     accrual_history = settings.get("accrual", [])
@@ -180,6 +214,10 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
         worked, dt, pto, holiday = (ZERO,) * 4
         row["cards"] = allocate(row["cards"])
         rate = hourly(profile, day)
+        salary = salary_rate(salaries, day)
+        salaried_day = salary is not None or (office and rate is None)
+        if salaried_day:
+            rate = None
         prior_hours = dict.fromkeys(FACTORS, ZERO)
         for card in row["cards"]:
             duration, invalid = work_hours(card)
@@ -207,11 +245,11 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
         worked = rounded(worked)
         base = max(ZERO, worked - dt)
         pto += sum((x["hours"] for x in row["leave"]), ZERO)
-        row.update(date=day, rate=hourly(profile, day), worked=worked, regular=min(Decimal(8), base),
+        row.update(date=day, rate=rate, salaried=salaried_day, jobs=list((jobs or {}).get(day, {}).values()), worked=worked, regular=min(Decimal(8), base),
                    ot=max(ZERO, base - 8) + row.get("ot_adjustment", ZERO), dt=dt, pto=pto, holiday=holiday)
         row["meal_note"] = next((c["meal_note"] for c in row["cards"] if c.get("meal_note")), "")
         row["meal_review"] = int(any(c.get("meal_review") for c in row["cards"]))
-        row["unpriced"] = int(row["rate"] is None and any(row[k] for k in FACTORS))
+        row["unpriced"] = int(not salaried_day and rate is None and any(row[k] for k in FACTORS))
         for key, factor in FACTORS.items():
             row[key + "_pay"] = rounded(row[key] * (row["rate"] or ZERO) * factor)
         row["gross"] = sum(row[k + "_pay"] for k in FACTORS)
@@ -249,7 +287,11 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
                    used=period_usage,
                    balance=max(ZERO, balance), pto_shortfall=max(ZERO, -balance),
                    rollup=sum((r["hours"] for r in rolls), ZERO))
-    return {"name": name, "days": detail, "totals": summary, "events": events, "rolls": rolls,
+    periods = list(salary_periods(salaries, start, end))
+    summary["salary_pay"] = sum((part["pay"] for part in periods), ZERO)
+    summary["gross"] += summary["salary_pay"]
+    return {"name": name, "pay_basis": "salary" if office else "hourly",
+            "salary_periods": periods, "salary_rate": salary_rate(salaries, end) or ZERO, "days": detail, "totals": summary, "events": events, "rolls": rolls,
             "prior_usage": excluded_usage, "opening": opening, "rate": hourly(profile, end), "profile": profile, "settings": settings,
             "pto_bank_detail": {
                 "opening_recorded": bool(baseline) or legacy is not None,
@@ -265,13 +307,15 @@ def person_report(name, cards, leave, rolls, data, start, end, today):
 
 
 def report(request, start, end):
-    from app.services.pds_timecard_staff import field_staff
+    from app.routers.pds_scheduling import _people
     if start > end or (end - start).days > 366 * 2:
         raise HTTPException(422, "Choose a pay period of up to two years.")
     start, end = start.isoformat(), end.isoformat()
     state = request.app.state
     data = state.shared_settings_store.get_all()
-    roster = field_staff(request, include_unlinked=False)
+    roster = [p for p in _people(request) if p.get("login_user_id")]
+    office_names = {p["name"] for p in roster if p["role"] in {"office", "office_admin"}}
+    jobs_by_day = defaultdict(lambda: defaultdict(dict))
     by_name = {p["name"].strip().casefold(): p["name"] for p in roster}
     by_id = {identifier: p["name"] for p in roster for identifier in (p["id"], p["login_user_id"])}
     cards, leave, rolls = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -297,19 +341,29 @@ def report(request, start, end):
         if (job.get("platform") or "pds") != "pds":
             continue
         for form in job.get("completion_forms") or []:
-            if not isinstance(form, dict) or str(form.get("door_type") or form.get("doorType") or "").strip().lower() != "roll up":
+            if not isinstance(form, dict):
                 continue
-            day = str(form.get("date") or form.get("form_date") or form.get("created_at") or job.get("date") or job.get("created_at") or "")[:10]
-            if start <= day <= end:
-                name = owner({**form, "technician_name": form.get("technician_name") or form.get("tech") or form.get("technician")})
-                if not name:
-                    continue
+            reported = form.get("date") or form.get("form_date") or form.get("created_at")
+            day = str(reported or job.get("date") or job.get("created_at") or "")[:10]
+            if not start <= day <= end:
+                continue
+            name = owner({**form, "technician_name": form.get("technician_name") or form.get("tech") or form.get("technician")})
+            if not name:
+                continue
+            rollup = str(form.get("door_type") or form.get("doorType") or "").strip().casefold() == "roll up"
+            if report_id := job.get("id"):
+                kind = form.get("form_kind") or ("recommendation" if job.get("kind") == "sales_lead" else "completion")
+                if reported and kind == "completion":
+                    entry = jobs_by_day[name][day].setdefault(report_id, {
+                        "id": report_id, "job_number": job.get("job_number"), "customer": job.get("customer"), "rollup": False})
+                    entry["rollup"] |= rollup
+            if rollup:
                 hours = next((form[k] for k in ("rollup_adjusted_hours", "time_onsite_hours", "hours", "time") if form.get(k) is not None), 0)
                 rolls[name].append({"date": day, "job_number": job.get("job_number"), "customer": job.get("customer"),
                                     "hours": number(hours), "location": form.get("door_location")})
     today = office_today().isoformat()
-    rows = [person_report(n, cards[n], leave[n], rolls[n], data, start, end, today)
-            for n in sorted(by_name.values(), key=str.casefold)]
+    rows = [person_report(n, cards[n], leave[n], rolls[n], data, start, end, today,
+                          office=n in office_names, jobs=jobs_by_day[n]) for n in sorted(set(by_name.values()), key=str.casefold)]
     return {"start": start, "end": end, "asof": min(end, today), "people": rows, "totals": total(r["totals"] for r in rows)}
 
 
@@ -321,7 +375,7 @@ def export(result, employee=None):
         raise HTTPException(404, "Employee not found in this report.")
     columns = [("paid_hours", "Total paid hours"), ("worked", "Worked hours")] + [(k, LABELS[k] + " hours") for k in FACTORS]
     columns += [(k + "_pay", LABELS[k] + " pay") for k in FACTORS]
-    columns += [("gross", "Gross pay"), ("rollup", "Roll Up hours"), ("accrued", "PTO earned hours"),
+    columns += [("salary_pay", "Salary pay"), ("gross", "Gross pay"), ("rollup", "Roll Up hours"), ("accrued", "PTO earned hours"),
                 ("used", "Approved PTO used hours"), ("balance", "PTO balance hours"), ("pto_shortfall", "PTO shortfall hours"), ("approved", "Approved cards"),
                 ("pending", "Pending cards"), ("unpriced", "Days missing wage"), ("review", "Cards needing review"), ("week_review", "Work dates for weekly OT review"), ("meal_review", "Meal review dates")]
     writer.writerow(["Line", "Employee", "Period start", "Period end", "Work date", "Hourly rate",
@@ -349,6 +403,9 @@ def export(result, employee=None):
                 for card in day["cards"]:
                     write("Timecard", p["name"], {}, day["date"], source={**card, "approval":
                           "Approved" if card.get("supervisor_approved") else "Pending"})
+            for period in p.get("salary_periods", []):
+                write("Salary", p["name"], {"salary_pay": period["pay"], "gross": period["pay"]}, period["start"],
+                      source={"notes": f'{period["start"]} through {period["end"]} at {period["rate"]} per half-month'})
             for r in p["rolls"]:
                 write("Roll Up form", p["name"], {"rollup": r["hours"]}, r["date"],
                       source={"id": r["job_number"], "notes": r["customer"]})

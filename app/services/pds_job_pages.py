@@ -57,7 +57,7 @@ def page_of(rows, page):
 def card(job, *, board=False):
     fields = ("id", "source", "status", "kind", "date", "date_display", "customer", "customer_name",
               "job_number", "lead_number", "address", "estimate_number", "estimate_no", "invoice_number",
-              "invoice_no", "po_number", "po_no", "quote_assigned_to", "qb_documents")
+              "invoice_no", "po_number", "po_no", "quote_assigned_to", "sent_quote_number", "qb_documents")
     item = {key: job[key] for key in fields if job.get(key)}
     if board:
         item["pending_documents"] = pending_documents(job)

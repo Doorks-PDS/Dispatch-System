@@ -4,10 +4,10 @@
   const money = value => Number(value).toLocaleString('en-US', {style:'currency', currency:'USD'});
   const hours = value => Number(value || 0).toLocaleString('en-US', {maximumFractionDigits:2}) + ' h';
   const factors = {regular:1, ot:1.5, dt:2, pto:1, holiday:1};
-  const labels = {gross:'Est. gross pay', worked:'Hours worked', regular:'Regular', ot:'Overtime', dt:'Double time', holiday:'Holiday',
+  const labels = {timecards:'Timecards', gross:'Est. gross pay', worked:'Hours worked', regular:'Regular', ot:'Overtime', dt:'Double time', holiday:'Holiday',
     pto:'Paid PTO', accrued:'PTO earned', used:'PTO used', balance:'Available PTO', rollup:'Roll Up', pending:'Awaiting approval', approved:'Approved cards', review:'Timecard hours to check', meal_review:'Meal reviews'};
   const isBank = key => ['balance','accrued','used'].includes(key);
-  const format = (key,t) => key === 'gross' ? (Number(t.unpriced) ? 'Wage needed' : money(t.gross)) :
+  const format = (key,t) => key === 'timecards' ? String(Number(t.approved)+Number(t.pending)) : key === 'gross' ? (Number(t.unpriced) ? 'Wage needed' : money(t.gross)) :
     (['approved','pending','review','meal_review'].includes(key) ? String(t[key]) : hours(t[key]));
   const shortDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
   const elem = (tag, text, cls) => {
@@ -121,17 +121,20 @@
     function editSetting(person, kind, afterSave) {
       if(kind==='wage')return wageEditor({drawer,api,person,month:data.end.slice(0,7),source:'payroll',
         saved:async()=>{await refresh();if(data)afterSave();}});
-      const config={opening_balance:['Set opening balance','Balance at end of day (hours)',person.opening],accrual:['PTO accrual','Hours per credit',person.accrual],
+      const config={salary:['Edit salary','Salary per half-month ($)',person.salary_rate],opening_balance:['Set opening balance','Balance at end of day (hours)',person.opening],accrual:['PTO accrual','Hours per credit',person.accrual],
         pto_adjustment:['PTO adjustment','Hours (+/−)',0],ot_adjustment:['OT adjustment','Hours (+/−)',0]}[kind];
       drawer(config[0]+' · '+person.name,(panel,overlay)=>{
         const form=elem('form',null,'pay-setting');
-        const effective=inputField('Effective date','date',pacific);
+        const effective=inputField('Effective date','date',kind==='salary'?data.start.slice(0,7)+(Number(data.start.slice(-2))>=16?'-16':'-01'):pacific);
         const value=inputField(config[1],'number',config[2]);value.input.step='0.01';value.input.required=effective.input.required=true;
-        if(kind==='accrual'||kind==='opening_balance')value.input.min='0';
+        if(['salary','accrual','opening_balance'].includes(kind))value.input.min='0';
         const save=elem('button','Save','btn btn-orange');save.type='submit';
         const warning=elem('p','','pay-status');warning.setAttribute('role','status');
         form.append(effective.wrap,value.wrap);
         const reason=inputField('Reason','text','');
+        if(kind==='salary'){
+          reason.input.required=true;form.append(reason.wrap,elem('small','Effective on the 1st or 16th.'));
+        }
         if(kind==='opening_balance'){
           effective.input.max=pacific;reason.input.required=true;
           form.append(reason.wrap,elem('small','Credits and approved usage count from the following day.'));
@@ -160,7 +163,9 @@
             elem('strong',format(key,person.totals)));
           panel.append(head);
           const tabs=elem('div',null,'pay-actions');
-          tabs.append(button('Edit wage',()=>editSetting(person,'wage',render)),button('Employee CSV',()=>exportReport(person.name)));
+          const salary=person.pay_basis==='salary';
+          if(key==='gross')tabs.append(button(salary?'Edit salary':'Edit wage',()=>editSetting(person,salary?'salary':'wage',render)));
+          tabs.append(button('Employee CSV',()=>exportReport(person.name)));
           if(isBank(key) || key==='pto')tabs.append(button('Set opening balance',()=>editSetting(person,'opening_balance',render)),button('Edit accrual',()=>editSetting(person,'accrual',render)),
             button('Adjust PTO',()=>editSetting(person,'pto_adjustment',render)));
           if(key==='ot')tabs.append(button('Adjust OT',()=>editSetting(person,'ot_adjustment',render)));
@@ -192,31 +197,48 @@
             for(const r of person.rolls)panel.append(line([shortDate(r.date),r.job_number,r.customer,r.location].filter(Boolean).join(' · '),hours(r.hours)));
             if(!person.rolls.length)panel.append(elem('p','No completion forms.','hint'));return;
           }
-          if(key==='gross')panel.append(wageHistory(person.profile,person.settings.wage_changes));
+          if(key==='gross'){
+            if(salary || person.salary_periods?.length){
+              panel.append(line('Salary per half-month',money(person.salary_rate)));
+              for(const part of person.salary_periods)panel.append(line(shortDate(part.start)+' – '+shortDate(part.end),money(part.pay)));
+              const history=elem('details');history.append(elem('summary','Salary history'));
+              for(const rate of [...(person.settings.salary||[])].reverse()){
+                history.append(line(shortDate(rate.date),money(rate.value)+' per half-month'),elem('p',[rate.actor,rate.reason].join(' · ')));
+              }
+              if(history.children.length>1)panel.append(history);
+            }
+            if(!salary || person.days.some(d=>d.rate!=null))panel.append(wageHistory(person.profile,person.settings.wage_changes));
+          }
           if(key==='ot' && Number(person.legacy_ot))panel.append(line('Undated OT adjustment · excluded from gross',hours(person.legacy_ot)));
           let shown=0;
           for(const day of [...person.days].reverse()){
-            if(key!=='gross' && !Number(day[key]) && !(key==='worked' && day.review))continue;
+            if(key==='gross' && day.salaried)continue;
+            if(key==='timecards' ? !day.cards.length : key!=='gross' && !Number(day[key]) && !(key==='worked' && day.review))continue;
             shown++;
             const section=elem('section',null,'pay-day'), head=elem('div',null,'pay-day-head');
-            head.append(elem('h4',shortDate(day.date)),elem('strong',day.unpriced?'Wage needed':money(day.gross)));
+            head.append(elem('h4',shortDate(day.date)));
+            if(key==='gross')head.append(elem('strong',day.unpriced?'Wage needed':money(day.gross)));
             section.append(head);
             for(const [category,mult] of Object.entries(factors)){
-              if(!Number(day[category]))continue;
+              if(key!=='gross' || !Number(day[category]))continue;
               const rate=day.rate==null?'Wage needed':money(day.rate)+(mult!==1?' × '+mult:'')+' = '+money(day[category+'_pay']);
               section.append(line(labels[category],hours(day[category])+' × '+rate));
             }
             if(Number(day.ot_adjustment))section.append(line('OT adjustment',hours(day.ot_adjustment)));
-            if(day.meal_note)section.append(elem('p',day.meal_note,day.meal_review?'pay-warning':'hint'));
+            if(key==='gross' && day.meal_note)section.append(elem('p',day.meal_note,day.meal_review?'pay-warning':'hint'));
             if(day.week_review)section.append(elem('p','Review workweek overtime.','pay-warning'));
             const suggested=day.cards.reduce((sum,c)=>sum+Number(c.suggested_double_time_hours||0),0);
-            if(suggested>0)section.append(line('Hours over 12',hours(suggested)));
-            for(const l of day.leave)section.append(line('Approved PTO · '+shortDate(l.start)+(l.end!==l.start?' – '+shortDate(l.end):''),hours(l.hours)));
+            if(key==='gross' && suggested>0)section.append(line('Hours over 12',hours(suggested)));
+            if(['gross','pto'].includes(key))for(const l of day.leave)section.append(line('Approved PTO · '+shortDate(l.start)+(l.end!==l.start?' – '+shortDate(l.end):''),hours(l.hours)));
             for(const c of day.cards.filter(c=>key==='pending'?!c.supervisor_approved:key==='approved'?c.supervisor_approved:key==='review'?c.hours_review:true)){
               const row=elem('div',null,'pay-source'),range=timeRange(c.start_time,c.end_time);
               row.append(elem('strong',range || 'Timecard'),elem('span',c.supervisor_approved?'Approved':'Pending'));
               const detail=c.pay_detail;
-              if(detail){
+              if(key!=='gross' && detail){
+                row.append(elem('span',Object.entries(detail.lines).map(([kind,v])=>labels[kind]+' '+hours(v.hours)).join(' · ')));
+                if(c.meal_note)row.append(elem('span',c.meal_note,c.meal_review?'pay-warning':'hint'));
+              }
+              if(key==='gross' && detail){
                 const cost=button(detail.gross==null?'Review pay':money(detail.gross),()=>drawer(range||'Timecard pay',panel=>{
                   panel.append(line('Shift',range),line('Elapsed',detail.elapsed_minutes+' min'),line('Meals',detail.meal_minutes+' min'),line('Worked',detail.worked_minutes+' min'));
                   for(const [k,v] of Object.entries(detail.lines))panel.append(line(labels[k],hours(v.hours)+' × '+(day.rate==null?'Wage needed':money(day.rate))+(factors[k]!==1?' × '+factors[k]:'')+(v.amount==null?'':' = '+money(v.amount))));
@@ -235,9 +257,18 @@
               });
               controls.append(approve);row.append(controls);section.append(row);
             }
+            if(key!=='gross' && day.jobs?.length){
+              const jobs=elem('div',null,'pay-actions');jobs.append(elem('strong','Completed jobs'));
+              for(const job of day.jobs){
+                const link=button([job.job_number&&'#'+job.job_number,job.customer,job.rollup&&'Roll Up'].filter(Boolean).join(' · '),
+                  ()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:job.id,trigger:link}})));
+                jobs.append(link);
+              }
+              section.append(jobs);
+            }
             panel.append(section);
           }
-          if(!shown)panel.append(elem('p','No entries in this period.','hint'));
+          if(!shown && !(key==='gross' && salary))panel.append(elem('p',key==='timecards' && salary?'Salaried · No timecards in this period.':'No entries in this period.','hint'));
         }
         render();
       });
@@ -280,10 +311,16 @@
           .sort((a,b)=>Number(Boolean(b.days.length||b.rolls.length))-Number(Boolean(a.days.length||a.rolls.length))||a.name.localeCompare(b.name));
         for(const p of people){
           const card=elem('article',null,'pay-person'),heading=elem('div',null,'pay-heading');
-          const name=button(p.name,()=>personal(p,'gross'),'pay-name');
-          heading.append(name,button(p.rate==null?'Set wage':money(p.rate)+'/h',()=>editSetting(p,'wage',()=>{}),'pay-rate'));
+          const name=button(p.name,()=>personal(p,'timecards'),'pay-name');
+          name.setAttribute('aria-haspopup','dialog');
+          card.onclick=event=>{if(!event.target.closest('button,a,input,select'))name.click();};
+          const salary=p.pay_basis==='salary';
+          const rate=salary?'Salary · '+money(p.salary_rate)+'/half-month':p.rate==null?'Set wage':money(p.rate)+'/h';
+          heading.append(name,button(rate,()=>editSetting(p,salary?'salary':'wage',()=>{}),'pay-rate'));
           card.append(heading,button('Opening PTO · '+(p.pto_bank_detail.opening_recorded?hours(p.opening):'unset')+' · '+(p.pto_bank_detail.opening_date?shortDate(p.pto_bank_detail.opening_date):'date needed'),()=>personal(p,'balance'),'pay-rate'));const blocks=elem('div',null,'pay-tiles');
-          for(const key of ['gross','regular','ot','dt','holiday','pto','accrued','used','balance','rollup','approved','pending'])
+          const keys=salary?['gross','accrued','used','balance']:['gross','regular','ot','dt','holiday','pto','accrued','used','balance','rollup','approved','pending'];
+          if(salary && (p.totals.approved || p.totals.pending))keys.push('approved','pending');
+          for(const key of keys)
             blocks.append(tile(key,p.totals,()=>personal(p,key),true));
           card.append(blocks);list.append(card);
         }

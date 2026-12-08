@@ -27,7 +27,7 @@ def check(base, chrome, screenshots):
         page.goto(base+'/ui')
         page.locator('#navMyAssignments').click()
         root=page.locator('.pds649-todo')
-        mine=root.locator('.jobrow').filter(has_text='Recommendation QA')
+        mine=root.locator(':scope > div > .jobrow').filter(has_text='Recommendation QA')
         expect(mine).to_have_count(1)
         expect(root.locator('[data-personal-paperwork]')).to_contain_text('Overdue QA')
         mine.get_by_role('button',name='View Job').click()
@@ -53,9 +53,10 @@ def check(base, chrome, screenshots):
         expect(root.locator('[data-personal-paperwork]')).to_contain_text('Overdue QA')
         expect(mine).to_have_count(0)
         root.get_by_role('button',name='Pending team To-Dos',exact=False).click()
-        page.get_by_role('button',name='Needs an owner',exact=False).click()
         for kind,expected in [('estimate','rgb(253, 227, 227)'),('invoice','rgb(221, 243, 232)')]:
+            page.get_by_role('button',name='Office '+kind+'s to review',exact=False).click()
             expect(page.locator('.pds-work-kind.'+kind).first).to_have_css('background-color',expected)
+            page.locator('.drawer').last.locator('.drawer-close').click()
         other=browser.new_context().request
         assert other.post(base+'/auth/login',data=dict(username='leadrailqa',password='localtest-only-662')).ok
         assert other.post(base+'/auth/login-pin',data=dict(pin='8341')).ok

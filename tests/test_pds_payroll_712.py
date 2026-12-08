@@ -187,15 +187,15 @@ def test_field_roster_scopes_pay_pto_and_csv():
                   timecards_store=Store(payroll_items=lambda:cards), timeoff_store=Store(list_items=lambda **kwargs:leave))
     request = Store(app=Store(state=state))
     result = pay.report(request, date(2026,12,1), date(2026,12,15))
-    assert [p["name"] for p in result["people"]] == ["Hybrid","Lead","Tech"]
+    assert [p["name"] for p in result["people"]] == ["Hybrid","Lead","Office","Office_Admin","Tech"]
     tech = result["people"][-1]
     assert tech["totals"]["gross"] == 120 and tech["totals"]["used"] == 6
     assert tech["totals"]["balance"] == 3 and tech["totals"]["pto_shortfall"] == 0
     assert tech["accrual"] == 2 and tech["accrual_needs_date"] and tech["totals"]["accrued"] == 0
-    assert result["totals"]["gross"] == 120 and result["totals"]["balance"] == 13 and result["totals"]["rollup"] == 0
+    assert result["totals"]["gross"] == 120 and result["totals"]["balance"] == 113 and result["totals"]["rollup"] == 0
     rows = list(csv.DictReader(io.StringIO(pay.export(result).lstrip("\ufeff"))))
-    assert [r["Employee"] for r in rows] == ["Hybrid","Lead","Tech","PDS"]
-    assert rows[-1]["PTO balance hours"] == "13" and rows[-1]["PTO shortfall hours"] == "0"
+    assert [r["Employee"] for r in rows] == ["Hybrid","Lead","Office","Office_Admin","Tech","PDS"]
+    assert rows[-1]["PTO balance hours"] == "113" and rows[-1]["PTO shortfall hours"] == "0"
     with pytest.raises(HTTPException) as exc:
         pay.export(result, "Former")
     assert exc.value.status_code == 404
@@ -230,3 +230,32 @@ def test_pto_shortfall_preserves_usage_and_later_credits():
     adjusted = calc([used],data,start="2026-12-15",end="2026-12-31")
     bank = adjusted["pto_bank_detail"]
     assert adjusted["opening"] + bank["earned"] + bank["adjustments"] - bank["used"] == adjusted["totals"]["balance"] == 3
+
+
+def test_office_salary_uses_effective_periods_and_does_not_pay_pto_twice(tmp_path):
+    store = SharedSettingsStore(tmp_path)
+    actor = {"id": "office", "name": "Payroll QA"}
+    def change(day, rate, kind="salary"):
+        pay.change_setting(store, "Desk", kind, day, Decimal(rate), pay.revision(store.get_all(), "Desk"),
+                           actor=actor, reason="Reviewed starting terms")
+    change("2026-11-30", "12", "opening_balance")
+    change("2026-12-01", "2", "accrual")
+    change("2026-12-16", "1500.01")
+    change("2027-01-01", "1600")
+    change("2027-01-01", "1650")
+    leave = [{"status": "approved", "use_pto": True, "pto_hours": 8, "start_date": "2026-12-18"}]
+    def calculate(start, end):
+        return pay.person_report("Desk", [], leave, [], store.get_all(), start, end, "2027-02-01", office=True)
+    december = calculate("2026-12-01", "2026-12-31")
+    assert december["totals"]["balance"] == 8 and december["totals"]["pto_pay"] == 0
+    assert december["totals"]["gross"] == december["totals"]["salary_pay"] == Decimal("1500.01")
+    assert calculate("2026-12-01", "2026-12-15")["totals"]["gross"] == 0
+    assert calculate("2027-01-01", "2027-01-31")["totals"]["gross"] == 3300
+    parts = [calculate("2026-12-16", "2026-12-20"), calculate("2026-12-21", "2026-12-31")]
+    assert sum(p["totals"]["gross"] for p in parts) == december["totals"]["gross"]
+    with pytest.raises(HTTPException):
+        change("2027-02-02", "1750")
+    assert december["settings"]["salary"][-1]["actor_id"] == actor["id"]
+    export = pay.export(dict(start="2026-12-01", end="2026-12-31", people=[december]), "Desk")
+    rows = list(csv.DictReader(io.StringIO(export.lstrip("\ufeff"))))
+    assert sum(Decimal(r["Salary pay"]) for r in rows if r["Line"]=="Salary") == Decimal(rows[-1]["Gross pay"])

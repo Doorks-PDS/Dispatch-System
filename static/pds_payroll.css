@@ -88,3 +88,6 @@
 }
 .pds-quote-quick-edit label {display:grid;gap:.25rem;font-weight:650;max-width:100%}
 .pds-quote-quick-edit .input {width:100%;max-width:14rem;box-sizing:border-box}
+
+.pds-quote-quick-edit [hidden] {display:none!important}
+.pay-person {cursor:pointer}

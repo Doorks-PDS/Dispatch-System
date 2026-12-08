@@ -121,6 +121,8 @@ class QuoteQuickEdit(BaseModel):
     previous_status: str = Field(max_length=80)
     previous_owner: str = Field(max_length=240)
     previous_number: str = Field(max_length=240)
+    previous_sent_number: str | None = Field(default=None, max_length=240)
+    sent_quote_number: str | None = Field(default=None, max_length=240)
     employee_id: str | None = Field(default=None, max_length=160)
     estimate_number: str | None = Field(default=None, max_length=240)
     status: str | None = Field(default=None, max_length=80)
@@ -144,6 +146,8 @@ def edit_quote(job_id: str, data: QuoteQuickEdit, request: Request):
                 raise HTTPException(422, "Choose a current estimator.")
             name = person["name"] if sum(p["name"].casefold() == person["name"].casefold() for p in roster) == 1 else person["id"]
         changes["quote_assigned_to"] = name
+    if data.sent_quote_number is not None:
+        changes["sent_quote_number"] = data.sent_quote_number.strip()
     if data.estimate_number is not None:
         changes["estimate_number"] = data.estimate_number.strip()
     if data.status is not None:
@@ -155,6 +159,8 @@ def edit_quote(job_id: str, data: QuoteQuickEdit, request: Request):
         job = store.get_job(job_id)
         if not job:
             raise HTTPException(404, "Job no longer exists.")
+        if data.sent_quote_number is not None and data.previous_sent_number != (job.get("sent_quote_number") or ""):
+            raise HTTPException(409, "The sent quote changed. Reopen Quick edit.")
         if (job.get("status") not in {"Quote", "Complete/Quote", "To Be Quoted"} or
                 (job.get("status"), job.get("quote_assigned_to") or "", job.get("estimate_number") or "") !=
                 (data.previous_status, data.previous_owner, data.previous_number)):
@@ -164,6 +170,17 @@ def edit_quote(job_id: str, data: QuoteQuickEdit, request: Request):
     return {"ok": True}
 
 
+def active_owner(value, people):
+    key = str(value or "").strip().casefold()
+    if not key:
+        return None
+    exact = [p for p in people if key in {p["id"].casefold(), str(p.get("login_user_id") or "").casefold(),
+                                          p["name"].casefold()}]
+    matches = exact or [p for p in people if key in {p["name"].split()[0].casefold(),
+                        "".join(word[0] for word in p["name"].split()).casefold()}]
+    return matches[0]["id"] if len(matches) == 1 else None
+
+
 @router.get("/document-review")
 def document_review(request: Request):
     from app.services.pds_job_pages import current_snapshot, review_jobs
@@ -171,7 +188,13 @@ def document_review(request: Request):
     _, role = _identity(request)
     require_job_author(role)
     _, _, groups = current_snapshot(request)
-    return {"jobs": review_jobs(request, groups)}
+    from app.routers.pds_scheduling import _people
+    people = _people(request)
+    jobs = review_jobs(request, groups)
+    for job in jobs:
+        job["quote_owner_id"] = active_owner(job.get("quote_assigned_to"), people)
+        job["invoice_owner_id"] = active_owner(job.get("invoice_assigned_to"), people)
+    return {"jobs": jobs}
 
 
 def document_work(job, review=None):
@@ -250,29 +273,24 @@ def team(request: Request):
         by_status[job.get("status")].append(job)
     review = {job["id"]: job["review_documents"] for job in review_jobs(request, by_status)}
     shared = []
-    office_invoices = []
+    office = {"estimate": [], "invoice": []}
     for job in jobs:
         status = job.get("status")
         for kind, assignee in document_work(job, review.get(job.get("id"), ())):
-            key = str(assignee or "").strip().casefold()
-            matches = [p for p in people if key and key in {p["id"].casefold(), p["name"].casefold(),
-                       p["name"].split()[0].casefold(), "".join(w[0] for w in p["name"].split()).casefold()}]
+            owner_id = active_owner(assignee, people)
             task = dict(kind=kind, job_id=job.get("id"), number=job.get("job_number"), customer=job.get("customer"),
                         status=status, owner=assignee or "", address=job.get("address"),
                         description=(job.get("description") or job.get("job_notes") or "")[:240],
                         reference=job.get("estimate_number" if kind == "estimate" else "invoice_number"))
-            if len(matches) == 1:
-                tasks[matches[0]["id"]].append(task)
-            elif kind == "invoice" and status == "Complete" and not assignee:
-                office_invoices.append(task)
+            if owner_id:
+                tasks[owner_id].append(task)
             else:
-                shared.append(task)
+                office[kind].append(task)
     for row in errands.listing(request)["items"]:
         group=tasks.get(row["employee_id"],shared)
         group.append({**row,"kind":"task","customer":row["title"]})
     groups = [{"employee_id":p["id"],"name":p["name"],"tasks":tasks[p["id"]]} for p in people if tasks[p["id"]]]
-    if office_invoices:
-        groups.append({"employee_id":"__office_invoice_review", "name":"Office invoices to review", "tasks":office_invoices})
+    groups.sort(key=lambda group: group["name"].casefold())
     from app.routers import pds_purchase_orders
     order_path, _ = pds_purchase_orders._paths(request, create=False)
     order_tasks = [dict(kind="purchase_order", po_id=po["id"], number=po.get("po_number"),
@@ -280,7 +298,10 @@ def team(request: Request):
                    for po in pds_purchase_orders._read(order_path, []) if po.get("status") == "Draft" and po.get("id")]
     if order_tasks:
         groups.append({"employee_id":"__purchase_order_review", "name":"Purchase orders to review", "tasks":order_tasks})
-    return {"date":today.isoformat(),"groups":sorted(groups,key=lambda row:row["name"]),"shared":shared,
+    for kind, items in office.items():
+        if items:
+            groups.append({"employee_id":f"__office_{kind}_review", "name":f"Office {kind}s to review", "tasks":items})
+    return {"date":today.isoformat(),"groups":groups,"shared":shared,
             "owners":[{"id":p["id"],"name":p["name"]} for p in people], "statuses":work_statuses()}
 
 

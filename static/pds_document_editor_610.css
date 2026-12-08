@@ -151,3 +151,13 @@ table .pds-doc-inline-results:not(:empty){position:static;display:grid;max-heigh
 .doc-work-options section>button{margin:5px 5px 0 0}
 .doc-work-options [aria-label="Number of estimates required"]{max-width:6rem}
 .pds-new-document-actions{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 12px}
+
+@media (min-width:801px) {
+  .doc-split-workspace > .doc-field-reference {flex:0 0 min(465px,39vw)}
+  .doc-split-workspace:has(> .doc-field-reference:not([hidden])) > .billing-drawer.document-editor-expanded {
+    position:relative!important;inset:auto!important;flex:1 1 0;width:0!important;min-width:0;
+  }
+}
+@media (max-width:800px) {
+  .doc-split-workspace:has(> .document-editor-expanded) > .doc-field-reference:not([hidden]) {z-index:12000}
+}

@@ -18,7 +18,8 @@ def check(base, chrome, screenshots):
             ident=new.json()["job"]["id"]
             assert api.put(base+"/calendar/jobs/"+ident,data={"status":status,**fields}).ok
             return ident
-        quote=ticket("North Lobby","Quote")
+        quote=ticket("North Lobby","Quote",estimate_number="INTERNAL-41")
+        sent=ticket("Sent reference check","Quote",estimate_number="INTERNAL-42")
         ticket("Shared Entrance","Complete/Quote",invoice_assigned_to="Document QA")
         ticket("Office Review","Complete")
         ticket("Closed Walkthrough","Done",quote_assigned_to="Document QA")
@@ -31,11 +32,17 @@ def check(base, chrome, screenshots):
         def status_tab(name):board.locator("button.navbtn").filter(has=page.locator("div>span",has_text=re.compile("^"+re.escape(name)+"$"))).first.click()
         status_tab("Quote")
         row=board.locator(".jobrow").filter(has_text="North Lobby")
-        row.get_by_role("button",name="Quick edit").click()
+        expect(row.get_by_label("Sent quote #")).to_have_value("")
         row.get_by_label("Quote assigned to").select_option(label="Document QA")
-        row.get_by_label("Quote number").fill("EXT-723")
+
         row.get_by_role("button",name="Save",exact=True).click()
-        expect(row).to_contain_text("EXT-723")
+        expect(row.get_by_role("button",name="Save",exact=True)).to_be_hidden()
+        other=board.locator(".jobrow").filter(has_text="Sent reference check")
+        other.get_by_label("Sent quote #").fill("SENT-724")
+        other.get_by_role("button",name="Save",exact=True).click()
+        expect(other.get_by_role("button",name="Save",exact=True)).to_be_hidden()
+        saved=api.get(base+"/calendar/jobs/"+sent).json()["job"]
+        assert (saved["sent_quote_number"],saved["estimate_number"])==("SENT-724","INTERNAL-42")
         fresh=api.get(base+"/calendar/jobs/"+quote).json()["job"]
         assert fresh["quote_assigned_to"]=="Document QA" and fresh["status"]=="Quote"
         status_tab("Complete/Quote")
@@ -55,6 +62,8 @@ def check(base, chrome, screenshots):
         expect(board).to_contain_text("Purchase Orders To Review")
         expect(board).not_to_contain_text("Closed Walkthrough")
         data=api.get(base+"/pds-scheduling/paperwork/team").json()
+        assert [g["name"] for g in data["groups"][-2:]]==["Office estimates to review","Office invoices to review"]
+        assert not any(t["kind"] in ("invoice","estimate") for t in data["shared"])
         assert any(t["kind"]=="purchase_order" for g in data["groups"] for t in g["tasks"])
         nav("#navEstimateInvoice")
         hub=page.locator("#pdsBusinessCards")

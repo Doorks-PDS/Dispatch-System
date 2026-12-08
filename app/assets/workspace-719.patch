@@ -1,5 +1,5 @@
 diff --git a/static/app.js b/static/app.js
-index 14babf7..0eb434c 100644
+index 14babf7..563e832 100644
 --- a/static/app.js
 +++ b/static/app.js
 @@ -445,2 +445,3 @@
@@ -168,6 +168,16 @@ index 14babf7..0eb434c 100644
 -          const me=[currentUser.name,currentUser.full_name,currentUser.username].map(v=>String(v||'').trim().toLowerCase()).filter(Boolean);
 +          const me=[currentUser.name,currentUser.full_name,currentUser.username,currentUser.id].map(v=>String(v||'').trim().toLowerCase()).filter(Boolean);
            const mine=assignedQuoteJobs(jobs).filter(j=>{
+@@ -11264,3 +11303,3 @@
+           const assignedInvoices=invoiceQueue.filter(job=>me.includes(personalInvoiceOwner(job,employees)));
+-          for(const [heading,items] of [['My Assigned Quotes',mine],['My Assigned Invoices',assignedInvoices],['Office Invoices To Review',invoiceQueue.filter(job=>!assignedInvoices.includes(job))]]){
++          for(const [heading,items] of [['My Assigned Quotes',mine],['My Assigned Invoices',assignedInvoices],['Office Estimates To Review',jobs.filter(job=>job.review_documents?.includes('estimate') && !job.quote_owner_id)],['Office Invoices To Review',invoiceQueue.filter(job=>!job.invoice_owner_id)]]){
+             const title=document.createElement('h4');title.textContent=heading+' ('+items.length+')';title.style.margin='12px 0 2px';officeList.append(title);
+@@ -11276,3 +11315,3 @@
+               buttons.append(open);
+-              const isInvoice=heading!=='My Assigned Quotes';
++              const isInvoice=heading.includes('Invoice');
+               // Supplier pricing is for estimate work, never invoice-only work.
 @@ -11786,3 +11825,2 @@
        if(!doc || doc.type!==type || doc._read_only_pdf_fallback)return false;
 -      if(type==='estimate' && job.invoice_quote_followup_at && !(Date.parse(doc.created_at)>=Date.parse(job.invoice_quote_followup_at)))return false;
@@ -222,7 +232,10 @@ index 14babf7..0eb434c 100644
        jobs=loadedJobs;rfqs=loadedRFQs.items||[];suppliers=loadedSuppliers.items||[];documents=loadedDocuments;
 +      if(canManagePurchases('pds'))try{orders=await draftPurchaseOrders()}catch(e){setMessage('Purchase order review unavailable: '+e.message)}
        if(['office','office_admin'].includes(String(currentUser?.role||''))){
-@@ -12389,49 +12437,63 @@
+@@ -12369,1 +12417,2 @@
++      let estimatorRequest;
+       jobs.forEach(j => {
+@@ -12389,49 +12438,69 @@
          row.appendChild(addr);
 -        if(j.invoice_quote_followup)row.append(invoiceQuoteFlag(j));
 -
@@ -233,25 +246,23 @@ index 14babf7..0eb434c 100644
            const tools = document.createElement('div');
            tools.className = 'pds-quote-actions';
 -          tools.addEventListener('click', e => e.stopPropagation());
-+          tools.onclick = event => event.stopPropagation();
-           const owner = document.createElement('span');
+-          const owner = document.createElement('span');
 -          owner.textContent = 'Estimator · ' + (j.quote_assigned_to || 'Unassigned');
-+          owner.textContent = [j.quote_assigned_to || 'Unassigned', j.estimate_number].filter(Boolean).join(' · ');
-           tools.append(owner);
+-          tools.append(owner);
 -          if (['office','office_admin','lead','admin'].includes(currentUser?.role)) {
 -            const action = (label, fn, primary=false) => {
 -              const btn = document.createElement('button');
 -              btn.type='button'; btn.className=primary?'btn btn-orange':'btn'; btn.textContent=label;
 -              btn.onclick=async()=>{btn.disabled=true; try { await fn(btn); } catch(err) { alert(err.message); } finally {btn.disabled=false;}};
 -              tools.append(btn); return btn;
++          tools.onclick = event => event.stopPropagation();
 +          function action(label, run, primary=false) {
 +            const button=document.createElement('button');
 +            button.type='button';button.className=primary?'btn btn-orange':'btn';button.textContent=label;
 +            button.onclick=async()=>{button.disabled=true;try{await run();}catch(error){alert(error.message);}finally{button.disabled=false;}};
 +            tools.append(button);return button;
 +          }
-+          const edit=action('Quick edit',async()=>{
-+            const people=(await apiListEmployees()).filter(p=>['office','office_admin','lead','hybrid'].includes(p.role));
++          {
 +            const form=document.createElement('form');form.className='pds-quote-quick-edit';
 +            const field=(label,control)=>{
 +              const wrap=document.createElement('label');wrap.textContent=label;control.className='input';wrap.append(control);form.append(wrap);
@@ -278,40 +289,50 @@ index 14babf7..0eb434c 100644
 -              await pdsQuickSupplierQuoteRequest(job.job_number||'',{description:(job.completion_forms||[]).map(f=>f.parts_required).filter(Boolean).join('\n')||job.parts_needed||job.recommendations||''});
 -            });
 +            const assignee=document.createElement('select');assignee.add(new Option('Unassigned',''));
-+            for(const person of people)assignee.add(new Option(person.name,person.id));
 +            const currentOwner=j.quote_assigned_to||'';
-+            const normalized=normalizeQuoteAssigneeName(currentOwner,people,'');
-+            const matches=people.filter(p=>p.name===normalized);
-+            if(currentOwner){
-+              const existing=people.find(p=>p.id===currentOwner) || (matches.length===1 && matches[0]);
-+              if(existing)assignee.value=existing.id;
-+              else{assignee.add(new Option(currentOwner,'previous'));assignee.value='previous';}
++            if(currentOwner)assignee.add(new Option(currentOwner,'previous',true,true));
++            let oldSelection=assignee.value;
++            assignee.disabled=true;
++            async function loadEstimators(){
++              try{
++                estimatorRequest ||= apiListEmployees().catch(error=>{estimatorRequest=null;throw error;});
++                const people=(await estimatorRequest).filter(p=>['office','office_admin','lead','hybrid'].includes(p.role));
++                const normalized=normalizeQuoteAssigneeName(currentOwner,people,'');
++                const found=people.find(p=>p.id===currentOwner || p.login_user_id===currentOwner || p.name===normalized);
++                if(found && currentOwner)assignee.remove(1);
++                for(const p of people)assignee.add(new Option(p.name,p.id));
++                if(found)assignee.value=found.id;
++                oldSelection=assignee.value;assignee.disabled=false;
++              }catch{const retry=action('Reload estimators',async()=>{retry.remove();await loadEstimators();});}
 +            }
-+            const oldSelection=assignee.value;field('Quote assigned to',assignee);
-+            const number=document.createElement('input');number.maxLength=240;number.value=j.estimate_number||'';field('Quote number',number);
++            field('Quote assigned to',assignee);
++            const number=document.createElement('input');number.maxLength=240;number.value=j.sent_quote_number||'';field('Sent quote #',number);
 +            const status=document.createElement('select');
 +            for(const value of new Set([j.status,...STATUSES.filter(v=>!['Additional Work','Complete/Additional Work','Sales Lead'].includes(v))]))status.add(new Option(value,value));
 +            status.value=j.status;field('Job status',status);
 +            const save=document.createElement('button');save.className='btn btn-orange';save.textContent='Save';save.type='submit';
-+            const cancel=document.createElement('button');cancel.className='btn';cancel.type='button';cancel.textContent='Cancel';
-+            cancel.onclick=()=>{form.remove();edit.hidden=false;edit.focus();};form.append(save,cancel);
++            const statusField=status.parentElement;statusField.hidden=true;
++            action('Quick edit',()=>{statusField.hidden=!statusField.hidden;if(!statusField.hidden)status.focus();});
++            save.hidden=true;form.append(save);
++            const dirty=()=>{save.hidden=assignee.value===oldSelection && number.value.trim()===(j.sent_quote_number||'') && status.value===j.status;};
++            form.oninput=form.onchange=dirty;
 +            form.onsubmit=async event=>{
 +              event.preventDefault();save.disabled=true;
 +              const change={previous_owner:currentOwner,previous_number:j.estimate_number||'',previous_status:j.status};
 +              if(assignee.value!==oldSelection)change.employee_id=assignee.value;
-+              if(number.value.trim()!==change.previous_number)change.estimate_number=number.value.trim();
++              if(number.value.trim()!==(j.sent_quote_number||'')){change.previous_sent_number=j.sent_quote_number||'';change.sent_quote_number=number.value.trim();}
 +              if(status.value!==j.status)change.status=status.value;
 +              try{await fetchJSON('/pds-scheduling/paperwork/jobs/'+encodeURIComponent(j.id)+'/quote',
 +                {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)});
 +                await refresh();refreshBadges();
 +              }catch(error){save.disabled=false;alert(error.message);if(error.message.includes('Reopen'))await refresh();}
 +            };
-+            edit.hidden=true;tools.append(form);assignee.focus();
-+          });
++            tools.prepend(form);loadEstimators();
+           }
 +          action('Draft estimate',async()=>openEstimateDrawer(await apiGetJob(j.id),null,{afterSave:refresh}),true);
 +          if(j.status==='Complete/Quote'){
 +            action('Draft invoice',async()=>openInvoiceDrawer(await apiGetJob(j.id),null,{afterSave:refresh}),true);
-           }
++          }
 +          action('Request vendor pricing',async()=>{
 +            const job=await apiGetJob(j.id);
 +            await pdsQuickSupplierQuoteRequest(job.job_number||'',{description:(job.completion_forms||[]).map(f=>f.parts_required).filter(Boolean).join('\n')||job.parts_needed||job.recommendations||''});
@@ -326,12 +347,12 @@ index 14babf7..0eb434c 100644
 -            catch(err){alert(err.message)}};
 -          row.append(flag);
          }
-@@ -17103,3 +17165,3 @@
+@@ -17103,3 +17172,3 @@
          apiListAuthUsers().catch(() => []),
 -        apiListEmployees().catch(() => []),
 +        apiListEmployees(true).catch(() => []),
          currentUser?.role==='office_admin'?fetchJSON('/auth/password-help').catch(()=>({items:[]})):Promise.resolve({items:[]}),
-@@ -17742,2 +17804,15 @@
+@@ -17742,2 +17811,15 @@
    // Send saved PDS estimates/invoices from the server, never via the device mail application.
 +  async function askDocumentFollowup(result, status) {
 +    const offer=result.followup_offer;
@@ -347,18 +368,18 @@ index 14babf7..0eb434c 100644
 +  }
 +
    async function openEstimateInvoiceEmail(doc, docType = "invoice", options = {}) {
-@@ -17805,2 +17880,3 @@
+@@ -17805,2 +17887,3 @@
      };
 +    let lastAccepted = "";
      const showHistory = async () => {
-@@ -17811,3 +17887,5 @@
+@@ -17811,3 +17894,5 @@
          const records = Array.isArray(result.items) ? result.items : [];
 -        send.disabled = !maySend || submitting || records.some(item => ['sending','uncertain','sent'].includes(item.state));
 +        lastAccepted = records.filter(item=>item.state==='sent').at(-1)?.id || '';
 +        if(lastAccepted && maySend)send.textContent='Send again';
 +        send.disabled = !maySend || submitting || records.some(item => ['sending','uncertain'].includes(item.state));
          const title = document.createElement("strong");
-@@ -17920,15 +17998,2 @@
+@@ -17920,15 +18005,2 @@
        }
 -      let coverage;
 -      if(preview.recommendation_key){
@@ -374,32 +395,32 @@ index 14babf7..0eb434c 100644
 -        }
 -      }
        row("Attached PDF", preview.filename);
-@@ -17965,3 +18030,3 @@
+@@ -17965,3 +18037,3 @@
          try {
 -          const submittedRecipients={to:toInput.value,cc:ccInput.value,...(coverage?.checked?{covers_followup:true}:{})};
 +          const submittedRecipients={to:toInput.value,cc:ccInput.value,resend_of:lastAccepted};
            const proposed = await request(base + "/proposal", { method: "POST",
-@@ -17999,3 +18064,2 @@
+@@ -17999,3 +18071,2 @@
            if (result.state === "sent") {
 -            maySend=false;
              const print=savedDocumentPrint({...doc,filename:preview.filename});
-@@ -18007,3 +18071,3 @@
+@@ -18007,3 +18078,3 @@
              status.textContent = result.status_sync==='not_applicable' ? "Email accepted." : "Email accepted. " + (result.status_sync === "verified" ? "Job status: "+result.job_status+"." : "⚑ Check job status.");
 -            if(result.job_status==='Quote')status.textContent+=' ⚑ Estimate needed for the remaining work.';
 +            await askDocumentFollowup(result,status);
              try{await refreshOpenDocumentTickets(doc.job_id||options.job?.id);}
-@@ -18101,3 +18165,3 @@
+@@ -18101,3 +18172,3 @@
                  :'Send outcome '+String(result.state||'unknown')+'. Review Resend before retrying.';
 -              if(result.state==='sent')await load();
 +              if(result.state==='sent'){await askDocumentFollowup(result,status);await load();}
              }catch(e){status.textContent='Send not confirmed: '+(e.message||e)+' · Review Resend history before retrying.';}
-@@ -18181,2 +18245,5 @@
+@@ -18181,2 +18252,5 @@
      ctx = { ...(ctx || {}), documentEditorState: ctx?.documentEditorState || { expanded: false } };
 +    if(activePlatform==='pds' && currentUser?.role==='tech' && !job?.__docEdit){
 +      showDoorksToast('A lead or the office can prepare the document from your field form.');return;
 +    }
      const mosesDocumentScope=ctx.mosesOfficeDraft?(ctx.mosesOfficeScope??window.MosesOffice613?.scopeToken()):null;
-@@ -18193,3 +18260,15 @@
+@@ -18193,3 +18267,15 @@
        const canCreatePdsPO = canManagePurchases('pds');
 -      let items = Array.isArray(editDoc?.items) && editDoc.items.length ? editDoc.items.map(createDocLineItem) : defaultDocItems(pricing).map(it => ({ ...it, kind: it.code === "TRIP" ? "trip" : (it.code === "FUEL" ? "fuel" : (it.kind || "other")) }));
 +      let items = Array.isArray(editDoc?.items) ? editDoc.items.map(createDocLineItem) : defaultDocItems(pricing).map(it => ({ ...it, kind: it.code === "TRIP" ? "trip" : (it.code === "FUEL" ? "fuel" : (it.kind || "other")) }));
@@ -416,12 +437,12 @@ index 14babf7..0eb434c 100644
 +        }catch(error){ctx.estimatePlanWarning=error.message;}
 +      }
        let currentPartResults = [];
-@@ -18230,3 +18309,3 @@
+@@ -18230,3 +18316,3 @@
          <div id="doc_reference_wrap" style="margin-top:12px;" hidden></div>
 -        <div style="margin-top:12px;"><div class="label">Proposal / Invoice Body</div><div class="pds-scope-entry"><textarea id="doc_work" aria-label="Document description"></textarea><div class="pds-scope-tools"><button id="doc_dictate" type="button" class="btn"></button></div></div><small id="doc_dictate_status" aria-live="polite"></small></div>
 +        <div style="margin-top:12px;"><div class="pds-body-heading"><label class="label" for="doc_work">Proposal / Invoice Body</label><div><button id="doc_dictate" type="button" class="btn"></button></div></div><div class="pds-scope-entry"><textarea id="doc_work" aria-label="Document description"></textarea></div><small id="doc_dictate_status" aria-live="polite"></small></div>
          <div class="card pds-doc-source" id="doc_source_wrap" style="padding:12px; margin-top:12px;">
-@@ -18287,2 +18366,19 @@
+@@ -18287,2 +18373,19 @@
        };
 +      if(editDoc){
 +        const path='/documents/revisions/'+encodeURIComponent(editDoc.filename);
@@ -441,14 +462,14 @@ index 14babf7..0eb434c 100644
 +        card.querySelector('.billing-actions').before(versions);
 +      }
        const completedSel = card.querySelector("#doc_completed_by");
-@@ -18294,2 +18390,6 @@
+@@ -18294,2 +18397,6 @@
        };
 +      if(activePlatform==='pds'){
 +        wireDocumentSuggestions(dom.customer,()=>customers.map(c=>c.company_name||c.name));
 +        wireDocumentSuggestions(dom.ship,()=>customers.filter(c=>!dom.customer.value || (c.company_name||c.name)===dom.customer.value).map(c=>c.billing_address||[c.address,c.city,c.state,c.zip_code].filter(Boolean).join(', ')));
 +      }
        const mic=card.querySelector('#doc_dictate');
-@@ -18327,5 +18427,11 @@
+@@ -18327,5 +18434,11 @@
        const jobFormsForDescriptions = [...(job?.completion_forms || []),...(job?.recommendation_forms || []).map(f=>({...f,form_kind:'recommendation'}))];
 +      const pdsLinkedJob=activePlatform==='pds' && Boolean(job?.id);
 +      let editorChanged=false;
@@ -461,7 +482,7 @@ index 14babf7..0eb434c 100644
 +        if(f.form_kind)return f.form_kind==='recommendation';
 +        return job?.kind==='sales_lead' || (!f.tech_notes && !f.work_performed && !!(f.ready_to_quote || f.recommendations || f.parts_required || f.time_required));
        }
-@@ -18353,8 +18459,22 @@
+@@ -18353,8 +18466,22 @@
          dom.sourceForm.innerHTML = jobFormsForDescriptions.length
 -          ? `<option value="">Auto-select best saved form</option>` + jobFormsForDescriptions.map((f, idx) => `<option value="idx:${idx}">${escapeHtml(formSourceLabel(f, idx))}</option>`).join("")
 +          ? `<option value="">${docType==='invoice'?'Combine saved forms by visit':'Combine saved scope'}</option>` + jobFormsForDescriptions.map((f, idx) => `<option value="idx:${idx}">${escapeHtml(formSourceLabel(f, idx))}</option>`).join("")
@@ -485,12 +506,12 @@ index 14babf7..0eb434c 100644
 +        const combined=dom.sourceForm?.querySelector('option[value=""]');
 +        if(combined && jobFormsForDescriptions.length)combined.textContent=dom.type.value==='invoice'?'Combine saved forms by visit':'Combine saved scope';
          dom.sourceWrap.hidden=!jobFormsForDescriptions.length;
-@@ -18362,3 +18482,3 @@
+@@ -18362,3 +18489,3 @@
        }
 -      syncDescriptionControls();
 +      dom.type.value=docType;syncDescriptionControls();
        for(const [key,title] of [['tribal','Tribal exemption · 0%'],['government','Government exemption · 0%']]){
-@@ -18435,3 +18555,17 @@
+@@ -18435,3 +18562,17 @@
        if (editDoc) { dom.customer.value=editDoc.customer||dom.customer.value;dom.address.value=editDoc.service_address||job?.address||editDoc.address||dom.address.value;dom.ship.value=editDoc.ship_to||"";dom.work.value = editDoc.work || ""; setTaxRateValue(editDoc.tax_rate ?? ""); dom.completedBy.value = editDoc.completed_by || ""; dom.number.value = editDoc.number || ""; }
 -      function applyDocTypeMeta(){ docType=dom.type.value; syncEstimateReference(); const defaultNumber=nextDocNumberFromStorage(docType); dom.numberLabel.textContent = docType === "estimate" ? "Estimate #" : "Invoice #"; if (editDoc) return; if (!String(dom.number.value||"").trim() || (docType==="estimate" && String(dom.number.value||"").startsWith("JS")) || (docType==="invoice" && String(dom.number.value||"").startsWith("RE"))) dom.number.value = docType === "estimate" ? defaultNumber : (job?.invoice_number || defaultNumber); }
 +      let previewKind = '';
@@ -509,16 +530,16 @@ index 14babf7..0eb434c 100644
 +        }).catch(()=>{});
 +      }
        function updateTotals(){
-@@ -18539,2 +18673,3 @@
+@@ -18539,2 +18680,3 @@
              btn.textContent=choice.charge?choice.item.description+' · $'+money(choice.item.rate):(choice.item.Item||'Part')+' — '+(choice.item.Description||'')+' · $'+money(choice.item.Price);
 +            btn.onmousedown=e=>e.preventDefault();
              btn.onclick=()=>{if(choice.charge){delete line.catalog_part_id;Object.assign(line,createDocLineItem(choice.item));renderItems();}else selectCatalogLine(line,choice.item);};
-@@ -18577,3 +18712,3 @@
+@@ -18577,3 +18719,3 @@
        }
 -      function renderItems(){ applyDocTypeMeta(); dom.tbody.innerHTML=""; items.forEach((item,idx)=>dom.tbody.appendChild(makeRow(item,idx))); updateTotals(); }
 +      function renderItems(){ applyDocTypeMeta(); dom.tbody.innerHTML=""; items.forEach((item,idx)=>dom.tbody.appendChild(makeRow(item,idx))); updateTotals();card.dispatchEvent(new Event("pds-lines-updated")); }
        card.querySelector('#part_lookup_new').onclick=async()=>{
-@@ -18628,3 +18763,13 @@
+@@ -18628,3 +18770,13 @@
        });
 -      card.querySelector("#doc_auto_fill").addEventListener("click", async ()=> {
 +      let generation = 0, generatedWork = null;
@@ -533,7 +554,7 @@ index 14babf7..0eb434c 100644
 +        const kind = docType;
 +        showDescriptionStatus("Reading selected field notes…");
          try {
-@@ -18639,4 +18784,5 @@
+@@ -18639,4 +18791,5 @@
              door_id: (job && (job.door_id || job.opening_id)) || "",
 -            office_notes: (job && job.office_notes) || "",
 -            job_notes: (job && job.job_notes) || "",
@@ -541,7 +562,7 @@ index 14babf7..0eb434c 100644
 +              office_notes: (job && job.office_notes) || "",
 +            job_notes: (job && (job.job_notes || job.description)) || "",
              completion_forms: completionForms,
-@@ -18651,7 +18797,21 @@
+@@ -18651,7 +18804,21 @@
            });
 +          if(request !== generation || kind !== docType)return;
            applyDescription(resp, workBeforeRequest);
@@ -567,7 +588,7 @@ index 14babf7..0eb434c 100644
 +          showDescriptionStatus("Select Moses to replace your edited description with this form.");
 +        }
        });
-@@ -18660,10 +18820,10 @@
+@@ -18660,10 +18827,10 @@
          if(dom.work.value===previousWork){
 -          if(text)dom.work.value=text;
 -          else if(result?.office_review?.length && (!previousWork.trim() || previousWork===workTemplates[docType])){
@@ -584,7 +605,7 @@ index 14babf7..0eb434c 100644
 -        note.textContent=(result?.office_review||[]).join(' ');
 +        showDescriptionStatus(text ? (result?.office_review||[]).join(' ') : "");
        }
-@@ -18695,4 +18855,7 @@
+@@ -18695,4 +18862,7 @@
  
 -        for(const visit of helper.visitLabor || []){
 -          items.push(createDocLineItem({code:visit.crew?'CREW':'LABOR',description:(visit.crew?'Crew Tech Labor':'Single Tech Labor')+' · '+visit.date,
@@ -594,23 +615,23 @@ index 14babf7..0eb434c 100644
 +          const label=billedVisits.filter(row=>row.date===visit.date).length>1?'Trip '+(index+1)+' · '+visit.date:visit.date;
 +          items.push(createDocLineItem({code:visit.crew?'CREW':'LABOR',description:(visit.crew?'Crew Tech Labor':'Single Tech Labor')+' · '+label,
              qty:visit.hours,rate:Number(visit.crew?(pricing.crew_labor??235):(pricing.labor??175)),kind:'labor',taxable:false}));
-@@ -18734,2 +18897,3 @@
+@@ -18734,2 +18904,3 @@
          if (helper.autoFill) {
 +          const request=++generation;
            try {
-@@ -18737,3 +18901,3 @@
+@@ -18737,3 +18908,3 @@
                ? jobFormsForDescriptions.slice(helper.sourceIndex,helper.sourceIndex+1)
 -              : helper.visitForms?.length ? helper.visitForms : selectedDescriptionForms();
 +              : selectedDescriptionForms();
              const crew = helper.laborType === "crew" || helper.laborType === "other" || !!helper.visitLabor?.some(v=>v.crew);
-@@ -18746,4 +18910,5 @@
+@@ -18746,4 +18917,5 @@
                door_id: (job && (job.door_id || job.opening_id)) || "",
 +              status:job?.status||'',
                office_notes: (job && job.office_notes) || "",
 -              job_notes: (job && job.job_notes) || "",
 +              job_notes: (job && (job.job_notes || job.description)) || "",
                completion_forms: completionForms,
-@@ -18760,5 +18925,5 @@
+@@ -18760,5 +18932,5 @@
              });
 -            applyDescription(resp, workBeforeRequest);
 +            if(request===generation)applyDescription(resp, workBeforeRequest);
@@ -618,7 +639,7 @@ index 14babf7..0eb434c 100644
 -            console.warn("helper autofill failed", e);
 +            if(request===generation)showDescriptionStatus("Description unavailable. Select Moses to retry. " + (e.message||""));
            }
-@@ -18767,2 +18932,10 @@
+@@ -18767,2 +18939,10 @@
  
 +      async function composeScope(kind, scope) {
 +        const previousWork=dom.work.value, request=++generation;
@@ -629,13 +650,13 @@ index 14babf7..0eb434c 100644
 +        if(request===generation)applyDescription(result,previousWork);
 +      }
        await applyHelperPrefill();
-@@ -18771,3 +18944,4 @@
+@@ -18771,3 +18951,4 @@
          dom.address.value=ctx.standaloneEstimate.address || "";
 -        dom.work.value=ctx.estimateReview?.proposal || 'Proposal Includes -\n'+ctx.standaloneEstimate.scope;
 +        if(ctx.estimateReview?.proposal)dom.work.value=ctx.estimateReview.proposal;
 +        else await composeScope('estimate',ctx.standaloneEstimate.scope);
        }
-@@ -18776,6 +18950,9 @@
+@@ -18776,6 +18957,9 @@
          dom.address.value=ctx.standaloneInvoice.address || '';
 -        dom.work.value='Invoice Includes -\n'+ctx.standaloneInvoice.scope;
 +        await composeScope('invoice',ctx.standaloneInvoice.scope);
@@ -647,12 +668,12 @@ index 14babf7..0eb434c 100644
 +        await composeScope(docType,scope);
 +      }
        if(ctx.externalEstimate && !editDoc && docType==='invoice'){
-@@ -18787,3 +18964,3 @@
+@@ -18787,3 +18971,3 @@
        }
 -      const invoiceSource=(!editDoc && docType==='invoice' && ctx?.invoiceSourceEstimate)||null;
 +      let invoiceSource=(!editDoc && docType==='invoice' && ctx?.invoiceSourceEstimate)||null;
        if(invoiceSource){
-@@ -18851,13 +19028,11 @@
+@@ -18851,13 +19035,11 @@
        }
 -      if(activePlatform==='pds' && !editDoc && !invoiceSource && (job || dom.work.value)){
 +      if(activePlatform==='pds' && (job || dom.work.value)){
@@ -671,17 +692,17 @@ index 14babf7..0eb434c 100644
 +        const update=window.PdsFieldParts.panel(host,{read,intent:()=>dom.type.value,fetchJSON,compact:true,openMatches:true,
 +          has:p=>items.some(line=>String(line.catalog_part_id)===p.id || String(line.code||'').toLowerCase()===String(p.code).toLowerCase()),
            select:(p,g)=>insertItem({catalog_part_id:p.id,code:p.code,description:p.description,qty:g.quantity,
-@@ -18865,3 +19040,3 @@
+@@ -18865,3 +19047,3 @@
          dom.sourceForm?.addEventListener('change',update);dom.type.addEventListener('change',update);
 -        dom.work.addEventListener('input',update);
 +        dom.work.addEventListener('input',update);card.addEventListener('pds-lines-updated',update);
        }
-@@ -18898,3 +19073,3 @@
+@@ -18898,3 +19080,3 @@
          if(ctx.spokenInvoice.terms)window.PdsEstimateDefaults.setTerms(dom.terms,ctx.spokenInvoice.terms);
 -        if(ctx.spokenInvoice.completed_work)dom.work.value='Invoice Includes -\n'+ctx.spokenInvoice.completed_work;
 +        if(ctx.spokenInvoice.completed_work)await composeScope('invoice',ctx.spokenInvoice.completed_work);
        }
-@@ -18939,3 +19114,135 @@
+@@ -18939,3 +19121,135 @@
        }
 +      const scopeDraft=ctx.estimateSeries?.rows[ctx.estimateSeries.index];
 +      const restored=scopeDraft?.editor;
@@ -817,7 +838,7 @@ index 14babf7..0eb434c 100644
 +          generateSelectedDescription();
 +      }
  
-@@ -18995,2 +19302,9 @@
+@@ -18995,2 +19309,9 @@
          }
 +        if(waitForBilling){await waitForBilling();if(!card.isConnected)return;}
 +        if(!editDoc && pdsLinkedJob && docType==='estimate'){
@@ -827,39 +848,39 @@ index 14babf7..0eb434c 100644
 +          }
 +        }
          if(!String(dom.work.value).trim() || /\nDescription\s*(?:Please allow[^]*|\*{5} JOB COMPLETE \*{5})?$/i.test(dom.work.value) || Object.values(workTemplates).some(value=>value.trim()===dom.work.value.trim())){
-@@ -19027,3 +19341,3 @@
+@@ -19027,3 +19348,3 @@
        if (!lineCheck.valid) { alert(lineCheck.errors.join("\n")); return; }
 -      const draftCheck=window.DoorksSharedTicket?.validateDocumentDraft?.({role:'office',items:enteredDocItems(),customer:dom.customer.value,number:dom.number.value,preparedBy:dom.completedBy.value,taxRate:Number(getCurrentTaxRateValue())});
 +      const draftCheck=window.DoorksSharedTicket?.validateDocumentDraft?.({role:'office',items:enteredDocItems(),customer:dom.customer.value,number:editDoc?dom.number.value:(dom.number.value||"Assigned on save"),preparedBy:dom.completedBy.value,taxRate:Number(getCurrentTaxRateValue())});
        if(!draftCheck){alert('Shared document draft validation is unavailable. Please reload.');return;}
-@@ -19053,3 +19367,3 @@
+@@ -19053,3 +19374,3 @@
        }
 -      const payload = buildCurrentDocPayloadForExport(); const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
 +      const payload = buildCurrentDocPayloadForExport(); if(editDoc)payload.expected_updated_at=editDoc.updated_at||""; if(!editDoc){payload.save_key=saveKey;payload.number=payload.invoice_number=payload.estimate_number="";} const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
  if(ctx?.mosesOfficeDraft){try{await fetchJSON('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(ctx.mosesOfficeDraft.draft_id)+'/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:ctx.mosesOfficeDraft.version,document_id:resp.doc?.filename||''})});}catch(linkError){console.warn('Document saved; working draft linkage needs review',linkError);}}
-@@ -19078,6 +19392,2 @@
+@@ -19078,6 +19399,2 @@
              if(ctx.mosesJobFlow)reopened.style.zIndex=String(Math.max(11250,Number(reopened.style.zIndex||0)));
 -          }
 -          const series=ctx.estimateSeries;
 -          if(docType==='estimate' && series && series.index+1<series.rows.length){
 -            openEstimateInvoiceHelper(latest,'estimate',ticket,{...ticketCtx,estimateSeries:{rows:series.rows,index:series.index+1},documentEditorState:ctx.documentEditorState});
            }
-@@ -19175,3 +19485,3 @@
+@@ -19175,3 +19492,3 @@
      const files=images.map(f=>({filename:f.filename,url:buildCompletionAttachmentUrl(jobId,form.id,f.filename)}));
 -    return pdsCompactPhotoViewer(files,'Photos attached to this recommendation');
 +    return pdsCompactPhotoViewer(files,'Photos attached to this form');
    }
-@@ -19215,3 +19525,3 @@
+@@ -19215,3 +19532,3 @@
        addRow("Time Onsite", form.time_onsite_hours ? `${form.time_onsite_hours} hour(s)` : "");
 -      addRow("Tech Notes", form.tech_notes);
 +      addRow("Tech Notes", form.tech_notes || form.work_performed);
        addRow("Parts Used", form.parts_used);
-@@ -19238,3 +19548,3 @@
+@@ -19238,3 +19555,3 @@
      // Keep edits to existing saved docs direct; helper is only for new job estimate/invoice.
 -    if ((job && job.__docEdit) || (ctx && ctx.skipHelper)) {
 +    if (activePlatform==="pds" || (job && job.__docEdit) || (ctx && ctx.skipHelper)) {
        return openEstimateInvoiceDrawer(job, initialType, container, ctx);
-@@ -19249,6 +19559,3 @@
+@@ -19249,6 +19566,3 @@
          return !!(form && (
 -          form.form_kind === 'recommendation' || form.ready_to_quote ||
 -          form.parts_required ||
@@ -867,17 +888,17 @@ index 14babf7..0eb434c 100644
 -          form.recommendations
 +          form.form_kind === 'recommendation' || (!form.form_kind && !form.tech_notes && !form.work_performed && (form.ready_to_quote || form.parts_required || form.time_required || form.recommendations))
          ));
-@@ -19298,3 +19605,3 @@
+@@ -19298,3 +19612,3 @@
              <select class="input" id="helper_source_form">
 -              <option value="">Auto-select best saved form</option>
 +              <option value="">${initialType==='invoice'?'Combine saved forms by visit':'Combine saved scope'}</option>
                ${forms.map((f, idx) => `<option value="${idx}">${escapeHtml(helperSourceLabel(f, idx))}</option>`).join("")}
-@@ -19394,3 +19701,3 @@
+@@ -19394,3 +19708,3 @@
        const referenceInput=card.querySelector('#helper_document_reference');
 -      const readScopes=job?.id && initialType==='estimate' ? window.PdsWork617.scopes(card.querySelector('#helper_scopes'),forms,ctx.estimateSeries,card.querySelector('#helper_source_form'),job.id,fetchJSON):()=>null;
 +      const readScopes=job?.id && initialType==='estimate' ? await window.PdsWork617.scopes(card.querySelector('#helper_scopes'),forms,ctx.estimateSeries,card.querySelector('#helper_source_form'),job.id,fetchJSON):()=>null;
        const referenceJobNumber=String(job?.job_number||'').trim();
-@@ -19440,11 +19747,5 @@
+@@ -19440,11 +19754,5 @@
            for(const doc of linkedEstimates)linkedSelect.append(new Option('Estimate '+doc.number+' · '+(doc.date||'Saved')+' · '+(doc.completed_by||'PDS'),doc.filename));
 -          const preferred=[job.sent_quote_number,job.estimate_number].map(cleanDocRef).filter(Boolean);
 -          const matches=linkedEstimates.filter(doc=>preferred.includes(cleanDocRef(doc.number)));
@@ -892,48 +913,48 @@ index 14babf7..0eb434c 100644
 +          const source = linkedEstimates.find(doc=>cleanDocRef(doc.number)===cleanDocRef(job.estimate_number));
 +          linkedSelect.value = !ctx.sourceFormId && source && (!paired || cleanDocRef(source.number)!==cleanDocRef(job.sent_quote_number)) ? source.filename : '';
            const updateSourceNote=()=>{
-@@ -19555,4 +19856,4 @@
+@@ -19555,4 +19863,4 @@
            if(linkedSelect.value && linkedSelect.value!=='independent' && linkedEstimates.some(e=>e.filename===linkedSelect.value))return '';
 -          const form=source.value!=='' ? forms[Number(source.value)] : forms.length===1 ? forms[0] : null;
 -          return window.PdsFieldParts.source(form,initialType);
 +          const selected=source.value===''?forms:forms.slice(Number(source.value),Number(source.value)+1);
 +          return window.PdsFieldParts.sources(selected,initialType);
          };
-@@ -19608,3 +19909,3 @@
+@@ -19608,3 +19916,3 @@
          }
 -        const series=readScopes();
 +        let series;try{series=await readScopes();}catch(error){alert(error.message);return;}
          if(series && !series.rows[series.index].text){alert('Enter the work for estimate '+(series.index+1)+'.');return;}
-@@ -19638,3 +19939,2 @@
+@@ -19638,3 +19946,2 @@
              if(laborEdited){helperPrefill.hours=Number(hoursInput.value||0);helperPrefill.laborType=laborType.value;}
 -            helperPrefill.visitForms=billed.forms;
              if(billed.labor.length && !laborEdited){helperPrefill.visitLabor=billed.labor;helperPrefill.hours=0;}
-@@ -19646,3 +19946,3 @@
+@@ -19646,3 +19953,3 @@
            helperPrefill.scopeText=series.rows[series.index].text;helperPrefill.autoFill=false;
 -          if(series.rows[series.index].index!=null)helperPrefill.sourceIndex=series.rows[series.index].index;
 +          if(series.sourceIndex!=null)helperPrefill.sourceIndex=series.sourceIndex;
          }else if(ctx.queueDraft?.scope){helperPrefill.scopeText=ctx.queueScopeText??ctx.queueDraft.scope;helperPrefill.autoFill=false;}
-@@ -20026,6 +20326,2 @@
+@@ -20026,6 +20333,2 @@
  
 -    const btnGen = document.createElement("button");
 -    btnGen.className = "navbtn navbtn-active";
 -    btnGen.style.width = "auto";
 -    btnGen.innerHTML = `<span>Generator</span>`;
      const btnEst = document.createElement("button");
-@@ -20042,3 +20338,3 @@
+@@ -20042,3 +20345,3 @@
      btnPO.innerHTML = `<span>Purchase Orders</span>`;
 -    tabs.append(btnGen, btnEst, btnInv, btnPO);
 +    tabs.append(btnEst, btnInv, btnPO);
  
-@@ -20059,3 +20355,2 @@
+@@ -20059,3 +20362,2 @@
      businessGroup('Estimates, invoices & orders',[
 -      {icon:'📝',label:'Generator',description:'Create estimates, invoices or purchase orders.',open:()=>btnGen.click()},
        {icon:'📋',label:'Estimates',description:'Search and manage saved estimates.',open:()=>btnEst.click()},
-@@ -20065,2 +20360,3 @@
+@@ -20065,2 +20367,3 @@
      businessGroup('Directories & settings',[
 +      ...(['office','office_admin'].includes(currentUser?.role)?[{icon:'⚙',label:'Billing settings',description:'Labor, trip and fuel rates.',open:renderPricingSettingsView}]:[]),
        ...(activePlatform==='pds'&&currentUser?.role==='office_admin'?[{icon:'▦',label:'Moses Center',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
-@@ -20080,7 +20376,6 @@
+@@ -20080,7 +20383,6 @@
      tabs.hidden=true;body.hidden=true;
 -    [btnGen,btnEst,btnInv,btnPO].forEach(b=>b.addEventListener('click',()=>{hubIntro.hidden=true;body.hidden=false;businessBack.hidden=false;}));
 -
@@ -944,7 +965,7 @@ index 14babf7..0eb434c 100644
      function syncTabs() {
 -      btnGen.classList.toggle("navbtn-active", activeTab === "generator");
        btnEst.classList.toggle("navbtn-active", activeTab === "estimates");
-@@ -20144,5 +20439,18 @@
+@@ -20144,5 +20446,18 @@
            styleActionButton(edit, "ghost", true);
 -          edit.addEventListener("click", () => {
 -            const fakeJob = { id: doc.job_id || "", customer: doc.customer || "", address: doc.address || "", po_number: doc.po_number || "", job_number: doc.job_number || "", __docEdit: doc };
@@ -966,7 +987,7 @@ index 14babf7..0eb434c 100644
 +            }
 +            openEstimateInvoiceDrawer(documentJob,doc.type||type,null,{refreshDocs:()=>renderDocList(type)});
            });
-@@ -20176,12 +20484,2 @@
+@@ -20176,12 +20491,2 @@
  
 -    function renderGeneratorTab() {
 -      const canPO=canManagePurchases('pds');
@@ -979,7 +1000,7 @@ index 14babf7..0eb434c 100644
 -    }
 -
      async function renderActiveTab() {
-@@ -20191,6 +20489,4 @@
+@@ -20191,6 +20496,4 @@
        if (activeTab === "purchase_orders") return renderPdsPurchaseOrders(body);
 -      renderGeneratorTab();
 -    }
@@ -988,11 +1009,11 @@ index 14babf7..0eb434c 100644
 +    }
 +
      btnEst.addEventListener("click", () => { activeTab = "estimates"; renderActiveTab(); });
-@@ -20635,2 +20931,3 @@
+@@ -20635,2 +20938,3 @@
      if(isPds){
 +      wireDocumentSuggestions(customerSearch,()=>customers.map(c=>c.company_name||c.name));
        wireKnownAddressAutofill({input:form.elements.service_address,customerInput:customerSearch,customerRecords:customers,serviceOnly:true});
-@@ -20781,2 +21078,7 @@
+@@ -20781,2 +21085,7 @@
        }
 +      if(isPds && !item){
 +        const names=String(currentUser?.name||currentUser?.full_name||'').trim().split(/\s+/).filter(Boolean);
@@ -1000,7 +1021,7 @@ index 14babf7..0eb434c 100644
 +      }
 +      if(isPds && item && (item.tracking_number||item.arrival_date||!['','Draft','Cancelled'].includes(item.status||'')))shipping.open=true;
        form.dataset.linkedJobId=String(item?.job_id||'');
-@@ -20869,3 +21171,4 @@
+@@ -20869,3 +21178,4 @@
          const receiving=document.createElement('small');receiving.className='hint';receiving.textContent='Received is confirmed in Receiving & Inventory.';
 -        poQuickStatus.append(field('Order Status',status),field('Tracking #',tracking),field('Expected Arrival',arrival),saveTracking,note,receiving);
 +        const title=document.createElement('h4');title.textContent='Shipping & tracking';title.style.cssText='flex-basis:100%;margin:0';

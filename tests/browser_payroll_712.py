@@ -52,11 +52,29 @@ def check(base, chrome, screenshots):
         t=report.locator(".pay-person").filter(has_text="Taylor Field")
         expect(t.locator('[data-metric=gross]')).to_contain_text("$480.00")
         expect(report.locator('.pay-summary [data-metric=gross]')).to_contain_text("$680.00")
-        assert sorted(report.locator('.pay-name').all_text_contents())==['Casey Field','Jamie Field','Taylor Field']
+        assert sorted(report.locator('.pay-name').all_text_contents())==['Casey Field','Jamie Field','Jason QA','Office Staff','Taylor Field']
+        t.get_by_role('button',name='Taylor Field').click()
+        cards=page.locator('.pay-detail').last
+        expect(cards).to_contain_text('8:00 AM - 9:00 PM')
+        expect(cards).to_contain_text('Sample Warehouse')
+        expect(cards).not_to_contain_text('$')
+        close()
+        office=report.locator('.pay-person').filter(has_text='Office Staff')
+        expect(office).to_contain_text('Salary · $0.00/half-month')
+        expect(office.locator('[data-metric=rollup]')).to_have_count(0)
+        office.get_by_role('button',name=re.compile('Salary ·')).click()
+        form=page.locator('.pay-setting')
+        form.get_by_label('Effective date').fill('2027-01-01')
+        form.get_by_label('Salary per half-month ($)').fill('1800')
+        form.get_by_label('Reason').fill('New payroll effective January')
+        form.get_by_role('button',name='Save',exact=True).click()
+        expect(form).to_have_count(0)
+        expect(office).to_contain_text('Salary · $0.00/half-month')
         pending=report.locator('.pay-summary [data-metric=pending]')
         expect(pending).to_have_accessible_name('Awaiting approval · 7')
         pending.click();page.locator('.pay-detail').last.get_by_role('button',name=re.compile('Casey Field')).click()
         expect(page.locator('.pay-detail').last.get_by_role('button',name='Approve',exact=True)).to_have_count(7)
+        expect(page.locator('.pay-detail').last).not_to_contain_text('$')
         close();close()
         report.get_by_role('button',name='Timecard hours to check · 1').click()
         page.locator('.pay-detail').last.get_by_role('button',name=re.compile('Casey Field')).click()
@@ -64,7 +82,7 @@ def check(base, chrome, screenshots):
         expect(flagged.get_by_role('button',name='Open timecard')).to_have_count(1)
         expect(flagged).to_contain_text('Check shift and meal times.');close();close()
         summary=report.locator('.pay-summary [data-metric=balance]')
-        expect(summary).to_contain_text('12 h')
+        expect(summary).to_contain_text('92 h')
         summary.click();bank=page.locator('.pay-detail').last
         expect(bank).not_to_contain_text('Used above individual balances');bank.get_by_role('button',name=re.compile('Casey Field')).click()
         detail=page.locator('.pay-detail').last
@@ -76,8 +94,8 @@ def check(base, chrome, screenshots):
         rows=list(csv.DictReader(io.StringIO(dl.value.path().read_text(encoding="utf-8-sig"))))
         assert rows[-1]['Line']=='Company total' and float(rows[-1]['Gross pay'])==680
         assert sum(float(r['Gross pay']) for r in rows[:-1])==680
-        assert [r['Employee'] for r in rows]==['Casey Field','Jamie Field','Taylor Field','PDS']
-        assert float(rows[-1]['PTO balance hours'])==12 and float(rows[-1]['PTO shortfall hours'])==0
+        assert [r['Employee'] for r in rows]==['Casey Field','Jamie Field','Jason QA','Office Staff','Taylor Field','PDS']
+        assert float(rows[-1]['PTO balance hours'])==92 and float(rows[-1]['PTO shortfall hours'])==0
         t.locator('[data-metric=gross]').click()
         detail=page.locator('.pay-detail').last
         expect(detail).to_contain_text("1 h × $30.00 × 2 = $60.00")
