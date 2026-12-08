@@ -69,6 +69,17 @@ def check(base, chrome, screenshots):
             printed = subprocess.run(["pdftotext","-","-"],input=pdf.body(),capture_output=True,check=True)
             text = " ".join(printed.stdout.decode().lower().split())
             assert expected in text and excluded not in text and other not in text
+            page.goto(base+"/ui")
+            page.get_by_role("button",name="Business Hub",exact=False).first.click()
+            label = "Invoices" if kind == "invoice" else "Estimates"
+            page.locator("#pdsBusinessCards").get_by_text(label,exact=True).click()
+            page.locator(".jobrow").filter(has_text=saved["number"]).get_by_role("button",name="Edit",exact=True).click()
+            expect(page.locator("#doc_work")).to_have_value(saved["work"])
+            page.locator("#doc_source_form").select_option("idx:1")
+            expect(page.locator("#doc_work")).to_have_value(saved["work"])
+            page.locator("#doc_auto_fill").click()
+            expect(page.locator("#doc_work")).to_have_value(re.compile(other,re.I))
+            assert api.get(base+"/documents",params={"type":kind}).json()["items"][0]["work"] == saved["work"]
         assert not errors, errors
         browser.close()
         print("Invoice and estimate passed from selected field form through saved PDF.")

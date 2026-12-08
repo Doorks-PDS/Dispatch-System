@@ -1,5 +1,5 @@
 diff --git a/static/app.js b/static/app.js
-index 14babf7..b9ab5a4 100644
+index 14babf7..070bf24 100644
 --- a/static/app.js
 +++ b/static/app.js
 @@ -959,2 +959,3 @@
@@ -323,11 +323,33 @@ index 14babf7..b9ab5a4 100644
 -          if(series.rows[series.index].index!=null)helperPrefill.sourceIndex=series.rows[series.index].index;
 +          if(series.sourceIndex!=null)helperPrefill.sourceIndex=series.sourceIndex;
          }else if(ctx.queueDraft?.scope){helperPrefill.scopeText=ctx.queueScopeText??ctx.queueDraft.scope;helperPrefill.autoFill=false;}
-@@ -20635,2 +20720,3 @@
+@@ -20144,5 +20229,18 @@
+           styleActionButton(edit, "ghost", true);
+-          edit.addEventListener("click", () => {
+-            const fakeJob = { id: doc.job_id || "", customer: doc.customer || "", address: doc.address || "", po_number: doc.po_number || "", job_number: doc.job_number || "", __docEdit: doc };
+-            openEstimateInvoiceDrawer(fakeJob, doc.type || type, null, { refreshDocs: () => renderDocList(type) });
++          edit.addEventListener("click", async () => {
++            const documentJob = {id:doc.job_id || "", customer:doc.customer || "", address:doc.address || "",
++              po_number:doc.po_number || "", job_number:doc.job_number || "", __docEdit:doc};
++            if(activePlatform==="pds" && doc.job_id){
++              edit.disabled=true;
++              try {
++                const linked=await apiGetJob(doc.job_id);
++                if(String(linked?.id)!==String(doc.job_id))throw Error("Linked job unavailable");
++                Object.assign(documentJob,{status:linked.status,completion_forms:linked.completion_forms||[],
++                  recommendation_forms:linked.recommendation_forms||[],door_location:linked.door_location});
++              } catch {
++                showDoorksToast("Field forms could not be loaded. The saved document is available to edit.");
++              } finally {edit.disabled=false;}
++              if(!edit.isConnected)return;
++            }
++            openEstimateInvoiceDrawer(documentJob,doc.type||type,null,{refreshDocs:()=>renderDocList(type)});
+           });
+@@ -20635,2 +20733,3 @@
      if(isPds){
 +      wireDocumentSuggestions(customerSearch,()=>customers.map(c=>c.company_name||c.name));
        wireKnownAddressAutofill({input:form.elements.service_address,customerInput:customerSearch,customerRecords:customers,serviceOnly:true});
-@@ -20781,2 +20867,7 @@
+@@ -20781,2 +20880,7 @@
        }
 +      if(isPds && !item){
 +        const names=String(currentUser?.name||currentUser?.full_name||'').trim().split(/\s+/).filter(Boolean);
@@ -335,7 +357,7 @@ index 14babf7..b9ab5a4 100644
 +      }
 +      if(isPds && item && (item.tracking_number||item.arrival_date||!['','Draft','Cancelled'].includes(item.status||'')))shipping.open=true;
        form.dataset.linkedJobId=String(item?.job_id||'');
-@@ -20869,3 +20960,4 @@
+@@ -20869,3 +20973,4 @@
          const receiving=document.createElement('small');receiving.className='hint';receiving.textContent='Received is confirmed in Receiving & Inventory.';
 -        poQuickStatus.append(field('Order Status',status),field('Tracking #',tracking),field('Expected Arrival',arrival),saveTracking,note,receiving);
 +        const title=document.createElement('h4');title.textContent='Shipping & tracking';title.style.cssText='flex-basis:100%;margin:0';
