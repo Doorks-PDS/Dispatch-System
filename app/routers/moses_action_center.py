@@ -98,11 +98,16 @@ def quickbooks_queue(request: Request):
 
 
 from app.services import pds_moses_batch as billing_board
+from app.services.pds_roles import may_purchase
 
 
 class BoardTicket(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
     number: str = Field(default="", max_length=40)
+
+
+class BoardPrepare(BoardTicket):
+    estimate_number: str = Field(default="", pattern=r"^RE[0-9]+$|^$")
 
 
 class BoardEdit(BoardTicket):
@@ -118,7 +123,8 @@ class BoardConfirmation(BaseModel):
 
 @router.get('/pds/billing-board')
 def billing_tickets(request: Request, saved: bool = False):
-    return {**({"other_drafts":billing_board.other_drafts(request)} if saved else {}),"rows":billing_board.rows(request,saved=saved),"can_prepare":request.state.auth_role in {"office","office_admin"}}
+    return {**({"other_drafts":billing_board.other_drafts(request)} if saved else {}),"rows":billing_board.rows(request,saved=saved),"can_prepare":request.state.auth_role in {"office","office_admin"},
+            "can_purchase":may_purchase(request,"pds")}
 
 
 class BoardUpload(BaseModel):
@@ -137,8 +143,8 @@ def board_upload(kind: Literal["estimate","invoice"], number: str, payload: Boar
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/prepare')
-def prepare_ticket(kind: Literal["estimate","invoice"],job_id: str, payload: BoardTicket,request: Request):
-    return billing_board.prepare(request,kind,job_id,payload.revision)
+def prepare_ticket(kind: Literal["estimate","invoice"],job_id: str, payload: BoardPrepare,request: Request):
+    return billing_board.prepare(request,kind,job_id,payload.revision,payload.estimate_number)
 
 
 @router.put('/pds/billing-board/{kind}/{job_id}')
@@ -152,7 +158,7 @@ def confirm_saved_paperwork(kind: Literal["estimate","invoice"],job_id: str,payl
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/draft/{action}')
-def change_board_draft(kind: Literal["estimate","invoice"],job_id: str,action: Literal["defer","resume","refresh"],
+def change_board_draft(kind: Literal["estimate","invoice"],job_id: str,action: Literal["defer","resume","refresh","remove"],
                        payload: BoardTicket,request: Request):
     return billing_board.change_draft(request,kind,job_id,payload.revision,action)
 

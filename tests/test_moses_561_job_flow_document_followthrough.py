@@ -33,7 +33,7 @@ def test_job_flow_shows_saved_documents_not_second_draft():
     assert "{mosesJobFlow:true,refreshDocs:reloadWorkQueue}" in queue
     assert "{mosesJobFlow:true,afterSave:reloadWorkQueue}" in queue
     assert "!j.invoice_number" not in queue
-    assert 'if(saved.length)' in queue and '}else{' in queue
+    assert 'if(saved.length)' in queue and '}else if(!inBoard){' in queue
     assert "active==='quotes'?'Draft Estimate':'Draft Invoice'" in queue
     assert "apiUpdateJob(" not in queue
 

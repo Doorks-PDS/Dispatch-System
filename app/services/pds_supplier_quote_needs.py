@@ -129,9 +129,11 @@ def queue(request):
             keys=("recommendations","additional_recommendations","parts_required","description","job_notes","job_description","office_notes") if source is job else ("recommendations","additional_recommendations","parts_required")
             for key in keys:
                 for name in assemblies(source.get(key),str(source.get("door_type") or job.get("door_type") or "")):
-                    findings.setdefault(name,str(source[key])[:450])
+                    findings.setdefault(name,str(source[key]))
         needs=[]
         for name,reason in list(findings.items())+[("Specialty item",note) for note in decision.get("manual",{})]:
+            evidence=reason
+            reason=reason[:450]
             signature=issue_key(name,reason)
             if signature in decision.get("handled",{}):
                 continue
@@ -139,8 +141,8 @@ def queue(request):
             related=[r for r in by_job.get(str(job.get("job_number") or "").strip().casefold(),[]) if job.get("job_number") and (name in assemblies("Quote for "+str(r.get("description") or "")) + assemblies(r.get("description")) or str(r.get("description") or "").strip().casefold()==reason.strip().casefold())]
             statuses={r.get("status") for r in related}
             state=next((s for s in ("ready_for_estimate","quote_received","send_uncertain","awaiting_supplier","draft") if s in statuses),"needed")
-            needs.append({"assembly":name,"reason":reason,"status":state,"key":signature})
+            needs.append({"assembly":name,"reason":reason,"evidence":evidence,"status":state,"key":signature})
         if needs and job.get("id"):
-            result.append({k:str(job.get(k) or "") for k in ("id","job_number","customer","status")} | {"needs":needs})
+            result.append({k:str(job.get(k) or "") for k in ("id","job_number","customer","status")} | {"address":job.get("address") or job.get("service_address") or job.get("jobsite_address") or "", "needs":needs})
     result.sort(key=lambda row:(row["customer"].casefold(),row["job_number"]))
     return {"items":result,"count":sum(any(n["status"]=="needed" for n in j["needs"]) for j in result)}

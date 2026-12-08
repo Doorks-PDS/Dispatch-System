@@ -19,6 +19,7 @@ window.PDSActionNavigation=function(panel,area,restore,sync,owner='action'){
     trigger=null;previousFocus=null;sync();
   }
   function remembers(event){
+    if(event.target.closest?.(".billing-confirm"))return;
     const element=event.target.closest?.('button,input,a,summary,[tabindex],.billing-board-ticket');
     if(inPds()&&!area.hidden&&!panel.hidden&&area.contains(element))trigger=element;
     else if(!active()&&!area.contains(event.target))trigger=null;

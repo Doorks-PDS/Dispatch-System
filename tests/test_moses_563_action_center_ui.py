@@ -16,13 +16,13 @@ UI = (ROOT / 'templates/ui.html').read_text()
 
 def test_action_center_is_clean_tabs_and_visible_cards_not_dropdown_sections():
     assert "tabs.setAttribute('aria-label','Moses action queues')" in CENTER
-    assert "const kinds=workspace==='pds'?['work','draft','approval','delivery','sms']" in CENTER
+    assert "const ordered=['estimate','invoice','purchase_orders','draft','review','work','dispatch','approval','inventory','quickbooks','delivery','sms']" in CENTER
     assert 'moses-center-card' in CENTER
     assert "section.dataset.mosesTab=actionType" in CENTER
     assert "section = document.createElement('details')" not in CENTER
     assert "moses-queue-layout" in CENTER
     assert "Open Full Job Flow" in CENTER
-    assert "search.addEventListener('input',filterCards)" in CENTER
+    assert "search.addEventListener('input',()=>{filterCards();" in CENTER
     assert '/static/moses_action_center.js?v=' in UI
     assert 'max-height:calc(100dvh - 28px)' in CENTER
 

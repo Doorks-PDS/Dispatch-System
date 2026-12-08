@@ -67,7 +67,7 @@
     area.style.cssText = 'display:none;gap:10px;padding:12px 18px;margin:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid #e1e5e9';
     const status = text('small', '');
     status.setAttribute('role', 'status');
-    let activeTab = 'dispatch';
+    let activeTab = 'estimate';
     let jobVersion='', dispatchVersion='', checking=false;
     const toolbar = document.createElement('div');toolbar.className='moses-center-toolbar';
     const heading = text('strong', 'Action Center');
@@ -89,6 +89,11 @@
     picker.onchange=()=>selectTab(picker.value);
     const sites=new Map();
     const selectTab = (key) => {
+      if(activeTab!==key){
+        const previous=contents.querySelector('.billing-board[data-moses-tab="'+activeTab+'"]');
+        for(const box of previous?.querySelectorAll('header input.billing-switch:checked')||[])box.checked=false;
+        previous?.dispatchEvent(new Event('billing-filter'));
+      }
       picker.value=key;
       search.hidden=key==='quickbooks';
       if(key==='quickbooks'){
@@ -136,7 +141,7 @@
         }else if(group.dataset.searchOpened){group.open=false;delete group.dataset.searchOpened;}
       }
     };
-    search.addEventListener('input',filterCards);
+    search.addEventListener('input',()=>{filterCards();contents.querySelector('.billing-board[data-moses-tab="'+activeTab+'"]')?.dispatchEvent(new Event('billing-filter'));});
     const renderCards = (source, title, actionType) => {
       const section = document.createElement('section');section.className='moses-center-group';
       section.dataset.mosesTab=actionType;
@@ -395,7 +400,9 @@
             // A technician or lead does not have office access. Do not show the tab.
           }
         }
-        let office=null;
+        let office=null, savedBoard=null,poCount;
+        const openLibrary=kind=>document.dispatchEvent(new CustomEvent('pds-open-draft-library',{detail:{kind}}));
+        const openQueue=tab=>document.dispatchEvent(new CustomEvent('moses-open-pds-job-flow',{detail:{tab}}));
         if(workspace==='pds'){
           try{
             office=await request('/moses-action-center/pds/billing-board');
@@ -429,7 +436,37 @@
               }
               contents.append(books);
             }
-            for(const kind of ['estimate','invoice'])contents.append(window.PDSBillingBoard.section(kind,office,load));
+            savedBoard=await request('/moses-action-center/pds/billing-board?saved=true');
+            if(sequence!==count || document.body.dataset.platform!==workspace)return;
+            for(const kind of ['estimate','invoice']){
+              const group=window.PDSBillingBoard.section(kind,office,load,()=>openLibrary(kind));
+              if(kind==='estimate' && office.can_prepare){
+                const pricing=text('button','Supplier Pricing','btn');pricing.type='button';
+                pricing.onclick=()=>openQueue('pricing');group.querySelector('.moses-center-toolbar').append(pricing);
+              }
+              contents.append(group);
+            }
+            if(office.can_purchase)try{
+              const orders=await request('/pds-purchase-orders');
+              if(sequence!==count || document.body.dataset.platform!==workspace)return;
+              const draftOrders=orders.items.filter(row=>row.status==='Draft');
+              const extra=(savedBoard.other_drafts||[]).filter(row=>row.kind==='purchase_order');
+              poCount=draftOrders.length+extra.length;
+              const group=text('section','','moses-center-group');group.dataset.mosesTab='purchase_orders';
+              const open=text('button','Open purchase orders','btn');open.onclick=()=>openQueue('purchase_orders');
+              group.append(text('h3','Purchase Orders'),open);
+              for(const row of [...draftOrders,...extra]){
+                const card=text('article','','moses-center-card'),title=text('button',row.po_number||row.title||'Purchase order','moses-ticket-link');
+                title.onclick=()=>row.po_number?document.dispatchEvent(new CustomEvent('pds-open-board-order',{detail:{id:row.id}})):openQueue('purchase_orders');
+                const meta=[row.customer,row.vendor||row.supplier_name,row.job_number&&'#'+row.job_number,row.service_address||row.address].filter(Boolean).join(' · ');
+                card.append(title,text('small',meta));card.dataset.mosesSearch=(title.textContent+' '+meta).toLowerCase();group.append(card);
+              }
+              if(!poCount)group.append(text('small','No draft purchase orders.'));
+              contents.append(group);
+            }catch(error){
+              const group=text('section','','moses-center-group');group.dataset.mosesTab='purchase_orders';
+              group.append(text('p','Purchase orders unavailable. Refresh to retry.'));contents.append(group);
+            }
             const inv=text('section','','moses-center-group');inv.dataset.mosesTab='inventory';inv.append(text('strong','Inventory'));
             const stock=await request('/pds-van-stock').catch(()=>null);
             for(const [name,kind,sub] of [['Van & warehouse stock','stock',stock?'Warehouse reorder alerts · '+Number(stock.alerts?.warehouse||0):'Review stock levels'],['Receiving','receiving','Record parts received against a purchase order']]){
@@ -442,23 +479,24 @@
           try{
             const saved=await request('/moses-drafts');
             if(sequence!==count || document.body.dataset.platform!==workspace)return;
-            const items=saved.items.map(d=>({record_id:d.job_id,draft_id:d.id,customer:d.customer,job_number:d.job_number,status:d.state,title:d.scope_title || 'Estimate'}));
+            const items=saved.items.filter(d=>!['cancelled','declined'].includes(d.state)&&!d.linked_estimate_number).map(d=>({record_id:d.job_id,draft_id:d.id,customer:d.customer,job_number:d.job_number,status:d.state,title:d.scope_title || 'Estimate'}));
             if(window.MosesOffice613?.isAdmin()){
               const officeDrafts=await window.MosesOffice613.api('/document-drafts');
-              for(const d of officeDrafts.items)items.push({record_id:d.job_id,draft_id:d.id,officeDraft:true,customer:d.customer,job_number:d.job_number,status:d.state,title:d.document_type.replace('_',' ')});
+              for(const d of officeDrafts.items.filter(d=>['estimate','invoice'].includes(d.document_type)))items.push({record_id:d.job_id,draft_id:d.id,officeDraft:true,customer:d.customer,job_number:d.job_number,status:d.state,title:d.document_type.replace('_',' ')});
             }
             if(sequence!==count || document.body.dataset.platform!==workspace)return;
             data.drafts={available:true,count:items.length,items};
           }catch(error){data.drafts={available:false,note:error.message};}
-          renderCards(data.drafts,'Saved drafts','draft');
+          if(!office || data.drafts?.count)renderCards(data.drafts,office?'Other saved drafts':'Saved drafts','draft');
+          else{const draft=text('section','','moses-center-group');draft.dataset.mosesTab='draft';contents.append(draft);}
           if(office){
             const links=text('div','','moses-center-actions');
             const library=text('button','Draft Board','btn btn-orange');library.type='button';
             library.onclick=()=>document.dispatchEvent(new Event('pds-open-draft-library'));links.append(library);
             for(const [kind,label] of [['invoice','Invoice drafts'],['estimate','Estimate drafts']]){
-              const count=office.rows.filter(r=>r.kind===kind && (r.draft||r.number)).length;
+              const count=window.PDSBillingBoard.draftCount(savedBoard,kind)??0;
               const open=text('button',label+' ('+count+')','btn');
-              open.type='button';open.onclick=()=>selectTab(kind);links.append(open);
+              open.type='button';open.onclick=()=>openLibrary(kind);links.append(open);
             }
             contents.querySelector('[data-moses-tab="draft"]')?.prepend(links);
           }
@@ -469,18 +507,16 @@
         const tools=panel.querySelector('#mosesReviewTools');
         const approvals=contents.querySelector('[data-moses-tab="approval"]');
         if(tools && approvals && !area.hidden && !panel.hidden){tools.hidden=false;approvals.prepend(tools);}
-        const labels={dispatch:'Ready to schedule',quickbooks:'QuickBooks',estimate:'Estimates',invoice:'Invoices',inventory:'Inventory',work:'Job Flow',review:'Ready for Review',draft:'Drafts',approval:'Approvals',delivery:'Delivery',sms:'Texts'};
-        const counts={estimate:office?.rows.filter(r=>r.kind==='estimate').length,invoice:office?.rows.filter(r=>r.kind==='invoice').length,work:data.work?.count,review:contents.querySelector('[data-moses-tab="review"]')?.querySelectorAll('.moses-center-card').length,draft:data.drafts?.count,
+        const labels={purchase_orders:'Purchase Orders',dispatch:'Ready to schedule',quickbooks:'QuickBooks',estimate:'Estimates',invoice:'Invoices',inventory:'Inventory',work:'Job Flow',review:'Ready for Review',draft:'Drafts',approval:'Approvals',delivery:'Delivery',sms:'Texts'};
+        const counts={estimate:office?.rows.filter(r=>r.kind==='estimate').length,invoice:office?.rows.filter(r=>r.kind==='invoice').length,work:data.work?.count,review:contents.querySelector('[data-moses-tab="review"]')?.querySelectorAll('.moses-center-card').length,draft:office?window.PDSBillingBoard.draftCount(savedBoard):data.drafts?.count,purchase_orders:poCount,
           approval:data.approvals?.count,delivery:data.delivery?.count,
           sms:contents.querySelector('[data-moses-tab="sms"]')?.querySelectorAll('.moses-center-card').length||0};
-        const kinds=workspace==='pds'?['work','draft','approval','delivery','sms']:['approval','delivery'];
-        if(counts.review!==undefined)kinds.splice(1,0,'review');
-        if(office)kinds.unshift('dispatch','estimate','invoice','inventory');
-        if(contents.querySelector('[data-moses-tab=quickbooks]'))kinds.push('quickbooks');
+        const ordered=['estimate','invoice','purchase_orders','draft','review','work','dispatch','approval','inventory','quickbooks','delivery','sms'];
+        const kinds=ordered.filter(key=>contents.querySelector('[data-moses-tab="'+key+'"]'));
         picker.replaceChildren();
         tabs.replaceChildren();
         for(const kind of kinds){
-          const total=counts[kind];const tab=text('button',labels[kind]+(Number(total)>0?' ('+total+')':''),'btn');
+          const total=counts[kind];const tab=text('button',labels[kind]+((kind==='draft'&&total!=null)||Number(total)>0?' ('+total+')':''),'btn');
           picker.add(new Option(tab.textContent,kind));
           tab.type='button';tab.dataset.mosesTab=kind;tab.onclick=()=>selectTab(kind);tabs.append(tab);
         }
@@ -496,7 +532,7 @@
       if(document.body.hasAttribute('data-pds-action-child')||area.hidden||panel.hidden||!panel.isConnected||document.hidden||document.body.dataset.platform!=='pds'||checking||refresh.disabled)return;
       checking=true;
       try{
-        if(contents.querySelector('.billing-board[data-busy]'))return;
+        if(contents.querySelector('.billing-board[data-busy],.billing-board header .billing-switch:checked'))return;
         const board=await request('/moses-action-center/pds/billing-board');
         const pending=activeTab==='dispatch' ? await request('/moses-action-center/pds/ready-to-schedule') : null;
         const changed=jobVersion!==JSON.stringify(board) || (pending && dispatchVersion!==JSON.stringify(pending.items));

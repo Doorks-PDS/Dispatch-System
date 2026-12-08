@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import re
 import uuid
 from collections import defaultdict
@@ -221,6 +222,7 @@ def rows(request, saved=False):
                              ("recommendations","additional_recommendations","parts_required","tech_notes")))
             if kind=="estimate" and has_scope(str(job.get("recommendations") or "").strip()): has_notes=True
             upload = {**customer_delivery.defaults(job.get("customer")) ,**overrides.get(billing_id,{})}.get(kind)
+            estimate_sources = {e["number"]:signature(e) for e in links[ident,"estimate"]} if kind=="invoice" else {}
             source_docs = unsent + ([None] if not unsent or multi and plan["saved"] < plan["required"] else [])
             for doc in source_docs:
                 if saved and not doc and (not packet or packet.get("number")):
@@ -243,6 +245,8 @@ def rows(request, saved=False):
                     issues.extend("Supplier pricing · "+n["assembly"]+" · "+n["status"].replace("_"," ") for n in needs)
                 if doc or packet:
                     issues.extend(blockers(editor))
+                if not doc and packet.get("quoted_version") and packet["quoted_version"]!=estimate_sources.get(editor.get("source_estimate_number")):
+                    issues.append("The source estimate changed. Verify the remaining lines and prices.")
                 if multi and not doc: issues.append("Choose the next estimate scope in the job editor.")
                 if not doc and not packet and not has_notes: issues.append("Enter field notes or prepare manually.")
                 number = doc["number"] if doc else ""
@@ -250,10 +254,10 @@ def rows(request, saved=False):
                 deferred=bool(packet.get("deferred") and not doc)
                 if deferred: phase="Set aside"
                 if uploaded: phase="Marked uploaded"
-                rev = signature([key,number,doc,packet,accounts[cid],bool(upload),multi,needs,job.get("quote_assigned_to"),job.get("invoice_assigned_to")])
+                rev = signature([estimate_sources,key,number,doc,packet,accounts[cid],bool(upload),multi,needs,job.get("quote_assigned_to"),job.get("invoice_assigned_to")])
                 result.append(dict(job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
                     address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
-                    **handoff, form_dates=form_dates, archive_only=archive_only, customer_po=editor.get("po_number") or job.get("po_number") or "",
+                    **handoff, form_dates=form_dates, archive_only=archive_only, source_estimate_number=editor.get("source_estimate_number",""), customer_po=editor.get("po_number") or job.get("po_number") or "",
                     created_by=packet.get("created_by","") if not doc else "",prepared_by=editor.get("completed_by",""),
                     updated_by=packet.get("updated_by","") if not doc else "",
                     updated_at=editor.get("updated_at") if doc else changed,
@@ -465,6 +469,13 @@ def change_draft(request,kind,job_id,revision,action):
         packet=current_packet(job,kind,path)
         if not packet or packet.get("number"):
             raise HTTPException(409,"Choose an unnumbered draft.")
+        if action=="remove":
+            if not packet.get("deferred"):
+                raise HTTPException(409,"Set aside this draft before removing it.")
+            archive=path.parent/"removed"
+            archive.mkdir(exist_ok=True)
+            os.replace(path,archive/(path.stem+"-"+uuid.uuid4().hex+".json"))
+            return {"removed": True}
         if action=="refresh":
             packet["editor"]["work"]=wording
             packet["issues"]=[v for v in packet.get("issues",[]) if v not in
@@ -476,7 +487,7 @@ def change_draft(request,kind,job_id,revision,action):
     return {"saved": True}
 
 
-def prepare(request,kind,job_id,revision):
+def prepare(request,kind,job_id,revision,estimate_number=""):
     guard(request,True)
     path=packet_path(request,job_id,kind)
     row=locate(request,kind,job_id,"",revision,saved=path.is_file())
@@ -484,14 +495,47 @@ def prepare(request,kind,job_id,revision):
     job=queue.job_index(request)[job_id]
     if row["deferred"]:raise HTTPException(409,"Resume the draft before opening it.")
     current=current_packet(job,kind,path)
-    if current:return {**current,"version":signature(current)}
+    if estimate_number and (kind!="invoice" or estimate_number not in row.get("estimate_choices",[])):
+        raise HTTPException(409,"Choose a saved estimate linked to this job.")
+    if current:
+        if estimate_number and current["editor"].get("source_estimate_number")!=estimate_number:
+            raise HTTPException(409,"An invoice draft already exists. Open it to review its source.")
+        return {**current,"version":signature(current)}
     editor,issues=build(request,{**job,"customer_id":row["billing_id"]},kind)
     with file_transaction(path):
         other=current_packet(job,kind,path)
-        if other:return {**other,"version":signature(other)}
+        if other:
+            if estimate_number and other["editor"].get("source_estimate_number")!=estimate_number:
+                raise HTTPException(409,"Another invoice draft was prepared. Open it to review.")
+            return {**other,"version":signature(other)}
+        quoted_version=""
+        if estimate_number:
+            store=request.app.state.documents_store
+            with file_transaction(store.index_path):
+                locate(request,kind,job_id,"",revision)
+                estimate=store.get_document(estimate_number+".pdf") or {}
+                if not _linked_job(estimate,[job]) or estimate.get("type")!="estimate":
+                    raise HTTPException(409,"The source estimate changed. Refresh the board.")
+                quoted_version=signature(estimate)
+                remaining=documents.remaining_lines(request,estimate_number,None)
+                if not remaining["items"]:
+                    raise HTTPException(409,"No remaining estimate lines are available.")
+                editor.update(items=remaining["items"],source_estimate_number=estimate_number)
+                for field in ("tax_rate","tax_exemption","ship_to","po_number"):
+                    if estimate.get(field) not in (None,""):
+                        editor[field]=estimate[field]
+                if estimate.get("terms") and not remaining["deposit_number"]:
+                    editor["terms"]=estimate["terms"]
+                if remaining["deposit_number"]:
+                    editor["work"]="Invoice Includes - Remaining work for estimate "+estimate_number+" (materials deposit "+remaining["deposit_number"]+")"
+                elif not editor.get("work"):
+                    editor["work"]="Invoice Includes - Work completed under estimate "+estimate_number+"\n\n***** JOB COMPLETE *****"
+                # The confirmed estimate supplies the quantities and prices for this draft.
+                issues=blockers(editor)
         if source_key(queue.job_index(request)[job_id],kind)!=row["source"]:
             raise HTTPException(409,"Job changed while preparing the draft.")
         packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex,created_by=actor(request))
+        if quoted_version:packet["quoted_version"]=quoted_version
         packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))
     return {**packet,"version":signature(packet)}
@@ -520,6 +564,11 @@ def save(request,kind,job_id,revision,editor,review):
                 if any(n["status"] not in ("quote_received","ready_for_estimate") for n in remaining):
                     raise HTTPException(409,"Record or resolve the supplier quote in Job Flow before marking pricing verified.")
             if blockers(packet["editor"]):raise HTTPException(422,"Complete the description, line items, tax and preparer before marking reviewed.")
+            if packet.get("quoted_version"):
+                estimate=request.app.state.documents_store.get_document(str(packet["editor"].get("source_estimate_number") or "")+".pdf") or {}
+                if not _linked_job(estimate,[queue.job_index(request)[job_id]]) or estimate.get("type")!="estimate":
+                    raise HTTPException(409,"Select a current estimate for this job.")
+                packet["quoted_version"]=signature(estimate)
             packet.update(issues=[],source=row["source"],reviewed_by=request.state.auth_user["id"],reviewed=mail._now())
         packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))

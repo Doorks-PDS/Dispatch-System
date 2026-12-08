@@ -38,3 +38,30 @@ body[data-pds-jobflow-child] #pdsMosesWorkQueue {visibility:hidden!important;poi
 #pdsMosesWorkQueue details.moses-work-bin {display:block}
 .billing-board details.moses-work-bin[open]>.billing-board-ticket {margin-top:10px}
 body[data-platform="pds"]:has(.overlay #part_lookup,.overlay #upoPartNew) .moses-quick-dock {left:12px!important;right:auto!important}
+
+.billing-confirm {width:min(34rem,92vw);padding:20px;border:1px solid #bec9cc;border-radius:14px;color:#20313a}
+.billing-confirm::backdrop {background:#14252c70}
+.billing-confirm h3 {margin:0 0 12px}.billing-confirm-list {display:grid;gap:6px;max-height:55vh;overflow:auto}
+.billing-confirm-list label {display:flex;align-items:center;gap:12px;padding:10px;border:1px solid #d5dddf;border-radius:8px}
+.billing-confirm-list label span>* {display:block}.billing-confirm-list small,.pds-supplier-ticket header small {color:#53636d}
+.billing-confirm footer,.pds-supplier-ticket footer {display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.billing-confirm footer {justify-content:flex-end}
+.billing-board .btn.btn-orange,#pdsMosesWorkQueue .btn.btn-orange,.pds-supplier-ticket .btn.btn-orange {background:#a7490b;color:#fff;border-color:#913e08}
+.billing-board .btn:disabled {opacity:.5}
+.billing-board .billing-remove {color:#a52a24;border-color:#dfb2af}
+.billing-board .billing-source {width:auto;max-width:100%}
+#pdsMosesWorkQueue .pds-draft-toolbar {justify-content:flex-start}
+#pdsMosesWorkQueue .billing-board-ticket {border-left:4px solid #b85b19}
+#pdsMosesWorkQueue article[hidden] {display:none}
+.pds-flow-filters {display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:6px!important}
+.pds-flow-filters .pds-flow-filter {display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;padding:7px 9px;gap:6px;min-height:42px}
+.pds-flow-filter .badge {flex:none}.pds-flow-filter[aria-pressed=true] {border-color:#aa4b0b}
+.pds-supplier-ticket {display:grid;gap:12px;padding:14px 16px;background:white;border:1px solid #d6dfe2;border-inline-start:4px solid #ad5415;border-radius:12px;margin:8px 0}
+.pds-supplier-ticket header,.pds-supplier-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pds-supplier-ticket header>div {display:grid;justify-items:start;gap:3px}
+.pds-supplier-ticket header button.moses-ticket-link {background:none;border:0;padding:0;text-align:start;color:#1a3e43;font-weight:750}
+.pds-supplier-ticket section {border-top:1px solid #e4e9eb;padding-top:10px}
+.pds-supplier-ticket p {margin:7px 0;line-height:1.45;max-width:90ch;overflow-wrap:anywhere}
+.pds-pricing-state {padding:3px 8px;border-radius:8px;background:#fff0d9;color:#7b4215;font-size:.8rem;font-weight:650}
+.pds-supplier-ticket footer .btn {width:auto}
+@media(max-width:520px){.pds-flow-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.pds-flow-filter .pill{white-space:normal}}
