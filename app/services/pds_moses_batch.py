@@ -269,6 +269,7 @@ def rows(request, saved=False):
                 result.append(dict(job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
                     address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
                     **handoff, form_dates=form_dates, archive_only=archive_only, source_estimate_number=editor.get("source_estimate_number",""), customer_po=editor.get("po_number") or job.get("po_number") or "",
+                    created_by_id=editor.get("created_by_id","") if doc else packet.get("created_by_id",""),
                     created_by=packet.get("created_by","") if not doc else "",prepared_by=editor.get("completed_by",""),
                     updated_by=packet.get("updated_by","") if not doc else "",
                     updated_at=editor.get("updated_at") if doc else changed,
@@ -290,7 +291,7 @@ def rows(request, saved=False):
             handoff=upload_fields(doc)
             result.append(dict(**handoff,kind=kind,number=number,job_id="",job_number=doc.get("job_number",""),
                 customer=doc.get("customer",""),address=doc.get("service_address",""),
-                customer_po=doc.get("po_number",""),prepared_by=doc.get("completed_by",""),updated_at=doc.get("updated_at"),
+                customer_po=doc.get("po_number",""),created_by_id=doc.get("created_by_id",""),prepared_by=doc.get("completed_by",""),updated_at=doc.get("updated_at"),
                 upload=uses_portal(doc,kind),archive_only=True,bucket=handoff["receipt_bucket"] or "Saved document",scope=doc.get("work",""),parts=material_summary(doc),
                 issues=[],draft=False,email_ready=False,qb=False))
     return sorted(result,key=lambda r:(r["kind"],r["customer"] or "",r["job_number"] or "",r["number"]))
@@ -309,7 +310,7 @@ def other_drafts(request):
             customer=row.get("customer") or job.get("customer",""),job_number=row.get("job_number") or job.get("job_number",""),
             address=job.get("address") or row.get("address",""),customer_po=job.get("po_number",""),
             title=row.get("scope_title") or row.get("summary") or "",updated_at=row.get("updated_at"),
-            created_by=row.get("created_by","")))
+            created_by=row.get("created_by",""),created_by_id=row.get("created_by_id","")))
     if request.state.auth_role=="office_admin":
         for row in office.list_drafts(request)["items"]:
             add(row["document_type"],"office",row)
@@ -324,7 +325,7 @@ def other_drafts(request):
         open_slots=[slot for slot in plan.get("rows",[]) if slot.get("included",True) and not slot.get("moses_review")
                     and slot["id"] not in issued and (slot.get("editor") or str(slot.get("text") or "").strip())]
         if open_slots:
-            add("estimate","plan",dict(id=ident,job_id=ident,summary=" · ".join(str(slot.get("text") or "Estimate scope") for slot in open_slots)))
+            add("estimate","plan",dict(id=ident,job_id=ident,created_by_id=plan.get("created_by_id",""),summary=" · ".join(str(slot.get("text") or "Estimate scope") for slot in open_slots)))
     return out
 
 
@@ -404,7 +405,7 @@ def build(request, job, kind):
                 if re.search(r"\b(?:replace|furnish|supply|install)\b.{0,55}\b(?:closers?|pivots?|hinges?|locks?|sensors?|strikes?|rollers?|controllers?|exit devices?|push buttons?)\b",clause,re.I):
                     if not pricing_flags.NEGATIVE.search(clause):
                         issues.append("Confirm proposed material · "+clause.strip()[:240])
-        for entry in pricing_flags.queue(request)["items"]:
+        for entry in pricing_flags.for_jobs(request,[job])["items"]:
             if entry["id"]==job["id"]:
                 issues.extend("Supplier pricing · "+n["assembly"]+" · "+n["status"].replace("_"," ") for n in entry["needs"] if n["status"] not in ("quote_received","ready_for_estimate"))
         hours_reported = [str(f["time_required"]).strip() for f in forms if f.get("time_required")]
@@ -498,8 +499,12 @@ def change_draft(request,kind,job_id,revision,action):
     return {"saved": True}
 
 
-def prepare(request,kind,job_id,revision,estimate_number=""):
-    guard(request,True)
+def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
+    field = personal and request.state.auth_role in {"lead","hybrid"}
+    guard(request,not field)
+    if field:
+        from app.services.pds_document_routing import authorize_personal_write
+        authorize_personal_write(request,job_id,kind)
     path=packet_path(request,job_id,kind)
     row=locate(request,kind,job_id,"",revision,saved=path.is_file())
     if row["multi"]: raise HTTPException(409,"Open the separate estimates in the job editor.")
@@ -545,15 +550,21 @@ def prepare(request,kind,job_id,revision,estimate_number=""):
                 issues=blockers(editor)
         if source_key(queue.job_index(request)[job_id],kind)!=row["source"]:
             raise HTTPException(409,"Job changed while preparing the draft.")
-        packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex,created_by=actor(request))
+        packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex,created_by=actor(request),created_by_id=request.state.auth_user.get("id",""))
         if quoted_version:packet["quoted_version"]=quoted_version
         packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))
     return {**packet,"version":signature(packet)}
 
 
-def save(request,kind,job_id,revision,editor,review):
-    guard(request,True)
+def save(request,kind,job_id,revision,editor,review, *, personal=False):
+    field = personal and request.state.auth_role in {"lead","hybrid"}
+    guard(request,not field)
+    if field:
+        from app.services.pds_document_routing import authorize_personal_write
+        authorize_personal_write(request,job_id,kind)
+        if review:
+            raise HTTPException(403,"Office review is required.")
     path=packet_path(request,job_id,kind)
     items=editor.get("items",[])
     try:
@@ -652,6 +663,12 @@ def chat_intent(message, role):
     """Open a review board only for a queue-level request. Individual jobs stay in the normal flow."""
     if role not in {"office","office_admin","lead"}: return None
     text = " ".join(message.casefold().split())
+    if re.search(r"\b(?:my|personal)\s+(?:(?:invoice|estimate|quote)\s+)?draft(?:s| board)?\b",text) and re.search(r"\b(?:open|show|where|find|see|review|pull up)\b",text):
+        kind = "invoice" if "invoic" in text else "estimate"
+        return {"workspace":"pds","answer":"My Draft Board shows work assigned to you and drafts you created.","read_only":True,"matches":[],
+                "navigation":[{"target":"personal_draft_board","kind":kind,"label":"My Draft Board"}]}
+    if re.search(r"\b(?:how|where|who)\b",text) and re.search(r"assign|rout|rotat",text) and re.search(r"estimate|invoice|quotes?",text):
+        return {"workspace":"pds","answer":"In Business Hub, open Business Settings and Document assignments. An office admin can set the invoice owner, choose an estimate owner by door type, and select who alternates on remaining estimates.","read_only":True,"matches":[],"navigation":[]}
     kinds = []
     for kind,pattern in (("invoice",r"\binvoic(?:es?|ing)\b"),("estimate",r"\b(?:estimates?|quotes?)\b")):
         if re.search(pattern,text): kinds.append(kind)

@@ -1,9 +1,10 @@
 """Exercise PDS office changes at phone widths and open each hub destination."""
 import re
-from browser_quickbooks_batch_680 import ENV, SEED, FIXTURE_SERVER, run_fixture, sync_playwright, expect
+from browser_document_integrity_719 import SERVER, TEST_PASSWORD, TEST_PIN
+from browser_quickbooks_batch_680 import ENV, SEED, run_fixture, sync_playwright, expect
 
 EXTRA = """
-s.users_store.create_user(username='taylorqa',name='Taylor Fixture',role='office',email='taylor@example.test',password='localtest-only-662',pin='8341',active=True)
+s.users_store.create_user(username='taylorqa',name='Taylor Fixture',role='office',email='taylor@example.test',password=fixture_password,pin=fixture_pin,active=True)
 s.employees_store.create(dict(name='Taylor Fixture',role='office',active=True))
 j=s.calendar_store.create_job(dict(customer='Fixture Coast',address='939 Sample Street',description='Repair the lobby closer',date='2026-12-07',status='Complete/Quote'))
 f=s.calendar_store.add_completion_form(j['id'],dict(date='2026-12-07',time_in='07:00',time_out='08:00',technician_name='Taylor Fixture',tech_notes='Replaced the closer spring.',door_location='Main entrance',door_type='Man Door'))
@@ -19,7 +20,7 @@ def check(base,chrome,screenshots):
         browser=pw.chromium.launch(executable_path=chrome,args=['--no-sandbox'])
         ctx=browser.new_context(viewport=dict(width=390,height=844))
         api=ctx.request
-        for path,data in [('login',dict(username='officeqa',password='localtest-only-662')),('login-pin',dict(pin='8341'))]:
+        for path,data in [('login',dict(username='documentqa',password=TEST_PASSWORD)),('login-pin',dict(pin=TEST_PIN))]:
             assert api.post(base+'/auth/'+path,data=data).ok
         p=ctx.new_page();p.set_default_timeout(9000)
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
@@ -83,12 +84,17 @@ def check(base,chrome,screenshots):
         for nav_id, cards in [('#navEstimateInvoice','#pdsBusinessCards'),('#navAccounting','#pdsAcctHubCards')]:
             nav(nav_id)
             if nav_id=='#navAccounting':
-                p.get_by_label('Office PIN').fill('1234');p.get_by_role('button',name='Unlock',exact=True).click()
+                p.get_by_label('Office PIN').fill(TEST_PIN);p.get_by_role('button',name='Unlock',exact=True).click()
             host=p.locator(cards);expect(host).to_be_visible()
             labels=host.locator('button>span:first-child>span:last-child').all_text_contents()
             assert len(labels)>=10,(cards,labels)
             for label in labels:
                 host.get_by_text(label,exact=True).click()
+                if label=='Draft Board':
+                    panel=p.locator('#pdsMosesWorkQueue')
+                    expect(panel).to_be_visible()
+                    panel.get_by_role('button',name='Close ×').click()
+                    continue
                 if label=='Moses Center':
                     dialog=p.locator('dialog.assistant-center-sheet:modal')
                     expect(dialog).to_be_visible()
@@ -101,7 +107,7 @@ def check(base,chrome,screenshots):
                 assert len(body)>10 and not re.search(r'Loading accounting data…$|Internal Server Error|Traceback',body), (label,body)
                 nav(nav_id)
                 if nav_id=='#navAccounting':
-                    p.get_by_label('Office PIN').fill('1234');p.get_by_role('button',name='Unlock',exact=True).click()
+                    p.get_by_label('Office PIN').fill(TEST_PIN);p.get_by_role('button',name='Unlock',exact=True).click()
                 expect(host).to_be_visible()
             print('Opened:', ', '.join(labels),flush=True)
         po=next(r for r in api.get(base+'/pds-quickbooks/purchase-orders').json()['purchase_orders'] if r['number']=='PO-00681')
@@ -125,4 +131,4 @@ def check(base,chrome,screenshots):
 
 
 if __name__=='__main__':
-    run_fixture(ENV+"os.environ.update(DOORKS_ACCOUNTING_PIN='1234',PDS_OFFICE_REPORT_PIN='4321')\n"+FIXTURE_SERVER.replace('uvicorn.run',SEED.replace("dict(item='Trip Charge',rate=50","dict(item='Q-692',rate=50")+EXTRA+'\nuvicorn.run'),check)
+    run_fixture(ENV+f"fixture_password={TEST_PASSWORD!r}\nfixture_pin={TEST_PIN!r}\nos.environ.update(DOORKS_ACCOUNTING_PIN=fixture_pin,PDS_OFFICE_REPORT_PIN=fixture_pin)\n"+SERVER.replace('uvicorn.run',SEED.replace("dict(item='Trip Charge',rate=50","dict(item='Q-692',rate=50")+EXTRA+'\nuvicorn.run'),check)

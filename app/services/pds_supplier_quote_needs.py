@@ -107,6 +107,11 @@ def issue_key(name,reason):
 
 def queue(request):
     guard(request)
+    return for_jobs(request, request.app.state.calendar_store.list_jobs())
+
+
+def for_jobs(request, jobs):
+    """Project pricing flags for jobs already authorized by the calling workflow."""
     path=decisions_file(request)
     flags=json.loads(path.read_text()) if path.exists() else {}
     requests=rfqs._read(rfqs._folder(request)/"requests.json")
@@ -114,7 +119,7 @@ def queue(request):
     for row in requests:
         by_job.setdefault(str(row.get("job_number") or "").strip().casefold(),[]).append(row)
     result=[]
-    for job in request.app.state.calendar_store.list_jobs():
+    for job in jobs:
         status=str(job.get("status") or "").strip().casefold()
         if status in {"cancelled","canceled","invoiced","done","quote sent","complete","approved","parts on order","to be invoiced"} or job.get("sent_quote_number"):
             continue

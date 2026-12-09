@@ -1,24 +1,36 @@
 """Dated form and field timecard reminders for PDS staff."""
 from app.services.pds_roles import FIELD_ROLES
 import json
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-from app.routers.pds_scheduling import _identity, _current_employee_id, _person
+from app.routers.pds_scheduling import _identity, _current_employee_id, _person, active_people
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.pds_document_activity import _records, _when
 from app.services.pds_sick_leave import office_today
 from app.services.pds_visit_slot import visit_slot
 from app.services import pds_visit_paperwork as forms
 
-router = APIRouter(prefix="/pds-scheduling/paperwork", tags=["pds-scheduling"])
+@asynccontextmanager
+async def lifespan(app):
+    store = getattr(app.state, "calendar_store", None)
+    if store is not None:
+        store.routing_staff = lambda: active_people(app.state)
+    yield
+
+
+router = APIRouter(prefix="/pds-scheduling/paperwork", tags=["pds-scheduling"], lifespan=lifespan)
 
 
 from app.routers import pds_calendar_tasks as errands
+from app.routers import pds_staff_reminders, pds_task_pickups
 router.include_router(errands.router)
+router.include_router(pds_task_pickups.router)
+router.include_router(pds_staff_reminders.router)
 
 
 def initialize(directory):
@@ -195,7 +207,7 @@ def active_owner(value, people):
 
 
 @router.get("/document-review")
-def document_review(request: Request):
+def document_review(request: Request, personal: bool=False):
     from app.services.pds_job_pages import current_snapshot, review_jobs
     from app.services.pds_roles import require_job_author
     _, role = _identity(request)
@@ -207,6 +219,9 @@ def document_review(request: Request):
     for job in jobs:
         job["quote_owner_id"] = active_owner(job.get("quote_assigned_to"), people)
         job["invoice_owner_id"] = active_owner(job.get("invoice_assigned_to"), people)
+    if personal:
+        person = _current_employee_id(request,request.state.auth_user)
+        jobs=[job for job in jobs if person in (job["invoice_owner_id"],job["quote_owner_id"])]
     return {"jobs": jobs}
 
 
@@ -393,3 +408,71 @@ def out_sick(data: Resolution, request: Request):
         except ValueError as exc:
             raise HTTPException(409,str(exc)) from exc
     return {"ok":True}
+class DocumentRoutingSettings(BaseModel):
+    enabled: bool
+    invoice_owner: str = Field(max_length=160)
+    specialties: dict[str, str]
+    rotation: list[str] = Field(max_length=100)
+    revision: int = Field(ge=0)
+
+
+@router.get("/document-routing")
+def read_document_routing(request: Request):
+    from app.routers.pds_scheduling import _admin, _people
+    from app.services import pds_document_routing as routing
+    from app.services.calendar_store import DOOR_TYPES
+    _admin(request)
+    people = routing.eligible(_people(request))
+    store = request.app.state.calendar_store
+    with file_transaction(store.path):
+        settings = store._load().get("document_routing") or routing.defaults(people)
+    return {"settings":settings, "doors":DOOR_TYPES,
+            "staff":[{k:p[k] for k in ("id","name","role")} for p in people]}
+
+
+@router.put("/document-routing")
+def save_document_routing(payload: DocumentRoutingSettings, request: Request):
+    from app.routers.pds_scheduling import _admin, _people
+    from app.services import pds_document_routing as routing
+    from app.services.calendar_store import DOOR_TYPES
+    _admin(request)
+    people = routing.eligible(_people(request))
+    allowed = {p["id"] for p in people}
+    targets = set(payload.rotation) | set(payload.specialties.values())
+    if payload.invoice_owner:
+        targets.add(payload.invoice_owner)
+    if targets - allowed or set(payload.specialties) - set(DOOR_TYPES) or len(set(payload.rotation)) != len(payload.rotation):
+        raise HTTPException(422,"Choose a current employee for each assignment.")
+    store = request.app.state.calendar_store
+    with file_transaction(store.path):
+        data = store._load()
+        if (data.get("document_routing") or {}).get("revision",0) != payload.revision:
+            raise HTTPException(409,"Assignment settings changed. Reopen them before saving.")
+        settings = {**payload.model_dump(), "revision":payload.revision+1}
+        data["document_routing"] = settings
+        store._save(data)
+    return {"settings":settings}
+
+
+@router.post("/document-routing/apply")
+def assign_open_documents(request: Request):
+    from app.routers.pds_scheduling import _dispatcher, _people
+    from app.services import pds_document_routing as routing
+    from app.services.pds_job_pages import current_snapshot, review_jobs
+    _dispatcher(request)
+    store = request.app.state.calendar_store
+    people = routing.eligible(_people(request))
+    _, _, groups = current_snapshot(request)
+    work = {r["id"]:r for r in review_jobs(request, groups)}
+    changed = 0
+    with file_transaction(store.path):
+        data = store._load()
+        for job in data["jobs"]:
+            pending = work.get(job.get("id"))
+            if not pending or pending["status"] != job.get("status"):
+                continue
+            if routing.route(data, job, people, pending["review_documents"]):
+                changed += 1
+        if changed:
+            store._save(data)
+    return {"assigned":changed}

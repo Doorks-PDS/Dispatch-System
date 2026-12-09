@@ -166,6 +166,13 @@ def conversational(request, payload):
     choose_project = False
     improvements = []
     if workspace == "sdc" and owner(request):
+        from app.services import atlas_workflow_review, atlas_reference_browser
+        browser = atlas_reference_browser.handle(request, payload)
+        if browser is not None:
+            return {"workspace": workspace, "read_only": True, "navigation": [], **browser}
+        review = atlas_workflow_review.review(request, payload)
+        if review is not None:
+            return {"workspace": workspace, "read_only": True, "navigation": [], "answer": review}
         from app.services import jesus_series, jesus_delivery
         from app.services import jesus_pins
         action=jesus_series.control(request,text)

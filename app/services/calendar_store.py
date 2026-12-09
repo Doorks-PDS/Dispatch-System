@@ -24,6 +24,7 @@ from app.services.storage import (
 
 from app.services import pds_job_log as job_log, pds_visit_paperwork as paperwork
 from app.services.file_transaction import transactional
+from app.services import pds_document_routing as routing
 from app.services.pds_visit_slot import awaits_crew, open_work_bucket, primary_visit, scheduled_visits
 
 
@@ -737,6 +738,7 @@ class CalendarStore:
                 job.update(caller_name=job["contact"], caller_contact_id=job.get("contact_id") or "")
             if kind == "dispatch":
                 job_log.record(data, job)
+        routing.route_job(self, data, job)
         jobs.append(job)
         self._save(data)
         return job
@@ -1007,6 +1009,9 @@ class CalendarStore:
         schedule_keys = {"date", "kind", "schedule_visits", "assigned_employee_ids", "assigned_lead_id", "assigned_technician_ids"}
         previous_visits = list(paperwork.assigned_visits(j)) if schedule_keys.intersection(payload) and not str(j.get("source", "")).upper().startswith("LEGACY") else []
         old_number = j.get("job_number")
+        for kind, field in routing.FIELDS.items():
+            if field in payload and (str(payload[field] or "").strip() != routing.owner(j,kind) or payload.get("_manual_document_owner") == kind):
+                j.setdefault("document_routing", {})[kind] = {"source":"manual"}
         old_status = str(j.get("status") or "")
         old_kind = str(j.get("kind") or "dispatch")
         if "date" in payload and payload["date"] != j.get("date"):
@@ -1170,6 +1175,7 @@ class CalendarStore:
                         for key in changed:
                             entry["csv_fields"].pop(key, None)
                     entry.update(job_log.live_snapshot(entry, j))
+        routing.route_job(self, data, j)
         jobs[idx] = j
         return j
 
@@ -1453,6 +1459,7 @@ class CalendarStore:
             if signature:
                 form["field_request_hash"] = signature
             j["completion_forms"].append(form)
+            routing.route_job(self, data, j)
 
             _touch_job(j, editor)
             jobs[i] = j
@@ -1557,6 +1564,7 @@ class CalendarStore:
                 forms[fi] = f
 
                 _touch_job(j, editor)
+                routing.route_job(self, data, j)
                 jobs[i] = j
                 self._save(data)
                 return f

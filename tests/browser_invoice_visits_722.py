@@ -72,7 +72,7 @@ def check(base, chrome, screenshots):
         width=reference.bounding_box()["width"]
         dock=page.locator(".moses-quick-dock")
         expect(dock).to_be_visible()
-        assert dock.bounding_box()["x"] > page.viewport_size["width"]/2
+        assert dock.bounding_box()["x"] < page.viewport_size["width"]/2
         page.get_by_role("button",name="Expand editor to full screen").click()
         expect(reference).to_be_visible()
         assert abs(reference.bounding_box()["width"]-width)<2
@@ -113,7 +113,8 @@ def check(base, chrome, screenshots):
         ref=page.get_by_role("complementary",name="Job paperwork",include_hidden=True)
         expect(ref).to_be_hidden()
         expect(dock).to_be_visible()
-        assert dock.bounding_box()["x"] > 195
+        expect(page.locator("#part_lookup")).to_be_attached()
+        page.wait_for_function("document.querySelector('.moses-quick-dock').getBoundingClientRect().left < innerWidth / 2")
         page.get_by_role("button",name="Expand editor to full screen").click()
         page.get_by_role("button",name="Job paperwork",exact=True).click()
         expect(ref).to_be_visible()

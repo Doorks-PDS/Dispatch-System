@@ -1843,6 +1843,10 @@ def _reviewed_chat(payload,request):
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
+    if workspace == "pds" and getattr(request.app.state,"data_dir",None):
+        from app.services.pds_reminder_chat import handle as reminder
+        if result := reminder(request,payload):
+            return result
     def dispatch():
         from app.services.assistant_fallback import explicit
         if workspace in {"pds","sdc"} and (public := explicit(request,payload.message,workspace)):

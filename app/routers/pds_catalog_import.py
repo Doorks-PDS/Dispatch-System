@@ -215,6 +215,16 @@ def _part_key(row):
     return ('mpn',manufacturer,mpn) if mpn else ('desc',manufacturer,str(row.get('description') or row.get('name') or '').strip().casefold())
 
 
+def _service_pack_key(row):
+    # Supplier exports vary the spacing and punctuation of these manufacturer names.
+    key = _part_key(row)
+    if key[0] != "mpn":
+        return key
+    maker = re.sub(r"[^a-z0-9]", "", key[1])
+    maker = {"internationaldoorclosersinc":"internationaldoorclosers", "beainc":"bea"}.get(maker, maker)
+    return key[0], maker, key[2]
+
+
 def _customer_key(row):
     return str(row.get('company_name') or '').strip().casefold()
 
@@ -454,6 +464,10 @@ async def preview(request:Request,file:UploadFile=File(...),kind:str='parts'):
     blob=await file.read(3*1024*1024+1)
     if not blob or len(blob)>3*1024*1024:raise HTTPException(413,'File limit 3 MB')
     filename=Path((file.filename or 'upload.csv').replace('\\','/')).name[:240]
+    return _stage_preview(request, kind, filename, blob)
+
+
+def _stage_preview(request, kind, filename, blob, *, service_pack=False):
     headers,rows=_rows_from_bytes(blob,filename)
     if not rows:raise HTTPException(422,'No importable rows found')
     token=uuid.uuid4().hex
@@ -461,10 +475,57 @@ async def preview(request:Request,file:UploadFile=File(...),kind:str='parts'):
          'uploaded_at':_now(),'created_at':time.time(),
          'headers':headers,'rows':rows,'state':'preview',
          'source':{'filename':filename,'sha256':_hash(blob),'bytes':len(blob),'rows':len(rows)}}
+    if service_pack:
+        doc['service_pack'] = True
     # The original upload and normalized staging record persist on the application data disk.
     atomic_bytes(_folder(request)/(token+'.upload'),blob)
     _write(_stage_path(request,token),doc)
     return _stage_response(token,doc)
+
+
+@router.post('/commercial-service-parts')
+def preview_service_parts(request: Request):
+    _guard(request)
+    source = Path(__file__).resolve().parents[1] / "assets" / "commercial-service-parts.csv"
+    return _stage_preview(request, "parts", source.name, source.read_bytes(), service_pack=True)
+
+
+@router.get('/desktop-item-comparison')
+def compare_desktop_items(request: Request, q: str = ""):
+    _guard(request)
+    from app.services import pds_desktop_directory as directory, pds_desktop_items as items
+    try:
+        with directory.profile(request, require_catalog=False) as (_, record):
+            catalog = items.status(record)
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        catalog = {}
+    if not catalog.get("run"):
+        return {"synced": False, "rows": []}
+    parts, _ = _catalog(_catalog_path(request))
+    by_code = {}
+    for part in parts["items"]:
+        code = items.key(part.get("part_number"))
+        if code and not part.get("catalog_archived"):
+            by_code.setdefault(code, []).append(part)
+    rows = items.search(request, q[:160], "line", catalog["run"])
+    codes = {items.key(row["part"]) for row in rows if row["part"]}
+    repeated = set()
+    if codes:
+        marks = ",".join("?" for _ in codes)
+        with directory.connection(request) as db:
+            repeated = {row[0] for row in db.execute(
+                f"SELECT part_key FROM desktop_items WHERE run=? AND category='line' AND part_key IN ({marks}) "
+                "GROUP BY part_key HAVING COUNT(*)>1", (catalog["run"], *codes))}
+    result = []
+    for row in rows:
+        matches = by_code.get(items.key(row["part"]), [])
+        result.append({"name": row["name"], "mpn": row["part"],
+                       "match": ("No manufacturer number" if not row["part"] else "Multiple QuickBooks items" if items.key(row["part"]) in repeated
+                                 else "Missing from PDS" if not matches
+                                 else "Multiple PDS matches" if len(matches)>1 else "Matching part number")})
+    return {"synced": True, "updated": catalog.get("updated_at"), "count": catalog.get("count"), "rows": result}
 
 
 @router.get('/staged/{token}')
@@ -515,7 +576,8 @@ def _inspect(request,doc,mapping,overrides):
         raise HTTPException(422,'Invalid import mapping')
     if any(not isinstance(i,int) or i<0 or i>=len(doc['rows']) for i in overrides):raise HTTPException(422,'Invalid row index')
     if kind=='parts':
-        current,_=_catalog(_catalog_path(request));known={_part_key(x):x for x in current['items']};keyfn=_part_key
+        keyfn = _service_pack_key if doc.get('service_pack') else _part_key
+        current,_=_catalog(_catalog_path(request));known={keyfn(x):x for x in current['items']}
     else:
         known={_customer_key(x):x for x in request.app.state.crm_store.list_customers() if isinstance(x,dict)};keyfn=_customer_key
     statuses=[];counts={'new':0,'existing':0,'duplicate_in_upload':0,'invalid':0};seen=set()
@@ -562,10 +624,11 @@ def _commit_parts(request,stage_path,stage,payload,accepted,selected):
     except (OSError,ValueError) as exc:
         raise HTTPException(410,'Original upload is unavailable or predates batch tracking; upload the source file again') from exc
     batch_id=uuid.uuid4().hex;folder=_batch_dir(request,batch_id)
-    known={_part_key(row) for row in current['items']};created=[];new_rows=[];skipped=0
+    keyfn = _service_pack_key if stage.get('service_pack') else _part_key
+    known={keyfn(row) for row in current['items']};created=[];new_rows=[];skipped=0
     # Validate every selected record completely before any catalog write.
     for index,row in accepted:
-        key=_part_key(row)
+        key=keyfn(row)
         if key in known:skipped+=1;continue
         new=_part_record(row,batch_id);known.add(key);new_rows.append(new)
         created.append({'id':new['id'],'fingerprint':_fingerprint(new),'row_index':index,

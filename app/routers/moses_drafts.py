@@ -203,7 +203,7 @@ def _safe_ticket(row):
     # No internal notes, full forms, contact emails, or PDF attachment contents.
     allowed = ('id', 'job_id', 'job_number', 'customer', 'address', 'date', 'job_status',
                'state', 'scope', 'parts_required', 'parts_review', 'freight_review',
-               'review_note', 'created_at', 'updated_at', 'version', 'source_form_id',
+               'review_note', 'created_at', 'updated_at', 'version', 'source_form_id', 'created_by_id',
                'approved_at', 'approved_by', 'declined_at', 'declined_by', 'selected_parts', 'archived_at',
                'source_form_index', 'scope_title', 'scope_key', 'linked_estimate_number', 'linked_estimate_at', 'linked_estimate_by')
     return {k: row[k] for k in allowed if k in row}
@@ -280,6 +280,7 @@ def prepare_batch(request: Request):
                     'freight_review': 'not_assessed', 'review_note': '',
                     'state': 'pending_review', 'created_at': now,
                     'updated_at': now, 'version': 1}
+            item["created_by_id"] = request.state.auth_user.get("id","")
             rows.append(item)
             inserted.append(_safe_ticket(item))
         if inserted:
@@ -341,6 +342,7 @@ def prepare_specific_job(payload: SpecificDraftRequest, request: Request):
                 'freight_review': 'not_assessed', 'review_note': '',
                 'state': 'pending_review', 'created_at': now,
                 'updated_at': now, 'version': 1}
+        item["created_by_id"] = request.state.auth_user.get("id","")
         rows.append(item)
         _write(path, rows)
     return {'created': True, 'existing': False, 'item': _safe_ticket(item),
@@ -426,6 +428,7 @@ def prepare_job_scopes(payload: SeparateScopesRequest, request: Request):
                 'parts_review':'needs_review' if parts else 'none_specified',
                 'freight_review':'not_assessed','review_note':'',
                 'state':'pending_review','created_at':now,'updated_at':now,'version':1}
+            record["created_by_id"] = request.state.auth_user.get("id","")
             rows.append(record)
             result.append({'created':True,'item':_safe_ticket(record)})
         if any(x['created'] for x in result):
@@ -493,7 +496,10 @@ def update_draft(draft_id: str, payload: DraftEdit, request: Request):
                     freight_review=payload.freight_review, review_note=payload.review_note.strip(),
                     selected_parts=checked_parts, updated_at=_now(), version=item['version'] + 1)
         _write(path, rows)
-        return {'item': _safe_ticket(item), 'document_created': False}
+        result = {'item': _safe_ticket(item), 'document_created': False}
+    from app.services.pds_document_routing import claim_field_work
+    claim_field_work(request, item['job_id'], 'estimate')
+    return result
 
 
 @router.post('/{draft_id}/decide')

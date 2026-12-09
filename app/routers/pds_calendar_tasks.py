@@ -1,7 +1,7 @@
 """Dated, assignable office errands on the PDS calendar."""
 import json
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 from datetime import date as CalendarDate
 from pathlib import Path
 from uuid import UUID
@@ -42,6 +42,8 @@ class TaskEdit(BaseModel):
     stop_order: int | None = Field(default=None, ge=1, le=99)
     repeat_months: int = Field(default=0, ge=0, le=120)
     until: date | None = None
+    repeat_days: int = Field(default=0, ge=0, le=365)
+    po_number: str = Field(default="", max_length=60)
     job_number: str = Field(default="", max_length=60)
 
 
@@ -66,14 +68,22 @@ def open_dates(row, start=None, end=None):
     index = 0
     if start and interval:
         index = max(0, ((start.year-anchor.year)*12 + start.month-anchor.month)//interval)
-    while (day := occurrence(anchor, interval, index)) is not None:
+    days = row.get("repeat_days", 0)
+    if days and start:
+        index = max(0,(start-anchor).days//days)
+    while True:
+        if days and index*days > (date.max-anchor).days:
+            break
+        day = anchor + timedelta(days=index*days) if days else occurrence(anchor,interval,index)
+        if day is None:
+            break
         if (end and day > end) or (until and day > until):
             break
         if (not start or day >= start) and day.isoformat() not in row.get("completed_dates", {}):
             yield day.isoformat()
             if not start:
                 break
-        if not interval:
+        if not (interval or days):
             break
         index += 1
 
@@ -81,7 +91,7 @@ def open_dates(row, start=None, end=None):
 def view(row, day):
     public = {k:v for k,v in row.items() if k!="completed_dates"}
     public["date"] = row.get("date") or ""
-    if row.get("repeat_months"):
+    if row.get("repeat_months") or row.get("repeat_days"):
         public.update(series_start=row["date"], date=day)
     return public
 
@@ -115,13 +125,17 @@ def save(data: TaskEdit, request: Request):
             raise HTTPException(409, "This task was deleted.")
         supplied = data.model_fields_set
         interval = data.repeat_months if "repeat_months" in supplied else old.get("repeat_months", 0)
+        days = data.repeat_days if "repeat_days" in supplied else old.get("repeat_days",0)
+        if interval and days:
+            raise HTTPException(422,"Choose one repeat interval.")
+        repeats = interval or days
         until = data.until.isoformat() if data.until else None
-        if interval and "until" not in supplied:
+        if repeats and "until" not in supplied:
             until = old.get("until")
-        if interval and not data.date:
+        if repeats and not data.date:
             raise HTTPException(422,"Choose a start date for a recurring task.")
         day = data.date.isoformat() if data.date else ""
-        if until and (not interval or until < day):
+        if until and (not repeats or until < day):
             raise HTTPException(422,"The end date must be on or after the recurring task's start.")
         job_number = data.job_number.strip() if "job_number" in supplied else old.get("job_number", "")
         content = dict(id=key, title=title, date=day, notes=data.notes.strip(),
@@ -136,8 +150,27 @@ def save(data: TaskEdit, request: Request):
                 raise HTTPException(422, "Choose a date for the task time.")
         if "stop_order" in data.model_fields_set or "stop_order" in old:
             content["stop_order"] = data.stop_order if "stop_order" in data.model_fields_set else old["stop_order"]
+        if days or old.get("repeat_days"):
+            content.update(repeat_days=days, until=until)
         if interval or old.get("repeat_months"):
             content.update(repeat_months=interval, until=until)
+        po_number = data.po_number.strip() if "po_number" in supplied else old.get("po_number","")
+        if po_number:
+            from app.routers.pds_purchase_orders import _paths, _read
+            matches = [p for p in _read(_paths(request,create=False)[0],[]) if str(p.get("po_number","")).casefold() == po_number.casefold()]
+            if len(matches) != 1:
+                raise HTTPException(422,"Choose an existing PDS purchase order.")
+            po = matches[0]
+            linked = request.app.state.calendar_store.get_job(po["job_id"]) if po.get("job_id") else {}
+            number = str((linked or {}).get("job_number") or po.get("work_order_number") or po.get("work_order") or "").strip()
+            if job_number and number and number.casefold() != job_number.casefold():
+                raise HTTPException(422,"The purchase order belongs to a different job.")
+            job_number = job_number or number
+            content.update(po_number=po["po_number"],po_id=po["id"])
+        if old.get("slips"):
+            if content.get("po_id") != old.get("po_id"):
+                raise HTTPException(409,"The purchase order already has pickup paperwork on this task.")
+            content["slips"] = old["slips"]
         if job_number or old.get("job_number"):
             content["job_number"]=job_number
             if old.get("job_id") and old.get("job_number")==content["job_number"]:
@@ -147,7 +180,7 @@ def save(data: TaskEdit, request: Request):
                 matches=[j for j in store.list_jobs() if j.get("job_number")==content["job_number"]] if store else []
                 if len(matches)==1:
                     content["job_id"]=matches[0]["id"]
-        if old.get("completed_dates") and (old["date"] != content["date"] or not interval):
+        if old.get("completed_dates") and (old["date"] != content["date"] or not repeats):
             raise HTTPException(409,"Keep this series start date and use an end date to stop future reminders.")
         if old.get("done"):
             raise HTTPException(409,"This task was completed.")
@@ -171,7 +204,7 @@ def complete(key: UUID, revision: int, request: Request, on: date | None = None)
         row = rows.get(str(key))
         if not row or row.get("deleted") or (role not in {"office","office_admin"} and row["employee_id"] != _current_employee_id(request,user)):
             raise HTTPException(404,"Task unavailable.")
-        if row.get("repeat_months"):
+        if row.get("repeat_months") or row.get("repeat_days"):
             if not on:
                 raise HTTPException(422,"Choose which occurrence to complete.")
             day=on.isoformat()

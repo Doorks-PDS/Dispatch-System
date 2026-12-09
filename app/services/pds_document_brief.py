@@ -15,9 +15,19 @@ from app.services.pds_invoice_description import invoice_source
 from app.services.pds_field_visits import clock, field_visits, service_day
 
 
-def duration(form):
+def clock_hours(form):
     start,end=clock(form.get("time_in")),clock(form.get("time_out"))
     elapsed=round(((end-start) % 1440)/60,2) if start is not None and end is not None and end!=start else None
+    return elapsed
+
+
+def display_time(raw):
+    minute = clock(raw)
+    return f"{minute // 60 % 12 or 12}:{minute % 60:02d} {'AM' if minute < 720 else 'PM'}"
+
+
+def duration(form):
+    elapsed=clock_hours(form)
     try:
         value=Decimal(str(form.get("time_onsite_hours")))
         hours=float(value) if value.is_finite() and 0<value<=24 else None
@@ -143,7 +153,15 @@ def prepare(request,job,selection=None):
         names={str(f.get("technician_name") or f.get("tech_name") or "").strip().casefold() for f in group}
         hours=[duration(f)[0] for f in group]; recorded=[v for v in hours if v is not None]
         if len(set(recorded))>1:warnings.append(f"{label}: reported hours differ ({', '.join(f'{v:g}' for v in sorted(set(recorded)))}). The draft uses {max(recorded):g} once.")
-        if any(duration(f)[1] for f in group):warnings.append(label+": recorded hours differ from clock times. Check the visit.")
+        for form in group:
+            billed, mismatch = duration(form)
+            if mismatch:
+                who = form.get("technician_name") or form.get("tech_name") or "Field form"
+                times = f"{display_time(form['time_in'])}–{display_time(form['time_out'])}"
+                elapsed = clock_hours(form)
+                rounding = " Matches half-hour rounding." if round(elapsed * 2) / 2 == billed else ""
+                warnings.append(f"{label}: {who} · recorded hours differ from clock times. "
+                                f"Reported {billed:g} hr · {times} ({elapsed:g} hr).{rounding}")
         if None in hours or "" in names:warnings.append(label+": missing time or technician. Verify the visit before billing.")
         if not day:warnings.append("Undated forms need a service date before labor can be calculated.")
         if visit is None:

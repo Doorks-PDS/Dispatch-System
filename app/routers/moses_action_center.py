@@ -122,9 +122,14 @@ class BoardConfirmation(BaseModel):
 
 
 @router.get('/pds/billing-board')
-def billing_tickets(request: Request, saved: bool = False):
-    return {**({"other_drafts":billing_board.other_drafts(request)} if saved else {}),"rows":billing_board.rows(request,saved=saved),"can_prepare":request.state.auth_role in {"office","office_admin"},
+def billing_tickets(request: Request, saved: bool = False, personal: bool = False):
+    board = {**({"other_drafts":billing_board.other_drafts(request)} if saved else {}),"rows":billing_board.rows(request,saved=saved),"can_prepare":request.state.auth_role in {"office","office_admin"},
             "can_purchase":may_purchase(request,"pds")}
+    if personal:
+        from app.routers.pds_scheduling import _people
+        from app.services.pds_document_routing import personal_board
+        return personal_board(request, board, _people(request), billing_board.queue.job_index(request))
+    return board
 
 
 class BoardUpload(BaseModel):
@@ -144,13 +149,13 @@ def board_upload(kind: Literal["estimate","invoice"], number: str, payload: Boar
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/prepare')
-def prepare_ticket(kind: Literal["estimate","invoice"],job_id: str, payload: BoardPrepare,request: Request):
-    return billing_board.prepare(request,kind,job_id,payload.revision,payload.estimate_number)
+def prepare_ticket(kind: Literal["estimate","invoice"],job_id: str, payload: BoardPrepare,request: Request,personal: bool=False):
+    return billing_board.prepare(request,kind,job_id,payload.revision,payload.estimate_number,personal=personal)
 
 
 @router.put('/pds/billing-board/{kind}/{job_id}')
-def edit_ticket(kind: Literal["estimate","invoice"],job_id: str,payload: BoardEdit,request: Request):
-    return billing_board.save(request,kind,job_id,payload.revision,payload.editor,payload.reviewed)
+def edit_ticket(kind: Literal["estimate","invoice"],job_id: str,payload: BoardEdit,request: Request,personal: bool=False):
+    return billing_board.save(request,kind,job_id,payload.revision,payload.editor,payload.reviewed,personal=personal)
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/confirm-paperwork')

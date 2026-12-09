@@ -54,7 +54,7 @@
     const section=el('section',null,'moses-center-group billing-board');section.dataset.mosesTab=kind;
     const rows=board.rows.filter(r=>r.kind===kind);
     const head=el('div',null,'moses-center-toolbar');
-    head.append(el('strong',(kind==='estimate'?'Estimates':'Invoices')+' ('+rows.length+')'));section.append(head);
+    head.append(el('strong',(kind==='estimate'?'Estimates':'Invoices')+' ('+(draftsOnly?draftCount(board,kind):rows.length)+')'));section.append(head);
     const selectionKey=r=>[draftsOnly?'draft':'queue',r.bucket,key(r)].join(':');
     const choose=new Map(), msg=el('small',''), feedback=el('div',null,'billing-batch-feedback');
     msg.setAttribute('role','status');feedback.setAttribute('role','status');
@@ -150,7 +150,7 @@
       const folded=['Saved document','Marked uploaded','Marked emailed'].includes(bucket);
       const bin=el(folded?'details':'section',null,'moses-work-bin');
       const label=bucket==='Saved document'?'Saved documents':bucket;
-      bin.append(el(folded?'summary':'h4',label+' ('+group.length+')'));section.append(bin);if(folded)bin.addEventListener('toggle',controls);
+      bin.append(el(folded?'summary':'h4',bucket.startsWith('Marked ')?label:label+' ('+group.length+')'));section.append(bin);if(folded)bin.addEventListener('toggle',controls);
       for(const row of group){
         const card=el('article',null,'moses-center-card billing-board-ticket');
         card.dataset.mosesSearch=[row.customer,row.job_number,row.number,row.address,row.scope,...row.issues].join(' ').toLowerCase();
@@ -197,18 +197,28 @@
           const previous=el('details'),summary=el('summary','Previous draft wording');
           previous.append(summary,el('p',row.previous_scope));card.append(previous);
         }
+        function reviewNote(issue, label=issue){
+          const item=el('li');
+          const material=issue.match(/(?:Confirm recommended material · |Confirm part and quantity: |Confirm part mentioned in notes: )(.+)/i);
+          const labor=/recorded hours differ|reported hours differ/i.test(issue);
+          if((material||labor)&&board.can_prepare&&row.draft&&!row.deferred&&!row.number){
+            const focus=material?{kind:'material',query:material[1]}:{kind:'labor',day:issue.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0]||''};
+            item.append(button(label,()=>fire('pds-billing-board-open',{row,focus:{...focus,note:issue}}),'billing-review-link'));
+          }else item.textContent=label;
+          return item;
+        }
         const materialIssues=row.issues.filter(i=>i.startsWith('Confirm recommended material · '));
         if(materialIssues.length){
           const materials=el('details',null,'billing-material-review');
           materials.append(el('summary','Review proposed materials ('+materialIssues.length+')'));
-          const list=el('ul');for(const i of materialIssues)list.append(el('li',i.split(' · ').slice(1).join(' · ')));
+          const list=el('ul');for(const i of materialIssues)list.append(reviewNote(i,i.split(' · ').slice(1).join(' · ')));
           materials.append(list);card.append(materials);
         }
         const flags=row.issues.filter(issue=>!materialIssues.includes(issue));
         if(flags.length){
           const box=el('details',null,'billing-material-review');
           box.append(el('summary','Review notes ('+flags.length+')'));
-          const list=el('ul');for(const issue of flags)list.append(el('li',issue));box.append(list);card.append(box);
+          const list=el('ul');for(const issue of flags)list.append(reviewNote(issue));box.append(list);card.append(box);
         }
         if(row.paperwork_changed && board.can_prepare)card.append(button('Confirm paperwork reviewed',async()=>{
           if(!confirm('Confirm that '+row.number+' matches the current field paperwork?'))return;
@@ -259,5 +269,10 @@
     section.addEventListener('billing-filter',controls);
     controls();return section;
   }
-  window.PDSBillingBoard={section,api,url,stamp,draftCount};
+  document.getElementById('pdsWorkShortcuts')?.addEventListener('click',event=>{
+    const action=event.target.closest('button')?.dataset.workShortcut;
+    if(action==='schedule')fire('moses-ready-dispatch');
+    if(action==='drafts')fire('pds-open-draft-library',{kind:'estimate',personal:!!document.querySelector('#workspaceBody .pds649-todo')});
+  });
+  window.PDSBillingBoard={section,api,url,stamp,draftCount,confirmJobs};
 })();

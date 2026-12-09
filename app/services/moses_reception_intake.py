@@ -297,7 +297,9 @@ def calendar_task(request,task,message,confirm,command):
     fields=task["fields"]
     if confirm:
         save(TaskEdit(id=task["id"],date=fields.get("date") or None,title=fields["title"],
-                      notes=fields.get("notes",""),employee_id=fields.get("employee_id","")),request)
+                      notes=fields.get("notes",""),employee_id=fields.get("employee_id",""),
+                      po_number=fields.get("po_number",""), repeat_months=fields.get("repeat_months",0),
+                      repeat_days=fields.get("repeat_days",0)),request)
         task["finished"]=True
         when="for "+fields["date"] if fields.get("date") else "in Open work"
         return f"Created calendar task {fields['title']} {when}."
@@ -305,6 +307,17 @@ def calendar_task(request,task,message,confirm,command):
     if day:
         fields["date"]=day
     text=message[command.end():].strip(" .,;:") if command else message
+    freq=re.search(r"\b(?:every (day|week|month|year)|(daily|weekly|monthly|yearly))\b",text,re.I)
+    if freq:
+        unit=(freq[1] or freq[2]).lower()
+        fields["repeat_days"]=1 if unit in ("day","daily") else 7 if unit in ("week","weekly") else 0
+        fields["repeat_months"]=1 if unit in ("month","monthly") else 12 if unit in ("year","yearly") else 0
+        if not fields.get("date"):
+            from app.services.pds_sick_leave import office_today
+            fields["date"]=office_today().isoformat()
+        text=text[:freq.start()]+text[freq.end():]
+    po=re.search(r"\bPO-\d+\b",text,re.I)
+    if po: fields["po_number"]=po[0].upper()
     open_date=re.search(r"(?:^|[,;. ]+)(?:(?:but |and )?(?:leave|keep) (?:it |that |this )?)?(?:unscheduled|undated|without a date|no date(?: yet)?|in (?:the )?open work)(?: for now)?[. !]*$",text,re.I)
     if open_date:
         fields["date"]=""
@@ -331,4 +344,7 @@ def calendar_task(request,task,message,confirm,command):
             return ask(task,"assignee","Which employee should receive the task? Use their full name or clear the assignee.")
         fields.update(assignee=found["name"],employee_id=found["id"])
     when=fields.get("date") or "Open work · no date"
+    if fields.get("repeat_days") or fields.get("repeat_months"):
+        interval=fields.get("repeat_days") or fields["repeat_months"]
+        when+=f" · every {interval} "+("day(s)" if fields.get("repeat_days") else "month(s)")
     return review(task,f"Create calendar task · {when} · {fields.get('assignee') or 'Unassigned'}\n"+fields["title"]+("\n"+fields["notes"] if fields.get("notes") else ""))
