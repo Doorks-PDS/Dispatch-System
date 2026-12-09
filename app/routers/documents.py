@@ -648,8 +648,12 @@ def save_estimate_tabs(job_id: str, payload: EstimateTabs, request: Request):
             raise HTTPException(409,"Keep existing scopes. Mark a scope optional to exclude it from the total.")
         tracked=bool(prior.get("tracked") or payload.tracked or len(rows)>1)
         plan={"revision":revision,"rows":rows,"tracked":tracked}
+        plan["created_by_id"] = prior.get("created_by_id") or (getattr(request.state,"auth_user",None) or {}).get("id","")
         stats=progress(request,job_id,plan)
         atomic_write_text(path,json.dumps(plan))
+        if any(r.get("editor") or str(r.get("text") or "").strip() for r in rows):
+            from app.services.pds_document_routing import claim_field_work
+            claim_field_work(request, job_id, "estimate")
         # A reduction can complete a quote set without resending a customer email.
         job=store.get_job(job_id)
         if stats["tracked"] and job:
@@ -717,6 +721,8 @@ def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[st
         data["created_by_id"] = actor["id"]
     data["platform"] = request.session.get("active_platform", "pds")
     item = _store(request).create_pdf("estimate", data)
+    from app.services.pds_document_routing import claim_field_work
+    claim_field_work(request, payload.job_id, "estimate")
     return {"ok": True, "doc": _doc_response(item)}
 
 
@@ -766,6 +772,8 @@ def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str
             data.update(external_estimate_id=estimate['id'],external_estimate_number=estimate.get('document_number') or '')
         item = _store(request).create_pdf("invoice", data)
     result={"ok": True, "doc": _doc_response(item)}
+    from app.services.pds_document_routing import claim_field_work
+    claim_field_work(request, payload.job_id, "invoice")
     if payload.job_id and payload.completed_by and request.session.get('active_platform','pds') == 'pds':
         calendar=getattr(request.app.state,'calendar_store',None)
         try:

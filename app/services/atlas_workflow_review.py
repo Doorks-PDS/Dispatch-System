@@ -9,6 +9,8 @@ CHECKS = (
         ("update_job", {"job_id": "example"}, "Scheduling edits the existing ticket."),
         ("add_completion", {"job_id": "example"}, "Field paperwork attaches to that same job."))),
     ("Estimates, invoices and customer communication", r"estimat|invoic|communicat|email", (
+        ("read_document_routing", {}, "Business Settings controls invoice ownership, door specialties and estimate rotation."),
+        ("billing_tickets", {}, "My Draft Board shows assigned work and drafts the signed-in employee created."),
         ("prepare_ticket", {"kind":"invoice","job_id":"example"}, "The Draft Board prepares an editable working copy."),
         ("review_ticket_email", {"kind":"invoice","job_id":"example"}, "Office can review recipients and the saved document."),
         ("confirm_ticket_email", {"kind":"invoice","job_id":"example"}, "Sending uses a separate confirmation."))),

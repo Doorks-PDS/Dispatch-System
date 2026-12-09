@@ -103,9 +103,9 @@ def place(record_id: str, data: Placement, request: Request):
             row = rows.get(record_id)
             if not row or row.get("deleted") or row.get("done"):
                 raise HTTPException(409,"This task is no longer open.")
-            if not row.get("repeat_months") and row.get("date")==day and row["revision"]==data.revision+1:
+            if not (row.get("repeat_months") or row.get("repeat_days")) and row.get("date")==day and row["revision"]==data.revision+1:
                 return {"day":day}
-            if ((row.get("date") or "") != data.previous or row.get("repeat_months") or row["revision"] != data.revision
+            if ((row.get("date") or "") != data.previous or (row.get("repeat_months") or row.get("repeat_days")) or row["revision"] != data.revision
                     or data.previous >= office_today().isoformat()):
                 raise HTTPException(409,"This task changed. Refresh the queue.")
             row.update(date=day,revision=row["revision"]+1)

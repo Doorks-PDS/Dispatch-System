@@ -272,7 +272,7 @@
   document.getElementById('pdsWorkShortcuts')?.addEventListener('click',event=>{
     const action=event.target.closest('button')?.dataset.workShortcut;
     if(action==='schedule')fire('moses-ready-dispatch');
-    if(action==='drafts')fire('pds-open-draft-library',{kind:'estimate'});
+    if(action==='drafts')fire('pds-open-draft-library',{kind:'estimate',personal:!!document.querySelector('#workspaceBody .pds649-todo')});
   });
-  window.PDSBillingBoard={section,api,url,stamp,draftCount};
+  window.PDSBillingBoard={section,api,url,stamp,draftCount,confirmJobs};
 })();

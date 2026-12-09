@@ -114,7 +114,7 @@ window.PdsCalendarRail = (() => {
       return {toggle,box};
     }
     function card(row){
-      const item=el('article','','pds-rail-card');item.dataset.kind=row.kind;item.draggable=!expanded && !row.task?.repeat_months;
+      const item=el('article','','pds-rail-card');item.dataset.kind=row.kind;item.draggable=!expanded && !(row.task?.repeat_months || row.task?.repeat_days);
       const open=button(row.title,async()=>{
         if(!active())return;
         try{if(row.kind==='task')window.PDSCalendarTasks.view(row.task,true,refresh);else await openJob(row);}
@@ -168,7 +168,7 @@ window.PdsCalendarRail = (() => {
       }
       if(expanded || row.kind==='task'){
         if(expanded)actions.append(button(row.kind==='task'?'Open task':'Open ticket',()=>open.click(),'pds-rail-action'));
-        if(!row.task?.repeat_months)actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
+        if(!(row.task?.repeat_months || row.task?.repeat_days))actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
       }
       if(row.kind!=='task'){
         const read=quickRead(item,row);

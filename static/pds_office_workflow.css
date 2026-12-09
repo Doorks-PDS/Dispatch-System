@@ -1,0 +1,21 @@
+.pds-owner-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+.pds-owner-field,.pds-routing-settings{display:grid;gap:7px}.pds-routing-settings{max-width:900px;gap:14px;margin-top:12px}
+.pds-routing-settings h3,.pds-routing-settings h4,.pds-billing-options h4{margin:0}
+.pds-owner-field>span{font-weight:650}.pds-routing-settings>.btn{justify-self:start}
+.pds-owner-roster{display:flex;flex-wrap:wrap;gap:10px 18px}
+.pds-owner-switch{display:inline-flex;align-items:center;gap:7px;min-height:34px;white-space:nowrap;cursor:pointer}
+.pds-owner-switch .billing-switch{flex:none;margin:0}.pds-ticket-toggle{margin-inline-start:auto}
+.pds-billing-options{margin-top:16px;padding:12px;border:1px solid #d8e2e7;border-radius:12px}
+.pds-option-rows{display:grid;gap:6px;max-height:19rem;overflow:auto}
+.pds-option-row{display:flex;align-items:center;gap:8px}.pds-option-row input{min-width:0;flex:1}
+.pds-option-row input[type=number]{max-width:7rem}.pds-option-row .btn{flex:none}
+@media(max-width:600px){.pds-owner-grid{grid-template-columns:1fr}.pds-option-row{gap:4px}.pds-option-row .btn{padding:6px}.pds-option-row input[type=number]{max-width:4.8rem}}
+
+.pds-reminder-dialog{width:min(35rem,calc(100vw - 2rem));max-height:85dvh;overflow:auto;border:1px solid #bccbc9;border-radius:16px;padding:1rem;color:#172c2c}
+.pds-reminder-dialog::backdrop{background:rgb(23 44 44 / 36%)}
+.pds-reminder-dialog form,.pds-reminder-dialog label,.pds-reminder-ticket{display:grid;gap:.4rem}
+.pds-reminder-dialog form{gap:.8rem}.pds-reminder-dialog label[hidden]{display:none}
+.pds-reminder-dialog :is(input,select,textarea){width:100%;font-size:1rem}
+.pds-reminder-dialog>small{display:block;margin-block:.5rem}
+.pds-reminder-ticket{border:1px solid #d2dfdc;border-left:3px solid #387260;border-radius:10px;padding:.75rem;margin:.5rem 0;overflow-wrap:anywhere}
+.pds-reminder-ticket .btn{justify-self:start}.pds-reminder-ticket details div{margin-top:.35rem}

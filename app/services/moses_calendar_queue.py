@@ -56,7 +56,7 @@ def advance(request, task, message, confirm):
         present(task,f"{len(rows)} open work item(s) to place."+(" Showing the first five." if len(rows)>5 else ""),[queue_card(r) for r in rows[:5]])
         preview = "\n".join(label(row) for row in rows[:5])
         return f"{len(rows)} open work item(s) to place.\n{preview}" + ("\nOpen the calendar to search the rest." if len(rows)>5 else "")
-    rows = [row for row in rows if not (row.get("task") or {}).get("repeat_months")]
+    rows = [row for row in rows if not any((row.get("task") or {}).get(f) for f in ("repeat_days","repeat_months"))]
     if CONDITIONAL.search(message) or COMPOUND.search(message):
         task["finished"] = True
         return "The open-work calendar can pencil in a date. Open the visit scheduler for a promised time, crew, or customer message. I haven’t changed the ticket."

@@ -50,10 +50,14 @@ def _people(request: Request, *, include_unlinked=False):
     An office-only login without a separate employee row is still assignable.
     Avoid exposing credentials or other private login fields in the roster.
     """
-    raw_employees = request.app.state.employees_store.list()
+    return active_people(request.app.state, include_unlinked=include_unlinked)
+
+
+def active_people(stores, *, include_unlinked=False):
+    raw_employees = stores.employees_store.list()
     if not isinstance(raw_employees, list):
         raise HTTPException(503, 'Employee directory unavailable')
-    users_store = getattr(request.app.state, 'users_store', None)
+    users_store = getattr(stores, 'users_store', None)
     users = users_store.list_users() if users_store else []
     if not isinstance(users, list):
         users = []
