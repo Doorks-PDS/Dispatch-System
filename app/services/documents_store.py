@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.services.invoice_terms import due_date, display_date
 from app.services.storage import bootstrap_data_dir, bootstrap_data_file
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
@@ -376,6 +377,8 @@ class DocumentsStore:
                 number_label = "Doorks ref."
         info = [("Date", payload.get("date")), (number_label, number), ("Prepared By", payload.get("completed_by")),
                 ("PO #", payload.get("po_number")), ("Terms", payload.get("terms")), ("Job #", payload.get("job_number"))]
+        if doc_type == "invoice" and (due := due_date(payload.get("terms"), payload.get("date"))):
+            info.append(("Due date", display_date(due)))
         if desktop_confirmed:
             info.append(("Doorks ref.", payload.get("number")))
         elif number_label == "Doorks ref.":
@@ -556,6 +559,7 @@ class DocumentsStore:
             "completed_by": str(payload.get("completed_by") or ""),
             "tax_rate": float(payload.get("tax_rate") or 0.0),
             "terms": str(payload.get("terms") or ""),
+            **({"due_date": due} if doc_type == "invoice" and (due := due_date(payload.get("terms"), payload.get("date"))) else {}),
             "items": payload.get("items") or [],
             "work": str(payload.get("work") or ""),
             "labor": str(payload.get("labor") or ""),

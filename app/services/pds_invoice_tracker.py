@@ -9,6 +9,7 @@ import logging
 import os
 import re
 
+from app.services.invoice_terms import payment_days
 from app.services import moses_pds_document_email as mail
 from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
@@ -20,13 +21,9 @@ STOP = {'bounced', 'spam_complaint', 'failed', 'suppressed'}
 
 
 def milestones(terms, sent):
-    text = str(terms or '').strip().lower()
-    if text in ('due on receipt', 'upon receipt', 'due upon receipt', 'net 0'):
-        return [sent]
-    match = re.fullmatch(r'net\s*(\d{1,3})(?:\s+days)?', text)
-    if not match:
+    days = payment_days(terms)
+    if days is None:
         return []
-    days = int(match[1])
     offsets={days//2,days-2,days-1,days}
     return [sent+timedelta(days=i) for i in sorted(offsets) if i>0 or days==0 and i==0]
 
@@ -90,7 +87,12 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
     store = request.app.state.documents_store
     doc = store.get_document(number + '.pdf') or {}
     customer_id=doc.get('customer_id') or ''
-    dates = milestones(doc.get('terms'), sent) if sent else []
+    # The first delivery records the date actually quoted to the customer.
+    # Legacy messages use their original first-send schedule.
+    printed = (actions[0].get('snapshot') or {}).get('due_date') if actions else None
+    days = payment_days(doc.get('terms'))
+    basis = datetime.fromisoformat(printed).date() - timedelta(days=days) if printed and days is not None else sent
+    dates = milestones(doc.get('terms'), basis) if sent and basis else []
     due = dates[-1] if dates else None
     eligible = [day for day in dates if sent < day <= local_day]
     when = local_day if due and local_day > due else max(eligible, default=None)

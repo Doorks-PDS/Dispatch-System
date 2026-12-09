@@ -224,6 +224,11 @@ from app.services import pds_desktop_masters as masters
 from app.services import pds_po_receipt_sync as receipts
 
 
+def _next_work(request, record, session):
+    return (items.start_pending(request, record, session) or numbers.start(record, session)
+            or posting.start(request, record, session) or masters.start(request, record, session))
+
+
 def _rpc(request, method, args):
     if method in ('serverVersion', 'getServerVersion'):
         return '6.21'
@@ -277,26 +282,24 @@ def _rpc(request, method, args):
                 _store(path, record)
                 return ''
             session['expires'] = now + SESSION_SECONDS
-            if session['stage'].startswith('receipt_'):
-                xml = receipts.transmit(record,session)
-                _store(path,record)
-                return xml
-            if session['stage'].startswith(('master_', 'balance_')):
-                xml = masters.transmit(request,record,session)
-                _store(path,record)
-                return xml
-            if session['stage'].startswith('post_'):
-                if session['stage'] == 'post_add_requested':
-                    # The Add has already left Doorks. A duplicate poll cannot repeat it.
-                    return ''
-                xml = posting.transmit(request, record, session)
-                _store(path, record)
-                return xml
-            if session['stage'].startswith(('page_', 'lookup_')):
-                is_lookup = session['stage'].startswith('lookup_')
-                session['stage'] = 'lookup_requested' if is_lookup else 'page_requested'
-                _store(path, record)
-                return numbers.query(session) if is_lookup else directory.query(session)
+            # Skip locally blocked records in this poll. Never repeat an issued Add.
+            while session['stage'].startswith(('receipt_', 'master_', 'balance_', 'post_', 'page_', 'lookup_')):
+                stage = session['stage']
+                if stage.startswith('receipt_'):
+                    xml = receipts.transmit(record, session)
+                elif stage.startswith(('master_', 'balance_')):
+                    xml = masters.transmit(request, record, session)
+                elif stage.startswith('post_'):
+                    if stage == 'post_add_requested':
+                        return ''
+                    xml = posting.transmit(request, record, session)
+                else:
+                    lookup = stage.startswith('lookup_')
+                    session['stage'] = 'lookup_requested' if lookup else 'page_requested'
+                    xml = numbers.query(session) if lookup else directory.query(session)
+                if xml or session['stage'] != 'verified' or not _next_work(request, record, session):
+                    _store(path, record)
+                    return xml
             session['stage'] = 'requested'
             _store(path, record)
             return QUERY
@@ -308,21 +311,21 @@ def _rpc(request, method, args):
             return session['last_progress']
         if session['stage'] in ('receipt_query_requested','receipt_add_requested'):
             progress=receipts.consume(request,record,session,response,args.get('hresult'))
-            if progress=='100' and receipts.start(request,record,session):
+            if progress=='100' and _next_work(request, record, session):
                 progress='90'
             session.update(last_response=digest,last_progress=progress,expires=now+SESSION_SECONDS)
             _store(path,record)
             return progress
         if session['stage'] in ('master_check_requested','master_add_requested','balance_requested'):
             progress = masters.consume(request,record,session,response,args.get('hresult'))
-            if progress == '100' and masters.start(request,record,session):
+            if progress == '100' and _next_work(request, record, session):
                 progress = '90'
             session.update(last_response=digest,last_progress=progress,expires=now+SESSION_SECONDS)
             _store(path,record)
             return progress
         if session['stage'] in ('post_check_requested','post_add_requested'):
             progress = posting.consume(request, record, session, response, args.get('hresult'))
-            if progress == '100' and (posting.start(request, record, session) or masters.start(request, record, session)):
+            if progress == '100' and _next_work(request, record, session):
                 progress = '90'
             session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)
             _store(path, record)
@@ -336,8 +339,7 @@ def _rpc(request, method, args):
                     progress = numbers.consume(record, session, root)
                 else:
                     progress = directory.consume(request, record, session, root)
-                if progress == '100' and (items.start_pending(request, record, session)
-                                          or numbers.start(record, session) or posting.start(request, record, session) or masters.start(request, record, session)):
+                if progress == '100' and _next_work(request, record, session):
                     progress = '90'
                 session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)
             except (ET.ParseError, ValueError, sqlite3.DatabaseError):
@@ -359,7 +361,7 @@ def _rpc(request, method, args):
                 session.update(last_response=digest, last_progress='1')
                 _store(path, record)
                 return '1'
-            if items.start_pending(request, record, session) or numbers.start(record, session) or posting.start(request, record, session) or masters.start(request, record, session):
+            if _next_work(request, record, session):
                 session.update(last_response=digest, last_progress='90')
                 _store(path, record)
                 return '90'

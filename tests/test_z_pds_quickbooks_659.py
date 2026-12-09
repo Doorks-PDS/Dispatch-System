@@ -100,7 +100,10 @@ def test_desktop_add_contains_ticket_and_estimate_references(client,ready,kind):
     assert respond(client,ticket,check_replies(poll(client,ticket)))=='95'
     doc = poll(client,ticket)[0][0]
     memo = doc.findtext('Memo')
-    assert all(value in memo for value in (number,job['job_number'],'Ticket estimate RE00200','Customer PO CUSTOMER-PO-44'))
+    if kind == 'supplier_po':
+        assert all(value in memo for value in (number,job['job_number'],'Ticket estimate RE00200','Customer PO CUSTOMER-PO-44'))
+    else:
+        assert memo is None
     assert doc.findtext('Other' if kind=='invoice' else 'Other1')==job['job_number']
     assert doc.find('RefNumber') is None
     if kind=='invoice':

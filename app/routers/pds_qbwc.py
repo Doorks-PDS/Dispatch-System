@@ -548,3 +548,49 @@ def office_payment(request: Request,number: str,payload: OfficePaymentMark):
     qb._admin(request,mutation=True)
     invoices.mark_paid(request,number,payload.paid)
     return {'paid':payload.paid}
+
+
+class ReviewedHandoff(BaseModel):
+    previous: str = Field(pattern=r'^[a-f0-9]{64}$')
+    version: str = Field(pattern=r'^[a-f0-9]{64}$')
+    confirm: StrictBool
+
+
+@router.post('/handoffs/{kind}/{number}/review')
+def review_changed_handoff(kind: Literal['invoice','supplier_po'], number: str, payload: ReviewedHandoff, request: Request):
+    from app.services import pds_quickbooks_bridge as qb
+    from app.services import pds_quickbooks_purchase_orders as po
+    from app.services import pds_quickbooks_numbering as numbering
+
+    if not payload.confirm:
+        raise HTTPException(422, 'Confirm the reviewed document first.')
+    invoice = kind == 'invoice'
+    if not (qb.INVOICE_RE if invoice else po.PO_RE).fullmatch(number):
+        raise HTTPException(422, 'Select a saved document.')
+    key = kind + ':' + number
+    ledger_path = qb._ledger_path(request) if invoice else po._path(request)
+    with directory.profile(request, require_catalog=False) as (_, record), qb._lock(ledger_path):
+        post = qb._load(posting.journal(request))['items'].get(key)
+        preflight_only = post and post.get('state') in ('blocked','cancelled') and not post.get('submitted_at')
+        if (key in numbering._references(request) or (post and not preflight_only)
+                or record.get('number_checks', {}).get(key, {}).get('state') in ('queued','matched','confirmed')):
+            raise HTTPException(409, 'This document has a Desktop posting or number check. Review that transaction in QuickBooks before changing its handoff.')
+        ledger = qb._load(ledger_path)
+        previous = ledger['items'].get(number) or {}
+        row = (qb if invoice else po)._rows(request, handoffs=ledger['items']).get(number)
+        if not row or previous.get('fingerprint') != payload.previous:
+            raise HTTPException(409, 'The handoff changed. Refresh this ticket.')
+        manual = not row['ready'] and row.get('can_prepare_without_email')
+        version = row['document_version'] if invoice and manual else row['fingerprint']
+        if version != payload.version or version == payload.previous:
+            raise HTTPException(409, 'Refresh and review the latest document.')
+        if not (row['ready'] or manual):
+            raise HTTPException(409, ' · '.join(row['needs_review']))
+        entry = qb.prepared_entry(request, version) if invoice else po.prepared_entry(request,row)
+        if manual:
+            entry['basis'] = 'office_review_without_email' if invoice else 'office_confirmed_order'
+        entry['previous_reviews'] = [*previous.get('previous_reviews', []),
+                                     {k:v for k,v in previous.items() if k != 'previous_reviews'}]
+        ledger['items'][number] = entry
+        qb._save(ledger_path,ledger)
+    return {'state':'prepared_for_review'}

@@ -133,9 +133,11 @@ def test_single_approved_transaction_round_trip(client, ready, kind, entity, rem
     party = "CustomerRef" if kind == "invoice" else "VendorRef"
     assert doc.findtext(party + "/ListID") == remote
     assert doc.find("RefNumber") is None and doc.findtext("IsToBeEmailed") == "false"
-    assert doc.findtext(entity + "LineAdd/ItemRef/ListID") == "hardware" and number in doc.findtext(
-        "Memo"
-    )
+    assert doc.findtext(entity + "LineAdd/ItemRef/ListID") == "hardware"
+    if kind == "invoice":
+        assert doc.find("Memo") is None
+    else:
+        assert number in doc.findtext("Memo")
     assert poll(client, ticket) is None
     assert client.post(url, json=payload).status_code == 409
     rs = response(add, statusSeverity="Info")

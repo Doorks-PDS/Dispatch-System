@@ -362,6 +362,17 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
     content = _email_content(kind, qb_number or str(doc['number']), customer, {'address': doc.get('service_address')} if standalone else job)
+    if kind == 'invoice':
+        from app.services.invoice_terms import due_date, display_date
+        from app.services import pds_invoice_tracker as tracker
+        due = doc.get('due_date')
+        if not due:
+            prior = tracker.accepted(request).get(number.upper())
+            first = datetime.fromisoformat(prior[0]['completed_at']).astimezone(tracker.PACIFIC).date() if prior else datetime.now(tracker.PACIFIC).date()
+            due = due_date(doc.get('terms'), first)
+        if due:
+            content['due_date'] = due
+            content['text'] = content['text'].replace('Please remit payment at your earliest convenience.', 'Payment is due on '+display_date(due)+'.', 1)
     from app.services import pds_customer_portal as portal
     if not standalone and portal.origin():
         invitation=portal.email_fields(request,doc,job,to_list)

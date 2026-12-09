@@ -310,6 +310,9 @@ def preview(request):
         item = ledger.get(number)
         state = (item.get('state') if isinstance(item, dict) else 'not_prepared')
         if isinstance(item, dict) and item.get('fingerprint') != row['fingerprint']:
+            row['previous_version'] = item.get('fingerprint')
+            row['review_version'] = (row.get('document_version') if not row['ready'] and row.get('can_prepare_without_email') else None) or row['fingerprint']
+            row['can_review_change'] = row['ready'] or row.get('can_prepare_without_email', False)
             state = 'changed_since_preparation'
             row['ready'] = False
             row['needs_review'].append('Previously prepared invoice changed; reconcile the handoff')
@@ -332,7 +335,7 @@ def prepared_entry(request, fingerprint):
 
 def desktop_references(job, source, *, invoice):
     job = job or {}
-    customer_po = str((source.get('po_number') if invoice else '') or job.get('po_number') or job.get('po_no') or '').strip()
+    customer_po = str(job.get('po_number') or job.get('po_no') or (source.get('po_number') if invoice and not job else '') or '').strip()
     if re.fullmatch(r'PO-\d{5,}', customer_po, re.I) and customer_po != job.get('customer_po_confirmed'):
         customer_po = ''
     return {'job': str(job.get('job_number') or ''), 'customer_po': customer_po,

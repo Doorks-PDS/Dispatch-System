@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  if(window.frameElement?.id === 'pdsSecondFrame')return;
   const base='/pds-scheduling/paperwork/reminders';
   const scope=()=>document.body?.dataset.platform==='pds' && window.MosesOffice613?.scopeToken().split(':').at(-1)
     ? window.MosesOffice613.scopeToken() : '';

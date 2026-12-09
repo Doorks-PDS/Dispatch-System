@@ -9,6 +9,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from xml.etree import ElementTree as ET
 
 from fastapi import HTTPException
+from app.services.invoice_terms import due_date
 from app.services import pds_qbxml
 from app.services import pds_desktop_items as items
 from app.services import pds_desktop_directory as directory
@@ -144,6 +145,15 @@ def document_layout(request, record, kind, source, check):
     from collections import Counter
     from app.services import pds_desktop_masters as masters
     values = layout(kind, source, check)
+    if kind == "invoice":
+        values["due_date"] = source.get("due_date") or due_date(source.get("terms"), check["date"])
+        if not source.get("due_date"):
+            from app.services import pds_invoice_tracker as tracker
+            sent = tracker.accepted(request).get(source.get("number"))
+            if sent:
+                from datetime import datetime
+                basis = datetime.fromisoformat(sent[0]["completed_at"]).astimezone(tracker.PACIFIC).date()
+                values["due_date"] = due_date(source.get("terms"), basis)
     lines = values["lines"]
     typed_quotes = [line for line in lines if not line.get("local_id") and " quote " in str(line.get("code") or "").casefold()]
     if not typed_quotes and not any(line.get("local_id") or line.get("supplier_quote_id") for line in lines):
@@ -722,26 +732,31 @@ def add_xml(post, seq):
             )
         for i, line in enumerate(lines, 1):
             add_text(address, "Addr" + str(i), line)
-    if values["customer_po"] and len(values["customer_po"]) <= 25:
+    if invoice and len(values["customer_po"]) > 25:
+        raise ValueError("The customer PO exceeds the QuickBooks 25-character limit. Review the job before posting.")
+    if values["customer_po"]:
         add_text(doc, "PONumber", values["customer_po"])
     if "terms" in ids:
         ref(doc, "TermsRef", ids["terms"])
+    if invoice and (due := values.get("due_date") or due_date(values.get("terms"), post["check"]["date"])):
+        add_text(doc, "DueDate", due)
     if "tax_item" in ids:
         ref(doc, "ItemSalesTaxRef", ids["tax_item"])
     if values["expected"]:
         add_text(doc, "ExpectedDate", date.fromisoformat(values["expected"]).isoformat())
-    memo = "Doorks " + post["number"] + (" | Job " + values["job"] if values["job"] else "")
-    refs = values.get("references", {})
-    for label, value in (("Customer PO", refs.get("customer_po")), ("Customer WO", refs.get("customer_work_order")),
-                         ("Source estimate", refs.get("source_estimate")), ("Ticket estimate", refs.get("ticket_estimate")),
-                         ("Service customer", refs.get("service_customer"))):
-        if value and not (label == "Ticket estimate" and value == refs.get("source_estimate")):
-            memo += " | " + label + " " + value
-    text_field(memo, 4095, "document references")
-    if values["work"] and len(memo) < 4094:
-        narrative = values["work"][:4094-len(memo)]
-        memo += "\n" + narrative
-    add_text(doc, "Memo", text_field(memo, 4095, "memo"))
+    if not invoice:
+        memo = "Doorks " + post["number"] + (" | Job " + values["job"] if values["job"] else "")
+        refs = values.get("references", {})
+        for label, value in (("Customer PO", refs.get("customer_po")), ("Customer WO", refs.get("customer_work_order")),
+                             ("Source estimate", refs.get("source_estimate")), ("Ticket estimate", refs.get("ticket_estimate")),
+                             ("Service customer", refs.get("service_customer"))):
+            if value and not (label == "Ticket estimate" and value == refs.get("source_estimate")):
+                memo += " | " + label + " " + value
+        text_field(memo, 4095, "document references")
+        if values["work"] and len(memo) < 4094:
+            narrative = values["work"][:4094-len(memo)]
+            memo += "\n" + narrative
+        add_text(doc, "Memo", text_field(memo, 4095, "memo"))
     add_text(doc, "IsToBePrinted", "false")
     add_text(doc, "IsToBeEmailed", "false")
     if invoice:

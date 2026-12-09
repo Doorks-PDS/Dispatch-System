@@ -18,7 +18,7 @@ def test_qbxml_crosses_windows_codepages_without_losing_document_text(kind):
     name = 'Hardware:Équerre & clips'
     source = dict(items=[dict(item=name, description=words, qty=1, rate=490)],
                   line_items=[dict(item=name, description=words, quantity=1, rate=490)],
-                  ship_to='Bâtiment B', total='490', work=words)
+                  ship_to='Bâtiment B', total='490', terms='Net 30', work=words)
     check = dict(party='123', date=DAY, total='490', subtotal='490')
     values = posting.layout(kind, source, check)
     values['lines'][0]['item'] = name
@@ -34,7 +34,12 @@ def test_qbxml_crosses_windows_codepages_without_losing_document_text(kind):
     assert ET.fromstring(preflight.encode('cp1252')).findtext('.//ItemQueryRq/FullName') == name
     doc = ET.fromstring(add.encode('cp1252'))
     assert doc.findtext('.//Desc') == words
-    assert doc.findtext('.//Memo').endswith(words)
+    if kind == 'invoice':
+        assert doc.find('.//Memo') is None
+        from datetime import date, timedelta
+        assert doc.findtext('.//DueDate') == str(date.fromisoformat(DAY) + timedelta(days=30))
+    else:
+        assert doc.findtext('.//Memo').endswith(words)
     assert doc.findtext('.//ShipAddress/Addr1') == ('Bâtiment B' if kind == 'supplier_po' else None)
     assert doc.findtext('.//Addr1') == 'Bâtiment B'
     assert doc.findtext('.//IsToBeEmailed') == 'false'

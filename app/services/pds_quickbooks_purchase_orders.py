@@ -174,6 +174,9 @@ def preview(request):
         item = ledger.get(number)
         state = item.get('state') if isinstance(item, dict) else None
         if item and item.get('fingerprint') != row['fingerprint']:
+            row['previous_version'] = item.get('fingerprint')
+            row['review_version'] = (row.get('document_version') if not row['ready'] and row.get('can_prepare_without_email') else None) or row['fingerprint']
+            row['can_review_change'] = row['ready'] or row.get('can_prepare_without_email', False)
             state = 'changed_since_preparation'
             if 'Previously prepared PO changed; reconcile the handoff' not in row['needs_review']:
                 row['needs_review'].append('Previously prepared PO changed; reconcile the handoff')

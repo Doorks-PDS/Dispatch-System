@@ -202,7 +202,15 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
       };
       row.append(review);
     }
-    if (!history && kind.value==='parts') {
+    if (!history && kind.value==='parts' && item.detail==='Read the Desktop item list first.') {
+      const read=element('button','Read QuickBooks items','btn');read.type='button';
+      read.onclick=async()=>{
+        read.disabled=true;
+        try { await post('items/read',{confirm:true}); info.append(element('small','Queued. Run Update Selected in Web Connector, then find this part again.')); }
+        catch(error){info.append(element('small',error.message));read.disabled=false;}
+      };
+      row.append(read);
+    } else if (!history && kind.value==='parts') {
       const match=element('button','Match existing item','btn');match.type='button';
       match.onclick=()=>{
         match.disabled=true;
@@ -255,7 +263,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
     e.preventDefault();
     if (!selected || !scope || approving) return;
     if (name.value.trim().length>name.maxLength) {
-      message.textContent='Use a QuickBooks name of '+name.maxLength+' characters or fewer.';
+      $(master,'prior-detail').textContent='Use a QuickBooks name of '+name.maxLength+' characters or fewer.';
       name.focus(); return;
     }
     const token=version;
@@ -269,7 +277,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
         const result=[title,status && showState(status),saved?.detail].filter(Boolean).join(' · ');
         await search(status || saved?.detail ? result : 'Request saved for '+title+'. See recent record syncs for the result.');
       }
-    } catch (error) { if(token===version) message.textContent=error.message; }
+    } catch (error) { if(token===version) { $(master,'prior-detail').textContent=error.message; $(master,'prior-detail').scrollIntoView({block:'nearest'}); } }
     finally { approving=false; $(master,'approve').disabled=false; }
   };
   invoice.oninput=event=>{
