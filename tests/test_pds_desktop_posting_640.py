@@ -14,6 +14,7 @@ from test_pds_desktop_matching_639 import (
     client,
     close,
     desktop_status,
+    finish_header_refresh,
     element,
     link,
     prepare,
@@ -52,15 +53,20 @@ def setup_post(client, ready, kind):
 
 def poll(client, ticket):
     value = rpc(client, "sendRequestXML", ticket=ticket, strCompanyFileName=FILE)
-    return ET.fromstring(value).find("QBXMLMsgsRq") if value else None
+    request = ET.fromstring(value).find("QBXMLMsgsRq") if value else None
+    if request is not None and request[0].tag == "InvoiceQueryRq" and request[0].get("requestID", "").startswith("ar-"):
+        assert accept(client,ticket,response(request[0],iteratorRemainingCount="0"))=="100"
+        return poll(client,ticket)
+    return request
 
 
 def respond(client, ticket, replies):
     root = ET.Element("QBXML")
     root.append(replies)
-    return rpc(
+    progress = rpc(
         client, "receiveResponseXML", ticket=ticket, response=ET.tostring(root, encoding="unicode")
     )
+    return finish_header_refresh(client,ticket,progress)
 
 
 def check_invoice_balance(client, ticket, fields):

@@ -71,7 +71,7 @@
     const editor=[...document.querySelectorAll('.overlay,#upoEditor')].filter(n=>n.getClientRects().length&&(n.querySelector('#doc_type')||n.id==='upoEditor')).at(-1);
     const current=editor||null;
     const calendar=$('#workspaceTitle')?.textContent.trim()==='Calendar';
-    open.hidden=calendar&&!editor;
+    open.hidden=calendar&&!editor&&root.hidden;
     if(open.hidden){hide();context=null;return;}
     if(context!==current){
       context=current;hide();reference=editor?.querySelector('.doc-field-reference,.pds-po-catalog');

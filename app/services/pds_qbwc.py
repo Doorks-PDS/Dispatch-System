@@ -220,6 +220,8 @@ def _company_name(data):
     return (row.findtext('CompanyRet/CompanyName') or row.findtext('CompanyRet/LegalCompanyName') or '').strip()[:255]
 
 
+from app.services import pds_native_receivables as receivables
+from decimal import InvalidOperation
 from app.services import pds_desktop_masters as masters
 from app.services import pds_po_receipt_sync as receipts
 
@@ -249,7 +251,7 @@ def _refresh_catalogs(request, record, session):
 def _next_work(request, record, session):
     return (items.start_pending(request, record, session) or numbers.start(record, session)
             or posting.start(request, record, session) or masters.start(request, record, session)
-            or _refresh_catalogs(request, record, session))
+            or _refresh_catalogs(request, record, session) or receivables.start(record, session))
 
 
 def _rpc(request, method, args):
@@ -275,7 +277,7 @@ def _rpc(request, method, args):
                     and hmac.compare_digest(args.get('strUserName', '').encode(), record['username'].encode())):
                 return unauthorized[method]
             if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
-                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
+                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
                 return ['', 'none']
             ticket = str(uuid4())
             record['session'] = {'token': _digest(ticket), 'expires': now + SESSION_SECONDS, 'stage': 'new'}
@@ -297,7 +299,7 @@ def _rpc(request, method, args):
             return 'done'
         if method == 'sendRequestXML':
             if session['stage'] not in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
-                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
+                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
                 return ''
             if ntpath.normcase(args.get('strCompanyFileName', '')) != ntpath.normcase(record['file']):
                 record['error'] = WRONG_FILE
@@ -306,9 +308,11 @@ def _rpc(request, method, args):
                 return ''
             session['expires'] = now + SESSION_SECONDS
             # Skip locally blocked records in this poll. Never repeat an issued Add.
-            while session['stage'].startswith(('receipt_', 'master_', 'balance_', 'post_', 'page_', 'lookup_')):
+            while session['stage'].startswith(('ar_', 'receipt_', 'master_', 'balance_', 'post_', 'page_', 'lookup_')):
                 stage = session['stage']
-                if stage.startswith('receipt_'):
+                if stage.startswith('ar_'):
+                    xml=receivables.query(session)
+                elif stage.startswith('receipt_'):
                     xml = receipts.transmit(record, session)
                 elif stage.startswith(('master_', 'balance_')):
                     xml = masters.transmit(request, record, session)
@@ -332,6 +336,18 @@ def _rpc(request, method, args):
         digest = _digest(response)
         if session.get('last_response') == digest and not args.get('hresult') and session.get('stage') != 'failed':
             return session['last_progress']
+        if session['stage']=='ar_requested':
+            try:
+                if args.get('hresult'):
+                    raise ValueError('Desktop invoice query failed')
+                progress=receivables.consume(request,record,session,_parse_xml(response))
+            except (ET.ParseError, ValueError, InvalidOperation, sqlite3.DatabaseError):
+                record['error']='Receivables refresh did not finish. The prior complete list is available. Run Update Selected again.'
+                session['stage']='failed'
+                progress='-1'
+            session.update(last_response=digest,last_progress=progress,expires=now+SESSION_SECONDS)
+            _store(path,record)
+            return progress
         if session['stage'] in ('receipt_query_requested','receipt_add_requested'):
             progress=receipts.consume(request,record,session,response,args.get('hresult'))
             if progress=='100' and _next_work(request, record, session):
@@ -378,6 +394,7 @@ def _rpc(request, method, args):
         except (ET.ParseError, ValueError):
             name = ''
         if name:
+            session["ar_skip"] = not record.get("verified_at")
             record.update(company=name, verified_at=datetime.now(timezone.utc).isoformat(), error='')
             if record.get('directory_requested') == directory.company_scope(record):
                 directory.start(request, record, session)

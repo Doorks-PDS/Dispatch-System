@@ -419,6 +419,8 @@ def tracker(request: Request):
     qb._admin(request)
     record=references.profile(request)
     result=invoices.status(request,record)
+    from app.services import pds_native_receivables
+    result["desktop_invoices"]=pds_native_receivables.tickets(request,record)
     scope=directory.company_scope(record) if record else ''
     from app.routers.pds_purchase_orders import list_receiving
     from app.services import pds_quickbooks_numbering as numbering

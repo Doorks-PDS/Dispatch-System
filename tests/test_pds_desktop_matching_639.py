@@ -19,17 +19,29 @@ def send(client, ticket):
     return ET.fromstring(rpc(client, 'sendRequestXML', ticket=ticket, strCompanyFileName=FILE)).find('QBXMLMsgsRq')[0]
 
 
+def finish_header_refresh(client, ticket, progress):
+    # Existing transaction fixtures have no native AR invoices. Simulate Desktop's
+    # final empty header page when that background query follows their work.
+    if progress == '90':
+        profile = json.loads((client.app.state.data_dir / 'pds_quickbooks_desktop.json').read_text())
+        if profile['items']['session']['stage'] == 'ar_ready':
+            rs = response(send(client, ticket), iteratorRemainingCount='0')
+            return accept(client, ticket, rs)
+    return progress
+
+
 def accept(client, ticket, rs):
     root = ET.Element('QBXML')
     ET.SubElement(root, 'QBXMLMsgsRs').append(rs)
-    return rpc(client, 'receiveResponseXML', ticket=ticket, response=ET.tostring(root, encoding='unicode'))
+    progress = rpc(client, 'receiveResponseXML', ticket=ticket, response=ET.tostring(root, encoding='unicode'))
+    return finish_header_refresh(client, ticket, progress)
 
 
 def begin(client, auth):
     ticket, target = rpc(client, 'authenticate', **auth)
     assert target == FILE and send(client, ticket).tag == 'CompanyQueryRq'
     progress = rpc(client, 'receiveResponseXML', ticket=ticket, response=result_xml('PDS Test'))
-    return ticket, progress
+    return ticket, finish_header_refresh(client, ticket, progress)
 
 
 def close(client, ticket):

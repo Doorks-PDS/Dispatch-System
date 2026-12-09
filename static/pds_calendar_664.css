@@ -36,7 +36,7 @@
 .pds-date-picker .pds-rail-controls {justify-content:flex-end}
 @media(min-width:768px) {
  body[data-platform=pds] main.layout:has(.pds-calendar-layout) {grid-template-columns:clamp(175px,19vw,290px) minmax(0,1fr);gap:12px}
- body[data-platform=pds] main:has(.pds-calendar-layout) .sidebar .navbtn {column-gap:6px;padding-inline:9px}
+ body[data-platform=pds] :is(main:has(.pds-calendar-layout),.pds-office-shell main) .sidebar .navbtn {column-gap:6px;padding-inline:9px}
 }
 @media(min-width:768px) and (max-width:1060px) {
  .pds-calendar-layout {grid-template-columns:minmax(0,1fr) 162px;gap:6px}
@@ -64,14 +64,14 @@
 .pds-calendar-intake .pds-calendar-switch {background:transparent;font-size:.74rem;padding:5px 8px;color:#4a5d67}
 
 @media(min-width:768px) {
- body[data-platform=pds] main:has(.pds-calendar-layout) #pdsSidebar .navbtn:has(>small) {display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:6px;align-items:center}
- body[data-platform=pds] main:has(.pds-calendar-layout) #pdsSidebar .navbtn>span:first-child {grid-column:1;grid-row:1;white-space:normal;text-overflow:clip;overflow:visible}
- body[data-platform=pds] main:has(.pds-calendar-layout) #pdsSidebar .navbtn>small {grid-column:3;grid-row:1;white-space:normal;line-height:1.15;text-align:right;justify-self:end}
- body[data-platform=pds] main:has(.pds-calendar-layout) #pdsSidebar .navbtn>.badge {grid-column:2;grid-row:1}
+ body[data-platform=pds] :is(main:has(.pds-calendar-layout),.pds-office-shell main) #pdsSidebar .navbtn:has(>small) {display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:6px;align-items:center}
+ body[data-platform=pds] :is(main:has(.pds-calendar-layout),.pds-office-shell main) #pdsSidebar .navbtn>span:first-child {grid-column:1;grid-row:1;white-space:normal;text-overflow:clip;overflow:visible}
+ body[data-platform=pds] :is(main:has(.pds-calendar-layout),.pds-office-shell main) #pdsSidebar .navbtn>small {grid-column:3;grid-row:1;white-space:normal;line-height:1.15;text-align:right;justify-self:end}
+ body[data-platform=pds] :is(main:has(.pds-calendar-layout),.pds-office-shell main) #pdsSidebar .navbtn>.badge {grid-column:2;grid-row:1}
 }
 @media(min-width:768px) and (max-width:1200px) {
- body[data-platform=pds] main:has(.pds-calendar-layout) #pdsSidebar .navbtn:has(>small) {grid-template-columns:minmax(0,1fr) auto;row-gap:2px}
- body[data-platform=pds] main:has(.pds-calendar-layout) #pdsSidebar .navbtn>small {grid-column:1/-1;grid-row:2;justify-self:start;text-align:left}
+ body[data-platform=pds] :is(main:has(.pds-calendar-layout),.pds-office-shell main) #pdsSidebar .navbtn:has(>small) {grid-template-columns:minmax(0,1fr) auto;row-gap:2px}
+ body[data-platform=pds] :is(main:has(.pds-calendar-layout),.pds-office-shell main) #pdsSidebar .navbtn>small {grid-column:1/-1;grid-row:2;justify-self:start;text-align:left}
 }
 
 .pds-rail-card .pds-rail-meta>.pds-rail-grip {cursor:grab;background:transparent;color:#73897c;font:600 .95rem/1 monospace;padding:1px 2px}
@@ -164,6 +164,10 @@
 .pds-estimate-preview {width:100%;height:65vh;border:1px solid #d8dee2;border-radius:8px;margin-top:10px}
 
 @media(min-width:1100px){
- body[data-platform=pds] main.layout:has(.pds-office-month){max-width:none;margin-inline:0;padding-inline:10px;gap:10px}
+ html:has(>body.pds-office-shell[data-platform=pds]){scrollbar-gutter:stable}
+ html:not(.pds-secondary) body.pds-office-shell[data-platform=pds] main.layout{
+   box-sizing:border-box;width:auto;max-width:none;margin-inline:0;padding-inline:clamp(10px,1vw,20px);
+   grid-template-columns:clamp(175px,19vw,290px) minmax(0,1fr);gap:12px;
+ }
  .pds-calendar-layout.pds-office-month,.pds-planner-toolbar:has(+.pds-office-month){--pds-rail-width:clamp(240px,23vw,390px)}
 }
