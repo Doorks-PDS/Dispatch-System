@@ -429,8 +429,9 @@ def tracker(request: Request):
     qb._admin(request)
     record=references.profile(request)
     result=invoices.status(request,record)
-    from app.services import pds_native_receivables
-    result["desktop_invoices"]=pds_native_receivables.tickets(request,record)
+    result["desktop_invoices"]=invoices.imported_rows(request,record)
+    if result["desktop_invoices"]:
+        result["billing_customers"]=[{"id":c["id"],"name":c.get("company_name") or c["id"],"address":c.get("address") or ""} for c in request.app.state.crm_store.list_customers()]
     scope=directory.company_scope(record) if record else ''
     from app.routers.pds_purchase_orders import list_receiving
     from app.services import pds_quickbooks_numbering as numbering
@@ -466,6 +467,15 @@ def reminder_draft(number: str, request: Request):
     from app.services import pds_quickbooks_bridge as qb
 
     qb._admin(request, mutation=True)
+    if number.startswith('QB-'):
+        record = references.profile(request)
+        row = invoices.imported_invoice(request, number, record)
+        invoices.check_imported_reminder(row)
+        subject, body = invoices.reminder_copy(row)
+        draft = mail.Draft(to='; '.join(row['to']), cc='; '.join(row['cc']), subject=subject, body=body)
+        return {'id':mail.save(request, uuid4().hex, draft, reminder={
+            'number':number, 'scope':directory.company_scope(record), 'reference':row['qb_number'],
+            'snapshot':invoices.reminder_snapshot(row)})['id']}
     if not qb.INVOICE_RE.fullmatch(number):
         raise HTTPException(404, 'Invoice unavailable.')
     record = references.profile(request)
@@ -547,10 +557,32 @@ def invoice_reminder_controls(request: Request,number: str):
 def pause_invoice_reminders(request: Request,number: str,payload: CustomerReminderChoice):
     from app.services import pds_invoice_tracker as invoices,pds_quickbooks_bridge as qb
     qb._admin(request,mutation=True)
-    if not qb.INVOICE_RE.fullmatch(number) or not request.app.state.documents_store.get_document(number+'.pdf'):
+    if number.startswith('QB-'):
+        invoices.imported_invoice(request,number)
+    elif not qb.INVOICE_RE.fullmatch(number) or not request.app.state.documents_store.get_document(number+'.pdf'):
         raise HTTPException(404,'Invoice unavailable.')
     invoices.pause_invoice(request,number,not payload.enabled)
     return {'paused':not payload.enabled}
+
+class TrackerBillingCustomer(BaseModel):
+    customer_id: str = Field(min_length=1,max_length=200)
+
+
+@router.put('/tracker/{number}/billing-customer')
+def tracker_billing_customer(number: str,payload: TrackerBillingCustomer,request: Request):
+    from app.services import pds_invoice_tracker as invoices, pds_quickbooks_bridge as qb, pds_desktop_references
+    qb._admin(request,mutation=True)
+    record=pds_desktop_references.profile(request)
+    invoices.imported_invoice(request,number,record)
+    directory.source_row(request,'customers',payload.customer_id)
+    path=invoices.ledger(request)
+    with qb._lock(path):
+        data=qb._load(path)
+        config=data['items'].setdefault(directory.company_scope(record),{})
+        config.setdefault('invoice_customers',{})[number]=payload.customer_id
+        qb._save(path,data)
+    return {'customer_id':payload.customer_id}
+
 
 class OfficePaymentMark(BaseModel):
     paid: StrictBool

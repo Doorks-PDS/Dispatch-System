@@ -1,4 +1,5 @@
 """Read-only invoice headers from the verified PDS Desktop company file."""
+import hashlib
 import json
 import sqlite3
 from contextlib import closing
@@ -61,7 +62,7 @@ def header(node):
         return n
     tax=amount("SalesTaxTotal","0")
     return dict(txn=txn,qb_number=node.findtext("RefNumber") or "",customer=node.findtext("CustomerRef/FullName") or "",
-                jobsite=address("ShipAddress") or address("BillAddress"),due=node.findtext("DueDate") or "",
+                customer_list_id=node.findtext("CustomerRef/ListID") or "",jobsite=address("ShipAddress") or address("BillAddress"),due=node.findtext("DueDate") or "",
                 invoice_date=node.findtext("TxnDate") or "",total=str(amount("Subtotal")+tax),tax=str(tax),
                 balance=str(amount("BalanceRemaining")))
 
@@ -105,3 +106,63 @@ def tickets(request,record):
     with closing(sqlite3.connect(location(request))) as db:
         rows=db.execute("SELECT i.txn,i.data,a.synced FROM invoices i JOIN active a ON a.scope=i.scope AND a.run=i.run WHERE i.scope=?",(scope,))
         return [dict(json.loads(data),as_of=synced) for txn,data,synced in rows if txn not in linked]
+
+
+def tracker_rows(request, record, settings, now):
+    """Use the transaction identity even when two invoices have identical printed numbers."""
+    from app.services.moses_pds_document_email import _mailboxes
+    from fastapi import HTTPException
+    from datetime import timedelta
+    rows = tickets(request, record)
+    if not rows:
+        return []
+    scope = directory.company_scope(record)
+    config = settings.get(scope, {})
+    customers = {c['id']: c for c in request.app.state.crm_store.list_customers()}
+    linked = {}
+    by_name = {}
+    if directory.database(request).exists():
+        with directory.connection(request) as db:
+            for local, remote in db.execute("SELECT local,remote FROM links WHERE company=? AND kind='customers'", (scope,)):
+                linked.setdefault(remote, []).append(local)
+            run = directory.summary(record)['run']
+            for remote, data in db.execute("SELECT id,data FROM names WHERE entity='Customer' AND run=?", (run,)):
+                by_name.setdefault(json.loads(data)['name'].casefold(), []).append(remote)
+    today = now.astimezone(PACIFIC).date()
+    for row in rows:
+        key = 'QB-' + hashlib.sha256((scope+'|'+row['txn']).encode()).hexdigest()
+        ids = by_name.get(row['customer'].casefold(), [])
+        remote = row.get('customer_list_id') or (ids[0] if len(ids)==1 else '')
+        local = linked.get(remote, [])
+        customer_id = config.get('invoice_customers', {}).get(key) or (local[0] if len(local)==1 else '')
+        customer = customers.get(customer_id, {})
+        history = sorted(config.get('history', {}).get(key, {}).values(), key=lambda h:h['at'], reverse=True)
+        events = settings.get('office_payments', {}).get(key, [])
+        office_paid = bool(events and events[-1]['paid'])
+        settled = Decimal(row['balance']) <= 0
+        due = date.fromisoformat(row['due']) if row['due'] else None
+        issued = date.fromisoformat(row['invoice_date']) if row['invoice_date'] else None
+        age = (due-today).days if due else None
+        try:
+            recipients = _mailboxes(customer.get('invoice_email') or '', field='To')
+            copies = _mailboxes(customer.get('invoice_cc') or '', field='CC')
+        except HTTPException:
+            recipients, copies = [], []
+        next_day = None
+        if due and issued and due >= issued and not (office_paid or settled):
+            dates = {due, due-timedelta(days=1), due-timedelta(days=2), issued+(due-issued)//2}
+            dates = sorted(d for d in dates if d>issued or d==due)
+            last = max((datetime.fromisoformat(h['at']).astimezone(PACIFIC).date() for h in history), default=date.min)
+            if today>due and last<today or any(last<d<=today for d in dates):
+                next_day=today
+            else:
+                next_day=next((d for d in dates if d>today),max(due,today)+timedelta(days=1))
+        status = ('No balance due' if settled else 'Office marked paid' if office_paid else
+                  'Refresh balance' if now-datetime.fromisoformat(row['as_of'])>timedelta(hours=24) else
+                  'Past due' if age is not None and age<0 else 'Due today' if age==0 else 'Open')
+        row.update(number=key, desktop=True, document_total=row['total'], customer_id=customer.get('id',''),
+                   customer_enabled=settings.get('customer_opt_ins',{}).get(customer_id) is True,
+                   paused=key in settings.get('paused_invoices',[]), status=status, closed=office_paid or settled,
+                   office_paid=office_paid, payment_history=events, history=history, due_in=age, to=recipients, cc=copies,
+                   next_date=str(next_day or ''), days_left=(next_day-today).days if next_day else None)
+    return rows

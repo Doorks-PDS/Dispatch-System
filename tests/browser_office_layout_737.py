@@ -23,6 +23,8 @@ def check(base,chrome,_):
     p.get_by_role('button',name='Open workspace menu').click()
     pane=p.locator('.second-screen')
     expect(pane).to_be_visible()
+    header=p.locator('.topbar').bounding_box()
+    assert pane.bounding_box()['y']>=header['y']+header['height']-1
     pane.get_by_role('button',name='Open Work',exact=True).click()
     expect(rail).to_be_visible()
     p.get_by_role('button',name='Open workspace menu').click()
@@ -35,5 +37,18 @@ def check(base,chrome,_):
     expect(rail).to_be_visible()
     assert a==measure()
     print(width,box['x'],box['y'],flush=True)
+  for width in (375,430,767):
+   p.set_viewport_size(dict(width=width,height=820))
+   p.locator('#headerCalendarBtn').evaluate('e=>e.click()')
+   grid=p.locator('.pds-office-month>.cal-grid')
+   expect(grid).to_be_visible()
+   cal=grid.bounding_box()
+   assert cal['y']+cal['height']<=rail.bounding_box()['y']+1,(width,cal,rail.bounding_box())
+  p.set_viewport_size(dict(width=1280,height=900))
+  p.locator('.pds-expand-work').first.click()
+  drawer=p.locator('.overlay:has(.pds-expanded-work)')
+  expect(drawer).to_be_visible()
+  header=p.locator('.topbar').bounding_box()
+  assert drawer.bounding_box()['y']>=header['y']+header['height']-1
   browser.close()
 run_fixture(SERVER,check)

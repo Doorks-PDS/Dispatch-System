@@ -187,6 +187,6 @@
 }
 @media(max-width:767px){
  .pds-office-month>.pds-planner-toolbar {grid-row:1}
- .pds-calendar-layout.pds-office-month>.pds-calendar-rail {grid-row:2}
- .pds-calendar-layout.pds-office-month>.cal-grid {grid-row:3}
+ .pds-calendar-layout.pds-office-month>.pds-calendar-rail {grid-row:3}
+ .pds-calendar-layout.pds-office-month>.cal-grid {grid-row:2}
 }

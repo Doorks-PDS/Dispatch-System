@@ -19,7 +19,7 @@ window.pdsCustomerReminderSwitch=function(fetchJSON,id,enabled,name,updated){
 window.pdsInvoiceReminderControls=function(host,fetchJSON,row,updated){
   if(row.customer_id)host.append(window.pdsCustomerReminderSwitch(fetchJSON,row.customer_id,row.customer_enabled,row.customer,updated));
   else host.append(document.createTextNode('Link a customer to enable reminders.'));
-  host.append(window.pdsReminderSwitch('Pause only '+row.number,row.paused,async value=>{
+  host.append(window.pdsReminderSwitch('Pause only '+(row.desktop?'QB #'+row.qb_number:row.number),row.paused,async value=>{
     await fetchJSON('/pds-quickbooks/desktop/reminder-invoices/'+encodeURIComponent(row.number),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!value})});
     if(updated)await updated();
   }));
@@ -104,13 +104,10 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     function draw(){
       rows.replaceChildren();orders.replaceChildren();metrics.replaceChildren();
       const periodLabel={month:'Monthly',year:'Annual',custom:'Selected period',all:'All-time'}[window.__doorksAcctPeriod?.mode]||'Monthly';
-      const today=new Date().toLocaleDateString('en-CA',{timeZone:'America/Los_Angeles'});
-      const native=(data.desktop_invoices||[]).map(row=>{
-        const closed=Number(row.balance)<=0;
-        const days=row.due?Math.round((Date.parse(row.due)-Date.parse(today))/86400000):null;
-        return {...row,number:'desktop:'+row.txn,desktop:true,closed,due_in:days,status:closed?'No balance due':days!==null&&days<0?'Past due':'Open'};
-      });
-      const linked=[...data.invoices.filter(r=>r.qb_number||r.local_receivable),...native];
+      const native=data.desktop_invoices||[];
+      const byDue=(a,b)=>(a.due||'9999').localeCompare(b.due||'9999') ||
+        (a.invoice_date||'').localeCompare(b.invoice_date||'') || a.number.localeCompare(b.number);
+      const linked=[...data.invoices.filter(r=>r.qb_number||r.local_receivable),...native].sort(byDue);
       const open=linked.filter(r=>!r.closed);
       const near=r=>r.due_in!=null && r.due_in>=0 && r.due_in<=2;
       const late=r=>r.due_in!=null && r.due_in<0;
@@ -176,6 +173,12 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         const ids=new Set(linked.map(r=>r.number));
         const period=amounts.filter(r=>ids.has(r.number)&&r.calculation_verified&&window.__doorksAcctInPeriod(r.date));
         period.push(...native.filter(r=>window.__doorksAcctInPeriod(r.invoice_date)));
+        const issued=linked.filter(r=>r.invoice_date>='2026-12-01' && window.__doorksAcctInPeriod(r.invoice_date));
+        const billed=issued.map(r=>({...r,billed:r.document_total??verifiedAmounts.get(r.number)?.total})).filter(r=>r.billed!=null);
+        tile(periodLabel+' invoices issued',issued.length,issued);
+        tile(periodLabel+' amount billed',currency(total(billed,'billed')),billed,'Invoice total','billed');
+        const owing=issued.filter(r=>!r.closed && r.balance!=null);
+        tile('Still owed on period invoices',currency(total(owing,'balance')),owing);
         if(reportError)metrics.append(el('p',reportError));
         else{
           tile(periodLabel+' sales tax billed',currency(total(period,'tax')),period,'Sales tax billed','tax');
@@ -187,18 +190,13 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         tile('Partially received',partial.length,partial);
       }
       const term=search.value.trim().toLowerCase();
-      for(const r of (fixedMode==='po'?[]:fixedMode==='invoice'?linked:[...data.invoices,...native])){
+      for(const r of (fixedMode==='po'?[]:fixedMode==='invoice'?linked:[...data.invoices,...native].sort(byDue))){
         if(onlyNumber && r.number!==onlyNumber || !activity && r.closed && !r.desktop)continue;
         if(![r.number,r.qb_number,r.customer,r.jobsite,r.status].join(' ').toLowerCase().includes(term))continue;
         const card=el('article','','qbh-batch-card');
         const title=documentTitle(r,'invoice');
-        if(r.desktop){
-          card.append(title,el('div',r.jobsite),el('div','Invoice '+currency(Number(r.total))+' · Balance '+currency(Number(r.balance))),
-            el('small',[r.status,r.invoice_date&&'Issued '+r.invoice_date,r.due&&'Due '+r.due].filter(Boolean).join(' · ')));
-          rows.append(card);continue;
-        }
         const actions=el('div','','pds-ticket-actions');
-        card.append(title,el('div',r.jobsite),el('div',[r.status,r.document_total!=null?'Invoice '+currency(Number(r.document_total)):'',r.balance==null?'':'$'+r.balance,r.qb_number?'QB '+r.qb_number:''].filter(Boolean).join(' · ')),
+        card.append(title,el('div',r.jobsite),el('div',[r.status,r.document_total!=null?'Invoice '+currency(Number(r.document_total)):'',r.balance==null?'':'Balance '+currency(Number(r.balance)),r.qb_number?'QB '+r.qb_number:''].filter(Boolean).join(' · ')),
           el('small',[r.terms,r.sent?'Sent '+r.sent:r.invoice_date?'Dated '+r.invoice_date:'',r.due?'Due '+r.due:'',r.as_of?'Last sync '+new Date(r.as_of).toLocaleString():''].filter(Boolean).join(' · ')));
         if(!r.closed && fixedMode==='invoice' && near(r))card.append(el('strong',r.due_in===0?'⚑ Due today':'⚑ Due in '+r.due_in+'d'));
         if(!r.closed && openMail){
@@ -215,14 +213,30 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             r.days_left===0?'Reminder due today':'Next reminder in '+r.days_left+'d';
           const state=el('span',active?'Reminders on':'Reminders off','pds-reminder-badge');
           state.dataset.enabled=String(active);card.append(state);
+          if(r.desktop && !r.customer_id)card.append(el('small','Choose a billing customer in Details & history.'));
           if(countdown)card.append(el('small',countdown+(r.next_date && r.to.length?' · '+r.next_date:'')));
         }
         if(!activity){
           const controls=el('div','','pds-reminder-controls');
           window.pdsInvoiceReminderControls(controls,fetchJSON,r,reload);card.append(controls);
         }
-        actions.prepend(button('Details & history',()=>window.PDSOfficePanels(r.number,host=>{
+        actions.prepend(button('Details & history',()=>window.PDSOfficePanels(r.desktop?'QuickBooks #'+r.qb_number:r.number,host=>{
           host.append(el('h3',r.customer),el('p',r.status+' · '+(r.due?'Due '+r.due:'No due date recorded')));
+          if(r.desktop){
+            const picker=el('select');picker.setAttribute('aria-label','Billing customer');
+            picker.append(new Option('Choose billing customer',''));
+            for(const c of data.billing_customers||[])picker.append(new Option([c.name,c.address].filter(Boolean).join(' · '),c.id));
+            picker.value=r.customer_id;
+            const save=button('Save billing customer',async()=>{
+              if(!picker.value)return;
+              save.disabled=true;
+              try{
+                await fetchJSON(path+'/'+encodeURIComponent(r.number)+'/billing-customer',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer_id:picker.value})});
+                await reload();picker.disabled=true;save.replaceWith(el('span','Billing customer saved.'));
+              }catch(err){save.disabled=false;host.append(el('p',err.message));}
+            });
+            host.append(picker,save);
+          }
           if(r.to.length)host.append(el('p','To '+r.to.join(', ')+(r.cc.length?' · CC '+r.cc.join(', '):'')));
           if(r.sent)host.append(el('p','Invoice emailed · '+r.sent));
           for(const h of r.history)host.append(el('p',[new Date(h.at).toLocaleString(),h.subject,h.delivery_status||h.state,'To '+h.to.join(', '),h.cc?.length?'CC '+h.cc.join(', '):''].filter(Boolean).join(' · ')));
@@ -243,7 +257,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         if(onlyNumber && r.number!==onlyNumber || !activity && r.closed)continue;
         if(![r.number,r.reference,r.local,r.status,r.supplier].join(' ').toLowerCase().includes(term))continue;
         const card=el('article','','qbh-batch-card');card.append(documentTitle(r,'po'),el('span','QB '+r.reference+' · '+r.receiving_status+' · Desktop '+r.status));
-        card.append(button('Receiving details',()=>window.PDSOfficePanels(r.number,host=>{
+        card.append(button('Receiving details',()=>window.PDSOfficePanels(r.desktop?'QuickBooks #'+r.qb_number:r.number,host=>{
           host.append(el('h3',r.supplier),el('p','Ordered '+r.ordered+' · Received '+r.received+' · Outstanding '+r.outstanding));
           for(const h of r.history)host.append(el('p',[h.created_at?.slice(0,10),h.quantity+' received',h.reference].filter(Boolean).join(' · ')));
           const files=el('div');host.append(files);

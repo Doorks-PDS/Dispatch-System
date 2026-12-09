@@ -266,8 +266,36 @@ def configure(request,record,enabled):
         qb._save(path,data)
 
 
+def imported_rows(request, record, settings=None):
+    from app.services.pds_native_receivables import tracker_rows
+    if settings is None:
+        settings = qb._load(ledger(request))['items']
+    return tracker_rows(request, record, settings, datetime.now(timezone.utc))
+
+
+def imported_invoice(request, number, record=None):
+    from app.services.pds_desktop_references import profile
+    row = next((r for r in imported_rows(request, record or profile(request)) if r['number']==number), None)
+    if not row:
+        raise HTTPException(404, 'Refresh Accounts Receivable and select the invoice again.')
+    return row
+
+
+def reminder_snapshot(row):
+    return {k:row[k] for k in ('customer_id','balance','due','to','cc')}
+
+
+def check_imported_reminder(row):
+    if row['closed'] or not row['qb_number'] or row['status']=='Refresh balance':
+        raise HTTPException(409, 'Refresh the open invoice balance in Web Connector.')
+    if not row['customer_id'] or not row['to']:
+        raise HTTPException(409, 'Link a customer with an invoice email before sending.')
+
+
 def reminder_copy(row):
     reference = f"PDS invoice {row['number']} (QuickBooks #{row['qb_number']})"
+    if row.get('desktop'):
+        reference = f"QuickBooks invoice #{row['qb_number']}"
     topic = {'Past due': 'Past due', 'Due today': 'Due today'}.get(row['status'], 'Payment reminder')
     balance = row.get('balance')
     if balance is None or row['status'] == 'Refresh balance':
@@ -285,6 +313,8 @@ def reminder_copy(row):
     body = (f"Hello,\n\n{intro} A copy of the invoice is attached.\n\n{payment}\n\n"
             "If you’ve already sent payment, please reply with the payment date or reference so we can match it.\n\n"
             "Thank you,\nPriority Door Systems")
+    if row.get('desktop'):
+        return f"{topic} · {reference}", body.replace(' A copy of the invoice is attached.', '')
     return f"{topic} · {row['number']} · QuickBooks #{row['qb_number']}", body
 
 
@@ -312,6 +342,52 @@ def morning_batch(request):
             _send_due_invoice(request, scope, number)
         except Exception:
             logging.getLogger(__name__).exception("Automatic reminder review failed for %s", number)
+
+    for row in imported_rows(request, record, settings):
+        if row['customer_enabled'] and not row['paused'] and row['days_left']==0:
+            try:
+                send_imported_due(request, scope, row['number'])
+            except Exception:
+                logging.getLogger(__name__).exception("Desktop invoice reminder review failed")
+
+
+def send_imported_due(request, scope, number):
+    from app.services import moses_email_transport as transport, pds_qbwc as desktop
+    path=ledger(request)
+    with qb._lock(path):
+        data=qb._load(path)
+        config=data['items'].get(scope,{})
+        record=qb._load(desktop._path(request))['items']
+        if not config.get('enabled') or not record.get('verified_at') or record.get('origin')!=desktop._origin() or directory.company_scope(record)!=scope:
+            return
+        row=next((r for r in imported_rows(request,record,data['items']) if r['number']==number),None)
+        if not row or row['closed'] or row['paused'] or not row['customer_enabled'] or row['days_left']!=0 or not row['to'] or not row['qb_number'] or row['status']=='Refresh balance':
+            return
+        if any(h['state'] in ('Check delivery','Sending') for h in row['history']):
+            return
+        events=mail._delivery_events(request,{h['provider_id'] for h in row['history'] if h.get('provider_id')})
+        if any(v['delivery_status'] in STOP for v in events.values()):
+            return
+        sender=os.getenv('MOSES_DOCUMENTS_FROM','').strip()
+        transport.ready(sender)
+        subject,body=reminder_copy(row)
+        cc=transport.merged_cc(row['to'],row['cc'],OFFICE_COPIES)
+        entry=dict(at=datetime.now(timezone.utc).isoformat(),state='Sending',subject=subject,to=row['to'],cc=cc)
+        history=config.setdefault('history',{}).setdefault(number,{})
+        day=row['next_date']
+        if day in history:
+            return
+        history[day]=entry
+        qb._save(path,data)
+        try:
+            message=dict(to=row['to'],cc=cc,subject=subject,text=body,reply_to=os.getenv('PDS_GENERAL_REPLY_TO','reception@prioritydoors.com'))
+            message['from']=sender
+            key=hashlib.sha256(f'{scope}|{number}|{day}'.encode()).hexdigest()
+            entry['provider_id']=transport.send_resend(message,idempotency_key=key)
+            entry['state']='Accepted'
+        except Exception:
+            entry['state']='Check delivery'
+        qb._save(path,data)
 
 
 def seconds_until_morning(now):
@@ -413,7 +489,9 @@ def _send_due_invoice(request,scope,number):
         qb._save(path,data)
 
 def mark_paid(request,number,paid):
-    if not qb.INVOICE_RE.fullmatch(number) or not request.app.state.documents_store.get_document(number+'.pdf'):
+    if number.startswith('QB-'):
+        imported_invoice(request,number)
+    elif not qb.INVOICE_RE.fullmatch(number) or not request.app.state.documents_store.get_document(number+'.pdf'):
         raise HTTPException(404,'Invoice unavailable.')
     actor=request.state.auth_user
     who=(actor.get('username') or actor.get('id')) if isinstance(actor,dict) else str(actor)
@@ -438,15 +516,23 @@ def record_manual(request, message, state):
             record = pds_desktop_references.profile(request)
             if not record or directory.company_scope(record) != scope:
                 raise HTTPException(409, 'The linked QuickBooks company changed.')
-            rows = status(request, record)['invoices']
-            row = next((r for r in rows if r['number'] == number), None)
-            if not row or row['closed'] or row['qb_number'] != reminder['reference']:
-                raise HTTPException(409, 'Refresh the invoice before sending a reminder.')
-            current, reference = numbers.invoice_attachment(request, number + '.pdf')
-            if reference != reminder['reference'] or not any(
-                a['sha256'] == numbers.digest(current.read_bytes()) for a in message['attachments']
-            ):
-                raise HTTPException(409, 'The verified invoice must be attached.')
+            if number.startswith('QB-'):
+                row=imported_invoice(request, number, record)
+                check_imported_reminder(row)
+                if reminder.get('snapshot')!=reminder_snapshot(row) or reminder['reference']!=row['qb_number']:
+                    raise HTTPException(409,'The customer or invoice changed. Prepare a fresh reminder.')
+                if any(h['state'] in ('Sending','Check delivery') for h in row['history']):
+                    raise HTTPException(409,'Review the previous reminder delivery before sending again.')
+            else:
+                rows = status(request, record)['invoices']
+                row = next((r for r in rows if r['number'] == number), None)
+                if not row or row['closed'] or row['qb_number'] != reminder['reference']:
+                    raise HTTPException(409, 'Refresh the invoice before sending a reminder.')
+                current, reference = numbers.invoice_attachment(request, number + '.pdf')
+                if reference != reminder['reference'] or not any(
+                    a['sha256'] == numbers.digest(current.read_bytes()) for a in message['attachments']
+                ):
+                    raise HTTPException(409, 'The verified invoice must be attached.')
         history = data['items'].setdefault(scope, {}).setdefault('history', {}).setdefault(number, {})
         history['manual-' + message['id']] = dict(
             at=datetime.now(timezone.utc).isoformat(), state=state, subject=message['subject'],

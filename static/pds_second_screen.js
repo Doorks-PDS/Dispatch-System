@@ -15,6 +15,11 @@
     watch();return;
   }
   if(window!==window.top)return;
+  const header=$('.topbar');
+  if(header){
+    const measure=()=>document.documentElement.style.setProperty('--pds-header-height',header.getBoundingClientRect().height+'px');
+    new ResizeObserver(measure).observe(header);measure();
+  }
   const desktop=matchMedia('(min-width:1100px) and (pointer:fine)');
   const root=elem('aside',null,'second-screen');root.hidden=true;root.setAttribute('aria-label','Workspace tools');
   const bar=elem('header'),menu=elem('nav'),heading=elem('strong','Workspace tools');

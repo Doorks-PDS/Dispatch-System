@@ -41,3 +41,5 @@ body.second-active #pdsSidebar .navbtn[style*="display: none"],body.second-activ
 .pds-bill-drop{border:1px dashed #cb925f;padding:12px;border-radius:8px;background:#fff8f1;grid-column:1/-1}
 
 .pds-receipt-actions{padding:10px 12px;background:#fff7ef;border:1px solid #efd7c1;border-radius:10px}.pds-receipt-actions .btn-orange{background:#a8460a;color:white;border-color:#a8460a;min-height:38px}.pds-receipt-actions .btn:focus-visible{outline:3px solid #255a62}
+
+html:not(.pds-secondary) body[data-platform=pds] :is(.second-screen,.overlay[data-office-stack]){top:var(--pds-header-height,0px)}
