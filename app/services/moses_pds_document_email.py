@@ -654,6 +654,8 @@ def _sync_sent_document_status(request, snapshot):
             updates['sent_quote_number'] = snapshot['number']
         target = current if current in ('Done', 'Complete', 'Quote', 'Complete/Quote') else 'Quote Sent'
     elif kind == 'invoice':
+        if not job.get('invoice_number'):
+            updates['invoice_number'] = snapshot['number']
         target = current if current == 'Complete/Quote' else 'Done'
     else:
         return current

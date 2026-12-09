@@ -221,6 +221,14 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
           await afterAction();
         }));
       }
+      if(kind==='invoice' && receipt?.can_review_duplicate){
+        const match=receipt.duplicate_candidate;
+        area.append(action(match?'Different job · queue this invoice':'Identify matching invoice',async()=>{
+          if(match && !window.confirm('Is QuickBooks invoice #'+match.reference+' ($'+match.total+') for a different job than '+row.number+'? The next sync will check again before creating this invoice.'))return;
+          await post(url+'/other-invoice',{post_id:receipt.id,txn:match?.txn||''});
+          await afterAction();
+        }));
+      }
       if (receipt?.retry_check_id && row.matched_account) {
         area.append(action('Retry corrected '+(kind === 'invoice' ? 'invoice' : 'PO'), async () => {
           const question = 'Did QuickBooks report an XML parsing error for '+row.number+'?'+

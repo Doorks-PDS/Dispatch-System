@@ -234,6 +234,12 @@ def get_job(request: Request, job_id: str, x_api_key: Optional[str] = Header(def
     job = _store(request).get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    if (request.session.get("active_platform")=="pds" and job.get("status")=="Done"
+            and not job.get("invoice_number") and getattr(request.app.state,"documents_store",None)):
+        from app.services.pds_moses_batch import historical_invoice_number
+        number=historical_invoice_number(request,job)
+        if number:
+            job=dict(job,invoice_number=number)
     return {"ok": True, "job": display_jobs(request, [job])[0]}
 
 

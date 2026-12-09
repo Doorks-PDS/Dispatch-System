@@ -48,6 +48,8 @@ def test_upload_receipt_is_versioned_reversible_and_idempotent(invoice):
     version = original["upload_version"]
     for _ in range(2):
         board.record_upload(req,"invoice",doc["number"],version,True)
+    assert req.app.state.calendar_store.get_job(job["id"])["invoice_number"]==doc["number"]
+    assert board.historical_invoice_number(req,job)==doc["number"]
     assert docs.list_indexed_documents()==saved
     assert not any(r["job_id"]==job["id"] and r["kind"]=="invoice" for r in board.rows(req))
     assert len(board.read_packet(board.upload_log(req))["invoice/"+doc["number"]])==1

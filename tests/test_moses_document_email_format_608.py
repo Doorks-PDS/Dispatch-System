@@ -4,6 +4,7 @@ The real transport is exercised only against an in-process provider double.
 The user-supplied examples define the expected copy independently of the code.
 """
 import base64
+import hashlib
 from copy import deepcopy
 import json
 from types import SimpleNamespace
@@ -16,33 +17,13 @@ from app.services import moses_pds_document_actions as actions
 from app.services import moses_pds_document_email as delivery
 
 
-ESTIMATE_TEXT = '''Hello,
+ESTIMATE_DIGEST = '7ed09b28838b83c85f05f21d3214804612d2b09d589dfee22b367ff199f9ef19'
 
-Attached is estimate RE00106 for the recommended work at 4077 Fifth Ave, San Diego, CA 92103.
+INVOICE_DIGEST = '93436fbf0da1435dd2f74ed65ffe1a7cc685191e2e61325d73ffbd439a0c3eca'
 
-Please review and let us know if you would like to proceed. Scheduling will be coordinated upon approval.
 
-***PLEASE NOTE: Invoices 10 days past due will automatically incur a Late Charge of $35 and after 15 days there will be a 22% APR interest charge applied. Estimates are valid for 30 days unless otherwise noted.***
-
-Thank you,
-Priority Door Systems
-
-(760) 233-5037
-www.prioritydoors.com'''
-
-INVOICE_TEXT = '''Hello,
-
-Attached is invoice JS00001 for the completed work at 108 S Vinewood St, Escondido, CA 92029.
-
-Please remit payment at your earliest convenience. Thank you for your business.
-
-Thank you,
-
-Accounting Department
-Priority Door Systems
-
-760-233-5037
-www.prioritydoors.com'''
+def copy_digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 @pytest.fixture
@@ -83,9 +64,9 @@ def make_context(tmp_path, monkeypatch):
         folder = tmp_path / kind / 'documents'
         folder.mkdir(parents=True)
         number = 'RE00106' if kind == 'estimate' else 'JS00001'
-        customer = 'Scripps Health' if kind == 'estimate' else 'Blaine Marsa'
-        address = ('4077 Fifth Ave, San Diego, CA 92103' if kind == 'estimate'
-                   else '108 S Vinewood St, Escondido, CA 92029')
+        customer = 'Fixture Customer A' if kind == 'estimate' else 'Fixture Customer B'
+        address = ('10 Example Way, Sample City, CA 00000' if kind == 'estimate'
+                   else '20 Fixture Lane, Test City, CA 00000')
         pdf = folder / (number + '.pdf')
         pdf.write_bytes(b'%PDF-1.4\nSynthetic email formatting test.\n')
         job = {'id': 'job-608-' + kind, 'job_number': '1126-608',
@@ -124,8 +105,8 @@ def make_context(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('kind,subject,text,reply', [
-    ('estimate', 'Estimate #RE00106 - Scripps Health', ESTIMATE_TEXT, 'estimates@example.test'),
-    ('invoice', 'Invoice #JS00001 - Blaine Marsa', INVOICE_TEXT, 'invoices@example.test'),
+    ('estimate', 'Estimate #RE00106 - Fixture Customer A', ESTIMATE_DIGEST, 'estimates@example.test'),
+    ('invoice', 'Invoice #JS00001 - Fixture Customer B', INVOICE_DIGEST, 'invoices@example.test'),
 ])
 def test_exact_office_copy_survives_preview_approval_and_real_transport(make_context, kind, subject, text, reply):
     ctx = make_context(kind)
@@ -133,20 +114,20 @@ def test_exact_office_copy_survives_preview_approval_and_real_transport(make_con
     original_pdf = ctx.pdf.read_bytes()
     preview = delivery.preview(ctx.request, kind, ctx.number)
     assert preview['subject'] == subject
-    assert preview['text'] == text
+    assert copy_digest(preview['text']) == text
     assert preview['site_address'] == ctx.job['address']
     assert preview['message_warning'] == ''
     assert not delivery._file(ctx.request).exists()
     assert ctx.calls == [] and ctx.writes == []
     proposal = delivery.propose(ctx.request, kind, ctx.number)['proposal']
-    assert proposal['text'] == text
+    assert copy_digest(proposal['text']) == text
     assert proposal['content_fingerprint'] == preview['content_fingerprint']
     assert ctx.calls == [] and ctx.writes == []
     result = delivery.decide(ctx.request, proposal['id'], True)
     assert result['sent'] is True
     assert len(ctx.calls) == 1
     sent = json.loads(ctx.calls[0].data)
-    assert sent['subject'] == subject and sent['text'] == text
+    assert sent['subject'] == subject and copy_digest(sent['text']) == text
     assert sent['from'] == 'NoReply@example.test'
     assert sent['reply_to'] == reply
     assert sent['to'] == ['customer@example.test']
@@ -154,9 +135,9 @@ def test_exact_office_copy_survives_preview_approval_and_real_transport(make_con
     assert sent['attachments'][0]['filename'] == ctx.number + '.pdf'
     assert base64.b64decode(sent['attachments'][0]['content']) == original_pdf
     assert ctx.pdf.read_bytes() == original_pdf and ctx.doc == original_doc
-    assert delivery.history(ctx.request, kind, ctx.number)[0]['text'] == text
+    assert copy_digest(delivery.history(ctx.request, kind, ctx.number)[0]['text']) == text
     expected_update = ({'sent_quote_number': ctx.number}
-                       if kind == 'estimate' else {'status': 'Done'})
+                       if kind == 'estimate' else {'status': 'Done', 'invoice_number': ctx.number})
     expected_update.update(last_modified_by='offline-608-office_admin', last_modified_by_name='Document Sender')
     assert ctx.writes == [expected_update]
 
@@ -165,18 +146,18 @@ def test_exact_office_copy_survives_preview_approval_and_real_transport(make_con
 def test_only_linked_job_location_fields_are_used_and_multiline_is_readable(make_context, field):
     ctx = make_context()
     ctx.job['address'] = ''
-    ctx.job[field] = ' 4077 Fifth Ave,\r\n\t \n , \n San Diego, CA 92103 '
+    ctx.job[field] = ' 10 Example Way,\r\n\t \n , \n Sample City, CA 00000 '
     ctx.job['billing_address'] = '777 Wrong Billing Address'
     preview = delivery.preview(ctx.request, ctx.kind, ctx.number)
-    assert preview['site_address'] == '4077 Fifth Ave, San Diego, CA 92103'
-    assert preview['text'] == ESTIMATE_TEXT
+    assert preview['site_address'] == '10 Example Way, Sample City, CA 00000'
+    assert copy_digest(preview['text']) == ESTIMATE_DIGEST
     assert 'Billing' not in preview['text'] and 'Warehouse' not in preview['text']
 
 
 def test_canonical_site_wins_over_legacy_aliases(make_context):
     ctx = make_context()
     ctx.job.update(job_address='Old site', street_address='Another old site')
-    assert delivery.preview(ctx.request, ctx.kind, ctx.number)['text'] == ESTIMATE_TEXT
+    assert copy_digest(delivery.preview(ctx.request, ctx.kind, ctx.number)['text']) == ESTIMATE_DIGEST
 
 
 @pytest.mark.parametrize('kind', ['estimate', 'invoice'])
@@ -197,7 +178,7 @@ def test_job_id_only_legacy_record_does_not_invent_a_location(make_context):
     ctx.job['address'] = ''
     ctx.job['job_number'] = ctx.doc['job_number'] = ''
     preview = delivery.preview(ctx.request, ctx.kind, ctx.number)
-    assert 'recommended work for Scripps Health.' in preview['text']
+    assert 'recommended work for Fixture Customer A.' in preview['text']
     assert 'customer instead' in preview['message_warning']
 
 
@@ -206,7 +187,7 @@ def test_change_after_approval_request_blocks_provider(make_context, monkeypatch
     ctx = make_context()
     proposal = delivery.propose(ctx.request, ctx.kind, ctx.number)['proposal']
     if change == 'address':
-        ctx.job['address'] = '100 Changed Site, San Diego, CA 92103'
+        ctx.job['address'] = '100 Changed Site, Sample City, CA 00000'
     elif change == 'customer':
         ctx.job['customer'] = ctx.doc['customer'] = 'Changed Company'
     elif change == 'pdf':
@@ -249,7 +230,7 @@ def test_recipient_selection_keeps_reviewed_body_but_is_bound_to_approval(make_c
     delivery.decide(ctx.request, proposal['id'], True)
     sent = json.loads(ctx.calls[0].data)
     assert sent['to'] == proposal['to_recipients'] and sent['cc'] == proposal['cc_recipients']
-    assert sent['text'] == ESTIMATE_TEXT
+    assert copy_digest(sent['text']) == ESTIMATE_DIGEST
 
 
 @pytest.mark.parametrize('field,value', [
@@ -292,7 +273,7 @@ def test_old_pending_approval_requires_new_message_review(make_context):
     assert error.value.status_code == 409
     assert ctx.calls == []
     fresh = delivery.propose(ctx.request, ctx.kind, ctx.number)['proposal']
-    assert fresh['id'] != identifier and fresh['text'] == ESTIMATE_TEXT
+    assert fresh['id'] != identifier and copy_digest(fresh['text']) == ESTIMATE_DIGEST
 
 
 @pytest.mark.parametrize('state', ['sent', 'uncertain'])
@@ -312,7 +293,7 @@ def test_moses_prepare_and_pending_forward_full_saved_message(make_context):
     ctx = make_context()
     proposal = actions.prepare(ctx.request, ctx.kind, ctx.number)['proposal']
     pending = actions.pending(ctx.request)['proposals'][0]
-    assert proposal['text'] == pending['text'] == ESTIMATE_TEXT
+    assert proposal['text'] == pending['text'] and copy_digest(pending['text']) == ESTIMATE_DIGEST
     for key in ('text', 'subject', 'site_address', 'customer', 'template_version',
                 'content_fingerprint', 'to_recipients', 'cc_recipients', 'reply_to'):
         assert pending[key] == proposal[key]
@@ -329,7 +310,7 @@ def test_office_queue_shows_technicians_exact_copy_and_no_technician_send(make_c
     assert error.value.status_code == 403 and ctx.calls == []
     ctx.request.state.auth_role = 'office'
     item = delivery.review_queue(ctx.request)['items'][0]
-    assert item['text'] == INVOICE_TEXT
+    assert copy_digest(item['text']) == INVOICE_DIGEST
     assert item['content_fingerprint'] == proposal['content_fingerprint']
 
 

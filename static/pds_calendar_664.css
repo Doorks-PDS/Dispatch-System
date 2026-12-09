@@ -171,3 +171,22 @@
  }
  .pds-calendar-layout.pds-office-month,.pds-planner-toolbar:has(+.pds-office-month){--pds-rail-width:clamp(240px,23vw,390px)}
 }
+
+.pds-calendar-menu {display:none}
+@media(min-width:1100px) and (pointer:fine) {
+ .pds-office-shell.pds-workspace-menu-ready .pds-calendar-menu {display:inline-flex}
+ .second-active .pds-office-month>.pds-calendar-rail {display:none}
+ .second-active .pds-calendar-layout.pds-office-month {grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:768px){
+ .pds-calendar-layout.pds-office-month {grid-template-rows:auto 1fr;row-gap:12px;margin-top:0}
+ body[data-platform=pds] .workspace .pds-office-month>.pds-planner-toolbar {grid-area:1/1;display:block;margin:0}
+ .pds-office-month>.cal-grid {grid-area:2/1}
+ .pds-office-month>.pds-calendar-rail {grid-area:1/2/3/3}
+ .pds-office-month .pds-rail-heading .pds-rail-action {min-width:30px;min-height:30px}
+}
+@media(max-width:767px){
+ .pds-office-month>.pds-planner-toolbar {grid-row:1}
+ .pds-calendar-layout.pds-office-month>.pds-calendar-rail {grid-row:2}
+ .pds-calendar-layout.pds-office-month>.cal-grid {grid-row:3}
+}

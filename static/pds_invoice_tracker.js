@@ -110,7 +110,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         const days=row.due?Math.round((Date.parse(row.due)-Date.parse(today))/86400000):null;
         return {...row,number:'desktop:'+row.txn,desktop:true,closed,due_in:days,status:closed?'No balance due':days!==null&&days<0?'Past due':'Open'};
       });
-      const linked=[...data.invoices.filter(r=>r.qb_number),...native];
+      const linked=[...data.invoices.filter(r=>r.qb_number||r.local_receivable),...native];
       const open=linked.filter(r=>!r.closed);
       const near=r=>r.due_in!=null && r.due_in>=0 && r.due_in<=2;
       const late=r=>r.due_in!=null && r.due_in<0;
@@ -198,8 +198,8 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
           rows.append(card);continue;
         }
         const actions=el('div','','pds-ticket-actions');
-        card.append(title,el('div',[r.status,r.balance==null?'':'$'+r.balance,r.qb_number?'QB '+r.qb_number:''].filter(Boolean).join(' · ')),
-          el('small',[r.terms,r.sent?'Sent '+r.sent:'',r.due?'Due '+r.due:'',r.as_of?'Last sync '+new Date(r.as_of).toLocaleString():''].filter(Boolean).join(' · ')));
+        card.append(title,el('div',r.jobsite),el('div',[r.status,r.document_total!=null?'Invoice '+currency(Number(r.document_total)):'',r.balance==null?'':'$'+r.balance,r.qb_number?'QB '+r.qb_number:''].filter(Boolean).join(' · ')),
+          el('small',[r.terms,r.sent?'Sent '+r.sent:r.invoice_date?'Dated '+r.invoice_date:'',r.due?'Due '+r.due:'',r.as_of?'Last sync '+new Date(r.as_of).toLocaleString():''].filter(Boolean).join(' · ')));
         if(!r.closed && fixedMode==='invoice' && near(r))card.append(el('strong',r.due_in===0?'⚑ Due today':'⚑ Due in '+r.due_in+'d'));
         if(!r.closed && openMail){
           const draft=button('Send reminder',async()=>{

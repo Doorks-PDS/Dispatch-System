@@ -235,6 +235,16 @@ def queue_posting(kind: DocumentKind, number: str, payload: PostingRequest, requ
     return JSONResponse(posting.enqueue(request,kind,number,payload), headers=PRIVATE)
 
 
+class OtherInvoiceReview(BaseModel):
+    post_id: str = Field(min_length=32,max_length=32)
+    txn: str = Field(default="",max_length=128)
+
+
+@router.post('/posting/invoice/{number}/other-invoice')
+def review_other_invoice(number: str, payload: OtherInvoiceReview, request: Request):
+    return JSONResponse(posting.review_other_invoice(request,number,payload),headers=PRIVATE)
+
+
 class RejectedXmlRetry(NumberSelection):
     post_id: str = Field(min_length=32, max_length=32)
     confirmed_parse_rejection: Literal[True]

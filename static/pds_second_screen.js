@@ -33,6 +33,7 @@
   function destinations(){return [...document.querySelectorAll('#pdsSidebar button.navbtn[id]')].filter(b=>b.getClientRects().length&&!b.disabled&&!/calendar|logout|platform/i.test(b.id));}
   function build(){
     menu.replaceChildren();
+    if(document.querySelector('.pds-office-month'))menu.append(button('Open Work',()=>{hide();document.querySelector('.pds-expand-work')?.focus();}));
     if(reference)menu.append(button(reference.getAttribute('aria-label'),()=>{
       hide();
       if(reference.hidden){
@@ -63,6 +64,7 @@
   function toggle(){if(!root.hidden){hide();return;}show();menu.hidden=!!context&&!!frame;if(!menu.hidden)build();choose.setAttribute('aria-expanded',String(!menu.hidden));}
   function sync(){
     const token=window.MosesOffice613?.scopeToken()||'';
+    document.body.classList.toggle('pds-workspace-menu-ready', Boolean(allowed && profile===token && desktop.matches));
     if(!window.MosesOffice613?.canUseOfficePanel()){if(profile||frame){hide();hideFrame();}profile=checked='';allowed=false;context=null;open.hidden=true;return;}
     if(profile!==token){hide();hideFrame();context=null;profile=token;allowed=false;checked='';}
     if(checked!==token){checked=token;fetch('/auth/me').then(r=>r.json()).then(r=>{if(profile===token)allowed=r.active_platform==='pds'&&['office','office_admin'].includes(r.user?.role);}).catch(()=>{checked='';});}
@@ -79,5 +81,15 @@
     }
 
   }
+  document.addEventListener('pds-calendar-tools',()=>{
+    if(!allowed || !desktop.matches || !document.querySelector('.pds-office-month'))return;
+    context=null;show();build();menu.hidden=false;choose.setAttribute('aria-expanded','true');
+  });
+  document.querySelector('#headerCalendarBtn')?.addEventListener('click',hide);
+  const calendarObserver=new MutationObserver(records=>{
+    if(records.some(record=>Array.from(record.addedNodes).some(n=>n.nodeType===1 && (n.matches('.pds-office-month') || n.querySelector('.pds-office-month')))))hide();
+  });
+  const body=document.querySelector('#workspaceBody');
+  if(body)calendarObserver.observe(body,{subtree:true,childList:true});
   document.addEventListener('visibilitychange',sync);setInterval(sync,400);sync();
 })();

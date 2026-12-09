@@ -1,5 +1,5 @@
 """Follow accepted PDS invoices using verified Desktop balances and the issued PDF."""
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -217,10 +217,36 @@ def status(request,record):
     now=datetime.now(timezone.utc)
     config['office_payments']=settings.get('office_payments',{})
     issued=accepted(request)
+    from app.services.pds_native_receivables import START
+    indexed=request.app.state.documents_store.list_indexed_documents()
+    local={}
+    for doc in indexed:
+        n=doc.get("number","")
+        if doc.get("type")!="invoice" or doc.get("platform") not in (None,"","pds") or not qb.INVOICE_RE.fullmatch(n) or doc.get("filename")!=n+".pdf":
+            continue
+        try:
+            created=datetime.fromisoformat(doc.get("created_at") or doc.get("date") or "")
+            day=(created.astimezone(PACIFIC) if created.tzinfo else created).date()
+        except (ValueError,TypeError):
+            continue
+        if day>=START:
+            local[n]=doc
+            issued.setdefault(n,[])
     for key in refs:
         if key.startswith('invoice:'):
             issued.setdefault(key.split(':',1)[1],[])
     rows=[evaluate(request,record,n,actions,config,now,refs,balances,settings.get('customer_opt_ins',{}))[0] for n,actions in issued.items()]
+    from app.services.pds_open_work_value import native_total
+    from app.services.invoice_terms import due_date
+    for row in rows:
+        doc=local.get(row["number"])
+        if doc:
+            row["local_receivable"]=True
+            row["document_total"]=native_total(doc)
+            if not row["due"]:
+                row["due"]=str(due_date(doc.get("terms"),doc.get("date")) or "")
+                if row["due"]:
+                    row["due_in"]=(date.fromisoformat(row["due"])-now.astimezone(PACIFIC).date()).days
     if rows:
         calendar = getattr(request.app.state, 'calendar_store', None)
         link_estimates(rows, request.app.state.documents_store.list_indexed_documents(), calendar.list_jobs() if calendar else [])

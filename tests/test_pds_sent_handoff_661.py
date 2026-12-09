@@ -29,6 +29,7 @@ def test_customer_email_creates_one_review_and_email_hub_history(make_context):
     from datetime import date
     ctx = make_context("invoice", "office")
     assert approve_invoice(ctx)["accounting_review"] == "prepared"
+    assert ctx.job["invoice_number"] == ctx.number and ctx.job["status"] == "Done"
     path = qb._ledger_path(ctx.request)
     initial = path.read_bytes()
     item = qb._load(path)["items"][ctx.number]

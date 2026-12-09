@@ -122,6 +122,24 @@ def upload_log(request):
     return Path(request.app.state.data_dir) / "moses_pds" / "billing_board_uploads.json"
 
 
+def historical_invoice_number(request,job):
+    docs=[doc for doc in request.app.state.documents_store.list_indexed_documents()
+          if doc.get("job_id")==job["id"] and doc.get("job_number")==job.get("job_number")
+          and doc.get("type")=="invoice" and (doc.get("platform") or "pds")=="pds"
+          and doc.get("invoice_purpose")!="materials_deposit"]
+    if not docs:return ""
+    sent={r["snapshot"].get("number") for r in mail._load(mail._file(request))
+          if r.get("state")=="sent" and (r.get("snapshot") or {}).get("job_id")==job["id"]
+          and r["snapshot"].get("kind")=="invoice"}
+    receipts=read_packet(upload_log(request))
+    for doc in docs:
+        history=receipts.get("invoice/"+doc["number"],[])
+        if history and history[-1].get("uploaded") and history[-1].get("version")==signature(doc):
+            sent.add(doc["number"])
+    numbers={doc["number"] for doc in docs if doc["number"] in sent}
+    return next(iter(numbers)) if len(numbers)==1 else ""
+
+
 def upload_status(request, kind, number):
     guard(request, True)
     matches = [d for d in request.app.state.documents_store.list_indexed_documents()
@@ -151,6 +169,14 @@ def record_upload(request, kind, number, version, uploaded, method="upload"):
             events.append(dict(version=version, uploaded=uploaded, method=method, by=actor(request), at=mail._now()))
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(path, json.dumps(log))
+    if uploaded and kind == "invoice":
+        doc = store.get_document(number+".pdf") or {}
+        calendar = getattr(request.app.state, "calendar_store", None)
+        if calendar and doc.get("job_id") and doc.get("invoice_purpose") != "materials_deposit":
+            with file_transaction(calendar.path):
+                job = calendar.get_job(doc["job_id"])
+                if job and job.get("job_number")==doc.get("job_number") and not job.get("invoice_number"):
+                    calendar.update_job(job["id"], {"invoice_number":number})
     return {"uploaded": uploaded and method=="upload", "method": method if uploaded else ""}
 
 

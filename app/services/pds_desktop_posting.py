@@ -39,6 +39,9 @@ def summary(request, record):
             continue
         result = {k: post.get(k, "") for k in ("state", "message", "reference", "id")}
         lookup = record.get("number_checks", {}).get(key, {})
+        if post["kind"]=="invoice" and post["state"]=="blocked" and post.get("message","").startswith("Possible existing transaction"):
+            result["duplicate_candidate"]=post.get("duplicate_candidate")
+            result["can_review_duplicate"]=True
         if can_retry_rejected_xml(post, lookup):
             result["retry_check_id"] = lookup["id"]
             label = "invoice" if post["kind"] == "invoice" else "purchase order"
@@ -544,6 +547,38 @@ def retry_rejected_xml(request, kind, number, payload):
         return {"state": "queued"}
 
 
+def review_other_invoice(request, number, payload):
+    from app.services import pds_qbwc as desktop
+    key="invoice:"+number
+    with directory.profile(request) as (path,record):
+        ledger=qb._load(journal(request))
+        post=ledger["items"].get(key,{})
+        if (post.get("state")!="blocked" or post.get("id")!=payload.post_id
+                or post.get("scope")!=directory.company_scope(record)
+                or not post.get("message","").startswith("Possible existing transaction")):
+            raise HTTPException(409,"Reopen the current invoice review.")
+        try:
+            current_source(request,record,post)
+        except ValueError as exc:
+            raise HTTPException(409,str(exc)) from exc
+        candidate=post.get("duplicate_candidate")
+        if (candidate or {}).get("txn","")!=payload.txn:
+            raise HTTPException(409,"Review the latest matching invoice.")
+        lookup=record.get("number_checks",{}).get(key,{})
+        if lookup.get("state") in ("queued","confirmed") or (candidate and lookup.get("state")=="matched" and lookup.get("txn")!=payload.txn):
+            raise HTTPException(409,"Review the other matching QuickBooks number first.")
+        if candidate:
+            post.setdefault("other_invoices",[]).append(candidate)
+            if lookup.get("txn")==payload.txn:
+                lookup.update(state="review",txn="",reference="",message="Office identified this as another invoice.")
+                desktop._store(path,record)
+        post.setdefault("duplicate_reviews",[]).append(dict(actor=request.state.auth_user["id"],at=directory.now(),candidate=candidate))
+        post.update(state="queued",id=uuid4().hex,identify_only=not candidate,
+                    message="Queued to check QuickBooks again.")
+        qb._save(journal(request),ledger)
+        return {"state":"queued"}
+
+
 def cancel(request, kind, number, post_id):
     with directory.profile(request) as (_, record):
         ledger = qb._load(journal(request))
@@ -619,6 +654,7 @@ def check_xml(post, seq):
                 "TxnID",
                 "RefNumber",
                 "Memo",
+                *(["ExternalGUID"] if typ=="Invoice" else []),
                 *(["Subtotal", "SalesTaxTotal"] if typ == "Invoice" else ["TotalAmount"]),
             ):
                 add_text(rq, "IncludeRetElement", field)
@@ -663,9 +699,17 @@ def validate_checks(post, session, body):
                     if typ == "Invoice"
                     else numbers.amount(row.findtext("TotalAmount"))
                 )
-                if amount == Decimal(
-                    post["check"]["total"]
-                ) or f"Doorks {post['number']}" in row.findtext("Memo", ""):
+                memo_match=f"Doorks {post['number']}" in row.findtext("Memo", "")
+                guid=str(uuid5(NAMESPACE_URL,"doorks:"+post["scope"]+":"+post["kind"]+":"+post["number"]))
+                own_guid=row.findtext("ExternalGUID","").strip("{}").lower()==guid
+                if own_guid or memo_match:
+                    raise ValueError("This transaction identifies the same Doorks document. Find its assigned QuickBooks number.")
+                if amount == Decimal(post["check"]["total"]):
+                    if typ=="Invoice" and row.findtext("TxnID") and row.findtext("RefNumber"):
+                        candidate=dict(txn=row.findtext("TxnID"),reference=row.findtext("RefNumber"),total=str(amount))
+                        if candidate in post.get("other_invoices",[]):
+                            continue
+                        post["duplicate_candidate"]=candidate
                     raise ValueError(
                         f"Possible existing transaction. QuickBooks has a transaction for this account and date (number {row.findtext('RefNumber') or 'unavailable'}, total {amount:.2f}). Use Find assigned QuickBooks number before posting."
                     )
@@ -878,7 +922,10 @@ def consume(request, record, session, response, hresult):
         if root.tag != "QBXML" or body is None:
             raise ValueError("Incomplete QuickBooks reply.")
         if not is_add:
+            post.pop("duplicate_candidate",None)
             post["ids"] = validate_checks(post, session, body)
+            if post.get("identify_only"):
+                raise ValueError("The previous matching invoice was not found. Reopen Review for QuickBooks to post.")
             qb._save(journal(request), ledger)
             session.update(stage="post_add_ready", sequence=session["sequence"] + 1)
             return "95"

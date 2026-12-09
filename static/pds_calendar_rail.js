@@ -35,8 +35,14 @@ window.PdsCalendarRail = (() => {
     if(office){
       search.value=filters.q||'';filter.value=filters.kind||'';
       if(!expanded){
-        const expand=button('Expand',()=>openExpanded({q:search.value,kind:filter.value}),'pds-rail-action pds-expand-work');
+        // Put the toolbar and rail in the same grid, including at browser zoom.
+        const toolbar=host.previousElementSibling;
+        if(host.matches('.pds-office-month') && toolbar?.matches('.pds-planner-toolbar'))host.prepend(toolbar);
+        const expand=button('⛶',()=>openExpanded({q:search.value,kind:filter.value}),'pds-rail-action pds-expand-work');
         expand.setAttribute('aria-label','Expand Open work into Ready to schedule');summary.append(expand);
+        expand.title='Expand Open Work';
+        const menu=button('☰',()=>document.dispatchEvent(new Event('pds-calendar-tools')),'pds-rail-action pds-calendar-menu');
+        menu.setAttribute('aria-label','Open workspace menu');menu.title='Workspace menu';summary.append(menu);
       }
       body.append(search,filter);
     }

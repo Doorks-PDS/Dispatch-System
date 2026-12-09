@@ -21,13 +21,13 @@ def test_native_receivables_roundtrip(client, monkeypatch):
     ticket,progress=begin()
     assert progress=='90'
     query=send(client,ticket)
-    assert query.tag=='InvoiceQueryRq' and query.findtext('ModifiedDateRangeFilter/FromModifiedDate')=='2026-12-09T00:00:00'
+    assert query.tag=='InvoiceQueryRq' and query.findtext('ModifiedDateRangeFilter/FromModifiedDate')=='2026-12-01T00:00:00'
     rs=response(query,iteratorRemainingCount='1',iteratorID='cursor')
     def add(rs,txn,created,balance='12.50'):
         element(rs,'InvoiceRet',dict(TxnID=txn,TimeCreated=created,RefNumber='31500',TxnDate='2026-12-01',
             DueDate='2026-12-31',CustomerRef={'FullName':'Test'},ShipAddress={'Addr1':'Site 1'},
             Subtotal='12',SalesTaxTotal='.50',BalanceRemaining=balance))
-    add(rs,'old','2026-12-08T23:59:00')
+    add(rs,'old','2026-11-30T23:59:00')
     add(rs,'new','2026-12-09T01:00:00')
     assert accept(client,ticket,rs)=='95'
     import json

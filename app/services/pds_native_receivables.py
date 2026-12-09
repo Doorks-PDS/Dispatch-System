@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from app.services import pds_desktop_directory as directory, pds_qbxml
 
-START = date(2026, 12, 9)
+START = date(2026, 12, 1)
 PACIFIC = ZoneInfo("America/Los_Angeles")
 FIELDS = ("TxnID","TimeCreated","RefNumber","TxnDate","CustomerRef","ShipAddress","BillAddress",
           "DueDate","Subtotal","SalesTaxTotal","BalanceRemaining")
