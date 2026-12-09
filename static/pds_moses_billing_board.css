@@ -13,11 +13,11 @@
 .billing-ticket-site {flex:1 1 170px;min-width:0;display:grid;gap:3px}
 .billing-ticket-site span {color:#475569;font-size:.9rem;overflow-wrap:anywhere}
 .billing-ticket-site .moses-ticket-link {justify-self:start;padding:0}
-.billing-board input.billing-switch {appearance:none;flex:0 0 auto;position:relative;width:38px;height:22px;margin:2px;border:1px solid #6f7981;background:#7b858e;border-radius:20px;cursor:pointer}
-.billing-board .billing-switch::after {content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;background:white;border-radius:50%}
-.billing-board .billing-switch:checked {background:#a94a09;border-color:#873800}
-.billing-board .billing-switch:checked::after {left:18px}
-.billing-board .billing-switch:focus-visible {outline:3px solid #245da3;outline-offset:2px}
+:is(.billing-board,.drawer) input.billing-switch {appearance:none;flex:0 0 auto;position:relative;width:38px;height:22px;margin:2px;border:1px solid #6f7981;background:#7b858e;border-radius:20px;cursor:pointer}
+:is(.billing-board,.drawer) .billing-switch::after {content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;background:white;border-radius:50%}
+:is(.billing-board,.drawer) .billing-switch:checked {background:#a94a09;border-color:#873800}
+:is(.billing-board,.drawer) .billing-switch:checked::after {left:18px}
+:is(.billing-board,.drawer) .billing-switch:focus-visible {outline:3px solid #245da3;outline-offset:2px}
 .billing-board .billing-qb[data-linked=true] {background:#e6f3ea;color:#205e35;border-color:#9cbfa6}
 body[data-pds-action-child] #workspaceMosesPanel,body[data-pds-action-child] .moses-quick-dock {visibility:hidden!important;pointer-events:none!important}
 .moses-board-return {position:fixed;right:16px;bottom:16px;z-index:11006}
@@ -107,3 +107,11 @@ body[data-platform="pds"]:has(.overlay #part_lookup,.overlay #upoPartNew) .moses
   .pds-po-catalog {position:sticky;top:60px;max-height:calc(100dvh - 90px)}
 }
 @media(max-width:760px){.pds-po-catalog{max-height:43dvh}.pds-po-with-catalog .pds-po-workspace{display:grid;gap:10px}}
+
+.billing-review-link{font:inherit;color:#783b14;text-align:left;background:transparent;border:0;padding:.25em 0;text-decoration:underline;text-underline-offset:.18em;cursor:pointer}
+.billing-review-context{border-left:3px solid #b55d22;background:#fff6ea;padding:.55rem .75rem;font-size:.9rem}
+
+#pdsWorkShortcuts:not([hidden]){display:flex;align-items:center;gap:.3rem;margin-inline-start:auto}
+#pdsWorkShortcuts button{border:1px solid #d7e1e2;border-radius:8px;padding:.36rem .66rem;background:#f4f8f7;color:#235650;font:inherit;font-size:.8rem;font-weight:650;cursor:pointer}
+#pdsWorkShortcuts button:focus-visible{outline:2px solid #9d4c16;outline-offset:2px}
+@media(max-width:850px){#pdsWorkShortcuts:not([hidden]){display:none}}

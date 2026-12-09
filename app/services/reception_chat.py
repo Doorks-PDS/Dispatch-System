@@ -43,13 +43,16 @@ def collect(request, scope, text, fields):
     names = [n for n in scoped_customers(request,scope) if n and " "+key(n)+" " in words]
     supplied = re.search(r"(?:calling from|(?:i|we) work (?:at|for)|my company is|company(?: is|:)|i.m (?:with|at)|i am (?:with|at)|(?:actually|sorry)[, ]+(?:it.s|we.re with))\s+([^.,;!?]{2,100})", text,re.I)
     company = (max(names,key=len) if len(set(names))==1 else "") or (re.split(r"\s+(?:at \d|and |about |because |our )",supplied[1],flags=re.I)[0].strip() if supplied else "")
-    if company:
+    if company and not CONTACT_PHONE.search(company):
         if fields.get("company") and key(company)!=key(fields["company"]):
             for field in ("contact","phone","address","reference","new_site","issue","crew_size","requested_day"):
                 fields.pop(field,None)
         fields["company"]=company
-    if number:=CONTACT_PHONE.search(text):
-        fields["phone"]=number[0]
+    numbers = CONTACT_PHONE.findall(text)
+    if numbers:
+        correction = re.search(r"\b(?:actually|correction|instead|I meant|scratch that|use this one)\b", text, re.I)
+        corrected = CONTACT_PHONE.findall(text[correction.end():]) if correction else []
+        fields["phone"] = corrected[-1] if corrected else numbers[0]
     if site:=SITE.search(text):
         fields["address"]=site[0]
     if not site and (suite:=re.search(r"\b(?:suite|unit) (?:is )?([\w-]+)",text,re.I)) and fields.get("address"):
@@ -179,9 +182,34 @@ def handle(request,payload,scope):
             if draft and not path.exists():
                 fields={}
             is_yes=bool(re.fullmatch(r"(?:yes|yeah|please do|go ahead|yes please|that.s right|correct)[.!, ]*",text,re.I))
-            waiting=fields.pop("waiting","")
-            collect(request,scope,text,fields)
-            if is_yes and waiting=="handoff":
+            waiting=fields.get("waiting","")
+            recap = re.fullmatch(r"(?:can you |please )?(?:read (?:it|that) back|recap|what (?:number|details) (?:do you have|did you get))[,?.! ]*", text, re.I)
+            withdraw = re.search(r"\b(?:forget|scratch|remove|wrong|change) (?:that |my |the )?(?:phone |callback )?number\b", text, re.I)
+            old_number = fields.get("phone")
+            attention = re.fullmatch(r"(?:hello|hi|hey|are you (?:still )?there|can you hear me)[.!? ]*",text,re.I)
+            if not recap and not (attention and waiting):
+                fields.pop("waiting",None)
+                collect(request,scope,text,fields)
+            if attention and waiting:
+                prompts = {"handoff":"Would you like me to pass those details to the office?",
+                           "callback_number":"What number should the office call?",
+                           "callback":"Would you like to leave a callback?",
+                           "new_site":"Is that a new service location?"}
+                answer="I’m here. "+prompts.get(waiting,"How can I help?")
+            elif recap:
+                facts = [fields[k] for k in ("company","address","issue","phone") if fields.get(k)]
+                answer = " · ".join(facts) if facts else "I don’t have any details yet."
+                if waiting == "handoff": answer += " Would you like me to pass that to the office?"
+                if waiting == "callback_number": answer += " What number should the office call?"
+                if waiting == "callback": answer += " Would you like to leave a callback?"
+            elif withdraw and not CONTACT_PHONE.search(text):
+                fields.pop("phone", None)
+                fields["waiting"]="callback_number"
+                answer="What number should the office call?"
+            elif waiting=="handoff" and fields.get("phone") and fields["phone"] != old_number:
+                fields["waiting"]="handoff"
+                answer="I have "+fields["phone"]+". Would you like the office to call you there?"
+            elif is_yes and waiting=="handoff":
                 parts=[fields.get(k) for k in ("company","contact","address","phone","issue") if fields.get(k)]
                 answer="Practice handoff · "+" · ".join(parts)+". No request was sent."
                 path.unlink(missing_ok=True)

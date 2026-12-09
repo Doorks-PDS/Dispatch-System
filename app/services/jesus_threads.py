@@ -95,7 +95,7 @@ def respond(request,payload,run):
         from app.services.jesus_pds import legacy_handoff
         context=[]
         for turn in data["turns"][-5:]:
-            if legacy_handoff(turn):
+            if legacy_handoff(turn) or "atlas_browser_links" in turn:
                 continue
             question=turn.get("display_question",turn["question"])
             excerpt=question if len(question)<=1200 else question[:500]+" … "+question[-695:]
@@ -105,6 +105,7 @@ def respond(request,payload,run):
                 context[-1]["content"]+="\nUser-entered form data: "+json.dumps(dict(zip(form["fields"],form["values"])),ensure_ascii=False)[:3000]
         request.state.jesus_thread = key
         last = data["turns"][-1] if data["turns"] else {}
+        request.state.atlas_browser_links = last.get("atlas_browser_links", [])
         request.state.jesus_previous_question = last.get("project_request",last.get("question","")) if last.get("choose_project") else ""
         request.state.business_design = data.get("business_design")
         result=run(payload.model_copy(update={"history":context}),request)
@@ -118,6 +119,8 @@ def respond(request,payload,run):
             result={**result,"studio_form":form,"form_turn":payload.saved_turn}
         data["updated"]=datetime.now(ZoneInfo("UTC")).isoformat()
         data["turns"].append({"at":data["updated"],"id":payload.saved_turn,"question":payload.message,"display_question":getattr(request.state,"clarified_answer",payload.message),"answer":str(result.get("answer") or ""),"choose_project":bool(result.get("choose_project")),"assistant_review":result.get("assistant_review"),"clarification":result.get("clarification"),"studio_image_url":image_url,"studio_form":form,"conversation_bins":result.get("conversation_bins")})
+        if "atlas_browser_links" in result:
+            data["turns"][-1]["atlas_browser_links"] = result["atlas_browser_links"]
         for key in ("research_sources","public_topic"):
             if result.get(key):
                 data["turns"][-1][key]=result[key]

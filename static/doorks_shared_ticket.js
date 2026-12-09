@@ -157,7 +157,7 @@
      });wrap(input);return input;
    };
    if(office)makeInput('code');makeInput('description');makeInput(quantityKey);makeInput('rate');
-   if(office){const tax=node('input');tax.type='checkbox';tax.dataset.k='taxable';tax.checked=item.taxable!==false;tax.addEventListener('change',()=>{item.taxable=tax.checked;options.onChange?.(item,'taxable',index)});const label=node('label');label.style.cssText='display:flex;align-items:center;gap:6px';label.append(tax,node('span','hint','Tax'));wrap(label);const amount=node('span');amount.dataset.k='line_total';amount.textContent='$'+(lineQuantity(item)*lineRate(item)).toFixed(2);wrap(amount)}
+   if(office){const tax=node('input');tax.type='checkbox';tax.setAttribute('role','switch');tax.className='billing-switch';tax.dataset.k='taxable';tax.checked=item.taxable!==false;tax.addEventListener('change',()=>{item.taxable=tax.checked;options.onChange?.(item,'taxable',index)});const label=node('label');label.style.cssText='display:flex;align-items:center;gap:6px';label.append(tax,node('span','hint','Tax'));wrap(label);const amount=node('span');amount.dataset.k='line_total';amount.textContent='$'+(lineQuantity(item)*lineRate(item)).toFixed(2);wrap(amount)}
    const remove=node('button',office?'btn':'',office?'×':'×');remove.type='button';remove.dataset.k='del';remove.setAttribute('aria-label','Remove line item');remove.addEventListener('click',()=>options.onRemove?.(index));wrap(remove);
    return row;
  }

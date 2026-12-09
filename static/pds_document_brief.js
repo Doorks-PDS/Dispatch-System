@@ -10,7 +10,7 @@ window.PdsDocumentBrief = (() => {
   function mount(host,{job,forms,source,invoiceSource,kind,request,photos,openForm,manual}){
     let serial=0,ready,using=false,bill=null,userHistory=[];
     const summary=el('div'),billing=el('div'),history=el('div'),chat=el('form');
-    const toggle=el('input');toggle.type='checkbox';toggle.checked=true;
+    const toggle=el('input');toggle.type='checkbox';toggle.setAttribute('role','switch');toggle.className='billing-switch';toggle.checked=true;
     const prompt=el('input');prompt.className='input';prompt.placeholder='Ask about these visits…';prompt.maxLength=900;
     prompt.setAttribute('aria-label','Ask Moses about these forms');
     const send=button('Ask Moses',()=>{});send.type='submit';chat.append(prompt,send);
