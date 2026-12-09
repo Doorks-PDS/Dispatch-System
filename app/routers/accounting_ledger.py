@@ -160,6 +160,11 @@ def _create(platform, kind, request, data, *, original=None):
             from app.routers import pds_purchase_orders
             po_path,_=pds_purchase_orders._paths(request,create=False)
             order=next((r for r in load(po_path) if r.get("id")==record["po_id"]),None)
+            if str(record["po_id"]).startswith("qbpo-"):
+                from app.services import pds_desktop_references as refs, pds_native_purchase_orders as desktop
+                order=next((r for r in desktop.snapshot(request,refs.profile(request)) if r["id"]==record["po_id"]),None)
+                if order and record.get('supplier','').strip().casefold()!=order['supplier'].strip().casefold():
+                    raise HTTPException(409,"The supplier must match the selected QuickBooks order.")
             if not order or record.get("po_number")!=order.get("po_number"):
                 raise HTTPException(409,"The selected purchase order changed. Reopen it before saving this bill.")
         if platform=='pds':validate_references(request,record,platform=platform)

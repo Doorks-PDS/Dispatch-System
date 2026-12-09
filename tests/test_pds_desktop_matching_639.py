@@ -22,6 +22,10 @@ def send(client, ticket):
 def finish_header_refresh(client, ticket, progress):
     # Existing transaction fixtures have no native AR invoices. Simulate Desktop's
     # final empty header page when that background query follows their work.
+    if progress == '98':
+        query = send(client,ticket)
+        assert query.tag == 'PurchaseOrderQueryRq'
+        return accept(client,ticket,response(query,iteratorRemainingCount='0'))
     if progress == '90':
         profile = json.loads((client.app.state.data_dir / 'pds_quickbooks_desktop.json').read_text())
         if profile['items']['session']['stage'] == 'ar_ready':

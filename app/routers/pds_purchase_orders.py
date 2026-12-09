@@ -347,7 +347,7 @@ def _visible_order(request, item):
 
 
 @router.get('')
-def list_orders(request: Request):
+def list_orders(request: Request, payables: bool=False):
     _guard(request)
     with _lock:
         records, _ = _paths(request, create=False)
@@ -356,6 +356,11 @@ def list_orders(request: Request):
         if desktop.uses_desktop_numbers(request.app.state.data_dir):
             for item in items:
                 item['desktop_number_pending'] = not bool(item.get('quickbooks_number'))
+        if payables:
+            from app.routers.accounting_ledger import guard
+            from app.services.pds_native_purchase_orders import payable_orders
+            guard(request,'pds')
+            items=payable_orders(request,items)
         return {'items': [_visible_order(request, item) for item in items]}
 
 @router.get('/jobs/{job_id}/estimate-parts')

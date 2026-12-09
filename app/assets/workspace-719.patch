@@ -85,7 +85,7 @@ index 462aa6f..8e5e638 100644
        }q('mlEditor').hidden=true;q('mlSearch').value='';q('mlTitle').textContent=mode==='bills'?'Supplier Bills':mode==='sent'?'Payments Sent':'Payments Received';q('mlNew').textContent=mode==='bills'?'+ New Supplier Bill':'+ Record Payment';refresh();}
 -    q('mlForm').onsubmit=async event=>{event.preventDefault();const data={};for(const [key] of schema[mode])data[key]=q('mlForm').elements.namedItem(key).value;data.notes=q('mlForm').elements.namedItem('notes').value;if(mode!=='bills')data.direction=mode==='sent'?'sent':'received';const kind=mode==='bills'?'bills':'payments';const url=`/accounting-ledger/${platform}/${kind}`+(editing?'/'+encodeURIComponent(editing.id):'');q('mlError').textContent='Saving…';try{await fetchJSON(url,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});q('mlEditor').hidden=true;editing=null;await refresh();}catch(err){q('mlError').textContent='Save failed: '+(err.message||err);}};
 +    q('mlForm').onsubmit=async event=>{event.preventDefault();const data={};for(const [key] of schema[mode])data[key]=q('mlForm').elements.namedItem(key).value;data.notes=q('mlForm').elements.namedItem('notes').value;if(mode!=='bills')data.direction=mode==='sent'?'sent':'received';const kind=mode==='bills'?'bills':'payments';let url=`/accounting-ledger/${platform}/${kind}`+(editing?'/'+encodeURIComponent(editing.id):'');q('mlError').textContent='Saving…';try{let options={method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})};
-+      if(!editing&&prefill?.po_id&&data.po_number===prefill.po_number)data.po_id=prefill.po_id;
++      if(!editing&&prefill?.po_id&&data.po_number===prefill.po_number){data.po_id=prefill.po_id;options.body=JSON.stringify({data});}
 +      const file=q('mlForm').elements.supplier_original?.files[0];if(file&&!editing&&mode==='bills'){url+='/upload';const fd=new FormData();fd.append('data',JSON.stringify(data));fd.append('file',file);options={method:'POST',body:fd};}
 +      await fetchJSON(url,options);q('mlEditor').hidden=true;editing=null;await refresh();}catch(err){q('mlError').textContent='Save failed: '+(err.message||err);}};
      switchMode(tab);
@@ -111,29 +111,48 @@ index 462aa6f..8e5e638 100644
    async function renderAccountsPayable(platform){
      if(activePlatform!==platform)return;
      const back=platform==='pds'?()=>renderAccountingView('hub'):platform==='sdc'?renderSdcAccounting:renderDoorksAccountingHub;
-@@ -2340,7 +2359,7 @@
+@@ -2338,9 +2357,9 @@
+     el('apBack').onclick=back;
+     {const ledgerBtn=document.createElement('button');ledgerBtn.className='btn btn-orange';ledgerBtn.textContent='Supplier Bills & Payments';ledgerBtn.onclick=()=>renderManualAccountingLedger(platform,'bills');el('apNewPO').before(ledgerBtn);}
      el('apNewPO').onclick=()=>platform==='pds'?renderEstimatePage('purchase_orders'):renderBusinessCollection(platform,'purchase_orders',true,back);
-     const endpoint=platform==='pds'?'/pds-purchase-orders':'/workspaces/'+platform+'/purchase_orders';
+-    const endpoint=platform==='pds'?'/pds-purchase-orders':'/workspaces/'+platform+'/purchase_orders';
++    const endpoint=platform==='pds'?'/pds-purchase-orders?payables=true':'/workspaces/'+platform+'/purchase_orders';
      const apPage=el('apMetrics');
 -    let orders=[];
 +    let orders=[],apBills=[],billLoadError='';
      try{
        const response=await fetchJSON(endpoint);if(!apPage.isConnected)return;
        orders=Array.isArray(response)?response:Array.isArray(response.items)?response.items:Array.isArray(response.orders)?response.orders:Array.isArray(response.records)?response.records:[];
-@@ -2356,6 +2375,7 @@
+@@ -2356,24 +2375,31 @@
        const root=apPage;
        let ledger=null;
        try{ledger=await fetchJSON('/accounting-ledger/pds/summary');}catch{}
 +      try{apBills=(await fetchJSON('/accounting-ledger/pds/bills')).items||[];}catch(e){billLoadError='Supplier bills could not be loaded.';}
        if(!root?.isConnected)return;
        const drafts=relevant.filter(o=>String(getData(o).status||'draft').toLowerCase()==='draft');
-       const ordered=unpaid.filter(o=>!drafts.includes(o));
-@@ -2373,7 +2393,10 @@
+-      const ordered=unpaid.filter(o=>!drafts.includes(o));
+       metrics=[['Open supplier bills',ledger?.unpaid_supplier_bills??'Unavailable'],
+         ['Supplier balance due',ledger?money(ledger.manual_supplier_balance):'Unavailable'],
+-        ['Unpaid ordered PO value',money(ordered.reduce((sum,o)=>sum+getAmount(o),0))],
++        ['Ordered PO value',money(relevant.filter(o=>!drafts.includes(o)).reduce((sum,o)=>sum+getAmount(o),0))],
+         ['Draft purchase orders',drafts.length]];
+     }
+     const metricHost=el('apMetrics');
+     for(const [label,value] of metrics){const card=document.createElement('div');card.className='card';const t=document.createElement('div');t.className='hint';t.textContent=label;const v=document.createElement('h2');v.textContent=String(value);card.append(t,v);metricHost.append(card);}
++    const filterMonth=platform==='pds'?window.pdsOrderMonthFilter(el('apSearch'),relevant,money,()=>render()):orders=>orders;
+     const render=()=>{
+       const needle=el('apSearch').value.trim().toLowerCase(), host=el('apRows');host.replaceChildren();
+-      const shown=relevant.filter(o=>{const d=getData(o);return [d.vendor,d.supplier,d.po_number,d.status,d.payment_status].some(x=>String(x||'').toLowerCase().includes(needle));});
++      const shown=filterMonth(relevant.filter(o=>{const d=getData(o);return [d.vendor,d.supplier,d.po_number,d.status,d.payment_status,d.desktop_order?.po_number,d.desktop_order?.status,d.desktop_order?.po_date].some(x=>String(x||'').toLowerCase().includes(needle));}));
+       if(!shown.length){host.textContent='No matching purchase orders.';return;}
        for(const item of shown){const d=getData(item),row=document.createElement('div');row.className='card';row.style.marginBottom='10px';const heading=document.createElement('strong');heading.textContent=(d.po_number||'Purchase order')+' — '+(d.vendor||d.supplier||'Supplier not specified');const info=document.createElement('p');info.className='hint';info.textContent='PO value: '+money(getAmount(item))+'  |  Status: '+(d.status||'Not set')+'  |  Payment: '+(d.payment_status||'Not confirmed');row.append(heading,info);
          if(platform==='pds'){
            const bill=document.createElement('button');bill.type='button';bill.className='btn';bill.textContent='Enter supplier bill';
 -          bill.onclick=()=>renderManualAccountingLedger('pds','bills',{supplier:d.vendor||d.supplier||'',po_number:d.po_number||''});row.append(bill);
-+          const links=apBills.filter(b=>d.po_number&&String(b.po_number||'').trim().toUpperCase()===d.po_number.toUpperCase());
++          if(d.desktop_order)window.pdsDesktopOrderTicket(row,d,info,money);
++          const links=apBills.filter(b=>b.po_id ? [d.id,d.desktop_order?.id].includes(b.po_id) :
++            d.po_number && String(b.po_number||'').trim().toUpperCase()===d.po_number.toUpperCase() &&
++            String(b.supplier||'').trim().toLowerCase()===String(d.vendor||d.supplier||'').trim().toLowerCase());
 +          for(const linked of links){const ref=document.createElement('button');ref.className='btn';ref.textContent='Bill '+linked.bill_number+' · '+money(linked.amount);ref.onclick=()=>renderManualAccountingLedger('pds','bills',{editBill:linked});row.append(ref);}
 +          if(billLoadError){const note=document.createElement('small');note.textContent=billLoadError;row.append(note);}
 +          bill.onclick=()=>renderManualAccountingLedger('pds','bills',{po_id:d.id,supplier:d.vendor||d.supplier||'',po_number:d.po_number||''});row.append(bill);

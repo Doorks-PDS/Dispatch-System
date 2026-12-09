@@ -76,22 +76,26 @@ def consume(request,record,session,root):
     cursor=response.get("iteratorID","")
     if remaining<0 or (remaining and (not cursor or not rows)):
         raise ValueError("Invalid invoice iterator")
-    scope=directory.company_scope(record)
-    run=session["ar_run"]
-    with closing(sqlite3.connect(location(request))) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS invoices(scope TEXT, run TEXT, txn TEXT, data TEXT, PRIMARY KEY(scope,run,txn))")
-        db.execute("CREATE TABLE IF NOT EXISTS active(scope TEXT PRIMARY KEY, run TEXT, synced TEXT)")
-        if session["ar_page"]==1:
-            db.execute("DELETE FROM invoices WHERE scope=? AND run NOT IN (SELECT run FROM active WHERE scope=?)",(scope,scope))
-        db.executemany("INSERT OR REPLACE INTO invoices VALUES(?,?,?,?)",[(scope,run,r["txn"],json.dumps(r)) for r in rows if r])
-        if not remaining:
-            db.execute("INSERT OR REPLACE INTO active VALUES(?,?,?)",(scope,run,datetime.now(timezone.utc).isoformat()))
-            db.execute("DELETE FROM invoices WHERE scope=? AND run<>?",(scope,run))
+    store_page(location(request), directory.company_scope(record), session['ar_run'],
+               session['ar_page'], rows, remaining)
     if remaining:
         session.update(stage="ar_ready",ar_cursor=cursor,ar_page=session["ar_page"]+1)
         return "95"
     session["stage"]="verified"
     return "100"
+
+
+def store_page(path, scope, run, page, rows, remaining):
+    """Readers see the last complete run until all pages of the next one arrive."""
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS invoices(scope TEXT, run TEXT, txn TEXT, data TEXT, PRIMARY KEY(scope,run,txn))")
+        db.execute("CREATE TABLE IF NOT EXISTS active(scope TEXT PRIMARY KEY, run TEXT, synced TEXT)")
+        if page==1:
+            db.execute("DELETE FROM invoices WHERE scope=? AND run NOT IN (SELECT run FROM active WHERE scope=?)",(scope,scope))
+        db.executemany("INSERT OR REPLACE INTO invoices VALUES(?,?,?,?)",[(scope,run,r["txn"],json.dumps(r)) for r in rows if r])
+        if not remaining:
+            db.execute("INSERT OR REPLACE INTO active VALUES(?,?,?)",(scope,run,datetime.now(timezone.utc).isoformat()))
+            db.execute("DELETE FROM invoices WHERE scope=? AND run<>?",(scope,run))
 
 
 def tickets(request,record):
