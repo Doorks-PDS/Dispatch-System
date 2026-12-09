@@ -1,13 +1,20 @@
 """Exercise Outlook clipboard representations in the real PDS composer and intake."""
 import base64
+import secrets
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import expect
-from browser_moses_office_662 import FIXTURE_SERVER, run_fixture, sync_playwright
+from browser_moses_office_662 import run_fixture, sync_playwright
 from test_outlook_dispatch import sample_msg
 
-SERVER = FIXTURE_SERVER.replace('uvicorn.run(app,', '''
+login = "paste-" + secrets.token_hex(5)
+password = secrets.token_urlsafe(24)
+pin = str(secrets.randbelow(9000) + 1000)
+SERVER = f"""from main import app
+import uvicorn
+app.state.users_store.create_user(username={login!r},name='Paste Tester',email='qa@example.test',role='office_admin',password={password!r},pin={pin!r},active=True)
+""" + '''
 from app.routers import dispatch_ai
 from types import SimpleNamespace
 import json,os,httpx
@@ -21,13 +28,14 @@ def respond(request):
  return httpx.Response(200,json={'output':[{'content':[{'type':'output_text','text':json.dumps(answer)}]}]})
 dispatch_ai.httpx=SimpleNamespace(AsyncClient=lambda **kw:client(transport=httpx.MockTransport(respond),**kw),HTTPError=httpx.HTTPError)
 os.environ['OPENAI_API_KEY']='local-placeholder'
-uvicorn.run(app,''')
+uvicorn.run(app,host='127.0.0.1',port=int(__import__('sys').argv[1]),log_level='warning')
+'''
 
 def check(base,chrome,screenshots):
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=chrome,args=['--no-sandbox'])
         ctx=browser.new_context(viewport={'width':1440,'height':920});http=ctx.request
-        for path,body in [('login',dict(username='officeqa',password='localtest-only-662')),('login-pin',dict(pin='8341'))]:
+        for path,body in [('login',dict(username=login,password=password)),('login-pin',dict(pin=pin))]:
             assert http.post(base+'/auth/'+path,data=body).ok
         page=ctx.new_page();page.set_default_timeout(7000);page.goto(base+'/ui')
         page.locator('#workspaceMosesBubble').click()
@@ -54,6 +62,11 @@ def check(base,chrome,screenshots):
         intake=page.locator('.pds-office-intake')
         expect(intake.locator('.pds-intake-top #nj_job_number')).to_be_visible()
         intake.get_by_text('Moses · Email or document',exact=True).click()
+        notes=intake.locator('#nj_ai_email')
+        with page.expect_response(lambda r:'/dispatch-ai/extract' in r.url):
+            paste(notes,plain='West lobby needs service.',files=[dict(name='signature.png',type='image/png',data='AA==')]*2)
+        expect(notes).to_have_value('West lobby needs service.')
+        notes.fill('')
         with page.expect_response(lambda r:'/dispatch-ai/extract' in r.url) as resp:
             paste(intake.locator('#nj_ai_email'),html='<div>From: Customer</div><div>Sent: December 4, 2026</div><div>Subject: Repair</div><div>West lobby. Schedule this job for December 4, 2026.</div>')
         assert resp.value.ok and resp.value.json()['fields']['date']==''

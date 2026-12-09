@@ -353,6 +353,11 @@ def _stock_records(path: Path) -> list[dict]:
 
 def _pds_stock_balances(request: Request) -> dict[str, int]:
     balances: dict[str, int] = {}
+    from app.routers.pds_purchase_orders import _receive_events
+    for event in (row for entry in _receive_events(request, "pds") for row in entry.get("allocated_lines") or [entry]):
+        if event.get("warehouse") and event.get("part_id"):
+            ident = event["part_id"]
+            balances[ident] = balances.get(ident, 0) + int(event["quantity"])
     for item in _stock_records(_pds_stock_path(request)):
         try:
             part_id = str(item['part_id'])

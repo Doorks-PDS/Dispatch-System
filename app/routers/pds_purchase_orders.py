@@ -687,6 +687,24 @@ def delete_supplier(supplier_id:str,request:Request):
 from pydantic import Field
 from math import isfinite
 
+from app.services import pds_delivery_lines
+
+
+class DeliveryLine(BaseModel):
+    key: str = Field(pattern=r"^[a-f0-9]{32}$")
+    quantity: float = Field(ge=0, le=1000000, allow_inf_nan=False)
+    backorder: bool = False
+    stock: bool = False
+
+
+class Delivery(BaseModel):
+    request_id: uuid.UUID
+    lines: list[DeliveryLine] = Field(min_length=1, max_length=250)
+    reference: str = Field(default="", max_length=120)
+    slip_id: str = Field(default="", max_length=64)
+    allocate_event: str = Field(default="", max_length=64)
+
+
 class ReceiveInput(BaseModel):
     quantity: float = Field(gt=0, le=1000000)
     reference: str = ""
@@ -760,14 +778,15 @@ def list_receiving(platform:str,request:Request):
                               'Cancelled' if po_status in ('cancelled','canceled','archived') else
                               'Received' if ordered > 0 and received >= ordered else
                               'Partially Received' if received > 0 else 'Pending')
-            result.append({"po_id":po.get("id"),"po_number":po.get("po_number"),
+            lines, legacy = pds_delivery_lines.view(po, events) if platform=="pds" and ordered else ([],0)
+            result.append({"lines":lines,"unallocated_received":legacy,"po_id":po.get("id"),"po_number":po.get("po_number"),
                            "supplier":po.get("vendor") or po.get("supplier"),
                            "job_id":po.get("job_id") or "", "job_number":po.get("work_order_number") or po.get("work_order") or "",
                            "description":po.get("description"),"ordered":ordered,
                            "received":received,"outstanding":max(0,round(ordered-received,4)),
                            "receiving_status":receipt_status,"status":po_status})
         inventory={}
-        for event in events:
+        for event in (row for entry in events for row in ([entry] if entry.get("to_inventory") else entry.get("allocated_lines") or [entry])):
             if not event.get("to_inventory"):continue
             sku=event.get("sku","")
             inventory[sku]=round(inventory.get(sku,0)+float(event["quantity"]),4)
@@ -830,6 +849,63 @@ def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
             _write(orders_path, orders)
         return {"event":event,"received":round(received+payload.quantity,4),
                 "outstanding":max(0,round(ordered-received-payload.quantity,4))}
+
+
+@router.post("/delivery/{po_id}")
+def receive_lines(po_id: str, payload: Delivery, request: Request):
+    path = _receive_context(request, "pds")
+    from app.services.doorks_po_lock import po_write_lock
+    from app.routers import data, receipts
+    with po_write_lock(request, "pds"), _lock:
+        orders = _read(path, [])
+        po = next((o for o in orders if str(o["id"])==po_id), None)
+        if not po:
+            raise HTTPException(404,"PO not found")
+        events = _receive_events(request, "pds")
+        request_id = str(payload.request_id)
+        fingerprint = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+        previous = [e for e in events if e.get("request_id")==request_id]
+        if previous and (previous[0]["po_id"]!=po_id or previous[0].get("delivery_hash")!=fingerprint):
+            raise HTTPException(409,"This delivery was already recorded with different details.")
+        if payload.slip_id:
+            _, index = receipts._paths(request)
+            if not any(r.get("id")==payload.slip_id and r.get("document_type")=="Packing Slip" and
+                       r.get("po_number")==po.get("po_number") and not r.get("deleted_at") for r in receipts._load(index)):
+                raise HTTPException(409,"Select a packing slip saved for this purchase order.")
+        if payload.allocate_event:
+            _office_guard(request)
+            prior = next((e for e in events if e["id"]==payload.allocate_event and e["po_id"]==po_id),None)
+            if not prior or prior.get("line_key") or prior.get("allocated_lines"):
+                if prior and prior.get("allocation_hash")==fingerprint:
+                    return {"duplicate":True}
+                raise HTTPException(409,"This receipt is no longer awaiting allocation.")
+            if prior.get("to_inventory") and any(line.stock for line in payload.lines):
+                raise HTTPException(409,"This older receipt already recorded stock. Allocate quantities without adding stock again.")
+            catalog = {p.get("id"):p for p in data._read_parts_catalog(data._parts_path(request)).get("items",[])}
+            entries=pds_delivery_lines.allocations(po,[e for e in events if e is not prior],payload,catalog)
+            if sum(Decimal(str(e["quantity"])) for e in entries)!=Decimal(str(prior["quantity"])):
+                raise HTTPException(409,"Assign exactly the quantity recorded on the original receipt.")
+            prior.update(slip_id=payload.slip_id or prior.get("slip_id",""),reference=payload.reference.strip() or prior.get("reference",""),allocated_lines=entries,allocation_hash=fingerprint,allocated_by=_actor(request)["name"])
+            _write(_receive_journal(request,"pds",create=True),events)
+            return {"allocated":True}
+        if not previous:
+            if not payload.allocate_event and str(po.get("status","")).lower() in ("cancelled","canceled","archived","rejected","received"):
+                raise HTTPException(409,"This order is closed.")
+            catalog = {p.get("id"):p for p in data._read_parts_catalog(data._parts_path(request)).get("items",[])}
+            items = pds_delivery_lines.allocations(po, events, payload, catalog)
+            if any(i["warehouse"] for i in items):
+                data._pds_stock_office(request)
+            for row in items:
+                events.append(dict(row, id=uuid.uuid4().hex, request_id=request_id, delivery_hash=fingerprint,
+                                   po_id=po_id, po_number=po["po_number"], supplier=po.get("vendor",""),
+                                   created_at=datetime.now(timezone.utc).isoformat(), created_by=_actor(request)["name"],
+                                   reference=payload.reference.strip(), slip_id=payload.slip_id))
+            _write(_receive_journal(request,"pds",create=True),events)
+        received=sum(Decimal(str(e["quantity"])) for e in events if e["po_id"]==po_id)
+        if received>=Decimal(str(_receive_qty(po))) and po.get("status")!="Received":
+            po.update(status="Received",received_status="Received",updated_at=datetime.now(timezone.utc).isoformat())
+            _write(path,orders)
+        return {"received":float(received),"duplicate":bool(previous)}
 
 
 # Phase 2R-H — AI draft only. Never creates/updates a purchase order automatically.
@@ -1484,3 +1560,38 @@ def status_service_vendor(vendor_id:str,payload:dict,request:Request):
                 row['active']=payload['active'];row['updated_at']=datetime.now(timezone.utc).isoformat();_write(path,records)
                 return {'item':row}
     raise HTTPException(404,'Vendor not found')
+
+class EditorCopy(BaseModel):
+    version: str = Field(default="", max_length=32)
+    content: dict | None = None
+
+
+def _editor_path(request, context):
+    _guard(request)
+    owner = _actor(request)["id"]
+    if len(context)>500:
+        raise HTTPException(422,"Invalid editor context")
+    key = hashlib.sha256(json.dumps([owner,context]).encode()).hexdigest()
+    return Path(request.app.state.data_dir)/"pds_editor_drafts"/(key+".json")
+
+
+@router.get("/editor-drafts/{context}")
+def get_editor_copy(context:str,request:Request):
+    return _read(_editor_path(request,context),{})
+
+
+@router.put("/editor-drafts/{context}")
+def save_editor_copy(context:str,payload:EditorCopy,request:Request):
+    from app.services.file_transaction import file_transaction
+    path=_editor_path(request,context)
+    if len(json.dumps(payload.content))>500000:
+        raise HTTPException(422,"Draft is too large.")
+    with file_transaction(path):
+        if _read(path,{}).get("version","")!=payload.version:
+            raise HTTPException(409,"This draft changed in another editor. Keep this editor open and review the other copy.")
+        if payload.content is None:
+            path.unlink(missing_ok=True)
+            return {}
+        copy=dict(content=payload.content,version=uuid.uuid4().hex)
+        _write(path,copy)
+        return copy

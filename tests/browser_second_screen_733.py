@@ -35,6 +35,18 @@ def check(base, chrome, screenshots):
         page.set_viewport_size({'width':390,'height':844})
         expect(pane).to_be_hidden()
         expect(page.locator('.second-handle')).to_be_hidden()
+        page.locator('#doc_cancel').click()
+        dialog=page.get_by_role('dialog')
+        dialog.get_by_role('button',name='Keep editing').click()
+        expect(body).to_have_value('Unsaved invoice example')
+        page.locator('#doc_cancel').click()
+        dialog.get_by_role('button',name='Save draft').click()
+        expect(body).to_have_count(0)
+        page.set_viewport_size({'width':1280,'height':900})
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#doc_new_button').click()
+        expect(page.locator('#doc_work')).to_have_value('Unsaved invoice example')
+        assert not ctx.request.get(base+'/documents?type=invoice').json()['items']
         browser.close()
 
 

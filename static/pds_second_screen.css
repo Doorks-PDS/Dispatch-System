@@ -26,3 +26,13 @@ body.second-active #pdsSidebar .panel-bd{padding:8px}
 .second-screen>header .btn{padding:5px 8px;min-height:32px}
 .second-screen>header strong{font-size:.9rem}
 .second-handle{font-size:17px;line-height:1;letter-spacing:-1px;padding:8px 4px!important}
+body.second-active #pdsSidebar .navbtn small{display:none!important}
+body.second-active #pdsSidebar .navbtn{width:100%;min-height:38px;align-items:center;justify-content:space-between}
+body.second-active #pdsSidebar .navbtn[style*="display: none"],body.second-active #pdsSidebar .navbtn[style*="display:none"],body.second-active #pdsSidebar .navbtn[hidden]{display:none!important}
+.second-screen .panel-icon{min-width:33px;font-size:18px;line-height:1}
+.pds-delivery label,.pds-delivery table{display:block;margin:.5rem 0}
+.pds-delivery table{display:table;width:100%;border-collapse:collapse}
+.pds-delivery td,.pds-delivery th{padding:.4rem;text-align:left;border-bottom:1px solid #ddd}
+.pds-delivery input[type=number]{width:6em}
+.pds-exit-dialog{border:1px solid #ccd3d7;border-radius:12px;padding:20px}
+.pds-exit-dialog button,.pds-delivery button{margin:4px}

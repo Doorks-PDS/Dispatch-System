@@ -351,3 +351,13 @@ def qbo_master_link_coverage(request: Request):
 
 
 router.include_router(desktop_router)
+
+class POReviewVisibility(BaseModel):
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    excluded: StrictBool
+
+
+@router.put('/purchase-orders/{number}/review-visibility')
+def po_review_visibility(number:str, payload:POReviewVisibility,request:Request):
+    from app.services.pds_quickbooks_purchase_orders import set_review_exclusion
+    return set_review_exclusion(request,number,payload.fingerprint,payload.excluded)

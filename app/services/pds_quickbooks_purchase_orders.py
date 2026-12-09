@@ -161,13 +161,40 @@ def _rows(request, *, handoffs=None):
     return result
 
 
+def review_exclusions(request):
+    return Path(request.app.state.data_dir) / "pds_qb_po_review_exclusions.json"
+
+
+def set_review_exclusion(request, number, fingerprint, excluded):
+    from app.services import pds_desktop_posting as posting
+    qb._admin(request, mutation=True)
+    current = _rows(request).get(number)
+    if not current or current["fingerprint"] != fingerprint:
+        raise HTTPException(409,"The purchase order changed. Refresh its review.")
+    order = next((p for p in _source(request) if p.get("po_number")==number), {})
+    if excluded and (qb._money(order.get("total")) != 0 or current["ready"] or
+            qb._load(posting.journal(request))["items"].get("supplier_po:"+number,{}).get("state") in ("queued","issued","uncertain")):
+        raise HTTPException(409,"Only a zero-total PO without a pending Desktop transaction can be set aside.")
+    path = review_exclusions(request)
+    with qb._lock(path):
+        ledger=qb._load(path)
+        if excluded:
+            ledger["items"][number]={"fingerprint":fingerprint,"by":request.state.auth_user["id"],"at":datetime.now(timezone.utc).isoformat()}
+        else:
+            ledger["items"].pop(number,None)
+        qb._save(path,ledger)
+    return {"excluded":excluded}
+
+
 def preview(request):
     qb._admin(request)
     rows = _rows(request)
     ledger = qb._load(_path(request))['items']
     from app.services import pds_desktop_numbers as desktop
+    excluded = qb._load(review_exclusions(request))["items"]
     refs = desktop.scoped_refs(request)
     for number, row in rows.items():
+        row['review_excluded'] = excluded.get(number,{}).get('fingerprint')==row['fingerprint']
         link = refs.get('supplier_po:'+number)
         if link:
             row['quickbooks_number'] = link['quickbooks_number']

@@ -14,7 +14,7 @@ class Employees:
 
 class Users:
     def list_users(self):
-        return []
+        return [{"id":"login1","name":"Demo Technician","role":"tech","active":True}]
 
 
 def test_van_stock_http_transfer_reconcile_and_permissions(tmp_path, monkeypatch):

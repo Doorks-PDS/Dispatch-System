@@ -22,9 +22,11 @@
   const choose=button('Menu',()=>{menu.hidden=Boolean(frame)&&!menu.hidden;if(!menu.hidden)build();choose.setAttribute('aria-expanded',String(!menu.hidden));});
   const wide=button('Expand',()=>resize(!root.classList.contains('wide')));
   const close=button('Collapse',()=>hide());
+  function icon(b,glyph,label){b.textContent=glyph;b.setAttribute('aria-label',label);b.title=label;b.classList.add('panel-icon');}
+  icon(choose,'☰','Menu');icon(close,'×','Collapse');
   bar.append(choose,heading,wide,close);root.append(bar,menu);document.body.append(root,open);
   let frame,context,reference,selector='',profile='',allowed=false,checked='';
-  function resize(on){root.classList.toggle('wide',on);document.body.classList.toggle('second-wide',on&&!root.hidden);wide.textContent=on?'Split view':'Expand';}
+  function resize(on){root.classList.toggle('wide',on);document.body.classList.toggle('second-wide',on&&!root.hidden);icon(wide,on?'⊡':'⛶',on?'Split view':'Expand');}
   function hide(){root.hidden=true;document.body.classList.remove('second-active','second-wide');open.setAttribute('aria-expanded','false');}
   function show(){root.hidden=false;document.body.classList.add('second-active');resize(root.classList.contains('wide'));open.setAttribute('aria-expanded','true');}
   function hideFrame(){frame?.remove();frame=null;selector='';heading.textContent='Workspace tools';resize(false);}
