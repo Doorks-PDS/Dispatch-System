@@ -308,5 +308,5 @@
     }
     if (scheduled) return; scheduled=true; requestAnimationFrame(() => { scheduled=false; syncContext(); });
   }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['data-platform','hidden']});
-  window.MosesOffice613={attach,markTicket,jobContext,taskJobContext,quickJobContext,scopeToken,appendDraftCard,appendWorkPlan,appendJobProposal,openDraft,openPlan,openJobProposal,openSavedWork,isAdmin,api,node,button,status,dialog};
+  window.MosesOffice613={attach,markTicket,jobContext,taskJobContext,quickJobContext,scopeToken,canUseOfficePanel:()=>isPds()&&['office','office_admin'].includes(bridge.role?.()),appendDraftCard,appendWorkPlan,appendJobProposal,openDraft,openPlan,openJobProposal,openSavedWork,isAdmin,api,node,button,status,dialog};
 }());

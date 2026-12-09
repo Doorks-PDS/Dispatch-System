@@ -2,13 +2,13 @@
 All payment records are manual/unverified; no bank settlement claims.
 """
 from __future__ import annotations
-import json, os, uuid, re, shutil
+import json, os, uuid, re, shutil, tempfile
 from fastapi.responses import FileResponse
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from threading import RLock
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, File, Form, UploadFile
 from pydantic import BaseModel
 from app.services.pds_supplier_archive import write_guard, validate_references
 
@@ -61,6 +61,8 @@ def normalize(kind,data):
         if not str(data.get('supplier','')).strip(): raise HTTPException(422,'Supplier required')
         if not str(data.get('bill_number','')).strip(): raise HTTPException(422,'Bill number required')
         data['amount']=str(money(data.get('amount',0),'bill amount'))
+        if data.get('freight'):
+            data['freight']=str(money(data['freight'],'freight'))
         data['status']=str(data.get('status') or 'Open')
         if data['status'] not in ('Open','On Hold','Voided'):raise HTTPException(422,'Invalid bill status')
     else:
@@ -151,9 +153,15 @@ def create(platform:str,kind:str,request:Request,payload:Payload):
 def _create(platform, kind, request, data, *, original=None):
     guard(request,platform)
     if kind not in KINDS:raise HTTPException(404,'Unknown collection')
-    protected = {"id", "original_filename", "has_original", "created_at", "created_by","created_by_id"}
+    protected = {"id", "original_filename", "has_original","cost_history", "created_at", "created_by","created_by_id"}
     record=normalize(kind,{k:v for k,v in data.items() if k not in protected})
     with write_guard(request,platform), LOCK:
+        if platform=='pds' and kind=='bills' and record.get("po_id"):
+            from app.routers import pds_purchase_orders
+            po_path,_=pds_purchase_orders._paths(request,create=False)
+            order=next((r for r in load(po_path) if r.get("id")==record["po_id"]),None)
+            if not order or record.get("po_number")!=order.get("po_number"):
+                raise HTTPException(409,"The selected purchase order changed. Reopen it before saving this bill.")
         if platform=='pds':validate_references(request,record,platform=platform)
         p=path(request,platform,kind);items=load(p)
         if kind == 'payments':
@@ -176,6 +184,27 @@ def _create(platform, kind, request, data, *, original=None):
             write(p,items + [record])
     return {'item':record}
 
+@router.post("/pds/bills/upload")
+async def upload_bill(request: Request, data: str = Form(...), file: UploadFile = File(...)):
+    guard(request,"pds")
+    try:
+        fields = json.loads(data)
+    except ValueError:
+        raise HTTPException(422,"Invalid bill details")
+    if not isinstance(fields,dict):
+        raise HTTPException(422,"Invalid bill details")
+    name = Path(file.filename or "").name
+    if Path(name).suffix.lower() not in {".jpg",".jpeg",".png",".webp",".pdf",".heic"}:
+        raise HTTPException(422,"Choose a bill image or PDF")
+    raw = await file.read(16*1024*1024+1)
+    if not raw or len(raw)>16*1024*1024:
+        raise HTTPException(422,"Choose a nonempty bill up to 16 MB")
+    with tempfile.TemporaryDirectory() as directory:
+        folder=Path(directory)
+        (folder/"original").write_bytes(raw)
+        return _create("pds","bills",request,fields,original=({"name":name},folder))
+
+
 @router.patch('/{platform}/bills/{record_id}')
 def update_bill(platform:str,record_id:str,request:Request,payload:Payload):
     guard(request,platform)
@@ -184,7 +213,7 @@ def update_bill(platform:str,record_id:str,request:Request,payload:Payload):
         for index,item in enumerate(items):
             if item['id']==record_id:
                 merged={**item,**{k:v for k,v in payload.data.items() if k not in
-                                 {'id','original_filename','has_original','created_by','created_by_id','created_at'}}};normalized=normalize('bills',merged)
+                                 {'id','original_filename','has_original','cost_history','created_by','created_by_id','created_at'}}};normalized=normalize('bills',merged)
                 if platform=='pds':validate_references(request,normalized,platform=platform)
                 # Existing payments are immutable manual records. Do not let edits silently
                 # invalidate their supplier/bill allocation or duplicate another bill.
@@ -205,6 +234,9 @@ def update_bill(platform:str,record_id:str,request:Request,payload:Payload):
                     raise HTTPException(409, 'Cannot void a bill with allocated payments')
                 if Decimal(str(normalized['amount']))<paid:
                     raise HTTPException(409, 'Bill amount cannot be lower than allocated payments')
+                changes={k:{"before":item.get(k,""),"after":normalized.get(k,"")} for k in ("amount","freight","po_number") if str(item.get(k,""))!=str(normalized.get(k,""))}
+                if changes:
+                    normalized.setdefault("cost_history",[]).append({"at":datetime.now(timezone.utc).isoformat(),"by":request.state.auth_user.get("name") or request.state.auth_user.get("id"),"changes":changes})
                 normalized['id']=item['id'];normalized['created_at']=item['created_at'];normalized['created_by']=item['created_by']
                 normalized['updated_at']=datetime.now(timezone.utc).isoformat();items[index]=normalized;write(p,items)
                 return {'item':normalized}

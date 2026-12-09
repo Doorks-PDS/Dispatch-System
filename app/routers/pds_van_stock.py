@@ -281,7 +281,7 @@ def _view(request: Request):
         recorded = part_id in warehouse
         count = warehouse.get(part_id)
         catalog.append({'id': part_id, 'part_number': part.get('part_number', ''), 'description': part.get('description', ''),
-                        'warehouse': count, 'stock_recorded': recorded, 'van_total': van_totals.get(part_id, 0),
+                        'supplier':part.get('supplier',''), 'warehouse': count, 'stock_recorded': recorded, 'van_total': van_totals.get(part_id, 0),
                         'total_tracked': (count if recorded else 0) + van_totals.get(part_id, 0),
                         'minimum': threshold,
                         'image_url': part.get('image_url', ''), 'product_url': part.get('product_url', ''),

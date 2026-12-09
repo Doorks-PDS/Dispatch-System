@@ -54,18 +54,18 @@
     function route(){
       if(frame!==target||selector!==id)return;
       const doc=target.contentDocument,nav=doc?.getElementById(id);
-      if(!doc||!nav||!target.contentWindow.MosesOffice613?.isAdmin()){
+      if(!doc||!nav||!target.contentWindow.MosesOffice613?.canUseOfficePanel()){
         if(++retries<160)setTimeout(route,125);else{heading.textContent='Unable to open workspace';menu.hidden=false;build();}return;
       }
       nav.click();
     }route();
   }
-  function toggle(){if(!root.hidden){hide();return;}show();menu.hidden=!!frame;if(!menu.hidden)build();choose.setAttribute('aria-expanded',String(!menu.hidden));}
+  function toggle(){if(!root.hidden){hide();return;}show();menu.hidden=!!context&&!!frame;if(!menu.hidden)build();choose.setAttribute('aria-expanded',String(!menu.hidden));}
   function sync(){
     const token=window.MosesOffice613?.scopeToken()||'';
-    if(!window.MosesOffice613?.isAdmin()){if(profile||frame){hide();hideFrame();}profile=checked='';allowed=false;context=null;open.hidden=true;return;}
+    if(!window.MosesOffice613?.canUseOfficePanel()){if(profile||frame){hide();hideFrame();}profile=checked='';allowed=false;context=null;open.hidden=true;return;}
     if(profile!==token){hide();hideFrame();context=null;profile=token;allowed=false;checked='';}
-    if(checked!==token){checked=token;fetch('/auth/me').then(r=>r.json()).then(r=>{if(profile===token)allowed=r.active_platform==='pds'&&r.user?.role==='office_admin'&&r.user?.name?.trim().toLowerCase()==='jason brewster';}).catch(()=>{checked='';});}
+    if(checked!==token){checked=token;fetch('/auth/me').then(r=>r.json()).then(r=>{if(profile===token)allowed=r.active_platform==='pds'&&['office','office_admin'].includes(r.user?.role);}).catch(()=>{checked='';});}
     if(!allowed)return;
     if(!desktop.matches){hide();open.hidden=true;return;}
     const editor=[...document.querySelectorAll('.overlay,#upoEditor')].filter(n=>n.getClientRects().length&&(n.querySelector('#doc_type')||n.id==='upoEditor')).at(-1);

@@ -1,4 +1,4 @@
-window.pdsDelivery = function(card, order, actor, reload, fetchJSON, prior=null) {
+window.pdsDelivery = function(card, order, actor, reload, fetchJSON, prior=null, scanned=null) {
   const make=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
   const form=make('form'), title=make('h4',prior?'Identify parts for '+prior.quantity+' previously received units':'Receive delivery'), status=make('p');
   form.className='pds-delivery';status.setAttribute('role','status');form.append(title);
@@ -14,7 +14,10 @@ window.pdsDelivery = function(card, order, actor, reload, fetchJSON, prior=null)
     const back=input('checkbox','Back ordered');back.checked=row.backorder&&row.remaining>0;back.disabled=!row.remaining;
     back.onchange=()=>{if(back.checked&&+qty.value===row.remaining)qty.value=0;};
     const stock=input('checkbox','Add to warehouse');stock.disabled=Boolean(prior?.to_inventory)||!row.part_id||!['office','office_admin'].includes(actor?.role);
-    inputs.push({row,qty,back,stock});
+    const line={row,qty,back,stock,catalogId:row.part_id||''};
+    stock.checked=!stock.disabled;
+    if(!row.part_id&&['office','office_admin'].includes(actor?.role))window.pdsPickReceiptPart(tr.cells[0],fetchJSON,id=>{line.catalogId=id;stock.disabled=!id||Boolean(prior?.to_inventory);stock.checked=!stock.disabled;});
+    inputs.push(line);
   }
   const scroller=make('div');scroller.style.overflowX='auto';scroller.append(table);form.append(scroller);
   function field(label,type){const wrap=make('label',label),el=make('input');el.type=type;wrap.append(el);form.append(wrap);return el;}
@@ -24,16 +27,12 @@ window.pdsDelivery = function(card, order, actor, reload, fetchJSON, prior=null)
   for(const btn of [scan,save,cancel])btn.className='btn';save.classList.add('btn-orange');
   const id=crypto.randomUUID();let slipId='',busy=false;
   file.onchange=()=>{slipId='';scan.disabled=!file.files.length;};
-  scan.onclick=async()=>{
-    const selected=file.files[0];if(!selected)return;
-    scan.disabled=save.disabled=true;
-    try{
-      const fd=new FormData();fd.append('file',selected);const res=await fetchJSON('/receipts/extract',{method:'POST',body:fd});
-      if(file.files[0]!==selected)return;
+  function applySlip(res){
+      for(const {qty} of inputs)qty.value=0;
       const lines=res.fields?.shipment_lines||[];
       if(!lines.length)throw Error(res.message||'No shipped quantities found. Enter them from the slip.');
-      if(res.fields.po_number && res.fields.po_number.trim().toLowerCase()!==order.po_number.toLowerCase())throw Error('The slip shows another PO number. Review the file.');
-      const key=v=>String(v||'').trim().toLowerCase();let matched=0;
+      if(res.fields.po_number && res.fields.po_number.toUpperCase().replace(/[^A-Z0-9]/g,'')!==order.po_number.toUpperCase().replace(/[^A-Z0-9]/g,''))throw Error('The slip shows another PO number. Review the file.');
+      const key=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]/g,'');let matched=0;
       for(const {qty,back,row} of inputs){
         const matches=lines.filter(l=>key(l.sku)===key(row.sku)&&key(l.sku));
         qty.value=0;
@@ -43,6 +42,14 @@ window.pdsDelivery = function(card, order, actor, reload, fetchJSON, prior=null)
       }
       reference.value ||= res.fields.receipt_number||'';
       status.textContent=matched+' of '+lines.length+' slip lines matched. Check quantities before confirming.';
+  }
+  scan.onclick=async()=>{
+    const selected=file.files[0];if(!selected)return;
+    scan.disabled=save.disabled=true;
+    try{
+      const fd=new FormData();fd.append('file',selected);const res=await fetchJSON('/receipts/extract',{method:'POST',body:fd});
+      if(file.files[0]!==selected)return;
+      applySlip(res);
     }catch(e){status.textContent=e.message;}finally{scan.disabled=!file.files.length;save.disabled=false;}
   };
   cancel.onclick=reload;
@@ -53,9 +60,10 @@ window.pdsDelivery = function(card, order, actor, reload, fetchJSON, prior=null)
         const fd=new FormData();for(const [key,value] of Object.entries({file:file.files[0],date:new Date().toLocaleDateString('en-CA'),employee:actor.name||actor.username,vendor:order.supplier,document_type:'Packing Slip',po_number:order.po_number,job_number:order.job_number||'',amount:0,receipt_number:reference.value}))fd.append(key,value);
         slipId=(await fetchJSON('/receipts',{method:'POST',body:fd})).item.id;
       }
-      const lines=inputs.map(({row,qty,back,stock})=>({key:row.key,quantity:Number(qty.value),backorder:back.checked,stock:stock.checked&&!stock.disabled}));
+      const lines=inputs.map(({row,qty,back,stock,catalogId})=>({catalog_id:catalogId,key:row.key,quantity:Number(qty.value),backorder:back.checked,stock:stock.checked&&!stock.disabled}));
       await fetchJSON('/pds-purchase-orders/delivery/'+encodeURIComponent(order.po_id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:id,allocate_event:prior?.id||'',lines,reference:reference.value,slip_id:slipId})});await reload();
     }catch(e){status.textContent=e.message;}finally{busy=false;save.disabled=cancel.disabled=false;}
   };
   if(prior){reference.value=prior.reference||'';save.textContent='Save allocation';}form.append(scan,save,cancel,status);card.append(form);
+  if(scanned){const transfer=new DataTransfer();transfer.items.add(scanned.file);file.files=transfer.files;file.onchange();try{applySlip(scanned.result);}catch(e){status.textContent=e.message;}}
 };

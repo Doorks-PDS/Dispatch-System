@@ -542,6 +542,9 @@ def update_order(record_id: str, payload: POInput, request: Request):
                         raise HTTPException(409, 'Use the receiving workflow to verify all ordered quantities')
                 if cleaned.get("job_id") and cleaned["status"] == "Ordered" and (item.get("status") != "Ordered" or cleaned["job_id"] != item.get("job_id")):
                     item["dispatch_order_pending"] = True
+                changes={key:{"before":item.get(key),"after":cleaned[key]} for key in ("shipping","tax","subtotal","total") if key in cleaned and str(item.get(key) or "0")!=str(cleaned[key] or "0")}
+                if changes:
+                    item.setdefault("cost_history",[]).append({"at":datetime.now(timezone.utc).isoformat(),"by":_actor(request)["name"],"changes":changes})
                 item.update(cleaned)
                 actor = _actor(request)
                 item['updated_at'] = datetime.now(timezone.utc).isoformat()
@@ -691,6 +694,7 @@ from app.services import pds_delivery_lines
 
 
 class DeliveryLine(BaseModel):
+    catalog_id: str = Field(default="", max_length=160)
     key: str = Field(pattern=r"^[a-f0-9]{32}$")
     quantity: float = Field(ge=0, le=1000000, allow_inf_nan=False)
     backorder: bool = False
@@ -769,6 +773,8 @@ def list_receiving(platform:str,request:Request):
             key=event["po_id"]
             totals[key]=totals.get(key,0)+float(event["quantity"])
         result=[]
+        catalog=pds_delivery_lines.stock_catalog(request) if platform=="pds" else {}
+        index=pds_delivery_lines.number_index(catalog)
         for po in orders:
             try:ordered=_receive_qty(po,line_quantities=platform=="pds")
             except HTTPException:ordered=0
@@ -779,7 +785,9 @@ def list_receiving(platform:str,request:Request):
                               'Received' if ordered > 0 and received >= ordered else
                               'Partially Received' if received > 0 else 'Pending')
             lines, legacy = pds_delivery_lines.view(po, events) if platform=="pds" and ordered else ([],0)
-            result.append({"lines":lines,"unallocated_received":legacy,"po_id":po.get("id"),"po_number":po.get("po_number"),
+            for row in lines:
+                row["part_id"]=pds_delivery_lines.resolve_part(row,catalog,index)
+            result.append({"cost_history":po.get("cost_history",[]),"lines":lines,"unallocated_received":legacy,"po_id":po.get("id"),"po_number":po.get("po_number"),
                            "supplier":po.get("vendor") or po.get("supplier"),
                            "job_id":po.get("job_id") or "", "job_number":po.get("work_order_number") or po.get("work_order") or "",
                            "description":po.get("description"),"ordered":ordered,
@@ -851,6 +859,37 @@ def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
                 "outstanding":max(0,round(ordered-received-payload.quantity,4))}
 
 
+class ReceiptStockLink(BaseModel):
+    line_key: str
+    part_id: str = Field(min_length=1,max_length=160)
+
+
+@router.post("/receipt-stock/{event_id}")
+def stock_previous_receipt(event_id: str, payload: ReceiptStockLink, request: Request):
+    _receive_context(request,"pds")
+    from app.routers import data
+    from app.services.doorks_po_lock import po_write_lock
+    data._pds_stock_office(request)
+    with po_write_lock(request,"pds"), _lock:
+        events=_receive_events(request,"pds")
+        event=next((e for e in events if e.get("id")==event_id),None)
+        if not event:
+            raise HTTPException(404,"Receipt not found")
+        rows=event.get("allocated_lines") or [event]
+        row=next((r for r in rows if r.get("line_key") and r["line_key"]==payload.line_key),None)
+        if not row or not float(row["quantity"]).is_integer() or row["quantity"]<=0:
+            raise HTTPException(409,"Identify the received part and its whole quantity first")
+        if row.get("warehouse") and row.get("part_id")==payload.part_id:
+            return {"duplicate":True}
+        if row.get("warehouse") or row.get("to_inventory") or event.get("to_inventory"):
+            raise HTTPException(409,"This receipt was already assigned to stock")
+        if payload.part_id not in pds_delivery_lines.stock_catalog(request):
+            raise HTTPException(409,"Select an active part from the Parts List")
+        row.update(part_id=payload.part_id,warehouse=True,to_inventory=True,stocked_by=_actor(request)["name"],stocked_at=datetime.now(timezone.utc).isoformat())
+        _write(_receive_journal(request,"pds",create=True),events)
+        return {"stocked":row["quantity"]}
+
+
 @router.post("/delivery/{po_id}")
 def receive_lines(po_id: str, payload: Delivery, request: Request):
     path = _receive_context(request, "pds")
@@ -863,7 +902,8 @@ def receive_lines(po_id: str, payload: Delivery, request: Request):
             raise HTTPException(404,"PO not found")
         events = _receive_events(request, "pds")
         request_id = str(payload.request_id)
-        fingerprint = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
+        empty_links={i:{"catalog_id"} for i,line in enumerate(payload.lines) if not line.catalog_id}
+        fingerprint = hashlib.sha256(payload.model_dump_json(exclude={"lines":empty_links}).encode()).hexdigest()
         previous = [e for e in events if e.get("request_id")==request_id]
         if previous and (previous[0]["po_id"]!=po_id or previous[0].get("delivery_hash")!=fingerprint):
             raise HTTPException(409,"This delivery was already recorded with different details.")
@@ -881,7 +921,7 @@ def receive_lines(po_id: str, payload: Delivery, request: Request):
                 raise HTTPException(409,"This receipt is no longer awaiting allocation.")
             if prior.get("to_inventory") and any(line.stock for line in payload.lines):
                 raise HTTPException(409,"This older receipt already recorded stock. Allocate quantities without adding stock again.")
-            catalog = {p.get("id"):p for p in data._read_parts_catalog(data._parts_path(request)).get("items",[])}
+            catalog = pds_delivery_lines.stock_catalog(request)
             entries=pds_delivery_lines.allocations(po,[e for e in events if e is not prior],payload,catalog)
             if sum(Decimal(str(e["quantity"])) for e in entries)!=Decimal(str(prior["quantity"])):
                 raise HTTPException(409,"Assign exactly the quantity recorded on the original receipt.")
@@ -891,7 +931,7 @@ def receive_lines(po_id: str, payload: Delivery, request: Request):
         if not previous:
             if not payload.allocate_event and str(po.get("status","")).lower() in ("cancelled","canceled","archived","rejected","received"):
                 raise HTTPException(409,"This order is closed.")
-            catalog = {p.get("id"):p for p in data._read_parts_catalog(data._parts_path(request)).get("items",[])}
+            catalog = pds_delivery_lines.stock_catalog(request)
             items = pds_delivery_lines.allocations(po, events, payload, catalog)
             if any(i["warehouse"] for i in items):
                 data._pds_stock_office(request)
