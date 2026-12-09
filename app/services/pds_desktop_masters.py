@@ -585,7 +585,11 @@ def transmit(request, record, session):
     if stage.startswith("master_check"):
         for i, (typ, name, role) in enumerate(probes(row)):
             query = ET.SubElement(msgs, typ + "QueryRq", requestID=f"{row['id']}-{i}")
-            if role:
+            if role and name.isdigit():
+                put(query, "ActiveStatus", "ActiveOnly")
+                for field in ("ListID", "FullName", "AccountNumber", "AccountType", "IsActive"):
+                    put(query, "IncludeRetElement", field)
+            elif role:
                 put(query, "FullName", name)
             else:
                 put(query, "MaxReturned", 15)
@@ -719,7 +723,10 @@ def consume(request, record, session, response, hresult):
                             "A similar or inactive Desktop name exists. Review and link the existing record."
                         )
                 else:
-                    acc = rs.find("AccountRet")
+                    candidates = rs.findall("AccountRet")
+                    if name.isdigit():
+                        candidates = [item for item in candidates if item.findtext("AccountNumber") == name]
+                    acc = candidates[0] if len(candidates) == 1 else None
                     allowed = (
                         {"Income", "OtherIncome"}
                         if role == "income"
@@ -728,15 +735,13 @@ def consume(request, record, session, response, hresult):
                     if row["entity"] == "ItemInventory" and role in ("expense", "asset"):
                         allowed = {"CostOfGoodsSold"} if role == "expense" else {"OtherCurrentAsset"}
                     if (
-                        len(rs) != 1
-                        or acc is None
+                        acc is None
                         or acc.findtext("AccountType") not in allowed
                         or acc.findtext("IsActive", "true").lower() != "true"
-                        or (acc.findtext("FullName") or acc.findtext("Name") or "").casefold()
-                        != name.casefold()
+                        or (not name.isdigit() and (acc.findtext("FullName") or acc.findtext("Name") or "").casefold() != name.casefold())
                         or not acc.findtext("ListID")
                     ):
-                        raise ValueError(f"Verify the active {role} account and its exact full name.")
+                        raise ValueError(f"Verify the active {role} account number or exact full name.")
                     ids[role] = acc.findtext("ListID")
             row["account_ids"] = ids
             session["stage"] = "master_add_ready"

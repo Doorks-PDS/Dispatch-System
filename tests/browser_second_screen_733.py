@@ -7,12 +7,18 @@ from browser_moses_office_662 import run_fixture
 def check(base, chrome, screenshots):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=chrome, args=['--no-sandbox'])
-        ctx = browser.new_context(viewport={'width':1440, 'height':900})
+        ctx = browser.new_context(viewport={'width':1280, 'height':900})
         for route, payload in [('login', {'username':'documentqa','password':TEST_PASSWORD}), ('login-pin', {'pin':TEST_PIN})]:
             assert ctx.request.post(base+'/auth/'+route, data=payload).ok
         page = ctx.new_page()
         page.goto(base+'/ui')
         page.locator('#navEstimateInvoice').evaluate('b=>b.click()')
+        page.locator('.second-handle').click()
+        pane = page.locator('.second-screen')
+        pane.get_by_role('button',name='Menu',exact=True).click()
+        expect(pane.get_by_role('button',name='Job Flow',exact=True)).to_be_visible()
+        assert pane.bounding_box()['width'] <= 320
+        pane.get_by_role('button',name='Collapse',exact=True).click()
         open_blank_document(page,'invoice')
         frame = page.frame_locator('#pdsSecondFrame')
         expect(frame.locator('#workspaceTitle')).to_have_text('All Jobs',timeout=20000)

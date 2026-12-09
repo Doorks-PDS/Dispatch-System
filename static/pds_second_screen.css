@@ -1,8 +1,8 @@
 .second-screen[hidden],.second-handle[hidden]{display:none!important}
 .second-handle{position:fixed;right:0;top:48%;z-index:2147483000;padding:.55rem!important;border-radius:10px 0 0 10px!important;color:#803e0b!important}
 .second-active>.second-handle{display:none}
-body{--second-width:clamp(390px,38vw,740px)}
-body.second-wide{--second-width:min(100vw,1120px)}
+body{--second-width:clamp(285px,23vw,370px)}
+body.second-wide{--second-width:min(52vw,820px)}
 .second-screen{position:fixed;z-index:2147483001;inset:0 0 0 auto;width:var(--second-width);max-width:100%;background:#fff;border-left:1px solid #bdc9cf;box-shadow:-3px 0 14px #17323825;display:flex;flex-direction:column}
 .second-screen>header{display:flex;align-items:center;gap:6px;padding:8px;background:#f3f7f6;border-bottom:1px solid #cddbd9}.second-screen>header strong{flex:1;overflow:hidden;text-overflow:ellipsis}
 .second-screen>nav{overflow:auto;padding:12px;position:absolute;inset:52px 0 0;background:white;z-index:1}.second-screen>nav button{margin:3px}.second-screen>nav[hidden]{display:none}
@@ -19,3 +19,10 @@ body.second-active .pds-po-workspace{grid-template-columns:minmax(0,1fr)!importa
 .pds-secondary .drawer{width:100%!important;max-width:100%!important}
 
 body.second-active #upoEditor.pds-compact-po{right:var(--second-width)!important;max-width:calc(100vw - var(--second-width))!important}
+
+body.second-active main.layout{margin-left:0!important;margin-right:var(--second-width)!important;max-width:none!important;grid-template-columns:clamp(160px,15vw,220px) minmax(0,1fr)!important;gap:8px!important;padding-inline:8px!important;box-sizing:border-box}
+body.second-active #pdsSidebar .navbtn{min-height:40px;padding:6px 9px;gap:5px;flex-wrap:wrap}
+body.second-active #pdsSidebar .panel-bd{padding:8px}
+.second-screen>header .btn{padding:5px 8px;min-height:32px}
+.second-screen>header strong{font-size:.9rem}
+.second-handle{font-size:17px;line-height:1;letter-spacing:-1px;padding:8px 4px!important}

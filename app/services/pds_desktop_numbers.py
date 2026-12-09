@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 from xml.etree import ElementTree as ET
 import hashlib
 import json
@@ -137,7 +137,7 @@ def query(session):
         ET.SubElement(dates, 'ToTxnDate').text = session['lookup_date']
         ET.SubElement(ET.SubElement(rq, 'EntityFilter'), 'ListID').text = session['lookup_party']
     money_fields = ['Subtotal', 'SalesTaxTotal'] if entity == 'Invoice' else ['TotalAmount']
-    for field in ['TxnID','RefNumber','TxnDate',party,'CurrencyRef','Memo',*money_fields]:
+    for field in ['TxnID','RefNumber','TxnDate',party,'CurrencyRef','Memo','ExternalGUID',*money_fields]:
         ET.SubElement(rq, 'IncludeRetElement').text = field
     return pds_qbxml.serialize(root)
 
@@ -182,14 +182,18 @@ def consume(record, session, root):
     def memo_number(row):
         marker = re.match(r'^Doorks (JS[0-9]+|PO-[0-9]+)(?:[ \t]*\||\s*$|\r?\n)', row.findtext('Memo', ''))
         return marker.group(1) if marker else ''
+    guid = str(uuid5(NAMESPACE_URL, "doorks:" + check.get("scope", "") + ":" + session["lookup_key"]))
+    def guid_matches(row):
+        return row.findtext("ExternalGUID", "").strip("{}").lower() == guid
     if check.get('shared_payer'):
-        matches = [row for row in matches if memo_number(row) == number]
+        matches = [row for row in matches if memo_number(row) == number or guid_matches(row)]
         if not matches:
             check['message'] = 'Shared payer. Verify that the QuickBooks memo starts with Doorks ' + number + ' and run the check again.'
     else:
         matches = [row for row in matches if memo_number(row) in ('', number)]
     if len(matches) == 1:
         row = matches[0]
+        check['matched_guid'] = guid_matches(row)
         check['matched_memo_number'] = memo_number(row)
         check.update(state='matched', txn=row.findtext('TxnID'), reference=row.findtext('RefNumber'),
                      message='Account, date and amount match. Confirm the QuickBooks number.')
@@ -283,7 +287,7 @@ def save_checked_reference(request, record, kind, number, check, actor, method):
     source, current = source_and_check(request, record, kind, number, include_references="document_refs" in check)
     if any(check.get(k) != value for k,value in current.items()):
         raise HTTPException(409, 'The document or account match changed. Review it again.')
-    if kind == 'invoice' and shared_customer(request, record, current['party']) and check.get('matched_memo_number') != number:
+    if kind == 'invoice' and shared_customer(request, record, current['party']) and check.get('matched_memo_number') != number and not check.get('matched_guid'):
         from app.services import pds_desktop_posting as posting
         receipt = qb._load(posting.journal(request))['items'].get(key, {})
         if not (receipt.get('scope') == scope and receipt.get('state') == 'created'

@@ -205,6 +205,8 @@ class CreateLineItem(BaseModel):
     name: str = Field(min_length=1, max_length=31)
     income_account: str = Field(min_length=1, max_length=159)
     expense_account: str = Field(default="", max_length=159)
+    inventory: bool = False
+    asset_account: str = Field(default="", max_length=159)
     confirm: Literal[True]
 
 

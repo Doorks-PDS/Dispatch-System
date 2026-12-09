@@ -552,3 +552,20 @@ def test_link_existing_part_from_parts_list(client, ready, tmp_path):
     assert client.get(url).json()['previous']=='qb-950'
     part=client.get(BASE+'/masters',params={'kind':'parts','term':'950'}).json()['items'][0]
     assert part['status']=='linked' and 'Hardware:Closer 950' in part['detail']
+
+def test_inventory_uses_verified_chart_numbers(client, ready, tmp_path):
+    auth, payload = seed(client, ready, tmp_path, "parts")
+    payload.update(inventory=True, income_account="4100", expense_account="5000", asset_account="1205")
+    assert client.post(BASE + "/masters", json=payload).json() == {"status": "queued"}
+    ticket, _ = begin(client, auth)
+    lookup = poll(client, ticket)
+    replies = checks(lookup)
+    for query, reply in zip(lookup[1:], list(replies)[1:]):
+        assert query.findtext("ActiveStatus") == "ActiveOnly"
+        for number, kind in (("4100", "Income"), ("5000", "CostOfGoodsSold"), ("1205", "OtherCurrentAsset")):
+            element(reply, "AccountRet", dict(Name="Ledger " + number, AccountNumber=number, AccountType=kind, ListID="ID-" + number))
+    assert respond(client, ticket, replies) == "80"
+    add = poll(client, ticket)[0].find("ItemInventoryAdd")
+    assert add.findtext("IncomeAccountRef/ListID") == "ID-4100"
+    assert add.findtext("COGSAccountRef/ListID") == "ID-5000"
+    assert add.findtext("AssetAccountRef/ListID") == "ID-1205"

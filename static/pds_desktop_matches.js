@@ -215,6 +215,12 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
           await afterAction();
         }));
       }
+      if (receipt?.state === 'blocked' && receipt.message?.includes('Possible existing transaction')) {
+        area.append(action('Find existing '+title+' in QuickBooks',async()=>{
+          await post('numbers/'+kind+'/'+encodeURIComponent(row.number)+'/check',{reference:''});
+          await afterAction();
+        }));
+      }
       if (receipt?.retry_check_id && row.matched_account) {
         area.append(action('Retry corrected '+(kind === 'invoice' ? 'invoice' : 'PO'), async () => {
           const question = 'Did QuickBooks report an XML parsing error for '+row.number+'?'+
@@ -261,14 +267,34 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
             const group = node('label', label);
             group.append(input); form.append(group); return input;
           }
+          let watching=false;
+          function watchConnector(){
+            if(watching)return;
+            watching=true;
+            let attempts=0;
+            async function check(){
+              if(!form.isConnected || ++attempts>120)return;
+              try{
+                const latest=await fetchJSON(base+url);
+                if(latest.item_catalog?.run!==data.item_catalog?.run || latest.lines.some((line,i)=>
+                  line.master_status!==data.lines[i]?.master_status || line.match?.id!==data.lines[i]?.match?.id)){
+                  info.textContent='QuickBooks returned updated item details. Reload matches from Doorks to review them.';
+                  watching=false;return;
+                }
+              }catch{ /* Keep the open review available during a temporary disconnect. */ }
+              setTimeout(check,5000);
+            }
+            setTimeout(check,5000);
+          }
           const catalog = data.item_catalog || {};
-          if (!catalog.run) {
+          if(catalog.requested)watchConnector();
+          {
             const notice = node('small', catalog.requested ? 'Item list queued for the next Web Connector run.' :
-              'Read your QuickBooks item list to choose from active parts and charges.', 'qbh-muted');
-            form.append(notice);
-            if (!catalog.requested) form.append(action('Read QuickBooks items', async () => {
+              catalog.run ? 'Refresh after adding an item directly in Desktop.' : 'Read your QuickBooks item list to choose from active parts and charges.', 'qbh-muted');
+            form.append(notice, action('Reload matches from Doorks',async()=>{form.remove();review.hidden=false;await open(false);}));
+            if (!catalog.requested) form.append(action(catalog.run ? 'Refresh QuickBooks items' : 'Read QuickBooks items', async () => {
               await post('items/read', {confirm:true});
-              notice.textContent='Queued. After the next Web Connector run, reopen this review.';
+              notice.textContent='Queued. Run Update Selected for Doorks in Web Connector.';watchConnector();
             }));
           }
           function picker(label, initial, category, limit, suggestion='', ambiguous=false) {
@@ -315,22 +341,25 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
                 const type=entry('Doorks item type',node('select',undefined,'input'));
                 for(const [value,title] of [['part','Part'],['service','Service'],['quote','Quoted item']])type.add(new Option(title,value));
                 type.value=line.source_type||'part';type.disabled=Boolean(line.source_type);
-                const mapping=node('small','','qbh-muted');setup.append(mapping);
+                const tracking=entry('QuickBooks item type',node('select',undefined,'input'));tracking.add(new Option('Inventory part','inventory'));tracking.add(new Option('Non-inventory part','non_inventory'));
                 const qbName=entry('QuickBooks item name',node('input',undefined,'input'));
                 qbName.value=(line.code||line.description||'').slice(0,31);qbName.maxLength=31;
                 const income=entry('Sales income account',node('input',undefined,'input'));
                 const expense=entry('Purchase expense account',node('input',undefined,'input'));
-                type.onchange=()=>{mapping.textContent=type.value==='service'?'QuickBooks type · Service':'QuickBooks type · Non-inventory Part';};type.onchange();
+                const asset=entry('Inventory asset account',node('input',undefined,'input'));
+                income.placeholder='Account name or number';expense.placeholder='Account name or number';asset.placeholder='Account name or number';
+                function inventory(){return type.value==='part' && tracking.value==='inventory';}
+                type.onchange=tracking.onchange=()=>{tracking.parentElement.hidden=type.value!=='part';asset.parentElement.hidden=!inventory();};type.onchange();
                 const queue=action('Approve item for next sync',async()=>{
-                  if(!qbName.value.trim() || !income.value.trim() || ((type.value!=='service'||kind==='supplier_po') && !expense.value.trim())){
+                  if((inventory()&&!asset.value.trim()) || !qbName.value.trim() || !income.value.trim() || ((type.value!=='service'||kind==='supplier_po') && !expense.value.trim())){
                     state.textContent='Enter the item name and the applicable QuickBooks accounts.';return;
                   }
-                  await post(url+'/create-item',{confirm:true,token:data.token,item_run:catalog.run,index,item_type:type.value,
+                  await post(url+'/create-item',{confirm:true,token:data.token,item_run:catalog.run,index,item_type:type.value,inventory:inventory(),asset_account:inventory()?asset.value.trim():'',
                     name:qbName.value.trim(),income_account:income.value.trim(),expense_account:expense.value.trim()});
-                  setup.hidden=true;choose.hidden=true;input.disabled=true;state.textContent='Item queued. Reopen the review after the next Web Connector update.';
+                  setup.hidden=true;choose.hidden=true;input.disabled=true;state.textContent='Item queued. Run Update Selected for Doorks in Web Connector.';watchConnector();
                 });
                 setup.append(queue);state.after(choose,setup);
-              }else input.disabled=true;
+              }else {input.disabled=true;watchConnector();}
             }
             if(!line.can_remember)return;
             input.addEventListener('pds-item-selected',async e=>{

@@ -224,9 +224,32 @@ from app.services import pds_desktop_masters as masters
 from app.services import pds_po_receipt_sync as receipts
 
 
+def _refresh_catalogs(request, record, session):
+    # Refresh previously imported lists after transaction work, at most once per session.
+    scope = directory.company_scope(record)
+    for kind, snapshot in (("items", items.status(record)), ("directory", directory.summary(record))):
+        if not snapshot.get("run") or session.get("refreshed_" + kind):
+            continue
+        try:
+            age = time.time() - datetime.fromisoformat(snapshot["updated_at"]).timestamp()
+        except (KeyError, TypeError, ValueError):
+            age = 900
+        if age < 900:
+            continue
+        session["refreshed_" + kind] = True
+        if kind == "items":
+            record["items_requested"] = scope
+            return items.start_pending(request, record, session)
+        record["directory_requested"] = scope
+        directory.start(request, record, session)
+        return True
+    return False
+
+
 def _next_work(request, record, session):
     return (items.start_pending(request, record, session) or numbers.start(record, session)
-            or posting.start(request, record, session) or masters.start(request, record, session))
+            or posting.start(request, record, session) or masters.start(request, record, session)
+            or _refresh_catalogs(request, record, session))
 
 
 def _rpc(request, method, args):

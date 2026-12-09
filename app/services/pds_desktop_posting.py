@@ -342,17 +342,22 @@ def create_line_item(request, kind, number, payload):
                 raise HTTPException(409, "This line already has a saved match.")
         if kind == "supplier_po" and not payload.expense_account.strip():
             raise HTTPException(422, "Enter the purchase expense account for this item.")
-        name, accounts = masters.checked_fields(raw, "parts", payload.name, payload.income_account, payload.expense_account, "", False)
+        inventory = getattr(payload, "inventory", False)
+        if inventory and payload.item_type != "part":
+            raise HTTPException(422, "Choose a physical part for inventory tracking.")
+        entity = "ItemInventory" if inventory else raw["entity"]
+        name, accounts = masters.checked_fields(raw, "parts", payload.name, payload.income_account,
+                                               payload.expense_account, getattr(payload, "asset_account", ""), inventory)
         queue_id = masters.queue_key(scope, "parts", local)
         for label in {name, raw["name"]}:
             status, detail = masters.catalog_state(db, record, "parts", local, label)
             if status == "queued":
                 prior = record["master_queue"][queue_id]
-                if prior["name"] == name and prior["accounts"] == accounts and prior["entity"] == raw["entity"]:
+                if prior["name"] == name and prior["accounts"] == accounts and prior["entity"] == entity:
                     return {"status": status}
             if status != "available":
                 raise HTTPException(409, detail)
-        masters.queue_entry(request, record, "parts", local, raw, name, accounts, False)
+        masters.queue_entry(request, record, "parts", local, raw, name, accounts, inventory)
         if not line.get("local_id"):
             record["master_queue"][queue_id].update(origin=origin, line_identity=identity, source_type=payload.item_type)
         desktop._store(path, record)
@@ -662,7 +667,7 @@ def validate_checks(post, session, body):
                     post["check"]["total"]
                 ) or f"Doorks {post['number']}" in row.findtext("Memo", ""):
                     raise ValueError(
-                        "Possible existing transaction. Use Find assigned QuickBooks number before posting."
+                        f"Possible existing transaction. QuickBooks has a transaction for this account and date (number {row.findtext('RefNumber') or 'unavailable'}, total {amount:.2f}). Use Find assigned QuickBooks number before posting."
                     )
             continue
         if (

@@ -64,7 +64,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
       </div>
       <label data-inventory-choice hidden>QuickBooks part type<select class="input" data-part-type aria-label="QuickBooks part type">
         <option value="non_inventory">Non-inventory · Purchase and resale</option>
-        <option value="inventory">Tracked inventory</option>
+        <option value="inventory" selected>Tracked inventory</option>
       </select></label>
       <div data-part-fields class="qbd-pair" hidden>
         <label>Sales income account<input class="input" data-income maxlength="159"></label>
@@ -159,7 +159,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
   function setAccountFields() {
     const item=kind.value==='parts' && selected;
     const service=item?.item_type==='service';
-    const inventory=Boolean(item && !service && partType.value==='inventory');
+    const inventory=Boolean(item && !service && item.item_type!=='quote' && partType.value==='inventory');
     income.required=Boolean(item);
     expense.required=Boolean(item && !service);
     asset.disabled=!inventory; asset.required=inventory;
@@ -174,7 +174,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
       : inventory ? 'Cost of goods sold account' : 'Purchase expense or cost of goods sold account';
     let note='The connector checks the QuickBooks name before adding this record.';
     if (item) note='Use the full income and purchase account names from QuickBooks.';
-    if (inventory) note='Use the exact income, cost of goods sold and inventory asset account names. Enter any opening quantity and value in QuickBooks Desktop.';
+    if (inventory) note='Use the income, cost of goods sold and inventory asset account names or numbers. Enter any opening quantity and value in QuickBooks Desktop.';
     if (item?.item_type==='quote') note='This supplier quote stays in Doorks. QuickBooks will receive a Non-inventory Part.';
     if (service) note='For a service performed by PDS staff, leave the expense account blank for sales only. Enter a purchase expense account if you also buy this service from a vendor.';
     $(master,'note').textContent=note;

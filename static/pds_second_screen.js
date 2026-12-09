@@ -16,18 +16,18 @@
   }
   if(window!==window.top)return;
   const desktop=matchMedia('(min-width:1100px) and (pointer:fine)');
-  const root=elem('aside',null,'second-screen');root.hidden=true;root.setAttribute('aria-label','Second screen');
-  const bar=elem('header'),menu=elem('nav'),heading=elem('strong','Second screen');
-  const open=button('‹ Second screen',()=>toggle());open.classList.add('second-handle');open.hidden=true;
-  const choose=button('Menu',()=>{menu.hidden=!menu.hidden;if(!menu.hidden)build();});
+  const root=elem('aside',null,'second-screen');root.hidden=true;root.setAttribute('aria-label','Workspace tools');
+  const bar=elem('header'),menu=elem('nav'),heading=elem('strong','Workspace tools');
+  const open=button('‹‹‹',()=>toggle());open.classList.add('second-handle');open.hidden=true;open.title='Open workspace tools';open.setAttribute('aria-label',open.title);
+  const choose=button('Menu',()=>{menu.hidden=Boolean(frame)&&!menu.hidden;if(!menu.hidden)build();choose.setAttribute('aria-expanded',String(!menu.hidden));});
   const wide=button('Expand',()=>resize(!root.classList.contains('wide')));
   const close=button('Collapse',()=>hide());
   bar.append(choose,heading,wide,close);root.append(bar,menu);document.body.append(root,open);
-  let frame,context,reference,selector='',profile='',allowed=false,checked='',autoWide=false;
+  let frame,context,reference,selector='',profile='',allowed=false,checked='';
   function resize(on){root.classList.toggle('wide',on);document.body.classList.toggle('second-wide',on&&!root.hidden);wide.textContent=on?'Split view':'Expand';}
   function hide(){root.hidden=true;document.body.classList.remove('second-active','second-wide');open.setAttribute('aria-expanded','false');}
   function show(){root.hidden=false;document.body.classList.add('second-active');resize(root.classList.contains('wide'));open.setAttribute('aria-expanded','true');}
-  function hideFrame(){frame?.remove();frame=null;selector='';autoWide=false;resize(false);}
+  function hideFrame(){frame?.remove();frame=null;selector='';heading.textContent='Workspace tools';resize(false);}
   function destinations(){return [...document.querySelectorAll('#pdsSidebar button.navbtn[id]')].filter(b=>b.getClientRects().length&&!b.disabled&&!/calendar|logout|platform/i.test(b.id));}
   function build(){
     menu.replaceChildren();
@@ -58,7 +58,7 @@
       nav.click();
     }route();
   }
-  function toggle(){if(!root.hidden){hide();return;}show();menu.hidden=!!frame;if(!menu.hidden)build();}
+  function toggle(){if(!root.hidden){hide();return;}show();menu.hidden=!!frame;if(!menu.hidden)build();choose.setAttribute('aria-expanded',String(!menu.hidden));}
   function sync(){
     const token=window.MosesOffice613?.scopeToken()||'';
     if(!window.MosesOffice613?.isAdmin()){if(profile||frame){hide();hideFrame();}profile=checked='';allowed=false;context=null;open.hidden=true;return;}
@@ -75,12 +75,7 @@
       context=current;hide();reference=editor?.querySelector('.doc-field-reference,.pds-po-catalog');
       if(editor&&!reference&&editor.querySelector('#doc_type')&&!frame?.contentDocument?.querySelector('.overlay:not([hidden]),#upoEditor:not([hidden])'))navigate('navAllJobs','All Jobs');
     }
-    if(!root.hidden && frame?.contentDocument){
-      const inside=frame.contentDocument;
-      const editing=[...inside.querySelectorAll('#doc_type,#upoEditor')].some(e=>e.getClientRects().length);
-      if(editing&&!autoWide)resize(true);
-      autoWide=editing;
-    }
+
   }
   document.addEventListener('visibilitychange',sync);setInterval(sync,400);sync();
 })();
