@@ -8,7 +8,7 @@ from fastapi import Request
 from starlette.responses import Response
 
 BASE = "e24eac09e6f13737f7e6a246ed7684ec3faa48816f9fda1206c00315bf655966"
-RELEASE = "33b1794ade44d662b311c0d6896e141cd19591dacc92ca44816e771a7bef3ce3"
+RELEASE = "5d5d1c8c0ca78d815a4fbaeca68401d46ca1c61ed1f66bb6296641957f8aa64d"
 PATCH = Path(__file__).resolve().parents[1] / "assets" / "workspace-719.patch"
 
 

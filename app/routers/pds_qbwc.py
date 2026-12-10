@@ -422,6 +422,25 @@ class TrackerSetting(BaseModel):
     number: str = Field(default='',max_length=40)
 
 
+@router.get('/receivables-tax')
+def receivables_tax(request: Request):
+    from app.routers.accounting import require_office
+    from app.services import pds_billed_tax
+    from app.services.pds_quickbooks_bridge import accounting_invoice_register
+
+    require_office(request)
+    register = accounting_invoice_register(request)
+    return JSONResponse({"invoices": register, "billed_tax": pds_billed_tax.rows(request, register)}, headers=PRIVATE)
+
+
+@router.get('/estimates')
+def estimate_headers(request: Request):
+    from app.services import pds_desktop_references as refs, pds_native_estimates as estimates
+    from app.services.pds_sick_leave import require_office
+    require_office(request)
+    return JSONResponse({"items":estimates.snapshot(request,refs.profile(request))},headers=PRIVATE)
+
+
 @router.get('/tracker')
 def tracker(request: Request):
     from app.services import pds_desktop_references as references, pds_invoice_tracker as invoices

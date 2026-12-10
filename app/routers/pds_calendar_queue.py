@@ -2,7 +2,8 @@
 import json
 import logging
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -19,27 +20,43 @@ from app.services.pds_open_work_value import enrich, rank
 router = APIRouter(prefix="/pds-scheduling/calendar-queue", tags=["pds-scheduling"])
 
 
+def queue_age(stamp, today):
+    try:
+        start = datetime.fromisoformat(str(stamp))
+        if start.tzinfo:
+            start = start.astimezone(ZoneInfo("America/Los_Angeles"))
+        return max(0, (today - start.date()).days)
+    except ValueError:
+        return None
+
+
 def queue_items(request):
     _dispatcher(request)
     rows = []
+    current_day = office_today()
     jobs = request.app.state.calendar_store.list_jobs()
     for job in jobs:
         bucket = open_work_bucket(job)
         if bucket:
-            rows.append(dict(bucket=bucket, created_at=job.get("created_at"), id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
+            entered = job.get("open_work_since") or job.get("created_at")
+            if not job.get("open_work_since"):
+                for change in job.get("status_history") or []:
+                    if isinstance(change, dict) and change.get("from") not in {"Dispatch","New","Sales Lead","Parts on Order"} and change.get("to") in {"Dispatch","New","Sales Lead","Parts on Order"}:
+                        entered = change.get("changed_at") or entered
+            rows.append(dict(age_days=queue_age(entered, current_day), bucket=bucket, created_at=job.get("created_at"), id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
                              number=job.get("job_number", ""), address=job.get("address", ""),
                              contact=job.get("contact") or job.get("contact_name") or "", description=(job.get("description") or job.get("job_notes") or "")[:500],
                              status=job.get("status"), estimate=job.get("estimate_number") or job.get("sent_quote_number") or "",
                              sent_estimate=job.get("sent_quote_number") or "", invoice=job.get("invoice_number") or "",
                              customer_po=job.get("po_number") or "", previous=job.get("date", ""), revision=0))
-    today = office_today().isoformat()
+    today = current_day.isoformat()
     for task in tasks.read(tasks.path_for(request)).values():
         if task.get("done") or task.get("deleted"):
             continue
         day = next(tasks.open_dates(task), None)
         if day is None or day >= today:
             continue
-        rows.append(dict(bucket="task", created_at=task.get("created_at"), id=task["id"], kind="task",
+        rows.append(dict(bucket="task", age_days=max(0,(current_day-date.fromisoformat(day)).days-1), created_at=task.get("created_at"), id=task["id"], kind="task",
                          title=task["title"], number=task.get("job_number", ""), address="", previous=day,
                          revision=task["revision"], task=tasks.view(task,day)))
     enrich(request, jobs, rows)

@@ -16,7 +16,7 @@ from app.services.documents_store import document_amounts
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
-MONEY_FIELDS = ("taxable", "exempt_sales", "invoice_tax", "saved_invoice_tax", "estimate_tax", "payments", "payment_tax_share")
+MONEY_FIELDS = ("ar_billed_tax", "taxable", "exempt_sales", "invoice_tax", "saved_invoice_tax", "estimate_tax", "payments", "payment_tax_share")
 
 
 def bounds(period, month="", year="", start="", end=""):
@@ -218,11 +218,21 @@ def report(request, period="month", month="", year="", start="", end=""):
                 row["status"] = "No unique issued invoice and customer match"
             add(row)
 
-    grouped = defaultdict(lambda: {k: ZERO for k in MONEY_FIELDS})
-    totals = {k: ZERO for k in MONEY_FIELDS}
+    include_receivables = getattr(request, "query_params", {}).get("billed_tax") == "true"
+    if include_receivables:
+        from app.services import pds_billed_tax
+        for entry in pds_billed_tax.rows(request):
+            site = entry["jobsite"]
+            add(dict(kind="Accounts receivable", date=entry["date"], number=entry["qb_number"] or entry["number"],
+                     address=site, city=entry["city"] or city_for(site), rate="", customer=entry["customer"],
+                     job_number=entry["job_number"], reference="", filename="", status="", ar_billed_tax=entry["tax"]))
+
+    fields = MONEY_FIELDS if include_receivables else MONEY_FIELDS[1:]
+    grouped = defaultdict(lambda: {k: ZERO for k in fields})
+    totals = {k: ZERO for k in fields}
     for row in rows:
         group = grouped[row["city"], row["rate"], row.get("tax_exemption", "")]
-        for key in MONEY_FIELDS:
+        for key in fields:
             value = Decimal(row.get(key, "0"))
             group[key] += value
             totals[key] += value

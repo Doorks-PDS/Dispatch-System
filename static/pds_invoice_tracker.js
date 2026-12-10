@@ -58,9 +58,9 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     if(activity)body.append(el('h3','Document history'));
     if(!fixedMode)body.append(nav);
     const metrics=el('div','','pds-tracker-metrics');body.append(metrics);
-    let amounts=[],reportError='';
+    let amounts=[],billedTax=[],reportError='';
     if(fixedMode==='invoice' && !activity){
-      try{amounts=(await fetchJSON('/accounting/reports/invoices')).invoices;}
+      try{const report=await fetchJSON('/pds-quickbooks/desktop/receivables-tax');amounts=report.invoices;billedTax=report.billed_tax;}
       catch(err){reportError='Invoice totals unavailable';}
     }
     if(!activity)body.append(tools);
@@ -121,7 +121,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
           header.append(el('strong',String(value)),el('span',members.length+' '+(members.length===1?'entry':'entries')));
           panel.append(header);
           for(const entry of members){
-            const invoice=fixedMode==='invoice',r=invoice?invoices.get(entry.number):entry;
+            const invoice=fixedMode==='invoice',r=invoice?(invoices.get(entry.number)||entry):entry;
             const card=el('article','','pds-breakdown-ticket');
             card.append(documentTitle(r,invoice?'invoice':'po'));
             const facts=el('dl');
@@ -170,9 +170,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         const payments=linked.flatMap(r=>(r.payments||[]).filter(p=>window.__doorksAcctInPeriod(p.date))
           .map(p=>({number:r.number,customer:r.customer,amount:p.amount,date:p.date})));
         tile(periodLabel+' payments received',currency(total(payments,'amount')),payments,'Payment received','amount');
-        const ids=new Set(linked.map(r=>r.number));
-        const period=amounts.filter(r=>ids.has(r.number)&&r.calculation_verified&&window.__doorksAcctInPeriod(r.date));
-        period.push(...native.filter(r=>window.__doorksAcctInPeriod(r.invoice_date)));
+        const period=billedTax.filter(r=>window.__doorksAcctInPeriod(r.date));
         const issued=linked.filter(r=>r.invoice_date>='2026-12-01' && window.__doorksAcctInPeriod(r.invoice_date));
         const billed=issued.map(r=>({...r,billed:r.document_total??verifiedAmounts.get(r.number)?.total})).filter(r=>r.billed!=null);
         tile(periodLabel+' invoices issued',issued.length,issued);

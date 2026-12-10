@@ -3,7 +3,7 @@ from html import unescape
 from html.parser import HTMLParser
 import json
 import re
-from urllib.parse import urljoin, urlsplit, urldefrag
+from urllib.parse import urljoin, urlsplit, urldefrag, parse_qs
 
 
 def clean(value):
@@ -18,6 +18,7 @@ class ProductPage(HTMLParser):
         self.meta = {}
         self.specs = {}
         self.documents = []
+        self.store_products = []
         self.heading = ""
         self.title = ""
         self.label = ""
@@ -31,6 +32,9 @@ class ProductPage(HTMLParser):
             self.meta.setdefault(key, attrs.get("content") or attrs.get("href") or "")
         if tag == "script" and (attrs.get("type") or "").strip().lower() == "application/ld+json":
             target = "json"
+        elif tag == "script" and (attrs.get("type") or "").strip().lower() == "application/json" and (
+                "product" in (attrs.get("id") or "").lower() or "data-product-json" in attrs):
+            target = "store_product"
         elif tag in {"h1", "title", "dt", "dd", "th", "td"}:
             target = tag
         elif key in {"sku", "mpn", "brand", "manufacturer"} and not self.capture:
@@ -49,11 +53,12 @@ class ProductPage(HTMLParser):
             return
         target = self.capture[1]
         raw = "".join(self.chunks)
-        value = clean(raw) if target != "json" else ""
+        value = clean(raw) if target not in ("json", "store_product") else ""
         self.capture = None
-        if target == "json":
+        if target in ("json", "store_product"):
             try:
-                self.documents.append(json.loads(raw))
+                documents = self.documents if target == "json" else self.store_products
+                documents.append(json.loads(raw))
             except (ValueError, RecursionError):
                 pass
         elif target == "h1" and not self.heading:
@@ -72,7 +77,7 @@ class ProductPage(HTMLParser):
             self.meta.setdefault(target, value)
 
 
-def extract(html, url):
+def extract(html, url, *, selection=None):
     page = ProductPage()
     page.feed(html)
     meta = page.meta
@@ -106,6 +111,28 @@ def extract(html, url):
     if len(matched) != 1 and page.heading:
         matched = [p for p in products if clean(p.get("name")).casefold() == page.heading.casefold()]
     product = matched[0] if len(matched) == 1 else products[0] if len(products) == 1 else {}
+    # Product options can be rendered by JavaScript from a public Shopify product block.
+    # Match the current product and selected variant before using an embedded SKU.
+    page_url = urlsplit(url)
+    slug = page_url.path.rstrip("/").rsplit("/", 1)[-1]
+    stores = [s for s in page.store_products if isinstance(s, dict) and s.get("handle") == slug
+              and isinstance(s.get("variants"), list) and s["variants"]]
+    if len(stores) == 1:
+        store = stores[0]
+        variant_id = parse_qs(page_url.query).get("variant", [""])[0]
+        choices = [v for v in store["variants"] if isinstance(v, dict) and
+                   (not variant_id or str(v.get("id")) == variant_id)]
+        variant = choices[0] if len(choices) == 1 else {}
+        product = {**product, "name": store.get("title") or product.get("name"),
+                   "brand": store.get("vendor") or product.get("brand"),
+                   "sku": variant.get("sku"), "mpn": variant.get("mpn")}
+        if len(store["variants"]) > 1 or variant_id:
+            meta = {k: v for k, v in meta.items() if k not in ("mpn", "sku", "product:retailer_item_id")}
+            page.specs = {}
+        if selection is not None and not (variant.get("sku") or variant.get("mpn")):
+            selection["unresolved"] = True
+    elif selection is not None and len(products) > 1 and len(matched) != 1:
+        selection["unresolved"] = True
     brand = product.get("brand") or product.get("manufacturer")
     if isinstance(brand, list):
         brand = next(iter(brand), "")
@@ -125,7 +152,7 @@ def extract(html, url):
     specs = page.specs if len(products) <= 1 else {}
     part = (product.get("mpn") or product.get("sku") or meta.get("mpn") or meta.get("sku") or
             meta.get("product:retailer_item_id") or next((specs[k] for k in
-            ("manufacturer part number", "manufacturer part #", "part number", "part #", "mpn", "model number", "sku") if specs.get(k)), ""))
+            ("manufacturer part number", "manufacturer part #", "part number", "part no.", "part #", "p/n", "mpn", "model number", "model", "sku") if specs.get(k)), ""))
     description = (product.get("description") or product.get("name") or page.heading or
                    meta.get("og:description") or meta.get("description") or meta.get("og:title") or page.title)
     return {"part_number": clean(part)[:160], "manufacturer": clean(brand or meta.get("product:brand") or

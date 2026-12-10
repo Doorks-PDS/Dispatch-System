@@ -26,3 +26,5 @@
 .pds649-todo .pds-draft-toolbar small:empty{display:none}
 .pds649-todo .pds-soft-orange,#pdsWorkShortcuts [data-work-shortcut]{background:#fff1e4;border-color:#e7a36e;color:#843d10}
 .pds-personal-schedule .pds649-mytasks{margin-top:1rem;border:0;border-top:1px solid #dde3e5;box-shadow:none;padding:.75rem 0 0}
+
+.pds-rail-card .pds-open-age{justify-self:start;align-self:start;width:max-content;border-radius:6px;padding:2px 7px;background:rgba(180,83,9,.12);color:#86400d;font-size:.75rem;font-weight:700}

@@ -176,6 +176,8 @@ window.PdsCalendarRail = (() => {
         if(expanded)actions.append(button(row.kind==='task'?'Open task':'Open ticket',()=>open.click(),'pds-rail-action'));
         if(!(row.task?.repeat_months || row.task?.repeat_days))actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
       }
+      const age=el('small',Number.isInteger(row.age_days)?row.age_days+(row.age_days===1?' day':' days'):'Age unknown','pds-open-age');
+      age.title='Calendar days in Open Work';item.append(age);
       if(row.kind!=='task'){
         const read=quickRead(item,row);
         actions.append(read.toggle);item.append(actions,read.box);

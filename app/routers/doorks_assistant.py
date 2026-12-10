@@ -1776,6 +1776,12 @@ def pds_image_reading(request: Request, question: str=Form(...,min_length=1,max_
     from app.services.jesus_vision import read_image
     library.guard(request)
     raw=photo.file.read(8*1024*1024+1)
+    from app.services import pds_part_chat
+    if request.state.auth_role in ("office","office_admin") and pds_part_chat.PART.search(question) and not pds_part_chat.OTHER.search(question):
+        reading = read_image(raw, "Read the product label or supplier screenshot. Use separate lines 'Manufacturer: ...' "
+                             "and 'Model: ...' for clearly visible values. Preserve the complete suffix. "
+                             "Omit missing fields. If multiple variants or unclear model characters are visible, say uncertain.")
+        return pds_part_chat.label(request, reading)
     answer=read_image(raw, "Transcribe visible labels, receipt fields or display characters relevant to this question. "
                            "Mark uncertain readings. Do not diagnose, infer a part number or recommend repairs. Question: "+question)
     linked=[]
@@ -1844,6 +1850,9 @@ def _reviewed_chat(payload,request):
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
     if workspace == "pds" and getattr(request.app.state,"data_dir",None):
+        from app.services.pds_part_chat import handle as part_chat
+        if result := part_chat(request,payload):
+            return result
         from app.services.pds_reminder_chat import handle as reminder
         if result := reminder(request,payload):
             return result

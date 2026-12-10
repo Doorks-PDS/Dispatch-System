@@ -193,13 +193,21 @@
         const lines=el('div',null,'billing-board-lines');
         for(const l of row.parts){const t=el('div');t.append(el('span',l.description||l.code),el('strong',(l.qty??'—')+' × '+price(l.rate)));lines.append(t);}
         if(row.parts.length)detail.append(lines);card.append(detail);
+        if(row.followups?.length){
+          const box=el('details',null,'billing-material-review');box.append(el('summary','Possible follow-up work ('+row.followups.length+')'));
+          for(const note of row.followups){
+            box.append(el('p',note));
+            if(board.can_prepare)box.append(button('Draft follow-up estimate',()=>fire('pds-billing-followup',{jobId:row.job_id,note})));
+          }
+          card.append(box);
+        }
         if(row.previous_scope){
           const previous=el('details'),summary=el('summary','Previous draft wording');
           previous.append(summary,el('p',row.previous_scope));card.append(previous);
         }
         function reviewNote(issue, label=issue){
           const item=el('li');
-          const material=issue.match(/(?:Confirm recommended material · |Confirm part and quantity: |Confirm part mentioned in notes: )(.+)/i);
+          const material=issue.match(/(?:Confirm recommended material · |Confirm proposed material · |Review material mentioned in field notes · |Confirm reported part and quantity · |Confirm part and quantity: |Confirm part mentioned in notes: )(.+)/i);
           const labor=/recorded hours differ|reported hours differ/i.test(issue);
           if((material||labor)&&board.can_prepare&&row.draft&&!row.deferred&&!row.number){
             const focus=material?{kind:'material',query:material[1]}:{kind:'labor',day:issue.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0]||''};

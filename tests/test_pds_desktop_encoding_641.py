@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.services import pds_desktop_posting as posting
+from test_pds_desktop_matching_639 import finish_header_refresh
 from test_pds_desktop_posting_640 import (
     BASE, DAY, FILE, accept, begin, check_replies, client, close, desktop_status, element,
     poll, ready, respond, response, rpc, setup_post,
@@ -56,7 +57,8 @@ def test_retry_legacy_parse_error_via_office_and_normal_web_connector(client, re
     ticket, _ = begin(client, auth)
     assert respond(client, ticket, check_replies(poll(client, ticket))) == "95"
     original = poll(client, ticket)[0].find("PurchaseOrderAdd")
-    assert rpc(client, "receiveResponseXML", ticket=ticket, response="", hresult="0x80040400") == "100"
+    progress = rpc(client, "receiveResponseXML", ticket=ticket, response="", hresult="0x80040400")
+    assert finish_header_refresh(client, ticket, progress) == "100"
     close(client, ticket)
     status = desktop_status(client)["postings"][key]
     assert status["state"] == "uncertain" and "retry_check_id" not in status
@@ -145,7 +147,8 @@ def test_duplicate_created_after_lookup_stops_retry_before_add(client, ready):
     ticket, _ = begin(client, auth)
     assert respond(client, ticket, check_replies(poll(client, ticket))) == "95"
     assert poll(client, ticket)[0].tag == "PurchaseOrderAddRq"
-    assert rpc(client, "receiveResponseXML", ticket=ticket, response="", hresult="0x80040400") == "100"
+    progress = rpc(client, "receiveResponseXML", ticket=ticket, response="", hresult="0x80040400")
+    assert finish_header_refresh(client, ticket, progress) == "100"
     close(client, ticket)
     lookup = client.post(BASE + "/numbers/supplier_po/" + number + "/check", json={}).json()
     ticket, _ = begin(client, auth)

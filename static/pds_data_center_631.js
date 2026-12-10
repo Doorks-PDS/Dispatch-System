@@ -20,7 +20,7 @@ window.PdsSalesTax = (() => {
     item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number].filter(Boolean).join(' · ')));
     if(row.reference)item.append(el('small','Payment reference '+row.reference));
     if(row.address)item.append(el('small',row.address));
-    const amounts=[['Taxable',row.taxable],['Exempt sales',row.exempt_sales],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
+    const amounts=[['Receivables tax',row.ar_billed_tax],['Taxable',row.taxable],['Exempt sales',row.exempt_sales],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
                    ['Estimated tax',row.estimate_tax],['Payment',row.payments],['Tax share',row.payment_tax_share]];
     item.append(el('span',amounts.filter(([,v])=>v!==undefined).map(([k,v])=>k+' '+money(v)).join(' · ')));
     if(row.status)item.append(el('small',row.status));
@@ -54,7 +54,7 @@ window.PdsSalesTax = (() => {
     let serial=0;
     function render(data) {
       const summary=el('div',undefined,'pds-tax-metrics');
-      const metrics=[['Tax billed on issued invoices','invoice_tax'],['Taxable invoice lines before tax','taxable'],
+      const metrics=[['Receivables sales tax billed','ar_billed_tax'],['Tax on issued Doorks documents','invoice_tax'],['Taxable invoice lines before tax','taxable'],
                      ['Tax on unissued invoices','saved_invoice_tax'],['Projected tax on estimates','estimate_tax']];
       if(Number(data.totals.exempt_sales)) metrics.push(["Exempt sales invoiced","exempt_sales"]);
       if(data.payments_visible) metrics.push(['Payments recorded','payments'],['Estimated tax share of payments','payment_tax_share']);
@@ -109,7 +109,7 @@ window.PdsSalesTax = (() => {
         const details=el('details',null,'pds-tax-city'), header=el('summary');
         const rows=groups.get(JSON.stringify([city.city,city.rate,city.tax_exemption||""]))||[];
         header.append(el('strong',city.city+({tribal:" · Tribal exemption",government:" · Government exemption"}[city.tax_exemption]||"")+(city.rate!==''?' · '+city.rate+'%':'')),
-                      el('span',money(city.invoice_tax)+' invoiced'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' estimated':'')+' · '+rows.length+(rows.length===1?' record':' records')));
+                      el('span',money(city.ar_billed_tax)+' receivables tax'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' estimated':'')+' · '+rows.length+(rows.length===1?' record':' records')));
         details.append(header);
         for (const row of rows) {
           details.append(sourceCard(row));
@@ -121,7 +121,7 @@ window.PdsSalesTax = (() => {
     async function load() {
       const token=++serial;
       for(const [group,nodes] of Object.entries(fields))for(const node of nodes)node.hidden=group!==period.value;
-      const query=new URLSearchParams({period:period.value});
+      const query=new URLSearchParams({period:period.value,billed_tax:"true"});
       if(period.value==='month')query.set('month',m.value);
       if(period.value==='year')query.set('year',y.value);
       if(period.value==='range'){query.set('start',from.value);query.set('end',through.value);}

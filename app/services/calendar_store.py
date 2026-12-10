@@ -804,8 +804,11 @@ class CalendarStore:
         if not job or not parts_on_order(job):
             raise ValueError("Ticket is no longer waiting on parts")
         status = "Sales Lead" if job.get("kind") == "sales_lead" else "Dispatch"
+        was_open = bool(open_work_bucket(job))
         self._apply_job_update(data, job_id, {**actor, "status": status})
         job["calendar_queue_reopened"] = True
+        if not was_open:
+            job["open_work_since"] = _now_iso()
         self._save(data)
         return {"status": status}
 
@@ -827,6 +830,7 @@ class CalendarStore:
             "published_visit_time":"", "published_stop_order":"", "scheduled_time":"", "stop_order":""})
         job.pop("calendar_queue_placed_date", None)
         job["calendar_queue_reopened"] = True
+        job["open_work_since"] = _now_iso()
         self._save(data)
         return job
 
@@ -1006,6 +1010,7 @@ class CalendarStore:
             raise KeyError("Job not found")
 
         j = jobs[idx]
+        was_open = bool(open_work_bucket(j))
         schedule_keys = {"date", "kind", "schedule_visits", "assigned_employee_ids", "assigned_lead_id", "assigned_technician_ids"}
         previous_visits = list(paperwork.assigned_visits(j)) if schedule_keys.intersection(payload) and not str(j.get("source", "")).upper().startswith("LEGACY") else []
         old_number = j.get("job_number")
@@ -1156,6 +1161,10 @@ class CalendarStore:
             paperwork.retain_past_assignments(j, previous_visits)
         self._append_status_history(j, old_status, new_status)
         self._backfill_approved(j)
+        if not was_open and open_work_bucket(j):
+            j["open_work_since"] = _now_iso()
+        elif not open_work_bucket(j):
+            j.pop("open_work_since", None)
 
         if payload.get("_pds_directory") and {"customer","customer_id","contact","caller_name"}.intersection(payload):
             job_log.directory_links(payload["_pds_directory"], j)

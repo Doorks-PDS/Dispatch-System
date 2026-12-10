@@ -62,6 +62,7 @@ def header(node):
         return n
     tax=amount("SalesTaxTotal","0")
     return dict(txn=txn,qb_number=node.findtext("RefNumber") or "",customer=node.findtext("CustomerRef/FullName") or "",
+                ship_city=node.findtext("ShipAddress/City") or "", ship_address=address("ShipAddress"),
                 customer_list_id=node.findtext("CustomerRef/ListID") or "",jobsite=address("ShipAddress") or address("BillAddress"),due=node.findtext("DueDate") or "",
                 invoice_date=node.findtext("TxnDate") or "",total=str(amount("Subtotal")+tax),tax=str(tax),
                 balance=str(amount("BalanceRemaining")))

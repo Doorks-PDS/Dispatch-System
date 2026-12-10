@@ -300,7 +300,7 @@ def rows(request, saved=False):
                     updated_by=packet.get("updated_by","") if not doc else "",
                     updated_at=editor.get("updated_at") if doc else changed,
                     billing_id=billing_id,deferred=deferred,paperwork_changed=bool(doc and packet.get("number")==number and packet.get("source")!=key),
-                    source=key,revision=rev,packet_version=signature(packet),bucket=phase,draft=bool(packet),scope=editor.get("work",""),parts=material_summary(editor),
+                    source=key,revision=rev,packet_version=signature(packet),bucket=phase,draft=bool(packet),scope=editor.get("work",""),parts=material_summary(editor),followups=editor.get("followups",[]),
                     issues=list(dict.fromkeys(issues)),qb=bool(accounts[cid]),upload=bool(upload),multi=bool(multi),
                     email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload and not uploaded and not deferred and not archive_only),
                     previous_scope=prior_scope,estimate_choices=[e["number"] for e in links[ident,"estimate"]] if kind=="invoice" else []))
@@ -373,6 +373,7 @@ def build(request, job, kind):
     wording=documents.auto_description({**data,"job_id":job["id"]},request,None)
     work=wording.get("description","")
     issues, items=list(wording.get("office_review") or []), []
+    followups=[]
     if kind=="invoice":
         facts=brief.prepare(request,job)
         issues.extend(facts["warnings"])
@@ -390,6 +391,9 @@ def build(request, job, kind):
                 issues.append("Confirm reported part and quantity · "+part["Item"])
         for form in forms:
             for clause in re.split(r"[.;!?\n]",str(form.get("tech_notes") or "")):
+                future = re.search(r"\b(?:we recommend|recommend replacing|needs? (?:a new|new|replacement)|requires? (?:new|replacement)|have HVAC (?:check|look))\b",clause,re.I)
+                if future and not re.search(r"\b(?:no longer|does not|doesn't|did not|didn't|never|not needed)\b",clause,re.I):
+                    followups.append(clause.strip()[:240])
                 mention=re.search(r"\b(?:installed|used|fitted|supplied)\s+(.+)",clause,re.I)
                 if not mention or pds_field_parts.NEGATIVE.search(clause) or pds_field_parts.FUTURE.search(clause):
                     continue
@@ -459,6 +463,8 @@ def build(request, job, kind):
                 po_number=job.get("po_number") or "",address=job.get("billing_address") or job.get("address") or "",
                 service_address=job.get("address") or "",completed_by=user.get("name") or user.get("username") or "",
                 date=office_today().isoformat(),type=kind)
+    if followups:
+        editor["followups"]=list(dict.fromkeys(followups))
     return editor,list(dict.fromkeys(issues))
 
 

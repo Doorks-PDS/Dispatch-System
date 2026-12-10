@@ -191,11 +191,15 @@ async def part_from_url(request: Request, payload: dict):
     if request.session.get('active_platform') not in ('doorks','pds','sdc'):
         raise HTTPException(403, 'Switch to the requested workspace first')
     url = str(payload.get('url') or '').strip()
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(400, 'Enter a public HTTPS product URL') from exc
     # Supplier catalogs may use the query string to select a product or variant.
     url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, parsed.query, ''))
     parsed = urlsplit(url)
-    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.port not in (None,443) or len(url)>1500:
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or port not in (None,443) or len(url)>1500:
         raise HTTPException(400, 'Enter a public HTTPS product URL')
     host = parsed.hostname
     try:
@@ -211,6 +215,8 @@ async def part_from_url(request: Request, payload: dict):
             async with client.stream('GET',url,headers={'User-Agent':'Mozilla/5.0 (compatible; DoorksProductReader/2.0; +https://www.doorks.com)','Accept':'text/html,application/xhtml+xml'}) as resp:
                 if resp.status_code in (301,302,303,307,308):
                     raise HTTPException(400,'Redirected product URLs are not supported; paste the final HTTPS page URL')
+                if resp.status_code in (401,403,429):
+                    raise HTTPException(422,'The supplier requires sign-in or limits public reading. Upload a screenshot of the selected product')
                 resp.raise_for_status()
                 if 'text/html' not in resp.headers.get('content-type',''):
                     raise HTTPException(400,'URL does not point to an HTML product page')
@@ -269,7 +275,15 @@ async def part_from_url(request: Request, payload: dict):
         m=re.search(r'<title[^>]*>(.*?)</title>',html,re.I|re.S)
         title=unescape(re.sub('<[^>]+>','',m.group(1))).strip() if m else ''
     from app.services.pds_product_metadata import extract
-    fields = extract(html, url)
+    selection = {}
+    fields = extract(html, url, selection=selection)
+    if selection.get("unresolved"):
+        fields["part_number"] = ""
+        return {"ok":True, "fields":fields, "source":"Select the exact variant or confirm its full part number before saving"}
+    if not fields["part_number"] and re.search(r"just a moment|access denied|verify (?:you are|you're) human|enable javascript", fields["description"], re.I):
+        raise HTTPException(422,"The supplier page needs interaction. Upload a screenshot of the product details")
+    if not fields["part_number"] and not fields["description"]:
+        raise HTTPException(422,"The supplier page did not expose product details. Upload a screenshot with the selected model visible")
     # SECLOCK's public catalog does not publish Product JSON-LD on every page.
     # Its visible product name, description and image still make a useful draft;
     # supplier-only prices and availability are deliberately not guessed.
@@ -334,7 +348,6 @@ async def part_from_url(request: Request, payload: dict):
                 if term in slug:fields['manufacturer']=brand;break
     if host.lower().endswith('doorcontrolsusa.com'):
         fields['supplier']='Door Controls USA'
-        if 'mc521' in parsed.path.lower() and not fields['part_number']:fields['part_number']='MC521-PRO'
     # Product copy must describe the item, not the store, shipping, warranty or core exchange.
     reject=("core due", "core return", "core charge", "warranty", "high demand", "inventory on the", "purchasing please", "one-stop-shop", "products we carry", "discover the variety", "door replacement parts", "shop for automatic", "free shipping", "subscribe to", "sign up for")
     def useful(value):

@@ -451,6 +451,7 @@ def adjust_pds_part_stock(part_id: str, payload: PdsStockAdjustment, request: Re
 
 
 class PartPayload(BaseModel):
+    moses_catalog_draft: bool = False
     id: str = ""
     store_segment: str = "commercial"
     category: str = ""
@@ -676,6 +677,14 @@ def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str]
         path = _parts_path(request)
         data = _read_parts_catalog(path)
         items = data.get("items", []) if isinstance(data, dict) else []
+        if payload.moses_catalog_draft:
+            from app.services.pds_part_chat import same_part
+            if request.session.get("active_platform") != "pds" or getattr(request.state, "auth_role", None) not in ("office", "office_admin"):
+                raise HTTPException(403, "Sign in to the PDS office to save this catalog draft")
+            if not payload.part_number.strip() or not payload.description.strip():
+                raise HTTPException(422, "Enter the full part number and a description")
+            if any(same_part(row, payload.part_number, payload.manufacturer) for row in items):
+                raise HTTPException(409, "This part already exists in the catalog. Open the existing record to edit it.")
         item = {
             "id": uuid.uuid4().hex,
             "item_type": payload.item_type,

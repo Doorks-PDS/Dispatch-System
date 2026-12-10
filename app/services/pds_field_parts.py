@@ -15,6 +15,8 @@ FAMILIES = {
     "weatherstrip": ("weatherstrip", "weather strip"), "roller": ("roller",),
     "threshold": ("threshold",), "shim": ("shim",), "seal": ("seal", "gasket"),
     "lockset": ("lockset", "lock set"), "latch": ("latch",), "bearing": ("bearing",),
+    "safety edge": ("safety edge","sensing edge"), "photo eye": ("photo eye","photoeye","photocell"),
+    "rod": ("rod",), "trim": ("trim","escutcheon"), "dogging": ("dogging",),
     "sweep": ("sweep",), "exit device": ("exit device", "panic bar", "panic device"),
 }
 QUALIFIERS = ("surface", "concealed", "overhead", "continuous", "electric", "parallel", "track")
