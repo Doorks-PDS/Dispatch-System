@@ -142,6 +142,16 @@ def advance(request, task, message, confirm):
         label = revisit[1].lower()
         return ask(task, REVISIT_FIELDS[label], "What "+label+" should I use?")
     day = explicit_visit_date(message)
+    ambiguous_day=False
+    if COMMAND.match(message) and not re.search(r'(?im)^\s*(?:from|sent|subject):',message):
+        spoken_day=re.search(r'\bput it on\s+(.+)$',message,re.I)
+        if spoken_day:
+            candidates=list(schedule.DAY.finditer(spoken_day[1]))
+            ambiguous_day=len(candidates)>1
+            if len(candidates)==1:
+                day=explicit_visit_date('Schedule it for '+candidates[0][0])
+    if task.get('wait')=='visit_day' and schedule.DAY.fullmatch(message.strip(' .')):
+        day=explicit_visit_date('Schedule it for '+message.strip(' .'))
     if day:
         fields["date"] = task["explicit_visit_date"] = day
     elif re.fullmatch(r"(?:please )?(?:(?:leave|keep) (?:it |this job )?)?(?:unscheduled|undated|no date|in open work)(?: for now)?[.! ]*", message, re.I):
@@ -269,6 +279,8 @@ def advance(request, task, message, confirm):
     directory.clear_links(task, changes)
     fields.update(changes)
     directory.resolve(request, task, set(changes) | set(task.pop("edited_intake_fields", [])))
+    if ambiguous_day or (waiting=="visit_day" and not day):
+        return ask(task,"visit_day","Which date should I use for this visit?")
     missing=next((k for k in NEEDED if not fields.get(k)),None)
     sites=task.get("directory_choices",{}).get("address",[])
     if missing=="address" and len(sites)>1:

@@ -23,8 +23,8 @@ from starlette.concurrency import run_in_threadpool
 from app.services import moses_resend_events, pds_business_mail
 
 router=APIRouter(prefix='/pds-moses-center')
-Kind=Literal['Service request','Estimate request','Question','Supplier bill','Shipment','Payment inquiry','Spam']
-Lane=Literal['Reception','Accounting']
+Kind=Literal['Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
+Lane=Literal['Reception','Accounting','Parts & shipping']
 LIMIT=8*1024*1024
 
 
@@ -77,7 +77,9 @@ def supplier_evidence(text):
 
 
 def destination(kind):
-    if kind in ('Supplier bill', 'Payment inquiry', 'Shipment'):
+    if kind in ('Shipment','Order confirmation'):
+        return 'Parts & shipping'
+    if kind in ('Supplier bill', 'Payment inquiry'):
         return 'Accounting'
     return 'Spam' if kind == 'Spam' else 'Reception'
 
@@ -90,10 +92,16 @@ def classify(data,extracted):
         kind='Payment inquiry'
     elif re.search(r'\b(?:shipped|shipment|shipping confirmation|tracking (?:number|no\.|#)|packing slip)\b',data.subject,re.I):
         kind='Shipment'
+    elif re.search(r'\b(?:order (?:confirmation|acknowledg(?:e)?ment)|order (?:has been |is )?confirmed)\b',data.subject,re.I):
+        kind='Order confirmation'
+    elif not re.search(r'\b(invoice|bill|quote|estimate|proposal)\b',data.subject,re.I) and (re.search(r'\b(?:work order|service request|dispatch request)\b', data.subject,re.I) or re.search(r'^\s*(?:work order|service request)\s*(?:number|no\.?|#|:)\s*[#:]?\s*[A-Z0-9-]*\d', extracted,re.I|re.M)):
+        kind='Service request'
     elif re.search(r'\b(invoice|bill)\b',content,re.I) and (data.lane=='Accounting' or supplier_evidence(content)) and not re.search(r'\b(remittance|paid|payment status)\b',content,re.I):
         kind='Supplier bill'
     elif re.search(r'\b(tracking|shipment|shipped)\b',content,re.I):
         kind='Shipment'
+    elif re.search(r'\b(?:order (?:confirmation|acknowledg(?:e)?ment)|confirmed your order)\b',content,re.I):
+        kind='Order confirmation'
     elif data.lane=='Accounting' or re.search(r'\b(payment|remittance)\b',content,re.I):
         kind='Payment inquiry'
     elif re.search(r'\b(quote|estimate|proposal|pricing)\b',content,re.I):
@@ -113,21 +121,28 @@ def classify(data,extracted):
         else:
             suggested_work='Dispatch'
     name,email=parseaddr(data.sender)
-    site=first(r'^(?:job\s*site|service (?:address|location)|site address)\s*:\s*([^\r\n]+)',content)
-    work=first(r'^(?:requested work|scope(?: of work)?|problem description|service requested)\s*:\s*([^\r\n]+)',content)
+    forwarded=bool(re.search(r'^(?:\s*(?:re|fw|fwd)\s*:)*\s*(?:fw|fwd)\s*:',data.subject,re.I) or re.search(r'forwarded message|-----original message-----',data.body,re.I))
+    if forwarded:
+        origin=first(r'^\s*>?\s*From:\s*([^\r\n]+)',data.body)
+        name,email=parseaddr(re.sub(r'\s*\[mailto:([^]]+)\]',r' <\1>',origin))
+        if '@' not in email:name=email=''
+    site=first(r'^(?:job\s*site|service (?:address|location)|site address|location address|service site)\s*:\s*([^\r\n]+)',content)
+    work=first(r'^(?:requested work|scope(?: of work)?|problem description|service requested|work requested|work description|issue description|description of work)\s*:\s*([^\r\n]+)',content)
     phone=first(r'^(?:site phone|contact phone|phone)\s*:\s*([+()\d][\d(). x+-]{6,25})',content)
     person=first(r'^(?:site contact|contact name|on-site contact)\s*:\s*([^\r\n]+)',content)
-    return dict(phone=phone,site_contact=person,kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer|company|supplier)\s*:\s*([^\r\n]+)',content) or name,address=site or first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
+    carrier=first(r'\b(UPS|FedEx|USPS|DHL)\b',content)
+    reference=first(r'\b(?:work order|WO)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content)
+    return dict(work_order_reference=reference,carrier=carrier,phone=phone,site_contact=person,kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or name,address=site or first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
                 contact=email,scope=(work or data.body or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
                 po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
                 bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),
                 due_date=first(r'\bdue(?:\s+date)?\s*[:#]?\s*(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}/\d{2,4})',content),
                 amount=first(r'\b(?:invoice total|total due|balance due|grand total)\s*:?\s*\$?\s*([\d,]+\.\d\d)\b',content).replace(',',''),
-                tracking=first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
+                tracking=first(r'\b(1Z[A-Z0-9]{16})\b',content) or first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
 
 
-def store(req,data,source,files=(),warnings=(),auto_route=False):
+def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None):
     case_id=uuid4().hex
     text=[]
     warnings=list(warnings)
@@ -145,7 +160,10 @@ def store(req,data,source,files=(),warnings=(),auto_route=False):
                 try:
                     from pypdf import PdfReader
                     reader=PdfReader(BytesIO(raw))
-                    text.extend((page.extract_text() or '')[:6000] for page in reader.pages[:5])
+                    for page in reader.pages[:20]:
+                        text.append((page.extract_text() or '')[:6000])
+                    if len(reader.pages)>20 or not any(t.strip() for t in text[-min(len(reader.pages),20):]):
+                        warnings.append('Review the original PDF for additional work order details: '+name)
                 except Exception:
                     warnings.append('Review the original PDF: '+name)
             else:
@@ -157,6 +175,9 @@ def store(req,data,source,files=(),warnings=(),auto_route=False):
                     except (HTTPException,ValueError,OSError):
                         warnings.append('Review the original attachment: '+name)
         fields=classify(data,'\n'.join(text))
+        if estimate:
+            fields.update(kind='Question',customer=estimate.get('customer',''),address=estimate.get('address',''),
+                          revision_filename=estimate['filename'],revision_number=estimate.get('number',''),scope=data.body)
         if auto_route:
             proposed = destination(fields['kind'])
             data = data.model_copy(update={'lane': 'Reception' if proposed=='Spam' else proposed})
@@ -177,6 +198,8 @@ class PlainHTML(HTMLParser):
     def __init__(self):
         super().__init__()
         self.parts=[]
+    def handle_starttag(self,tag,attrs):
+        if tag in ('br','div','p','tr','li'):self.parts.append('\n')
     def handle_data(self,data):
         self.parts.append(data)
 
@@ -217,7 +240,7 @@ def receive(req,event):
     email=provider(ident)
     body=email.get('text') or ''
     if not body:
-        parser=PlainHTML();parser.feed(email.get('html') or '');body=' '.join(parser.parts)
+        parser=PlainHTML();parser.feed(email.get('html') or '');body=''.join(parser.parts)
     files=[];warnings=[]
     if meta.get('attachments') or email.get('attachments'):
         listing=provider(ident+'/attachments')
@@ -309,6 +332,25 @@ def open_inquiries(req:Request):
             'items':[{'id':key,'subject':subject} for key,subject,_ in results]}
 
 
+@router.post('/morning-review')
+def morning_review(req:Request):
+    from zoneinfo import ZoneInfo
+    actor=admin(req)
+    today=datetime.now(ZoneInfo('America/Los_Angeles'))
+    if today.hour<8:return {'show':False}
+    with database(req) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS morning_reviews(actor TEXT PRIMARY KEY, day TEXT NOT NULL)')
+        db.execute('BEGIN IMMEDIATE')
+        seen=db.execute('SELECT day FROM morning_reviews WHERE actor=?',(actor['id'],)).fetchone()
+        day=today.date().isoformat()
+        if seen and seen[0]==day:return {'show':False}
+        prepare_existing_inquiries(db)
+        counts=db.execute("""SELECT COUNT(*),COALESCE(SUM(CASE WHEN json_extract(data,'$.routing_pending')=1 THEN 1 ELSE 0 END),0)
+            FROM cases WHERE json_extract(data,'$.state')='Review'""").fetchone()
+        db.execute('INSERT OR REPLACE INTO morning_reviews VALUES(?,?)',(actor['id'],day))
+    return {'show':True,'inquiries':counts[1],'awaiting_review':counts[0]-counts[1]}
+
+
 @router.get('/files/{ident}')
 def attachment(req:Request,ident:str):
     admin(req)
@@ -378,7 +420,7 @@ def review(req:Request,ident:str,payload:Decision):
                             status={'Approve lead':'Sales Lead','Approve schedule':'Scheduled','Approve parts order':'Parts on Order'}.get(action,'Dispatch'),
                             date=payload.schedule_day.isoformat() if action=='Approve schedule' else '',pds_register=True,
                             customer=row['customer'],address=row['address'],job_notes=row['scope'],description=row['scope'],
-                            email=row['contact'],phone=row.get('phone',''),contact=row.get('site_contact',''),po_number=row.get('po_number',''),office_notes='\n'.join(filter(None,[row['note'],'Check work order acceptance with customer.' if row['acceptance'] else ''])),created_by=actor['id'],created_by_name=actor.get('name') or actor['id'])
+                            email=row['contact'],phone=row.get('phone',''),contact=row.get('site_contact',''),po_number=row.get('po_number',''),office_notes='\n'.join(filter(None,[row['note'],'Customer work order '+row['work_order_reference'] if row.get('work_order_reference') else '', 'Check work order acceptance with customer.' if row['acceptance'] else ''])),created_by=actor['id'],created_by_name=actor.get('name') or actor['id'])
                 job=req.app.state.calendar_store.create_job(fields,intake_id='center-'+ident,intake_digest=ident)
                 existing={a.get('filename') for a in job.get('attachments',[])}
                 files=[]
@@ -504,7 +546,7 @@ async def upload_manual(req:Request):
 class TrackingReview(BaseModel):
     version:int
     order_id:str=Field(min_length=1,max_length=150)
-    tracking:str=Field(min_length=1,max_length=160)
+    tracking:str=Field(default='',max_length=160)
 
 
 @router.post('/cases/{ident}/tracking')
@@ -514,24 +556,30 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
     actor=admin(req)
     ledger.guard(req,'pds')
     tracking=payload.tracking.strip()
-    if not tracking:raise HTTPException(422,'Enter a tracking reference.')
+    imported=None
+    if payload.order_id.startswith('qbpo-'):
+        imported=next((o for o in orders.list_orders(req,payables=True)['items'] if o['id']==payload.order_id),None)
     with database(req) as db:
         db.execute('BEGIN IMMEDIATE')
         found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
         if not found:raise HTTPException(404,'Case unavailable.')
         row=json.loads(found[0])
-        if row.get('routing_pending') or row['state']!='Review' or row['version']!=payload.version or row['kind']!='Shipment':
+        if row.get('routing_pending') or row['state']!='Review' or row['version']!=payload.version or row['kind'] not in ('Shipment','Order confirmation'):
             raise HTTPException(409,'Refresh and review the shipment first.')
-        with po_write_lock(req,'pds'), orders._lock:
-            path,_=orders._paths(req,create=False)
-            items=orders._read(path,[])
-            order=next((p for p in items if p.get('id')==payload.order_id),None)
-            if not order:raise HTTPException(404,'Choose a Doorks purchase order.')
-            if order.get('tracking_number') and order['tracking_number']!=tracking:
-                raise HTTPException(409,'This order already has different tracking. Review it in Purchase Orders.')
-            order.update(tracking_number=tracking,updated_at=now(),updated_by=actor.get('name') or actor['id'],updated_by_id=actor['id'])
-            orders._write(path,items)
-        row.update(state='Approved',po_number=order['po_number'],tracking=tracking,version=row['version']+1)
-        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action='Updated tracking on '+order['po_number']))
+        if payload.order_id.startswith('qbpo-'):
+            order=imported
+            if not order:raise HTTPException(404,'Choose a current QuickBooks purchase order.')
+        else:
+            with po_write_lock(req,'pds'), orders._lock:
+                path,_=orders._paths(req,create=False)
+                items=orders._read(path,[])
+                order=next((p for p in items if p.get('id')==payload.order_id),None)
+                if not order:raise HTTPException(404,'Choose a Doorks purchase order.')
+                if tracking and order.get('tracking_number') and order['tracking_number']!=tracking:
+                    raise HTTPException(409,'This order already has different tracking. Review it in Purchase Orders.')
+                if tracking:order.update(tracking_number=tracking,updated_at=now(),updated_by=actor.get('name') or actor['id'],updated_by_id=actor['id'])
+                if tracking:orders._write(path,items)
+        row.update(state='Approved',order_id=order['id'],po_number=order['po_number'],tracking=tracking,version=row['version']+1)
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=('Updated tracking on ' if tracking else 'Linked purchase order ')+order['po_number']))
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
     return row

@@ -14,3 +14,7 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .pds-due-countdown { display:block; width:fit-content; margin:.35rem 0 .5rem auto; padding:.35rem .7rem; border-radius:.45rem; background:#eef0f1; color:#354148; }
 .pds-due-countdown[data-state="current"] { background:#ddf4e5; color:#14532d; }
 .pds-due-countdown[data-state="late"] { background:#fde5e3; color:#901f22; }
+
+#pdsMorningReview{position:fixed;right:1rem;bottom:5rem;z-index:80;max-width:calc(100vw - 2rem);padding:1rem;background:white;color:#222;box-shadow:0 3px 18px #0003;border:1px solid #ddd;border-radius:12px}
+#pdsMorningReview p{margin:0 0 .6rem}
+#pdsMorningReview button+button{margin-left:.5rem}

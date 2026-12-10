@@ -361,6 +361,16 @@ def list_orders(request: Request, payables: bool=False):
             from app.services.pds_native_purchase_orders import payable_orders
             guard(request,'pds')
             items=payable_orders(request,items)
+            intake_db=Path(request.app.state.data_dir)/'moses_intake.sqlite3'
+            if intake_db.is_file():
+                from app.routers.pds_moses_center import database
+                by_id={o['id']:o for o in items}
+                with database(request) as db:
+                    for case, in db.execute("SELECT data FROM cases WHERE json_extract(data,'$.order_id') IS NOT NULL AND json_extract(data,'$.state')='Approved' ORDER BY rowid DESC"):
+                        entry=json.loads(case)
+                        order=by_id.get(entry['order_id'])
+                        if order is not None:
+                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','tracking','carrier','created')})
         elif request.state.auth_role in {"office", "office_admin"}:
             from app.services.pds_native_purchase_orders import payable_orders
             items=payable_orders(request,items,include_external=False)

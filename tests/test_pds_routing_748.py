@@ -66,7 +66,7 @@ def test_recommendations_on_unreviewed_older_delivery(ctx,monkeypatch):
         center.record_bill(req,ident,center.BillReview(version=row['version'],order_id='po',bill_number='1001',amount='11',bill_date='2026-12-10'))
     assert e.value.status_code==409
     moved=decide(req,row,'Approve routing',kind='Shipment')
-    assert not moved['routing_pending'] and moved['history'][-1]['action']=='Routed to Accounting'
+    assert not moved['routing_pending'] and moved['history'][-1]['action']=='Routed to Parts & shipping'
     assert center.classify(case.model_copy(update={'subject':'Shipment confirmation · invoice #103'}),'')['kind']=='Shipment'
 
 

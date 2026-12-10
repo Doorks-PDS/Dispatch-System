@@ -1849,6 +1849,11 @@ def _reviewed_chat(payload,request):
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
+    from app.services.pds_estimate_revision import revision_request
+    if workspace=='pds' and revision_request(payload.message):
+        return dict(workspace=workspace,read_only=True,matches=[],answer="Choose the saved Doorks estimate to preview the revision.",navigation=[
+            dict(target='revise_estimate',label='Review estimate changes',instruction=payload.message[:1200],
+                 job_id=getattr(payload.job_context,'job_id','') or getattr(payload.task_context,'job_id',''))])
     from app.services.field_manual_help import answer as field_help
     if response := field_help(request, workspace, payload):
         return {"workspace":workspace,"answer":response,"matches":[],"navigation":[],"read_only":True}
@@ -3103,3 +3108,36 @@ def knowledge_paths(platform: str, request: Request):
     from app.services import assistant_knowledge, assistant_memory
     notes=assistant_memory.note_rows(request)
     return {"paths":sorted(assistant_knowledge.outline(platform,[p for _,p,_,_ in notes]))}
+
+class EstimateRevisionRequest(BaseModel):
+    instruction:str=Field(min_length=1,max_length=1200)
+
+
+@router.post('/estimate-revision/preview')
+def estimate_revision_preview(payload:EstimateRevisionRequest,request:Request):
+    if allowed(request) not in ('pds','sdc'):
+        raise HTTPException(403,'Select a supported workspace.')
+    from app.services.pds_estimate_revision import plan
+    return plan(payload.instruction)
+
+
+class FieldEstimateRequest(EstimateRevisionRequest):
+    filename:str=Field(min_length=1,max_length=240)
+
+
+@router.post('/estimate-revision/request')
+def request_estimate_revision(payload:FieldEstimateRequest,request:Request):
+    from hashlib import sha256
+    from app.routers import documents, pds_moses_center as center
+    from app.services.pds_conversation_tasks import visible_job
+    if allowed(request)!='pds' or request.state.auth_role!='tech':
+        raise HTTPException(403,'Field technician session required.')
+    doc=next((r for r in documents._store(request).list_documents() if r.get('filename')==payload.filename and r.get('type')=='estimate'),None)
+    if not doc or not doc.get('job_id') or not visible_job(request,request.app.state.calendar_store.get_job(doc['job_id'])):
+        raise HTTPException(403,'Choose an estimate on your assigned job.')
+    user=request.state.auth_user
+    instruction=payload.instruction.strip()
+    key=sha256(json.dumps([user['id'],doc['filename'],doc.get('updated_at'),instruction]).encode()).hexdigest()
+    msg=center.Input(sender=user.get('email') or user['id'],subject='Review estimate '+str(doc.get('number') or ''),body=instruction)
+    ident=center.store(request,msg,'revision-'+key,estimate=doc)
+    return {'id':ident}

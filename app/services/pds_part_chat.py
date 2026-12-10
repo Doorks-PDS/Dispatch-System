@@ -10,7 +10,7 @@ URL = re.compile(r"https?://[^\s<>\"']+", re.I)
 PART = re.compile(r"\b(?:parts?|items?|catalog(?:ue)?|products?|models?|skus?|labels?|controllers?|closers?|hinges?|latches|latch|sensors?|motors?)\b", re.I)
 BUILD = re.compile(r"\b(?:add|build|make|create|set\s*up|put|enter|register|catalog(?:ue)?|stock|carry|save|bring|get.{1,30}into)\b", re.I)
 LOOK = re.compile(r"\b(?:help|identify|figure|read|look|pull|what|which|check|recognize)\b", re.I)
-OTHER = re.compile(r"\b(?:invoice|estimate|quote|purchase order|work order|ticket|dispatch|repair|diagnos\w*|troubleshoot\w*|error|fault|wir(?:e|ing)|install|manual|how many|in stock|don't|do not)\b", re.I)
+OTHER = re.compile(r"\b(?:task|to-do|remind me|invoice|estimate|quote|purchase order|work order|ticket|dispatch|repair|diagnos\w*|troubleshoot\w*|error|fault|wir(?:e|ing)|install|manual|how many|in stock|don't|do not)\b", re.I)
 PROMPT = "Send the supplier product link, a screenshot of the product details, or a photo of the model label."
 CONFIRM = "Please confirm the full model number or send a clearer label."
 MODEL = re.compile(r"^\s*(?:model(?:\s*(?:number|no\.?|#))?|sku|mpn|p/n|part(?:\s*(?:number|no\.?|#))?)\s*(?:[:#=]\s*|\s+)([A-Z0-9][A-Z0-9./_-]{0,79})\s*$", re.I | re.M)

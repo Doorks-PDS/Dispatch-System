@@ -11,6 +11,9 @@ window.pdsDesktopOrderTicket=function(card,order,info,money,review,expanded=fals
       if(value)box.append(node('strong',label),node('p',value));
     }
     if(order.id!==qb.id)box.append(node('p','Doorks PO '+order.po_number+' · '+order.status+' · '+money(order.total)));
+    for(const update of order.shipping_updates||[]){
+      box.append(node('strong',update.subject),node('p',[update.carrier,update.tracking||'Tracking not provided'].filter(Boolean).join(' · ')));
+    }
     box.append(node('h3','Order lines'));
     for(const [index,line] of (qb.lines||[]).entries()){
       const item=String(line.item||'').trim(),description=String(line.description||'').trim();
