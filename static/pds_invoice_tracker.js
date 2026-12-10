@@ -101,6 +101,44 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     async function reload(){
       const fresh=await fetchJSON(path);Object.assign(data,fresh);draw();
     }
+    function billingLink(row){
+      const title='QuickBooks invoice #'+row.qb_number+' · '+row.customer;
+      return button(row.customer_id?'Change billing customer':'Link a QuickBooks customer',()=>window.PDSOfficePanels(title,(panel,overlay)=>{
+        const search=el('input'),picker=el('select'),notice=el('p');
+        search.type='search';search.placeholder='Search Doorks customer or address';
+        search.setAttribute('aria-label',search.placeholder);picker.setAttribute('aria-label','Billing customer');
+        notice.setAttribute('role','status');
+        const initial=row.customer_id||'';
+        function list(value){
+          const term=search.value.trim().toLowerCase();
+          picker.replaceChildren(new Option('Choose a Doorks billing customer',''));
+          for(const c of data.billing_customers||[]){
+            const label=[c.name,c.address].filter(Boolean).join(' · ');
+            if(label.toLowerCase().includes(term))picker.add(new Option(label,c.id));
+          }
+          picker.value=value;
+        }
+        const save=button('Save billing customer',async()=>{
+          if(!picker.value)return;
+          save.disabled=true;
+          try{
+            await fetchJSON(path+'/'+encodeURIComponent(row.number)+'/billing-customer',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer_id:picker.value})});
+            await reload();
+            const fresh=data.desktop_invoices.find(r=>r.number===row.number);
+            panel.replaceChildren(el('p','Billing customer saved for '+title+'.'));
+            if(fresh&&!fresh.closed){
+              panel.append(window.pdsCustomerReminderSwitch(fetchJSON,fresh.customer_id,fresh.customer_enabled,picker.selectedOptions[0].textContent,reload));
+              if(!fresh.to.length)panel.append(el('p','Add an invoice email to this customer before sending reminders.'));
+              if(!data.enabled)panel.append(el('p','Automatic invoice reminders are off in Accounts Receivable.'));
+            }
+          }catch(error){notice.textContent=error.message;save.disabled=false;}
+        });
+        list(initial);save.disabled=!picker.value;
+        search.oninput=()=>{list('');save.disabled=true;};
+        picker.onchange=()=>{save.disabled=!picker.value;};
+        panel.append(el('p','Choose the Doorks customer that should receive reminders for this invoice.'),search,picker,save,notice);
+      }));
+    }
     function draw(){
       rows.replaceChildren();orders.replaceChildren();metrics.replaceChildren();
       const periodLabel={month:'Monthly',year:'Annual',custom:'Selected period',all:'All-time'}[window.__doorksAcctPeriod?.mode]||'Monthly';
@@ -148,6 +186,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             if(r.jobsite)card.append(el('small',r.jobsite));
             const related=el('div','','pds-ticket-actions'),job=jobButton(r);
             if(job)related.append(job);
+            if(invoice&&r.desktop&&!r.customer_id)related.append(billingLink(r));
             for(const estimate of r.estimates||[]){
               const name=(estimate.source?'Source estimate ':'Job estimate ')+estimate.number+(estimate.total==null?'':' · '+currency(estimate.total));
               related.append(pdfButton(name,'/documents/download/'+encodeURIComponent(estimate.number+'.pdf')+'?inline=1'));
@@ -211,7 +250,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             r.days_left===0?'Reminder due today':'Next reminder in '+r.days_left+'d';
           const state=el('span',active?'Reminders on':'Reminders off','pds-reminder-badge');
           state.dataset.enabled=String(active);card.append(state);
-          if(r.desktop && !r.customer_id)card.append(el('small','Choose a billing customer in Details & history.'));
+          if(r.desktop && !r.customer_id)actions.append(billingLink(r));
           if(countdown)card.append(el('small',countdown+(r.next_date && r.to.length?' · '+r.next_date:'')));
         }
         if(!activity){
@@ -220,21 +259,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         }
         actions.prepend(button('Details & history',()=>window.PDSOfficePanels(r.desktop?'QuickBooks #'+r.qb_number:r.number,host=>{
           host.append(el('h3',r.customer),el('p',r.status+' · '+(r.due?'Due '+r.due:'No due date recorded')));
-          if(r.desktop){
-            const picker=el('select');picker.setAttribute('aria-label','Billing customer');
-            picker.append(new Option('Choose billing customer',''));
-            for(const c of data.billing_customers||[])picker.append(new Option([c.name,c.address].filter(Boolean).join(' · '),c.id));
-            picker.value=r.customer_id;
-            const save=button('Save billing customer',async()=>{
-              if(!picker.value)return;
-              save.disabled=true;
-              try{
-                await fetchJSON(path+'/'+encodeURIComponent(r.number)+'/billing-customer',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({customer_id:picker.value})});
-                await reload();picker.disabled=true;save.replaceWith(el('span','Billing customer saved.'));
-              }catch(err){save.disabled=false;host.append(el('p',err.message));}
-            });
-            host.append(picker,save);
-          }
+          if(r.desktop)host.append(billingLink(r));
           if(r.to.length)host.append(el('p','To '+r.to.join(', ')+(r.cc.length?' · CC '+r.cc.join(', '):'')));
           if(r.sent)host.append(el('p','Invoice emailed · '+r.sent));
           for(const h of r.history)host.append(el('p',[new Date(h.at).toLocaleString(),h.subject,h.delivery_status||h.state,'To '+h.to.join(', '),h.cc?.length?'CC '+h.cc.join(', '):''].filter(Boolean).join(' · ')));

@@ -202,6 +202,8 @@ def preview(request):
         state = item.get('state') if isinstance(item, dict) else None
         if item and item.get('fingerprint') != row['fingerprint']:
             row['previous_version'] = item.get('fingerprint')
+            if item.get('vendor') and item['vendor'] != row['vendor']:
+                row['previous_vendor'] = item['vendor']
             row['review_version'] = (row.get('document_version') if not row['ready'] and row.get('can_prepare_without_email') else None) or row['fingerprint']
             row['can_review_change'] = row['ready'] or row.get('can_prepare_without_email', False)
             state = 'changed_since_preparation'

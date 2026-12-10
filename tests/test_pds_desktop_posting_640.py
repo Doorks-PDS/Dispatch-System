@@ -231,3 +231,64 @@ def test_safely_stop_or_reconcile(client, ready, tmp_path, reason):
         assert accept(client, ticket, rs) == "100"
         assert client.post(url, json=payload).status_code == 409
         assert desktop_status(client)["postings"][key]["state"] == "uncertain"
+
+
+def test_reapprove_invoice_after_terms_change(client, ready):
+    from datetime import date, timedelta
+    store = client.app.state.documents_store
+    store.update_document('JS00029.pdf', {'terms':'Due on receipt'})
+    auth, number, url, payload = setup_post(client, ready, 'invoice')
+    assert client.post(url, json=dict(payload, terms='Due on receipt')).is_success
+    revised = store.update_document(number+'.pdf', {'terms':'Net 30'})
+    ticket, _ = begin(client, auth)
+    assert poll(client, ticket) is None
+    assert desktop_status(client)['postings']['invoice:'+number]['state']=='blocked'
+    close(client,ticket)
+    row=client.get('/pds-quickbooks/invoices').json()['invoices'][0]
+    assert client.post(BASE+'/handoffs/invoice/'+number+'/review',json={
+        'confirm':True,'previous':row['previous_version'],'version':row['review_version']}).is_success
+    review = client.get(url).json()
+    assert client.post(url, json=dict(payload, token=review['token'], terms='Net 30')).is_success
+    ticket, _ = begin(client,auth)
+    queries = poll(client,ticket)
+    assert any(q.tag=='TermsQueryRq' and q.findtext('FullName')=='Net 30' for q in queries)
+    assert respond(client,ticket,check_replies(queries))=='95'
+    doc = poll(client,ticket)[0].find('InvoiceAdd')
+    assert doc.findtext('TermsRef/ListID')=='terms'
+    assert doc.findtext('DueDate')==revised['due_date']==str(date.fromisoformat(DAY)+timedelta(days=30))
+
+
+def test_supplier_switch_after_queue_uses_new_vendor(client, ready, tmp_path):
+    import json
+    import sqlite3
+    auth, number, url, payload = setup_post(client, ready, 'supplier_po')
+    assert client.post(url,json=payload).is_success
+    suppliers = tmp_path/'pds_suppliers/records.json'
+    suppliers.write_text(json.dumps(json.loads(suppliers.read_text())+[{'id':'s2','name':'Replacement supplier'}]))
+    orders = tmp_path/'pds_purchase_orders/records.json'
+    records = json.loads(orders.read_text())
+    records[0].update(supplier_id='s2',vendor='Replacement supplier')
+    orders.write_text(json.dumps(records))
+    ticket,_ = begin(client,auth)
+    assert poll(client,ticket) is None
+    close(client,ticket)
+    row=client.get('/pds-quickbooks/purchase-orders').json()['purchase_orders'][0]
+    assert row['previous_vendor']=='Test Door Supply' and row['vendor']=='Replacement supplier'
+    assert client.post(BASE+'/handoffs/supplier_po/'+number+'/review',json={
+        'confirm':True,'previous':row['previous_version'],'version':row['review_version']}).is_success
+    assert client.get(url).status_code==409
+    path=BASE+'/directory/suppliers'
+    with sqlite3.connect(tmp_path/'pds_desktop_directory.sqlite3') as db:
+        run=db.execute("select run from names where id='v1'").fetchone()[0]
+        db.execute('insert into names values(?,?,?,?,?)',(run,'Vendor','v2','replacement supplier',json.dumps({'id':'v2','name':'Replacement supplier'})))
+    choices=client.get(path,params={'local':'s2','term':'Replacement'}).json()
+    assert client.post(path+'/link',json=dict(local='s2',remote='v2',run=choices['run'],name=choices['local_name'],previous=choices['linked_id'])).is_success
+    review=client.get(url).json()
+    assert review['party']=='v2'
+    assert client.post(url,json=dict(payload,token=review['token'])).is_success
+    ticket,_=begin(client,auth)
+    checks=poll(client,ticket)
+    assert checks[0].findtext('EntityFilter/ListID')=='v2'
+    assert respond(client,ticket,check_replies(checks))=='95'
+    add=poll(client,ticket)[0]
+    assert add.tag=='PurchaseOrderAddRq' and add.findtext('PurchaseOrderAdd/VendorRef/ListID')=='v2'
