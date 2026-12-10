@@ -113,8 +113,12 @@ def classify(data,extracted):
         else:
             suggested_work='Dispatch'
     name,email=parseaddr(data.sender)
-    return dict(kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer|company|supplier)\s*:\s*([^\r\n]+)',content) or name,address=first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
-                contact=email,scope=(data.body or data.subject)[:4000],owner='',note='',
+    site=first(r'^(?:job\s*site|service (?:address|location)|site address)\s*:\s*([^\r\n]+)',content)
+    work=first(r'^(?:requested work|scope(?: of work)?|problem description|service requested)\s*:\s*([^\r\n]+)',content)
+    phone=first(r'^(?:site phone|contact phone|phone)\s*:\s*([+()\d][\d(). x+-]{6,25})',content)
+    person=first(r'^(?:site contact|contact name|on-site contact)\s*:\s*([^\r\n]+)',content)
+    return dict(phone=phone,site_contact=person,kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer|company|supplier)\s*:\s*([^\r\n]+)',content) or name,address=site or first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
+                contact=email,scope=(work or data.body or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
                 po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
                 bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),
@@ -126,6 +130,7 @@ def classify(data,extracted):
 def store(req,data,source,files=(),warnings=(),auto_route=False):
     case_id=uuid4().hex
     text=[]
+    warnings=list(warnings)
     attachments=[]
     with database(req) as db:
         db.execute('BEGIN IMMEDIATE')
@@ -142,7 +147,15 @@ def store(req,data,source,files=(),warnings=(),auto_route=False):
                     reader=PdfReader(BytesIO(raw))
                     text.extend((page.extract_text() or '')[:6000] for page in reader.pages[:5])
                 except Exception:
-                    pass
+                    warnings.append('Review the original PDF: '+name)
+            else:
+                from app.services import dispatch_files
+                suffix=Path(name).suffix.lower()
+                if suffix in dispatch_files.TEXT or suffix in {'.docx','.xlsx'}:
+                    try:
+                        text.append(dispatch_files.office_text(raw,suffix)[:24000])
+                    except (HTTPException,ValueError,OSError):
+                        warnings.append('Review the original attachment: '+name)
         fields=classify(data,'\n'.join(text))
         if auto_route:
             proposed = destination(fields['kind'])
@@ -318,6 +331,9 @@ class Decision(BaseModel):
     scope:str=Field(max_length=8000)
     owner:str=Field(max_length=180)
     note:str=Field(max_length=2000)
+    phone:str|None=Field(default=None,max_length=100)
+    site_contact:str|None=Field(default=None,max_length=200)
+    po_number:str|None=Field(default=None,max_length=150)
     acceptance:bool=False
     sender_rule:bool|None=None
 
@@ -347,7 +363,7 @@ def review(req:Request,ident:str,payload:Decision):
             raise HTTPException(409,'Approve the new inbox destination after changing the message type.')
         if payload.kind!=row['kind']:
             row['suggested_work']={'Estimate request':'Sales lead','Service request':'Dispatch'}.get(payload.kind,'')
-        row.update(payload.model_dump(exclude={'version','action','sender_rule','schedule_day'}))
+        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day'}))
         if action=='Approve routing':
             row['routing_pending']=False
             target=destination(row['kind'])
@@ -362,7 +378,7 @@ def review(req:Request,ident:str,payload:Decision):
                             status={'Approve lead':'Sales Lead','Approve schedule':'Scheduled','Approve parts order':'Parts on Order'}.get(action,'Dispatch'),
                             date=payload.schedule_day.isoformat() if action=='Approve schedule' else '',pds_register=True,
                             customer=row['customer'],address=row['address'],job_notes=row['scope'],description=row['scope'],
-                            email=row['contact'],office_notes='\n'.join(filter(None,[row['note'],'Check work order acceptance with customer.' if row['acceptance'] else ''])),created_by=actor['id'],created_by_name=actor.get('name') or actor['id'])
+                            email=row['contact'],phone=row.get('phone',''),contact=row.get('site_contact',''),po_number=row.get('po_number',''),office_notes='\n'.join(filter(None,[row['note'],'Check work order acceptance with customer.' if row['acceptance'] else ''])),created_by=actor['id'],created_by_name=actor.get('name') or actor['id'])
                 job=req.app.state.calendar_store.create_job(fields,intake_id='center-'+ident,intake_digest=ident)
                 existing={a.get('filename') for a in job.get('attachments',[])}
                 files=[]

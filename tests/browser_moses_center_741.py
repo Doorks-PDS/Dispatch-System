@@ -50,7 +50,7 @@ def check(base, chrome, _):
         p.get_by_role('button',name='Add for review').click()
         expect(p.get_by_label('Jobsite')).to_have_value('100 Example Way')
         p.get_by_label('Office note').fill('Internal only')
-        p.get_by_role('button',name='Approve job',exact=True).click()
+        p.get_by_role('button',name='Approve dispatch',exact=True).click()
         expect(p.get_by_role('button',name='Reopen',exact=True)).to_be_visible()
         row=api.get(base+'/pds-moses-center/cases').json()['items'][0]
         assert row['state']=='Approved' and row['job_id'] and row['acceptance']

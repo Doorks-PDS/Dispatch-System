@@ -158,3 +158,19 @@ def test_link_existing_bill_requires_review_and_preserves_bill(ctx,monkeypatch):
     result=link(routed)
     assert (result['state'],result['bill_id'],result['po_number'])==('Approved','bill-1','00006')
     with pytest.raises(HTTPException):link(routed)
+
+
+def test_attachment_prefills_approved_dispatch(ctx):
+    req,_=ctx
+    req.state.auth_role='office_admin'
+    req.session['active_platform']='pds'
+    case=center.Input(sender='office@example.test',subject='Work order',body='See attached work order.')
+    text=b'Company: Example Co\nSite address: 12 Example Rd, Suite 10\nSite contact: Test Person\nPhone: 555-010-0100\nRequested work: Repair the rear closer\nPO: P1234'
+    ident=center.store(req,case,'work-attachment',[('order.txt',text)],auto_route=True)
+    row,=center.index(req)['items']
+    assert row['routing_pending'] and row['id']==ident
+    routed=decide(req,row,'Approve routing')
+    approved=decide(req,routed,'Approve job')
+    job=req.app.state.calendar_store.get_job(approved['job_id'])
+    assert (job['customer'],job['description'],job['po_number'],job['phone'],job['contact'])==('Example Co','Repair the rear closer','P1234','555-010-0100','Test Person')
+    assert job['address']=='12 Example Rd, Suite 10' and not job['date']
