@@ -1,0 +1,411 @@
+"""Office-admin review of incoming reception and accounting mail."""
+import hashlib
+import json
+import os
+import re
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from email.utils import parseaddr
+from html.parser import HTMLParser
+from io import BytesIO
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+import requests
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from app.services import moses_resend_events, pds_business_mail
+
+router=APIRouter(prefix='/pds-moses-center')
+Kind=Literal['Service request','Estimate request','Question','Supplier bill','Shipment','Payment inquiry','Spam']
+Lane=Literal['Reception','Accounting']
+LIMIT=8*1024*1024
+
+
+def admin(req):
+    if req.session.get('active_platform')!='pds' or getattr(req.state,'auth_role','')!='office_admin' or not getattr(req.state,'auth_user',None):
+        raise HTTPException(403,'PDS office administrator required.')
+    return req.state.auth_user
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+@contextmanager
+def database(req):
+    db=sqlite3.connect(Path(req.app.state.data_dir)/'moses_intake.sqlite3',timeout=20)
+    try:
+        db.execute('CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY, source TEXT UNIQUE, data TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, case_id TEXT, name TEXT, content BLOB)')
+        db.execute('CREATE TABLE IF NOT EXISTS acceptance_rules(sender TEXT PRIMARY KEY)')
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+class Input(BaseModel):
+    lane: Lane='Reception'
+    sender: str=Field(max_length=320)
+    subject: str=Field(min_length=1,max_length=500)
+    body: str=Field(max_length=100000)
+
+
+def first(regex,text):
+    match=re.search(regex,text,re.I|re.M)
+    return match[1].strip() if match else ''
+
+
+def iso_date(value):
+    for fmt in ('%Y-%m-%d','%m/%d/%Y','%m/%d/%y'):
+        try:
+            return datetime.strptime(value,fmt).date().isoformat()
+        except ValueError:
+            continue
+    return ''
+
+
+def classify(data,extracted):
+    content=data.subject+'\n'+data.body+'\n'+extracted
+    if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
+        kind='Spam'
+    elif re.search(r'\b(?:remittance|payment (?:status|confirmation|advice)|proof of payment|when (?:is|was|will).*?(?:due|paid)|past due reminder)\b',content,re.I):
+        kind='Payment inquiry'
+    elif re.search(r'\b(invoice|bill)\b',content,re.I) and data.lane=='Accounting' and not re.search(r'\b(remittance|paid|payment status)\b',content,re.I):
+        kind='Supplier bill'
+    elif re.search(r'\b(tracking|shipment|shipped)\b',content,re.I):
+        kind='Shipment'
+    elif data.lane=='Accounting' or re.search(r'\b(payment|remittance)\b',content,re.I):
+        kind='Payment inquiry'
+    elif re.search(r'\b(quote|estimate|proposal|pricing)\b',content,re.I):
+        kind='Estimate request'
+    elif re.search(r'\b(repair|work order|dispatch|need help|service request|broken|stuck|won.t (?:open|close))\b',content,re.I):
+        kind='Service request'
+    else:
+        kind='Question'
+    name,email=parseaddr(data.sender)
+    return dict(kind=kind,customer=first(r'^(?:customer|company|supplier)\s*:\s*([^\r\n]+)',content) or name,address=first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
+                contact=email,scope=(data.body or data.subject)[:4000],owner='',note='',
+                acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
+                po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content),
+                bill_number=first(r'\binvoice\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content),
+                due_date=first(r'\bdue(?:\s+date)?\s*[:#]?\s*(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}/\d{2,4})',content),
+                amount=first(r'\b(?:invoice total|total due|balance due|grand total)\s*:?\s*\$?\s*([\d,]+\.\d\d)\b',content).replace(',',''),
+                tracking=first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
+
+
+def store(req,data,source,files=(),warnings=()):
+    case_id=uuid4().hex
+    text=[]
+    attachments=[]
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        prior=db.execute('SELECT id FROM cases WHERE source=?',(source,)).fetchone()
+        if prior:
+            return prior[0]
+        for name,raw in files:
+            ident=uuid4().hex
+            db.execute('INSERT INTO files VALUES(?,?,?,?)',(ident,case_id,name,raw))
+            attachments.append(dict(id=ident,name=name))
+            if raw.startswith(b'%PDF'):
+                try:
+                    from pypdf import PdfReader
+                    reader=PdfReader(BytesIO(raw))
+                    text.extend((page.extract_text() or '')[:6000] for page in reader.pages[:5])
+                except Exception:
+                    pass
+        fields=classify(data,'\n'.join(text))
+        fields['due_date']=iso_date(fields['due_date'])
+        fields['bill_date']=iso_date(first(r'\binvoice date\s*:?\s*([\d/-]+)',data.body+'\n'+'\n'.join(text)))
+        fields['sender_rule']=bool(db.execute('SELECT 1 FROM acceptance_rules WHERE sender=?',(parseaddr(data.sender)[1].casefold(),)).fetchone())
+        if fields['sender_rule'] and fields['kind'] in ('Service request','Estimate request'):
+            fields['acceptance']=True
+        row=dict(id=case_id,**data.model_dump(),**fields,files=attachments,warnings=list(warnings),
+                 state='Review',version=1,created=now(),history=[],job_id='',reply_id='')
+        db.execute('INSERT INTO cases VALUES(?,?,?)',(case_id,source,json.dumps(row)))
+    return case_id
+
+
+class PlainHTML(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts=[]
+    def handle_data(self,data):
+        self.parts.append(data)
+
+
+def provider(path):
+    key=os.getenv('RESEND_API_KEY','')
+    if not key:
+        raise HTTPException(503,'Receiving API key required.')
+    r=requests.get('https://api.resend.com/emails/receiving/'+path,headers={'Authorization':'Bearer '+key},timeout=12)
+    if not r.ok:
+        raise HTTPException(503,'Could not retrieve the received email. Retry delivery.')
+    return r.json()
+
+
+def receive(req,event):
+    if event.get('type')!='email.received':
+        return {'tracked':False}
+    meta=event.get('data') or {}
+    try:
+        ident=str(UUID(meta['email_id']))
+    except (KeyError,ValueError,TypeError):
+        raise HTTPException(422,'Invalid received email ID.')
+    routes={os.getenv('PDS_INBOUND_'+name.upper(),'').strip().casefold():name for name in ('Reception','Accounting')}
+    routes.pop('',None)
+    if len(routes)!=2:
+        raise HTTPException(503,'Configure two distinct PDS receiving addresses.')
+    addresses={parseaddr(v)[1].casefold() for v in meta.get('to',[]) if isinstance(v,str)}
+    lanes={routes[a] for a in addresses if a in routes}
+    if not lanes:
+        return {'tracked':False}
+    with database(req) as db:
+        if db.execute('SELECT id FROM cases WHERE source=?',(ident,)).fetchone():
+            return {'tracked':True}
+    email=provider(ident)
+    body=email.get('text') or ''
+    if not body:
+        parser=PlainHTML();parser.feed(email.get('html') or '');body=' '.join(parser.parts)
+    files=[];warnings=[]
+    if meta.get('attachments') or email.get('attachments'):
+        listing=provider(ident+'/attachments')
+        used=0
+        for item in listing.get('data',[]):
+            name=Path(item.get('filename') or 'Attachment').name[:180]
+            url=item.get('download_url','')
+            if urlsplit(url).scheme!='https' or urlsplit(url).hostname!='cdn.resend.app' or used+int(item.get('size') or 0)>LIMIT or len(files)>=8:
+                warnings.append('See original email for '+name);continue
+            with requests.get(url,stream=True,timeout=12,allow_redirects=False) as reply:
+                if reply.status_code!=200:
+                    raise HTTPException(503,'Attachment not available. Retry delivery.')
+                raw=bytearray()
+                for chunk in reply.iter_content(65536):
+                    raw.extend(chunk)
+                    if used+len(raw)>LIMIT:
+                        break
+            if used+len(raw)>LIMIT:
+                warnings.append('See original email for '+name);continue
+            files.append((name,bytes(raw)));used+=len(raw)
+        if listing.get('has_more'):
+            warnings.append('Additional attachments are available in Outlook.')
+    item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
+               subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
+    return {'tracked':True,'id':store(req,item,ident,files,warnings)}
+
+
+@router.post('/inbound')
+async def inbound(req:Request):
+    raw=bytearray()
+    async for chunk in req.stream():
+        raw.extend(chunk)
+        if len(raw)>65536:
+            raise HTTPException(413,'Webhook too large.')
+    _,event=moses_resend_events.verify(bytes(raw),req.headers,secret_env='PDS_INBOUND_WEBHOOK_SECRET')
+    return await run_in_threadpool(receive,req,event)
+
+
+@router.post('/cases')
+def manual(req:Request,payload:Input):
+    admin(req)
+    return {'id':store(req,payload,'manual-'+uuid4().hex)}
+
+
+@router.get('/cases')
+def index(req:Request):
+    admin(req)
+    with database(req) as db:
+        rows=[json.loads(r[0]) for r in db.execute('SELECT data FROM cases ORDER BY rowid DESC')]
+    return {'items':rows,'configured':all(os.getenv(k) for k in ('PDS_INBOUND_RECEPTION','PDS_INBOUND_ACCOUNTING','PDS_INBOUND_WEBHOOK_SECRET','RESEND_API_KEY'))}
+
+
+@router.get('/files/{ident}')
+def attachment(req:Request,ident:str):
+    admin(req)
+    from urllib.parse import quote
+    with database(req) as db:
+        found=db.execute('SELECT name,content FROM files WHERE id=?',(ident,)).fetchone()
+    if not found:
+        raise HTTPException(404,'Attachment unavailable.')
+    return Response(found[1],media_type='application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(found[0],safe=''),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+
+
+class Decision(BaseModel):
+    action: Literal['Save review','Approve job','Approve lead','Draft reply','Resolve','Deny','Reopen']
+    version:int
+    kind:Kind
+    customer:str=Field(max_length=300)
+    address:str=Field(max_length=600)
+    contact:str=Field(max_length=320)
+    scope:str=Field(max_length=8000)
+    owner:str=Field(max_length=180)
+    note:str=Field(max_length=2000)
+    acceptance:bool=False
+    sender_rule:bool|None=None
+
+
+@router.post('/cases/{ident}')
+def review(req:Request,ident:str,payload:Decision):
+    actor=admin(req)
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not found:raise HTTPException(404,'Case unavailable.')
+        row=json.loads(found[0])
+        if row['version']!=payload.version:raise HTTPException(409,'This case changed. Reopen it before saving.')
+        action=payload.action
+        if row['state']!='Review' and action!='Reopen':raise HTTPException(409,'Reopen this case first.')
+        if payload.sender_rule is not None and payload.sender_rule!=row.get('sender_rule',False):
+            sender=parseaddr(row['sender'])[1].casefold()
+            if '@' not in sender:raise HTTPException(422,'A sender email is required for this rule.')
+            if payload.sender_rule:
+                db.execute('INSERT OR IGNORE INTO acceptance_rules VALUES(?)',(sender,))
+            else:
+                db.execute('DELETE FROM acceptance_rules WHERE sender=?',(sender,))
+            row['sender_rule']=payload.sender_rule
+        row.update(payload.model_dump(exclude={'version','action','sender_rule'}))
+        if action in ('Approve job','Approve lead'):
+            if row['kind'] not in ('Service request','Estimate request') or not all(row[k].strip() for k in ('customer','address','scope')):
+                raise HTTPException(422,'Review the request type, customer, address and scope first.')
+            if not row['job_id']:
+                fields=dict(kind='dispatch' if action=='Approve job' else 'sales_lead',date='',pds_register=True,
+                            customer=row['customer'],address=row['address'],job_notes=row['scope'],description=row['scope'],
+                            email=row['contact'],office_notes='\n'.join(filter(None,[row['note'],'Check work order acceptance with customer.' if row['acceptance'] else ''])),created_by=actor['id'],created_by_name=actor.get('name') or actor['id'])
+                job=req.app.state.calendar_store.create_job(fields,intake_id='center-'+ident,intake_digest=ident)
+                existing={a.get('filename') for a in job.get('attachments',[])}
+                files=[]
+                for file_id,raw in db.execute('SELECT id,content FROM files WHERE case_id=?',(ident,)):
+                    ext='pdf' if raw.startswith(b'%PDF') else 'png' if raw.startswith(b'\x89PNG\r\n\x1a\n') else 'jpg' if raw.startswith(b'\xff\xd8\xff') else ''
+                    name='intake-'+file_id+'.'+ext
+                    if ext and name not in existing:files.append((name,raw))
+                if files:req.app.state.calendar_store.add_job_attachments(job['id'],files)
+                row.update(job_id=job['id'],job_number=job['job_number'])
+            row['state']='Approved'
+        elif action=='Draft reply':
+            if row['kind']=='Spam':raise HTTPException(422,'Reclassify this message before drafting a reply.')
+            if not row['reply_id'] or row.get('reply_owner')!=actor['id']:
+                draft=pds_business_mail.Draft(to=row['contact'],subject='Re: '+row['subject'][:170],body='')
+                row['reply_owner']=actor['id']
+                row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft)['id']
+        elif action in ('Reopen','Resolve','Deny'):
+            row['state']={'Reopen':'Review','Resolve':'Resolved','Deny':'Denied'}[action]
+        row['version']+=1
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=action,owner=row['owner']))
+        db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+    return row
+
+
+class BillReview(BaseModel):
+    version:int
+    order_id:str=Field(min_length=1,max_length=150)
+    bill_number:str=Field(min_length=1,max_length=100)
+    amount:str=Field(pattern=r'^\d{1,9}(\.\d{1,2})?$')
+    due_date:str=Field(default='',max_length=10)
+    bill_date:str=Field(max_length=10)
+    file_id:str=Field(default='',max_length=50)
+
+
+@router.post('/cases/{ident}/supplier-bill')
+def record_bill(req:Request,ident:str,payload:BillReview):
+    from datetime import date
+    from tempfile import TemporaryDirectory
+    from app.routers import accounting_ledger as ledger, pds_purchase_orders as orders
+    actor=admin(req)
+    ledger.guard(req,'pds')
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not found:raise HTTPException(404,'Case unavailable.')
+        row=json.loads(found[0])
+        if row['state']!='Review' or row['version']!=payload.version or row['kind']!='Supplier bill':
+            raise HTTPException(409,'Refresh and review the supplier bill first.')
+        selected=next((p for p in orders.list_orders(req,payables=True)['items'] if p.get('id')==payload.order_id),None)
+        if not selected:raise HTTPException(409,'Select a current purchase order.')
+        try:
+            date.fromisoformat(payload.bill_date)
+            if payload.due_date:date.fromisoformat(payload.due_date)
+        except ValueError:
+            raise HTTPException(422,'Check the bill and due dates.')
+        data=dict(supplier=selected.get('vendor') or selected.get('supplier'),po_id=selected['id'],po_number=selected['po_number'],
+                  bill_number=payload.bill_number.strip(),amount=payload.amount,bill_date=payload.bill_date,
+                  due_date=payload.due_date,moses_case=ident)
+        previous=next((b for b in ledger.listing('pds','bills',req)['items'] if b.get('moses_case')==ident),None)
+        if previous:
+            bill=previous
+        else:
+            with TemporaryDirectory() as folder:
+                original=None
+                if payload.file_id:
+                    source=db.execute('SELECT name,content FROM files WHERE id=? AND case_id=?',(payload.file_id,ident)).fetchone()
+                    if not source:raise HTTPException(404,'Original attachment unavailable.')
+                    raw=source[1]
+                    ext='pdf' if raw.startswith(b'%PDF') else 'png' if raw.startswith(b'\x89PNG\r\n\x1a\n') else 'jpg' if raw.startswith(b'\xff\xd8\xff') else ''
+                    if not ext:raise HTTPException(422,'Select a PDF, PNG or JPEG original.')
+                    Path(folder,'original').write_bytes(raw)
+                    original=({'name':Path(source[0]).stem[:120]+'.'+ext},Path(folder))
+                bill=ledger._create('pds','bills',req,data,original=original)['item']
+        row.update(state='Approved',po_number=data['po_number'],bill_id=bill['id'],version=row['version']+1)
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action='Recorded bill '+bill['bill_number']))
+        db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+    return row
+
+
+@router.post('/manual')
+async def upload_manual(req:Request):
+    admin(req)
+    from starlette.datastructures import UploadFile
+    async with req.form(max_files=8,max_fields=4,max_part_size=120000) as form:
+        try:
+            item=Input(**{k:form.get(k,'') for k in ('lane','sender','subject','body')})
+        except ValueError:
+            raise HTTPException(422,'Choose an inbox and enter a subject.')
+        files=[];used=0
+        for file in form.getlist('files'):
+            if not isinstance(file,UploadFile):raise HTTPException(422,'Invalid attachment.')
+            raw=await file.read(LIMIT-used+1);used+=len(raw)
+            if used>LIMIT:raise HTTPException(413,'Attachments exceed 8 MB.')
+            files.append((Path(file.filename or 'Attachment').name[:180],raw))
+    return {'id':await run_in_threadpool(store,req,item,'manual-'+uuid4().hex,files)}
+
+
+class TrackingReview(BaseModel):
+    version:int
+    order_id:str=Field(min_length=1,max_length=150)
+    tracking:str=Field(min_length=1,max_length=160)
+
+
+@router.post('/cases/{ident}/tracking')
+def record_tracking(req:Request,ident:str,payload:TrackingReview):
+    from app.routers import accounting_ledger as ledger, pds_purchase_orders as orders
+    from app.services.doorks_po_lock import po_write_lock
+    actor=admin(req)
+    ledger.guard(req,'pds')
+    tracking=payload.tracking.strip()
+    if not tracking:raise HTTPException(422,'Enter a tracking reference.')
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not found:raise HTTPException(404,'Case unavailable.')
+        row=json.loads(found[0])
+        if row['state']!='Review' or row['version']!=payload.version or row['kind']!='Shipment':
+            raise HTTPException(409,'Refresh and review the shipment first.')
+        with po_write_lock(req,'pds'), orders._lock:
+            path,_=orders._paths(req,create=False)
+            items=orders._read(path,[])
+            order=next((p for p in items if p.get('id')==payload.order_id),None)
+            if not order:raise HTTPException(404,'Choose a Doorks purchase order.')
+            if order.get('tracking_number') and order['tracking_number']!=tracking:
+                raise HTTPException(409,'This order already has different tracking. Review it in Purchase Orders.')
+            order.update(tracking_number=tracking,updated_at=now(),updated_by=actor.get('name') or actor['id'],updated_by_id=actor['id'])
+            orders._write(path,items)
+        row.update(state='Approved',po_number=order['po_number'],tracking=tracking,version=row['version']+1)
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action='Updated tracking on '+order['po_number']))
+        db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+    return row

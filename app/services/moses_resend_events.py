@@ -49,8 +49,8 @@ def _locked(path):
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def verify(body: bytes, headers, now=None):
-    secret = os.getenv('RESEND_WEBHOOK_SECRET', '').strip()
+def verify(body: bytes, headers, now=None, *, secret_env="RESEND_WEBHOOK_SECRET"):
+    secret = os.getenv(secret_env, '').strip()
     if not secret.startswith('whsec_'):
         raise HTTPException(503, 'Resend delivery events not configured')
     if len(body) > 65536:

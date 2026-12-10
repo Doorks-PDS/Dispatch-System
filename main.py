@@ -344,6 +344,8 @@ from app.routers.pds_schedule_notifications import router as pds_schedule_notifi
 app.include_router(pds_schedule_notifications_router)
 from app.routers.pds_phone_intake import router as pds_phone_intake_router
 app.include_router(pds_phone_intake_router)
+from app.routers.pds_moses_center import router as moses_center_router
+app.include_router(moses_center_router)
 from app.routers.pds_calendar_queue import router as pds_calendar_queue_router
 app.include_router(pds_calendar_queue_router)
 from app.routers.pds_job_log import router as pds_job_log_router

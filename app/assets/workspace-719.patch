@@ -203,7 +203,7 @@ index 462aa6f..8e5e638 100644
      return data.items || [];
    }
  
-@@ -5833,6 +5860,8 @@
+@@ -5833,6 +5863,8 @@
    }
  
    function applyRoleAccess(role) {
@@ -212,6 +212,15 @@ index 462aa6f..8e5e638 100644
      const perms = accessForRole(role);
      setVisible(formsPanel, !!role && perms.forms);
      setVisible(jobFlowPanel, !!role && perms.jobFlow);
+@@ -5843,7 +5875,7 @@
+     setVisible(navDataCenter, !!role && perms.dataCenter);
+     setVisible(navAccounting, role === "office" || role === "office_admin");
+     setVisible(navQuickBooks, role === "office_admin" && activePlatform === "pds");
+-    setVisible(navReceptionist, activePlatform==="pds" && ["office","office_admin"].includes(role));
++    setVisible(navReceptionist, activePlatform==="pds" && role==="office_admin");
+     setVisible(navPayroll, false);
+     setVisible(navEmployees, false); // Available through Accounting Hub
+     setVisible(navDataUpload, role === "office_admin" && !!perms.dataUpload);
 @@ -5891,6 +5920,7 @@
      if(!loggedIn && mosesPanel)mosesPanel.hidden=true;
      quickTalk?.sync();handsFree?.sync();
@@ -2284,6 +2293,37 @@ index 462aa6f..8e5e638 100644
          }else if(ctx.queueDraft?.scope){helperPrefill.scopeText=ctx.queueScopeText??ctx.queueDraft.scope;helperPrefill.autoFill=false;}
          if(linkedEstimate){
            // Never layer helper trip, fuel, labor or parts onto copied quote lines.
+@@ -19813,6 +20523,21 @@
+     }}];
+   }
+   async function renderPdsReceptionist(){
++    if(activePlatform!=='pds'||currentUser?.role!=='office_admin')return;
++    setNavActive(navReceptionist);setWorkspace('Moses Center');clearWorkspaceActions();
++    const unlock=async()=>{
++      if((await fetchJSON('/accounting/access')).unlocked)return true;
++      const pin=await requestMaskedOfficePin('Accounting Hub');if(pin===null)return false;
++      await fetchJSON('/accounting/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});return true;
++    };
++    const leaveCase=()=>document.querySelector('.moses-intake.drawer-bd')?.closest('.drawer')?.querySelector('.drawer-close')?.click();
++    await window.pdsMosesCenter(workspaceBody,fetchJSON,{phone:renderPdsPhoneDesk,unlock,
++      ar:()=>renderAccountingView('receivables'),ap:()=>{leaveCase();return renderAccountingView('payables');},
++      mail:id=>{leaveCase();return renderBusinessEmail(id);},
++      job:id=>window.PDSOfficePanels('Job details',async target=>renderJobDetails(target,await apiGetJob(id),{})),
++      estimate:async id=>openEstimateInvoiceHelper(await apiGetJob(id),'estimate')});
++  }
++  async function renderPdsPhoneDesk(){
+     if(activePlatform!=='pds'||!['office','office_admin'].includes(currentUser?.role))return;
+     setNavActive(navReceptionist);setWorkspace('Receptionist Hub');clearWorkspaceActions();
+     workspaceBody.innerHTML=`<section class="card pds-phone-desk">
+@@ -19825,7 +20550,7 @@
+       <h3 data-queue-title>Recent intake</h3>
+       <input class="input" type="search" data-find aria-label="Filter recent calls" placeholder="Find a caller, customer or job number" hidden><div data-calls></div></section>`;
+     const card=workspaceBody.firstElementChild;
+-    card.querySelector('[data-back]').onclick=renderEstimatePage;
++    card.querySelector('[data-back]').textContent='← Moses Center';card.querySelector('[data-back]').onclick=renderPdsReceptionist;
+     const status=card.querySelector('[role=status]');
+     card.querySelector('[data-new]').onclick=()=>renderCalendarView(undefined,'Dispatch');
+     card.querySelector('[data-setup]').onclick=()=>window.PDSOfficePanels('Phone setup',panel=>{
 @@ -19911,10 +20618,14 @@
      workspaceBody.innerHTML='<section class="card" style="max-width:1100px;margin:auto"><h2>⚙️ PDS Business Settings</h2><p class="hint">Use the existing document and pricing settings. Saved estimates and invoices are not rewritten.</p><div id="pdsBusinessSettingsCards"></div><button type="button" class="btn" id="pdsBusinessSettingsBack">← Business Hub</button></section>';
      makeHubCards(el('pdsBusinessSettingsCards'),[
@@ -2328,7 +2368,14 @@ index 462aa6f..8e5e638 100644
  
      const hubIntro=document.createElement('div');hubIntro.className='card pds-office-business-hub';hubIntro.innerHTML='<nav id="pdsBusinessCards" aria-label="Business Hub"></nav>';
      root.append(hubIntro);
-@@ -20057,12 +20764,14 @@
+@@ -20052,18 +20777,20 @@
+     };
+     businessGroup('Communications',[
+       ...businessEmailCard(), ...customerPortalCard(),
+-      ...(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? [{
+-        icon:'☎',label:'Moses Receptionist',description:'Check phone intake and recent calls.',open:renderPdsReceptionist
++      ...(activePlatform==='pds' && currentUser?.role==='office_admin' ? [{
++        icon:'☎',label:'Moses Center',description:'Review reception and accounting intake.',open:renderPdsReceptionist
        }] : []),
      ]);
      businessGroup('Estimates, invoices & orders',[
@@ -2340,19 +2387,20 @@ index 462aa6f..8e5e638 100644
 +        {icon:'▤',label:'Draft Board',description:'Review saved and set-aside estimates and invoices.',open:()=>openPdsJobFlowWorkQueue({drafts:true})}]:[]),
      ]);
      businessGroup('Directories & settings',[
+-      ...(activePlatform==='pds'&&currentUser?.role==='office_admin'?[{icon:'▦',label:'Moses Center',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
 +      ...(['office','office_admin'].includes(currentUser?.role)?[{icon:'⚙',label:'Billing settings',description:'Labor, trip and fuel rates.',open:renderPricingSettingsView}]:[]),
-       ...(activePlatform==='pds'&&currentUser?.role==='office_admin'?[{icon:'▦',label:'Moses Center',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
++      ...(activePlatform==='pds'&&currentUser?.role==='office_admin'?[{icon:'▦',label:'Moses knowledge',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
        ...(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? [{
          icon:'▤',label:'Job Log',description:'Monthly dispatch numbers, callers and job details.',open:()=>renderPdsJobLog()
-@@ -20078,11 +20787,10 @@
+       }] : []),
+@@ -20078,11 +20805,10 @@
      root.append(businessBack,body);
      businessBack.onclick=()=>{hubIntro.hidden=false;body.hidden=true;businessBack.hidden=true;};
      tabs.hidden=true;body.hidden=true;
 -    [btnGen,btnEst,btnInv,btnPO].forEach(b=>b.addEventListener('click',()=>{hubIntro.hidden=true;body.hidden=false;businessBack.hidden=false;}));
--
--    let activeTab = "generator";
 +    [btnEst,btnInv,btnPO].forEach(b=>b.addEventListener('click',()=>{hubIntro.hidden=true;body.hidden=false;businessBack.hidden=false;}));
-+
+ 
+-    let activeTab = "generator";
 +    let activeTab = "";
      function syncTabs() {
 -      btnGen.classList.toggle("navbtn-active", activeTab === "generator");
