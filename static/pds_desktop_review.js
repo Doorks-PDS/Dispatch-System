@@ -175,6 +175,7 @@ window.PdsDesktopReview = (() => {
           }));
         }catch(err){msg.textContent=err.message;}
       });
+      box.classList.add('pds-catalog-match');
       box.append(input,search,matches,action('Create part or service from this line',()=>{box.closest('.drawer')?.querySelector('.drawer-close')?.click();edit(seed);}),msg);search.click();
     });
   }

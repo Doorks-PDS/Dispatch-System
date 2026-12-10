@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.services.file_transaction import atomic_write_text, file_transaction
 
-IDLE = 3600
+IDLE = 2 * 3600
 LIFETIME = 12 * 3600
 PENDING = 300
 

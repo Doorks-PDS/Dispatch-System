@@ -5,6 +5,8 @@ from browser_calendar_664 import SERVER
 from browser_moses_office_662 import run_fixture
 
 REGISTER = """
+from app.routers import pds_calendar_queue
+pds_calendar_queue.office_today=paperwork.office_today
 s.calendar_store.create_job({'customer':'Foresight Sports','job_number':'1126-44','date':'2026-11-11'})
 orders=Path(s.data_dir)/'pds_purchase_orders'/'records.json'
 rows=json.loads(orders.read_text())
@@ -51,9 +53,10 @@ def check(base, chrome, screenshots):
         page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
         shield=page.get_by_role('dialog',name='Tablet session')
         shield.get_by_text('Your session expired.',exact=False).wait_for(timeout=5000)
-        assert http.post(base+'/auth/login',data={'username':'officerailqa','password':'localtest-only-662'}).ok
-        assert http.post(base+'/auth/login-pin',data={'pin':'8341'}).ok
-        shield.get_by_role('button',name='Check session').click()
+        shield.get_by_label('Password',exact=True).fill('localtest-only-662')
+        shield.get_by_role('button',name='Sign in',exact=True).click()
+        shield.get_by_label('Staff PIN',exact=True).fill('8341')
+        shield.get_by_role('button',name='Verify PIN').click()
         shield.wait_for(state='hidden',timeout=5000)
         assert card.locator('#nj_job_number').input_value()==open_number
         opened=create(card, unscheduled=True)

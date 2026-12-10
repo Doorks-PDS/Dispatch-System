@@ -162,6 +162,16 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         (a.invoice_date||'').localeCompare(b.invoice_date||'') || a.number.localeCompare(b.number);
       const linked=[...data.invoices.filter(r=>r.qb_number||r.local_receivable),...native].sort(byDue);
       const open=linked.filter(r=>!r.closed);
+      function showDue(target,r){
+        if(r.closed)return;
+        const days=r.due_in;
+        const count=Math.abs(days);
+        const unit=count===1?' day':' days';
+        const label=days==null?'Due date unknown':days===0?'Due today':days<0?'Past due by '+count+unit:'Due in '+count+unit;
+        const badge=el('strong',label,'pds-due-countdown');
+        badge.dataset.state=days==null?'unknown':days<0?'late':'current';
+        target.append(badge);
+      }
       const near=r=>r.due_in!=null && r.due_in>=0 && r.due_in<=2;
       const late=r=>r.due_in!=null && r.due_in<0;
       const currency=n=>n.toLocaleString('en-US',{style:'currency',currency:'USD'});
@@ -183,6 +193,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
               facts.append(el('dt',term),el('dd',String(value)));
             }
             if(invoice){
+              if(invoices.has(r.number))showDue(card,r);
               const saved=verifiedAmounts.get(r.number);
               const primary=field==='balance'?r.balance:entry[field];
               fact(measure,primary==null?'Awaiting sync':currency(Number(primary)));
@@ -250,7 +261,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         const actions=el('div','','pds-ticket-actions');
         card.append(title,el('div',r.jobsite),el('div',[r.status,r.document_total!=null?'Invoice '+currency(Number(r.document_total)):'',r.balance==null?'':'Balance '+currency(Number(r.balance)),r.qb_number?'QB '+r.qb_number:''].filter(Boolean).join(' · ')),
           el('small',[r.terms,r.sent?'Sent '+r.sent:r.invoice_date?'Dated '+r.invoice_date:'',r.due?'Due '+r.due:'',r.as_of?'Last sync '+new Date(r.as_of).toLocaleString():''].filter(Boolean).join(' · ')));
-        if(!r.closed && fixedMode==='invoice' && near(r))card.append(el('strong',r.due_in===0?'⚑ Due today':'⚑ Due in '+r.due_in+'d'));
+        if(fixedMode==='invoice')showDue(card,r);
         if(data.connected)actions.append(billingLink(r));
         if(!r.closed && openMail){
           const draft=button('Send reminder',async()=>{
@@ -274,6 +285,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         }
         actions.prepend(button('Details & history',()=>window.PDSOfficePanels(r.desktop?'QuickBooks #'+r.qb_number:r.number,host=>{
           host.append(el('h3',r.customer),el('p',r.status+' · '+(r.due?'Due '+r.due:'No due date recorded')));
+          showDue(host,r);
           if(data.connected)host.append(billingLink(r));
           if(r.to.length)host.append(el('p','To '+r.to.join(', ')+(r.cc.length?' · CC '+r.cc.join(', '):'')));
           if(r.sent)host.append(el('p','Invoice emailed · '+r.sent));

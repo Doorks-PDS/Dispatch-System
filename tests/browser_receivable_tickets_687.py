@@ -45,6 +45,10 @@ def check(base,chrome,screenshots):
         for label,value in [('Outstanding balance','$75.00'),('All-time payments received','$25.00'),('All-time sales tax billed','$0.00')]:
             p.get_by_role('button',name=label+' · '+value,exact=True).click()
             ticket=drawer.locator('article').filter(has_text='JS00680')
+            row=next(r for r in ctx.request.get(base+'/pds-quickbooks/desktop/tracker').json()['invoices'] if r['number']=='JS00680')
+            days=row['due_in']
+            expected='Due date unknown' if days is None else 'Due today' if days==0 else ('Past due by ' if days<0 else 'Due in ')+str(abs(days))+(' day' if abs(days)==1 else ' days')
+            expect(ticket.locator('.pds-due-countdown')).to_have_text(expected)
             expect(ticket).to_contain_text('Fixture Properties')
             expect(ticket).to_contain_text(value)
             expect(ticket).to_contain_text('Invoice total$100.00')

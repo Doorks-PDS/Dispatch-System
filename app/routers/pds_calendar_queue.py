@@ -56,7 +56,7 @@ def queue_items(request):
         day = next(tasks.open_dates(task), None)
         if day is None or day >= today:
             continue
-        rows.append(dict(bucket="task", age_days=max(0,(current_day-date.fromisoformat(day)).days-1), created_at=task.get("created_at"), id=task["id"], kind="task",
+        rows.append(dict(bucket="task", age_days=max(0,(current_day-date.fromisoformat(day)).days-1) if day else queue_age(task.get("created_at"),current_day), created_at=task.get("created_at"), id=task["id"], kind="task",
                          title=task["title"], number=task.get("job_number", ""), address="", previous=day,
                          revision=task["revision"], task=tasks.view(task,day)))
     enrich(request, jobs, rows)
