@@ -148,6 +148,10 @@ def references(request, record):
     balances={r['number']:r for r in (record or {}).get('portal_invoices',{}).values()
               if r.get('scope') == directory.company_scope(record)}
     refs={k:r for k,r in numbering._references(request).items() if record and r.get("quickbooks_company_id")==directory.company_scope(record)}
+    from app.services.pds_native_receivables import linked_amounts
+    remote=linked_amounts(request,record)
+    for n,header in remote.items():
+        balances[n]=dict(balances.get(n,{}),desktop_header=header)
     return refs, balances
 
 
@@ -157,7 +161,37 @@ def evaluate(request, record, number, actions, config, now, refs, balances, choi
     if record and b.get('customer') and directory.database(request).exists():
         with directory.connection(request) as db:
             party=directory.link_row(db,directory.company_scope(record),'customers',b['customer'])
-    return details(request,record,number,actions,config,now,refs.get('invoice:'+number,{}),b,party,choices)
+    row,day=details(request,record,number,actions,config,now,refs.get('invoice:'+number,{}),b,party,choices)
+    header=b.get('desktop_header')
+    if header:
+        if header.get('missing'):
+            row.update(status='Missing from QuickBooks · review',sync_review=True,balance=None,next_date='',days_left=None)
+            row.pop('payment_url',None)
+            return row,None
+        row.update(document_total=header['total'],qb_number=header['qb_number'])
+        if not b.get('as_of') or header['as_of']>=b['as_of']:
+            changed=row.get('balance') is None or Decimal(str(row['balance']))!=Decimal(header['balance'])
+            if header.get('due') and header['due']!=row.get('due'):
+                due=date.fromisoformat(header['due'])
+                row.update(due=header['due'],due_in=(due-now.astimezone(PACIFIC).date()).days)
+                changed=True
+            row.update(balance=header['balance'],as_of=header['as_of'])
+            if Decimal(header['balance'])<=0:
+                row.update(status='No balance due',closed=True,next_date='',days_left=None)
+                row.pop('payment_url',None)
+                return row,None
+            if header.get('customer_list_id') and party and header['customer_list_id']!=party:
+                changed=True
+            if getattr(request.app.state,'documents_store',None):
+                from app.services.pds_open_work_value import native_total
+                printed_total=native_total(request.app.state.documents_store.get_document(number+'.pdf') or {})
+                if printed_total is not None and Decimal(str(printed_total))!=Decimal(header['total']):
+                    changed=True
+            if changed:
+                row.update(sync_review=True,status='Office marked paid' if row.get('office_paid') else 'Review updated invoice',closed=bool(row.get('office_paid')),next_date='',days_left=None)
+                row.pop('payment_url',None)
+                return row,None
+    return row,day
 
 
 def link_estimates(rows, documents, jobs):
@@ -242,7 +276,7 @@ def status(request,record):
         doc=local.get(row["number"])
         if doc:
             row["local_receivable"]=True
-            row["document_total"]=native_total(doc)
+            row.setdefault("document_total",native_total(doc))
             if not row["due"]:
                 row["due"]=str(due_date(doc.get("terms"),doc.get("date")) or "")
                 if row["due"]:
@@ -526,7 +560,7 @@ def record_manual(request, message, state):
             else:
                 rows = status(request, record)['invoices']
                 row = next((r for r in rows if r['number'] == number), None)
-                if not row or row['closed'] or row['qb_number'] != reminder['reference']:
+                if not row or row['closed'] or row.get('sync_review') or row['qb_number'] != reminder['reference']:
                     raise HTTPException(409, 'Refresh the invoice before sending a reminder.')
                 current, reference = numbers.invoice_attachment(request, number + '.pdf')
                 if reference != reminder['reference'] or not any(

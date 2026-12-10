@@ -86,12 +86,15 @@ def snapshot(request, record):
         return [dict(json.loads(data), synced=at) for data,at in rows]
 
 
-def payable_orders(request, orders):
+def payable_orders(request, orders, *, include_external=True):
     from app.services import pds_desktop_references as references, pds_quickbooks_numbering as numbering
     record=references.profile(request)
     imported=snapshot(request,record)
-    if not imported:
+    if not record or not location(request).is_file():
         return orders
+    with closing(sqlite3.connect(location(request))) as db:
+        seen={r[0] for r in db.execute("SELECT txn FROM seen WHERE scope=?",(directory.company_scope(record),))} if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='seen'").fetchone() else set()
     scope=directory.company_scope(record)
     links={k:r.get('txn') for k,r in references.receipts(request,record).items()}
     links.update({k:r['quickbooks_record_id'] for k,r in numbering._references(request).items()
@@ -100,7 +103,14 @@ def payable_orders(request, orders):
     combined=[]
     for order in orders:
         remote=by_txn.pop(links.get('supplier_po:'+order.get('po_number','')),None)
-        combined.append(dict(order,desktop_order=remote) if remote else order)
+        if remote:
+            combined.append(dict(order,desktop_order=remote))
+        elif links.get('supplier_po:'+order.get('po_number','')) in seen:
+            combined.append(dict(order,desktop_order_missing=True))
+        else:
+            combined.append(order)
+    if not include_external:
+        return combined
     combined.extend(dict(r,desktop_order=r) for r in by_txn.values())
     def sort_key(order):
         source=order.get('desktop_order') or order

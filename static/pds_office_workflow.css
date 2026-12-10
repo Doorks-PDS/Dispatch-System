@@ -19,3 +19,10 @@
 .pds-reminder-dialog>small{display:block;margin-block:.5rem}
 .pds-reminder-ticket{border:1px solid #d2dfdc;border-left:3px solid #387260;border-radius:10px;padding:.75rem;margin:.5rem 0;overflow-wrap:anywhere}
 .pds-reminder-ticket .btn{justify-self:start}.pds-reminder-ticket details div{margin-top:.35rem}
+
+.pds649-todo .pds-draft-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+.pds649-todo .pds-draft-toolbar>:is(h3,h4){margin-inline-end:auto}
+.pds-todo-draft-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+.pds649-todo .pds-draft-toolbar small:empty{display:none}
+.pds649-todo .pds-soft-orange,#pdsWorkShortcuts [data-work-shortcut]{background:#fff1e4;border-color:#e7a36e;color:#843d10}
+.pds-personal-schedule .pds649-mytasks{margin-top:1rem;border:0;border-top:1px solid #dde3e5;box-shadow:none;padding:.75rem 0 0}

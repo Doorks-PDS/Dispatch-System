@@ -361,6 +361,9 @@ def list_orders(request: Request, payables: bool=False):
             from app.services.pds_native_purchase_orders import payable_orders
             guard(request,'pds')
             items=payable_orders(request,items)
+        elif request.state.auth_role in {"office", "office_admin"}:
+            from app.services.pds_native_purchase_orders import payable_orders
+            items=payable_orders(request,items,include_external=False)
         return {'items': [_visible_order(request, item) for item in items]}
 
 @router.get('/jobs/{job_id}/estimate-parts')

@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  if(window.frameElement?.id === 'pdsSecondFrame')return;
+
   const base='/pds-scheduling/paperwork/reminders';
   const scope=()=>document.body?.dataset.platform==='pds' && window.MosesOffice613?.scopeToken().split(':').at(-1)
     ? window.MosesOffice613.scopeToken() : '';
@@ -90,7 +90,12 @@
       }catch(e){body.textContent=e.message;}
     }await refresh();
   }
-  window.PDSStaffReminders={button:()=>btn('Assignments & reminders',show),check};
+  async function create(){
+    try{newReminder(await api(''),async()=>{});}catch(error){const d=dialog('New reminder');d.append(el('p',error.message));}
+  }
+  async function mine(){const uid=scope().split(':').at(-1);return (await api('')).items.filter(r=>!r.closed&&r.recipient_id===uid);}
+  window.PDSStaffReminders={show,create,mine,button:()=>btn('Assignments & reminders',show),check};
+  if(window.frameElement?.id === 'pdsSecondFrame')return;
   document.addEventListener('visibilitychange',check);window.addEventListener('focus',check);
   new MutationObserver(check).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
   setTimeout(check,1200);setInterval(check,30000);

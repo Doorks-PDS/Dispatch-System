@@ -21,7 +21,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const b=button(name+' ('+rows.filter(r=>group(r)===name).length+')',()=>{tab=name;draw();});
       b.setAttribute('aria-pressed',String(tab===name));nav.append(b);
     }
-    nav.append(button('Phone intake',tools.phone),button('Add email',manual,true));
+    nav.append(button('Add email',manual,true));
+    if(tab==='Reception')list.append(button('Phone intake',tools.phone));
     if(tab==='Accounting')list.append(button('Accounts receivable',tools.ar),button('Accounts payable',tools.ap));
     const visible=rows.filter(r=>group(r)===tab);
     if(!visible.length)list.append(el('p','No messages in this queue.','hint'));
@@ -120,9 +121,9 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           day=field(area,'Bill date',row.bill_date,'date'),due=field(area,'Due date',row.due_date,'date');
         const difference=el('p','','hint');area.append(difference);
         const compare=()=>{const order=orders.find(o=>o.id===select.value);difference.textContent='';
-          if(order&&order.total!=null&&amount.value&&Number.isFinite(Number(amount.value))){
-            const delta=Number(amount.value)-Number(order.total);
-            difference.textContent='Order total $'+Number(order.total).toFixed(2)+(Math.abs(delta)>.005?' · Bill differs by $'+Math.abs(delta).toFixed(2)+'. Review freight and pricing.':' · Matches bill total.');
+          if(order&&(order.desktop_order?.total??order.total)!=null&&amount.value&&Number.isFinite(Number(amount.value))){
+            const delta=Number(amount.value)-Number(order.desktop_order?.total??order.total);
+            difference.textContent='Order total $'+Number(order.desktop_order?.total??order.total).toFixed(2)+(Math.abs(delta)>.005?' · Bill differs by $'+Math.abs(delta).toFixed(2)+'. Review freight and pricing.':' · Matches bill total.');
           }
         };select.onchange=compare;amount.oninput=compare;compare();
         const original=field(area,'Original attachment','','',['No attachment']);

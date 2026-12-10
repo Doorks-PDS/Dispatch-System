@@ -27,6 +27,7 @@ def review(request, payload):
     text = payload.message.strip()
     if re.search(r"recommend|what.*improv|what.*automat", text, re.I) and re.search(r"doorks|dorks|PDS", text, re.I) and re.search(r"work ?flow|office|dispatch|automation", text, re.I):
         return PLAN + "\nI’d start by checking the dispatch path already installed in Doorks."
+    ordinal = re.fullmatch(r"(?:(?:actually|no|sorry|please|let.s|go with|do|try|the)[, ]+)*(first|second|third)(?: one| step| item)?(?: instead| please)?[.!? ]*", text, re.I)
     match = FOLLOW.fullmatch(text)
     if not payload.saved_thread:
         return None
@@ -37,14 +38,16 @@ def review(request, payload):
     if not replies:
         return None
     previous = replies[-1]
-    if match:
+    if ordinal:
+        number = ('first','second','third').index(ordinal[1].lower())+1
+    elif match:
         number = {"one": 1, "two": 2, "three": 3}.get(match[1].lower()) or int(match[1])
-        if " · installed workflow" in previous:
-            previous = next((reply for reply in reversed(replies[:-1]) if "1. " in reply), "")
     elif PLAN in previous and re.fullmatch(r"(?:yes|yeah|sure|okay|ok|go ahead)(?:[, ]+(?:go ahead|please|go for it|do it))?(?:,? I agree[^.!?]{0,110})?[.!? ]*", text, re.I):
         number = 1
     else:
         return None
+    if " · installed workflow" in previous:
+        previous = next((reply for reply in reversed(replies[:-1]) if PLAN in reply), "")
     steps = re.findall(r"(?m)^\s*(?:\*\*)?\d+[.)]\s*(.+)", previous)
     if not steps or number > len(steps):
         return None

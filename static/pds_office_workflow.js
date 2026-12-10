@@ -49,7 +49,7 @@
       all.box.indeterminate=count>0 && count<boxes.size;
     }
     all.box.onchange=()=>{boxes.forEach(b=>b.checked=all.box.checked);sync();};
-    bar.append(all.label,draft,status);sync();
+    const group=node('div',null,'pds-todo-draft-actions');group.append(draft,all.label);bar.append(group,status);sync();
     return (job,heading)=>{
       const item=toggle('Draft');item.label.classList.add('pds-ticket-toggle');
       item.box.setAttribute('aria-label','Include '+job.customer+' '+(job.job_number||'')+' in '+title);

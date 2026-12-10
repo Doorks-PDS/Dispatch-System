@@ -10,7 +10,7 @@ from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.moses_intake_directory import key
 from app.services.reception_evidence import phone_context, phone_key
 
-START = re.compile(r"\b(?:practice|practise|rehearse|role[ -]?play|simulate|test)\b.{0,45}\b(?:call|reception|inquir|customer)|\b(?:pretend|imagine) (?:i.m|i am|you.re|you are) (?:a |the )?(?:caller|customer|receptionist)",re.I)
+START = re.compile(r"\b(?:practice|practise|rehearse|role[ -]?play|simulate)\b.{0,45}\b(?:call|reception|inquir|customer)|\btest (?:a |the |our )?(?:phone call|receptionist|reception flow|reception call|customer call|call intake)\b|\b(?:pretend|imagine) (?:i.m|i am|you.re|you are) (?:a |the )?(?:caller|customer|receptionist)",re.I)
 DRAFT = re.compile(r"\b(?:(?:write|draft|prepare|help me (?:write|answer|respond to)) (?:a |an |the |this )?(?:reply|response|customer inquiry)|(?:how (?:do|should|would) (?:i|we|you) (?:reply|respond)|reply to (?:this|the) (?:caller|customer|inquiry)))\b", re.I)
 END = re.compile(r"^(?:(?:end|stop|finish|cancel|exit)(?: (?:this|the))?(?: (?:rehearsal|practice|call|task|role[ -]?play))?|we.re done)[.! ]*$", re.I)
 HUMAN = re.compile(r"\b(?:human|real person|someone in (?:the )?office|(?:speak|talk|transfer me|put me through) (?:with|to) (?!the ai)\w+)",re.I)

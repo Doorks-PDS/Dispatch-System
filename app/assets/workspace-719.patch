@@ -94,15 +94,11 @@ index 462aa6f..8e5e638 100644
        openForm();
        for(const [key,value] of Object.entries(prefill)){
 -        const field=q('mlForm').elements.namedItem(key);if(field)field.value=value;
--      }
--    }
--  }
--
 +        const field=q('mlForm').elements.namedItem(key);if(field){field.value=value;if(key==='po_number'&&value)field.readOnly=true;}
-+      }
-+    }
-+  }
-+
+       }
+     }
+   }
+ 
 +  function costHistory(entries){
 +    const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Change history';details.append(summary);
 +    for(const entry of entries.slice().reverse()){const row=document.createElement('p');row.textContent=[new Date(entry.at).toLocaleString(),entry.by,...Object.entries(entry.changes).map(([k,v])=>k+' '+(v.before||'0')+' → '+(v.after||'0'))].join(' · ');details.append(row);}
@@ -111,7 +107,7 @@ index 462aa6f..8e5e638 100644
    async function renderAccountsPayable(platform){
      if(activePlatform!==platform)return;
      const back=platform==='pds'?()=>renderAccountingView('hub'):platform==='sdc'?renderSdcAccounting:renderDoorksAccountingHub;
-@@ -2338,9 +2357,9 @@
+@@ -2338,16 +2357,16 @@
      el('apBack').onclick=back;
      {const ledgerBtn=document.createElement('button');ledgerBtn.className='btn btn-orange';ledgerBtn.textContent='Supplier Bills & Payments';ledgerBtn.onclick=()=>renderManualAccountingLedger(platform,'bills');el('apNewPO').before(ledgerBtn);}
      el('apNewPO').onclick=()=>platform==='pds'?renderEstimatePage('purchase_orders'):renderBusinessCollection(platform,'purchase_orders',true,back);
@@ -123,7 +119,15 @@ index 462aa6f..8e5e638 100644
      try{
        const response=await fetchJSON(endpoint);if(!apPage.isConnected)return;
        orders=Array.isArray(response)?response:Array.isArray(response.items)?response.items:Array.isArray(response.orders)?response.orders:Array.isArray(response.records)?response.records:[];
-@@ -2356,24 +2375,31 @@
+     }catch(e){if(apPage.isConnected)el('apRows').textContent='Could not load purchase orders: '+(e.message||e);return;}
+     const money=n=>'$'+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+     const getData=o=>o.data&&typeof o.data==='object'?o.data:o;
+-    const getAmount=o=>{const d=getData(o);return Number(d.amount||d.total||d.total_amount||0)||0;};
++    const getAmount=o=>{const d=getData(o);return Number(d.desktop_order?.total??d.amount??d.total??d.total_amount??0)||0;};
+     const isPaid=o=>{const d=getData(o);return String(d.payment_status||'').toLowerCase()==='paid'||String(d.status||'').toLowerCase()==='paid';};
+     const relevant=orders.filter(o=>!['cancelled','canceled'].includes(String(getData(o).status||'').toLowerCase()));
+     const unpaid=relevant.filter(o=>!isPaid(o));
+@@ -2356,24 +2375,32 @@
        const root=apPage;
        let ledger=null;
        try{ledger=await fetchJSON('/accounting-ledger/pds/summary');}catch{}
@@ -150,6 +154,7 @@ index 462aa6f..8e5e638 100644
            const bill=document.createElement('button');bill.type='button';bill.className='btn';bill.textContent='Enter supplier bill';
 -          bill.onclick=()=>renderManualAccountingLedger('pds','bills',{supplier:d.vendor||d.supplier||'',po_number:d.po_number||''});row.append(bill);
 +          if(d.desktop_order)window.pdsDesktopOrderTicket(row,d,info,money);
++          if(d.desktop_order_missing)info.append(' · Missing from latest QuickBooks sync. Review order.');
 +          const links=apBills.filter(b=>b.po_id ? [d.id,d.desktop_order?.id].includes(b.po_id) :
 +            d.po_number && String(b.po_number||'').trim().toUpperCase()===d.po_number.toUpperCase() &&
 +            String(b.supplier||'').trim().toLowerCase()===String(d.vendor||d.supplier||'').trim().toLowerCase());
@@ -316,12 +321,10 @@ index 462aa6f..8e5e638 100644
      if (exact.length) return exact.length === 1 ? nameOf(exact[0]) : (ambiguous ?? value);
      const initials = source.filter(p => initialsForName(nameOf(p)) === upper);
      if (initials.length) return initials.length === 1 ? nameOf(initials[0]) : (ambiguous ?? value);
-@@ -6156,6 +6214,16 @@
-     }
- 
+@@ -6158,6 +6220,16 @@
      return partialMatches.length > 1 ? (ambiguous ?? value) : value;
-+  }
-+
+   }
+ 
 +  function myDocumentJobs(jobs,employees,kind){
 +    const me=[currentUser.name,currentUser.full_name,currentUser.username,currentUser.id]
 +      .map(value=>String(value||'').trim().toLowerCase()).filter(Boolean);
@@ -330,15 +333,15 @@ index 462aa6f..8e5e638 100644
 +      const raw=String(job.quote_assigned_to||'').trim();
 +      return me.includes(normalizeQuoteAssigneeName(raw,employees,'').trim().toLowerCase()) || me.includes(raw.toLowerCase());
 +    });
-   }
- 
-   function personalInvoiceOwner(job, employees) {
-@@ -6485,6 +6553,28 @@
-     // Apply only on explicit change/selection. Do not apply on blur because that
-     // can overwrite manually typed addresses that are not yet saved.
-     input.addEventListener("change", apply);
 +  }
 +
+   function personalInvoiceOwner(job, employees) {
+     const owner=String(job.invoice_assigned_to ?? job.invoice_assignee ?? job.office_assigned_to ?? '').trim();
+     return owner ? normalizeQuoteAssigneeName(owner, employees, '').trim().toLowerCase() : '';
+@@ -6487,6 +6559,28 @@
+     input.addEventListener("change", apply);
+   }
+ 
 +  function wireDocumentSuggestions(input, values) {
 +    if(!input)return;
 +    input.removeAttribute('list');
@@ -359,9 +362,11 @@ index 462aa6f..8e5e638 100644
 +    menu.addEventListener('keydown',e=>{const button=e.target;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();(e.key==='ArrowDown'?button.nextElementSibling:button.previousElementSibling)?.focus();}if(e.key==='Escape'){input.focus();close();}});
 +    const leave=e=>{if(!menu.contains(e.relatedTarget)&&e.relatedTarget!==input)close();};
 +    input.addEventListener('focusout',leave);menu.addEventListener('focusout',leave);
-   }
- 
++  }
++
    function wireKnownAddressAutofill({input, customerInput, knownAddresses = [], extraAddresses = [], customerRecords = [], serviceOnly = false}) {
+     if (!input) return;
+     if (document.body.dataset.platform !== 'pds') {
 @@ -6617,20 +6707,6 @@
      }, 0);
    }
@@ -527,6 +532,22 @@ index 462aa6f..8e5e638 100644
        }else intakeActions.append(toggle);
      }
      let rail=null;
+@@ -11000,11 +11147,14 @@
+     btnNew.addEventListener("click", () => openDrawer('New Intake',(body,overlay)=>{
+       const choices=[['New Dispatch','Dispatch'],['New Sales Lead','Sales Lead']];
+       if(taskOffice)choices.push(['New Task','task']);
++      if(activePlatform==='pds' && window.PDSStaffReminders)choices.push(['New Reminder','reminder'],['Assignments & reminders','assignments']);
+       const actions=document.createElement('div');actions.className='pds649-choices';
+       for(const [label,value] of choices){
+         actions.append(window.PDSCalendarTasks.btn(label,()=>{
+           overlay.remove();
+-          if(value==='task')window.PDSCalendarTasks.edit(null,true,refresh);
++          if(value==='reminder')window.PDSStaffReminders.create();
++          else if(value==='assignments')window.PDSStaffReminders.show();
++          else if(value==='task')window.PDSCalendarTasks.edit(null,true,refresh);
+           else openNewDispatch(yyyyMmDd(new Date()),value);
+         }));
+       }
 @@ -11066,7 +11209,7 @@
    // Complete/Quote is genuinely two work paths; allow the estimator to choose.
    function pdsToDoDocumentTypes(job, isInvoiceQueue) {
@@ -544,12 +565,10 @@ index 462aa6f..8e5e638 100644
        form:async(task,group,refresh)=>openCompletionOrRecommendation(await apiGetJob(task.job_id),null,{paperwork:{date:task.date,name:group.name,formKind:task.form_kind},afterSave:refresh}),
        timecard:(task,group,refresh)=>window.PDSOfficePanels('Time card · '+group.name,(panel,overlay)=>renderTimeCardView({panel,date:task.date,employee_id:group.employee_id,saved:async()=>{overlay.remove();await refresh();}}))
      });
-@@ -11109,6 +11253,24 @@
-       }catch(error){detail.textContent=String(error.message||error);resolve.disabled=false;}
-     };
+@@ -11111,6 +11262,24 @@
      actions.append(start,resolve);row.append(title,detail,actions);return row;
-+  }
-+
+   }
+ 
 +  async function pdsReviewJobs(personal=false){
 +    return (await fetchJSON('/pds-scheduling/paperwork/document-review'+(personal?'?personal=true':''))).jobs;
 +  }
@@ -566,14 +585,63 @@ index 462aa6f..8e5e638 100644
 +    detail.textContent=[order.customer,order.vendor||order.supplier_name,(order.job_number||order.work_order_number||order.work_order) && '#'+(order.job_number||order.work_order_number||order.work_order),order.service_address||order.jobsite_address,order.customer_po && 'Customer PO '+order.customer_po,order.created_by && 'Created by '+order.created_by,order.updated_by && 'Updated by '+order.updated_by,window.PDSBillingBoard.stamp(order.updated_at||order.created_at),order.status].filter(Boolean).join(' · ');
 +    const view=document.createElement('button');view.type='button';view.className='btn';view.textContent='Open purchase order';
 +    view.onclick=()=>open(order.id);card.append(title,detail,view);return card;
-   }
- 
++  }
++
    function renderMyAssignments() {
-@@ -11235,35 +11397,51 @@
+     pdsWorkflowPolish();
+     if (!currentUser || !['tech','lead','hybrid','office','office_admin','admin'].includes(String(currentUser.role || ''))) return;
+@@ -11165,30 +11334,32 @@
+       section.addEventListener('refresh-paperwork',load);
+       root.append(section);
+     }
++    const personalSchedule=document.createElement('section');personalSchedule.className='card pds-personal-schedule';
++    personalSchedule.style.marginTop='12px';
++    const personalHead=document.createElement('div');personalHead.className='pds-personal-schedule-head';
++    const scheduleHeader=document.createElement('h4');scheduleHeader.textContent='My Upcoming Schedule';
++    const scheduleGuide=document.createElement('small');scheduleGuide.className='hint';scheduleGuide.textContent='Status colors · Select a job to open its ticket';
++    personalHead.append(scheduleHeader,scheduleGuide);
++    const scheduleGrid=document.createElement('div');scheduleGrid.className='pds-week-grid';
++    const scheduleScroll=document.createElement('div');scheduleScroll.style.cssText='overflow-x:auto;width:100%';scheduleScroll.append(scheduleGrid);
++    personalSchedule.append(personalHead,scheduleScroll);root.append(personalSchedule);
+     if(activePlatform==='pds' && currentUser){
+       const section=document.createElement('section');section.className='card';
+       const office=['office','office_admin'].includes(currentUser.role);
+       async function loadErrands(){
+-        section.replaceChildren();section.classList.add('pds649-mytasks');const heading=document.createElement('h4');heading.textContent='My tasks';section.append(heading);
+-        if(office)section.append(window.PDSCalendarTasks.btn('New task',()=>window.PDSCalendarTasks.edit(null,true,loadErrands)));
++        section.replaceChildren();section.classList.add('pds649-mytasks');const heading=document.createElement('h4');heading.textContent='Assigned tasks & reminders';section.append(heading);
++        section.append(window.PDSStaffReminders.button());
+         try{
+-          const rows=await window.PDSCalendarTasks.list(true);
+-          if(!rows.length){const hint=document.createElement('small');hint.textContent='No open tasks assigned to you.';section.append(hint);}
++          const [rows,reminders]=await Promise.all([window.PDSCalendarTasks.list(true),window.PDSStaffReminders.mine()]);
++          for(const reminder of reminders)section.append(window.PDSCalendarTasks.btn(reminder.title+' · '+new Date(reminder.due).toLocaleString(),window.PDSStaffReminders.show));
++          if(!rows.length&&!reminders.length){const hint=document.createElement('small');hint.textContent='No open tasks or reminders assigned to you.';section.append(hint);}
+           for(const row of rows)section.append(window.PDSCalendarTasks.btn((row.date||'No date')+' · '+row.title,()=>window.PDSCalendarTasks.view(row,office,loadErrands)));
+         }catch(error){section.append(document.createTextNode(error.message));}
+         refreshBadges();
+       }
+-      root.append(section);loadErrands();
++      personalSchedule.append(section);loadErrands();
+     }
+-    const personalSchedule=document.createElement('section');personalSchedule.className='card pds-personal-schedule';
+-    personalSchedule.style.marginTop='12px';
+-    const personalHead=document.createElement('div');personalHead.className='pds-personal-schedule-head';
+-    const scheduleHeader=document.createElement('h4');scheduleHeader.textContent='My Upcoming Schedule';
+-    const scheduleGuide=document.createElement('small');scheduleGuide.className='hint';scheduleGuide.textContent='Status colors · Select a job to open its ticket';
+-    personalHead.append(scheduleHeader,scheduleGuide);
+-    const scheduleGrid=document.createElement('div');scheduleGrid.className='pds-week-grid';
+-    const scheduleScroll=document.createElement('div');scheduleScroll.style.cssText='overflow-x:auto;width:100%';scheduleScroll.append(scheduleGrid);
+-    personalSchedule.append(personalHead,scheduleScroll);root.append(personalSchedule);
++
+     const renderPersonalSchedule=jobs=>{
+       scheduleGrid.replaceChildren();
+       const today=new Date();
+@@ -11235,35 +11406,51 @@
      root.append(list);
      // One To-Do List for PDS. Office staff also see assigned quotes and
      // invoices requiring attention; technicians see only their assigned jobs.
-+    root.append(window.PDSStaffReminders.button());
++
      const officeTasks=document.createElement('section');
 -    if(isOfficeUser()) {
 +    if(isOfficeUser() || ['lead','hybrid'].includes(currentUser.role)) {
@@ -586,7 +654,7 @@ index 462aa6f..8e5e638 100644
 +      function personalBoard(kind='estimate',message='',savedOnly=true){
 +        openPdsJobFlowWorkQueue({drafts:true,kind,personal:true,message,savedOnly,onClose:()=>officeTasks.isConnected && officeTasks._refresh()});
 +      }
-+      const personalButton=document.createElement('button');personalButton.type='button';personalButton.className='btn';personalButton.textContent='My Draft Board';personalButton.onclick=()=>personalBoard();
++      const personalButton=document.createElement('button');personalButton.type='button';personalButton.className='btn pds-soft-orange';personalButton.textContent='My Draft Board';personalButton.onclick=()=>personalBoard();
 +      const officeBar=document.createElement('div');officeBar.className='pds-draft-toolbar';officeBar.append(officeHeader,personalButton);
        const scheduler=document.createElement('button');scheduler.className='btn btn-orange';scheduler.type='button';
        scheduler.textContent='▦ Weekly Dispatch Scheduler';
@@ -924,13 +992,11 @@ index 462aa6f..8e5e638 100644
          const card=make('article');card.style.cssText='border:1px solid #dce5ed;border-radius:13px;padding:14px;display:grid;gap:8px';
          const title=make('div');title.style.cssText='display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap';
          title.append(make('strong',row.supplier_name||'Supplier needed'));
-@@ -11957,19 +12285,33 @@
+@@ -11957,19 +12294,33 @@
              if(confirm('Close this supplier pricing request? Its history and attachments remain saved.'))updateRequest(row,'closed',{note:'Closed after staff review'});
            }));
          }
 -        card.append(controls);body.append(card);
--      }
--      if(!rows.length)body.append(make('p','No supplier pricing requests found.','hint'));
 +        card.append(controls);host.append(card);
 +      };
 +      rows.slice(0,120).forEach(row=>renderRequest(row,body));
@@ -940,7 +1006,8 @@ index 462aa6f..8e5e638 100644
 +          if(history.open && history.childElementCount===1)closed.forEach(row=>renderRequest(row,history));
 +        });
 +        body.append(history);
-+      }
+       }
+-      if(!rows.length)body.append(make('p','No supplier pricing requests found.','hint'));
      }
      async function updateRequest(row,status,extra){
        try{const result=await rfqApi('/'+encodeURIComponent(row.id),'PATCH',{status,supplier_quote_number:row.supplier_quote_number||'',supplier_cost:row.supplier_cost??null,lead_time:row.lead_time||'',note:'',...extra});
@@ -1143,14 +1210,13 @@ index 462aa6f..8e5e638 100644
        jobs.forEach(j => {
          const row = document.createElement("div");
          row.className = "jobrow";
-@@ -12387,53 +12734,81 @@
+@@ -12387,54 +12743,82 @@
  
          row.appendChild(top);
          row.appendChild(addr);
 -        if(j.invoice_quote_followup)row.append(invoiceQuoteFlag(j));
--
+ 
 -        if (j.invoice_quote_followup || ["Quote", "Complete/Quote"].includes(String(j.status || ""))) {
-+
 +
 +        if (['Quote','To Be Quoted','Complete/Quote'].includes(j.status) && ['office','office_admin','lead'].includes(currentUser?.role)) {
            const tools = document.createElement('div');
@@ -1256,7 +1322,7 @@ index 462aa6f..8e5e638 100644
 +            await pdsQuickSupplierQuoteRequest(job.job_number||'',{description:(job.completion_forms||[]).map(f=>f.parts_required).filter(Boolean).join('\n')||job.parts_needed||job.recommendations||''});
 +          });
            row.append(tools);
--        }
+         }
 -
 -        if(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) && ['Sales Lead','Quote','Complete/Quote','To Be Quoted'].includes(j.status)){
 -          const flag=document.createElement('button');flag.type='button';flag.className='btn';flag.textContent='Flag specialty item';
@@ -1264,9 +1330,10 @@ index 462aa6f..8e5e638 100644
 -            try{await fetchJSON('/doorks-assistant/pds/supplier-quote-needs/'+encodeURIComponent(j.id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'flag',reason:reason.trim()})});await refresh()}
 -            catch(err){alert(err.message)}};
 -          row.append(flag);
-         }
+-        }
          const techSummary = collectJobTechSummary(j);
          if (techSummary.length && ["Complete/Quote", "Complete", "Done"].includes(j.status)) {
+           const meta = document.createElement("div");
 @@ -12879,7 +13254,10 @@
          if (part.id) { const del = document.createElement("button"); del.className = "btn"; del.textContent = "Delete"; del.style.borderColor = "#fecaca"; del.style.color = "#b91c1c"; del.addEventListener("click", async ()=>{ if(!confirm("Delete this part?")) return; await apiDeletePart(part.id); overlay.remove(); refresh(); }); actions.appendChild(del); }
          wrap.appendChild(actions);
@@ -2165,11 +2232,10 @@ index 462aa6f..8e5e638 100644
            refreshBadges();
          }else if(currentView?.refresh)currentView.refresh();
        }catch(err){alert('Document saved. Reopen the ticket to refresh it. '+(err.message||err));}
-@@ -19089,6 +19798,14 @@
-       const handoff=()=>offerSavedHandoff(docType,saved.number);
+@@ -19090,6 +19808,14 @@
        if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:handoff,portalTab});
        else handoff();
-+      }
+       }
 +      if(activePlatform==='pds'){
 +        const fields=()=>[...card.querySelectorAll('input[id^="doc_"],textarea[id^="doc_"],select[id^="doc_"]')].filter(n=>!['doc_print_saved','doc_type'].includes(n.id));
 +        const snapshot=()=>({type:dom.type.value,values:Object.fromEntries(fields().map(n=>[n.id,n.value])),items,customerId:account.id(),tax:getCurrentTaxRateValue()});
@@ -2177,9 +2243,10 @@ index 462aa6f..8e5e638 100644
 +          for(const field of fields())if(d.values[field.id]!=null)field.value=d.values[field.id];
 +          setTaxRateValue(d.tax);items=d.items;renderItems();};
 +        overlay.editorGuard=window.pdsEditorExit(card,JSON.stringify([initialType,editDoc?.filename,job?.id,ctx.estimateSeries?.index,ctx.mosesOfficeDraft?.draft_id]),snapshot,restore,fetchJSON);
-       }
++      }
        generateButton.onclick=()=>saveDocument(false);
        emailButton.onclick=()=>saveDocument(true,emailButton.dataset.delivery==='upload'&&emailButton.dataset.portal==='yes'?documentDelivery.reserve():null);
+     }, { documentEditorState: ctx.documentEditorState, stack:!!job?.id });
 @@ -19173,7 +19890,7 @@
        .filter(f=>f && isImageFilename(f.filename) && f.filename);
      if(!jobId||!form?.id||!images.length)return document.createElement('div');
@@ -2293,7 +2360,7 @@ index 462aa6f..8e5e638 100644
          }else if(ctx.queueDraft?.scope){helperPrefill.scopeText=ctx.queueScopeText??ctx.queueDraft.scope;helperPrefill.autoFill=false;}
          if(linkedEstimate){
            // Never layer helper trip, fuel, labor or parts onto copied quote lines.
-@@ -19813,6 +20523,21 @@
+@@ -19813,8 +20529,23 @@
      }}];
    }
    async function renderPdsReceptionist(){
@@ -2313,8 +2380,11 @@ index 462aa6f..8e5e638 100644
 +  }
 +  async function renderPdsPhoneDesk(){
      if(activePlatform!=='pds'||!['office','office_admin'].includes(currentUser?.role))return;
-     setNavActive(navReceptionist);setWorkspace('Receptionist Hub');clearWorkspaceActions();
+-    setNavActive(navReceptionist);setWorkspace('Receptionist Hub');clearWorkspaceActions();
++    setNavActive(navReceptionist);setWorkspace('Moses Center · Phone intake');clearWorkspaceActions();
      workspaceBody.innerHTML=`<section class="card pds-phone-desk">
+       <button class="btn" data-back>← Business Hub</button>
+       <header class="phone-head"><div><h2>Receptionist</h2><p role="status">Checking phone intake…</p></div></header>
 @@ -19825,7 +20550,7 @@
        <h3 data-queue-title>Recent intake</h3>
        <input class="input" type="search" data-find aria-label="Filter recent calls" placeholder="Find a caller, customer or job number" hidden><div data-calls></div></section>`;
@@ -2433,7 +2503,7 @@ index 462aa6f..8e5e638 100644
            });
            const del = document.createElement("button");
            del.type = "button";
-@@ -20174,25 +20895,13 @@
+@@ -20174,25 +20919,13 @@
        body.appendChild(card);
      }
  
@@ -2453,11 +2523,9 @@ index 462aa6f..8e5e638 100644
        if (activeTab === "invoices") return renderDocList("invoice");
        if (activeTab === "purchase_orders") return renderPdsPurchaseOrders(body);
 -      renderGeneratorTab();
--    }
--
+     }
+ 
 -    btnGen.addEventListener("click", () => { activeTab = "generator"; renderActiveTab(); });
-+    }
-+
      btnEst.addEventListener("click", () => { activeTab = "estimates"; renderActiveTab(); });
      btnInv.addEventListener("click", () => { activeTab = "invoices"; renderActiveTab(); });
      btnPO.addEventListener("click", () => { activeTab = "purchase_orders"; renderActiveTab(); });
@@ -2718,23 +2786,24 @@ index 462aa6f..8e5e638 100644
        form.dataset.linkedJobId=String(item?.job_id||'');
        let ref=null;
        if(!item&&platform==='pds'&&window.__pdsJobPODraft){
-@@ -20809,7 +21624,15 @@
+@@ -20809,8 +21648,16 @@
            const matches=linkedJobs.filter(row=>row.job_number===form.elements.work_order_number.value);
            if(matches.length===1)form.dataset.linkedJobId=String(matches[0].id);
          }
 +        catalogPanel?.open();
          estimatePicker.refresh(form.dataset.linkedJobId);
-+      }
+       }
 +      if(isPds){
 +        const snapshot=()=>({values:Object.fromEntries(fields.map(([key])=>[key,form.elements[key].value])),lines:getLines(),supplier:supplierSelect.value,supplierText:supplierSearch.value,customer:customerSearch.value,tax:q('upoTax').value,shipping:q('upoShipping').value});
 +        const restore=d=>{for(const [key] of fields)form.elements[key].value=d.values[key]??'';supplierSelect.value=d.supplier;supplierSearch.value=d.supplierText;customerSearch.value=d.customer;
 +          q('upoTax').value=d.tax;q('upoShipping').value=d.shipping;q('upoLines').replaceChildren();d.lines.forEach(addLine);total();};
 +        poGuard=window.pdsEditorExit(q('upoEditor'),JSON.stringify(['purchase_order',item?.id,form.dataset.linkedJobId,mosesPurchaseDraft?.draft_id]),snapshot,restore,fetchJSON);
 +        const overlay=form.closest('.overlay');if(overlay)overlay.editorGuard=poGuard;
-       }
++      }
        total();q('upoMessage').textContent=mosesPurchaseDraft?'Moses working draft. Confirm supplier, delivery address, every quantity and cost, tax and shipping before saving. '+(mosesPurchaseDraft.missing_fields||[]).join(' · '):'';if(platform!=='pds')q('upoEditor').scrollIntoView({behavior:'smooth',block:'start'});};
      q('upoNew').hidden=!canManagePO;
-@@ -20832,7 +21655,7 @@
+     q('upoReceiving').hidden=!canManagePO;
+@@ -20832,11 +21679,15 @@
      const poEmailHistoryHost=document.createElement('div');
      q('upoPreview').before(poEmailHistoryHost);
      const show=item=>{
@@ -2743,6 +2812,14 @@ index 462aa6f..8e5e638 100644
        q('upoDetailsTitle').textContent=item.po_number||'Purchase Order';
        q('upoPreview').innerHTML=docHtml(item);
        poQuickStatus.replaceChildren();poQuickStatus.hidden=!isPds||!canManagePO;
+       poEmailHistoryHost.replaceChildren();
++      if(item.desktop_order){
++        const info=document.createElement('p');poEmailHistoryHost.append(info);
++        window.pdsDesktopOrderTicket(poEmailHistoryHost,item,info,money);
++      }else if(item.desktop_order_missing)poEmailHistoryHost.textContent='Missing from latest QuickBooks sync. Review order.';
+       if(item.id)poEmailHistoryHost.append(pdsEmailHistoryDisclosure('/doorks-assistant/'+encodeURIComponent(platform)+'/purchase-orders/'+encodeURIComponent(item.id)+'/email-history'));
+       if(isPds&&canManagePO){
+         const field=(title,control)=>{const label=document.createElement('label');label.style.cssText='display:grid;gap:4px;font-size:12px;font-weight:700';label.textContent=title;label.append(control);return label;};
 @@ -20867,7 +21690,8 @@
          };
          saveTracking.onclick=()=>update({tracking_number:tracking.value.trim(),arrival_date:arrival.value});
@@ -2753,6 +2830,15 @@ index 462aa6f..8e5e638 100644
        }
        q('upoEdit').hidden=!canManagePO;
        q('upoDelete').hidden=String(currentUser?.role||'')!=='office_admin';
+@@ -20895,7 +21747,7 @@
+     const draw=()=>{const qtext=q('upoSearch').value.trim().toLowerCase(),list=q('upoList');list.replaceChildren();const shown=orders.filter(x=>!qtext||[x.po_number,x.quickbooks_number,x.quickbooks_returned_number,x.vendor,x.customer,x.work_order_number,x.work_order,x.description,x.line_items,x.status].some(v=>String(v||'').toLowerCase().includes(qtext)));
+       const outside=externalPOs.filter(ref=>[ref.document_number,ref.po_number,ref.vendor,ref.job_number,ref.created_by].some(x=>String(x||'').toLowerCase().includes(qtext)));
+       const count=document.createElement('p');count.className='hint';count.textContent=`Showing ${shown.length} PDS orders and ${outside.length} external references`;list.append(count);
+-      for(const item of shown.slice().reverse()){const card=document.createElement('div');card.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:16px;margin:10px 0';const heading=document.createElement('h3');heading.style.margin='0';heading.textContent=[item.po_number||'PO',item.vendor||'Supplier not specified',qbReferenceLabel(item,'PO')].filter(Boolean).join(' · ');const info=document.createElement('p');info.className='hint';info.textContent=[item.date,item.status||'Draft',item.tracking_number?'Tracking '+item.tracking_number:'',item.arrival_date?'ETA '+item.arrival_date:'',item.customer,item.work_order_number||item.work_order,item.created_by?'Created by '+item.created_by:'Creator not recorded (legacy PO)'].filter(Boolean).join(' · ');const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap';for(const [label,fn] of [['View PO',()=>show(item)],...(canManagePO?[['Edit',()=>edit(item)]]:[]),...(String(currentUser?.role||'')==='office_admin'?[['Delete',()=>deletePO(item)]]:[])]){const btn=document.createElement('button');btn.className='btn';btn.textContent=label;btn.onclick=fn;buttons.append(btn);}if(isPds && item.id)buttons.append(documentPrintButton('/pds-purchase-orders/'+encodeURIComponent(item.id)+'/document.pdf',item.po_number||'Purchase order'));card.append(heading,info,buttons);list.append(card);}
++      for(const item of shown.slice().reverse()){const card=document.createElement('div');card.style.cssText='border:1px solid #d9dee7;border-radius:12px;padding:16px;margin:10px 0';const heading=document.createElement('h3');heading.style.margin='0';heading.textContent=[item.po_number||'PO',item.vendor||'Supplier not specified',qbReferenceLabel(item,'PO')].filter(Boolean).join(' · ');const info=document.createElement('p');info.className='hint';info.textContent=[item.date,item.status||'Draft',item.desktop_order?'QuickBooks total '+money(item.desktop_order.total):item.desktop_order_missing?'Review QuickBooks link':'',item.tracking_number?'Tracking '+item.tracking_number:'',item.arrival_date?'ETA '+item.arrival_date:'',item.customer,item.work_order_number||item.work_order,item.created_by?'Created by '+item.created_by:'Creator not recorded (legacy PO)'].filter(Boolean).join(' · ');const buttons=document.createElement('div');buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap';for(const [label,fn] of [['View PO',()=>show(item)],...(canManagePO?[['Edit',()=>edit(item)]]:[]),...(String(currentUser?.role||'')==='office_admin'?[['Delete',()=>deletePO(item)]]:[])]){const btn=document.createElement('button');btn.className='btn';btn.textContent=label;btn.onclick=fn;buttons.append(btn);}if(isPds && item.id)buttons.append(documentPrintButton('/pds-purchase-orders/'+encodeURIComponent(item.id)+'/document.pdf',item.po_number||'Purchase order'));card.append(heading,info,buttons);list.append(card);}
+       if(isPds)outside.forEach(ref=>list.append(pdsExternalReferenceRow(ref)));
+       if(!shown.length && !outside.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No matching purchase orders.';list.append(empty);}};
+     const reload=async()=>{try{const [response,references]=await Promise.all([
 @@ -20945,7 +21769,7 @@
        else{delete data.supplier_id;delete data.sro_number;/* sro_number is retained as generic metadata below */data.sro_number=String(form.elements.sro_number.value||'');}
        assertMosesPOScope();mosesSaveSubmitted=!!mosesPurchaseDraft;

@@ -92,10 +92,36 @@ def store_page(path, scope, run, page, rows, remaining):
         db.execute("CREATE TABLE IF NOT EXISTS active(scope TEXT PRIMARY KEY, run TEXT, synced TEXT)")
         if page==1:
             db.execute("DELETE FROM invoices WHERE scope=? AND run NOT IN (SELECT run FROM active WHERE scope=?)",(scope,scope))
+        db.execute("CREATE TABLE IF NOT EXISTS seen(scope TEXT,txn TEXT,PRIMARY KEY(scope,txn))")
+        if not remaining:
+            db.execute("INSERT OR IGNORE INTO seen SELECT i.scope,i.txn FROM invoices i JOIN active a ON a.scope=i.scope AND a.run=i.run WHERE i.scope=?",(scope,))
         db.executemany("INSERT OR REPLACE INTO invoices VALUES(?,?,?,?)",[(scope,run,r["txn"],json.dumps(r)) for r in rows if r])
         if not remaining:
+            db.execute("INSERT OR IGNORE INTO seen SELECT scope,txn FROM invoices WHERE scope=? AND run=?",(scope,run))
             db.execute("INSERT OR REPLACE INTO active VALUES(?,?,?)",(scope,run,datetime.now(timezone.utc).isoformat()))
             db.execute("DELETE FROM invoices WHERE scope=? AND run<>?",(scope,run))
+
+
+def linked_amounts(request,record):
+    """Project the latest complete Desktop read onto confirmed local invoice identities."""
+    if not record or not location(request).is_file():
+        return {}
+    from app.services import pds_desktop_references as refs, pds_quickbooks_numbering as numbering
+    scope=directory.company_scope(record)
+    links={key:r['txn'] for key,r in refs.receipts(request,record).items() if key.startswith('invoice:')}
+    for key,r in numbering._references(request).items():
+        if key.startswith('invoice:') and r.get('quickbooks_company_id')==scope and r.get('quickbooks_record_id'):
+            links[key]=r['quickbooks_record_id']
+    with closing(sqlite3.connect(location(request))) as db:
+        active=db.execute("SELECT run,synced FROM active WHERE scope=?",(scope,)).fetchone()
+        if not active:return {}
+        current={txn:dict(json.loads(raw),as_of=active[1]) for txn,raw in db.execute(
+            "SELECT txn,data FROM invoices WHERE scope=? AND run=?",(scope,active[0]))}
+        seen=set()
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='seen'").fetchone():
+            seen={r[0] for r in db.execute("SELECT txn FROM seen WHERE scope=?",(scope,))}
+    return {k.split(':',1)[1]:current.get(txn,{'missing':True,'as_of':active[1]})
+            for k,txn in links.items() if txn in current or txn in seen}
 
 
 def tickets(request,record):
