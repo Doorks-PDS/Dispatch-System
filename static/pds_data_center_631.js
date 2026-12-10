@@ -157,7 +157,12 @@ window.PdsSalesTax = (() => {
                 };
                 editor.insertBefore(verify,lookup);
               }
-              target.append(editor);
+              const existing=el('select');existing.className='input';existing.append(new Option('Choose an existing city',''));
+              for(const entry of known.values())existing.append(new Option(entry.city+' · '+entry.rate+'%',entry.city));
+              const link=el('button','Link to existing city','btn');link.type='button';link.disabled=true;
+              existing.onchange=()=>{link.disabled=!existing.value;};
+              link.onclick=()=>{city.value=existing.value;update();editor.requestSubmit();};
+              target.append(label('Existing sales-tax city',existing),link,el('h4','Enter a city'),editor);
               editor.onsubmit=async event=>{event.preventDefault();if(save.disabled)return;save.disabled=true;
                 try{await api('/pricing/jobsite-tax-review?billed_tax=true',{method:'POST',headers:{'Content-Type':'application/json'},
                   body:JSON.stringify({record:row.city_review_id,city:city.value,rate:Number(rate.value)})});

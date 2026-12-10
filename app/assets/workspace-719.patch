@@ -236,7 +236,7 @@ index 14babf7..b3a5da8 100644
 +    const filterMonth=platform==='pds'?window.PdsDesktopReview.payables({search:el('apSearch'),metrics:metricHost,orders:relevant,bills:apBills,billError:billLoadError,money,fetchJSON,refresh:()=>render(),
 +      openBill:b=>renderManualAccountingLedger('pds','bills',{editBill:b}),showOrder:(box,o)=>{
 +        box.replaceChildren();const info=document.createElement('p');box.append(info);
-+        if(o.desktop_order){window.pdsDesktopOrderTicket(box,o,info,money,reviewLine);box.querySelector('details').open=true;}
++        if(o.desktop_order){window.pdsDesktopOrderTicket(box,o,info,money,reviewLine,true);}
 +        else {info.textContent=[o.po_number,o.vendor||o.supplier,o.status,money(getAmount(o))].join(' · ');for(const l of o.lines||o.items||[]){const p=document.createElement('p');p.textContent=[l.description||l.item,l.quantity,l.amount].filter(Boolean).join(' · ');box.append(p);}}
 +      }}):orders=>orders;
      const render=()=>{
@@ -2656,7 +2656,7 @@ index 14babf7..b3a5da8 100644
 +    };
 +    const leaveCase=()=>document.querySelector('.moses-intake.drawer-bd')?.closest('.drawer')?.querySelector('.drawer-close')?.click();
 +    await window.pdsMosesCenter(host,fetchJSON,{caseId,onChange,phone:renderPdsPhoneDesk,unlock,
-+      ar:()=>renderAccountingView('receivables'),ap:()=>{leaveCase();return renderAccountingView('payables');},
++      ar:()=>{leaveCase();return renderAccountingView('receivables');},ap:()=>{leaveCase();return renderAccountingView('payables');},
 +      mail:id=>{leaveCase();return renderBusinessEmail(id);},
 +      job:id=>window.PDSOfficePanels('Job details',async target=>renderJobDetails(target,await apiGetJob(id),{})),
 +      estimate:async id=>openEstimateInvoiceHelper(await apiGetJob(id),'estimate')});

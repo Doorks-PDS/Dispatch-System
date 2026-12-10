@@ -140,3 +140,21 @@ def test_estimate_editor_recovery_on_both_boards(ctx):
     assert editors.get_editor_copy(legacy['context'],req)['content']['items']==content['items']
     editors.save_editor_copy(context,editors.EditorCopy(content=None,version=saved['version']),req)
     assert cards()==[]
+
+
+def test_link_existing_bill_requires_review_and_preserves_bill(ctx,monkeypatch):
+    from app.routers import accounting_ledger as ledger
+    req,_=ctx
+    req.state.auth_role='office_admin'
+    req.session.update(active_platform='pds',accounting_pin_user=req.state.auth_user['id'])
+    bill=dict(id='bill-1',bill_number='1001',po_number='00006')
+    monkeypatch.setattr(ledger,'listing',lambda *args: {'items':[bill.copy()]})
+    ident=center.store(req,center.Input(sender='vendor@example.test',subject='Supplier bill 1001',body='PO 00006'),'bill-test',auto_route=True)
+    row,=center.index(req)['items']
+    def link(case):
+        return center.link_bill(req,ident,center.ExistingBill(version=case['version'],bill_id='bill-1'))
+    with pytest.raises(HTTPException):link(row)
+    routed=decide(req,row,'Approve routing')
+    result=link(routed)
+    assert (result['state'],result['bill_id'],result['po_number'])==('Approved','bill-1','00006')
+    with pytest.raises(HTTPException):link(routed)

@@ -397,6 +397,31 @@ class BillReview(BaseModel):
     file_id:str=Field(default='',max_length=50)
 
 
+class ExistingBill(BaseModel):
+    version:int
+    bill_id:str=Field(min_length=1,max_length=160)
+
+
+@router.post('/cases/{ident}/link-bill')
+def link_bill(req:Request,ident:str,payload:ExistingBill):
+    from app.routers import accounting_ledger as ledger
+    actor=admin(req)
+    ledger.guard(req,'pds')
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not found:raise HTTPException(404,'Case unavailable.')
+        row=json.loads(found[0])
+        if row.get('routing_pending') or row['state']!='Review' or row['version']!=payload.version or row['kind']!='Supplier bill':
+            raise HTTPException(409,'Refresh and review the supplier bill first.')
+        bill=next((b for b in ledger.listing('pds','bills',req)['items'] if b['id']==payload.bill_id and b.get('status')!='Voided'),None)
+        if not bill:raise HTTPException(404,'Supplier bill unavailable.')
+        row.update(state='Approved',bill_id=bill['id'],po_number=bill.get('po_number') or row.get('po_number',''),version=row['version']+1)
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action='Linked existing supplier bill '+str(bill.get('bill_number') or bill['id'])))
+        db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+    return row
+
+
 @router.post('/cases/{ident}/supplier-bill')
 def record_bill(req:Request,ident:str,payload:BillReview):
     from datetime import date

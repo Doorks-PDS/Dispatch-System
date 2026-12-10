@@ -31,7 +31,18 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       b.append(el('small',[r.sender,r.kind,r.routing_pending?'Suggested: '+(r.kind==='Spam'?'Spam':r.lane):r.state,r.owner&&'Assigned to '+r.owner].filter(Boolean).join(' · ')));
       if(r.address||r.po_number)b.append(el('small',[r.address,r.po_number&&'PO '+r.po_number].filter(Boolean).join(' · ')));
       if(r.acceptance)b.append(el('strong','Check work order acceptance'));
-      list.append(b);
+      const ticket=el('article');ticket.append(b);list.append(ticket);
+      if(r.routing_pending&&r.state==='Review'){
+        const dest=r.kind==='Spam'?'Spam':r.lane;
+        const approve=button('Approve to '+dest,async()=>{
+          approve.disabled=true;
+          try{
+            const {version,kind,customer,address,contact,scope,owner,note,acceptance}=r;
+            await post(base+'/cases/'+r.id,{action:'Approve routing',version,kind,customer,address,contact,scope,owner,note,acceptance});
+            await reload();tools.onChange?.();
+          }catch(err){msg.textContent=err.message;approve.disabled=false;}
+        },true);ticket.append(approve);
+      }
     }
   }
   function matchOrders(orders,reference){
@@ -58,7 +69,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     box.classList.add('moses-intake');let r=initial;
     function paint(){
       box.replaceChildren();box.append(el('h3',r.subject),el('p',r.sender+' · '+(r.routing_pending?'Inquiries':r.lane)));
-      const original=el('details');original.open=true;original.append(el('summary','Original email'),el('p',r.body,'moses-message'));
+      const original=el('details');original.open=false;original.append(el('summary','Original email'),el('p',r.body,'moses-message'));
       for(const f of r.files){const link=el('a',f.name,'btn');link.href=base+'/files/'+encodeURIComponent(f.id);original.append(link);}
       for(const w of r.warnings)original.append(el('p',w));box.append(original);
       const form=el('div','','moses-review-fields');box.append(form);
@@ -98,6 +109,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           add('Approve scheduled job',()=>{if(!day.value)throw Error('Choose the calendar date first.');
             return save('Approve schedule',{schedule_day:day.value});});
         }
+        if(r.kind==='Payment inquiry'){add('Open accounts receivable',()=>tools.ar());add('Open accounts payable',()=>tools.ap());}
         if(r.kind==='Supplier bill'&&!r.bill_id)add('Review bill & PO',async()=>{await save('Save review');await bill(r);});
         if(r.kind==='Shipment')add('Review tracking',async()=>{
           await save('Save review');if(!await tools.unlock())return;
@@ -129,9 +141,19 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     }paint();
     async function bill(row){
       if(!await tools.unlock())return;
-      const orders=(await fetchJSON('/pds-purchase-orders?payables=true')).items;
+      const [orders,bills]=await Promise.all(['/pds-purchase-orders?payables=true','/accounting-ledger/pds/bills'].map(async url=>(await fetchJSON(url)).items));
       panel('Review supplier bill',area=>{
         area.classList.add('moses-intake');
+        if(bills.length){
+          const existing=field(area,'Existing supplier bill','','',['Choose a bill']);
+          for(const entry of bills.filter(b=>b.status!=='Voided'))existing.append(new Option([entry.supplier,entry.bill_number,entry.po_number&&'PO '+entry.po_number,entry.amount!=null&&'$'+entry.amount].filter(Boolean).join(' · '),entry.id));
+          const feedback=el('p');const link=button('Link selected bill',async()=>{
+            link.disabled=true;
+            try{r=await post(base+'/cases/'+row.id+'/link-bill',{version:row.version,bill_id:existing.value});await reload();area.closest('.drawer').querySelector('.drawer-close').click();paint();}
+            catch(err){feedback.textContent=err.message;link.disabled=false;}
+          });
+          link.disabled=true;existing.onchange=()=>{link.disabled=existing.selectedIndex===0;};area.append(link,feedback,el('h4','Record a new supplier bill'));
+        }
         const select=field(area,'Purchase order','','',['Choose a purchase order']);
         for(const o of orders)select.append(new Option([o.po_number,o.vendor||o.supplier,o.date||o.po_date].filter(Boolean).join(' · '),o.id));
         const matches=matchOrders(orders,row.po_number);

@@ -4,7 +4,7 @@ from app.services import pds_native_purchase_orders as orders
 session={}
 orders.start(session)
 orders.query(session)
-root=ET.fromstring('<QBXML><QBXMLMsgsRs><PurchaseOrderQueryRs requestID="ap-1" statusCode="0"><PurchaseOrderRet><TxnID>fixture-po</TxnID><VendorRef><FullName>Widget Factory</FullName></VendorRef><TxnDate>2026-12-02</TxnDate><RefNumber>112233</RefNumber><TotalAmount>75</TotalAmount><PurchaseOrderLineRet><Desc>Fixture roller</Desc><Quantity>3</Quantity><ReceivedQuantity>1</ReceivedQuantity></PurchaseOrderLineRet></PurchaseOrderRet></PurchaseOrderQueryRs></QBXMLMsgsRs></QBXML>')
+root=ET.fromstring('<QBXML><QBXMLMsgsRs><PurchaseOrderQueryRs requestID="ap-1" statusCode="0"><PurchaseOrderRet><TxnID>fixture-po</TxnID><VendorRef><FullName>Widget Factory</FullName></VendorRef><TxnDate>2026-12-02</TxnDate><RefNumber>112233</RefNumber><TotalAmount>75</TotalAmount><PurchaseOrderLineRet><ItemRef><ListID>roller</ListID><FullName>Roller</FullName></ItemRef><Desc>Fixture roller</Desc><Quantity>3</Quantity><ReceivedQuantity>1</ReceivedQuantity></PurchaseOrderLineRet><PurchaseOrderLineRet><Desc>Please ship UPS ground</Desc></PurchaseOrderLineRet></PurchaseOrderRet></PurchaseOrderQueryRs></QBXMLMsgsRs></QBXML>')
 orders.consume(req,record,session,root)
 from app.services import pds_native_supplier_bills as bills
 bills.start(session)
@@ -54,8 +54,12 @@ def check(base,chrome,_):
   p.get_by_role('button',name='Open PO 112233').click()
   expect(p.locator('.drawer').last).to_contain_text('Fixture roller')
   while p.locator('.drawer-close:visible').count():p.locator('.drawer-close:visible').last.click()
-  row.locator('summary').click()
-  expect(row).to_contain_text('Fixture roller · Qty 3 · Received 1')
+  row.get_by_role('button',name='View order details').click()
+  ticket=p.locator('.drawer').last
+  expect(ticket).to_contain_text('Quantity 3 · Received 1')
+  expect(ticket).to_contain_text('Please ship UPS ground')
+  expect(ticket.get_by_role('button',name='Catalog match')).to_have_count(1)
+  p.locator('.drawer-close:visible').last.click()
   row.get_by_role('button',name='Enter supplier bill').click()
   form=p.locator('#mlForm')
   expect(form.locator('[name=po_number]')).to_have_value('112233')

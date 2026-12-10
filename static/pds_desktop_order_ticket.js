@@ -1,21 +1,39 @@
-window.pdsDesktopOrderTicket=function(card,order,info,money,review){
+window.pdsDesktopOrderTicket=function(card,order,info,money,review,expanded=false){
   const qb=order.desktop_order;
   const node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
   card.classList.add('pds-breakdown-ticket');
   info.textContent=['QuickBooks PO '+(qb.po_number||'—'),qb.po_date,qb.status,money(qb.total)].join(' · ');
-  const detail=node('details','');
-  detail.append(node('summary','Order details'));
-  if(qb.expected_date)detail.append(node('p','Expected '+qb.expected_date));
-  if(order.id!==qb.id)detail.append(node('p','Doorks PO '+order.po_number+' · '+order.status+' · '+money(order.total)));
-  for(const value of [qb.ship_to,qb.memo])if(value)detail.append(node('p',value));
-  for(const line of qb.lines){
-    const label=[line.item,line.description].filter(Boolean).join(' · ')||'Order line';
-    detail.append(node('p',[label,line.quantity && 'Qty '+line.quantity,line.received && 'Received '+line.received,
-      line.amount && money(line.amount)].filter(Boolean).join(' · ')));
-    if(review){const b=node('button','Catalog match');b.type='button';b.className='btn';b.onclick=()=>review(line,order);detail.append(b);}
+  const title='QuickBooks PO '+(qb.po_number||order.po_number||'');
+  function render(box){
+    const supplier=qb.vendor||qb.supplier||order.vendor||order.supplier;
+    box.append(node('h3',supplier||'Supplier unspecified'),node('p',info.textContent));
+    for(const [label,value] of [['Expected',qb.expected_date],['Ship to',qb.ship_to],['Order notes',qb.memo]]){
+      if(value)box.append(node('strong',label),node('p',value));
+    }
+    if(order.id!==qb.id)box.append(node('p','Doorks PO '+order.po_number+' · '+order.status+' · '+money(order.total)));
+    box.append(node('h3','Order lines'));
+    for(const [index,line] of (qb.lines||[]).entries()){
+      const item=String(line.item||'').trim(),description=String(line.description||'').trim();
+      const generic=!item||/^order line$/i.test(item);
+      const instruction=/^(?:please\s+)?(?:ship\s+(?:via|ups|fedex|ground|to)|use\s+(?:ups|fedex))\b/i;
+      const instructionOnly=instruction.test(item)||(generic&&instruction.test(description));
+      const matchable=!instructionOnly&&(!generic||Boolean(line.item_id));
+      const note=instructionOnly||(!matchable&&!Number(line.amount)&&!Number(line.quantity));
+      const section=node('section','');section.className='card';
+      section.append(node('strong',note?'Order note':('Line '+(index+1)+' · '+(!generic?item:description||'Charge'))));
+      if(description&&description!==item)section.append(node('p',description));
+      else if(note&&item&&!generic)section.append(node('p',item));
+      const fields=[['Quantity',line.quantity],['Received',line.received],['Unit price',line.rate],['Line total',line.amount]];
+      const details=fields.filter(([,v])=>v!=null&&v!=='').map(([label,v])=>label+' '+(['Unit price','Line total'].includes(label)?money(v):v));
+      if(details.length&&!note)section.append(node('p',details.join(' · ')));
+      if(review&&matchable){const b=node('button','Catalog match');b.type='button';b.className='btn';b.onclick=()=>review(line,order);section.append(b);}
+      box.append(section);
+    }
+    if(qb.synced)box.append(node('small','Last Web Connector sync '+new Date(qb.synced).toLocaleString()));
   }
-  detail.append(node('small','Last Web Connector sync '+new Date(qb.synced).toLocaleString()));
-  card.append(detail);
+  if(expanded){render(card);return;}
+  const open=node('button','View order details');open.type='button';open.className='btn';
+  open.onclick=()=>window.PDSOfficePanels(title,render);card.append(open);
 };
 
 window.pdsOrderMonthFilter=function(search,orders,money,refresh){
