@@ -9,6 +9,7 @@ class Approval(BaseModel):
     approve: bool
 
 class Recipients(BaseModel):
+    po_update: StrictBool = False
     resend_of: str = Field(default="", max_length=64)
     covers_followup: StrictBool = False
     to: str | list[str] = Field(max_length=1500)
@@ -42,12 +43,13 @@ def confirm_billing(number: str, payload: BillingEmail, request: Request):
 
 
 @router.get('/{kind}/{number}/preview')
-def preview(kind: str, number: str, request: Request):
-    return delivery.preview(request, kind, number)
+def preview(kind: str, number: str, request: Request, po_update: bool=False):
+    return delivery.preview(request, kind, number, po_update=po_update)
 
 @router.post('/{kind}/{number}/proposal')
 def propose(kind: str, number: str, request: Request, payload: Recipients | None = None):
-    return delivery.propose(request, kind, number, payload.model_dump() if payload else None)
+    return delivery.propose(request, kind, number, payload.model_dump(exclude={'po_update'}) if payload else None,
+                            **({'service_note':delivery.PO_UPDATE_NOTE} if payload and payload.po_update else {}))
 
 @router.post('/proposals/{proposal_id}/decision')
 def decide(proposal_id: str, payload: Approval, request: Request):

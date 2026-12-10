@@ -54,7 +54,7 @@ def snapshot(request):
     linked, deposits = defaultdict(list), defaultdict(list)
     deliveries = mail._load(mail._file(request))
     sent = {(r["snapshot"]["kind"],r["snapshot"]["number"]) for r in deliveries
-            if r.get("state")=="sent" and r.get("snapshot",{}).get("kind") in ("invoice","estimate")}
+            if r.get("state")=="sent" and r.get("snapshot",{}).get("service_note")!=mail.PO_UPDATE_NOTE and r.get("snapshot",{}).get("kind") in ("invoice","estimate")}
     for doc in request.app.state.documents_store.list_indexed_documents():
         kind, number = doc.get("type"), doc.get("number")
         if kind not in ("estimate","invoice") or not number or (doc.get("platform") or "pds")!="pds":
@@ -206,6 +206,13 @@ def rows(request, saved=False):
         supplier_needs = {r["id"]:r["needs"] for r in pricing_flags.queue(request)["items"]}
 
     pending = {(ident,kind) for ident,kinds in work.items() for kind in kinds}
+    if not saved:
+        for (ident,kind),docs in links.items():
+            if kind in work.get(ident,()) or not docs:
+                continue
+            packet=read_packet(packet_path(request,ident,kind))
+            if any(d["number"]==packet.get("number") and (kind,d["number"]) not in sent for d in docs):
+                work[ident]=set(work.get(ident,()))|{kind}
     if saved:
         work = {ident:set(kinds) for ident,kinds in work.items()}
         for ident,kind in links:
@@ -259,6 +266,8 @@ def rows(request, saved=False):
             estimate_sources = {e["number"]:signature(e) for e in links[ident,"estimate"]} if kind=="invoice" else {}
             source_docs = unsent + ([None] if not unsent or multi and plan["saved"] < plan["required"] else [])
             for doc in source_docs:
+                if not saved and archive_only and (not doc or doc["number"]!=packet.get("number")):
+                    continue
                 if saved and not doc and (not packet or packet.get("number")):
                     continue
                 if archive_only and doc and kind=="estimate" and doc["number"]==job.get("sent_quote_number"):
@@ -292,7 +301,10 @@ def rows(request, saved=False):
                 if deferred: phase="Set aside"
                 if uploaded: phase=handoff["receipt_bucket"]
                 rev = signature([estimate_sources,key,number,doc,packet,accounts[cid],bool(upload),multi,needs,job.get("quote_assigned_to"),job.get("invoice_assigned_to")])
-                result.append(dict(job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
+                board_document=bool(doc and (not archive_only or packet.get("number")==number))
+                delivery_lane=("Ready to upload" if upload else "Ready to email") if board_document and not uploaded and not issues else ""
+                result.append(dict(delivery_lane=delivery_lane,can_stage=bool(packet and not doc and not deferred and not issues),
+                    job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
                     address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
                     **handoff, form_dates=form_dates, archive_only=archive_only, source_estimate_number=editor.get("source_estimate_number",""), customer_po=editor.get("po_number") or job.get("po_number") or "",
                     created_by_id=editor.get("created_by_id","") if doc else packet.get("created_by_id",""),
@@ -642,14 +654,15 @@ def confirm_paperwork(request,kind,job_id,number,revision):
     return {"saved":True}
 
 
-def email_review(request,kind,job_id,number,revision):
+def stage_delivery(request,kind,job_id,number,revision):
     guard(request,True)
-    row=locate(request,kind,job_id,number,revision)
-    if not row["email_ready"]:raise HTTPException(409,"Resolve the ticket’s review flags and QuickBooks link first.")
+    row=locate(request,kind,job_id,number,revision,saved=True)
+    if not number and not row["can_stage"]:
+        raise HTTPException(409,"Resolve the draft review notes first.")
     if not number:
         path=packet_path(request,job_id,kind)
         with file_transaction(path),file_transaction(request.app.state.documents_store.index_path):
-            row=locate(request,kind,job_id,"",revision)
+            row=locate(request,kind,job_id,"",revision,saved=True)
             packet=current_packet(queue.job_index(request)[job_id],kind,path)
             if row["billing_id"] and not packet["editor"].get("customer_id"):
                 packet["editor"]["customer_id"]=row["billing_id"]
@@ -658,6 +671,14 @@ def email_review(request,kind,job_id,number,revision):
             number=create(request,data,None)["doc"]["number"]
             packet["number"]=number
             atomic_write_text(path,json.dumps(packet))
+    return dict(kind=kind,job_id=job_id,number=number,upload=row["upload"])
+
+
+def email_review(request,kind,job_id,number,revision):
+    guard(request,True)
+    row=locate(request,kind,job_id,number,revision)
+    if not row["email_ready"]:raise HTTPException(409,"Resolve the ticket’s review flags and QuickBooks link first.")
+    number=stage_delivery(request,kind,job_id,number,revision)["number"]
     preview=mail.preview(request,kind,number)
     if preview.get("job_id")!=job_id or not preview["send_enabled"]:
         raise HTTPException(409,"Review the email recipient and delivery settings in the document.")

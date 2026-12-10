@@ -1,4 +1,4 @@
-window.pdsDesktopOrderTicket=function(card,order,info,money){
+window.pdsDesktopOrderTicket=function(card,order,info,money,review){
   const qb=order.desktop_order;
   const node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
   card.classList.add('pds-breakdown-ticket');
@@ -7,10 +7,12 @@ window.pdsDesktopOrderTicket=function(card,order,info,money){
   detail.append(node('summary','Order details'));
   if(qb.expected_date)detail.append(node('p','Expected '+qb.expected_date));
   if(order.id!==qb.id)detail.append(node('p','Doorks PO '+order.po_number+' · '+order.status+' · '+money(order.total)));
+  for(const value of [qb.ship_to,qb.memo])if(value)detail.append(node('p',value));
   for(const line of qb.lines){
     const label=[line.item,line.description].filter(Boolean).join(' · ')||'Order line';
     detail.append(node('p',[label,line.quantity && 'Qty '+line.quantity,line.received && 'Received '+line.received,
       line.amount && money(line.amount)].filter(Boolean).join(' · ')));
+    if(review){const b=node('button','Catalog match');b.type='button';b.className='btn';b.onclick=()=>review(line,order);detail.append(b);}
   }
   detail.append(node('small','Last Web Connector sync '+new Date(qb.synced).toLocaleString()));
   card.append(detail);

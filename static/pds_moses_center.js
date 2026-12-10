@@ -13,7 +13,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     n.className='input';n.value=value||'';wrap.append(n);form.append(wrap);return n;
   }
   const panel=(title,fn)=>window.PDSOfficePanels(title,fn);
-  async function reload(){const data=await fetchJSON(base+'/cases');rows=data.items;msg.textContent=data.configured?'':'Email connection pending. Use Add email to review a message now.';draw();}
+  async function reload(){const data=await fetchJSON(base+'/cases');rows=data.items;msg.textContent=data.receiving_address?'Forward moses@prioritydoors.com to '+data.receiving_address+(data.configured?' for Reception and Accounting review.':'. Receiving setup is pending.'):data.configured?'':'Moses inbox setup pending. Use Add email to review a message.';draw();}
   function draw(){
     nav.replaceChildren();list.replaceChildren();
     const group=r=>r.state!=='Review'?'History':r.kind==='Spam'?'Spam':r.lane;

@@ -220,7 +220,7 @@ def _company_name(data):
     return (row.findtext('CompanyRet/CompanyName') or row.findtext('CompanyRet/LegalCompanyName') or '').strip()[:255]
 
 
-from app.services import pds_native_receivables as receivables, pds_native_purchase_orders as payables, pds_native_estimates as estimates
+from app.services import pds_native_receivables as receivables, pds_native_purchase_orders as payables, pds_native_estimates as estimates, pds_native_supplier_bills as supplier_bills
 from decimal import InvalidOperation
 from app.services import pds_desktop_masters as masters
 from app.services import pds_po_receipt_sync as receipts
@@ -277,7 +277,7 @@ def _rpc(request, method, args):
                     and hmac.compare_digest(args.get('strUserName', '').encode(), record['username'].encode())):
                 return unauthorized[method]
             if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
-                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
+                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'bill_ready', 'bill_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
                 return ['', 'none']
             ticket = str(uuid4())
             record['session'] = {'token': _digest(ticket), 'expires': now + SESSION_SECONDS, 'stage': 'new'}
@@ -299,7 +299,7 @@ def _rpc(request, method, args):
             return 'done'
         if method == 'sendRequestXML':
             if session['stage'] not in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
-                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
+                    'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'bill_ready', 'bill_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
                 return ''
             if ntpath.normcase(args.get('strCompanyFileName', '')) != ntpath.normcase(record['file']):
                 record['error'] = WRONG_FILE
@@ -308,9 +308,11 @@ def _rpc(request, method, args):
                 return ''
             session['expires'] = now + SESSION_SECONDS
             # Skip locally blocked records in this poll. Never repeat an issued Add.
-            while session['stage'].startswith(('estimate_', 'ap_', 'ar_', 'receipt_', 'master_', 'balance_', 'post_', 'page_', 'lookup_')):
+            while session['stage'].startswith(('bill_', 'estimate_', 'ap_', 'ar_', 'receipt_', 'master_', 'balance_', 'post_', 'page_', 'lookup_')):
                 stage = session['stage']
-                if stage.startswith('estimate_'):
+                if stage.startswith('bill_'):
+                    xml=supplier_bills.query(session)
+                elif stage.startswith('estimate_'):
                     xml=estimates.query(session)
                 elif stage.startswith('ap_'):
                     xml=payables.query(session)
@@ -340,21 +342,24 @@ def _rpc(request, method, args):
         digest = _digest(response)
         if session.get('last_response') == digest and not args.get('hresult') and session.get('stage') != 'failed':
             return session['last_progress']
-        if session['stage'] in ('ar_requested','ap_requested','estimate_requested'):
+        if session['stage'] in ('ar_requested','ap_requested','estimate_requested','bill_requested'):
             stage=session['stage']
             try:
                 if args.get('hresult'):
                     raise ValueError('Desktop transaction query failed')
-                module={"ap_requested":payables,"estimate_requested":estimates,"ar_requested":receivables}[stage]
+                module={"bill_requested":supplier_bills,"ap_requested":payables,"estimate_requested":estimates,"ar_requested":receivables}[stage]
                 progress=module.consume(request,record,session,_parse_xml(response))
-                if stage=='ap_requested' and progress=='100':
+                if stage=='estimate_requested' and progress=='100':
+                    supplier_bills.start(session)
+                    progress='99'
+                elif stage=='ap_requested' and progress=='100':
                     estimates.start(session)
                     progress='99'
                 elif stage=='ar_requested' and progress=='100':
                     payables.start(session)
                     progress='98'
             except (ET.ParseError, ValueError, InvalidOperation, sqlite3.DatabaseError):
-                record['error']={'ap_requested':'Purchase order','ar_requested':'Receivables','estimate_requested':'Estimate'}[stage]+' refresh did not finish. The prior complete list is available. Run Update Selected again.'
+                record['error']={'bill_requested':'Supplier bill','ap_requested':'Purchase order','ar_requested':'Receivables','estimate_requested':'Estimate'}[stage]+' refresh did not finish. The prior complete list is available. Run Update Selected again.'
                 session['stage']='failed'
                 progress='-1'
             session.update(last_response=digest,last_progress=progress,expires=now+SESSION_SECONDS)

@@ -1,0 +1,172 @@
+window.PdsDesktopReview = (() => {
+  function node(tag, text, cls) {
+    const n=document.createElement(tag);
+    n.textContent=text??'';
+    if(cls)n.className=cls;
+    return n;
+  }
+  function action(text, click) {
+    const b=node('button',text,'btn');
+    b.type='button'; b.onclick=click;
+    return b;
+  }
+  const usd=n=>Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'});
+  const searchable=r=>[r.customer,r.number,r.date,r.jobsite,r.billing_address,r.memo,
+    ...(r.lines||[]).map(l=>[l.item,l.description].join(' '))].join(' ').toLowerCase();
+  function estimates(host,rows,open) {
+    const group=node('details'),heading=node('summary','QuickBooks estimates ('+rows.length+')');
+    const input=node('input','','input'),results=node('div');
+    input.type='search';input.placeholder='Customer, address, item or estimate #';
+    input.setAttribute('aria-label','Search QuickBooks estimates');input.style.maxWidth='23rem';
+    group.open=open;group.append(heading,input,results);host.append(group);
+    function draw(){
+      results.replaceChildren();
+      for(const r of rows.filter(r=>searchable(r).includes(input.value.trim().toLowerCase()))){
+        const item=node('details');
+        item.append(node('summary',[r.number&&'#'+r.number,r.customer,r.date,r.total!=null&&usd(r.total)].filter(Boolean).join(' · ')));
+        for(const [label,value] of [['Jobsite',r.jobsite],['Billing address',r.billing_address],['Memo',r.memo]]){
+          if(value)item.append(node('p',label+' · '+value));
+        }
+        for(const l of r.lines||[])item.append(node('p',[l.item,l.description,l.quantity&&'Qty '+l.quantity,l.amount&&usd(l.amount)].filter(Boolean).join(' · ')));
+        if(!r.lines)item.append(node('p','Run Web Connector to refresh estimate details.'));
+        results.append(item);
+      }
+      if(!results.childElementCount)results.append(node('p','No matching QuickBooks estimates.'));
+    }
+    input.oninput=draw;draw();
+  }
+
+  function payables({search,metrics,orders,bills,billError,money,refresh,openBill,showOrder,fetchJSON}){
+    const period=node('select','','input'),from=node('input','','input'),to=node('input','','input');
+    period.setAttribute('aria-label','Purchase order month');
+    for(const [value,label] of [['','All order dates'],['this','This month'],['last','Last month'],['year','This year'],['custom','Custom dates']])period.add(new Option(label,value));
+    const orderDate=o=>(o.desktop_order?.po_date||o.po_date||o.date||'').slice(0,10);
+    for(const month of [...new Set(orders.map(o=>orderDate(o).slice(0,7)).filter(Boolean))].sort().reverse())period.add(new Option(month,month));
+    from.type=to.type='date';from.setAttribute('aria-label','From date');to.setAttribute('aria-label','Through date');
+    const summary=node('small');summary.setAttribute('role','status');
+    const source=node('select','','input'),billList=node('div'),sync=node('small');
+    source.setAttribute('aria-label','Bill source');
+    source.add(new Option('Doorks supplier bills','local'));source.add(new Option('QuickBooks supplier bills','qb'));
+    const orderSource=node('select','','input');orderSource.setAttribute('aria-label','Order source');
+    for(const [value,label] of [['','All purchase orders'],['qb','QuickBooks purchase orders'],['local','Doorks purchase orders']])orderSource.add(new Option(label,value));
+    const qbOrders=new Map(orders.filter(o=>o.desktop_order).map(o=>[o.desktop_order.txn,o]));
+    search.after(period,from,to,orderSource,source,sync,billList,summary);
+    let qbBills=[],synced='',error='',userSelectedSource=false;
+    fetchJSON('/accounting-ledger/pds/desktop-supplier-bills').then(data=>{
+      qbBills=data.items;synced=data.synced;
+      if(synced&&!userSelectedSource)source.value='qb';
+    }).catch(e=>{error=e.message;}).finally(()=>{if(source.isConnected)refresh();});
+    const inspect=b=>window.PDSOfficePanels('QuickBooks supplier bill '+(b.bill_number||''),box=>{
+      box.append(node('p',[b.supplier,b.bill_date,b.due_date&&'Due '+b.due_date].filter(Boolean).join(' · ')),
+        node('p',[b.payment_status,'Bill '+money(b.amount),b.balance!=null&&'Balance '+money(b.balance)].filter(Boolean).join(' · ')));
+      for(const id of b.orders||[]){const o=qbOrders.get(id);if(o)box.append(action('Open PO '+o.po_number,()=>showOrder(box,o)));}
+    });
+    function includes(day){
+      const p=period.value;
+      if(!p)return true;
+      if(!day)return false;
+      if(p==='custom')return (!from.value||day>=from.value)&&(!to.value||day<=to.value);
+      const d=new Date();d.setDate(1);
+      if(p==='last')d.setMonth(d.getMonth()-1);
+      const month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+      return day.startsWith(p==='year'?month.slice(0,4):['this','last'].includes(p)?month:p);
+    }
+    function filter(list){
+      from.hidden=to.hidden=period.value!=='custom';
+      if(!from.hidden){from.max=to.value;to.min=from.value;}
+      const sourceMatches=o=>!orderSource.value||(orderSource.value==='qb'?!!o.desktop_order:o.id!==o.desktop_order?.id);
+      const filtered=list.filter(o=>includes(orderDate(o))&&sourceMatches(o));
+      const sum=(list,key)=>list.reduce((n,r)=>n+Math.round(100*Number(key(r)||0)),0)/100;
+      const total=o=>o.desktop_order?.total??o.total??o.amount;
+      const qb=source.value==='qb',available=qb?Boolean(synced):!billError;
+      const periodBills=(qb?qbBills:bills).filter(b=>includes(b.bill_date));
+      sync.textContent=qb?(error|| (synced?'QuickBooks balances as of '+new Date(synced).toLocaleString():'Awaiting first complete QuickBooks bill sync.')):'';
+      billList.replaceChildren();
+      if(qb){
+        const disclosure=node('details'),needle=search.value.trim().toLowerCase();
+        const visible=periodBills.filter(b=>[b.supplier,b.bill_number,b.payment_status].join(' ').toLowerCase().includes(needle));
+        disclosure.append(node('summary','QuickBooks bills ('+visible.length+')'));disclosure.open=Boolean(needle);
+        for(const b of visible)disclosure.append(action([b.supplier,b.bill_number,b.payment_status,b.balance!=null&&money(b.balance)].filter(Boolean).join(' · '),()=>inspect(b)));
+        billList.append(disclosure);
+      }
+      const billRows=periodBills.filter(b=>includes(b.bill_date)&&['Unpaid','Partially paid'].includes(b.payment_status));
+      const all=orders.filter(o=>includes(orderDate(o))&&sourceMatches(o));
+      const draft=o=>String(o.status||'draft').toLowerCase()==='draft';
+      const groups=[billRows,billRows,all.filter(o=>!draft(o)),all.filter(draft)];
+      const values=[billRows.length,money(sum(billRows,r=>r.balance)),money(sum(groups[2],total)),groups[3].length];
+      [...metrics.children].forEach((card,i)=>{
+        const label=card.firstElementChild.textContent;
+        card.lastElementChild.textContent=i<2&&!available?'Unavailable':values[i];
+        card.tabIndex=0;card.setAttribute('role','button');
+        card.onclick=()=>window.PDSOfficePanels(label,box=>{
+          if(i<2&&!available){box.append(node('p',sync.textContent||billError));return;}
+          if(!groups[i].length)box.append(node('p','No records for this period.'));
+          for(const r of groups[i])box.append(i<2?action([r.supplier,r.bill_number,money(r.balance)].join(' · '),()=>qb?inspect(r):openBill(r)):
+            action([r.po_number,r.vendor||r.supplier,money(total(r))].join(' · '),()=>showOrder(box,r)));
+        });
+        card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();card.click();}};
+      });
+      summary.textContent=filtered.length+' '+(filtered.length===1?'order':'orders')+' · '+money(sum(filtered,total));
+      return filtered;
+    }
+    source.onchange=()=>{userSelectedSource=true;refresh();};
+    orderSource.onchange=period.onchange=from.onchange=to.onchange=refresh;
+    return filter;
+  }
+
+  function catalog(line,order,{listParts,edit,fetchJSON}){
+    window.PDSOfficePanels('Catalog match · '+(line.item||'PO line'),box=>{
+      const input=node('input','','input'),matches=node('div'),msg=node('p');
+      input.value=(line.item||'').split(':').pop();input.setAttribute('aria-label','Find a Doorks catalog record');
+      const seed={id:'',Item:input.value,Description:line.description||line.item,supplier:order.supplier||order.vendor,
+        supplier_rate:line.rate||'',item_type:/freight|shipping|labor|delivery/i.test(line.item)?'service':'part'};
+      const search=action('Find existing',async()=>{
+        try{
+          const rows=await listParts({q:input.value,limit:40});matches.replaceChildren();
+          if(!rows.length)matches.append(node('p','No matching catalog records.'));
+          for(const r of rows)matches.append(action('Review '+(r.Item||r.part_number||r.id),async()=>{
+            try{
+              const data=await fetchJSON('/pds-quickbooks/desktop/parts/'+encodeURIComponent(r.id)+'/match?term='+encodeURIComponent(line.item||''));
+              const targets=data.items.filter(x=>line.item_id?x.id===line.item_id:x.name.toLowerCase()===(line.item||'').toLowerCase());
+              if(targets.length!==1){msg.textContent='Refresh the QuickBooks item list and verify the exact item in QuickBooks Hub.';return;}
+              const remote=targets[0];matches.replaceChildren();
+              if(data.previous===remote.id){msg.textContent='Already linked to '+remote.name;return;}
+              msg.textContent='Doorks '+(r.Item||r.part_number)+' → QuickBooks '+remote.name+(data.previous?' · Replaces existing link':'');
+              matches.append(action('Confirm item link',async e=>{
+                e.currentTarget.disabled=true;
+                try{await fetchJSON('/pds-quickbooks/desktop/parts/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({local:r.id,run:data.run,revision:data.revision,previous:data.previous,remote:remote.id})});matches.replaceChildren();msg.textContent='Catalog link saved.';}catch(err){msg.textContent=err.message;search.click();}
+              }));
+            }catch(err){msg.textContent=err.message;}
+          }));
+        }catch(err){msg.textContent=err.message;}
+      });
+      box.append(input,search,matches,action('Create part or service from this line',()=>{box.closest('.drawer')?.querySelector('.drawer-close')?.click();edit(seed);}),msg);search.click();
+    });
+  }
+  function purchaseOrders(host,fetchJSON,review,money){
+    const group=node('details'),heading=node('summary','QuickBooks purchase orders'),input=node('input','','input'),list=node('div');
+    input.type='search';input.placeholder='Supplier, PO #, address or part';input.setAttribute('aria-label','Search QuickBooks purchase orders');
+    group.append(heading,input,list);host.before(group);
+    let rows=null,loading=false;
+    const draw=()=>{
+      list.replaceChildren();
+      const needle=input.value.trim().toLowerCase();
+      for(const o of rows||[]){
+        const qb=o.desktop_order;
+        if(!qb||![qb.supplier,qb.po_number,qb.ship_to,qb.memo,...qb.lines.flatMap(l=>[l.item,l.description])].join(' ').toLowerCase().includes(needle))continue;
+        const card=node('article','','card'),info=node('p');card.append(node('strong',qb.supplier),info);
+        window.pdsDesktopOrderTicket(card,o,info,money,review);list.append(card);
+      }
+      if(!list.childElementCount)list.append(node('p','No matching QuickBooks purchase orders.'));
+    };
+    group.ontoggle=async()=>{
+      if(!group.open||rows||loading)return;
+      loading=true;
+      try{rows=(await fetchJSON('/pds-purchase-orders?payables=true')).items;draw();}
+      catch(e){list.textContent=e.message;}
+      finally{loading=false;}
+    };
+    input.oninput=draw;
+  }
+  return {estimates,searchable,payables,catalog,purchaseOrders};
+})();

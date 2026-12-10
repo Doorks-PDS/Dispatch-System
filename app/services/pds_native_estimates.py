@@ -27,9 +27,10 @@ def query(session):
                        iterator="Continue" if cursor else "Start")
     if cursor:
         rq.set("iteratorID", cursor)
-    ET.SubElement(rq, "MaxReturned").text = "100"
+    ET.SubElement(rq, "MaxReturned").text = "10"
     if not cursor:
         ET.SubElement(ET.SubElement(rq, "TxnDateRangeFilter"), "FromTxnDate").text = ar.START.isoformat()
+    ET.SubElement(rq, "IncludeLineItems").text = "true"
     session["stage"] = "estimate_requested"
     return pds_qbxml.serialize(root)
 
@@ -49,8 +50,17 @@ def consume(request, record, session, root):
             total = str(Decimal(node.findtext("Subtotal")) + Decimal(node.findtext("SalesTaxTotal") or "0"))
         if total is not None and not Decimal(total).is_finite():
             raise ValueError("Invalid estimate total")
+        def address(tag):
+            addr = node.find(tag)
+            if addr is None:
+                return ""
+            return ", ".join(child.text for child in addr if child.text and child.tag != "Note")
+        lines = [dict(item=line.findtext("ItemRef/FullName") or "",
+                      description=line.findtext("Desc") or "", quantity=line.findtext("Quantity") or "",
+                      amount=line.findtext("Amount") or "") for line in node.iter("EstimateLineRet")]
         rows.append(dict(txn=txn, date=day, number=node.findtext("RefNumber") or "",
-                         customer=node.findtext("CustomerRef/FullName") or "", total=total))
+                         billing_address=address("BillAddress"), jobsite=address("ShipAddress"),
+                         memo=node.findtext("Memo") or "", lines=lines, customer=node.findtext("CustomerRef/FullName") or "", total=total))
     remaining = int(rs.get("iteratorRemainingCount","0"))
     cursor = rs.get("iteratorID","")
     if remaining < 0 or remaining and not (cursor and rows):

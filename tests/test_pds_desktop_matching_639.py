@@ -24,6 +24,10 @@ def finish_header_refresh(client, ticket, progress):
     # final empty header page when that background query follows their work.
     if progress == '99':
         profile=json.loads((client.app.state.data_dir / 'pds_quickbooks_desktop.json').read_text())
+        if profile['items']['session']['stage']=='bill_ready':
+            query=send(client,ticket)
+            assert query.tag=='BillQueryRq'
+            return accept(client,ticket,response(query,iteratorRemainingCount='0'))
         if profile['items']['session']['stage']=='estimate_ready':
             query=send(client,ticket)
             assert query.tag=='EstimateQueryRq'

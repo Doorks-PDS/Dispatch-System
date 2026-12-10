@@ -6,6 +6,11 @@ orders.start(session)
 orders.query(session)
 root=ET.fromstring('<QBXML><QBXMLMsgsRs><PurchaseOrderQueryRs requestID="ap-1" statusCode="0"><PurchaseOrderRet><TxnID>fixture-po</TxnID><VendorRef><FullName>Widget Factory</FullName></VendorRef><TxnDate>2026-12-02</TxnDate><RefNumber>112233</RefNumber><TotalAmount>75</TotalAmount><PurchaseOrderLineRet><Desc>Fixture roller</Desc><Quantity>3</Quantity><ReceivedQuantity>1</ReceivedQuantity></PurchaseOrderLineRet></PurchaseOrderRet></PurchaseOrderQueryRs></QBXMLMsgsRs></QBXML>')
 orders.consume(req,record,session,root)
+from app.services import pds_native_supplier_bills as bills
+bills.start(session)
+assert ET.fromstring(bills.query(session)).find('.//BillQueryRq') is not None
+root=ET.fromstring('<QBXML><QBXMLMsgsRs><BillQueryRs requestID="bill-1" statusCode="0"><BillRet><TxnID>bill-fixture</TxnID><TxnDate>2026-12-02</TxnDate><RefNumber>B-012</RefNumber><VendorRef><FullName>Widget Factory</FullName></VendorRef><AmountDue>75</AmountDue><OpenAmount>20</OpenAmount><LinkedTxn><TxnType>PurchaseOrder</TxnType><TxnID>fixture-po</TxnID></LinkedTxn></BillRet></BillQueryRs></QBXMLMsgsRs></QBXML>')
+bills.consume(req,record,session,root)
 """
 def check(base,chrome,_):
  with sync_playwright() as pw:
@@ -21,8 +26,23 @@ def check(base,chrome,_):
   expect(p.get_by_label('Office PIN')).to_be_hidden()
   p.get_by_role('button',name='Accounts Payable',exact=False).last.click()
   row=p.locator('#apRows>.card').filter(has_text='Widget Factory')
+  row.or_(p.get_by_label('Office PIN')).first.wait_for()
+  if p.get_by_label('Office PIN').is_visible():
+   p.get_by_label('Office PIN').fill('1234')
+   p.get_by_role('button',name='Unlock',exact=True).click()
   expect(row).to_contain_text('112233')
   month=p.get_by_label('Purchase order month');month.select_option('2026-12');expect(row).to_be_visible()
+  p.get_by_role('button',name='Ordered PO value',exact=False).click()
+  p.get_by_role('button',name='112233',exact=False).click()
+  expect(p.locator('.drawer').last).to_contain_text('Fixture roller')
+  p.locator('.drawer-close').last.click()
+  p.get_by_label('Bill source').select_option('qb')
+  p.get_by_role('button',name='Supplier balance due',exact=False).click()
+  p.get_by_role('button',name='Widget Factory · B-012 · $20.00').click()
+  expect(p.locator('.drawer').last).to_contain_text('Partially paid')
+  p.get_by_role('button',name='Open PO 112233').click()
+  expect(p.locator('.drawer').last).to_contain_text('Fixture roller')
+  while p.locator('.drawer-close:visible').count():p.locator('.drawer-close:visible').last.click()
   row.locator('summary').click()
   expect(row).to_contain_text('Fixture roller · Qty 3 · Received 1')
   row.get_by_role('button',name='Enter supplier bill').click()

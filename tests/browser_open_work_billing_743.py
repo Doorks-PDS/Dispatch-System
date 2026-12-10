@@ -9,7 +9,7 @@ ar.store_page(ar.location(req),scope,"invoice-run",1,[dict(txn="taxfixture",qb_n
 session={}
 estimates.start(session)
 estimates.query(session)
-estimates.consume(req,record,session,ET.fromstring('<QBXML><QBXMLMsgsRs><EstimateQueryRs requestID="estimate-1" statusCode="0"><EstimateRet><TxnID>fixture-test</TxnID><TxnDate>2026-12-01</TxnDate><RefNumber>E123</RefNumber><CustomerRef><FullName>Example Account</FullName></CustomerRef><Subtotal>1000</Subtotal><SalesTaxTotal>77.5</SalesTaxTotal></EstimateRet></EstimateQueryRs></QBXMLMsgsRs></QBXML>'))
+estimates.consume(req,record,session,ET.fromstring('<QBXML><QBXMLMsgsRs><EstimateQueryRs requestID="estimate-1" statusCode="0"><EstimateRet><TxnID>fixture-test</TxnID><TxnDate>2026-12-01</TxnDate><RefNumber>E123</RefNumber><CustomerRef><FullName>Example Account</FullName></CustomerRef><ShipAddress><Addr1>114 Example Way</Addr1></ShipAddress><EstimateLineRet><Desc>Roller assembly</Desc></EstimateLineRet><Subtotal>1000</Subtotal><SalesTaxTotal>77.5</SalesTaxTotal></EstimateRet></EstimateQueryRs></QBXMLMsgsRs></QBXML>'))
 s.calendar_store.create_job(dict(kind='dispatch',status='Dispatch',customer='Fixture Age', date='2026-12-01'))
 """
 def check(base,chrome,_):
@@ -34,6 +34,9 @@ def check(base,chrome,_):
   page.get_by_text('Search and manage saved estimates.',exact=True).click()
   page.locator('#doc_list_search').fill('E123')
   expect(page.get_by_text('#E123 · Example Account · 2026-12-01 · $1,077.50',exact=True)).to_be_visible()
+  page.get_by_label('Search QuickBooks estimates').fill('Example Way')
+  page.get_by_text('#E123 · Example Account · 2026-12-01 · $1,077.50',exact=True).click()
+  expect(page.get_by_text('Roller assembly',exact=True)).to_be_visible()
   print('Verified age badge, four intake actions and searchable imported estimate on desktop.')
   browser.close()
 import re

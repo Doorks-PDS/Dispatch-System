@@ -169,6 +169,11 @@ def change_board_draft(kind: Literal["estimate","invoice"],job_id: str,action: L
     return billing_board.change_draft(request,kind,job_id,payload.revision,action)
 
 
+@router.post('/pds/billing-board/{kind}/{job_id}/stage')
+def stage_ticket(kind: Literal["estimate","invoice"],job_id: str,payload: BoardTicket,request: Request):
+    return billing_board.stage_delivery(request,kind,job_id,payload.number,payload.revision)
+
+
 @router.post('/pds/billing-board/{kind}/{job_id}/email-review')
 def review_ticket_email(kind: Literal["estimate","invoice"],job_id: str,payload: BoardTicket,request: Request):
     return billing_board.email_review(request,kind,job_id,payload.number,payload.revision)

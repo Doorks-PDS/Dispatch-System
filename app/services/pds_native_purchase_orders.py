@@ -47,6 +47,7 @@ def parse(node, scope):
     lines = []
     for line in node.iter("PurchaseOrderLineRet"):
         lines.append(dict(item=line.findtext("ItemRef/FullName") or "", description=line.findtext("Desc") or "",
+                          item_id=line.findtext("ItemRef/ListID") or "", rate=line.findtext("Rate") or "",
                           quantity=line.findtext("Quantity") or "", received=line.findtext("ReceivedQuantity") or "",
                           amount=line.findtext("Amount") or ""))
     closed = node.findtext("IsManuallyClosed") == "true"
@@ -56,6 +57,7 @@ def parse(node, scope):
     return dict(id="qbpo-"+ident, txn=txn, po_number=node.findtext("RefNumber") or "",
                 supplier=node.findtext("VendorRef/FullName") or "", po_date=day, total=str(total),
                 status="Closed" if closed else "Received" if received else "Partially received" if partial else "On order",
+                memo=node.findtext("Memo") or "", ship_to=", ".join(child.text for child in node.findall("ShipAddress/*") if child.text and child.tag != "Note"),
                 expected_date=node.findtext("ExpectedDate") or "", lines=lines)
 
 

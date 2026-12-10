@@ -424,9 +424,12 @@ def confirm_billing(request, number, customer_id, email, expected):
     return {'email': saved}
 
 
-def preview(request, kind, number):
+PO_UPDATE_NOTE = "Please update the purchase order for the attached document and send us the revised PO."
+
+
+def preview(request, kind, number, *, po_update=False):
     billing = {}
-    snap = _snapshot(request, kind, number, billing_review=billing)
+    snap = _snapshot(request, kind, number, billing_review=billing, **({"service_note":PO_UPDATE_NOTE} if po_update else {}))
     choices = []
     if snap.get('customer') and snap.get('job_id') and getattr(request, 'app', None):
         job = next((j for j in request.app.state.calendar_store.list_jobs()
@@ -782,7 +785,7 @@ def decide(request, proposal_id, approve):
         _save(path, rows)
         # The email was already accepted. Never attempt another send if status
         # synchronization fails; show the follow-up rather than claiming success.
-        if snap.get('standalone') or row.get('resend_of'):
+        if snap.get('standalone') or row.get('resend_of') or snap.get('service_note')==PO_UPDATE_NOTE:
             row['status_sync'] = 'not_applicable'
         else:
             try:

@@ -101,7 +101,7 @@ def classify(data,extracted):
                 tracking=first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
 
 
-def store(req,data,source,files=(),warnings=()):
+def store(req,data,source,files=(),warnings=(),auto_route=False):
     case_id=uuid4().hex
     text=[]
     attachments=[]
@@ -121,7 +121,14 @@ def store(req,data,source,files=(),warnings=()):
                     text.extend((page.extract_text() or '')[:6000] for page in reader.pages[:5])
                 except Exception:
                     pass
+        if auto_route:
+            content = "\n".join([data.subject, data.body, *text])
+            supplier_bill = re.search(r"\b(invoice (?:no\.?|number|total|#)|balance due|bill from|attached (?:supplier |vendor )?(?:bill|invoice))", content, re.I)
+            if supplier_bill:
+                data = data.model_copy(update={"lane": "Accounting"})
         fields=classify(data,'\n'.join(text))
+        if auto_route:
+            data = data.model_copy(update={'lane': 'Accounting' if fields['kind'] in ('Supplier bill','Payment inquiry') else 'Reception'})
         fields['due_date']=iso_date(fields['due_date'])
         fields['bill_date']=iso_date(first(r'\binvoice date\s*:?\s*([\d/-]+)',data.body+'\n'+'\n'.join(text)))
         fields['sender_rule']=bool(db.execute('SELECT 1 FROM acceptance_rules WHERE sender=?',(parseaddr(data.sender)[1].casefold(),)).fetchone())
@@ -161,7 +168,10 @@ def receive(req,event):
         raise HTTPException(422,'Invalid received email ID.')
     routes={os.getenv('PDS_INBOUND_'+name.upper(),'').strip().casefold():name for name in ('Reception','Accounting')}
     routes.pop('',None)
-    if len(routes)!=2:
+    unified=os.getenv('PDS_INBOUND_MOSES','').strip().casefold()
+    if unified:
+        routes[unified]='Moses'
+    if not unified and len(routes)!=2:
         raise HTTPException(503,'Configure two distinct PDS receiving addresses.')
     addresses={parseaddr(v)[1].casefold() for v in meta.get('to',[]) if isinstance(v,str)}
     lanes={routes[a] for a in addresses if a in routes}
@@ -198,7 +208,7 @@ def receive(req,event):
             warnings.append('Additional attachments are available in Outlook.')
     item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
                subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
-    return {'tracked':True,'id':store(req,item,ident,files,warnings)}
+    return {'tracked':True,'id':store(req,item,ident,files,warnings,auto_route='Moses' in lanes)}
 
 
 @router.post('/inbound')
@@ -223,7 +233,7 @@ def index(req:Request):
     admin(req)
     with database(req) as db:
         rows=[json.loads(r[0]) for r in db.execute('SELECT data FROM cases ORDER BY rowid DESC')]
-    return {'items':rows,'configured':all(os.getenv(k) for k in ('PDS_INBOUND_RECEPTION','PDS_INBOUND_ACCOUNTING','PDS_INBOUND_WEBHOOK_SECRET','RESEND_API_KEY'))}
+    return {'items':rows,'receiving_address':os.getenv('PDS_INBOUND_MOSES','').strip(),'configured':bool((os.getenv('PDS_INBOUND_MOSES') or (os.getenv('PDS_INBOUND_ACCOUNTING') and os.getenv('PDS_INBOUND_RECEPTION'))) and os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY'))}
 
 
 @router.get('/files/{ident}')

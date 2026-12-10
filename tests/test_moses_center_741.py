@@ -70,3 +70,22 @@ def test_routed_delivery(ctx,monkeypatch):
     assert center.record_tracking(req,shipment['id'],center.TrackingReview(version=1,order_id='local',tracking=shipment['tracking']))['state']=='Approved'
     order=json.loads(orders.read_text())[0]
     assert order['tracking_number']=='ABC12345678' and order['status']=='Ordered'
+
+
+@pytest.mark.parametrize(("subject","kind","lane"), [
+    ("Attached supplier invoice #123","Supplier bill","Accounting"),
+    ("When will invoice #123 be paid?","Payment inquiry","Accounting"),
+    ("Repair our broken door","Service request","Reception"),
+    ("Please quote a closer","Estimate request","Reception"),
+])
+def test_unified_mailbox(ctx,monkeypatch,subject,kind,lane):
+    req,_=ctx
+    req.state.auth_role="office_admin"
+    req.session["active_platform"]="pds"
+    monkeypatch.setenv("PDS_INBOUND_MOSES","moses@example.test")
+    monkeypatch.setattr(center,"provider",lambda ident: {"subject":subject,"from":"office@example.test"})
+    event={"type":"email.received","data":{"email_id":str(uuid4()),"to":["moses@example.test"]}}
+    center.receive(req,event)
+    center.receive(req,event)
+    rows=center.index(req)["items"]
+    assert [(r["kind"],r["lane"]) for r in rows]==[(kind,lane)]

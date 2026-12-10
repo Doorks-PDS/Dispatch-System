@@ -128,11 +128,12 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage}){
     }else if(!c.url){
       tab?.close();tab=null;
       const form=el('form'),label=el('label','Customer portal or sign-in URL'),url=el('input'),go=el('button','Save URL & open portal');
+      if(!c.id)go.textContent='Open portal for this document';
       url.required=true;url.type='url';url.className='input';url.placeholder='https://';go.className='btn btn-orange';label.append(url);form.append(label,go);dialog.append(form);
       form.onsubmit=async e=>{e.preventDefault();tab=reserve();go.disabled=true;
-        try{const updated=await patch(c.id,{url:url.value.trim()},true);if(!dialog.open||token!==scope()){tab?.close();return;}form.remove();portal(updated.url);}
+        try{const target=new URL(url.value.trim());if(target.protocol!=='https:'||target.username||target.password)throw Error('Enter an HTTPS portal URL without credentials.');const updated=c.id?await patch(c.id,{url:target.href},true):{url:target.href};if(!dialog.open||token!==scope()){tab?.close();return;}form.remove();portal(updated.url);}
         catch(err){tab?.close();tab=null;status.textContent=err.message;}finally{go.disabled=false;}};
-      status.textContent='Enter this customer’s portal address once. It will be available for their next upload.';
+      status.textContent=!c.id?'Enter the portal address for this upload. Link a customer profile to remember it.':'Enter this customer’s portal address once. It will be available for their next upload.';
     }
     dialog.append(close);document.body.append(dialog);dialog.showModal();file.click();
     dialog.onclose=()=>{dialog.remove();after?.();};

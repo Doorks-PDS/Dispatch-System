@@ -135,6 +135,13 @@ def summary(platform:str,request:Request):
     return totals
 
 
+@router.get('/pds/desktop-supplier-bills')
+def desktop_supplier_bills(request: Request):
+    guard(request,"pds")
+    from app.services import pds_desktop_references as refs, pds_native_supplier_bills as bills
+    return bills.snapshot(request,refs.profile(request))
+
+
 @router.get('/{platform}/{kind}')
 def listing(platform:str,kind:str,request:Request):
     guard(request,platform)
