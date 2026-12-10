@@ -11,7 +11,7 @@ import re
 
 from fastapi import HTTPException
 from app.services import pds_document_activity as activity
-from app.services.pds_address_tax import split_address
+from app.services.pds_tax_cities import REVIEW, city_for, classify
 from app.services.documents_store import document_amounts
 
 CENT = Decimal("0.01")
@@ -73,15 +73,6 @@ def tax_details(doc, job):
                 taxable=f"{taxable:.2f}", tax=f"{tax:.2f}", gross=f"{total:.2f}")
 
 
-def city_for(site):
-    parsed = split_address(site)
-    if parsed:
-        return parsed[1].title()
-    # A city explicitly written on a service address can be grouped without a ZIP.
-    match = re.fullmatch(r"\s*\d+[^,]*,\s*([A-Za-z .'-]+?),?\s+(?:CA|California)\.?\s*", site, re.I)
-    return match[1].strip().title() if match else "Jobsite needs review"
-
-
 def report(request, period="month", month="", year="", start="", end=""):
     from app.routers.pds_office_reports import access
     if request.session.get("active_platform")!="pds":
@@ -114,6 +105,11 @@ def report(request, period="month", month="", year="", start="", end=""):
         if key and snap.get("workspace") in (None, "", "pds") and attempt.get("state") == "sent" and attempt.get("provider_message_id"):
             accepted[key].append(snap)
     rows, invoices = [], {}
+    store = getattr(request.app.state, "pricing_store", None)
+    pricing = store.load() if store else {}
+    known = {v["city"].strip().casefold(): v["city"].strip() for v in pricing.get("tax_cities", [])
+             if isinstance(v, dict) and isinstance(v.get("city"), str)}
+    overrides = pricing.get("reviewed_jobsite_cities", {})
 
     def add(row):
         stamp = activity._when(row.get("date"))
@@ -124,6 +120,7 @@ def report(request, period="month", month="", year="", start="", end=""):
         else:
             row["date"] = stamp.date().isoformat()
         if not lo or lo <= row["date"] <= hi:
+            classify(row, known, overrides)
             rows.append(row)
 
     for kind, number in sorted(set(sources) | set(accepted)):
@@ -167,7 +164,8 @@ def report(request, period="month", month="", year="", start="", end=""):
                    address=(info or {}).get("address", ""), rate=(info or {}).get("rate", ""), reference="",
                    tax_exemption=(info or {}).get("tax_exemption", ""), status=issue, kind="Review" if issue else ("Estimate" if kind == "estimate" else
                        "Issued invoice" if snaps else "Saved invoice"))
-        row["city"] = city_for(row["address"])
+        row["city"] = city_for(row["address"], known)
+        row["_source"] = [kind, number]
         if not issue:
             row["gross"] = info["gross"]
             if kind == "estimate":
@@ -205,6 +203,9 @@ def report(request, period="month", month="", year="", start="", end=""):
             if invoice and str(invoice["customer"]).strip().casefold() == str(row["customer"]).strip().casefold() and Decimal(invoice["gross"]) > 0 and activity._when(row["date"]):
                 for field in ("city", "rate", "address", "job_number", "filename", "tax_exemption"):
                     row[field] = invoice[field]
+                row["_source"] = ["invoice", number]
+                if invoice.get("city_hint"):
+                    row["city"] = invoice["city_hint"]
                 gross, tax = Decimal(invoice["gross"]), Decimal(invoice["invoice_tax"])
                 before = previous[number]
                 after = min(gross, before + amount)
@@ -224,14 +225,14 @@ def report(request, period="month", month="", year="", start="", end=""):
         for entry in pds_billed_tax.rows(request):
             site = entry["jobsite"]
             add(dict(kind="Accounts receivable", date=entry["date"], number=entry["qb_number"] or entry["number"],
-                     address=site, city=entry["city"] or city_for(site), rate="", customer=entry["customer"],
+                     _source=["receivable",entry["number"]], address=site, city=entry["city"] or city_for(site, known), rate="", customer=entry["customer"],
                      job_number=entry["job_number"], reference="", filename="", status="", ar_billed_tax=entry["tax"]))
 
     fields = MONEY_FIELDS if include_receivables else MONEY_FIELDS[1:]
     grouped = defaultdict(lambda: {k: ZERO for k in fields})
     totals = {k: ZERO for k in fields}
     for row in rows:
-        group = grouped[row["city"], row["rate"], row.get("tax_exemption", "")]
+        group = grouped[(REVIEW, "", "") if row["city"] == REVIEW else (row["city"], row["rate"], row.get("tax_exemption", ""))]
         for key in fields:
             value = Decimal(row.get(key, "0"))
             group[key] += value
@@ -240,7 +241,7 @@ def report(request, period="month", month="", year="", start="", end=""):
                 cities=[dict(city=city, rate=rate, tax_exemption=exemption, **{k: str(v) for k, v in sums.items()}) for (city, rate, exemption), sums in sorted(grouped.items())],
                 rows=sorted(rows, key=lambda r: (r["date"], r["number"]), reverse=True),
                 review_count=sum(bool(r.get("status") or r["city"]=="Jobsite needs review") for r in rows),
-                payments_visible=can_read_payments, warnings=dict(warnings))
+                payments_visible=can_read_payments, warnings=dict(warnings), tax_cities=pricing.get("tax_cities", []))
 
 
 def export(data):

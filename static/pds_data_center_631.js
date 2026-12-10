@@ -18,6 +18,9 @@ window.PdsSalesTax = (() => {
   function sourceCard(row) {
     const item=el('article'),title=el('strong',row.kind+' · '+(row.number||row.reference||'No invoice reference'));
     item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number].filter(Boolean).join(' · ')));
+    if(row.city_reason)item.append(el('small',[row.city_hint,row.city_reason].filter(Boolean).join(' · ')));
+    if(row.rate!=='' && row.rate!=null)item.append(el('small','Recorded rate '+row.rate+'%'));
+    if(row.tax_exemption)item.append(el('small','Recorded exemption: '+row.tax_exemption));
     if(row.reference)item.append(el('small','Payment reference '+row.reference));
     if(row.address)item.append(el('small',row.address));
     const amounts=[['Receivables tax',row.ar_billed_tax],['Taxable',row.taxable],['Exempt sales',row.exempt_sales],['Invoice tax',row.invoice_tax],['Saved tax',row.saved_invoice_tax],
@@ -83,9 +86,10 @@ window.PdsSalesTax = (() => {
         notes.append(payments);
       }
       content.replaceChildren(summary,notes);
-      if(data.review_count){
-        const review=el('details');review.append(el('summary',data.review_count+' records need review'));
-        for(const row of data.rows.filter(r=>r.status||r.city==='Jobsite needs review')){
+      const otherReview=data.rows.filter(r=>r.status && r.city!=='Jobsite needs review');
+      if(otherReview.length){
+        const review=el('details');review.append(el('summary',otherReview.length+' other records need review'));
+        for(const row of otherReview){
           const item=el('article');item.append(el('strong',row.kind+' · '+(row.number||row.reference)),
             el('span',[row.date,row.customer,row.status||'Confirm jobsite city'].filter(Boolean).join(' · ')));review.append(item);
         }
@@ -101,7 +105,7 @@ window.PdsSalesTax = (() => {
       if (!data.rows.length) {content.append(el('p','No records in this period.','hint'));panels();return;}
       const groups=new Map();
       for (const r of data.rows) {
-        const key=JSON.stringify([r.city,r.rate,r.tax_exemption||""]);
+        const key=JSON.stringify(r.city==="Jobsite needs review"?[r.city,"",""]:[r.city,r.rate,r.tax_exemption||""]);
         if(!groups.has(key))groups.set(key,[]);
         groups.get(key).push(r);
       }
@@ -112,7 +116,41 @@ window.PdsSalesTax = (() => {
                       el('span',money(city.ar_billed_tax)+' receivables tax'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' estimated':'')+' · '+rows.length+(rows.length===1?' record':' records')));
         details.append(header);
         for (const row of rows) {
-          details.append(sourceCard(row));
+          const card=sourceCard(row);
+          if(row.city_review_id){
+            const edit=el('button','＋ Sales tax','btn');
+            edit.type='button';
+            edit.onclick=()=>window.PDSOfficePanels('Review jobsite sales tax',(target,overlay)=>{
+              target.append(sourceCard(row));
+              const editor=el('form'),city=field('text',row.city_hint||''),rate=field('number','');
+              const options=el('datalist');options.id='tax-cities-'+row.city_review_id;
+              const known=new Map();
+              for(const item of data.tax_cities||[]){
+                if(/^(No Sales Tax|Default *\/)/i.test(item.city))continue;
+                known.set(item.city.toLowerCase(),item);
+                options.append(new Option(item.city));
+              }
+              city.required=true;city.setAttribute('list',options.id);
+              rate.step='any';rate.min='0';rate.max='15';
+              const update=()=>{const existing=known.get(city.value.trim().toLowerCase());
+                rate.value=existing?existing.rate:'';rate.readOnly=!!existing;rate.required=!existing;};
+              city.oninput=update;update();
+              const lookup=el('a','Verify jobsite rate with CDTFA');lookup.href='https://gis.cdtfa.ca.gov/';
+              lookup.target='_blank';lookup.rel='noopener';
+              const save=el('button','Save city and group record','btn btn-orange'),status=el('p','');
+              status.setAttribute('role','status');save.type='submit';
+              editor.append(label('Service city',city),options,label('Business Settings rate (%)',rate),lookup,
+                el('p','The rate is saved for future work. This record keeps its original billed tax and exemption.','hint'),save,status);
+              target.append(editor);
+              editor.onsubmit=async event=>{event.preventDefault();if(save.disabled)return;save.disabled=true;
+                try{await api('/pricing/jobsite-tax-review?billed_tax=true',{method:'POST',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({record:row.city_review_id,city:city.value,rate:Number(rate.value)})});
+                  const parent=card.closest('.overlay');overlay.remove();parent?.remove();await load();
+                }catch(error){status.textContent=error.message;save.disabled=false;}};
+            });
+            card.append(edit);
+          }
+          details.append(card);
         }
         content.append(details);
       }

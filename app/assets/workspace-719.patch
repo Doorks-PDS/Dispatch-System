@@ -1778,7 +1778,8 @@ index 14babf7..b3a5da8 100644
          controls:mic.parentElement,active:()=>card.isConnected,idleLabel:'Dictate work description',readyLabel:'Description updated.',
 @@ -18325,9 +18818,15 @@ function serializeDocItems(items, laborOnly) {
        }
-       SALES_TAX_OPTIONS.forEach(opt => { const o=document.createElement("option"); o.value=String(opt.rate); o.textContent=`${opt.city} — ${Number(opt.rate).toFixed(2)}%`; o.dataset.city=opt.city; dom.taxRateSelect.appendChild(o); });
+-      SALES_TAX_OPTIONS.forEach(opt => { const o=document.createElement("option"); o.value=String(opt.rate); o.textContent=`${opt.city} — ${Number(opt.rate).toFixed(2)}%`; o.dataset.city=opt.city; dom.taxRateSelect.appendChild(o); });
++      SALES_TAX_OPTIONS.forEach(opt => { const o=document.createElement("option"); o.value=String(opt.rate); o.textContent=`${opt.city} — ${String(Number(opt.rate))}%`; o.dataset.city=opt.city; dom.taxRateSelect.appendChild(o); });
        const jobFormsForDescriptions = [...(job?.completion_forms || []),...(job?.recommendation_forms || []).map(f=>({...f,form_kind:'recommendation'}))];
 +      const pdsLinkedJob=activePlatform==='pds' && Boolean(job?.id);
 +      let editorChanged=false;
@@ -3010,7 +3011,8 @@ index 14babf7..b3a5da8 100644
 +        options.forEach(term => { const o=document.createElement("option"); o.value=term; o.textContent=term; termSel.appendChild(o); });
        }
        function fillTextareas() {
-         card.querySelector("#ps_tax_cities").value = SALES_TAX_OPTIONS.map(x => `${x.city} | ${Number(x.rate || 0).toFixed(2)}`).join("\n");
+-        card.querySelector("#ps_tax_cities").value = SALES_TAX_OPTIONS.map(x => `${x.city} | ${Number(x.rate || 0).toFixed(2)}`).join("\n");
++        card.querySelector("#ps_tax_cities").value = SALES_TAX_OPTIONS.map(x => `${x.city} | ${String(Number(x.rate || 0))}`).join("\n");
          card.querySelector("#ps_terms").value = BILLING_TERMS_OPTIONS.join("\n");
 -        renderTermsSelect();
 +        renderTermsSelect();cities.load();termsList.load();

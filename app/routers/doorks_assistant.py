@@ -1849,6 +1849,9 @@ def _reviewed_chat(payload,request):
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
+    from app.services.field_manual_help import answer as field_help
+    if response := field_help(request, workspace, payload):
+        return {"workspace":workspace,"answer":response,"matches":[],"navigation":[],"read_only":True}
     if workspace == "pds" and getattr(request.app.state,"data_dir",None):
         from app.services.pds_part_chat import handle as part_chat
         if result := part_chat(request,payload):

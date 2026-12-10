@@ -246,6 +246,23 @@ def saved_settings(db, record, ledger, kind, check, values):
     return dict(zip(("terms", "tax_item", "tax_item_id", "taxable_code", "exempt_code"), settings.pop()))
 
 
+def preferred_sales_tax(db, record, kind, values):
+    run = items.status(record).get("run")
+    if kind != "invoice" or not run or not any(line["taxable"] for line in values["lines"]):
+        return None
+    if numbers.amount(values["tax_rate"]) != Decimal("7.75"):
+        return None
+    matches = db.execute("SELECT id,name,tax_rate FROM desktop_items WHERE run=? AND category='tax' AND lower(name)='sales tax'", (run,)).fetchall()
+    if len(matches) == 1:
+        row = matches[0]
+        try:
+            if numbers.amount(row["tax_rate"]) == Decimal("7.75"):
+                return {"id": row["id"], "name": row["name"], "reason": "Company standard at 7.75%"}
+        except ValueError:
+            pass
+    return None
+
+
 def review(request, kind, number):
     with directory.profile(request) as (_, record):
         if numbering._policies(request)[0][kind] != "quickbooks_assigns_number":
@@ -268,6 +285,7 @@ def review(request, kind, number):
                         line["master_status"] = pending["state"]
                         line["master_detail"] = pending["detail"]
             saved=saved_settings(db,record,ledger,kind,check,values)
+            suggested_tax = preferred_sales_tax(db, record, kind, values)
             party = directory.reviewed_target(
                 db,
                 record,
@@ -276,7 +294,7 @@ def review(request, kind, number):
                 check["party"],
             )
         return dict(
-            values, item_catalog=items.status(record),
+            values, preferred_tax=suggested_tax, item_catalog=items.status(record),
             token=review_token(check), saved_settings=saved, document_version=check["version"],
             total=check["total"],
             party_name=party["name"],

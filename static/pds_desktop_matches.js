@@ -392,7 +392,7 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
           }
           const taxable = kind === 'invoice' && data.lines.some(line => line.taxable);
           const exempt = kind === 'invoice' && data.lines.some(line => !line.taxable);
-          const taxItem = taxable && picker('QuickBooks sales tax item at '+data.tax_rate+'%', saved?.tax_item?{name:saved.tax_item,id:saved.tax_item_id,reason:'Previously used'}:null, 'tax', 31);
+          const taxItem = taxable && picker('QuickBooks sales tax item at '+data.tax_rate+'%', saved?.tax_item?{name:saved.tax_item,id:saved.tax_item_id,reason:'Previously used'}:data.preferred_tax, 'tax', 31);
           const taxCode = taxable && field('Taxable sales tax code', saved?.taxable_code || 'Tax', 3);
           const exemptCode = exempt && field('Non-taxable sales tax code', saved?.exempt_code || 'Non', 3);
           const terms = data.terms && field('QuickBooks terms matching '+data.terms, saved?.terms || data.terms, 31);

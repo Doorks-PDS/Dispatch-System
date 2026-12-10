@@ -77,10 +77,11 @@ def check(base, chrome, screenshots):
         expect(reference).to_be_visible()
         assert abs(reference.bounding_box()["width"]-width)<2
         editor=page.locator(".billing-drawer.document-editor-expanded")
-        assert abs(editor.bounding_box()["width"]+width-page.viewport_size["width"])<3
+        available_width=page.locator(".doc-split-workspace").last.evaluate("el => el.clientWidth")
+        assert abs(editor.bounding_box()["width"]+width-available_width)<3
         reference.get_by_role("button",name="Collapse job paperwork").click()
         expect(reference).to_be_hidden()
-        assert abs(editor.bounding_box()["width"]-page.viewport_size["width"])<3
+        assert abs(editor.bounding_box()["width"]-available_width)<3
         page.get_by_role("button",name="Job paperwork",exact=True).click()
         expect(editor).to_be_visible()
         expect(reference).to_be_visible()
