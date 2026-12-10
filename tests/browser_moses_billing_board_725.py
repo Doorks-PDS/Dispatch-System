@@ -51,6 +51,10 @@ def check(base,chrome,screenshots):
             assert response.ok,response.text()
             answer=response.json()
             assert answer["read_only"] and {v["kind"] for v in answer["navigation"]}==kinds,answer
+        delivery=api.get(base+"/crm/document-delivery").json()["items"]
+        account=next(c for c in delivery if c["name"]=="Estimate Labor")
+        assert api.patch(base+"/crm/document-delivery/"+account["id"],data={"estimate":True,"url":"https://fixture.example.test/upload"}).ok
+        ctx.route("https://fixture.example.test/**",lambda route:route.fulfill(body="Fixture portal"))
         page.goto(base+"/ui")
         page.locator("#workspaceMosesBubble").click()
         page.locator("#mosesActionCenterBtn").click()
@@ -91,9 +95,19 @@ def check(base,chrome,screenshots):
         board.get_by_role("button",name="Save & review",exact=True).click()
         expect(board.get_by_text("Ready to email (3)",exact=True)).to_be_visible()
         expect(board.get_by_text("Ready to upload (2)",exact=True)).to_be_visible()
-        card("The Irvine Company").get_by_role("button",name="Upload",exact=True).click()
+        # The office shell can open saved line-item documents without the shared ticket module.
+        page.evaluate("window.DoorksSharedTicket=undefined")
+        with page.expect_download() as download:
+            card("The Irvine Company").get_by_role("button",name="Upload",exact=True).click()
+        assert download.value.suggested_filename.lower().endswith(".pdf")
         upload=page.get_by_role("dialog",name="Invoice ready to upload")
+        expect(upload.get_by_text("Amount",exact=True)).to_be_visible()
         expect(upload.get_by_placeholder("https://")).to_be_visible()
+        upload.get_by_placeholder("https://").fill("https://fixture.example.test/new")
+        with ctx.expect_page() as portal:
+            upload.get_by_role("button",name="Save URL & open portal").click()
+        portal.value.wait_for_url("https://fixture.example.test/new")
+        portal.value.close()
         upload.get_by_role("button",name="Done").click()
         card("The Irvine Company").get_by_role("button",name="Email for PO update").click()
         composer=page.get_by_role("dialog",name="Review PDS document email")
@@ -124,7 +138,15 @@ def check(base,chrome,screenshots):
         expect(hold.get_by_role("button",name="Request supplier quote")).to_be_visible()
         good.get_by_role("switch").check()
         estimates.get_by_role("button",name="Save & review",exact=True).click()
-        expect(estimates.get_by_text("Ready to email (1)",exact=True)).to_be_visible()
+        expect(estimates.get_by_text("Ready to upload (1)",exact=True)).to_be_visible()
+        with ctx.expect_page() as portal, page.expect_download() as download:
+            good.get_by_role("button",name="Upload",exact=True).click()
+        assert download.value.suggested_filename.lower().endswith(".pdf")
+        portal.value.wait_for_url("https://fixture.example.test/upload")
+        portal.value.close()
+        estimate_upload=page.get_by_role("dialog",name="Estimate ready to upload")
+        expect(estimate_upload.get_by_text("Amount",exact=True)).to_be_visible()
+        estimate_upload.get_by_role("button",name="Done").click()
         page.set_viewport_size({"width":390,"height":820})
         expect(good).to_be_visible()
         assert good.evaluate("n=>n.scrollWidth<=n.clientWidth+2")

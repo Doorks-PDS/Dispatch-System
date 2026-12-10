@@ -39,7 +39,7 @@ window.PdsDesktopReview = (() => {
   function payables({search,metrics,orders,bills,billError,money,refresh,openBill,showOrder,fetchJSON}){
     const period=node('select','','input'),from=node('input','','input'),to=node('input','','input');
     period.setAttribute('aria-label','Purchase order month');
-    for(const [value,label] of [['','All order dates'],['this','This month'],['last','Last month'],['year','This year'],['custom','Custom dates']])period.add(new Option(label,value));
+    for(const [value,label] of [['','All dates'],['this','This month'],['last','Last month'],['year','This year'],['custom','Custom dates']])period.add(new Option(label,value));
     const orderDate=o=>(o.desktop_order?.po_date||o.po_date||o.date||'').slice(0,10);
     for(const month of [...new Set(orders.map(o=>orderDate(o).slice(0,7)).filter(Boolean))].sort().reverse())period.add(new Option(month,month));
     from.type=to.type='date';from.setAttribute('aria-label','From date');to.setAttribute('aria-label','Through date');
@@ -50,15 +50,46 @@ window.PdsDesktopReview = (() => {
     const orderSource=node('select','','input');orderSource.setAttribute('aria-label','Order source');
     for(const [value,label] of [['','All purchase orders'],['qb','QuickBooks purchase orders'],['local','Doorks purchase orders']])orderSource.add(new Option(label,value));
     const qbOrders=new Map(orders.filter(o=>o.desktop_order).map(o=>[o.desktop_order.txn,o]));
-    search.after(period,from,to,orderSource,source,sync,billList,summary);
-    let qbBills=[],synced='',error='',userSelectedSource=false;
+    const filters=node('div','','pds-ap-filters');
+    const field=(title,input)=>{const label=node('label',title);label.append(input);filters.append(label);return label;};
+    field('Reporting period',period);
+    const startField=field('From',from),endField=field('Through',to);
+    field('Purchase orders',orderSource);field('Supplier bills',source);
+    const status=node('select','','input');
+    for(const text of ['All statuses','Unpaid','Partially paid','Paid','Balance unavailable','Voided'])status.add(new Option(text,text));
+    field('Bill status',status);
+    search.parentElement.after(filters,sync,billList,summary);
+    let qbBills=[],company='',synced='',error='',userSelectedSource=false;
     fetchJSON('/accounting-ledger/pds/desktop-supplier-bills').then(data=>{
-      qbBills=data.items;synced=data.synced;
+      qbBills=data.items;synced=data.synced;company=data.scope;
+      const existing=new Set([...period.options].map(o=>o.value));
+      for(const month of [...new Set([...bills,...qbBills].map(b=>b.bill_date?.slice(0,7)).filter(Boolean))].sort().reverse()){
+        if(!existing.has(month))period.add(new Option(month,month));
+      }
       if(synced&&!userSelectedSource)source.value='qb';
     }).catch(e=>{error=e.message;}).finally(()=>{if(source.isConnected)refresh();});
     const inspect=b=>window.PDSOfficePanels('QuickBooks supplier bill '+(b.bill_number||''),box=>{
       box.append(node('p',[b.supplier,b.bill_date,b.due_date&&'Due '+b.due_date].filter(Boolean).join(' · ')),
         node('p',[b.payment_status,'Bill '+money(b.amount),b.balance!=null&&'Balance '+money(b.balance)].filter(Boolean).join(' · ')));
+      const normalized=value=>String(value||'').trim().toLowerCase();
+      const local=bills.find(row=>row.id===b.local_id);
+      if(local){
+        box.append(node('p','Linked Doorks bill '+local.bill_number));
+      }else if(!b.local_id){
+        const candidates=bills.filter(row=>row.status!=='Voided'&&normalized(row.bill_number)&&normalized(row.bill_number)===normalized(b.bill_number)
+          &&normalized(row.supplier)===normalized(b.supplier)&&Number(row.amount)===Number(b.amount));
+        if(!candidates.length)box.append(node('p','No matching Doorks bill with this supplier, bill number and amount.'));
+        for(const candidate of candidates){
+          const message=node('p'),button=action('Link Doorks bill '+candidate.bill_number,async()=>{
+            button.disabled=true;
+            try{
+              const result=await fetchJSON('/accounting-ledger/pds/desktop-supplier-bills/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope:company,local_id:candidate.id,txn:b.txn})});
+              b.local_id=result.local_id;message.textContent='Linked Doorks bill '+candidate.bill_number;button.hidden=true;refresh();
+            }catch(error){message.textContent=error.message;button.disabled=false;}
+          });
+          box.append(button,message);
+        }
+      }
       for(const id of b.orders||[]){const o=qbOrders.get(id);if(o)box.append(action('Open PO '+o.po_number,()=>showOrder(box,o)));}
     });
     function includes(day){
@@ -72,21 +103,25 @@ window.PdsDesktopReview = (() => {
       return day.startsWith(p==='year'?month.slice(0,4):['this','last'].includes(p)?month:p);
     }
     function filter(list){
-      from.hidden=to.hidden=period.value!=='custom';
+      startField.hidden=endField.hidden=from.hidden=to.hidden=period.value!=='custom';
       if(!from.hidden){from.max=to.value;to.min=from.value;}
       const sourceMatches=o=>!orderSource.value||(orderSource.value==='qb'?!!o.desktop_order:o.id!==o.desktop_order?.id);
       const filtered=list.filter(o=>includes(orderDate(o))&&sourceMatches(o));
       const sum=(list,key)=>list.reduce((n,r)=>n+Math.round(100*Number(key(r)||0)),0)/100;
       const total=o=>o.desktop_order?.total??o.total??o.amount;
       const qb=source.value==='qb',available=qb?Boolean(synced):!billError;
-      const periodBills=(qb?qbBills:bills).filter(b=>includes(b.bill_date));
+      const remoteByLocal=new Map(qbBills.filter(b=>b.local_id).map(b=>[b.local_id,b]));
+      const periodBills=(qb?qbBills:bills.map(b=>{
+        const remote=remoteByLocal.get(b.id);
+        return remote&&b.status!=='Voided'?{...b,balance:remote.balance,payment_status:remote.payment_status,desktopBill:remote}:b;
+      })).filter(b=>includes(b.bill_date)&&(status.value==='All statuses'||b.payment_status===status.value));
       sync.textContent=qb?(error|| (synced?'QuickBooks balances as of '+new Date(synced).toLocaleString():'Awaiting first complete QuickBooks bill sync.')):'';
       billList.replaceChildren();
-      if(qb){
+      {
         const disclosure=node('details'),needle=search.value.trim().toLowerCase();
         const visible=periodBills.filter(b=>[b.supplier,b.bill_number,b.payment_status].join(' ').toLowerCase().includes(needle));
-        disclosure.append(node('summary','QuickBooks bills ('+visible.length+')'));disclosure.open=Boolean(needle);
-        for(const b of visible)disclosure.append(action([b.supplier,b.bill_number,b.payment_status,b.balance!=null&&money(b.balance)].filter(Boolean).join(' · '),()=>inspect(b)));
+        disclosure.append(node('summary',(qb?'QuickBooks bills (':'Doorks bills (')+visible.length+')'));disclosure.open=Boolean(needle);
+        for(const b of visible)disclosure.append(action([b.supplier,b.bill_number,b.payment_status,b.balance!=null&&money(b.balance),b.desktopBill&&'QuickBooks balance'].filter(Boolean).join(' · '),()=>qb||b.desktopBill?inspect(b.desktopBill||b):openBill(b)));
         billList.append(disclosure);
       }
       const billRows=periodBills.filter(b=>includes(b.bill_date)&&['Unpaid','Partially paid'].includes(b.payment_status));
@@ -101,7 +136,7 @@ window.PdsDesktopReview = (() => {
         card.onclick=()=>window.PDSOfficePanels(label,box=>{
           if(i<2&&!available){box.append(node('p',sync.textContent||billError));return;}
           if(!groups[i].length)box.append(node('p','No records for this period.'));
-          for(const r of groups[i])box.append(i<2?action([r.supplier,r.bill_number,money(r.balance)].join(' · '),()=>qb?inspect(r):openBill(r)):
+          for(const r of groups[i])box.append(i<2?action([r.supplier,r.bill_number,money(r.balance)].join(' · '),()=>qb||r.desktopBill?inspect(r.desktopBill||r):openBill(r)):
             action([r.po_number,r.vendor||r.supplier,money(total(r))].join(' · '),()=>showOrder(box,r)));
         });
         card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();card.click();}};
@@ -110,7 +145,7 @@ window.PdsDesktopReview = (() => {
       return filtered;
     }
     source.onchange=()=>{userSelectedSource=true;refresh();};
-    orderSource.onchange=period.onchange=from.onchange=to.onchange=refresh;
+    status.onchange=orderSource.onchange=period.onchange=from.onchange=to.onchange=refresh;
     return filter;
   }
 

@@ -37,9 +37,20 @@ def check(base,chrome,_):
   expect(p.locator('.drawer').last).to_contain_text('Fixture roller')
   p.locator('.drawer-close').last.click()
   p.get_by_label('Bill source').select_option('qb')
+  data=api.post(base+'/accounting-ledger/pds/bills',data={'data':{'bill_number':'B-012','supplier':'Widget Factory','amount':'75','bill_date':'2026-12-02'}})
+  assert data.ok,data.text()
+  # Reenter Payables so the new local bill is available for reconciliation.
+  p.locator('#apBack').click()
+  p.get_by_role('button',name='Accounts Payable',exact=False).last.click()
+  p.get_by_label('Bill source').select_option('qb')
   p.get_by_role('button',name='Supplier balance due',exact=False).click()
   p.get_by_role('button',name='Widget Factory · B-012 · $20.00').click()
   expect(p.locator('.drawer').last).to_contain_text('Partially paid')
+  p.get_by_role('button',name='Link Doorks bill B-012').click()
+  expect(p.locator('.drawer').last).to_contain_text('Linked Doorks bill B-012')
+  layers=p.locator('.overlay:has(>.drawer)').evaluate_all('els=>els.map(el=>el.getBoundingClientRect().top)')
+  assert len(layers)>=2 and min(layers)>0 and max(layers)-min(layers)<1,layers
+  assert api.get(base+'/accounting-ledger/pds/desktop-supplier-bills').json()['items'][0]['local_id']
   p.get_by_role('button',name='Open PO 112233').click()
   expect(p.locator('.drawer').last).to_contain_text('Fixture roller')
   while p.locator('.drawer-close:visible').count():p.locator('.drawer-close:visible').last.click()

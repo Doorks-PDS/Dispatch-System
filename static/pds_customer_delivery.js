@@ -1,4 +1,4 @@
-window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage}){
+window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage,documentTotal}){
   let clickedTab=null;
   let cached=null,stamp=0,pending=null,lastScope='',generation=0;
   const base='/crm/document-delivery';
@@ -90,8 +90,8 @@ window.PdsCustomerDelivery=function({fetchJSON,scope,listDocuments,canManage}){
     const dialog=el('dialog'),heading=el('h2',kind==='estimate'?'Estimate ready to upload':'Invoice ready to upload');
     dialog.className='pds-upload-handoff';dialog.setAttribute('aria-label',heading.textContent);
     const copy=el('dl');
-    const amount=doc.total??(doc.items?.length ? window.DoorksSharedTicket.calculateDocumentTotals(doc.items,doc.tax_rate).total : null);
-    const price=amount==null?'':Number(amount).toLocaleString('en-US',{style:'currency',currency:'USD'});
+    const amount=doc.total??(doc.items?.length ? documentTotal?.(doc.items,doc.tax_rate) : null);
+    const price=amount==null||!Number.isFinite(Number(amount))?'':Number(amount).toLocaleString('en-US',{style:'currency',currency:'USD'});
     for(const [name,value] of [['Customer',doc.customer||c.name],['Document number',number],['Job number',doc.job_number],['PO number',doc.po_number],['Service address',doc.service_address||doc.address],['Date',doc.date],['Amount',price],['Scope',doc.work]]){
       if(value!==undefined&&value!==null&&value!=='')copy.append(el('dt',name),el('dd',String(value)));
     }

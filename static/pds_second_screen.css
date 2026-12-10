@@ -42,4 +42,9 @@ body.second-active #pdsSidebar .navbtn[style*="display: none"],body.second-activ
 
 .pds-receipt-actions{padding:10px 12px;background:#fff7ef;border:1px solid #efd7c1;border-radius:10px}.pds-receipt-actions .btn-orange{background:#a8460a;color:white;border-color:#a8460a;min-height:38px}.pds-receipt-actions .btn:focus-visible{outline:3px solid #255a62}
 
-html:not(.pds-secondary) body[data-platform=pds] :is(.second-screen,.overlay[data-office-stack]){top:var(--pds-header-height,0px)}
+html:not(.pds-secondary) body[data-platform=pds] :is(.second-screen,.overlay:has(>.drawer)){top:var(--pds-header-height,0px)}
+
+.pds-ap-filters{display:flex;align-items:flex-end;gap:8px 14px;flex-wrap:wrap;margin:10px 0}
+.pds-ap-filters label{display:grid;gap:3px;font-size:.8rem;font-weight:600;max-width:100%}
+.pds-ap-filters select.input,.pds-ap-filters input.input{width:auto;max-width:100%;min-width:8rem}
+.pds-ap-filters [hidden]{display:none!important}

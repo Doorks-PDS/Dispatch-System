@@ -1,6 +1,6 @@
 """Read supplier bill balances from the verified QuickBooks company."""
 from contextlib import closing
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import json
 import sqlite3
 from uuid import uuid4
@@ -65,13 +65,49 @@ def consume(request,record,session,root):
     return "100"
 
 
+def same_bill(local, remote):
+    for field in ("supplier", "bill_number"):
+        left = str(local.get(field) or "").strip().casefold()
+        if not left or left != str(remote.get(field) or "").strip().casefold():
+            return False
+    try:
+        return local.get("status") != "Voided" and Decimal(str(local["amount"])) == Decimal(str(remote["amount"]))
+    except (InvalidOperation, KeyError):
+        return False
+
+
+def link(request, record, scope, local, txn):
+    if not record or scope != directory.company_scope(record) or not location(request).is_file():
+        raise ValueError("QuickBooks company changed. Reopen Payables.")
+    with closing(sqlite3.connect(location(request))) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT i.data FROM invoices i JOIN active a USING(scope,run) "
+                         "WHERE i.scope=? AND i.txn=?", (scope, txn)).fetchone()
+        if not row or not same_bill(local, json.loads(row[0])):
+            raise ValueError("Supplier, bill number and amount must match the current QuickBooks bill.")
+        db.execute("CREATE TABLE IF NOT EXISTS bill_links(scope TEXT, local TEXT, txn TEXT, "
+                   "PRIMARY KEY(scope,local), UNIQUE(scope,txn))")
+        try:
+            db.execute("INSERT INTO bill_links VALUES(?,?,?) ON CONFLICT(scope,local) DO NOTHING",
+                       (scope, local["id"], txn))
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("This QuickBooks bill is already linked.") from exc
+        if db.execute("SELECT txn FROM bill_links WHERE scope=? AND local=?", (scope,local["id"])).fetchone() != (txn,):
+            raise ValueError("This Doorks bill is already linked.")
+
+
 def snapshot(request,record):
     if not record or not location(request).is_file():
         return {"synced":None,"items":[]}
     scope=directory.company_scope(record)
     with closing(sqlite3.connect(location(request))) as db:
+        db.execute("BEGIN")
         active=db.execute("SELECT run,synced FROM active WHERE scope=?",(scope,)).fetchone()
         if not active:
             return {"synced":None,"items":[]}
-        rows=db.execute("SELECT data FROM invoices WHERE scope=? AND run=?",(scope,active[0]))
-        return {"synced":active[1],"items":sorted((json.loads(raw) for raw, in rows),key=lambda r:r["bill_date"],reverse=True)}
+        links = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bill_links'").fetchone():
+            links = dict(db.execute("SELECT txn,local FROM bill_links WHERE scope=?", (scope,)))
+        rows=db.execute("SELECT txn,data FROM invoices WHERE scope=? AND run=?",(scope,active[0]))
+        items = [dict(json.loads(raw), local_id=links.get(txn)) for txn, raw in rows]
+        return {"scope":scope,"synced":active[1],"items":sorted(items,key=lambda r:r["bill_date"],reverse=True)}

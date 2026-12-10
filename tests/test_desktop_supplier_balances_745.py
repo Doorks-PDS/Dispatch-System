@@ -28,3 +28,27 @@ def test_bill_snapshot_is_atomic_and_read_only(tmp_path):
     assert {r['txn']:r['payment_status'] for r in bills.snapshot(req,record)['items']}=={
         'a':'Unpaid','b':'Partially paid','c':'Paid','d':'Balance unavailable'}
     assert not bills.snapshot(req,dict(record,file='other.qbw'))['items']
+
+
+def test_confirmed_link_tracks_only_the_verified_company_and_complete_sync(tmp_path):
+    import pytest
+    req=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(data_dir=tmp_path)))
+    record=dict(username='fixture',file='fixture.qbw',company='Fixture')
+    scope=bills.directory.company_scope(record)
+    local=dict(id='local-a',supplier='Widget',bill_number='A',amount='75')
+    remote=dict(txn='remote-a',supplier='Widget',bill_number='A',amount='75.00',bill_date='2026-12-01',balance='20')
+    def sync(run, balance):
+        bills.ar.store_page(bills.location(req),scope,run,1,[dict(remote,balance=balance)],0)
+    sync('first','20')
+    for wrong in [dict(local,amount='76'),dict(local,supplier='Other'),dict(local,status='Voided')]:
+        with pytest.raises(ValueError):
+            bills.link(req,record,scope,wrong,'remote-a')
+    with pytest.raises(ValueError):
+        bills.link(req,record,'other',local,'remote-a')
+    bills.link(req,record,scope,local,'remote-a')
+    bills.link(req,record,scope,local,'remote-a')
+    with pytest.raises(ValueError):
+        bills.link(req,record,scope,dict(local,id='local-b'),'remote-a')
+    sync('next','0')
+    row=bills.snapshot(req,record)['items'][0]
+    assert (row['balance'],row['local_id'])==('0','local-a')

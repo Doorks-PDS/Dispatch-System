@@ -142,6 +142,27 @@ def desktop_supplier_bills(request: Request):
     return bills.snapshot(request,refs.profile(request))
 
 
+class DesktopBillLink(BaseModel):
+    scope: str
+    local_id: str
+    txn: str
+
+
+@router.post('/pds/desktop-supplier-bills/link')
+def link_desktop_bill(request: Request, payload: DesktopBillLink):
+    guard(request, "pds")
+    from app.services import pds_desktop_references as refs, pds_native_supplier_bills as bills
+    with LOCK:
+        local = next((b for b in load(path(request,"pds","bills")) if b["id"] == payload.local_id), None)
+        if not local:
+            raise HTTPException(404, "Doorks supplier bill unavailable")
+        try:
+            bills.link(request, refs.profile(request), payload.scope, local, payload.txn)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+    return {"local_id": local["id"]}
+
+
 @router.get('/{platform}/{kind}')
 def listing(platform:str,kind:str,request:Request):
     guard(request,platform)
