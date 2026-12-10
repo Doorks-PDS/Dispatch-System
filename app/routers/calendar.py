@@ -74,7 +74,13 @@ class IntakeVisit(BaseModel):
     crew_note: str = Field(default="", max_length=600)
 
 
+class IntakePreferences(BaseModel):
+    ranked:list[str]=Field(default_factory=list,max_length=3)
+    crew_size:int=Field(default=1,ge=1,le=99)
+
+
 class JobCreate(BaseModel):
+    technician_preferences:IntakePreferences|None=None
     caller_name: str = Field(default="", max_length=240)
     intake_request_id: UUID | None = None
     initial_visit: IntakeVisit | None = None
@@ -262,13 +268,20 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
     from app.routers import pds_scheduling as scheduling
     from app.routers import pds_purchase_orders as orders
 
-    fields = payload.model_dump(exclude={"initial_visit", "intake_request_id", "supplier_po_reference", "link_supplier_po"})
+    prefs=payload.technician_preferences
+    if prefs:
+        from app.services import pds_dispatch_ranks as ranks
+        ranks.validate(request,prefs.ranked,prefs.crew_size)
+        if not payload.intake_request_id or payload.kind not in ('dispatch','sales_lead'):
+            raise HTTPException(422,'Preferences require a dispatch or sales-lead intake ID.')
+    fields = payload.model_dump(exclude={"technician_preferences","initial_visit", "intake_request_id", "supplier_po_reference", "link_supplier_po"})
     request_key = ""
     digest = ""
     if payload.intake_request_id:
         user, _ = scheduling._identity(request)
         request_key = f"{user['id']}:{payload.intake_request_id}"
         original = payload.model_dump(mode="json", exclude={"created_by", "last_modified_by"})
+        if prefs is None:original.pop('technician_preferences',None)
         if not original.get("caller_name"):
             original.pop("caller_name", None)
         digest = hashlib.sha256(json.dumps(original, sort_keys=True).encode()).hexdigest()
@@ -319,6 +332,7 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
             job = orders.link_new_intake(request, fields, request_key, save_ticket)
         else:
             job = save_ticket()
+        if prefs:ranks.initial(request,job['id'],prefs.model_dump())
         return {"ok": True, "job": display_jobs(request, [job])[0]}
     except HTTPException:
         raise

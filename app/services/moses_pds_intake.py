@@ -121,7 +121,7 @@ def skills(request,t,m,pointer):
     sched._dispatcher(request)
     d=t["fields"]
     if RANK_PLAN.search(m) or d.get("rank_plan"):
-        sched._admin(request)
+        sched._dispatcher(request)
         d["rank_plan"]=True
         from app.services.pds_dispatch_ranks import suggest
         day=schedule.day_from(m)
@@ -130,7 +130,10 @@ def skills(request,t,m,pointer):
         t["finished"]=True
         if not rows:return f"No open dispatches on {day}."
         return f"Dispatch suggestions for {day} (review only)\n"+"\n".join(
-            f"#{r['number']} · {r['customer']} · "+(r['choice']['label'] if r['choice'] else "No available match") for r in rows)
+            f"#{r['number']} · {r['customer']} · "+(r['choice']['label'] if r['choice'] else "No available match")+
+            (f" · Crew of {r['crew_size']}" if r['crew_size']>1 else "")+
+            (" · Additional staff: "+", ".join(r['choice']['helpers']) if r['choice'] and r['choice']['helpers'] else "")+
+            (f" · Still need {r['choice']['shortfall']}" if r['choice'] and r['choice']['shortfall'] else "") for r in rows)
     d["day"]=schedule.day_from(m) or d.get("day","")
     families=terms.families(m)
     if not families and not d.get("family") and (pointer or schedule.NUMBER.search(m)):

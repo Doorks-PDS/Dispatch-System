@@ -37,3 +37,6 @@
   .pds635-door:has(.door-print-results)>:not(.door-print-results),.door-print-results button {display:none!important}
   .door-print-results {display:block}
 }
+
+.pds-rank-choices{display:flex;flex-wrap:wrap;gap:.45rem;margin:.6rem 0 1rem}
+.pds-rank-choices [aria-pressed=true]{border-color:#a44810;background:#fff0e3;color:#713006}

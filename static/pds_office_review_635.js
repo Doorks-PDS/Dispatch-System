@@ -181,39 +181,63 @@
     });
   }
   function dispatchRanks(host,job,fetchJSON){
-    const section=el('details',null,'pds635-details'),summary=el('summary','Technician preferences'),body=el('div');
-    section.append(summary,body);host.append(section);
-    const path='/pds-scheduling/dispatch-ranks/'+encodeURIComponent(job.id);
-    let loading=false;
+    const section=el('details',null,'pds635-details'),body=el('div');
+    section.append(el('summary','Technician preferences'),body);host.append(section);
+    const path=job?'/pds-scheduling/dispatch-ranks/'+encodeURIComponent(job.id):'/pds-scheduling/dispatch-ranks-roster';
+    let state,ranked=[],size=1,loading=false;
     section.ontoggle=async()=>{
-      if(!section.open || loading || body.dataset.ready)return;
-      loading=true;body.textContent='Loading rankings…';
+      if(!section.open||loading||state)return;
+      loading=true;body.textContent='Loading field staff…';
       try{
-        const state=await fetchJSON(path),picks=[];body.replaceChildren();
-        for(let i=0;i<3;i++){
-          const label=el('label','Choice '+(i+1)),select=el('select',null,'input');
-          select.add(new Option('Unranked',''));
-          for(const person of state.roster)select.add(new Option(person.label,person.id));
-          if(state.ranked[i] && !state.roster.some(p=>p.id===state.ranked[i]))select.add(new Option('Unavailable staff member',state.ranked[i]));
-          select.value=state.ranked[i]||'';label.append(select);body.append(label);picks.push(select);
+        state=await fetchJSON(path);ranked=[...state.ranked];size=state.crew_size;
+        body.replaceChildren(el('strong','Preferred lead technician'),el('p','Choose up to three people in order. Tap a selected name to remove it.'));
+        const grid=el('div',null,'pds-rank-choices'),info=el('p');info.setAttribute('role','status');
+        body.append(grid);
+        const people=state.roster.slice();
+        for(const id of ranked)if(!people.some(p=>p.id===id))people.push({id,name:'Unavailable staff member',role:''});
+        function draw(){
+          grid.replaceChildren();
+          for(const person of people){
+            const rank=ranked.indexOf(person.id);
+            const choice=button((rank<0?'':String(rank+1)+'. ')+person.name+(person.role?' · '+person.role:''),()=>{
+              if(rank>=0)ranked.splice(rank,1);else ranked.push(person.id);
+              draw();info.textContent='';
+            });
+            choice.setAttribute('aria-pressed',String(rank>=0));choice.disabled=rank<0&&(ranked.length===3||!person.role);
+            grid.append(choice);
+          }
         }
-        const info=el('small');info.setAttribute('role','status');
-        const save=button('Save rankings',async()=>{
+        draw();
+        const label=el('label','Required staffing'),mode=el('select',null,'input');
+        mode.add(new Option('Single technician','1'));mode.add(new Option('Crew','crew'));mode.value=size===1?'1':'crew';
+        const headLabel=el('label','Total people including lead'),count=el('input',null,'input');
+        count.type='number';count.min='2';count.max='99';count.value=String(Math.max(2,size));headLabel.hidden=size===1;
+        mode.onchange=()=>{headLabel.hidden=mode.value==='1';size=headLabel.hidden?1:Number(count.value);};
+        count.oninput=()=>size=Number(count.value);
+        label.append(mode);headLabel.append(count);body.append(label,headLabel,info);
+        if(!job)return;
+        const save=button('Save preferences',async()=>{
+          if(!headLabel.hidden&&!count.reportValidity())return;
           save.disabled=true;
-          try{const ranked=picks.map(p=>p.value).filter(Boolean);
-            const result=await fetchJSON(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranked,previous:state.ranked})});
-            state.ranked=result.ranked;picks.forEach((p,i)=>p.value=state.ranked[i]||'');info.textContent='Rankings saved.';
+          try{
+            const result=await fetchJSON(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranked,crew_size:size,previous:state.ranked,previous_size:state.crew_size})});
+            state={...state,...result};info.textContent='Preferences saved.';
           }catch(e){info.textContent=e.message;}finally{save.disabled=false;}
         });
-        body.append(save,info);
-        const preview=button('Preview day recommendations',async()=>{
+        body.append(save);
+        if(job.date)body.append(button('Preview day recommendations',async()=>{
           try{
             const result=await fetchJSON('/pds-scheduling/dispatch-ranks/day/'+encodeURIComponent(job.date));
             const row=result.items.find(r=>r.job_id===job.id);
-            info.textContent=row?.choice?'Suggested for '+job.date+': '+row.choice.label:row?'No available ranked or rated technician for this day.':'This ticket is outside the open dispatch queue for this date.';
+            info.textContent=row?.choice?['Suggested for '+job.date+': '+row.choice.label,...row.choice.helpers,row.choice.shortfall?'Still need '+row.choice.shortfall:''].filter(Boolean).join(' · '):row?'No available ranked or rated technician for this day.':'This ticket is outside the open dispatch queue for this date.';
           }catch(e){info.textContent=e.message;}
-        });body.append(preview);body.dataset.ready='yes';
-      }catch(e){body.textContent=e.message;}finally{loading=false;}
+        }));
+      }catch(e){state=null;body.textContent=e.message;}finally{loading=false;}
+    };
+    return ()=>{
+      if(!state||(!ranked.length&&size===1))return null;
+      if(!Number.isInteger(size)||size<1||size>99)throw Error('Enter a valid total crew size.');
+      return {ranked:[...ranked],crew_size:size};
     };
   }
   async function teamPanel(card, editors){

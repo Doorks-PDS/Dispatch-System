@@ -525,6 +525,14 @@ def my_jobs(request: Request, day: str = '', pending_only: bool = False):
 class DispatchRanking(BaseModel):
     ranked: list[str] = Field(max_length=3)
     previous: list[str] = Field(max_length=3)
+    crew_size:int|None=Field(default=None,ge=1,le=99)
+    previous_size:int|None=Field(default=None,ge=1,le=99)
+
+
+@router.get('/dispatch-ranks-roster')
+def preference_roster(request:Request):
+    from app.services.pds_dispatch_ranks import roster
+    return {'roster':roster(request),'ranked':[],'crew_size':1}
 
 
 @router.get('/dispatch-ranks/day/{day}')
@@ -542,4 +550,4 @@ def read_rank(job_id: str,request: Request):
 @router.put('/dispatch-ranks/{job_id}')
 def write_rank(job_id: str,payload: DispatchRanking,request: Request):
     from app.services.pds_dispatch_ranks import save
-    return save(request,job_id,payload.ranked,payload.previous)
+    return save(request,job_id,payload.ranked,payload.previous,payload.crew_size,payload.previous_size)

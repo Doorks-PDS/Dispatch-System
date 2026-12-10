@@ -1,4 +1,4 @@
-"""Private office-admin preferences and read-only same-day dispatch recommendations."""
+"""Private office preferences and read-only same-day dispatch recommendations."""
 import json
 import re
 from pathlib import Path
@@ -31,35 +31,64 @@ def label(person):
 
 def _job(request, job_id):
     job=request.app.state.calendar_store.get_job(job_id)
-    if not job or job.get('kind','dispatch')!='dispatch' or str(job.get('source','')).upper().startswith('LEGACY'):
-        raise HTTPException(404,'Choose a current dispatch ticket.')
+    if not job or job.get('kind','dispatch') not in ('dispatch','sales_lead') or str(job.get('source','')).upper().startswith('LEGACY'):
+        raise HTTPException(404,'Choose a current dispatch or sales lead.')
     return job
 
 
-def preferences(request, job_id):
-    from app.routers.pds_scheduling import _admin
-    _admin(request)
-    _job(request,job_id)
-    people=_roster(request)
-    return {'ranked':_read(_path(request)).get(job_id,[]),
-            'roster':[{'id':p['id'],'label':label(p)} for p in sorted(people.values(),key=label)]}
+def roster(request):
+    from app.routers.pds_scheduling import _dispatcher
+    _dispatcher(request)
+    return [{'id':p['id'],'label':label(p),'name':p['name'],'role':p['role']}
+            for p in sorted(_roster(request).values(),key=lambda p:p['name'].casefold())]
 
 
-def save(request,job_id,ranked,previous):
-    from app.routers.pds_scheduling import _admin
-    _admin(request)
+def config(value):
+    if isinstance(value,dict):
+        return {'ranked':value.get('ranked',[]),'crew_size':value.get('crew_size',1)}
+    return {'ranked':value or [],'crew_size':1}
+
+
+def preferences(request,job_id):
+    people=roster(request)
     _job(request,job_id)
-    if len(ranked)>3 or len(set(ranked))!=len(ranked) or set(ranked)-_roster(request).keys():
+    return {**config(_read(_path(request)).get(job_id)),'roster':people}
+
+
+def validate(request,ranked,crew_size,previous=()):
+    from app.routers.pds_scheduling import _dispatcher
+    _dispatcher(request)
+    if len(ranked)>3 or len(set(ranked))!=len(ranked) or set(ranked)-_roster(request).keys()-set(previous):
         raise HTTPException(422,'Choose up to three different active field staff.')
+    if not 1<=crew_size<=99:
+        raise HTTPException(422,'Enter a crew size between 1 and 99.')
+
+
+def save(request,job_id,ranked,previous,crew_size=None,previous_size=None):
+    from app.routers.pds_scheduling import _dispatcher
+    _dispatcher(request)
+    _job(request,job_id)
     path=_path(request)
     with file_transaction(path):
         data=_read(path)
-        if data.get(job_id,[])!=previous:
-            raise HTTPException(409,'Rankings changed. Reopen the scheduler to see the current choices.')
-        if ranked:data[job_id]=ranked
-        else:data.pop(job_id,None)
+        current=config(data.get(job_id))
+        if current['ranked']!=previous or (previous_size is not None and current['crew_size']!=previous_size):
+            raise HTTPException(409,'Preferences changed. Reopen the ticket to review the latest choices.')
+        size=crew_size if crew_size is not None else current['crew_size']
+        validate(request,ranked,size,current['ranked'])
+        data[job_id]={'ranked':ranked,'crew_size':size}
         atomic_write_text(path,json.dumps(data))
-    return {'ranked':ranked}
+    return data[job_id]
+
+
+def initial(request,job_id,settings):
+    # Retried intake may already have been edited on the ticket.
+    path=_path(request)
+    with file_transaction(path):
+        data=_read(path)
+        if job_id not in data:
+            data[job_id]=settings
+            atomic_write_text(path,json.dumps(data))
 
 
 WORK_SKILLS = {
@@ -71,16 +100,17 @@ WORK_SKILLS = {
 
 
 def suggest(request,day):
-    from app.routers.pds_scheduling import _admin
+    from app.routers.pds_scheduling import _dispatcher
     from app.services.moses_dispatch_board import occurrences
-    _admin(request)
+    _dispatcher(request)
     jobs=request.app.state.calendar_store.list_jobs()
     people=_roster(request)
     saved=_read(_path(request))
     profiles={p['id']:(p.get('scheduling_profile') or {}).get('ratings',{}) for p in request.app.state.employees_store.list()}
     away={r['employee_name'].strip().casefold() for r in request.app.state.timeoff_store.list_items(status='approved',calendar_range=(day,day),limit=100000)}
     busy={uid for _,visit in occurrences(jobs) if visit['date']==day for uid in visit['employee_ids']}
-    open_jobs=[j for j in jobs if j.get('date')==day and j.get('kind','dispatch')=='dispatch' and awaits_calendar_date(j)]
+    open_jobs=[j for j in jobs if (j.get('kind','dispatch')=='dispatch' or (j.get('kind')=='sales_lead' and j['id'] in saved)) and awaits_calendar_date(j)
+               and (j.get('date')==day or (not j.get('date') and j['id'] in saved and str(j.get('status','')).lower() in ('','new','dispatch','sales lead')))]
     choices=[]
     for job in open_jobs:
         raw=job.get('door_type') or ''
@@ -89,13 +119,14 @@ def suggest(request,day):
         scores={uid:profiles.get(uid,{}).get(family,0) for uid in people}
         scope=' '.join(str(job.get(key) or '') for key in ('description','job_notes','job_type'))
         relevant=[skill for skill,pattern in WORK_SKILLS.items() if re.search(pattern,scope,re.I)]
-        order=saved.get(job['id']) or []
+        order=config(saved.get(job['id']))['ranked']
         for uid,person in people.items():
             if person['name'].strip().casefold() in away or {uid,person.get('login_user_id')}&busy:continue
             if order and uid not in order:continue
             overall=profiles.get(uid,{}).get("Overall experience",0)
             work_score=sum(profiles.get(uid,{}).get(skill,0) for skill in relevant) / max(1,len(relevant))
-            if not order and not (scores[uid] or work_score or overall):continue
+            if not order and not (scores[uid] or work_score or overall):
+                if config(saved.get(job['id']))['crew_size']==1 or person['role'] not in ('lead','hybrid'):continue
             rank=order.index(uid)+1 if order else 4
             choices.append((rank,-scores[uid],-work_score,-overall,job['id'],uid))
     picks={}
@@ -104,4 +135,12 @@ def suggest(request,day):
         if jid not in picks and uid not in taken:
             picks[jid]=dict(label=label(people[uid]),rank=rank if rank<=3 else None,skill=-neg_score or None)
             taken.add(uid)
-    return [{'job_id':j['id'],'number':j.get('job_number',''),'customer':j.get('customer',''),'choice':picks.get(j['id'])} for j in open_jobs]
+    available=[p for uid,p in people.items() if p['name'].strip().casefold() not in away and not {uid,p.get('login_user_id')}&busy]
+    for job in open_jobs:
+        choice=picks.get(job['id'])
+        if not choice:continue
+        size=config(saved.get(job['id']))['crew_size']
+        helpers=sorted((p for p in available if p['id'] not in taken),key=lambda p:(p['role']!='tech',p['name']))[:size-1]
+        taken.update(p['id'] for p in helpers)
+        choice.update(helpers=[p['name'] for p in helpers],shortfall=size-1-len(helpers))
+    return [{'crew_size':config(saved.get(j['id']))['crew_size'],'job_id':j['id'],'number':j.get('job_number',''),'customer':j.get('customer',''),'choice':picks.get(j['id'])} for j in open_jobs]

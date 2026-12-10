@@ -19,10 +19,12 @@ def check(base,chrome,screenshots):
         drawer=p.locator('.drawer').last
         drawer.get_by_role('button',name='Scheduler',exact=True).click()
         drawer.get_by_text('Technician preferences',exact=True).click()
-        drawer.get_by_label('Choice 1').select_option(label='Tech A.F.')
-        drawer.get_by_label('Choice 2').select_option(label='Lead M.F.')
-        drawer.get_by_role('button',name='Save rankings').click()
-        drawer.get_by_text('Rankings saved.',exact=True).wait_for()
+        drawer.get_by_role('button',name='Avery Field · tech').click()
+        drawer.get_by_role('button',name='Morgan Field · lead').click()
+        drawer.get_by_label('Required staffing').select_option('crew')
+        drawer.get_by_label('Total people including lead').fill('3')
+        drawer.get_by_role('button',name='Save preferences').click()
+        drawer.get_by_text('Preferences saved.',exact=True).wait_for()
         drawer.get_by_role('button',name='Preview day recommendations').click()
         # All three field staff have an existing commitment on this fixture day.
         drawer.get_by_text('No available ranked or rated technician for this day.',exact=True).wait_for()

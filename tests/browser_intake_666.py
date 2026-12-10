@@ -59,7 +59,22 @@ def check(base, chrome, screenshots):
         shield.get_by_role('button',name='Verify PIN').click()
         shield.wait_for(state='hidden',timeout=5000)
         assert card.locator('#nj_job_number').input_value()==open_number
+        def preferences(form):
+            form.get_by_text('Technician preferences',exact=True).click()
+            for name in ['Morgan Field · lead','Parker Field · hybrid','Avery Field · tech']:
+                form.get_by_role('button',name=name,exact=True).click()
+            form.get_by_role('button',name='2. Parker Field · hybrid',exact=True).click()
+            assert form.get_by_role('button',name='2. Avery Field · tech',exact=True).count()==1
+            form.get_by_label('Required staffing').select_option('crew')
+            form.get_by_label('Total people including lead').fill('3')
+        preferences(card)
         opened=create(card, unscheduled=True)
+        def verify_preferences(job):
+            setting=http.get(base+'/pds-scheduling/dispatch-ranks/'+job['id']).json()
+            names={p['id']:p['name'] for p in setting['roster']}
+            assert [names[uid] for uid in setting['ranked']]==['Morgan Field','Avery Field'] and setting['crew_size']==3
+            assert 'technician_preferences' not in job
+        verify_preferences(opened)
         assert not opened.get('date')
         assert queue(open_number)[0]['id']==opened['id']
         card=new('New Sales Lead')
@@ -75,7 +90,9 @@ def check(base, chrome, screenshots):
         card.get_by_label('Arrival time (optional)').fill('08:15')
         card.get_by_label('Crew note (optional)').fill('Meet at the west lobby.')
         if screenshots:page.screenshot(path=str(screenshots/'PDS-Scheduled-Intake.png'))
+        preferences(card)
         lead=create(card)
+        verify_preferences(lead)
         assert lead['kind']=='sales_lead' and lead['status']=='Scheduled' and lead['job_number'].isdigit()
         assert len(lead['assigned_employee_ids'])==4 and lead['crew_note']=='Meet at the west lobby.'
         assert lead['published_stop_order']=='1' and lead['published_visit_time']=='08:15' and not queue('Marina Intake')
