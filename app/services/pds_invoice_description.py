@@ -324,7 +324,8 @@ def invoice_source(data: dict, reviewed: dict | None = None) -> dict:
             return {'document_type': 'invoice', 'openings': []}
         forms = [{'tech_notes': manual}]
     records = []
-    openings = {id(f): _opening(f,data,names) for f in forms}
+    from app.services.pds_invoice_wording import shared_opening_labels
+    openings = shared_opening_labels(forms, [_opening(f,data,names) for f in forms])
     for group in _concurrent_reports(forms):
         by_type = {}
         for f in group:

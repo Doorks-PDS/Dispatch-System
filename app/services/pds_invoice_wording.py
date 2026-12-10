@@ -2,6 +2,36 @@
 import re
 
 
+def shared_opening_labels(forms, labels):
+    """Unify aliases for one opening without collapsing distinct numbered doors."""
+    from collections import defaultdict
+    from app.services.pds_door_compilation import opening_key, type_key
+    named = {}
+    aliases = defaultdict(set)
+    entries = []
+    for form, label in zip(forms, labels):
+        ident = str(form.get('door_id') or form.get('doorId') or form.get('opening_id') or '').strip().casefold()
+        location = opening_key(form.get('door_location') or form.get('doorLocation'))
+        equipment = type_key(form.get('door_type') or form.get('doorType'))
+        alias = (location,equipment) if location and equipment else None
+        entries.append((ident,alias,label))
+        if ident:
+            named.setdefault(ident,label)
+            if alias:
+                aliases[alias].add(ident)
+    plain = {}
+    result = {}
+    for form,(ident,alias,label) in zip(forms,entries):
+        if not ident and len(aliases.get(alias,()))==1:
+            ident = next(iter(aliases[alias]))
+        if ident:
+            label = named[ident]
+        elif alias and not aliases[alias]:
+            label = plain.setdefault(alias,label)
+        result[id(form)] = label
+    return result
+
+
 def opening_label(location,door_type):
     # Technicians often put the equipment name into the location as well as the type.
     auto = r"(?:auto(?:matic)?(?: sliding)? doors?|sliders?|sliding doors?)"

@@ -115,15 +115,22 @@ def personal_board(request, board, people, jobs):
     from app.routers.pds_personal_paperwork import active_owner
     from app.routers.pds_scheduling import _current_employee_id
     user = request.state.auth_user
-    me = _current_employee_id(request, user)
-    aliases = {me.casefold(), str(user["id"]).casefold()}
+    from fastapi import HTTPException
+    try:
+        me = _current_employee_id(request, user)
+    except HTTPException as error:
+        if error.status_code not in (403,409):
+            raise
+        # A missing or ambiguous employee profile can only see its login-owned drafts.
+        me = ''
+    aliases = {a for a in (me.casefold(), str(user["id"]).casefold()) if a}
     for p in people:
         if p["id"] == me and active_owner(p["name"], people) == me:
             aliases.add(p["name"].strip().casefold())
     def visible(row):
         if row.get("kind") not in FIELDS:
             return False
-        if active_owner(owner(jobs.get(row.get("job_id"), {}), row["kind"]),people) == me:
+        if me and active_owner(owner(jobs.get(row.get("job_id"), {}), row["kind"]),people) == me:
             return True
         if row.get("created_by_id"):
             return str(row["created_by_id"]).casefold() == str(user["id"]).casefold()

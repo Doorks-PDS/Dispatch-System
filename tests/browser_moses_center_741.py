@@ -6,6 +6,10 @@ password=secrets.token_urlsafe(24)
 pin=str(secrets.randbelow(9000)+1000)
 server=ENV+f'''from main import app
 import uvicorn, sys
+from types import SimpleNamespace
+from app.routers import pds_moses_center as center
+center.store(SimpleNamespace(app=app),center.Input(sender='vendor@example.test',subject='Test supplier bill 1001',
+             body='PO 00006'), 'fixture-delivery', auto_route=True)
 app.state.users_store.create_user(username='intakeqa',name='Intake Tester',email='tester@example.test',role='office_admin',password={password!r},pin={pin!r},active=True)
 uvicorn.run(app,host='127.0.0.1',port=int(sys.argv[1]),log_level='warning')
 '''
@@ -22,8 +26,21 @@ def check(base, chrome, _):
         p=ctx.new_page()
         p.set_default_timeout(6500)
         p.goto(base+'/ui')
+        rail=p.locator('.pds-calendar-rail').first
+        expect(rail.get_by_role('button',name='Review Moses inquiries (1)')).to_be_visible()
+        rail.get_by_role('button',name='Test supplier bill 1001',exact=True).click()
+        expect(p.get_by_role('button',name='Inquiries (1)',exact=True)).to_have_attribute('aria-pressed','true')
+        expect(p.get_by_text('Bill 1001 · PO 00006')).to_be_visible()
+        expect(p.get_by_role('button',name='Review bill & PO')).to_have_count(0)
+        p.get_by_role('button',name='Approve routing to Accounting').click()
+        expect(p.get_by_role('button',name='Review bill & PO')).to_be_visible()
+        p.locator('.drawer-close:visible').last.click()
+        expect(p.get_by_role('button',name='Accounting (1)',exact=True)).to_have_attribute('aria-pressed','true')
+        p.locator('.drawer-close:visible').last.click()
+        expect(rail.get_by_role('button',name='Review Moses inquiries (0)')).to_be_visible()
         p.locator('#navReceptionist').click()
-        p.get_by_role('button',name='Add email',exact=True).click()
+        p.get_by_role('button',name='Reception (0)',exact=True).click()
+        p.get_by_role('button',name='Enter email manually',exact=True).click()
         p.get_by_label('From',exact=True).fill('Fixture Customer <office@example.test>')
         p.get_by_label('Subject',exact=True).fill('Work order for review')
         p.get_by_label('Original email').fill('Please accept the work order. Need help at 100 Example Way.')

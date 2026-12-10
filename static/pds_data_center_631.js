@@ -141,6 +141,22 @@ window.PdsSalesTax = (() => {
               status.setAttribute('role','status');save.type='submit';
               editor.append(label('Service city',city),options,label('Business Settings rate (%)',rate),lookup,
                 el('p','The rate is saved for future work. This record keeps its original billed tax and exemption.','hint'),save,status);
+              if(row.address){
+                const verify=el('button','Look up jobsite rate','btn');verify.type='button';
+                verify.onclick=async()=>{
+                  verify.disabled=true;
+                  try{
+                    const result=await api('/addresses/pds/service-tax',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:row.address})});
+                    status.textContent=result.message||('CDTFA current rate: '+result.percent+'% · '+result.address);
+                    if(Number.isFinite(result.percent)){
+                      const local=String(result.address||'').match(/,\s*([A-Za-z][A-Za-z .'-]+?),\s*(?:CA|California)\b/i);
+                      if(!city.value.trim()&&local){city.value=local[1].trim();update();}
+                      if(!rate.readOnly)rate.value=result.percent;
+                    }
+                  }catch(error){status.textContent=error.message;}finally{verify.disabled=false;}
+                };
+                editor.insertBefore(verify,lookup);
+              }
               target.append(editor);
               editor.onsubmit=async event=>{event.preventDefault();if(save.disabled)return;save.disabled=true;
                 try{await api('/pricing/jobsite-tax-review?billed_tax=true',{method:'POST',headers:{'Content-Type':'application/json'},

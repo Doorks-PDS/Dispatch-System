@@ -319,12 +319,13 @@ def rows(request, saved=False):
     if saved:
         # Standalone native documents have no calendar queue. Open them in the normal document editor.
         represented={(row["kind"],row["number"]) for row in result if row["number"]}
-        job_numbers={(j.get("job_number"),str(j.get("customer") or "").casefold()) for j in jobs.values()}
+        linked_numbers={(kind,d["number"]) for (_,kind),docs in links.items() for d in docs}
+        deposit_numbers={number for numbers in deposits.values() for number in numbers}
         for doc in request.app.state.documents_store.list_indexed_documents():
             kind,number=doc.get("type"),doc.get("number")
             if ((doc.get("platform") or "pds")!="pds" or kind not in ("estimate","invoice") or not number
-                    or doc.get("job_id") or (kind,number) in sent or (kind,number) in represented
-                    or (doc.get("job_number") and (doc["job_number"],str(doc.get("customer") or "").casefold()) in job_numbers)):
+                    or (kind,number) in sent or (kind,number) in represented or (kind,number) in linked_numbers
+                    or (kind=="invoice" and number in deposit_numbers)):
                 continue
             handoff=upload_fields(doc)
             result.append(dict(**handoff,kind=kind,number=number,job_id="",job_number=doc.get("job_number",""),
@@ -341,7 +342,8 @@ def other_drafts(request):
     from app.services import moses_pds_document_drafts_613 as office
     guard(request)
     jobs=queue.job_index(request)
-    out=[]
+    from app.services.pds_estimate_editor_drafts import board_rows
+    out=board_rows(request,jobs)
     def add(kind,origin,row):
         job=jobs.get(row["job_id"],{})
         out.append(dict(kind=kind,origin=origin,id=row["id"],job_id=row["job_id"],
@@ -362,8 +364,9 @@ def other_drafts(request):
         issued=pds_estimate_progress.progress(request,ident,plan=plan)["issued"]
         open_slots=[slot for slot in plan.get("rows",[]) if slot.get("included",True) and not slot.get("moses_review")
                     and slot["id"] not in issued and (slot.get("editor") or str(slot.get("text") or "").strip())]
-        if open_slots:
-            add("estimate","plan",dict(id=ident,job_id=ident,created_by_id=plan.get("created_by_id",""),summary=" · ".join(str(slot.get("text") or "Estimate scope") for slot in open_slots)))
+        for slot in open_slots:
+            add("estimate","plan",dict(id=slot["id"],job_id=ident,created_by_id=slot.get("saved_by_id") or plan.get("created_by_id",""),
+                                       summary=(slot.get("editor") or {}).get("work") or slot.get("text") or "Estimate scope"))
     return out
 
 

@@ -131,17 +131,17 @@
     }
     return flags.size===1?[...flags][0]:0;
   }
-  async function nextScope(job,forms,api){
+  async function nextScope(job,forms,api,slotId=null){
     const path='/documents/estimate-tabs/'+encodeURIComponent(job.id);
     const data=await api(path);
-    if(!data.progress?.tracked)return null;
-    const rows=data.rows,index=rows.findIndex(row=>row.included!==false && !row.moses_review && !data.issued[row.id]);
+    if(!data.progress?.tracked&&!slotId)return null;
+    const rows=data.rows,index=rows.findIndex(row=>row.included!==false && !row.moses_review && !data.issued[row.id] && (!slotId||row.id===slotId));
     if(index<0)return null;
     let revision=data.revision;
     const row=rows[index];
     const sourceIndex=forms.findIndex(f=>f.id && f.id===row.form_id);
     return {rows,index,sourceIndex:sourceIndex<0?null:sourceIndex,persist:async()=>{
-      const result=await api(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,rows,tracked:true})});
+      const result=await api(path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,rows,tracked:!!data.progress?.tracked})});
       revision=result.revision;document.dispatchEvent(new Event('pds-estimate-plan-changed'));
     }};
   }

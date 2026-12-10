@@ -35,6 +35,18 @@ DEFAULTS = {
                 "rate": 7.75
         },
         {
+                "city": "Valley Center",
+                "rate": 7.75
+        },
+        {
+                "city": "Rancho Cucamonga",
+                "rate": 7.75
+        },
+        {
+                "city": "Rancho Mirage",
+                "rate": 7.75
+        },
+        {
                 "city": "Escondido",
                 "rate": 8.75
         },
@@ -122,11 +134,18 @@ class PricingStore:
             data.setdefault(key, value)
         old_cities = ["No Sales Tax", "Default / San Diego", "San Diego", "Escondido"]
         saved_cities = data.get("tax_cities")
-        if (isinstance(saved_cities, list) and len(saved_cities) == 4
+        if not isinstance(saved_cities, list):
+            data["tax_cities"] = [dict(row) for row in DEFAULTS["tax_cities"]]
+        elif (len(saved_cities) == 4
                 and [x.get("city") for x in saved_cities if isinstance(x, dict)] == old_cities):
             # Legacy seeded defaults, not a full city list. Read-only fallback;
             # don't rewrite or destroy the persisted pricing file.
-            data["tax_cities"] = [dict(x) for x in DEFAULTS["tax_cities"]]
+            data["tax_cities"] = [*saved_cities, *(dict(x) for x in DEFAULTS["tax_cities"] if x["city"] not in old_cities)]
+        # CDTFA, effective October 1, 2026. Preserve office-specific rates and exemptions.
+        existing = {str(row.get("city", "")).strip().casefold() for row in data["tax_cities"] if isinstance(row,dict)}
+        report_cities = {"Valley Center", "San Diego", "Escondido", "Carlsbad", "Encinitas", "Rancho Cucamonga", "Rancho Mirage"}
+        data["tax_cities"] = [*data["tax_cities"], *(dict(row) for row in DEFAULTS["tax_cities"]
+                              if row["city"] in report_cities and row["city"].casefold() not in existing)]
         return data
 
     @transactional

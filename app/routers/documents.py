@@ -525,9 +525,20 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
                 group.append(sentence)
     forms = _collect_forms(data)
     combined = paired_threshold_scope(forms)
+    from app.services.pds_invoice_wording import shared_opening_labels
+    labels = [proposal_opening(_clean_text(f.get('door_location') or f.get('doorLocation') or data.get('door_location')),
+                              _clean_text(f.get('door_type') or f.get('doorType') or data.get('door_type'))) for f in forms]
+    # Preserve separate proposed work on different door IDs sharing a location.
+    ids_by_title = {}
+    for f,label in zip(forms,labels):
+        ident = f.get('door_id') or f.get('doorId') or f.get('opening_id')
+        if ident:
+            ids_by_title.setdefault(label.casefold(),set()).add(str(ident))
+    labels = [f"{label} {f.get('door_id') or f.get('doorId') or f.get('opening_id') or ''}".strip()
+              if len(ids_by_title.get(label.casefold(),()))>1 else label for f,label in zip(forms,labels)]
+    openings = shared_opening_labels(forms,labels)
     for f in ([] if combined else forms):
-        title = proposal_opening(_clean_text(f.get('door_location') or f.get('doorLocation') or data.get('door_location')),
-                              _clean_text(f.get('door_type') or f.get('doorType') or data.get('door_type')))
+        title = openings[id(f)]
         for key in ('recommendations','additional_recommendations','additionalRecommendations','recommendation'):
             add(title, f.get(key))
         for scope in _scope_from_notes(f):
@@ -641,7 +652,12 @@ def save_estimate_tabs(job_id: str, payload: EstimateTabs, request: Request):
         revision = prior["revision"] + 1
         previous_ids={r["id"] for r in prior.get("rows",[])}
         review_ids={r["id"]:r.get("review_id") or r["id"] for r in prior.get("rows",[]) if r.get("moses_review")}
+        prior_slots={slot['id']:slot for slot in prior.get('rows',[])}
+        actor=(getattr(request.state,'auth_user',None) or {}).get('id','')
         for row in rows:
+            previous=prior_slots.get(row['id'],{})
+            changed=any(row.get(k)!=previous.get(k) for k in ('text','editor','form_id','included'))
+            row['saved_by_id']=actor if changed else previous.get('saved_by_id') or prior.get('created_by_id','')
             if row["id"] in review_ids:
                 row.update(moses_review=True,review_id=review_ids[row["id"]])
         if previous_ids - {r["id"] for r in rows}:

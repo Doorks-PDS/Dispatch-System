@@ -1,15 +1,30 @@
-window.pdsEditorExit=function(host,context,serialize,restore,api){
+window.pdsEditorExit=function(host,context,serialize,restore,api,resume=false){
   const url='/pds-purchase-orders/editor-drafts/'+encodeURIComponent(context);
   let baseline=JSON.stringify(serialize()),version='',finished=false;
   const init=api(url).then(saved=>{
     version=saved.version||'';
-    if(saved.content&&host.isConnected&&!host.hidden&&!finished&&window.confirm('Resume your saved draft for this editor?')){
+    if(saved.content&&host.isConnected&&!host.hidden&&!finished&&(resume||window.confirm('Resume your saved draft for this editor?'))){
       restore(saved.content);baseline=JSON.stringify(serialize());
     }
+    if(resume&&!saved.content)throw Error('This draft is no longer available. Refresh the Draft Board.');
     return true;
   }).catch(()=>false);
   const dirty=()=>host.isConnected&&!host.hidden&&!finished&&JSON.stringify(serialize())!==baseline;
   const write=content=>api(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({content,version})});
+  let saving;
+  async function persist(){
+    if(!await init)throw Error('Draft storage could not be loaded. Keep editing and retry.');
+    if(finished)throw Error('This editor has already closed.');
+    const content=serialize(), snapshot=JSON.stringify(content);
+    const saved=await write(content);
+    version=saved.version;
+    baseline=snapshot;
+    document.dispatchEvent(new Event('pds-job-work-changed'));
+  }
+  function saveDraft(){
+    if(!saving)saving=persist().finally(()=>{saving=null;});
+    return saving;
+  }
   const unload=e=>{if(dirty()){e.preventDefault();e.returnValue='';}};
   window.addEventListener('beforeunload',unload);
   const navigate=e=>{
@@ -23,8 +38,8 @@ window.pdsEditorExit=function(host,context,serialize,restore,api){
   observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
   let dialog;
   const guard={
-    dirty,
-    async done(){await init;teardown();if(version)await write(null);},
+    dirty,saveDraft,ready:init,
+    async done(){await init;if(saving)await saving;teardown();if(version)await write(null);},
     leave(close){
       if(!dirty()){teardown();close();return;}
       if(dialog?.open)return;
@@ -38,8 +53,7 @@ window.pdsEditorExit=function(host,context,serialize,restore,api){
           const buttons=[...dialog.querySelectorAll('button')];buttons.forEach(n=>n.disabled=true);
           try{
             if(label==='Save draft'){
-              if(!await init)throw Error('Draft storage could not be loaded. Keep editing and retry.');
-              await write(serialize());
+              await saveDraft();
             }
             teardown();dialog.close();close();
           }catch(e){note.textContent=e.message;buttons.forEach(n=>n.disabled=false);}

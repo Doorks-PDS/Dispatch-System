@@ -36,6 +36,7 @@ def check(base,chrome,screenshots):
         p.locator('#navAccounting').evaluate('e=>e.click()')
         p.get_by_label('Office PIN').fill('1234')
         p.get_by_role('button',name='Unlock',exact=True).click()
+        expect(p.get_by_label('Office PIN')).to_be_hidden()
         p.get_by_role('button',name='Accounts Receivable',exact=False).last.click()
         p.get_by_role('button',name='All time',exact=True).click()
         drawer=p.locator('.drawer').last
@@ -49,6 +50,10 @@ def check(base,chrome,screenshots):
             expect(ticket).to_contain_text('Invoice total$100.00')
             expect(ticket).to_contain_text('Job estimate RE00687')
             if label=='Outstanding balance':
+                ticket.get_by_role('button',name='Change billing customer').click()
+                expect(drawer.get_by_label('Billing customer',exact=True)).to_be_visible()
+                expect(drawer.get_by_role('button',name='Match customer in QuickBooks')).to_be_visible()
+                close()
                 ticket.get_by_role('button',name='JS00680 · Fixture Properties').click()
                 expect(drawer.locator('iframe')).to_have_attribute('src','/documents/download/JS00680.pdf?inline=1')
                 assert ctx.request.get(base+drawer.locator('iframe').get_attribute('src')).body().startswith(b'%PDF')

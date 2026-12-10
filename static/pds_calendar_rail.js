@@ -18,7 +18,7 @@ window.PdsCalendarRail = (() => {
     last.setDate(last.getDate()+(firstWeekday+6-last.getDay())%7);
     return [first,last];
   }
-  function mount({host,office,fetchJSON,openJob,openInbox,statusPill,paperworkCard,refresh,scope,expanded=false,openExpanded,filters={}}) {
+  function mount({host,office,fetchJSON,openJob,openInbox,statusPill,paperworkCard,refresh,scope,expanded=false,openExpanded,openInquiries,filters={}}) {
     const details=el(office?'section':'details','','pds-calendar-rail');
     const summary=el(office?'header':'summary','','pds-rail-heading'), count=el('span','','pds-rail-count');
     if(!office)details.open=!matchMedia('(max-width:767px)').matches;
@@ -45,6 +45,22 @@ window.PdsCalendarRail = (() => {
         menu.setAttribute('aria-label','Open workspace menu');menu.title='Workspace menu';summary.append(menu);
       }
       body.append(search,filter);
+      if(openInquiries){
+        const subjects=el('div','','pds-rail-controls');
+        const all=button('Review Moses inquiries',()=>openInquiries('',refreshInquiries),'btn');
+        body.append(all,subjects);
+        let request=0;
+        async function refreshInquiries(){
+          const revision=++request;
+          try{
+            const inbox=await fetchJSON('/pds-moses-center/inquiries');
+            if(!subjects.isConnected || request!==revision)return;
+            all.textContent='Review Moses inquiries ('+inbox.total+')';
+            subjects.replaceChildren(...inbox.items.map(row=>button(row.subject,()=>openInquiries(row.id,refreshInquiries),'btn')));
+          }catch{ /* The full inbox remains accessible if the summary request fails. */ }
+        }
+        void refreshInquiries();
+      }
     }
     if(!office){
       const expand=button('Expand',event=>{event.preventDefault();event.stopPropagation();openExpanded();},'pds-rail-action pds-expand-work');

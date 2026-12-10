@@ -87,6 +87,10 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
     store = request.app.state.documents_store
     doc = store.get_document(number + '.pdf') or {}
     customer_id=doc.get('customer_id') or ''
+    selected=config.get('invoice_customers',{}).get(number)
+    if selected:
+        customer=next((c for c in request.app.state.crm_store.list_customers() if c['id']==selected),{})
+        customer_id=customer.get('id','')
     # The first delivery records the date actually quoted to the customer.
     # Legacy messages use their original first-send schedule.
     printed = (actions[0].get('snapshot') or {}).get('due_date') if actions else None
@@ -115,10 +119,17 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
              history=sorted(history.values(), key=lambda h:h['at'], reverse=True), status='Office marked paid' if office_paid else 'Awaiting sync',
              next_date=str(next_day or ''),
              as_of='', paused=number in config.get('paused', []))
+    if selected:
+        from app.services.moses_pds_document_email import _mailboxes
+        try:
+            r['to']=_mailboxes(customer.get('invoice_email') or '',field='To')
+            r['cc']=_mailboxes(customer.get('invoice_cc') or '',field='CC')
+        except HTTPException:
+            r.update(to=[],cc=[])
     if not (record and ref and party and balance and not balance.get('error') and balance.get('as_of') and
             ref.get('quickbooks_company_id') == balance.get('scope') == directory.company_scope(record)
             and balance.get('txn') == ref.get('quickbooks_record_id') and balance.get('reference') == r['qb_number']
-            and party == balance.get('party') and balance.get('customer') == doc.get('customer_id')
+            and party == balance.get('party') and balance.get('customer') == customer_id
             and numbers.source_hash('invoice',doc) == ref.get('source_hash')):
         return r, None
     amount = Decimal(str(balance['balance']))
@@ -139,7 +150,7 @@ def details(request, record, number, actions, config, now, ref, balance, party, 
     if now - datetime.fromisoformat(balance['as_of']) > timedelta(hours=24):
         r['status']='Refresh balance'
         return r,None
-    if not r['customer_enabled'] or r['paused'] or not when or str(when) in history or any(h['state'] in ('Sending','Check delivery') for h in history.values()):
+    if not r['to'] or not r['customer_enabled'] or r['paused'] or not when or str(when) in history or any(h['state'] in ('Sending','Check delivery') for h in history.values()):
         return r,None
     return r, str(when)
 

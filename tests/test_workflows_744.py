@@ -17,7 +17,7 @@ def test_review_and_register_city_preserves_issued_totals(ctx,monkeypatch):
     monkeypatch.setenv("DOORKS_DATA_DIR",str(ctx.directory))
     req=ctx.request
     req.app.state.pricing_store=PricingStore(ctx.directory)
-    for i,site in enumerate(("100 Sample Rd, SAN DIEGO", "200 Example Rd, Rancho Mirage, CA", "")):
+    for i,site in enumerate(("100 Sample Rd, SAN DIEGO", "200 Example Rd, Sample Heights, CA", "")):
         doc,_=source(ctx,"invoice","JS00"+str(i),True)
         doc.update(service_address=site,address="",job_id="",job_number="",tax_rate=7.75+i)
     ctx.save()
@@ -27,13 +27,13 @@ def test_review_and_register_city_preserves_issued_totals(ctx,monkeypatch):
     assert len([c for c in before["cities"] if c["city"]==REVIEW])==1
     assert any(r["city"]=="San Diego" for r in before["rows"])
     row=next(r for r in unresolved if r["city_hint"])
-    edit=pricing.JobsiteTaxReview(record=row["city_review_id"],city="Rancho Mirage",rate=8.125)
+    edit=pricing.JobsiteTaxReview(record=row["city_review_id"],city="Sample Heights",rate=8.125)
     pricing.resolve_jobsite_tax(edit,req)
     assert pricing.resolve_jobsite_tax(edit,req)["ok"]
     after=tax.report(req,period="all")
     assert after["totals"]==before["totals"]
-    assert any(r["city"]=="Rancho Mirage" and Decimal(r["rate"])==Decimal("8.75") for r in after["rows"])
-    assert sum(c["city"]=="Rancho Mirage" for c in pricing.get_pricing(req)["tax_cities"])==1
+    assert any(r["city"]=="Sample Heights" and Decimal(r["rate"])==Decimal("8.75") for r in after["rows"])
+    assert sum(c["city"]=="Sample Heights" for c in pricing.get_pricing(req)["tax_cities"])==1
     assert "reviewed_jobsite_cities" not in pricing.get_pricing(req)
     missing=next(r for r in after["rows"] if r["city"]==REVIEW)
     fix=pricing.JobsiteTaxReview(record=missing["city_review_id"],city="San Diego")

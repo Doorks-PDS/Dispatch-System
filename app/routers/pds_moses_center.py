@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from email.utils import parseaddr
 from html.parser import HTMLParser
 from io import BytesIO
@@ -72,13 +72,25 @@ def iso_date(value):
     return ''
 
 
+def supplier_evidence(text):
+    return re.search(r"\b(?:(?:vendor|supplier)\s+(?:bill|invoice)|invoice\s*(?:no\.|number|#|total)|balance due|bill from|attached (?:supplier |vendor )?(?:bill|invoice))\b|\binvoice\s*#\s*\w", text, re.I)
+
+
+def destination(kind):
+    if kind in ('Supplier bill', 'Payment inquiry', 'Shipment'):
+        return 'Accounting'
+    return 'Spam' if kind == 'Spam' else 'Reception'
+
+
 def classify(data,extracted):
     content=data.subject+'\n'+data.body+'\n'+extracted
     if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
         kind='Spam'
     elif re.search(r'\b(?:remittance|payment (?:status|confirmation|advice)|proof of payment|when (?:is|was|will).*?(?:due|paid)|past due reminder)\b',content,re.I):
         kind='Payment inquiry'
-    elif re.search(r'\b(invoice|bill)\b',content,re.I) and data.lane=='Accounting' and not re.search(r'\b(remittance|paid|payment status)\b',content,re.I):
+    elif re.search(r'\b(?:shipped|shipment|shipping confirmation|tracking (?:number|no\.|#)|packing slip)\b',data.subject,re.I):
+        kind='Shipment'
+    elif re.search(r'\b(invoice|bill)\b',content,re.I) and (data.lane=='Accounting' or supplier_evidence(content)) and not re.search(r'\b(remittance|paid|payment status)\b',content,re.I):
         kind='Supplier bill'
     elif re.search(r'\b(tracking|shipment|shipped)\b',content,re.I):
         kind='Shipment'
@@ -86,16 +98,26 @@ def classify(data,extracted):
         kind='Payment inquiry'
     elif re.search(r'\b(quote|estimate|proposal|pricing)\b',content,re.I):
         kind='Estimate request'
-    elif re.search(r'\b(repair|work order|dispatch|need help|service request|broken|stuck|won.t (?:open|close))\b',content,re.I):
+    elif re.search(r'\b(repair|work order|dispatch|need help|service request|service call|send (?:someone|a tech(?:nician)?)|schedule (?:a |the )?(?:visit|service)|parts on order|waiting (?:on|for) parts|broken|stuck|won.t (?:open|close))\b',content,re.I):
         kind='Service request'
     else:
         kind='Question'
+    suggested_work = ''
+    if kind=='Estimate request':
+        suggested_work='Sales lead'
+    elif kind=='Service request':
+        if re.search(r'\b(?:parts on order|waiting (?:on|for) parts|parts (?:are |were )?(?:ordered|backordered))\b', content, re.I):
+            suggested_work='Parts on Order'
+        elif re.search(r'\b(?:schedule|appointment|book a visit)\b', content, re.I):
+            suggested_work='Schedule'
+        else:
+            suggested_work='Dispatch'
     name,email=parseaddr(data.sender)
-    return dict(kind=kind,customer=first(r'^(?:customer|company|supplier)\s*:\s*([^\r\n]+)',content) or name,address=first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
+    return dict(kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer|company|supplier)\s*:\s*([^\r\n]+)',content) or name,address=first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
                 contact=email,scope=(data.body or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
-                po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content),
-                bill_number=first(r'\binvoice\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content),
+                po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
+                bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),
                 due_date=first(r'\bdue(?:\s+date)?\s*[:#]?\s*(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}/\d{2,4})',content),
                 amount=first(r'\b(?:invoice total|total due|balance due|grand total)\s*:?\s*\$?\s*([\d,]+\.\d\d)\b',content).replace(',',''),
                 tracking=first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
@@ -121,14 +143,11 @@ def store(req,data,source,files=(),warnings=(),auto_route=False):
                     text.extend((page.extract_text() or '')[:6000] for page in reader.pages[:5])
                 except Exception:
                     pass
-        if auto_route:
-            content = "\n".join([data.subject, data.body, *text])
-            supplier_bill = re.search(r"\b(invoice (?:no\.?|number|total|#)|balance due|bill from|attached (?:supplier |vendor )?(?:bill|invoice))", content, re.I)
-            if supplier_bill:
-                data = data.model_copy(update={"lane": "Accounting"})
         fields=classify(data,'\n'.join(text))
         if auto_route:
-            data = data.model_copy(update={'lane': 'Accounting' if fields['kind'] in ('Supplier bill','Payment inquiry') else 'Reception'})
+            proposed = destination(fields['kind'])
+            data = data.model_copy(update={'lane': 'Reception' if proposed=='Spam' else proposed})
+            fields['routing_pending'] = True
         fields['due_date']=iso_date(fields['due_date'])
         fields['bill_date']=iso_date(first(r'\binvoice date\s*:?\s*([\d/-]+)',data.body+'\n'+'\n'.join(text)))
         fields['sender_rule']=bool(db.execute('SELECT 1 FROM acceptance_rules WHERE sender=?',(parseaddr(data.sender)[1].casefold(),)).fetchone())
@@ -136,6 +155,7 @@ def store(req,data,source,files=(),warnings=(),auto_route=False):
             fields['acceptance']=True
         row=dict(id=case_id,**data.model_dump(),**fields,files=attachments,warnings=list(warnings),
                  state='Review',version=1,created=now(),history=[],job_id='',reply_id='')
+        row.setdefault('routing_pending',False)
         db.execute('INSERT INTO cases VALUES(?,?,?)',(case_id,source,json.dumps(row)))
     return case_id
 
@@ -173,7 +193,8 @@ def receive(req,event):
         routes[unified]='Moses'
     if not unified and len(routes)!=2:
         raise HTTPException(503,'Configure two distinct PDS receiving addresses.')
-    addresses={parseaddr(v)[1].casefold() for v in meta.get('to',[]) if isinstance(v,str)}
+    recipients = meta.get('received_for') or meta.get('to') or []
+    addresses={parseaddr(v)[1].casefold() for v in recipients if isinstance(v,str)}
     lanes={routes[a] for a in addresses if a in routes}
     if not lanes:
         return {'tracked':False}
@@ -228,12 +249,51 @@ def manual(req:Request,payload:Input):
     return {'id':store(req,payload,'manual-'+uuid4().hex)}
 
 
+def prepare_existing_inquiries(db):
+    # Older deliveries kept the provider ID but not the destination address.
+    # With dedicated addresses configured their original route is ambiguous.
+    if not os.getenv('PDS_INBOUND_MOSES') or any(os.getenv('PDS_INBOUND_'+k) for k in ('ACCOUNTING','RECEPTION')):
+        return
+    pending = db.execute("""SELECT id,source,data FROM cases WHERE length(source)=36
+                         AND json_extract(data,'$.state')='Review' AND json_extract(data,'$.version')=1
+                         AND json_type(data,'$.routing_pending') IS NULL""").fetchall()
+    for ident,source,raw in pending:
+        try:
+            UUID(source)
+        except ValueError:
+            continue
+        row=json.loads(raw)
+        hint=classify(Input(**{**row,'lane':'Reception'}),'')
+        if row['kind']=='Question' or hint['kind']!='Question':
+            row['kind']=hint['kind']
+        for key in ('bill_number','po_number','tracking','suggested_work'):
+            if not row.get(key) and hint[key]:
+                row[key]=hint[key]
+        target=destination(row['kind'])
+        row.update(routing_pending=True,lane='Reception' if target=='Spam' else target,version=2)
+        db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
+
+
 @router.get('/cases')
 def index(req:Request):
     admin(req)
     with database(req) as db:
+        prepare_existing_inquiries(db)
         rows=[json.loads(r[0]) for r in db.execute('SELECT data FROM cases ORDER BY rowid DESC')]
     return {'items':rows,'receiving_address':os.getenv('PDS_INBOUND_MOSES','').strip(),'configured':bool((os.getenv('PDS_INBOUND_MOSES') or (os.getenv('PDS_INBOUND_ACCOUNTING') and os.getenv('PDS_INBOUND_RECEPTION'))) and os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY'))}
+
+
+@router.get('/inquiries')
+def open_inquiries(req:Request):
+    admin(req)
+    with database(req) as db:
+        prepare_existing_inquiries(db)
+        results=db.execute("""SELECT id,json_extract(data,'$.subject'),COUNT(*) OVER()
+                              FROM cases WHERE json_extract(data,'$.state')='Review'
+                              AND json_extract(data,'$.routing_pending')=1
+                              ORDER BY rowid DESC LIMIT 3""").fetchall()
+    return {'total':results[0][2] if results else 0,
+            'items':[{'id':key,'subject':subject} for key,subject,_ in results]}
 
 
 @router.get('/files/{ident}')
@@ -248,7 +308,8 @@ def attachment(req:Request,ident:str):
 
 
 class Decision(BaseModel):
-    action: Literal['Save review','Approve job','Approve lead','Draft reply','Resolve','Deny','Reopen']
+    action: Literal['Save review','Approve job','Approve lead','Approve routing','Approve parts order','Approve schedule','Draft reply','Resolve','Deny','Reopen']
+    schedule_day:date|None=None
     version:int
     kind:Kind
     customer:str=Field(max_length=300)
@@ -272,6 +333,8 @@ def review(req:Request,ident:str,payload:Decision):
         if row['version']!=payload.version:raise HTTPException(409,'This case changed. Reopen it before saving.')
         action=payload.action
         if row['state']!='Review' and action!='Reopen':raise HTTPException(409,'Reopen this case first.')
+        if row.get('routing_pending') and action not in ('Approve routing','Save review','Resolve','Deny'):
+            raise HTTPException(409,'Approve the inbox destination first.')
         if payload.sender_rule is not None and payload.sender_rule!=row.get('sender_rule',False):
             sender=parseaddr(row['sender'])[1].casefold()
             if '@' not in sender:raise HTTPException(422,'A sender email is required for this rule.')
@@ -280,12 +343,24 @@ def review(req:Request,ident:str,payload:Decision):
             else:
                 db.execute('DELETE FROM acceptance_rules WHERE sender=?',(sender,))
             row['sender_rule']=payload.sender_rule
-        row.update(payload.model_dump(exclude={'version','action','sender_rule'}))
-        if action in ('Approve job','Approve lead'):
+        if payload.kind!=row['kind'] and action not in ('Approve routing','Resolve','Deny'):
+            raise HTTPException(409,'Approve the new inbox destination after changing the message type.')
+        if payload.kind!=row['kind']:
+            row['suggested_work']={'Estimate request':'Sales lead','Service request':'Dispatch'}.get(payload.kind,'')
+        row.update(payload.model_dump(exclude={'version','action','sender_rule','schedule_day'}))
+        if action=='Approve routing':
+            row['routing_pending']=False
+            target=destination(row['kind'])
+            row['lane']='Reception' if target=='Spam' else target
+        if action in ('Approve job','Approve lead','Approve parts order','Approve schedule'):
             if row['kind'] not in ('Service request','Estimate request') or not all(row[k].strip() for k in ('customer','address','scope')):
                 raise HTTPException(422,'Review the request type, customer, address and scope first.')
+            if action=='Approve schedule' and not payload.schedule_day:
+                raise HTTPException(422,'Choose the calendar date first.')
             if not row['job_id']:
-                fields=dict(kind='dispatch' if action=='Approve job' else 'sales_lead',date='',pds_register=True,
+                fields=dict(kind='sales_lead' if action=='Approve lead' else 'dispatch',
+                            status={'Approve lead':'Sales Lead','Approve schedule':'Scheduled','Approve parts order':'Parts on Order'}.get(action,'Dispatch'),
+                            date=payload.schedule_day.isoformat() if action=='Approve schedule' else '',pds_register=True,
                             customer=row['customer'],address=row['address'],job_notes=row['scope'],description=row['scope'],
                             email=row['contact'],office_notes='\n'.join(filter(None,[row['note'],'Check work order acceptance with customer.' if row['acceptance'] else ''])),created_by=actor['id'],created_by_name=actor.get('name') or actor['id'])
                 job=req.app.state.calendar_store.create_job(fields,intake_id='center-'+ident,intake_digest=ident)
@@ -307,7 +382,7 @@ def review(req:Request,ident:str,payload:Decision):
         elif action in ('Reopen','Resolve','Deny'):
             row['state']={'Reopen':'Review','Resolve':'Resolved','Deny':'Denied'}[action]
         row['version']+=1
-        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=action,owner=row['owner']))
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=('Routed to '+target if action=='Approve routing' else action),owner=row['owner']))
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
     return row
 
@@ -334,7 +409,7 @@ def record_bill(req:Request,ident:str,payload:BillReview):
         found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
         if not found:raise HTTPException(404,'Case unavailable.')
         row=json.loads(found[0])
-        if row['state']!='Review' or row['version']!=payload.version or row['kind']!='Supplier bill':
+        if row.get('routing_pending') or row['state']!='Review' or row['version']!=payload.version or row['kind']!='Supplier bill':
             raise HTTPException(409,'Refresh and review the supplier bill first.')
         selected=next((p for p in orders.list_orders(req,payables=True)['items'] if p.get('id')==payload.order_id),None)
         if not selected:raise HTTPException(409,'Select a current purchase order.')
@@ -404,7 +479,7 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
         found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
         if not found:raise HTTPException(404,'Case unavailable.')
         row=json.loads(found[0])
-        if row['state']!='Review' or row['version']!=payload.version or row['kind']!='Shipment':
+        if row.get('routing_pending') or row['state']!='Review' or row['version']!=payload.version or row['kind']!='Shipment':
             raise HTTPException(409,'Refresh and review the shipment first.')
         with po_write_lock(req,'pds'), orders._lock:
             path,_=orders._paths(req,create=False)

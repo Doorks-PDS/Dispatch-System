@@ -449,7 +449,7 @@ def tracker(request: Request):
     record=references.profile(request)
     result=invoices.status(request,record)
     result["desktop_invoices"]=invoices.imported_rows(request,record)
-    if result["desktop_invoices"]:
+    if result["desktop_invoices"] or result["invoices"]:
         result["billing_customers"]=[{"id":c["id"],"name":c.get("company_name") or c["id"],"address":c.get("address") or ""} for c in request.app.state.crm_store.list_customers()]
     scope=directory.company_scope(record) if record else ''
     from app.routers.pds_purchase_orders import list_receiving
@@ -592,7 +592,14 @@ def tracker_billing_customer(number: str,payload: TrackerBillingCustomer,request
     from app.services import pds_invoice_tracker as invoices, pds_quickbooks_bridge as qb, pds_desktop_references
     qb._admin(request,mutation=True)
     record=pds_desktop_references.profile(request)
-    invoices.imported_invoice(request,number,record)
+    if not record:
+        raise HTTPException(409,'Connect the QuickBooks company first.')
+    if number.startswith('QB-'):
+        invoices.imported_invoice(request,number,record)
+    elif not qb.INVOICE_RE.fullmatch(number) or not any(
+        row['number']==number for row in invoices.status(request,record)['invoices']
+    ):
+        raise HTTPException(404,'Select a current receivables ticket.')
     directory.source_row(request,'customers',payload.customer_id)
     path=invoices.ledger(request)
     with qb._lock(path):

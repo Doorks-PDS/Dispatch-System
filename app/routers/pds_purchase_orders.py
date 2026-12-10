@@ -1640,6 +1640,9 @@ def save_editor_copy(context:str,payload:EditorCopy,request:Request):
         if payload.content is None:
             path.unlink(missing_ok=True)
             return {}
-        copy=dict(content=payload.content,version=uuid.uuid4().hex)
+        from datetime import datetime, timezone
+        actor=_actor(request)
+        copy=dict(content=payload.content,version=uuid.uuid4().hex,context=context,owner=actor["id"],
+                  owner_name=actor["name"],updated_at=datetime.now(timezone.utc).isoformat())
         _write(path,copy)
         return copy
