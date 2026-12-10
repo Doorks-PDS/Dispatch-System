@@ -110,3 +110,18 @@ def test_reader_selects_embedded_variant_and_never_promotes_model(request_contex
     reader('<title>Just a moment</title><noscript>Enable JavaScript</noscript>')
     with pytest.raises(HTTPException, match="screenshot"):
         fetch("")
+
+
+def test_seclock_public_app_product_matches_requested_page():
+    from app.services.pds_product_metadata import extract
+    doc = {"component":"Catalog/Products/Show","props":{"summary":{
+        "slug":"ex-101","sku":"EX-101","vendor":{"display_name":"Example Maker"},
+        "descriptions":{"product-description":[{"short":"Heavy-duty door closer"}]},
+        "price_units":[{"example":"not a catalog field"}]}}}
+    html = '<script type="application/json" id="inertia-page">' + json.dumps(doc) + '</script>'
+    url = "https://www.seclock.com/catalog/products/ex-101"
+    fields = extract(html, url)
+    assert (fields["part_number"], fields["manufacturer"], fields["description"]) == (
+        "EX-101", "Example Maker", "Heavy-duty door closer")
+    for other in (url+"2", "https://example.test/catalog/products/ex-101"):
+        assert not extract(html, other)["part_number"]

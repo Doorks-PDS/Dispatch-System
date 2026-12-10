@@ -3,7 +3,7 @@ from html import unescape
 from html.parser import HTMLParser
 import json
 import re
-from urllib.parse import urljoin, urlsplit, urldefrag, parse_qs
+from urllib.parse import urljoin, urlsplit, urldefrag, parse_qs, unquote
 
 
 def clean(value):
@@ -19,6 +19,7 @@ class ProductPage(HTMLParser):
         self.specs = {}
         self.documents = []
         self.store_products = []
+        self.inertia_summary = {}
         self.heading = ""
         self.title = ""
         self.label = ""
@@ -32,6 +33,8 @@ class ProductPage(HTMLParser):
             self.meta.setdefault(key, attrs.get("content") or attrs.get("href") or "")
         if tag == "script" and (attrs.get("type") or "").strip().lower() == "application/ld+json":
             target = "json"
+        elif tag == "script" and attrs.get("id") == "inertia-page" and attrs.get("type") == "application/json":
+            target = "inertia"
         elif tag == "script" and (attrs.get("type") or "").strip().lower() == "application/json" and (
                 "product" in (attrs.get("id") or "").lower() or "data-product-json" in attrs):
             target = "store_product"
@@ -53,9 +56,18 @@ class ProductPage(HTMLParser):
             return
         target = self.capture[1]
         raw = "".join(self.chunks)
-        value = clean(raw) if target not in ("json", "store_product") else ""
+        value = clean(raw) if target not in ("json", "store_product", "inertia") else ""
         self.capture = None
-        if target in ("json", "store_product"):
+        if target == "inertia":
+            try:
+                doc = json.loads(raw)
+            except (ValueError, RecursionError):
+                return
+            if isinstance(doc, dict) and doc.get("component") == "Catalog/Products/Show":
+                props = doc.get("props")
+                if isinstance(props, dict) and isinstance(props.get("summary"), dict):
+                    self.inertia_summary = props["summary"]
+        elif target in ("json", "store_product"):
             try:
                 documents = self.documents if target == "json" else self.store_products
                 documents.append(json.loads(raw))
@@ -115,6 +127,20 @@ def extract(html, url, *, selection=None):
     # Match the current product and selected variant before using an embedded SKU.
     page_url = urlsplit(url)
     slug = page_url.path.rstrip("/").rsplit("/", 1)[-1]
+    if (page_url.hostname in ("seclock.com", "www.seclock.com") and
+            page_url.path.startswith("/catalog/products/") and page.inertia_summary and
+            clean(page.inertia_summary.get("slug")).casefold() == unquote(slug).casefold()):
+        summary = page.inertia_summary
+        descriptions = summary.get("descriptions")
+        entries = descriptions.get("product-description") if isinstance(descriptions, dict) else None
+        description = next((clean(row.get("short")) or clean(row.get("long"))
+                            for row in entries if isinstance(row, dict) and (row.get("short") or row.get("long"))),
+                           "") if isinstance(entries, list) else ""
+        vendor = summary.get("vendor")
+        brand_name = clean(vendor.get("display_name")) if isinstance(vendor, dict) else ""
+        product = {**product, "sku": clean(summary.get("sku")) or product.get("sku"),
+                   "brand": brand_name or product.get("brand"),
+                   "description": description or product.get("description") or summary.get("product_line")}
     stores = [s for s in page.store_products if isinstance(s, dict) and s.get("handle") == slug
               and isinstance(s.get("variants"), list) and s["variants"]]
     if len(stores) == 1:
