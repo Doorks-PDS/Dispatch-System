@@ -18,7 +18,7 @@ def check(base,chrome,_):
         page=context.new_page()
         page.goto(base+'/ui')
         page.locator('#navReceptionist').evaluate('b=>b.click()')
-        page.get_by_role('button',name='Reception (1)',exact=True).click()
+        page.get_by_role('button',name='Estimates (1)',exact=True).click()
         page.get_by_role('button',name='FW: Glass door quote',exact=False).click()
         expect(page.get_by_label('Reply email')).to_have_value('mario@example.test')
         page.get_by_role('button',name='Approve sales lead').click()
@@ -28,9 +28,9 @@ def check(base,chrome,_):
         doc=api.post(base+'/documents/estimate',data=dict(job_id=case['job_id'],customer=case['customer'],address=case['address'],work='Review glass door closer.',items=[dict(description='Test closer',qty=1,rate=100)]))
         assert doc.ok,doc.text()
         name=doc.json()['doc']['filename']
-        page.get_by_role('button',name='Draft reply',exact=True).click()
+        page.locator('.drawer').last.get_by_role('button',name='Draft reply',exact=True).click()
         expect(page.get_by_label('To',exact=True)).to_have_value('mario@example.test')
-        assert set(page.get_by_label('CC',exact=True).input_value().split('; '))=={'documentqa@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'}
+        assert set(page.get_by_label('CC',exact=True).input_value().split('; '))=={'documentqa@example.test','reception@prioritydoors.com'}
         page.get_by_label('Saved estimate').select_option(name)
         page.get_by_role('button',name='Attach selected estimate').click()
         expect(page.get_by_text('Attached: '+name,exact=True)).to_be_visible()

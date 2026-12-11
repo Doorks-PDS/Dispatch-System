@@ -352,12 +352,9 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
     if not to_list and not allow_empty:
         raise HTTPException(422, 'At least one To recipient is required')
     archive = 'estimates@prioritydoors.com' if kind == 'estimate' else 'invoice@prioritydoors.com'
-    if archive not in {x.casefold() for x in cc_list}: cc_list.append(archive)
-    if approving:
-        from app.services.moses_email_transport import merged_cc
-        cc_list=merged_cc(to_list,cc_list,routing.OFFICE)
-    else:
-        cc_list = routing.copies(request, to_list, cc_list)
+    from app.services.moses_email_transport import merged_cc
+    defaults = () if 'cc' in recipients else (archive, routing.staff_email(request))
+    cc_list = merged_cc(to_list, cc_list, defaults)
     if len(to_list) + len(cc_list) > 12:
         raise HTTPException(422, 'Too many To/CC recipients')
     if getattr(request.state, 'auth_role', None) == 'tech':
@@ -767,11 +764,9 @@ def decide(request, proposal_id, approve):
         message = {'from': snap['from'],
                    'to': (snap['to_recipients'][0] if len(snap.get('to_recipients') or []) == 1
                           else snap.get('to_recipients') or snap['to']),
-                   'cc': (snap['cc_recipients'][0] if len(snap.get('cc_recipients') or []) == 1
-                          else snap.get('cc_recipients') or []), 'reply_to': snap['reply_to'],
+                   'cc': list(snap.get('cc_recipients') or []), 'reply_to': snap['reply_to'],
                    'subject': snap['subject'],
                    'text': snap['text']}
-        message['cc']=routing.copies(request,snap.get('to_recipients') or [snap['to']],snap['cc_recipients'])
         row['submitted_cc']=message['cc']
         key = hashlib.sha256((row['id'] + row['fingerprint']).encode()).hexdigest()
         try:

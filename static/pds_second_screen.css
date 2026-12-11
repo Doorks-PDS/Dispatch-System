@@ -48,3 +48,21 @@ html:not(.pds-secondary) body[data-platform=pds] :is(.second-screen,.overlay:has
 .pds-ap-filters label{display:grid;gap:3px;font-size:.8rem;font-weight:600;max-width:100%}
 .pds-ap-filters select.input,.pds-ap-filters input.input{width:auto;max-width:100%;min-width:8rem}
 .pds-ap-filters [hidden]{display:none!important}
+
+/* Keep the office header in the viewport while the active panel owns scrolling. */
+html:not(.pds-secondary) body[data-platform=pds]{min-height:100%;height:auto}
+html:not(.pds-secondary):has(body[data-platform=pds].second-active),
+html:has(body[data-platform=pds] .overlay > .drawer),
+html:has(body[data-platform=pds] #upoEditor.pds-compact-po:not([hidden])){
+  overflow-y:hidden;
+  overscroll-behavior-y:none;
+}
+body[data-platform=pds] .drawer-bd,
+body[data-platform=pds] #upoEditor.pds-compact-po{
+  overscroll-behavior-y:contain;
+  min-height:0;
+}
+html:not(.pds-secondary) body[data-platform=pds] #upoEditor.pds-compact-po:not([hidden]){
+  top:var(--pds-header-height,0px)!important;
+  max-height:calc(100dvh - var(--pds-header-height,0px));
+}

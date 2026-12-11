@@ -27,7 +27,7 @@ def test_review_role_rules_draft_and_duplicates(ctx):
     r=row(req)
     assert row(req)['id']==r['id']
     saved=decide(req,r,'Draft reply',note='Private instruction',sender_rule=True)
-    assert 'Thank you' in mail.load(req,saved['reply_id'])['body'] and 'Private instruction' not in mail.load(req,saved['reply_id'])['body']
+    assert 'Thanks for letting us know' in mail.load(req,saved['reply_id'])['body'] and 'Private instruction' not in mail.load(req,saved['reply_id'])['body']
     assert row(req,'second')['acceptance']
     with pytest.raises(HTTPException) as stale:decide(req,r,'Approve job')
     assert stale.value.status_code==409
@@ -76,7 +76,7 @@ def test_routed_delivery(ctx,monkeypatch):
     ("Attached supplier invoice #123","Supplier bill","Accounting"),
     ("When will invoice #123 be paid?","Payment inquiry","Accounting"),
     ("Repair our broken door","Service request","Reception"),
-    ("Please quote a closer","Estimate request","Reception"),
+    ("Please quote a closer","Estimate request","Estimates"),
 ])
 def test_unified_mailbox(ctx,monkeypatch,subject,kind,lane):
     req,_=ctx

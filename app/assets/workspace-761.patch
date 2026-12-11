@@ -1,0 +1,67 @@
+diff --git a/static/app.js b/static/app.js
+index d9c7cfa8..ca70f0a4 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -7094 +7094 @@
+-      dateRow.querySelector("#ef_date").value = String(f.date || f.created_at || new Date().toISOString()).slice(0, 10);
++      dateRow.querySelector("#ef_date").value = String(f.date || f.form_date || f.created_at || new Date().toISOString()).slice(0, 10);
+@@ -7358 +7358,3 @@
+-          next.date = card.querySelector("#ef_date")?.value || next.date || new Date().toISOString().slice(0,10);
++          next.date = card.querySelector("#ef_date").value;
++          if (!next.date) { alert("Enter the work date."); return; }
++          if ("form_date" in next) next.form_date = next.date;
+@@ -7410 +7412,3 @@
+-            const {attachments, ...fields} = next;
++            const fields = Object.fromEntries(Object.entries(next).filter(([key,value]) =>
++              key !== 'attachments' && JSON.stringify(value) !== JSON.stringify(f[key])));
++            if (stSel && stSel.value === (f.status_update || "Dispatch")) delete fields.status_update;
+@@ -7919 +7923 @@
+-      if (f.date || f.created_at) lines.push(`Date: ${formatFormDate(f.date || f.created_at)}`);
++      if (f.date || f.form_date || f.created_at) lines.push(`Date: ${formatFormDate(f.date || f.form_date || f.created_at)}`);
+@@ -18808,0 +18813,3 @@
++    if(activePlatform==='pds' && job?.id && !job.__docEdit && initialType==='estimate'){
++      job={...job,...await apiGetJob(job.id)};
++    }
+@@ -18821,0 +18829,5 @@
++      const savedForms = (current,legacy) => current?.length ? current : (legacy || []);
++      const jobFormsForDescriptions = [
++        ...savedForms(job?.completion_forms,job?.completionForms),
++        ...savedForms(job?.recommendation_forms,job?.recommendationForms).map(f=>({...f,form_kind:'recommendation'}))
++      ];
+@@ -18825,2 +18837 @@
+-          const forms=[...(job.completion_forms||[]),...(job.recommendation_forms||[])];
+-          const series=await window.PdsDocumentWorkspace.nextScope(job,forms,fetchJSON,ctx.scopeId);
++          const series=await window.PdsDocumentWorkspace.nextScope(job,jobFormsForDescriptions,fetchJSON,ctx.scopeId);
+@@ -18988 +18998,0 @@
+-      const jobFormsForDescriptions = [...(job?.completion_forms || []),...(job?.recommendation_forms || []).map(f=>({...f,form_kind:'recommendation'}))];
+@@ -19362 +19372 @@
+-            recommendation_forms: completionForms.filter(f => f && (f.ready_to_quote || f.parts_required || f.time_required)),
++            recommendation_forms: completionForms.filter(isRecommendationLikeForm),
+@@ -19401 +19411 @@
+-        showDescriptionStatus(text ? (result?.office_review||[]).join(' ') : "");
++        showDescriptionStatus((result?.office_review||[]).join(' '));
+@@ -19488 +19498 @@
+-              recommendation_forms: completionForms.filter(f => f && (f.ready_to_quote || f.parts_required || f.time_required)),
++              recommendation_forms: completionForms.filter(isRecommendationLikeForm),
+@@ -19856,2 +19866,2 @@
+-        if(!scopeDraft && !ctx.helperPrefill?.autoFill && !ctx.helperPrefill?.scopeText && !ctx.spokenInvoice?.completed_work &&
+-           !invoiceSource && !dom.work.value.trim() && (jobFormsForDescriptions.length || docType==='estimate' && (job.job_notes || job.description)))
++        if(!ctx.helperPrefill?.autoFill && !ctx.spokenInvoice?.completed_work &&
++           !invoiceSource && (!dom.work.value.trim() || dom.work.value===workTemplates[docType]) && (jobFormsForDescriptions.length || docType==='estimate' && (job.job_notes || job.description)))
+@@ -19993,0 +20004,6 @@
++      if(ctx.onIntakeEstimateSaved && docType==='estimate'){
++        document.dispatchEvent(new Event('pds-job-work-changed'));
++        try{await ctx.onIntakeEstimateSaved(saved.filename||(saved.number?saved.number+'.pdf':''));}
++        catch(error){alert('Estimate saved. Reopen the request in Moses Center to continue the reply. '+(error.message||error));}
++        return;
++      }
+@@ -20036,0 +20053,3 @@
++      }
++      if(ctx.onIntakeEstimateSaved){
++        generateButton.textContent='Save estimate and review reply';emailButton.hidden=true;
+@@ -20774 +20793 @@
+-      estimate:async (id,row)=>{
++      estimate:async (id,row,onIntakeEstimateSaved)=>{
+@@ -20778 +20797 @@
+-          intakeId:row.id,...(!job?{standaloneEstimate:{customer:row.customer,address:row.address,scope}}:{}),
++          intakeId:row.id,onIntakeEstimateSaved,...(!job?{standaloneEstimate:{customer:row.customer,address:row.address,scope}}:{}),

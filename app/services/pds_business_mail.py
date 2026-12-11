@@ -139,7 +139,6 @@ def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=No
     path = path_for(request, ident)
     to = _mailboxes(draft.to, field='To')
     cc = [x for x in _mailboxes(draft.cc, field='CC') if x.casefold() not in {y.casefold() for y in to}]
-    cc = routing.copies(request,to,cc)
     if any(ord(c) < 32 or ord(c) == 127 for c in draft.subject) or '\x00' in draft.body:
         raise HTTPException(422, 'Use a single-line subject and plain text message.')
     fields = dict(to=to, cc=cc, subject=draft.subject.strip(), body=draft.body.strip(),
@@ -159,9 +158,8 @@ def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=No
         if case_id or row.get('case_id'):
             fields['case_id'] = case_id or row['case_id']
             fields['reply_to'] = 'moses@prioritydoors.com'
-            approver = approver_address(request)
-            if approver and approver.casefold() not in {v.casefold() for v in cc+to}:
-                fields['cc'] = [*cc, approver]
+        else:
+            fields['cc'] = routing.copies(request, to, cc)
         if row['status'] != 'draft':
             raise HTTPException(409, 'This message has already been submitted or needs delivery review.')
         if all(row.get(k) == v for k, v in fields.items()):
@@ -190,9 +188,6 @@ def submit(request, ident, version):
         identity = settings(request)
         if row.get('case_id'):
             identity['reply_to'] = 'moses@prioritydoors.com'
-            approver = approver_address(request)
-            if not approver or approver.casefold() not in {v.casefold() for v in row['cc']+row['to']}:
-                raise HTTPException(409, 'Set the approving account email and save this reply again.')
         if any(row[k] != v for k, v in identity.items()):
             raise HTTPException(409, 'The sending identity changed. Save and review the message again.')
         transport.ready(row['from'])

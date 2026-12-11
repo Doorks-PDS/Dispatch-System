@@ -38,6 +38,6 @@ def test_approved_lead_estimate_and_provider_receipt(office,monkeypatch):
     for _ in range(2):
         assert mail.submit(req,draft['id'],draft['version'])['status']=='submitted'
     sent,=out
-    assert set(sent['cc'])=={'reviewer@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'} and sent['to']==['mario@example.test']
+    assert set(sent['cc'])=={'reviewer@example.test','estimates@prioritydoors.com','reception@prioritydoors.com'} and sent['to']==['mario@example.test']
     assert sent['reply_to']=='moses@prioritydoors.com' and doc['number'] in sent['text']
     assert base64.b64decode(sent['attachments'][0]['content'])==path.read_bytes()

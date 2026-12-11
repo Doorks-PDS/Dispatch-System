@@ -184,6 +184,7 @@ class CompletionCreate(BaseModel):
 
 
 class CompletionUpdate(CompletionCreate):
+    date: Optional[CalendarDate] = None
     parts_order: Optional[Dict[str, Any]] = None
 
 

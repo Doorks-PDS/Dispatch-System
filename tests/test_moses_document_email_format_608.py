@@ -138,7 +138,7 @@ def test_exact_office_copy_survives_preview_approval_and_real_transport(make_con
     assert sent['from'] == 'moses@prioritydoors.com'
     assert sent['reply_to'] == reply
     assert sent['to'] == ['customer@example.test']
-    assert set(sent['cc']) == {'officecopy@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'}
+    assert set(sent['cc']) == {'officecopy@example.test', 'estimates@prioritydoors.com' if kind=='estimate' else 'invoice@prioritydoors.com'}
     assert sent['attachments'][0]['filename'] == ctx.number + '.pdf'
     assert base64.b64decode(sent['attachments'][0]['content']) == original_pdf
     assert ctx.pdf.read_bytes() == original_pdf and ctx.doc == original_doc
@@ -233,7 +233,7 @@ def test_recipient_selection_keeps_reviewed_body_but_is_bound_to_approval(make_c
     assert proposal['content_fingerprint'] == preview['content_fingerprint']
     assert proposal['text'] == preview['text']
     assert proposal['to_recipients'] == ['first@example.test', 'second@example.test']
-    assert proposal['cc_recipients'] == ['copy@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com']
+    assert proposal['cc_recipients'] == ['copy@example.test']
     delivery.decide(ctx.request, proposal['id'], True)
     sent = json.loads(ctx.calls[0].data)
     assert sent['to'] == proposal['to_recipients'] and sent['cc'] == proposal['cc_recipients']

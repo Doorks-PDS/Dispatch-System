@@ -42,7 +42,7 @@ def message_text(raw, suffix):
             body = part.get_content() if part else ""
             if part and part.get_content_subtype() == "html":
                 body = html_text(body)
-            headers = [f"{k}: {msg[k]}" for k in ("From", "To", "Date", "Subject") if msg[k]]
+            headers = [f"{k}: {msg[k]}" for k in ("From", "To", "Cc", "Date", "Message-ID", "References", "Subject") if msg[k]]
         else:
             import olefile
             with olefile.OleFileIO(BytesIO(raw)) as msg:

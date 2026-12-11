@@ -52,7 +52,7 @@ def check(base, chrome, _):
         drawer.get_by_label('Message type').select_option('Question')
         drawer.get_by_role('button',name='Approve to Reception').click()
         expect(p.get_by_role('button',name='Reception (1)',exact=True)).to_have_attribute('aria-pressed','true')
-        p.get_by_role('button',name='Edit / assign',exact=True).click()
+        p.get_by_role('button',name='Routing and owner',exact=True).click()
         drawer=p.locator('.drawer').last
         drawer.get_by_placeholder('Type to find destination').fill('Accounting')
         drawer.get_by_role('button',name='Accounting',exact=True).click()

@@ -3,10 +3,13 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
+import os
 from pathlib import Path
 
-from app.services.pds_inquiry_reading import case_view
+from app.services.pds_inquiry_reading import case_view, forward
+from app.services.moses_email_transport import merged_cc
+from app.services import pds_mail_routing as routing
 from app.services import moses_pds_document_email as documents, moses_po_delivery as orders
 
 MESSAGE_ID = re.compile(r'<[^<>\s@]{1,240}@[^<>\s@]{1,240}>')
@@ -18,7 +21,45 @@ def envelope(email):
     ids = MESSAGE_ID.findall(str(email.get('message_id') or '')) or MESSAGE_ID.findall(headers.get('message-id', ''))
     refs = MESSAGE_ID.findall(headers.get('references', '')[-8000:] + ' ' + headers.get('in-reply-to', '')[-512:])
     return dict(mail_id=ids[0] if len(ids) == 1 else '', mail_refs=list(dict.fromkeys(refs))[-20:],
-                mail_to=email.get('to') or [], received_at=email.get('created_at') or '')
+                mail_to=email.get('to') or headers.get('to') or [], mail_cc=email.get('cc') or headers.get('cc') or [], received_at=email.get('created_at') or '')
+
+
+def forwarded_headers(original):
+    """Read only the original message's header block, before its body or older replies."""
+    headers = {}
+    key = ''
+    for line in original.lstrip('\r\n').splitlines():
+        line = re.sub(r'^\s*> ?', '', line)
+        match = re.match(r'^[ \t]*(To|Cc|Bcc|Sent|Date|Subject|Message-ID|References|In-Reply-To|Reply-To):[ \t]*(.*)$', line, re.I)
+        if match:
+            key = match[1].lower()
+            headers[key] = (headers.get(key, '') + ' ' + match[2]).strip()
+        elif line[:1] in (' ', '\t') and key and line.strip():
+            headers[key] += ' ' + line.strip()
+        else:
+            break
+    return {key: value for key,value in headers.items() if key in ('to','cc','message-id','references')}
+
+
+def reply_defaults(row, actor_email, *, estimate=False):
+    source, original, _ = forward(row.get('subject',''),row.get('body',''),row.get('sender',''))
+    if source:
+        headers = row.get('original_headers') or forwarded_headers(original)
+        fields = [headers.get('to', ''), headers.get('cc', '')]
+    else:
+        fields = []
+        for value in (row.get('mail_to'),row.get('mail_cc')):
+            fields.extend([value] if isinstance(value,str) else value or [])
+    # An Outlook display name may contain a comma. Only complete mailboxes can be copied.
+    from app.services.moses_delivery import _email
+    parsed = getaddresses([s.replace(';', ',') for s in fields if isinstance(s,str)])
+    blocked = {routing.MOSES, *routing.OFFICE, os.getenv('PDS_INBOUND_MOSES','').strip().casefold()}
+    participants = [address for _,address in parsed if _email(address) and address.casefold() not in blocked]
+    to = row.get('contact') or ''
+    department = 'estimates@prioritydoors.com' if estimate else 'reception@prioritydoors.com'
+    cc = merged_cc([to],participants,[department,actor_email])
+    subject = re.sub(r'^\s*(?:(?:re|fw|fwd)\s*:\s*)+', '',row.get('subject',''),flags=re.I)
+    return dict(to=to,cc=cc,subject=('Re: '+' '.join(subject.split()))[:180])
 
 
 def topic(subject):
@@ -49,6 +90,11 @@ def assign(db, row):
 
 def reply_headers(row, recipients):
     parent = row.get('mail_id', '')
+    source, original, _ = forward(row.get('subject',''),row.get('body',''),row.get('sender',''))
+    if source:
+        headers = row.get('original_headers') or forwarded_headers(original)
+        parent = headers.get('message-id','')
+        row = {**row,'sender':row.get('original_sender') or source['original_sender'],'mail_refs':MESSAGE_ID.findall(headers.get('references',''))}
     if not MESSAGE_ID.fullmatch(parent) or parseaddr(row['sender'])[1].casefold() not in {a.casefold() for a in recipients}:
         return {}
     refs = [r for r in row.get('mail_refs', []) if MESSAGE_ID.fullmatch(r)]

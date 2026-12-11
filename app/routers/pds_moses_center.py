@@ -79,7 +79,7 @@ def supplier_evidence(text):
 
 
 def destination(kind):
-    if kind in ('Estimate approval','Estimate correspondence'):return 'Estimates'
+    if kind in ('Estimate request','Estimate approval','Estimate correspondence'):return 'Estimates'
     if kind=='Invoice correspondence':return 'Invoices'
     if kind in ('Purchase order correspondence','Customer purchase order'):return 'Purchase orders'
     if kind in ('Shipment','Order confirmation'):
@@ -324,6 +324,9 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             fields['acceptance']=True
         row=dict(id=case_id,intake_read_version=1,**data.model_dump(),**fields,files=attachments,warnings=list(warnings),
                  state='Review',version=1,created=now(),history=[],job_id='',reply_id='')
+        if content is not data:
+            _, original, _ = reading.forward(content.subject,content.body,content.sender)
+            row['original_headers'] = pds_mail_threads.forwarded_headers(original)
         row.update(mail or {})
         row['thread_key']=pds_mail_threads.assign(db,row)
         row.setdefault('routing_pending',False)
@@ -402,7 +405,7 @@ def receive(req,event):
             warnings.append('Additional attachments are available in Outlook.')
     item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
                subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
-    mail=pds_mail_threads.envelope(email)
+    mail=pds_mail_threads.envelope({**email,'to':email.get('to') or meta.get('to'),'cc':email.get('cc') or meta.get('cc')})
     cc=reading.addresses(email.get('cc') or meta.get('cc'))
     mail['moses_cc']=bool(unified and unified in cc and unified not in reading.addresses(email.get('to') or meta.get('to')))
     return {'tracked':True,'id':store(req,item,ident,files,warnings,auto_route='Moses' in lanes,mail=mail)}
@@ -457,7 +460,9 @@ def index(req:Request):
         prepare_existing_inquiries(db)
         rows=[read_case(req,json.loads(r[0])) for r in db.execute('SELECT data FROM cases ORDER BY rowid DESC')]
     for row in rows:
-        row['my_reply'] = reply_summary(req,row)
+        summary = case_reply_summary(req,row)
+        row['reply_status'] = summary['status'] if summary else ''
+        row['my_reply'] = summary if str(row.get('reply_owner'))==str(req.state.auth_user['id']) else None
     return {'items':rows,'receiving_address':os.getenv('PDS_INBOUND_MOSES','').strip(),'configured':bool((os.getenv('PDS_INBOUND_MOSES') or (os.getenv('PDS_INBOUND_ACCOUNTING') and os.getenv('PDS_INBOUND_RECEPTION'))) and os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY'))}
 
 
@@ -493,12 +498,19 @@ def inbox_brief(req):
 def reply_summary(req,row):
     if row.get('reply_owner') != str(req.state.auth_user['id']) or not row.get('reply_id'):
         return None
-    try:
-        draft=pds_business_mail.load(req,row['reply_id'])
-    except HTTPException as exc:
-        if exc.status_code==404:return None
-        raise
-    return {key:draft.get(key) for key in ('id','status','subject')}
+    return case_reply_summary(req,row)
+
+
+def case_reply_summary(req,row):
+    ident,owner=row.get('reply_id'),row.get('reply_owner')
+    if not owner or not re.fullmatch('[a-f0-9]{32}',ident or ''):
+        return None
+    path=Path(req.app.state.data_dir)/'pds_business_mail'/hashlib.sha256(str(owner).encode()).hexdigest()/(ident+'.json')
+    if not path.is_file():
+        return None
+    draft=json.loads(path.read_text())
+    if draft.get('case_id')==row['id']:
+        return {key:draft.get(key) for key in ('id','status','subject')}
 
 
 def missing_details(row):
@@ -511,27 +523,30 @@ def missing_details(row):
     return [label for key, label in required if not str(row.get(key) or '').strip()]
 
 
-def suggested_reply(row):
+def suggested_reply(row, req=None):
     kind=row['kind']
     message={
-        'Customer purchase order': 'Thank you for sending the purchase order. Our office will review it and follow up if we need any further information.',
+        'Customer purchase order': 'Thanks for sending the PO. We’ll check it against the job and get back to you if anything needs a closer look.',
         'Service request': 'Thank you for your service request. Our office will review the work and follow up with the next steps.',
-        'Estimate request': 'Thank you for requesting an estimate. Our office will review the scope and follow up with pricing or any questions.',
+        'Estimate request': 'Thanks for the details. We’ll put together an estimate and let you know if we need anything else.',
         'Estimate approval': 'Thank you for your approval. Our office will check the estimate details and follow up about scheduling.',
-        'Estimate correspondence': 'Thank you for following up on the estimate. Our office will review your message and get back to you.',
+        'Estimate correspondence': 'Thanks for following up. Let me check the estimate and get back to you.',
         'Invoice correspondence': 'Thank you for contacting us about the invoice. Our accounting team will review your message and follow up.',
         'Purchase order correspondence': 'Thanks for checking in. We’ll review the purchase order and get back to you.',
         'Supplier bill': 'Thank you for sending the bill. Our accounting team will review it and contact you if we need additional information.',
         'Payment inquiry': 'Thank you for checking in. Our accounting team will review your question and follow up.',
         'Shipment': 'Thank you for the shipping update. Our office will review the details against the purchase order.',
         'Order confirmation': 'Thank you for the order confirmation. Our office will review it against the purchase order.',
-    }.get(kind,'Thank you for your message. Our office will review your request and follow up.')
+    }.get(kind,'Thanks for reaching out. Let me check on this and get back to you.')
     if row.get('job_number'):
         message=f"Thank you for your request. We have recorded it under job {row['job_number']}. Our office will follow up with the next steps."
     if kind=='Estimate approval' and row.get('job_number'):
         message=f"Thank you for approving the estimate. We have recorded your approval on job {row['job_number']}. Our office will be in touch about the next steps."
     if kind=='Customer purchase order' and row.get('job_number') and row.get('po_number'):
         message=f"Thank you for sending purchase order {row['po_number']}. We have linked it to job {row['job_number']}."
+    if kind == 'Service request':
+        from app.services.pds_dispatch_reply import service_reply
+        message = service_reply(req,row)
     missing = missing_details(row)
     if missing:
         details = ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
@@ -713,7 +728,8 @@ def review(req:Request,ident:str,payload:Decision):
             if row['reply_id'] and row.get('reply_owner')!=actor['id']:
                 raise HTTPException(409,'Another reviewer already owns the reply for this ticket.')
             if not row['reply_id']:
-                draft=pds_business_mail.Draft(to=row['contact'],subject=(row['subject'] if re.match(r'^re\s*:',row['subject'],re.I) else 'Re: '+row['subject'])[:180],body=suggested_reply(row))
+                defaults=pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req))
+                draft=pds_business_mail.Draft(**{**defaults,'cc':';'.join(defaults['cc'])},body=suggested_reply(row,req))
                 row['reply_owner']=actor['id']
                 row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft,case_id=ident)['id']
         elif action in ('Reopen','Resolve','Deny'):
@@ -735,6 +751,15 @@ def case_estimates(req,ident):
           and ((row.get('job_id') and row['job_id']==d.get('job_id'))
                or str(d.get('save_key','')).startswith(ident+'-'))]
     return row,docs
+
+
+@router.get('/cases/{ident}/reply-defaults')
+def original_recipients(req:Request,ident:str):
+    row,_=case_estimates(req,ident)
+    if not row.get('reply_id') or row.get('reply_owner')!=str(admin(req)['id']):
+        raise HTTPException(403,'Open your own reply to review its recipients.')
+    draft=pds_business_mail.load(req,row['reply_id'])
+    return pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req),estimate=bool(draft.get('estimate_file')))
 
 
 @router.get('/cases/{ident}/estimates')
@@ -899,10 +924,13 @@ def attach_estimate(req:Request,ident:str,payload:AttachEstimate):
         previous=draft['estimate_file'][:-4]
         subject=subject.replace(previous,number)
         body=body.replace('“Approved '+previous+'”','“Approved '+number+'”')
-    if number.casefold() not in subject.casefold():subject=f'Estimate {number} · '+subject[:140]
     if 'To approve this estimate' not in body:body+=f'\n\nTo approve this estimate, reply “Approved {number}”.'
+    cc=draft['cc']
+    if not draft.get('estimate_file'):
+        from app.services.moses_email_transport import merged_cc
+        cc=merged_cc(draft['to'],cc,['estimates@prioritydoors.com'])
     return pds_business_mail.save(req,draft['id'],pds_business_mail.Draft(version=payload.version,
-        to=';'.join(draft['to']),cc=';'.join(draft['cc']),subject=subject,body=signed_text(body, 'estimate'),attachment_ids=[item['id']]),
+        to=';'.join(draft['to']),cc=';'.join(cc),subject=subject,body=signed_text(body, 'estimate'),attachment_ids=[item['id']]),
         estimate_file=payload.filename)
 
 

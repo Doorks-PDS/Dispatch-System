@@ -31,7 +31,7 @@ def test_review_signed_estimate_reply_before_open_work(ctx,monkeypatch,linked):
     monkeypatch.setattr('app.services.moses_email_transport.send_resend_attachment',lambda *_args,**_kwargs:'fake-id')
     proposal=delivery.propose(req,'estimate',num,{'to':'buyer@example.test'})['proposal']
     assert proposal['from']==proposal['reply_to']==routing.MOSES
-    assert set(proposal['cc_recipients'])==set(routing.OFFICE)|{'office@example.test'}
+    assert set(proposal['cc_recipients'])=={'estimates@prioritydoors.com','office@example.test'}
     assert 'Approved '+num in proposal['text']
     assert delivery.decide(req,proposal['id'],True)['sent']
     row=received(req,num,'buyer@example.test')

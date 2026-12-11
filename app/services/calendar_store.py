@@ -1565,8 +1565,14 @@ class CalendarStore:
                 if payload.get("technician_id"):
                     f["technician_id"] = payload["technician_id"]
                 previously_timed = bool(f.get("time_in") and f.get("time_out"))
-                if "form_date" in payload and "date" not in payload:
-                    payload["date"] = payload.get("form_date")
+                if "date" in payload or "form_date" in payload:
+                    day = str(payload.get("date", payload.get("form_date")) or "").strip()
+                    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                        raise ValueError("Enter a valid work date.")
+                    datetime.strptime(day, "%Y-%m-%d")
+                    payload = {**payload, "date": day}
+                    if "form_date" in f:
+                        f["form_date"] = day
 
                 for k in [
                     "date",
@@ -1615,7 +1621,8 @@ class CalendarStore:
 
                 old_status = str(j.get("status") or "")
 
-                if (not payload.get("status_update") and j.get("kind") == "sales_lead" and old_status in {"Sales Lead", "Dispatch", "Scheduled"}
+                if ({"recommendations", "parts_required", "time_required", "ready_to_quote"}.intersection(payload)
+                        and not payload.get("status_update") and j.get("kind") == "sales_lead" and old_status in {"Sales Lead", "Dispatch", "Scheduled"}
                     and (bool(f.get("ready_to_quote")) or str(f.get("recommendations") or "").strip()
                          or str(f.get("parts_required") or "").strip()
                          or str(f.get("time_required") or "").strip())):
