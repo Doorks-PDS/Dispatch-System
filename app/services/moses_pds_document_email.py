@@ -343,7 +343,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
         raise HTTPException(422, 'Invalid recipient selection')
     recipients = recipients or {}
     to_list = _mailboxes(recipients.get('to', default_to), field='To')
-    default_cc = _mailboxes(mail['cc'], field='CC')
+    default_cc = [] if kind == 'invoice' else _mailboxes(mail['cc'], field='CC')
     saved_cc = []
     if kind == 'invoice' and not job.get('invoice_email'):
         # A site-specific billing override replaces the company billing audience.
@@ -355,7 +355,7 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
     from app.services.moses_email_transport import merged_cc
     # The review screen lists this archive separately from editable additional CCs.
     # Only suggest the employee on initial preview. Preserve the reviewed audience after edits.
-    defaults = (archive,) if 'cc' in recipients else (archive, routing.staff_email(request))
+    defaults = (archive,) if kind == 'invoice' or 'cc' in recipients else (archive, routing.staff_email(request))
     cc_list = merged_cc(to_list, cc_list, defaults)
     if len(to_list) + len(cc_list) > 12:
         raise HTTPException(422, 'Too many To/CC recipients')
@@ -549,6 +549,8 @@ def review_queue(request):
 
 def propose(request, kind, number, recipients=None, *, service_note=""):
     snap = _snapshot(request, kind, number, recipients, **({"service_note":service_note} if service_note else {}))
+    from app.services.pds_center_delivery import import_previous
+    import_previous(request)
     path = _file(request)
     with _locked(path):
         rows = _load(path)
@@ -914,6 +916,8 @@ def history(request, kind, number):
     prefix = KINDS.get(kind)
     if not prefix or not re.fullmatch(prefix + r'[0-9]{5,}', number or '', re.I):
         raise HTTPException(422, 'Use an exact saved estimate or invoice number')
+    from app.services.pds_center_delivery import import_previous
+    import_previous(request)
     path = _file(request)
     with _locked(path):
         rows = [r for r in _load(path)

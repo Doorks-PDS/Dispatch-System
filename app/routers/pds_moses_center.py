@@ -27,7 +27,7 @@ from app.services.pds_inquiry_reading import email_request_text
 from app.services import moses_resend_events, pds_business_mail, pds_mail_threads, pds_inquiry_reading as reading
 
 router=APIRouter(prefix='/pds-moses-center')
-Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
+Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Invoice receipt confirmation','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
 Lane=Literal['Reception','Accounting','Parts & shipping','Estimates','Invoices','Purchase orders']
 LIMIT=8*1024*1024
 
@@ -97,7 +97,7 @@ def supplier_evidence(text):
 
 def destination(kind):
     if kind in ('Estimate request','Estimate approval','Estimate correspondence'):return 'Estimates'
-    if kind=='Invoice correspondence':return 'Invoices'
+    if kind in ('Invoice correspondence','Invoice receipt confirmation'):return 'Invoices'
     if kind in ('Purchase order correspondence','Customer purchase order'):return 'Purchase orders'
     if kind in ('Shipment','Order confirmation'):
         return 'Parts & shipping'
@@ -171,6 +171,8 @@ def classify(data,extracted,files=()):
                     or re.search(r'\b(?:our|attached|enclosed|issuing)\s+(?:is\s+|please find\s+)?(?:our |the |a )?(?:purchase order|PO)\b',clean,re.I))
     if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
         kind='Spam'
+    elif reading.invoice_confirmation(data.subject,data.body,data.sender,files):
+        kind='Invoice receipt confirmation'
     elif quote_request:
         kind='Estimate request'
     elif re.search(r'\b(?:remittance|payment (?:status|confirmation|advice)|proof of payment|when (?:is|was|will).*?(?:due|paid)|past due reminder)\b',content,re.I):
@@ -202,7 +204,7 @@ def classify(data,extracted,files=()):
     from app.services.pds_estimate_replies import reference
     number,approved=reference(data.subject,data.body)
     is_reply=bool(re.match(r'(?i)^\s*(?:(?:fw|fwd)\s*:\s*)*re\s*:',data.subject))
-    if kind!='Spam' and not (link_po and kind=='Customer purchase order'):
+    if kind not in ('Spam','Invoice receipt confirmation') and not (link_po and kind=='Customer purchase order'):
         # A question about shipping or an invoice line stays with the numbered
         # document even when the quoted outgoing text mentions other paperwork.
         question=bool('?' in clean or re.search(r'\b(?:question|clarify|could you|can you|what|which|why)\b',clean,re.I))
@@ -372,6 +374,9 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             proposed = destination(fields['kind'])
             data = data.model_copy(update={'lane': 'Reception' if proposed=='Spam' else proposed})
             fields['routing_pending'] = True
+        if fields['kind']=='Invoice receipt confirmation':
+            data=data.model_copy(update={'lane':'Invoices'})
+            fields['routing_pending']=False
         fields['due_date']=iso_date(fields['due_date'])
         fields['bill_date']=iso_date(first(r'\binvoice date\s*:?\s*([\d/-]+)',data.body+'\n'+'\n'.join(text)))
         fields['sender_rule']=bool(db.execute('SELECT 1 FROM acceptance_rules WHERE sender=?',(parseaddr(data.sender)[1].casefold(),)).fetchone())
@@ -484,6 +489,18 @@ def manual(req:Request,payload:Input):
 
 
 def prepare_existing_inquiries(db):
+    db.execute("CREATE TABLE IF NOT EXISTS intake_updates (name TEXT PRIMARY KEY)")
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='invoice-confirmations-v1'").fetchone():
+        entries=db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review'
+            AND json_extract(data,'$.kind') IN ('Supplier bill','Invoice correspondence','Payment inquiry','Question')
+            AND COALESCE(json_extract(data,'$.owner'),'')='' AND COALESCE(json_extract(data,'$.reply_id'),'')=''
+            AND COALESCE(json_array_length(data,'$.history'),0)=0""").fetchall()
+        for ident,raw in entries:
+            row=json.loads(raw)
+            if reading.invoice_confirmation(row['subject'],row['body'],row['sender'],[f['name'] for f in row.get('files',[])]):
+                row.update(kind='Invoice receipt confirmation',lane='Invoices',routing_pending=False,version=row['version']+1)
+                db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('invoice-confirmations-v1')")
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
     if not os.getenv('PDS_INBOUND_MOSES') or any(os.getenv('PDS_INBOUND_'+k) for k in ('ACCOUNTING','RECEPTION')):

@@ -21,7 +21,7 @@ from app.services.file_transaction import file_transaction, atomic_write_text
 from app.services.pds_document_activity import _linked_job
 from app.services.pds_quote_followup import has_scope
 from app.services.pds_lead_customer import account_candidate
-from app.services.pds_invoice_description import invoice_description
+from app.services.pds_invoice_description import COMPLETION_MARKER, invoice_description
 from app.services.pds_field_visits import service_day
 from app.services.pds_proposal_review import field_tool, paired_threshold_scope
 from app.services.pds_sick_leave import office_today
@@ -52,13 +52,26 @@ def snapshot(request):
         groups[job.get("status")].append(job)
     work = {r["id"]:r["review_documents"] for r in pds_job_pages.review_jobs(request, groups)}
     linked, deposits = defaultdict(list), defaultdict(list)
+    from app.services.pds_center_delivery import import_previous
+    import_previous(request)
     deliveries = mail._load(mail._file(request))
-    sent = {(r["snapshot"]["kind"],r["snapshot"]["number"]) for r in deliveries
-            if r.get("state")=="sent" and r.get("snapshot",{}).get("service_note")!=mail.PO_UPDATE_NOTE and r.get("snapshot",{}).get("kind") in ("invoice","estimate")}
-    for doc in request.app.state.documents_store.list_indexed_documents():
+    accepted = defaultdict(list)
+    for event in deliveries:
+        snap = event.get("snapshot", {})
+        if event.get("state") == "sent" and snap.get("kind") in ("invoice", "estimate") and snap.get("service_note") != mail.PO_UPDATE_NOTE:
+            accepted[snap["kind"],snap["number"]].append(event)
+    sent = {}
+    store = request.app.state.documents_store
+    for doc in store.list_indexed_documents():
         kind, number = doc.get("type"), doc.get("number")
         if kind not in ("estimate","invoice") or not number or (doc.get("platform") or "pds")!="pds":
             continue
+        events = accepted.get((kind,number), [])
+        if events:
+            from app.services.pds_center_delivery import current_receipt
+            event = current_receipt(store, doc, events)
+            if event:
+                sent[kind,number] = event
         parent = _linked_job(doc, [jobs[doc['job_id']]] if doc.get('job_id') in jobs else jobs.values())
         if parent and doc.get("invoice_purpose")=="materials_deposit":
             deposits[parent["id"]].append(number)
@@ -324,6 +337,15 @@ def rows(request, saved=False):
         deposit_numbers={number for numbers in deposits.values() for number in numbers}
         for doc in request.app.state.documents_store.list_indexed_documents():
             kind,number=doc.get("type"),doc.get("number")
+            event = sent.get((kind,number))
+            if event and (doc.get("platform") or "pds") == "pds" and (kind,number) not in represented:
+                result.append(dict(kind=kind,number=number,job_id=doc.get("job_id") or "",job_number=doc.get("job_number") or "",
+                    customer=doc.get("customer",""),address=doc.get("service_address",""),scope=doc.get("work",""),
+                    created_by_id=doc.get("created_by_id",""),prepared_by=doc.get("completed_by",""),
+                    sent_at=event.get("completed_at"),sent_via="Moses Center" if event.get("source")=="moses_center" else "Document email",
+                    bucket="Emailed",archive_only=True,email_ready=False,issues=[],parts=[],draft=False))
+                represented.add((kind,number))
+                continue
             if ((doc.get("platform") or "pds")!="pds" or kind not in ("estimate","invoice") or not number
                     or (kind,number) in sent or (kind,number) in represented or (kind,number) in linked_numbers
                     or (kind=="invoice" and number in deposit_numbers)):
@@ -373,7 +395,7 @@ def other_drafts(request):
 
 def locate(request, kind, job_id, number, revision, *, saved=False):
     row=next((r for r in rows(request,saved=saved) if (r["job_id"],r["kind"],r["number"])==(job_id,kind,number)),None)
-    if not row or row["revision"]!=revision:
+    if not row or row.get("revision")!=revision:
         raise HTTPException(409,"The draft, job or QuickBooks link changed. Refresh the board.")
     return row
 
@@ -593,7 +615,7 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
                 if remaining["deposit_number"]:
                     editor["work"]="Invoice Includes - Remaining work for estimate "+estimate_number+" (materials deposit "+remaining["deposit_number"]+")"
                 elif not editor.get("work"):
-                    editor["work"]="Invoice Includes - Work completed under estimate "+estimate_number+"\n\n***** JOB COMPLETE *****"
+                    editor["work"]="Invoice Includes - Work completed under estimate "+estimate_number+"\n\n"+COMPLETION_MARKER
                 # The confirmed estimate supplies the quantities and prices for this draft.
                 issues=blockers(editor)
         if source_key(queue.job_index(request)[job_id],kind)!=row["source"]:

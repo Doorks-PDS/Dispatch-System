@@ -41,3 +41,7 @@ def test_approved_lead_estimate_and_provider_receipt(office,monkeypatch):
     assert set(sent['cc'])=={'reviewer@example.test','estimates@prioritydoors.com','reception@prioritydoors.com'} and sent['to']==['mario@example.test']
     assert sent['reply_to']=='moses@prioritydoors.com' and doc['number'] in sent['text']
     assert base64.b64decode(sent['attachments'][0]['content'])==path.read_bytes()
+    from app.services import moses_pds_document_email as delivery
+    receipt, = delivery.history(req,'estimate',doc['number'])
+    assert receipt['sent'] and receipt['provider_message_id'] and receipt['job_id']==ticket['job_id']
+    assert req.app.state.calendar_store.get_job(ticket['job_id'])['status']=='Quote Sent'

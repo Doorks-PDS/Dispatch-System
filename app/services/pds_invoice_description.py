@@ -360,7 +360,7 @@ def invoice_source(data: dict, reviewed: dict | None = None) -> dict:
     return {'document_type': 'invoice', 'openings': records}
 
 
-COMPLETION_MARKER = '***** JOB COMPLETE *****'
+COMPLETION_MARKER = '    ***** JOB COMPLETE *****'
 _FINISHED = {'complete/quote', 'complete / quote', 'complete', 'completed', 'done', 'to be invoiced', 'invoiced'}
 _UNFINISHED = re.compile(r"\b(?:job (?:is |was )?(?:not complete|incomplete)|further work (?:is )?(?:needed|required)|(?:must|need to|will) return to (?:finish|complete)|still (?:inoperative|not working|does not close))\b", re.I)
 
@@ -377,7 +377,7 @@ def _job_complete(data: dict) -> bool:
     notes = '\n'.join(_first(form, _NOTE_KEYS) for form in latest)
     if _UNFINISHED.search(notes):
         return False
-    states = {_text(form.get('status_update')).casefold() for form in latest} - {''}
+    states = {_text(form.get('status_update') or form.get('statusUpdate') or form.get('status')).casefold() for form in latest} - {''}
     if states and not states.issubset(_FINISHED):
         return False
     return bool(status in _FINISHED or states or re.search(

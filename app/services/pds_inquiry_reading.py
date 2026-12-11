@@ -75,6 +75,33 @@ def forward(subject,body,sender):
             'original_sender':f'{name} <{addr}>' if name and addr else addr},original,cover
 
 
+def invoice_confirmation(subject, body, sender, files=()):
+    """Identify a customer's acknowledgment in the newest message, before quoted invoice text."""
+    source, original, _ = forward(subject,body,sender)
+    message = original if source else body
+    message = re.split(r'(?im)^\s*(?:>|from:|on .{3,250} wrote:|[- ]*(?:original message|forwarded message)[- ]*)',message,1)[0]
+    text = email_request_text(message)
+    # AP ticketing systems often put the invoice number below the help-desk signature.
+    reference = re.search(r'(?im)^[ \t]*(?:email|message|original) (?:reference|subject)[ \t]*:[ \t]*([^\r\n]+)',message)
+    evidence = '\n'.join((subject,text,reference[1] if reference else ''))
+    if not re.search(r'\binvoices?\b|\bJS\d{5,}\b', evidence, re.I):
+        return False
+    if re.search(r'\b(?:not received|not been received|unable to|could not|cannot|failed|rejected|undeliverable|delivery failure|correction required|action required|disput(?:e|ed)|past due|amount due|balance due|remittance advice|out of office)\b|\bplease\s+(?:pay|remit|resubmit|resend|correct|provide|revise|attach)\b|\b(?:our|attached) (?:bill|invoice)\b|\?', evidence, re.I):
+        return False
+    # A bill/statement attachment may require AP action even if the email also contains an acknowledgment.
+    if any(re.search(r'\.(?:pdf|xlsx?|docx?|csv|zip)$',str(name),re.I) for name in files):
+        return False
+    explicit = r"\b(?:we(?:'ve| have)?\s+(?:successfully\s+)?received\s+(?:your|the)\s+(?:submitted\s+)?invoice|(?:your|the) invoice(?:\s+#?\w*\d+)?\s+(?:(?:has|had) been|was|is)\s+(?:successfully\s+)?received|(?:acknowledg(?:e|ing)|confirm(?:ing)?|confirmation of)\s+(?:the\s+)?receipt of (?:your|the) (?:batch of )?invoices?|invoice (?:receipt confirmation|received|acknowledg(?:e)?ment))\b"
+    if re.search(explicit,evidence,re.I):
+        return True
+    auto = re.search(r'\b(?:automated|automatic|auto[ -]?reply|accounts payable|do[ -]?not[ -]?reply|no[ -]?reply)\b',evidence+' '+(source.get('original_sender','') if source else sender),re.I)
+    received = re.search(r"\b(?:we(?:'ve| have)? (?:successfully )?received (?:your|the) (?:e-?mail|message|submission|document)|(?:your|the) (?:e-?mail|message|submission|documents?) (?:has been|was|have been) received|thank you for (?:submitting|sending) your invoices?)\b",text,re.I)
+    ticket = (re.search(r'\baccounts payable\b',text,re.I)
+              and re.search(r'\b(?:service (?:ticket )?cent(?:er|re)|ticket (?:has been |was )?(?:opened|created))\b',evidence,re.I)
+              and re.search(r'\byour (?:request|ticket) (?:has been|was) received (?:and (?:successfully )?logged|for processing)\b',text,re.I))
+    return bool(ticket or (auto and received))
+
+
 def job_reference(text):
     jobs=set(JOB.findall(text))
     if jobs:

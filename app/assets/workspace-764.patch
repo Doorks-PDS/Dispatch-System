@@ -1,0 +1,12 @@
+diff --git a/static/app.js b/static/app.js
+index 6f4273b6..680f604e 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -20080 +20080 @@
+-    return String(sourceText || '').split(/\r?\n/).map((line) => {
++    const work=String(sourceText || '').split(/\r?\n/).map((line) => {
+@@ -20082 +20082 @@
+-      if (!v || /^please allow\b/i.test(v)) return '';
++      if (!v || /^\*+\s*JOB COMPLETE\s*\*+$/i.test(v) || /^please allow\b/i.test(v)) return '';
+@@ -20096,0 +20097 @@
++    return work?work+'\n\n    ***** JOB COMPLETE *****':'';

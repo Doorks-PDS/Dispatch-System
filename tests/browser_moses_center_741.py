@@ -27,6 +27,9 @@ def check(base, chrome, _):
         for url,data in [('login',dict(username='intakeqa',password=password)),('login-pin',dict(pin=pin))]:
             assert api.post(base+'/auth/'+url,data=data).ok
         assert api.post(base+'/pds-moses-center/unlock',data={'pin':center_pin}).ok
+        for subject,body in [('AP102 - A new ticket has been opened','Thank you for contacting the Accounts Payable Service Ticket Center. Your request has been received and logged successfully.\nEmail Reference: Invoice #JS00101'),
+                             ('Re: Invoice #JS00102','This email acknowledging the receipt of your batch of invoices was automatically generated.')]:
+            assert api.post(base+'/pds-moses-center/cases',data=dict(subject=subject,body=body,sender='ap@example.test')).ok
         p=ctx.new_page()
         p.set_default_timeout(6500)
         p.goto(base+'/ui')
@@ -36,6 +39,17 @@ def check(base, chrome, _):
         rail.get_by_role('button',name='Moses Inquiries (1)').click()
         expect(p.locator('#workspaceTitle')).to_have_text('Moses Center')
         expect(p.get_by_role('button',name='Inquiries (1)',exact=True)).to_have_attribute('aria-pressed','true')
+        p.get_by_role('button',name='Invoices (2)',exact=True).click()
+        p.get_by_role('button',name='Receipt confirmations (2)',exact=True).click()
+        expect(p.locator('.moses-inquiry-ticket')).to_have_count(2)
+        for width in (390,1280):
+            p.set_viewport_size({'width':width,'height':850})
+            layout=p.locator('.moses-queue-tiles').evaluate('(n)=>({content:n.scrollWidth,width:n.clientWidth,columns:getComputedStyle(n).gridTemplateColumns,viewport:innerWidth})')
+            assert layout['content']<=layout['width']+1,layout
+        p.set_viewport_size({'width':390,'height':844})
+        p.get_by_role('button',name='File in history').first.click()
+        expect(p.get_by_role('button',name='Receipt confirmations (1)',exact=True)).to_be_visible()
+        p.get_by_role('button',name='Inquiries (1)',exact=True).click()
         p.locator('.moses-case').filter(has_text='Test supplier bill 1001').click()
         expect(p.get_by_text('Bill 1001 · PO 00006')).to_be_visible()
         expect(p.get_by_role('button',name='Review bill & PO')).to_have_count(0)

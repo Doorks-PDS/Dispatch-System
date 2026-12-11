@@ -105,3 +105,29 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .moses-review-actions .moses-action-reply{color:#164e75;background:#e2f1fd;border-color:#8bb7d7}
 .moses-review-actions .btn:hover{filter:brightness(.95)}
 .moses-review-actions .btn:focus-visible{outline:3px solid #155f90;outline-offset:2px}
+
+.moses-intake[data-moses-inbox] nav{display:grid;gap:.6rem}
+.moses-queue-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:.45rem}
+.moses-queue-tile,.moses-inquiry-ticket{--queue-ink:#365d4e;--queue-wash:#e7f1eb}
+.moses-intake [data-queue="Inquiries"]{--queue-ink:#934415;--queue-wash:#fff0dd}
+.moses-intake [data-queue="Estimates"]{--queue-ink:#69498a;--queue-wash:#f2ebfa}
+.moses-intake [data-queue="Invoices"]{--queue-ink:#22674c;--queue-wash:#e5f4ea}
+.moses-intake [data-queue="My replies"],.moses-intake [data-queue="Reception"]{--queue-ink:#305d86;--queue-wash:#eaf2fa}
+.moses-intake [data-queue="Purchase orders"],.moses-intake [data-queue="Parts & shipping"]{--queue-ink:#795424;--queue-wash:#f8efde}
+.moses-intake [data-queue="Spam"],.moses-intake [data-queue="Trash"],.moses-intake [data-queue="History"]{--queue-ink:#515e67;--queue-wash:#eff2f4}
+.moses-intake nav .moses-queue-tile{display:flex;min-width:0;white-space:normal;gap:.45rem;align-items:center;text-align:left;padding:.55rem .65rem;min-height:50px;color:var(--queue-ink);border:1px solid #cbd8d1;border-radius:.65rem;background:white;cursor:pointer;font:inherit;font-size:.9rem}
+.moses-intake nav .moses-queue-tile[aria-pressed=true]{background:var(--queue-wash);border-color:var(--queue-ink);box-shadow:inset 3px 0 var(--queue-ink)}
+.moses-queue-tile strong{min-width:0;overflow-wrap:anywhere}
+.moses-queue-icon,.moses-queue-count,.moses-kind-tag{background:var(--queue-wash);color:var(--queue-ink);border-radius:.4rem}
+.moses-queue-icon{display:grid;place-items:center;width:1.65rem;height:1.65rem;flex:none}
+.moses-queue-count{margin-left:auto;min-width:1.35rem;text-align:center;padding:.13rem;font-variant-numeric:tabular-nums;font-weight:750}
+.moses-inbox-tools,.moses-invoice-filters,.moses-ticket-tags{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}
+.moses-inbox-tools{justify-content:flex-end}
+.moses-queue-title{margin:.45rem 0}
+.moses-invoice-filters .btn[aria-pressed=true]{color:white;background:#286044}
+.moses-inquiry-ticket .moses-case{padding:.8rem 1rem;border-left-color:var(--queue-ink);font-weight:700;overflow-wrap:anywhere}
+.moses-ticket-tags{margin-top:.4rem;font-size:.8rem;color:#506157}
+.moses-kind-tag{padding:.16rem .45rem}
+.moses-inquiry-ticket .moses-ticket-actions{padding:.45rem 1rem;border-top:1px solid #e1e9e4}
+.moses-queue-tile:focus-visible{outline:3px solid #236195;outline-offset:1px}
+@media(max-width:520px){.moses-queue-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.moses-inbox-tools{justify-content:flex-start}}

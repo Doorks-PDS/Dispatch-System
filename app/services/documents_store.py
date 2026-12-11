@@ -424,7 +424,9 @@ class DocumentsStore:
                 c.drawCentredString(page_w / 2, y, cont_title)
                 y -= 18
                 c.setFont("Helvetica", 10)
-            c.drawString(left, y, line[:180])
+            # Wrapping trims leading spaces. Indent the completion footer in the PDF itself.
+            indent = 18 if doc_type == "invoice" and line == "***** JOB COMPLETE *****" else 0
+            c.drawString(left + indent, y, line[:180])
             y -= line_h
 
         y -= 12

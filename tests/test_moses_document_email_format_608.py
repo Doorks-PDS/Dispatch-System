@@ -138,7 +138,7 @@ def test_exact_office_copy_survives_preview_approval_and_real_transport(make_con
     assert sent['from'] == 'moses@prioritydoors.com'
     assert sent['reply_to'] == reply
     assert sent['to'] == ['customer@example.test']
-    assert set(sent['cc']) == {'officecopy@example.test', 'estimates@prioritydoors.com' if kind=='estimate' else 'invoice@prioritydoors.com'}
+    assert set(sent['cc']) == ({'officecopy@example.test','estimates@prioritydoors.com'} if kind=='estimate' else {'invoice@prioritydoors.com'})
     assert sent['attachments'][0]['filename'] == ctx.number + '.pdf'
     assert base64.b64decode(sent['attachments'][0]['content']) == original_pdf
     assert ctx.pdf.read_bytes() == original_pdf and ctx.doc == original_doc

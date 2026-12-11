@@ -233,6 +233,15 @@ def submit(request, ident, version):
             raise HTTPException(502, 'Provider acceptance is uncertain. Check Resend before retrying this message.') from exc
         row.update(status='submitted', provider_id=receipt['provider_message_id'], sent_text=outgoing['text'])
         persist(path, row)
+        if row.get('case_id') and row.get('estimate_file'):
+            from app.services.pds_center_delivery import sync_accepted
+            try:
+                sync_accepted(request,row)
+            except Exception:
+                # The provider already accepted the message. Keep its receipt available for reconciliation.
+                import logging
+                logging.getLogger(__name__).exception('Accepted estimate needs document history sync')
+                (path.parent.parent/'.estimate-receipts-v1').unlink(missing_ok=True)
         if reminder:
             tracker.record_manual(request, row, 'Accepted')
         return row

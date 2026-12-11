@@ -15,7 +15,7 @@
   function draftCount(board,kind){
     if(!board)return null;
     const matches=r=>billable(r)&&(!kind||r.kind===kind);
-    return board.rows.filter(r=>matches(r)&&!r.upload_receipt?.uploaded&&(r.draft||r.number)).length+
+    return board.rows.filter(r=>matches(r)&&r.bucket!=='Emailed'&&!r.upload_receipt?.uploaded&&(r.draft||r.number)).length+
       (board.other_drafts||[]).filter(matches).length;
   }
   function confirmJobs(kind,rows,section){
@@ -111,9 +111,9 @@
     const lanes=el('div');
     lanes.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px';
     section.append(lanes);
-    for(const bucket of ['Ready to email','Ready to upload','Draft ready','Needs review','To prepare','Needs field notes','Set aside','Saved document','Marked uploaded','Marked emailed']){
+    for(const bucket of ['Ready to email','Ready to upload','Draft ready','Needs review','To prepare','Needs field notes','Set aside','Saved document','Marked uploaded','Marked emailed','Emailed']){
       const group=rows.filter(r=>(r.delivery_lane||r.bucket)===bucket);if(!group.length)continue;
-      const folded=['Saved document','Marked uploaded','Marked emailed'].includes(bucket);
+      const folded=['Saved document','Marked uploaded','Marked emailed','Emailed'].includes(bucket);
       const bin=el(folded?'details':'section',null,'moses-work-bin');
       const label=bucket==='Saved document'?'Saved documents':bucket;
       bin.append(el(folded?'summary':'h4',bucket.startsWith('Marked ')?label:label+' ('+group.length+')'));(bucket.startsWith('Ready to ')?lanes:section).append(bin);if(folded)bin.addEventListener('toggle',controls);
@@ -121,6 +121,14 @@
         const card=el('article',null,'moses-center-card billing-board-ticket');
         card.dataset.mosesSearch=[row.customer,row.job_number,row.number,row.address,row.scope,...row.issues].join(' ').toLowerCase();
         const title=el('header'),identity=[row.customer,row.job_number&&'#'+row.job_number].filter(Boolean).join(' · ');
+        if(bucket==='Emailed'){
+          const pdf=el('a',row.number,'moses-ticket-link');
+          pdf.href='/documents/download/'+encodeURIComponent(row.number+'.pdf')+'?inline=1';
+          pdf.target='_blank';pdf.rel='noopener';
+          title.append(el('strong',identity),pdf);
+          card.append(title,el('small',['Sent via '+row.sent_via,stamp(row.sent_at).replace(/^Updated /,'')].filter(Boolean).join(' · ')));
+          bin.append(card);continue;
+        }
         async function change(action){
           if(action==='refresh' && row.scope && !confirm('Replace this draft description with fresh wording from the field forms?'))return;
           if(action==='remove' && !confirm('Remove this set-aside working draft for '+row.customer+'?'))return;
