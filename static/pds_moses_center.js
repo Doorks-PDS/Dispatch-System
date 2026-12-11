@@ -1,5 +1,5 @@
 window.pdsMosesCenter=async function(host,fetchJSON,tools){
-  const base='/pds-moses-center', kinds=['Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam'];
+  const base='/pds-moses-center', kinds=['Customer purchase order','Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam'];
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
   const button=(label,fn,primary=false)=>{const b=el('button',label,primary?'btn btn-orange':'btn');b.type='button';b.onclick=fn;return b;};
   const post=(url,data)=>fetchJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -177,6 +177,49 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         }
         if(!r.routing_pending){
         add('Save review',()=>save('Save review'));
+        if(r.kind==='Customer purchase order'&&!r.job_id){
+          const group=el('section','','moses-po-link'),heading=el('h4','Apply customer purchase order');
+          const options=el('div','','moses-case-actions'),searchBox=el('div'),matches=el('div','','moses-po-matches');
+          box.insertBefore(group,actions);group.append(heading,options,searchBox);
+          const search=field(searchBox,'Find existing job');search.placeholder='Job #, customer, address or estimate #';
+          const chosen=el('p');searchBox.append(matches,chosen);
+          let mode='new',selected=null,sequence=0;
+          const fresh=button('New job',()=>switchMode('new')),existing=button('Existing job',()=>switchMode('existing'));
+          const approve=button('',async()=>{
+            const target=mode==='existing'?selected:null;
+            if(mode==='existing'&&!target)return;
+            group.inert=true;actions.inert=true;
+            try{
+              r=await post(base+'/cases/'+r.id+'/customer-po',{version:r.version,po_number:po.value,job_id:target?.id||'',
+                customer:customer.value,address:address.value,scope:scope.value,contact:contact.value,site_contact:siteContact.value,phone:phone.value,note:note.value});
+              await reload();tools.onChange?.();paint();
+            }catch(err){status.textContent=err.message;}finally{group.inert=false;actions.inert=false;}
+          },true);
+          options.append(fresh,existing);group.append(approve);
+          function update(){
+            searchBox.hidden=mode==='new';fresh.setAttribute('aria-pressed',String(mode==='new'));existing.setAttribute('aria-pressed',String(mode==='existing'));
+            approve.textContent=mode==='new'?'Approve PO and create job':'Approve PO link'+(selected?' to '+selected.job_number:'');
+            approve.disabled=!po.value.trim()||(mode==='existing'&&!selected);
+            chosen.textContent=selected?[selected.job_number,selected.customer,selected.address,selected.po_number&&'Current PO '+selected.po_number].filter(Boolean).join(' · '):'';
+          }
+          function switchMode(next){mode=next;update();if(next==='existing')search.focus();}
+          let timer;
+          search.oninput=()=>{
+            const id=++sequence,q=search.value.trim();clearTimeout(timer);matches.replaceChildren();selected=null;update();
+            if(q.length<2)return;
+            timer=setTimeout(async()=>{
+              try{
+                const data=await fetchJSON(base+'/po-jobs?q='+encodeURIComponent(q));
+                if(id!==sequence||!box.isConnected)return;
+                if(!data.items.length)matches.append(el('p','No matching jobs.'));
+                for(const j of data.items)matches.append(button([j.job_number,j.customer,j.address,j.estimate_number||j.sent_quote_number,j.status].filter(Boolean).join(' · '),()=>{
+                  selected=j;matches.replaceChildren();update();
+                }));
+              }catch(err){if(id===sequence)status.textContent=err.message;}
+            },180);
+          };
+          po.addEventListener('input',update);update();
+        }
         if(r.revision_filename)add('Open estimate revision',()=>tools.revision(r));
         if(['Service request','Estimate request'].includes(r.kind)&&!r.job_id){
           if(r.suggested_work)form.append(el('p','Suggested destination · '+r.suggested_work,'hint'));

@@ -1007,6 +1007,41 @@ class CalendarStore:
         return target
 
     @transactional
+    def apply_customer_po(self, case, target_id, number, actor, files):
+        from fastapi import HTTPException
+        data=self._load()
+        case_id=case['id']
+        previous=next((j for j in data['jobs'] if case_id in j.get('customer_po_cases',[])
+                       or j.get('reception_intake_id')=='center-'+case_id),None)
+        if previous and target_id and previous['id']!=target_id:
+            raise HTTPException(409,'This PO was already applied to a different job.')
+        job=previous or next((j for j in data['jobs'] if j['id']==target_id),None)
+        if target_id and (not job or not job.get('job_number') or (job.get('platform') or 'pds')!='pds'):
+            raise HTTPException(404,'Selected PDS job unavailable.')
+        if not job:
+            job=self.create_job(dict(kind='dispatch',status='Dispatch',pds_register=True,
+                customer=case['customer'],address=case['address'],description=case['scope'],job_notes=case['scope'],
+                office_notes=case.get('note',''),contact=case.get('site_contact',''),phone=case.get('phone',''),
+                email=case['contact'],po_number=number,created_by=actor['id'],created_by_name=actor.get('name','')),
+                intake_id='center-'+case_id,intake_digest=case_id)
+            data=self._load()
+            job=next(j for j in data['jobs'] if j['id']==job['id'])
+        existing=str(job.get('po_number') or '').strip()
+        if existing and existing.casefold()!=number.casefold():
+            raise HTTPException(409,'This job already has PO '+existing+'. Review the ticket before changing it.')
+        job['po_number']=existing or number
+        job['customer_po_confirmed']=True
+        linked=job.setdefault('customer_po_cases',[])
+        if case_id not in linked:linked.append(case_id)
+        editor={'last_modified_by':actor['id'],'last_modified_by_name':actor.get('name','')}
+        _touch_job(job,editor)
+        self._save(data)
+        names={a.get('filename') for a in job.get('attachments',[])}
+        missing=[f for f in files if f[0] not in names]
+        if missing:self.add_job_attachments(job['id'],missing,editor=editor)
+        return job
+
+    @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()

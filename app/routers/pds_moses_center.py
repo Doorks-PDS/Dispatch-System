@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from app.services import moses_resend_events, pds_business_mail
 
 router=APIRouter(prefix='/pds-moses-center')
-Kind=Literal['Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
+Kind=Literal['Customer purchase order','Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
 Lane=Literal['Reception','Accounting','Parts & shipping']
 LIMIT=8*1024*1024
 
@@ -131,6 +131,10 @@ def classify(data,extracted):
     quote_request=bool(re.search(r'\b(?:RFQ|request for (?:a |an )?(?:quotation|quote|estimate)|(?:quote|estimate|pricing) request)\b',data.subject,re.I) or
         re.search(r'\b(?:please|could you|can you|we need|looking for|please provide|please send|could we get|can I get)\s+(?:(?:send|give|provide|prepare)\s+)?(?:(?:us|me)\s+)?(?:an?\s+)?(?:quote|estimate|pricing|price)\b',clean,re.I))
 
+    po_title=r'\b(?:purchase order|customer PO|PO\s*(?:#|no\.|number|[-:]?\s*\d))'
+    po_message=bool(re.search(po_title,data.subject,re.I)
+                    or re.search(r'(?im)^\s*(?:customer )?purchase order(?:\s*(?:#|number|no\.|:|$))',extracted)
+                    or re.search(r'\b(?:our|attached|enclosed|issuing)\s+(?:is\s+|please find\s+)?(?:our |the |a )?(?:purchase order|PO)\b',clean,re.I))
     if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
         kind='Spam'
     elif quote_request:
@@ -149,6 +153,8 @@ def classify(data,extracted):
         kind='Shipment'
     elif re.search(r'\b(?:order (?:confirmation|acknowledg(?:e)?ment)|confirmed your order)\b',content,re.I):
         kind='Order confirmation'
+    elif po_message:
+        kind='Customer purchase order'
     elif data.lane=='Accounting' or re.search(r'\b(payment|remittance)\b',content,re.I):
         kind='Payment inquiry'
     elif re.search(r'\b(quote|estimate|proposal|pricing)\b',content,re.I):
@@ -401,6 +407,7 @@ def reply_summary(req,row):
 def suggested_reply(row):
     kind=row['kind']
     message={
+        'Customer purchase order': 'Thank you for sending the purchase order. Our office will review it and follow up if we need any further information.',
         'Service request': 'Thank you for your service request. Our office will review the work and follow up with the next steps.',
         'Estimate request': 'Thank you for requesting an estimate. Our office will review the scope and follow up with pricing or any questions.',
         'Supplier bill': 'Thank you for sending the bill. Our accounting team will review it and contact you if we need additional information.',
@@ -410,6 +417,8 @@ def suggested_reply(row):
     }.get(kind,'Thank you for your message. Our office will review your request and follow up.')
     if row.get('job_number'):
         message=f"Thank you for your request. We have recorded it under job {row['job_number']}. Our office will follow up with the next steps."
+    if kind=='Customer purchase order' and row.get('job_number') and row.get('po_number'):
+        message=f"Thank you for sending purchase order {row['po_number']}. We have linked it to job {row['job_number']}."
     return message+'\n\nMoses\nPriority Door Systems'
 
 
@@ -560,6 +569,61 @@ def case_estimates(req,ident):
 def estimates(req:Request,ident:str):
     _,docs=case_estimates(req,ident)
     return {'items':[{'filename':d['filename'],'number':d['number'],'customer':d.get('customer','')} for d in docs]}
+
+
+@router.get('/po-jobs')
+def search_po_jobs(req:Request,q:str=''):
+    admin(req)
+    query=q.strip().casefold()
+    if len(query)<2:return {'items':[]}
+    keys=('id','job_number','customer','address','estimate_number','sent_quote_number','po_number','status')
+    matches=[]
+    for job in req.app.state.calendar_store.list_jobs():
+        if (job.get('platform') or 'pds')!='pds' or not job.get('job_number'):continue
+        fields=[str(job.get(k) or '').casefold() for k in keys[1:-1]]
+        if all(term in ' '.join(fields) for term in query.split()):
+            matches.append((query not in fields,job))
+    matches.sort(key=lambda pair:pair[0])
+    return {'items':[{k:job.get(k,'') for k in keys} for _,job in matches[:30]]}
+
+
+class CustomerPO(BaseModel):
+    customer:str|None=Field(default=None,max_length=300)
+    address:str|None=Field(default=None,max_length=600)
+    scope:str|None=Field(default=None,max_length=8000)
+    contact:str|None=Field(default=None,max_length=320)
+    site_contact:str|None=Field(default=None,max_length=200)
+    phone:str|None=Field(default=None,max_length=100)
+    note:str|None=Field(default=None,max_length=2000)
+    version:int
+    po_number:str=Field(min_length=1,max_length=150)
+    job_id:str=Field(default='',max_length=150)
+
+
+@router.post('/cases/{ident}/customer-po')
+def approve_customer_po(req:Request,ident:str,payload:CustomerPO):
+    actor=admin(req)
+    number=payload.po_number.strip()
+    if not number:raise HTTPException(422,'Enter the customer PO number.')
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not found:raise HTTPException(404,'Inquiry unavailable.')
+        row=json.loads(found[0])
+        if row['version']!=payload.version or row['state']!='Review' or row.get('routing_pending') or row.get('job_id') or row['kind']!='Customer purchase order':
+            raise HTTPException(409,'Review the current customer PO ticket before linking.')
+        row.update(payload.model_dump(include={'customer','address','scope','contact','site_contact','phone','note'},exclude_none=True))
+        if not payload.job_id and not all(row[k].strip() for k in ('customer','address','scope')):
+            raise HTTPException(422,'Save the customer, jobsite and scope before creating a job.')
+        files=[]
+        for key,raw in db.execute('SELECT id,content FROM files WHERE case_id=?',(ident,)):
+            ext='pdf' if raw.startswith(b'%PDF') else 'png' if raw.startswith(b'\x89PNG') else 'jpg' if raw.startswith(b'\xff\xd8') else ''
+            if ext:files.append(('intake-'+key+'.'+ext,raw))
+        job=req.app.state.calendar_store.apply_customer_po(row,payload.job_id,number,actor,files)
+        row.update(state='Approved',po_number=number,job_id=job['id'],job_number=job['job_number'],version=row['version']+1)
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=f"Linked PO {number} to job {job['job_number']}"))
+        db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+        return row
 
 
 class AttachEstimate(BaseModel):
