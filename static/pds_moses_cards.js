@@ -186,7 +186,7 @@
       expand.href=scheduleUrl(card);
       const footer=reply.querySelector('.moses-schedule-link');
       if(footer)footer.href=expand.href;
-      status.textContent = '';
+      status.textContent = card.route_note || '';
       controls.replaceChildren();
       list.replaceChildren();orderPreview?.remove();orderPreview=null;drag=null;
       const week = card.mode === 'week';

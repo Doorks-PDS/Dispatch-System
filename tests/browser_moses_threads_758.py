@@ -46,6 +46,7 @@ def check(base, chrome, _):
         page.get_by_role('button',name='Approve to Purchase orders').first.click()
         page.get_by_role('button',name='Purchase orders (1)',exact=True).click()
         page.locator('.moses-case').click()
+        page.get_by_text('Original email',exact=True).click()
         thread = page.locator('.drawer').last.get_by_role('region',name='Email conversation')
         expect(thread.locator('.moses-mail')).to_have_count(3)
         expect(thread.get_by_text('Which loading dock should we use?',exact=True)).to_be_visible()

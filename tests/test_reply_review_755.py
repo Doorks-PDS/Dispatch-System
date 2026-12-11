@@ -11,6 +11,8 @@ from test_pds_conversation_615 import ctx
 
 def test_approved_lead_estimate_and_provider_receipt(office,monkeypatch):
     req,out=office
+    from app.services.crm_store import CRMStore
+    req.app.state.crm_store=CRMStore(req.app.state.project_root)
     req.state.auth_user['email']='reviewer@example.test'
     ticket=row(req,subject='Glass door quote',body='Please quote the closer at 25 Test Road.',sender='mario@example.test')
     ticket=decide(req,ticket,'Approve lead',kind=ticket['kind'],customer='Sample',address='25 Test Road')

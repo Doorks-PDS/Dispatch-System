@@ -72,7 +72,13 @@ def day_from(text):
         return ""
 
 
+# A request for the next visit can be paired with dictated field paperwork.
+NEXT_VISITS = re.compile(r"\b(?:what(?:['’]s| is) (?:my (?:next (?:job|stop|visit)|(?:remaining )?schedule)(?: look like)?|next (?:on my schedule|for me)|the rest of my (?:day|schedule))|what(?:'s| does) my schedule look like|(?:show|give) me (?:my (?:remaining )?schedule|the rest of my (?:day|schedule)))(?: (?:for )?today)?[?!. ]*$", re.I)
+
+
 def lookup_intent(text, previous=None):
+    if NEXT_VISITS.fullmatch(text.strip()):
+        return True
     if OTHER.search(text):
         return False
     if WEEK_VIEW.search(text) or RELATIVE_WEEK.search(text):
@@ -212,6 +218,8 @@ def choose(rows, text):
             stops = [r for r in candidates if r["visit_order"] == i]
             if stops and not re.search(r"\b(?:one|option|listed)\b", text, re.I):
                 return stops
+            if not stops and re.search(r"\b(?:first|second|third|fourth|fifth) (?:job|visit|stop)\b", text, re.I):
+                return candidates
             return candidates[i-1:i]
     pos = re.fullmatch(r"(?:option |#)?(\d{1,2})[.!?]*", text, re.I)
     if pos:
@@ -252,12 +260,26 @@ def schedule_card(request, anchor, mode, scope, rows=None, page=0):
         rows = visits(request, first.isoformat(), scope, last.isoformat(), calendar_only=True)
     page = max(0, min(page, max(0, len(rows)-1) // CARD_SIZE))
     offset = page * CARD_SIZE
+    route_note = ""
+    if mode == "day" and scope["person"] and rows:
+        active = [r for r in rows if r["status"].casefold() not in {"complete","completed","cancelled","canceled","invoiced","done","to be invoiced"}]
+        ordered = sorted((r for r in active if r["visit_order"] and not r["tentative"]),key=lambda r:r["visit_order"])
+        if not active:
+            route_note = "No remaining scheduled work."
+        elif ordered and (len(ordered)==1 or ordered[0]["visit_order"]!=ordered[1]["visit_order"]):
+            first_stop = ordered[0]
+            route_note = f"{first_stop['visit_label']} · {first_stop['customer']} · #{first_stop['job_number']}."
+        if any(not r["visit_order"] or r["tentative"] for r in active):
+            route_note = (route_note+" Visits without a confirmed stop number have a flexible order.").strip()
     return {"title":when, "day":first.isoformat(), "mode":mode, "person":scope["person"],
-            "total":len(rows), "page":page, "size":CARD_SIZE, "visits":rows[offset:offset+CARD_SIZE]}
+            "route_note":route_note, "total":len(rows), "page":page, "size":CARD_SIZE, "visits":rows[offset:offset+CARD_SIZE]}
 
 
 def lookup(request, text, previous=None):
     previous = previous or {}
+    if NEXT_VISITS.fullmatch(text.strip()):
+        text = "my schedule today"
+        previous = {}
     week = WEEK_VIEW.search(text)
     date_ref = day_from(text)
     anchor = relative_anchor(text)

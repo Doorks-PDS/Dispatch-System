@@ -15,15 +15,14 @@ def check(base,chrome,_):
         job=next(j for j in jobs if j['customer']=='Futuristics Machine')
         po=job.get('po_number') or 'EX-7100'
         assert api.post(base+'/pds-moses-center/manual',multipart=dict(lane='Reception',subject='Customer purchase order',
-            sender='buyer@example.test',body='Please proceed. Our purchase order # '+po)).ok
+            sender='buyer@example.test',body='Please proceed. Our purchase order # '+po+' for job '+job['job_number'])).ok
         page=ctx.new_page()
         page.goto(base+'/ui')
         page.locator('#navReceptionist').evaluate('b=>b.click()')
         page.get_by_role('button',name='Reception (1)',exact=True).click()
         page.locator('.moses-case').filter(has_text='Customer purchase order').click()
-        expect(page.get_by_role('button',name='New job',exact=True)).to_have_attribute('aria-pressed','true')
-        page.get_by_role('button',name='Existing job',exact=True).click()
-        page.get_by_label('Find existing job').fill(job['customer'])
+        expect(page.get_by_role('button',name='Existing job',exact=True)).to_have_attribute('aria-pressed','true')
+        expect(page.get_by_label('Find existing job')).to_have_value(job['job_number'])
         page.get_by_role('button',name=job['job_number']+' · '+job['customer'],exact=False).click()
         page.get_by_role('button',name='Approve PO link to '+job['job_number'],exact=True).click()
         expect(page.get_by_role('button',name='Open job '+job['job_number'],exact=True)).to_be_visible()

@@ -1858,10 +1858,12 @@ def _reviewed_chat(payload,request):
     if response := field_help(request, workspace, payload):
         return {"workspace":workspace,"answer":response,"matches":[],"navigation":[],"read_only":True}
     if workspace == "pds" and getattr(request.app.state,"data_dir",None):
-        from app.services.moses_workspaces import inbox_question
-        if inbox_question(payload.message) and not payload.job_context and not getattr(payload.task_context,'attachment_id',None):
-            from app.routers.pds_moses_center import inbox_brief
-            return inbox_brief(request)
+        from app.services.pds_center_chat import handle as center_chat
+        if result := center_chat(request,payload):
+            return result
+        from app.services.pds_personal_board_chat import handle as personal_board
+        if result := personal_board(request,payload):
+            return result
         from app.services.pds_part_chat import handle as part_chat
         if result := part_chat(request,payload):
             return result
@@ -1930,9 +1932,10 @@ def chat(payload: Message, request: Request):
             return {"workspace":platform,"read_only":True,"matches":[],**overview}
         if platform=="sdc":
             from app.services.moses_office_handoff import opening
-            if opening(text) or re.fullmatch(r"(?:show(?: me)? |check |review )?(?:the |our )?(?:sdc |saddleback )?(?:open work|operations briefing|production handoff)[.!? ]*",text,re.I):
-                from app.services.sdc_operations import handoff
-                return handoff(request)
+            from app.services.sdc_operations import focus_for, handoff
+            focus = focus_for(text)
+            if focus or opening(text) or re.fullmatch(r"(?:show(?: me)? |check |review )?(?:the |our )?(?:sdc |saddleback )?(?:open work|operations briefing|production handoff)[.!? ]*",text,re.I):
+                return handoff(request, focus)
         if greeting := assistant_dialogue.social_reply(request,text,platform,payload.history):
             return {"workspace":platform,"answer":greeting,"read_only":True,"social_turn":True,"matches":[],"navigation":[]}
         if research := assistant_dialogue.public_search(request,text,platform):

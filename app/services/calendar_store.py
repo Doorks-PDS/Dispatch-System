@@ -658,6 +658,8 @@ class CalendarStore:
         else:
             job_number = self._next_dispatch_job_number(data, job_log.office_day() if payload.get("pds_register") else date)
 
+        if directory := payload.get("_intake_directory"):
+            directory.register_ticket_people(payload)
         created_at = _now_iso()
         created_by = str(payload.get("created_by") or "").strip()
         last_modified_by = str(payload.get("last_modified_by") or created_by).strip()
@@ -1007,7 +1009,7 @@ class CalendarStore:
         return target
 
     @transactional
-    def apply_customer_po(self, case, target_id, number, actor, files):
+    def apply_customer_po(self, case, target_id, number, actor, files, directory=None):
         from fastapi import HTTPException
         data=self._load()
         case_id=case['id']
@@ -1020,7 +1022,7 @@ class CalendarStore:
             raise HTTPException(404,'Selected PDS job unavailable.')
         if not job:
             job=self.create_job(dict(kind='dispatch',status='Dispatch',pds_register=True,
-                customer=case['customer'],address=case['address'],description=case['scope'],job_notes=case['scope'],
+                site_contact_email="",_intake_directory=directory,customer=case['customer'],address=case['address'],description=case['scope'],job_notes=case['scope'],
                 office_notes=case.get('note',''),contact=case.get('site_contact',''),phone=case.get('phone',''),
                 email=case['contact'],po_number=number,created_by=actor['id'],created_by_name=actor.get('name','')),
                 intake_id='center-'+case_id,intake_digest=case_id)

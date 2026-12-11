@@ -1,0 +1,127 @@
+"""Read the envelope separately from the request that an office member forwarded."""
+import re
+from email.utils import getaddresses, parseaddr
+
+FROM = re.compile(r'(?im)^[ \t>]*from:[ \t]*([^\r\n]+)')
+FORWARD = re.compile(r'^\s*(?:re\s*:\s*)*(?:fw|fwd)\s*:', re.I)
+DIVIDER = re.compile(r'(?im)^[ \t>]*(?:-+[ \t]*(?:forwarded message|original message)[ \t]*-*|begin forwarded message:)[ \t]*$')
+PO = r'(?:purchase\s+order|P\.?O\.?)(?!\w)'
+JOB = re.compile(r'\b(?:PDS\s+)?(?:job|ticket|dispatch)\s*(?:number|no\.?|#|:)?\s*#?\s*(\d{4}-\d{1,5}|\d{6})\b',re.I)
+ESTIMATE = re.compile(r'\bRE\d{4,}\b',re.I)
+PO_FILE = re.compile(r'^(?:(?:customer|approved|signed)[ _-]+)?(?:purchase[ _-]*order|PO)(?=[ _#.\d-]|$)',re.I)
+PO_HEADING = re.compile(r'(?im)^\s*(?:customer\s+)?purchase order\b(?:\s*(?:#|no\.?|number|:|\d)|\s*$)')
+FULFILLMENT = re.compile(r'\b(?:shipping confirmation|shipment confirmation|shipment notification|packing (?:list|slip)|(?:order|goods|items|parts|package|shipment) (?:has |have |was |were )?(?:been )?(?:shipped|dispatched|delivered)|tracking\s*(?:number|no\.?|#|:)\s*[:#]?\s*[a-z0-9-]*\d[a-z0-9-]{5,})\b',re.I)
+
+
+def email_request_text(body):
+    """Use the newest substantive message, including the first forwarded customer block."""
+    blocks=re.split(r'(?im)^\s*(?:>\s*)?(?:from:\s+[^\n]+|on [^\n]{3,200} wrote:|[- ]*(?:original message|forwarded message)[- ]*)\s*$',body)
+    for block in blocks:
+        lines=[]
+        for raw in block.splitlines():
+            line=raw.strip().lstrip('>').strip()
+            if re.match(r'^(?:sent|to|cc|bcc|subject|date|reply-to):',line,re.I):continue
+            if re.match(r'^(?:--$|thanks[,.!]*$|thank you[,.!]*$|best regards|kind regards|sent from my |get outlook for|confidentiality notice|this (?:e-?mail|message) (?:is intended|and any attachments))',line,re.I):break
+            if re.fullmatch(r'(?:please )?(?:see|refer to) (?:the |attached )?(?:pictures|photos|images)(?: attached| for reference)?[.! ]*',line,re.I):continue
+            if not line or re.fullmatch(r'(?:hi|hello|hey|good (?:morning|afternoon))(?: [\w -]{1,40})?[,!.]?',line,re.I):continue
+            if re.fullmatch(r'(?:fyi|please see (?:below|attached)|see (?:below|attached)|forwarding (?:this|for review))[.! ]*',line,re.I):continue
+            lines.append(line)
+        if lines:return '\n'.join(lines)[:4000]
+    return ''
+
+
+def addresses(values):
+    if isinstance(values,str):
+        values=[values]
+    return {addr.casefold() for _,addr in getaddresses([v for v in (values or []) if isinstance(v,str)]) if '@' in addr}
+
+
+def mailbox(line):
+    name,addr=parseaddr(re.sub(r'\s*\[mailto:([^]]+)\]',r' <\1>',line))
+    return (name.strip(),addr) if re.fullmatch(r'[^<>\s@]+@[^<>\s@]+',addr) else ('','')
+
+
+def forward(subject,body,sender):
+    marker=DIVIDER.search(body)
+    if not FORWARD.match(subject) and (not marker or re.match(r'^\s*re\s*:',subject,re.I)):
+        return {},body,''
+    header=FROM.search(body)
+    cover=body[:header.start()] if header else body
+    original=body[header.end():] if header else ''
+    name,addr=mailbox(header[1]) if header else ('','')
+    # Follow another explicit office forward. A customer's older quoted replies
+    # cannot establish the sender of the current request.
+    while addr.casefold().endswith('@prioritydoors.com'):
+        nested=FROM.search(original)
+        if not nested:
+            break
+        before=original[:nested.start()]
+        title=re.search(r'(?im)^[ \t>]*subject:[ \t]*([^\r\n]+)',before)
+        if not (title and FORWARD.match(title[1]) or DIVIDER.search(before)):
+            break
+        cover+='\n'+email_request_text(before)
+        name,addr=mailbox(nested[1])
+        original=original[nested.end():]
+    by=mailbox(sender)[1].casefold()
+    return {'forwarded_by':sender,'pds_forward':by.endswith('@prioritydoors.com'),
+            'original_sender':f'{name} <{addr}>' if name and addr else addr},original,cover
+
+
+def job_reference(text):
+    jobs=set(JOB.findall(text))
+    if jobs:
+        return next(iter(jobs)) if len(jobs)==1 else ''
+    estimates={n.upper() for n in ESTIMATE.findall(text)}
+    return next(iter(estimates)) if len(estimates)==1 else ''
+
+
+def portal_po(subject,request):
+    issued=re.search(r'\bpurchase order\b.{0,180}\b(?:has been |was |is )?(?:submitted|issued) to you\b',subject,re.I)
+    return bool(issued and (re.search(r'\bprocess this order\b',subject,re.I) or
+                            re.search(r'\bbuyer PO (?:number|no\.|#)',request,re.I)))
+
+
+def customer_po(subject,request,cover,attachment,files=()):
+    """Distinguish a customer's authorization from a supplier's fulfillment notice."""
+    words=' '.join((subject,cover,request))
+    if not re.search(PO,words+' '+attachment,re.I) and not any(PO_FILE.match(f) for f in files):
+        return False
+    instruction=cover+'\n'+request
+    job=r'\b(?:existing (?:job|ticket|estimate)|(?:job|ticket|estimate)\s*#?\s*(?:\d{4}-\d+|RE\d+))\b'
+    verb=r'\b(?:add|apply|attach|link|tie|assign|use)\s+(?:(?:this|that|their|the|our|customer[’\']?s?|attached|approved|signed|new)\s+)*'
+    if re.search(verb+PO+r'[^\n.!?]{0,80}'+job,instruction,re.I):
+        return True
+    if portal_po(subject,request) and not FULFILLMENT.search(subject):
+        return True
+    if FULFILLMENT.search(words+' '+attachment) or re.search(r'\b(?:shipment|shipped|order confirmation|order acknowledgment)\b',subject,re.I):
+        return False
+    if re.search(r'\border (?:confirmation|acknowledg(?:e)?ment)\b|\b(?:supplier |vendor )?(?:invoice|bill)\s*(?:no\.|number|#|total|:)',words+' '+attachment,re.I):
+        return False
+    if re.search(r'\bRe\s*:',subject,re.I) and '?' in request and not re.search(verb+PO,instruction,re.I):
+        return False
+    supplied=re.search(r'\b(?:our|attached|enclosed|customer(?:[’\']s)?)\s+(?:(?:is|the|your|our|signed|approved)\s+)*'+PO,words,re.I)
+    return bool(supplied or PO_HEADING.search(attachment) or any(PO_FILE.match(f) for f in files)
+                or re.search(r'\bcustomer\s+'+PO,subject,re.I))
+
+
+def case_view(row):
+    """Enrich old pending mail for review without writing a routing or job decision."""
+    source,original,cover=forward(row.get('subject',''),row.get('body',''),row.get('sender',''))
+    result={**row,**source}
+    if source and row.get('original_sender'):
+        result['original_sender']=row['original_sender']
+    evidence=' '.join((row.get('subject',''),cover,email_request_text(original)))
+    names=[f['name'] for f in row.get('files',[])]
+    result['job_reference']=row.get('job_reference') or job_reference(evidence+' '+' '.join(names))
+    if row.get('routing_pending') and row.get('state')=='Review' and not row.get('history') and row.get('kind')=='Shipment':
+        if customer_po(row.get('subject',''),email_request_text(original),email_request_text(cover),row.get('scope',''),
+                       names):
+            result['suggested_kind']='Customer purchase order'
+            if portal_po(row.get('subject',''),original):
+                property_name=re.search(r'(?im)^property\s*:\s*([^\r\n]+)',original)
+                if property_name:
+                    result['customer']=property_name[1].strip()
+                # Older intake used the first street in the PO, often the vendor's.
+                site=re.search(r'(?im)^(?:jobsite(?: address)?|service address|site address)\s*:\s*([^\r\n]+)',original)
+                result['address']=site[1].strip() if site else ''
+    return result

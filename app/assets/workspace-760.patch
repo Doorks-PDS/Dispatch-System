@@ -1,0 +1,123 @@
+diff --git a/static/app.js b/static/app.js
+index 3fbd2c2..d9c7cfa 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -1002 +1002 @@
+-          reply.replaceChildren(replyMarker('schedule'));
++          if(!r.paperwork_with_schedule)reply.replaceChildren(replyMarker('schedule'));
+@@ -1008 +1008 @@
+-          if(readButton)readButton.onclick=async()=>{const spoken=await readSchedule();if(spoken && isCurrent())say(spoken,true);};
++          if(readButton)readButton.onclick=async()=>{const spoken=await readSchedule();if(spoken && isCurrent())say([r.paperwork_with_schedule && r.answer,spoken].filter(Boolean).join('. '),true);};
+@@ -1079 +1079 @@
+-          },personal_draft_board:()=>openPdsJobFlowWorkQueue({drafts:true,personal:true,kind:n.kind}),billing_board:()=>document.dispatchEvent(new CustomEvent('moses-billing-board',{detail:n.kind})),sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")window.location.assign("/sdc/sales-reports");},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
++          },personal_draft_board:()=>openPdsJobFlowWorkQueue({drafts:true,personal:true,kind:n.kind}),billing_board:()=>document.dispatchEvent(new CustomEvent('moses-billing-board',{detail:n.kind})),sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")window.location.assign("/sdc/sales-reports");},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},moses_case:()=>renderPdsReceptionist(n.lane,n.case_id),receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+@@ -4356 +4356 @@
+-    window.pdsMorningReview?.(platform==='pds'&&currentUser?.role==='office_admin'&&window.self===window.top&&!location.search?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist);
++    window.pdsMorningReview?.(platform==='pds'&&currentUser?.role==='office_admin'&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist);
+@@ -5006,0 +5007,4 @@
++    if(activePlatform==='pds'){
++      if(kind==='customer')fields.customer.push(['billing_address','Billing address'],['invoice_email','Billing email'],['notes','Notes']);
++      if(kind==='contact')fields.contact.push(['title','Title'],['cell_phone','Cell phone'],['notes','Notes']);
++    }
+@@ -5008 +5012,7 @@
+-    directoryEditor('Add '+kind,initial,fields[kind],async data=>{
++    return directoryEditor('Add '+kind,initial,fields[kind],async data=>{
++      if(activePlatform==='pds'&&kind!=='address'){
++        const result=await fetchJSON('/crm/intake/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
++        saved=result.item;
++        if(result.customer)saved={...saved,customer_record:result.customer};
++        return;
++      }
+@@ -10450,2 +10460,4 @@ function renderAttachmentSection(titleText, items, options = {}) {
+-            if(!input.value || input.value===input.dataset.directoryValue){
+-              input.value=value||'';input.dataset.directoryValue=input.value;
++            if(input!==document.activeElement && (!input.value || input.value===input.dataset.directoryValue)){
++              const next=value||'';
++              if(input.value!==next)input.value=next;
++              input.dataset.directoryValue=next;
+@@ -10472 +10484 @@ function renderAttachmentSection(titleText, items, options = {}) {
+-        ["change","blur"].forEach(evt=>newJobContactInput.addEventListener(evt,fillDispatchContact));
++        ["input","change","blur"].forEach(evt=>newJobContactInput.addEventListener(evt,fillDispatchContact));
+@@ -10650,0 +10663,5 @@ function renderAttachmentSection(titleText, items, options = {}) {
++        if(activePlatform==='pds'){
++          const hint=document.createElement('small');hint.className='hint';
++          hint.textContent='Saving this ticket also saves new customers and contacts. Use New Address to keep a site in the directory.';
++          addWrap.append(hint);
++        }
+@@ -10654 +10671,2 @@ function renderAttachmentSection(titleText, items, options = {}) {
+-          customers.push(item);newJobCustomerInput.value=item.company_name;
++          if(!customers.some(c=>c.id===item.id))customers.push(item);
++          newJobCustomerInput.value=item.company_name;refreshNewJobContacts();
+@@ -10668 +10686,6 @@ function renderAttachmentSection(titleText, items, options = {}) {
+-          contacts.push(item);if(liveContacts!==contacts)liveContacts.push(item);
++          if(item.customer_record){
++            if(!customers.some(c=>c.id===item.customer_id))customers.push(item.customer_record);
++            newJobCustomerInput.value=item.company_name;
++          }
++          if(!contacts.some(c=>c.id===item.id))contacts.push(item);
++          if(!liveContacts.some(c=>c.id===item.id))liveContacts.push(item);
+@@ -10779,0 +10803,33 @@ function renderAttachmentSection(titleText, items, options = {}) {
++  function intakeChoices(refresh, closeChooser) {
++    const actions=document.createElement('div');
++    actions.className='pds649-choices';
++    const choices=[
++      ['New Dispatch', () => openDispatchIntake(yyyyMmDd(new Date()), 'Dispatch', refresh)],
++      ['New Sales Lead', () => openDispatchIntake(yyyyMmDd(new Date()), 'Sales Lead', refresh)]
++    ];
++    if(activePlatform==='pds' && isOfficeUser()){
++      choices.push(['New Task', () => window.PDSCalendarTasks.edit(null, true, refresh)]);
++    }
++    if(activePlatform==='pds' && window.PDSStaffReminders){
++      choices.push(['New Reminder', () => window.PDSStaffReminders.create()]);
++    }
++    for(const [label, openForm] of choices){
++      actions.append(window.PDSCalendarTasks.btn(label, () => {
++        closeChooser?.();
++        openForm();
++      }));
++    }
++    return actions;
++  }
++
++  window.openPdsToolsIntake = function(refreshParent) {
++    if(activePlatform!=='pds' || !isOfficeUser() || window.frameElement?.id!=='pdsSecondFrame')return false;
++    setNavActive(null);
++    setActiveChip('New Intake');
++    setWorkspace('New Intake');
++    clearWorkspaceActions();
++    workspaceBody.replaceChildren(intakeChoices(refreshParent));
++    currentView=null;
++    return true;
++  };
++
+@@ -10781,0 +10838,7 @@ function renderAttachmentSection(titleText, items, options = {}) {
++    if(window.frameElement?.id==='pdsSecondFrame'){
++      if(newIntakeKind && activePlatform==='pds' && isOfficeUser()){
++        const refresh=()=>window.parent.document.querySelector('.cal-grid')?.dispatchEvent(new Event('pds-visit-saved'));
++        openDispatchIntake(yyyyMmDd(new Date()),newIntakeKind,refresh);
++      }
++      return;
++    }
+@@ -11234,14 +11297,2 @@ function renderAttachmentSection(titleText, items, options = {}) {
+-    btnNew.addEventListener("click", () => openDrawer('New Intake',(body,overlay)=>{
+-      const choices=[['New Dispatch','Dispatch'],['New Sales Lead','Sales Lead']];
+-      if(taskOffice)choices.push(['New Task','task']);
+-      if(activePlatform==='pds' && window.PDSStaffReminders)choices.push(['New Reminder','reminder']);
+-      const actions=document.createElement('div');actions.className='pds649-choices';
+-      for(const [label,value] of choices){
+-        actions.append(window.PDSCalendarTasks.btn(label,()=>{
+-          overlay.remove();
+-          if(value==='reminder')window.PDSStaffReminders.create();
+-          else if(value==='task')window.PDSCalendarTasks.edit(null,true,refresh);
+-          else openNewDispatch(yyyyMmDd(new Date()),value);
+-        }));
+-      }
+-      body.append(actions);
++    btnNew.addEventListener('click', () => openDrawer('New Intake', (body, overlay) => {
++      body.append(intakeChoices(refresh, () => overlay.remove()));
+@@ -20699 +20750 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+-  async function renderPdsReceptionist(filter){
++  async function renderPdsReceptionist(filter,caseId){
+@@ -20702 +20753 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+-    return mountMosesInbox(workspaceBody,'',null,typeof filter==='string'?filter:'Inquiries');
++    return mountMosesInbox(workspaceBody,typeof caseId==='string'?caseId:'',null,typeof filter==='string'?filter:'Inquiries');

@@ -9,6 +9,7 @@ import re
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from app.services import pds_mail_routing as routing
+from app.services.pds_mail_signature import signed_text
 from app.services import moses_chat_files as files, moses_email_transport as transport
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.moses_pds_document_email import _mailboxes
@@ -147,6 +148,14 @@ def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=No
         row = load(request, ident) if path.exists() else dict(id=ident, version=0, status='draft')
         if estimate_file:
             fields['estimate_file'] = estimate_file
+        if reminder or row.get('invoice_reminder'):
+            department = 'invoice'
+        elif estimate_file or row.get('estimate_file'):
+            department = 'estimate'
+        else:
+            from app.services.pds_mail_signature import split_disclosure
+            department = split_disclosure(row.get('body', ''))[1]
+        fields['body'] = signed_text(fields['body'], department)
         if case_id or row.get('case_id'):
             fields['case_id'] = case_id or row['case_id']
             fields['reply_to'] = 'moses@prioritydoors.com'
@@ -198,7 +207,7 @@ def submit(request, ident, version):
             if len(parts)!=1 or parts[0]['filename']!=name or not estimate_path.is_file() or sha256(estimate_path.read_bytes()).hexdigest()!=parts[0]['sha256']:
                 raise HTTPException(409, 'The estimate changed. Attach its current PDF and review again.')
         outgoing = {k: row[k] for k in ('from','reply_to','to','cc','subject')}
-        outgoing.update(text=row['body'], attachments=parts)
+        outgoing.update(text=signed_text(row['body']), attachments=parts)
         if row.get('case_id'):
             from app.routers.pds_moses_center import database
             from app.services.pds_mail_threads import reply_headers
@@ -221,7 +230,7 @@ def submit(request, ident, version):
             if reminder:
                 tracker.record_manual(request, row, 'Check delivery')
             raise HTTPException(502, 'Provider acceptance is uncertain. Check Resend before retrying this message.') from exc
-        row.update(status='submitted', provider_id=receipt['provider_message_id'])
+        row.update(status='submitted', provider_id=receipt['provider_message_id'], sent_text=outgoing['text'])
         persist(path, row)
         if reminder:
             tracker.record_manual(request, row, 'Accepted')

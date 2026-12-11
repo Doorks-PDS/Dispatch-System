@@ -23,7 +23,14 @@ INVOICE_DIGEST = '93436fbf0da1435dd2f74ed65ffe1a7cc685191e2e61325d73ffbd439a0c3e
 
 
 def copy_digest(text):
-    return hashlib.sha256(text.encode()).hexdigest()
+    # Keep the pre-disclosure digests to guard the original office copy as well.
+    body, separator, note = text.rpartition("\n\n")
+    mailbox = "estimates" if "Attached is estimate" in body else "invoice"
+    assert separator and note == (
+        "(Reply here to Moses, the AI assistant built by our owner Jason and monitored daily by our office, "
+        f"or email {mailbox}@prioritydoors.com to reach our team directly.)"
+    )
+    return hashlib.sha256(body.encode()).hexdigest()
 
 
 @pytest.fixture

@@ -1,6 +1,7 @@
 """Read common office attachments and structured ServiceChannel PDF exports."""
+import csv
 from datetime import datetime
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import re
 from zipfile import BadZipFile, ZipFile
@@ -58,6 +59,24 @@ def office_text(raw, suffix):
                 book.close()
     except (BadZipFile,KeyError,ValueError,OSError,ElementTree.ParseError) as exc:
         raise HTTPException(422,"This Office file could not be read. Export a PDF and try again.") from exc
+
+
+def intake_table(text, suffix):
+    """Give the intake reader labelled values from one request without merging worksheet jobs."""
+    names={"customer","customer name","company","jobsite address","site address","service address","site contact",
+           "site contact name","contact name","phone","contact phone","requested work","scope","work order","po","po number"}
+    delimiter="," if suffix==".csv" else "\t"
+    try:
+        rows=[[v.strip() for v in row] for row in csv.reader(StringIO(text),delimiter=delimiter) if len(row)>1]
+    except csv.Error:
+        return text
+    if not rows:
+        return text
+    if all(len(row)==2 and row[0].casefold().rstrip(":") in names for row in rows):
+        return "\n".join(row[0].rstrip(":")+": "+row[1] for row in rows)
+    if len(rows)==2 and sum(v.casefold() in names for v in rows[0])>=2:
+        return "\n".join(k+": "+v for k,v in zip(*rows) if k.casefold() in names and v)
+    return text
 
 
 def service_request(raw):

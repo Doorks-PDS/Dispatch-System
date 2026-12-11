@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from email.utils import parseaddr
 from pathlib import Path
 
+from app.services.pds_inquiry_reading import case_view
 from app.services import moses_pds_document_email as documents, moses_po_delivery as orders
 
 MESSAGE_ID = re.compile(r'<[^<>\s@]{1,240}@[^<>\s@]{1,240}>')
@@ -63,7 +64,10 @@ def timeline(req, db, selected):
         row = json.loads(raw)
         sender = parseaddr(row['sender'])[1].casefold()
         topics.add((topic(row['subject']), sender))
-        messages.append(dict(direction='Received', sender=row['sender'], to=row.get('mail_to', []), subject=row['subject'],
+        source=case_view(row)
+        messages.append(dict(original_sender=source.get('original_sender',''), forwarded_by=source.get('forwarded_by',''),
+                             pds_forward=source.get('pds_forward',False), moses_cc=row.get('moses_cc',False),
+                             direction='Received', sender=row['sender'], to=row.get('mail_to', []), subject=row['subject'],
                              date=row.get('received_at') or row['created'], body=row['body'], files=row['files'], case_id=row['id']))
         owner, ident = str(row.get('reply_owner') or ''), row.get('reply_id') or ''
         if owner and re.fullmatch('[a-f0-9]{32}', ident):
@@ -72,7 +76,7 @@ def timeline(req, db, selected):
                 sent = json.loads(path.read_text())
                 if sent.get('case_id') == row['id'] and sent.get('status') == 'submitted' and sent.get('provider_id'):
                     messages.append(dict(direction='Sent', sender=sent['from'], to=sent['to'], subject=sent['subject'],
-                                         date=sent['updated_at'], body=sent['body'], files=[{'name':a['filename']} for a in sent['attachments']]))
+                                         date=sent['updated_at'], body=sent.get('sent_text',sent['body']), files=[{'name':a['filename']} for a in sent['attachments']]))
     # Historical outbound documents have a reviewed envelope and numbered subject.
     # Display matching correspondence without changing the original delivery record.
     po_path = orders._path(req, 'pds')

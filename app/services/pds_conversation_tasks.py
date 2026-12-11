@@ -197,7 +197,7 @@ def intent(message):
     if re.search(
         r"\b(?:help me(?: with)?|complete|do|create|fill|file|write|finish|start|prepare|submit|record|need|make)\b",
         s,
-    ) and re.search(r"\b(?:completion|recommendation) (?:form|report)\b", s):
+    ) and re.search(r"\b(?:completion|recommendation) (?:form|report|paperwork)\b", s):
         return "form"
     if re.search(
         r"\b(?:prepare|draft|make|build|put together|create|write|generate|need|help me with|work up)\b",
@@ -532,7 +532,12 @@ def handle(request, payload):
             raise HTTPException(422,"Submit field changes for review.")
         fingerprint += "\0"+json.dumps(edits,sort_keys=True)
     m = re.sub(r"(?:[\s,.;!?]+(?:mo(?:ses|sesson|seson)|nosy|mosey|mozza)\s*[,،]?\s+send (?:the |my |this )?message(?:[, .!?]+send message)*[ .!?]*)$", "", m, flags=re.I).strip()
-    voice_command = m  # Keep confirmation tied to the complete spoken instruction.
+    schedule_tail = schedule.NEXT_VISITS.search(m)
+    compound = bool(schedule_tail and schedule_tail.start() and re.search(
+        r"\b(?:completion|recommendation) (?:paperwork|form|report)\b", m[:schedule_tail.start()], re.I))
+    if compound:
+        m = re.sub(r"(?:[\s,.!?;]+(?:and|also|then))*[\s,.!?;]*$", "", m[:schedule_tail.start()], flags=re.I)
+    voice_command = original if compound else m  # Keep confirmation tied to the complete spoken instruction.
     m = spoken.own_words(m)
     m = spoken.leading_hesitations(m)
     if not m or spoken.quoted_only(m):
@@ -552,6 +557,8 @@ def handle(request, payload):
     kind = "ticket_evidence" if detail else ("office_lookup" if office_reply else intent(m) or ("attachment" if upload else ""))
     from app.services import moses_office_handoff as handoff
     handoff_start = not upload and not steps and not edits and handoff.opening(m)
+    if kind == "form" and not schedule.DAY.search(m) and re.search(r"\bmy (first|second|third|fourth|fifth) (?:job|stop|visit)\b",m,re.I):
+        m = "Today, " + m
     if handoff_start:
         kind = "office_handoff"
     semantic_fields = {}
@@ -938,6 +945,7 @@ def handle(request, payload):
         navigation = []
         report_only = False
         updated_job = None
+        show_filed_schedule = False
         paperwork_changed = False
         changed_part = None
         calendar_office=False
@@ -992,6 +1000,8 @@ def handle(request, payload):
                 state["receipts"]=dict(list(state["receipts"].items())[-12:])
                 atomic_write_text(path,json.dumps(state,ensure_ascii=False))
                 return answer
+            if compound and t["kind"]=="form":
+                t["show_schedule"]=True
             t["thread"]=ctx.thread
             if upload:
                 t["file"]=upload
@@ -1177,6 +1187,7 @@ def handle(request, payload):
                         ),
                         confirm,
                     )
+                show_filed_schedule = bool(confirm and t.get("show_schedule") and t["kind"]=="form")
                 paperwork_changed=bool(confirm and t["kind"] in {"form","personal_timecard","personal_leave"})
                 if t["kind"] not in {"qb_reference","job_documents"}:
                     state.pop("last_read",None)
@@ -1288,6 +1299,11 @@ def handle(request, payload):
                 response.setdefault("task_choices",[]).extend([
                     {"label":"Start "+work_list.label(queue[0]["kind"]),"text":"next task"},
                     {"label":"Clear remaining requests","text":"clear queued tasks"}])
+        if compound or show_filed_schedule:
+            view, _ = schedule.lookup(request, "my schedule today")
+            if view.get("schedule_card"):
+                response["schedule_card"] = view["schedule_card"]
+                response["paperwork_with_schedule"] = True
         stored = response if not report_only else {**response,"answer":"Open the office report for current figures."}
         state.update(task=t, last=stored)
         state["receipts"][ctx.turn] = {"input": fingerprint, "response": stored}

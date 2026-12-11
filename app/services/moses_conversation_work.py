@@ -95,6 +95,12 @@ def completion(request, t, m, job, commit):
         fields = labelled(m, labels)
         if not fields and len(m.split()) > 5:
             fields = snippets(m, set(labels.values()))
+        if not lead and not fields.get(note):
+            performed = re.search(r"\b(?:I|we) (?:adjusted|replaced|repaired|installed|tested|aligned|secured|inspected|lubricated)\b[^.!?;]*", m, re.I)
+            if performed:
+                fields[note] = performed[0].strip(" ,")
+        if re.search(r"\b(?:no parts (?:were )?used|(?:I|we) (?:used no|didn['’]t use any) parts)\b",m,re.I):
+            fields[parts_key] = "None"
         if wait in (note, parts_key, "additional_recommendations") and not fields:
             fields[wait] = m
         d.update(fields)
@@ -142,7 +148,7 @@ def completion(request, t, m, job, commit):
                 stated=dates(m)
                 d["date"]=stated[0] if len(stated)==1 else "" if stated else (date_range(m)[0] or "")
         if re.search(
-            r"\b(?:job (?:is |was )?complete[d]?|mark (?:it |the job )?complete)\b",
+            r"\b(?:job (?:is |was )?complete[d]?|I (?:just )?completed my (?:first|second|third|fourth|fifth) job|mark (?:it |the job )?complete)\b",
             m,
             re.I,
         ):

@@ -317,7 +317,11 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
                 fields["intake_calendar_date"] = CalendarDate.fromisoformat(payload.date).isoformat()
             except ValueError:
                 raise HTTPException(422, "Choose a valid calendar date.")
-        directory_links(getattr(request.app.state, "crm_store", None), fields)
+        crm = getattr(request.app.state, "crm_store", None)
+        if payload.kind in {"dispatch", "sales_lead"} and hasattr(crm, "register_ticket_people"):
+            fields["_intake_directory"] = crm
+        else:
+            directory_links(crm, fields)
 
     def save_ticket():
         store = _store(request)

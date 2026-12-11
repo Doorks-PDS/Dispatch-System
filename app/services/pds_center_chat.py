@@ -1,0 +1,228 @@
+"""Office Admin conversations about actual Moses Center inquiries and their source records."""
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from app.routers import pds_moses_center as center
+from app.services.pds_inquiry_reading import case_view
+from app.services.file_transaction import atomic_write_text, file_transaction
+from app.services.moses_workspaces import inbox_question
+
+CENTER = re.compile(r"\b(?:moses cent(?:er|re)|moses inbox|inquir(?:y|ies)|inbox)\b", re.I)
+OPEN = re.compile(r"^(?:please )?(?:open|review|show(?: me)?|check) (?:the )?(first|second|third|fourth|fifth|[1-5])(?: (?:one|inquiry|message|ticket))?[.!?]*$",re.I)
+ACTIONS = {
+    "assign": (r"assign (?:this|that|the selected)(?: inquiry| message| one)? to me", "Save review"),
+    "route": (r"approve (?:the |its |this )?(?:suggested )?routing", "Approve routing"),
+    "reply": (r"(?:prepare|draft) (?:a |the )?reply(?: (?:for|to) (?:this|that|the selected)(?: inquiry| message| one)?)?", "Draft reply"),
+}
+LOOKUP = re.compile(r'^(?:please )?(?:search|find|look up) (?:in )?(?:the )?(?:moses cent(?:er|re)|inbox|inquiries)(?: for)?\s+(.+)$',re.I)
+UPDATE = re.compile(r"^(?:set|update) (?:this inquiry.s |the )?(jobsite address|site contact|customer name|requested work)(?: to|:)\s+(.{1,600})$",re.I)
+JOB_PREVIEW = re.compile(r"^(?:please )?(?:prepare|create|start|make|draft) (?:a |an |new |a new )?(dispatch|job|sales lead)(?: (?:from|for) (?:this|that|the selected) (?:inquiry|message|request))?[.!]?$",re.I)
+JOB_CONFIRM = re.compile(r"^confirm create (dispatch|sales lead)[.!]?$",re.I)
+DETAIL = re.compile(r"^(?:what(?:'s| is) missing|what (?:else )?do (?:we|you) need|show (?:me )?(?:its |the )?source|where did (?:it|this) come from)[?.!]*$",re.I)
+
+
+def lane(row):
+    return "Inquiries" if row.get("routing_pending") else center.destination(row["kind"])
+
+
+def link(row):
+    return {"target":"moses_case","case_id":row["id"],"lane":lane(row),"label":row["subject"]}
+
+
+def detail(row):
+    row=case_view(row)
+    kind=row.get("suggested_kind") or row["kind"]
+    lines=[row["subject"], f'{kind} · {lane(row)} · {row["state"]}']
+    if row.get("forwarded_by"):
+        lines.append("From · "+(row.get("original_sender") or "Original sender unavailable"))
+        label="Forwarded by office · " if row.get("office_forward") else "Forwarded by · "
+        lines.append(label+row["forwarded_by"])
+    elif row.get("sender"):
+        lines.append("From · "+row["sender"])
+    if row.get("moses_cc"):
+        lines.append("Moses was CC’d.")
+    for key, title in (("job_reference","Referenced job or estimate"),("customer","Customer"),("address","Jobsite"),("site_contact","Site contact"),
+                       ("owner","Assigned to"),("po_number","PO"),("bill_number","Bill"),("job_number","PDS job")):
+        if row.get(key):
+            lines.append(title+" · "+row[key])
+    if row.get("files"):
+        lines.append("Attachments · "+", ".join(f["name"] for f in row["files"]))
+    missing=center.missing_details(row)
+    if missing:
+        lines.append("Can you provide the "+", ".join(missing)+"?")
+    nav=[link(row)]
+    if row.get("bill_id") or row.get("kind")=="Supplier bill":
+        nav.append({"target":"supplier_bills","label":"Open supplier bills"})
+    if row.get("kind") in {"Payment inquiry","Invoice correspondence"}:
+        nav.append({"target":"accounts_receivable","label":"Open Accounts Receivable"})
+    if row.get("job_id"):
+        nav.append({"target":"job","job_id":row["job_id"],"label":"Open job "+row.get("job_number","")})
+    return {"answer":"\n".join(lines),"navigation":nav}
+
+
+def job_review(request,row,work,state,confirmed):
+    result=detail(row)
+    if row.get("job_id"):
+        result["answer"]="This inquiry already has a linked job.\n"+result["answer"]
+        return row,result,False
+    if row.get("routing_pending") or row["state"]!="Review" or row["kind"] not in {"Service request","Estimate request"}:
+        result["answer"]="Review and approve the service or estimate routing first."
+        return row,result,False
+    missing=center.missing_details(row)
+    if state.get("no_contact")==[row["id"],row["version"]]:
+        missing=[field for field in missing if field!="on-site contact name"]
+    if missing:
+        result["answer"]="Before I can prepare the "+work+", please provide the "+", ".join(missing)+"."
+        if "on-site contact name" in missing:
+            result["answer"]+=" If none is available, say “no on-site contact”."
+        return row,result,False
+    token=[row["id"],row["version"],work]
+    if not confirmed or state.get("pending_job")!=token:
+        state["pending_job"]=token
+        result["answer"]="\n".join([f"Review this {work} before creating it.",row["customer"],row["address"],
+            "Site contact · "+(row.get("site_contact") or "None provided"),"Requested work · "+row["scope"]])
+        result["task_choices"]=[{"text":"Confirm create "+work,"label":"Confirm create "+work}]
+        return row,result,False
+    decision="Approve lead" if work=="sales lead" else "Approve job"
+    try:
+        row=center.review(request,row["id"],center.Decision(**{**row,"action":decision}))
+    except HTTPException as exc:
+        result["answer"]=str(exc.detail)
+        return row,result,False
+    state.pop("pending_job",None)
+    result=detail(row)
+    result["answer"]="Created "+work+" #"+row["job_number"]+".\n"+result["answer"]
+    return row,result,True
+
+
+def handle(request,payload):
+    text=" ".join(payload.message.replace("’","'").split())
+    choice=OPEN.fullmatch(text)
+    edit=UPDATE.fullmatch(text)
+    action=next((name for name,(pattern,_) in ACTIONS.items() if re.fullmatch(r"(?:please )?"+pattern+r"[.!]?",text,re.I)),None)
+    preview=JOB_PREVIEW.fullmatch(text)
+    confirm=JOB_CONFIRM.fullmatch(text)
+    no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
+    follow=bool(choice or edit or action or preview or confirm or no_contact or DETAIL.fullmatch(text))
+    thread=getattr(payload.task_context,"thread","")
+    turn=getattr(payload.task_context,"turn","")
+    actor=getattr(request.state,"auth_user",None) or {}
+    if not isinstance(actor,dict) or not actor.get("id"):
+        if inbox_question(text):
+            raise HTTPException(403,"A signed-in PDS office administrator is required.")
+        return None
+    key=hashlib.sha256((str(actor.get("id",""))+"\0"+thread).encode()).hexdigest()
+    path=Path(request.app.state.data_dir)/"moses_pds"/"inbox_chat"/(key+".json")
+    explicit=not re.search(r"\b(?:sdc|atlas)\b",text,re.I) and (
+        inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
+        re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
+    prior=bool(thread and path.is_file())
+    if getattr(payload.task_context,"attachment_id",None) or payload.job_context or not (explicit or follow and prior):
+        if prior:
+            with file_transaction(path):
+                path.unlink(missing_ok=True)
+        return None
+    center.admin(request)
+    # Bare references are only meaningful within a real, account-scoped conversation.
+    with file_transaction(path):
+        state=json.loads(path.read_text()) if thread and path.is_file() else {}
+        if turn and state.get("turn")==turn:
+            if state.get("text")!=text:
+                raise HTTPException(409,"This message ID was already used")
+            return state["response"]
+        options=state.get("options",[])
+        if follow and not options:
+            return {"workspace":"pds","answer":"Which inquiry? Ask me to search Moses Center for its subject, customer or PO.","read_only":True}
+        with center.database(request) as db:
+            center.prepare_existing_inquiries(db)
+            if follow:
+                index=state.get("selected")
+                if choice:
+                    token=choice[1].lower()
+                    index=int(token)-1 if token.isdigit() else ["first","second","third","fourth","fifth"].index(token)
+                if index is None or index>=len(options):
+                    return {"workspace":"pds","read_only":True,"answer":"Choose an inquiry from the results first. For example, say “open the first inquiry”."}
+                ref=options[index]
+                saved=db.execute("SELECT data FROM cases WHERE id=?",(ref["id"],)).fetchone()
+                row=center.read_case(request,json.loads(saved[0])) if saved else {}
+            else:
+                rows=[center.read_case(request,json.loads(r[0])) for r in db.execute("SELECT data FROM cases ORDER BY rowid DESC")]
+        changed=False
+        if follow:
+            if not row or row["state"]=="Trash":
+                return {"workspace":"pds","read_only":True,"answer":"That inquiry is no longer available. Search Moses Center again."}
+            result=detail(row)
+            if no_contact:
+                state["no_contact"]=[row["id"],row["version"]]
+                result["answer"]="Understood. You can prepare the dispatch or sales lead with the site contact blank."
+            if preview or confirm:
+                work = "sales lead" if (preview or confirm)[1].lower()=="sales lead" else "dispatch"
+                row,result,changed=job_review(request,row,work,state,bool(confirm))
+            if edit or action:
+                if row["version"]!=ref["version"]:
+                    result["answer"]="This inquiry changed. Review the latest details before trying again.\n"+result["answer"]
+                else:
+                    fields={}
+                    if edit:
+                        field={"jobsite address":"address","site contact":"site_contact","customer name":"customer","requested work":"scope"}[edit[1].lower()]
+                        value=edit[2].strip()
+                        if len(value)>{"address":600,"customer":300,"site_contact":200,"scope":8000}[field]:
+                            return {"workspace":"pds","read_only":True,"answer":"Please shorten that value before saving."}
+                        fields[field]=value
+                    elif action=="route" and row.get("suggested_kind"):
+                        fields["kind"]=row["suggested_kind"]
+                    elif action=="assign":
+                        fields["assign_to_me"]=True
+                    decision=ACTIONS[action][1] if action else "Save review"
+                    try:
+                        row=center.review(request,row["id"],center.Decision(**{**row,**fields,"action":decision}))
+                        result=detail(row)
+                        result["answer"]={"Save review":"Inquiry updated.","Approve routing":"Routing approved.",
+                                          "Draft reply":"Reply draft ready in My replies. Review it before sending."}[decision]+"\n"+result["answer"]
+                        changed=True
+                    except HTTPException as exc:
+                        result["answer"]=str(exc.detail)+"\n"+result["answer"]
+            state["selected"]=index
+            ref["version"]=row["version"]
+            if choice or edit or action:
+                state.pop("pending_job",None)
+            if thread and not result.get("task_choices"):
+                result["task_choices"]=[{"label":"Show source details","text":"Show its source"}]
+                if row["state"]=="Review" and row.get("routing_pending"):
+                    result["task_choices"].append({"label":"Approve routing","text":"Approve the suggested routing"})
+                elif row["state"]=="Review" and not row.get("reply_id") and row["kind"]!="Spam":
+                    result["task_choices"].append({"label":"Draft reply","text":"Draft a reply for this inquiry"})
+        else:
+            query=LOOKUP.fullmatch(text.strip(" .?!"))
+            if query:
+                words=query[1].strip(' "').casefold().split()
+                items=[r for r in rows if r["state"]!="Trash" and all(w in " ".join(str(r.get(k) or "") for k in
+                       ("subject","sender","original_sender","customer","address","work_order_reference","job_reference","job_number","po_number","bill_number","kind","suggested_kind","owner")).casefold() for w in words)]
+                title=f'{len(items)} matching {"inquiry" if len(items)==1 else "inquiries"}.'
+            elif re.search(r"\b(?:overview|summary|going on|all queues|across|follow.?ups?)\b",text,re.I):
+                items=[r for r in rows if r["state"]=="Review"]
+                counts={}
+                for r in items:
+                    dest=lane(r);counts[dest]=counts.get(dest,0)+1
+                title="Moses Center · "+(", ".join(f"{k} ({v})" for k,v in counts.items()) or "No open inquiries.")
+            elif inbox_question(text) or re.search(r"\b(?:pending|mail|inquir|inbox|moses cent)",text,re.I):
+                items=[r for r in rows if r["state"]=="Review" and r.get("routing_pending")]
+                title=f"{len(items)} new {'inquiry needs' if len(items)==1 else 'inquiries need'} routing." if items else "Your inquiry queue is clear."
+            else:
+                return None
+            page=items[:5]
+            result={"answer":"\n".join([title]+[f'{i}. {r["subject"]} → {center.destination(r.get("suggested_kind") or r["kind"])}' for i,r in enumerate(page,1)]),
+                    "workspace_card":{"key":"receptionist","title":"Moses Center"},"navigation":[link(r) for r in page]}
+            state={"options":[{"id":r["id"],"version":r["version"]} for r in page],"selected":0 if len(page)==1 else None}
+            if thread and page:
+                ordinals=("first","second","third","fourth","fifth")
+                result["task_choices"]=[{"label":"Review "+r["subject"],"text":f"Open the {ordinals[i]} inquiry"} for i,r in enumerate(page)]
+        response={"workspace":"pds","matches":[],"read_only":not changed,**result}
+        if thread:
+            state.update(turn=turn,text=text,response=response)
+            atomic_write_text(path,json.dumps(state))
+        return response

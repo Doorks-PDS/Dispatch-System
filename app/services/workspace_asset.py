@@ -8,27 +8,20 @@ from fastapi import Request
 from starlette.responses import Response
 
 BASE = "e24eac09e6f13737f7e6a246ed7684ec3faa48816f9fda1206c00315bf655966"
-RELEASE = "249c9afd01d9d53ed1d63d33f018246e35c4f7f83b5ca73f17866a07590366fc"
-PATCH = Path(__file__).resolve().parents[1] / "assets" / "workspace-719.patch"
+RELEASE = "9a6b7aa79728f7f79155773bb9ef93976642a4b8ff867b973adfd6ae9130c19f"
+ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
 
-@lru_cache(maxsize=1)
-def workspace_script(source: Path) -> bytes:
-    original = source.read_bytes()
-    digest = sha256(original).hexdigest()
-    if digest == RELEASE:
-        return original
-    if digest != BASE:
-        raise ValueError("Workspace source differs from the release base")
+def apply_patch(original: bytes, patch: Path) -> bytes:
     lines = original.splitlines(keepends=True)
     result = []
     offset = 0
-    for line in PATCH.read_bytes().splitlines(keepends=True)[4:]:
+    for line in patch.read_bytes().splitlines(keepends=True)[4:]:
         if line.startswith(b"@@ "):
-            match = re.match(rb"@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@", line)
+            match = re.match(rb"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@", line)
             if not match:
                 raise ValueError("Invalid workspace patch header")
-            start = int(match[1]) - 1
+            start = int(match[1]) if match[2] == b"0" else int(match[1]) - 1
             if start < offset:
                 raise ValueError("Overlapping workspace patch")
             result.extend(lines[offset:start])
@@ -44,7 +37,19 @@ def workspace_script(source: Path) -> bytes:
         if marker in (b" ", b"+"):
             result.append(content)
     result.extend(lines[offset:])
-    bundle = b"".join(result)
+    return b"".join(result)
+
+
+@lru_cache(maxsize=1)
+def workspace_script(source: Path) -> bytes:
+    original = source.read_bytes()
+    digest = sha256(original).hexdigest()
+    if digest == RELEASE:
+        return original
+    if digest != BASE:
+        raise ValueError("Workspace source differs from the release base")
+    previous = apply_patch(original, ASSETS / "workspace-719.patch")
+    bundle = apply_patch(previous, ASSETS / "workspace-760.patch")
     if sha256(bundle).hexdigest() != RELEASE:
         raise ValueError("Workspace script failed its release checksum")
     return bundle

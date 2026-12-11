@@ -391,6 +391,8 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             raise HTTPException(422,'Use a service update of 1–1200 characters.')
         content['service_note']=note
         content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
+    from app.services.pds_mail_signature import signed_text
+    content['text'] = signed_text(content['text'], kind)
     from app.services.pds_tax_report import tax_details
     tax_record = tax_details(doc, job)
     followup = {}

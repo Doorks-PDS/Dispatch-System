@@ -99,6 +99,8 @@ def send_resend(message, pdf_bytes=None, *, idempotency_key=None):
                 raise HTTPException(422, 'RFQ attachment total exceeds limit')
             payload['attachments'].append({'filename': name,
                                   'content': base64.b64encode(raw).decode('ascii')})
+    from app.services.pds_mail_signature import apply as sign_moses_mail
+    sign_moses_mail(payload)
     body=json.dumps(payload).encode('utf-8')
     req=Request('https://api.resend.com/emails', data=body, method='POST',
                 headers={'Authorization':'Bearer '+os.environ['RESEND_API_KEY'],
@@ -222,6 +224,8 @@ def send_resend_attachment(message, attachment, filename, mime, *, idempotency_k
           'attachments':[{'filename':filename,'content':base64.b64encode(attachment).decode('ascii')}]}
     if cc_recipients:
         body['cc'] = cc_recipients
+    from app.services.pds_mail_signature import apply as sign_moses_mail
+    sign_moses_mail(body)
     req=Request('https://api.resend.com/emails',data=json.dumps(body).encode('utf-8'),method='POST',headers={
         'Authorization':'Bearer '+os.environ['RESEND_API_KEY'],
         'Content-Type':'application/json','User-Agent':'Doorks-Moses/2.0',

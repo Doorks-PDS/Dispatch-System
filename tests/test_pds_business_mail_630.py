@@ -50,7 +50,7 @@ def test_rfq_cross_channel_history_and_approval(office):
     row=mail.load(r,review['business_email_id'])
     assert set(row['cc'])=={'jason@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'} and row['to']==['quotes@example.test']
     assert 'two 311 closers' in row['body'] and review['task_decision']['approve']=='Yes, send email'
-    assert 'jason' not in row['body'].lower() and not out
+    assert 'jason' not in row['body'].rsplit('\n\n',1)[0].lower() and not out
     lookup=turn(Conversation(r),'Did I already email SecLock for pricing?')
     assert 'unsent' in lookup['answer'] and lookup['business_email_matches'][0]['id']==row['id']
     approval=c.payload('yes')

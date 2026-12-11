@@ -42,6 +42,36 @@ class ContactCreate(BaseModel):
     notes: str = ""
 
 
+def _pds_intake(request, x_api_key):
+    _require(request, x_api_key)
+    from app.services.pds_roles import require_job_author
+    if request.session.get("active_platform") != "pds":
+        raise HTTPException(403, "Open the PDS workspace to save intake records.")
+    require_job_author(getattr(request.state, "auth_role", None))
+    return _store(request)
+
+
+@router.post("/intake/customer")
+def intake_customer(request: Request, payload: CustomerCreate, x_api_key: Optional[str] = Header(default=None)):
+    store = _pds_intake(request, x_api_key)
+    try:
+        return {"item": store.intake_customer(payload.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/intake/contact")
+def intake_contact(request: Request, payload: ContactCreate, x_api_key: Optional[str] = Header(default=None)):
+    store = _pds_intake(request, x_api_key)
+    if not payload.name.strip():
+        raise HTTPException(422, "Enter a contact name.")
+    try:
+        customer = store.intake_customer({"company_name": payload.company_name}, payload.customer_id)
+        return {"item": store.intake_contact(customer, payload.model_dump(), adding=True), "customer": customer}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.get("/customers")
 def list_customers(request: Request, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)

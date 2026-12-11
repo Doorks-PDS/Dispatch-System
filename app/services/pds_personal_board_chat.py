@@ -1,0 +1,97 @@
+"""Summarize the signed-in office employee's work and prepare selected estimate drafts."""
+import json
+import re
+from contextlib import nullcontext
+
+from fastapi import HTTPException
+
+from app.routers import moses_action_center, pds_calendar_tasks
+from app.services import pds_moses_batch
+from app.services.file_transaction import atomic_write_text, file_transaction
+from app.services.pds_conversation_tasks import conversation_file
+from app.services.pds_sick_leave import office_today
+
+TODAY = re.compile(r"(?:what(?:'s| is) (?:on )?my (?:to[- ]?do list|plate|workload)|(?:show|give|read) (?:me )?my (?:to[- ]?do list|tasks|open paperwork)|what should i work on)(?: (?:for )?today)?(?: look like)?(?: today)?", re.I)
+PREPARE = re.compile(r"(?:put|prepare|draft|create|make|start) (?:drafts? (?:of|for) )?(?P<which>(?:all|those|these|my|the|four|one|two|three|five|six|\d+| )+) estimates?(?: (?:in|into|as) (?:a |separate )?drafts?)?", re.I)
+COUNTS = "zero one two three four five six".split()
+BOARD = {"target":"personal_draft_board","label":"Open My Draft Board","kind":"estimate"}
+
+
+def answer(message, links=None, changed=False):
+    return {"workspace":"pds","answer":message,"read_only":not changed,"matches":[],"navigation":links or [BOARD]}
+
+
+def handle(request,payload):
+    if request.state.auth_role not in {"office","office_admin"} or payload.job_context or getattr(payload.task_context,"attachment_id",""):
+        return None
+    text = re.sub(r"^(?:(?:okay|ok|hey moses|moses|please|go ahead and|can you|could you)[ ,]+)+", "", payload.message.strip(), flags=re.I).strip(" .!?").replace("’","'")
+    listing = TODAY.fullmatch(text)
+    command = PREPARE.fullmatch(text)
+    if not listing and not command:
+        return None
+    ctx = payload.task_context
+    if not ctx and command:
+        return answer("Open My Draft Board and select the estimates to prepare.")
+    base = conversation_file(request,ctx.thread) if ctx else None
+    path = base.parent / "personal_board" / base.name if base else None
+    with file_transaction(path) if path else nullcontext():
+        state = json.loads(path.read_text()) if path and path.exists() else {}
+        if ctx and state.get("turn") == ctx.turn:
+            if state.get("text") != text:
+                raise HTTPException(409,"This message ID was already used")
+            return state["result"]
+        rows = moses_action_center.billing_tickets(request,personal=True)["rows"]
+        estimates = {r["job_id"]:r for r in rows if r["kind"]=="estimate" and not r["number"] and not r["deferred"]}
+        if listing:
+            day = office_today()
+            try:
+                tasks = pds_calendar_tasks.listing(request,mine=True)["items"]
+            except HTTPException as exc:
+                if exc.status_code not in {403,409}:
+                    raise
+                tasks = []
+            items = [r for r in rows if not r["number"] and not r["deferred"]]
+            n_estimates = len(estimates)
+            n_invoices = sum(r["kind"]=="invoice" for r in items)
+            lines = [f"{n_estimates} estimate{'s' if n_estimates!=1 else ''} and {n_invoices} invoice{'s' if n_invoices!=1 else ''} on your personal board."]
+            lines += [f"{r['kind'].title()} · #{r['job_number']} · {r['customer']} · {r['bucket']}" for r in items]
+            lines += [f"Task · {r['title']} · {r['date'] or 'Unscheduled'}" for r in tasks if not r["date"] or r["date"]<=day.isoformat()]
+            links = [BOARD] + [{"target":"job","job_id":r["job_id"],"label":f"Open #{r['job_number']} · {r['customer']}"} for r in items]
+            result = answer("\n".join(lines),links)
+            state["estimates"] = {k:r["revision"] for k,r in estimates.items()}
+        else:
+            which = command["which"].lower().split()
+            subset = state.get("estimates") if set(which)&{"those","these","the"} else {k:r["revision"] for k,r in estimates.items()}
+            if subset is None:
+                return answer("Ask me for your to-do list so you can see which estimates to draft.")
+            count = next((int(w) if w.isdigit() else COUNTS.index(w) for w in which if w.isdigit() or w in COUNTS),None)
+            if count is not None and len(subset)!=count:
+                return answer(f"Your list contains {len(subset)} eligible estimates. Open My Draft Board to select the ones you meant.")
+            if not subset:
+                return answer("You have no eligible estimates to prepare.")
+            lines = []
+            changed = False
+            for ident,revision in subset.items():
+                row = estimates.get(ident)
+                if not row:
+                    lines.append("An estimate left your board. Refresh your to-do list.")
+                    continue
+                label = f"#{row['job_number']} · {row['customer']}"
+                if row["draft"] and not row["multi"]:
+                    lines.append(f"{label} · Existing draft" + (" · "+" · ".join(row["issues"]) if row["issues"] else ""))
+                    continue
+                try:
+                    packet = pds_moses_batch.prepare(request,"estimate",ident,revision,personal=True)
+                except HTTPException as exc:
+                    if exc.status_code not in {403,404,409,422}:
+                        raise
+                    lines.append(f"{label} · {exc.detail}")
+                    continue
+                changed = True
+                issues = list(dict.fromkeys(packet.get("issues",[]) + row["issues"] + row.get("supplier_holds",[])))
+                lines.append(f"{label} · Draft prepared" + (" · "+" · ".join(issues) if issues else ""))
+            result = answer("\n".join(lines),changed=changed)
+        if path:
+            state.update(text=text,turn=ctx.turn,result=result)
+            atomic_write_text(path,json.dumps(state))
+        return result

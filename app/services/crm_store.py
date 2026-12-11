@@ -28,6 +28,25 @@ def _norm(value: Any) -> str:
     return "".join(ch.lower() for ch in str(value or "").strip() if ch.isalnum())
 
 
+def _intake_name(value):
+    return " ".join(str(value or "").split())
+
+
+def _matching_contact(contacts, values, *, adding=False):
+    name = _intake_name(values.get("name")).casefold()
+    matches = [c for c in contacts if _intake_name(c.get("name")).casefold() == name]
+    email = str(values.get("email") or "").strip().casefold()
+    if email:
+        by_email = [c for c in matches if str(c.get("email") or "").strip().casefold() == email]
+        if by_email:
+            matches = by_email
+        elif adding and matches and all(c.get("email") for c in matches):
+            return None
+    if len(matches) > 1:
+        raise ValueError("Several contacts at this customer have that name. Enter the on-site contact’s email or review the customer’s contacts.")
+    return matches[0] if matches else None
+
+
 class CRMStore:
     def __init__(self, project_root: Path):
         self.project_root = project_root
@@ -108,7 +127,10 @@ class CRMStore:
             contacts = self._load_items(self.contacts_path)
             if not contacts or not customers:
                 return
-            customer_map = {_norm(c.get("company_name")): str(c.get("id") or "") for c in customers}
+            customer_map = {}
+            for customer in customers:
+                key = _norm(customer.get("company_name"))
+                customer_map[key] = "" if key in customer_map else str(customer.get("id") or "")
             changed = False
             for item in contacts:
                 if not str(item.get("customer_id") or "").strip():
@@ -153,6 +175,59 @@ class CRMStore:
             items.append(item)
             self._save_items(self.customers_path, items)
             return item
+
+    def intake_customer(self, values, customer_id=""):
+        """Resolve typed intake names under the same lock used by the directory."""
+        name = _intake_name(values.get("company_name"))
+        if not name:
+            raise ValueError("Enter the customer name before saving a contact.")
+        with file_transaction(self.customers_path):
+            matches = [
+                row for row in self._load_items(self.customers_path)
+                if _intake_name(row.get("company_name")).casefold() == name.casefold()
+                and (not customer_id or row.get("id") == customer_id)
+            ]
+            if len(matches) > 1 or (customer_id and not matches):
+                raise ValueError("Review the customer in the directory. The name matches multiple profiles or the selected profile has changed.")
+            return matches[0] if matches else self.create_customer({**values, "company_name": name})
+
+    def intake_contact(self, customer, values, *, adding=False):
+        name = _intake_name(values.get("name"))
+        if not name:
+            raise ValueError("Enter a contact name.")
+        with file_transaction(self.contacts_path):
+            contacts = self.list_contacts(customer_id=customer["id"])
+            return _matching_contact(contacts, values, adding=adding) or self.create_contact({
+                **values, "name": name, "customer_id": customer["id"], "company_name": customer["company_name"]
+            })
+
+    def register_ticket_people(self, fields):
+        site = _intake_name(fields.get("contact"))
+        caller = _intake_name(fields.get("caller_name"))
+        if not (site or caller or _intake_name(fields.get("customer"))):
+            return
+        customer = self.intake_customer({"company_name": fields.get("customer")}, fields.get("customer_id"))
+        fields.update(customer=customer["company_name"], customer_id=customer["id"])
+        if not (site or caller):
+            return
+        with file_transaction(self.contacts_path):
+            separate_caller = caller and caller.casefold() != site.casefold()
+            if separate_caller:
+                # Resolve any ambiguous caller before creating a new site contact.
+                contacts = self.list_contacts(customer_id=customer["id"])
+                _matching_contact(contacts, {"name": caller})
+            if site:
+                person = self.intake_contact(customer, {
+                    "name": site, "phone_number": fields.get("phone"),
+                    "email": fields.get("site_contact_email", fields.get("email")),
+                })
+                fields.update(contact=person["name"], contact_id=person["id"])
+            if caller:
+                if separate_caller:
+                    contact = self.intake_contact(customer, {"name": caller})
+                    fields.update(caller_name=contact["name"], caller_contact_id=contact["id"])
+                else:
+                    fields.update(caller_name=fields["contact"], caller_contact_id=fields["contact_id"])
 
     def confirm_billing_email(self, item_id: str, expected: str, email: str) -> str:
         with file_transaction(self.customers_path):

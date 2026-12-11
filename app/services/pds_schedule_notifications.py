@@ -90,8 +90,10 @@ def email_readiness(request):
 def sender_email(request):
     user = request.state.auth_user
     users = getattr(request.app.state, 'users_store', None)
+    if email := _email(user.get('email')):
+        return email
     account = users.get_by_id(user['id']) if users and user.get('id') else {}
-    if email := _email(user.get('email') or (account or {}).get('email') or user.get('username')):
+    if email := _email((account or {}).get('email') or user.get('username')):
         return email
     employees = getattr(request.app.state, 'employees_store', None)
     linked = [e for e in employees.list() if user.get('id') and e.get('login_user_id') == user['id']] if employees else []

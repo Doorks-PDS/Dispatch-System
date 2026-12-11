@@ -73,7 +73,7 @@ def test_same_day_email_envelope_revisions(dispatch,monkeypatch):
     assert sends==[]
     payload=c.payload("yes")
     assert chat.chat(payload,req)==chat.chat(payload,req)
-    assert len(sends)==1 and sends[0]["cc"]=="jason@example.test" and sends[0]["to"]=="ruiz@example.test"
+    assert len(sends)==1 and set(sends[0]["cc"])=={"jason@example.test","estimates@prioritydoors.com","invoice@prioritydoors.com","reception@prioritydoors.com"} and sends[0]["to"]=="ruiz@example.test"
     assert "8:30 AM" in sends[0]["text"]
     records=notifications.history(req,job["id"])["items"]
     assert [r['status'] for r in records].count("submitted")==1 and not any(r['status']=="pending" for r in records)

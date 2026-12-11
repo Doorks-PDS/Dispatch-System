@@ -253,6 +253,7 @@ def rows(request, saved=False):
             multi = bool(plan.get("tracked") and plan["sent"]<plan["required"])
             needs = [n for n in supplier_needs.get(ident,[]) if n["status"] not in ("quote_received","ready_for_estimate")] if kind=="estimate" else []
 
+            supplier_holds = ["Supplier pricing · "+n["assembly"]+" · "+n["status"].replace("_"," ") for n in needs]
             if docs and not unsent and not multi:
                 continue
             prior = previous.get((ident,kind))
@@ -287,8 +288,8 @@ def rows(request, saved=False):
                     issues.append("Field notes or job details changed. Review the current paperwork.")
                 if kind=="invoice" and deposits[ident] and not doc and not editor.get("source_estimate_number"):
                     issues.append("Apply the materials deposit in the invoice editor · "+", ".join(deposits[ident]))
-                if needs and (doc or packet):
-                    issues.extend("Supplier pricing · "+n["assembly"]+" · "+n["status"].replace("_"," ") for n in needs)
+                if doc or packet:
+                    issues.extend(supplier_holds)
                 if doc or packet:
                     issues.extend(blockers(editor))
                 if not doc and packet.get("quoted_version") and packet["quoted_version"]!=estimate_sources.get(editor.get("source_estimate_number")):
@@ -313,7 +314,7 @@ def rows(request, saved=False):
                     updated_at=editor.get("updated_at") if doc else changed,
                     billing_id=billing_id,deferred=deferred,paperwork_changed=bool(doc and packet.get("number")==number and packet.get("source")!=key),
                     source=key,revision=rev,packet_version=signature(packet),bucket=phase,draft=bool(packet),scope=editor.get("work",""),parts=material_summary(editor),followups=editor.get("followups",[]),
-                    issues=list(dict.fromkeys(issues)),qb=bool(accounts[cid]),upload=bool(upload),multi=bool(multi),
+                    supplier_holds=supplier_holds,issues=list(dict.fromkeys(issues)),qb=bool(accounts[cid]),upload=bool(upload),multi=bool(multi),
                     email_ready=bool((doc or packet) and not issues and accounts[cid] and not upload and not uploaded and not deferred and not archive_only),
                     previous_scope=prior_scope,estimate_choices=[e["number"] for e in links[ident,"estimate"]] if kind=="invoice" else []))
     if saved:

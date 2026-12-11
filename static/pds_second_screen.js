@@ -39,6 +39,7 @@
   function build(){
     menu.replaceChildren();
     if(document.querySelector('.pds-office-month'))menu.append(button('Open Work',()=>{hide();document.querySelector('.pds-expand-work')?.focus();}));
+    menu.append(button('New Intake',()=>navigate('intake','New Intake')));
     if(reference)menu.append(button(reference.getAttribute('aria-label'),()=>{
       hide();
       if(reference.hidden){
@@ -53,14 +54,17 @@
     }
   }
   function navigate(id,label){
-    if(!destinations().some(b=>b.id===id))return;
+    if(!allowed || (id!=='intake' && !destinations().some(b=>b.id===id)))return;
     selector=id;heading.textContent=label;menu.hidden=true;show();
     if(!frame){frame=elem('iframe');frame.id='pdsSecondFrame';frame.title='Secondary PDS workspace';frame.src='/ui?pds-panel=1';root.append(frame);}
     const target=frame;let retries=0;
     function route(){
       if(frame!==target||selector!==id)return;
       const doc=target.contentDocument,nav=doc?.getElementById(id);
-      if(!doc||!nav||!target.contentWindow.MosesOffice613?.canUseOfficePanel()){
+      if(id==='intake' && target.contentWindow.openPdsToolsIntake?.(()=>{
+        document.querySelector('.cal-grid')?.dispatchEvent(new Event('pds-visit-saved'));
+      }))return;
+      if(id==='intake'||!doc||!nav||!target.contentWindow.MosesOffice613?.canUseOfficePanel()){
         if(++retries<160)setTimeout(route,125);else{heading.textContent='Unable to open workspace';menu.hidden=false;build();}return;
       }
       nav.click();
