@@ -104,7 +104,7 @@ def test_nested_forward_keeps_external_sender_and_ignores_older_quote():
 def test_portal_po_with_attached_estimate_points_to_existing_job(req):
     number="TEST-4502"
     subject="Fw: A Purchase Order: TEST-4502 from Example Property has been submitted to you. Please process this order."
-    body="From: Order desk <purchasing@example.test>\nProperty: Example Property\nBuyer PO number: TEST-4502\nVendor address: 123 Vendor Street\nShipping and tracking instructions."
+    body="From: purchasing@example.test <purchasing@example.test>\nProperty: Example Property\nBuyer PO number: TEST-4502\nVendor address: 123 Vendor Street\nShipping and tracking instructions."
     html=b"<html><body><p>Purchase Order TEST-4502</p><p>Include tracking when shipping.</p></body></html>"
     msg=center.Input(sender=FORWARDER,subject=subject,body=body)
     estimate=BytesIO()
@@ -113,6 +113,7 @@ def test_portal_po_with_attached_estimate_points_to_existing_job(req):
     pdf.save()
     center.store(req,msg,"portal-order",[("PO_portal.html",html),("Company RE00999.pdf",estimate.getvalue())],auto_route=True)
     row,=center.index(req)["items"]
+    assert row["original_sender"]=="purchasing@example.test"
     assert row["kind"]=="Customer purchase order" and row["customer"]=="Example Property" and not row["address"]
     assert row["job_reference"]=="RE00999" and row["po_number"]==number and not center.missing_details(row)
     legacy=reading.case_view({**row,"kind":"Shipment","address":"123 Vendor Street","customer":"Order desk"})

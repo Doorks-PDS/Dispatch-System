@@ -37,7 +37,12 @@ def addresses(values):
 
 
 def mailbox(line):
-    name,addr=parseaddr(re.sub(r'\s*\[mailto:([^]]+)\]',r' <\1>',line))
+    line=re.sub(r'\s*\[mailto:([^]]+)\]',r' <\1>',line).strip()
+    # Outlook sometimes uses the same email as the unquoted display name.
+    duplicate=re.fullmatch(r'([^<>\s@]+@[^<>\s@]+)\s*<([^<>\s@]+@[^<>\s@]+)>',line)
+    if duplicate and duplicate[1].casefold()==duplicate[2].casefold():
+        return '',duplicate[2]
+    name,addr=parseaddr(line)
     return (name.strip(),addr) if re.fullmatch(r'[^<>\s@]+@[^<>\s@]+',addr) else ('','')
 
 

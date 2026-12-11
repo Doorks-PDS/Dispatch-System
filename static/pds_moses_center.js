@@ -284,9 +284,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const refs=[r.job_reference && 'Referenced job or estimate '+r.job_reference,r.bill_number&&'Bill '+r.bill_number,
         r.po_number&&'PO '+r.po_number,r.due_date&&'Due '+r.due_date,shipping(identifiedKind(r))&&r.tracking&&'Tracking '+r.tracking];
       if(refs.some(Boolean))info.append(el('p',refs.filter(Boolean).join(' · ')));
-      if(identifiedKind(r)==='Customer purchase order' && r.job_reference){
-        info.append(el('p','Look up the existing job using '+r.job_reference+'.'));
-      }else if(r.scope && r.scope.trim()!==r.subject.trim()){
+      if(r.scope && r.scope.trim()!==r.subject.trim() && !(identifiedKind(r)==='Customer purchase order' && r.job_reference)){
         const excerpt=r.scope.trim().split(/\n(?:From:|-----Original Message-----)/i)[0];
         info.append(el('blockquote',excerpt.length>260?excerpt.slice(0,257)+'…':excerpt));
       }
