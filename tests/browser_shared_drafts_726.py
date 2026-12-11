@@ -42,7 +42,7 @@ def check(base,chrome,screenshots):
         def draft(scope,street):return scope.locator(".billing-board-ticket").filter(has_text=street)
         nav("#navMyAssignments")
         card=draft(queue,"10 Example Way")
-        start=button(workspace,"⛰ Moses · Draft invoices")
+        start=button(workspace,"Moses · Draft invoices")
         expect(start).to_be_disabled()
         group=workspace.locator('.pds-draft-toolbar').filter(has_text="My Assigned Invoices")
         toggle=group.get_by_role("switch",name="Select all",exact=True)

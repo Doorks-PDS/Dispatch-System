@@ -37,12 +37,25 @@ window.PdsDesktopReview = (() => {
   }
 
   function payables({search,metrics,orders,bills,billError,money,refresh,openBill,showOrder,fetchJSON}){
-    const period=node('select','','input'),from=node('input','','input'),to=node('input','','input');
-    period.setAttribute('aria-label','Purchase order month');
-    for(const [value,label] of [['','All dates'],['this','This month'],['last','Last month'],['year','This year'],['custom','Custom dates']])period.add(new Option(label,value));
-    const orderDate=o=>(o.desktop_order?.po_date||o.po_date||o.date||'').slice(0,10);
-    for(const month of [...new Set(orders.map(o=>orderDate(o).slice(0,7)).filter(Boolean))].sort().reverse())period.add(new Option(month,month));
-    from.type=to.type='date';from.setAttribute('aria-label','From date');to.setAttribute('aria-label','Through date');
+    const today=new Date();
+    const currentMonth=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0');
+    const bar=node('section','','card pds-report-period pds-ap-period'),modes=node('div','','pds-period-modes');
+    modes.setAttribute('role','group');modes.setAttribute('aria-label','Reporting period');
+    bar.append(node('strong','Reporting period'),modes);
+    function input(type,label,value=''){
+      const box=node('input','','input');box.type=type;box.value=value;box.setAttribute('aria-label',label);
+      bar.append(box);return box;
+    }
+    const month=input('month','Report month',currentMonth),year=input('number','Report year',String(today.getFullYear()));
+    year.min='1900';year.max='2100';
+    const from=input('date','Period start'),through=node('span','to');bar.append(through);
+    const to=input('date','Period end'),errorText=node('small');errorText.setAttribute('role','status');bar.append(errorText);
+    let mode='month';
+    for(const [key,label] of Object.entries({month:'Month',year:'Year',custom:'Custom',all:'All time'})){
+      const pick=action(label,()=>{mode=key;refresh();});pick.dataset.mode=key;modes.append(pick);
+    }
+    metrics.before(bar);
+    const orderDate=o=>(o.desktop_order?.po_date||o.po_date||o.date||o.created_at||'').slice(0,10);
     const summary=node('small');summary.setAttribute('role','status');
     const source=node('select','','input'),billList=node('div'),sync=node('small');
     source.setAttribute('aria-label','Bill source');
@@ -52,8 +65,6 @@ window.PdsDesktopReview = (() => {
     const qbOrders=new Map(orders.filter(o=>o.desktop_order).map(o=>[o.desktop_order.txn,o]));
     const filters=node('div','','pds-ap-filters');
     const field=(title,input)=>{const label=node('label',title);label.append(input);filters.append(label);return label;};
-    field('Reporting period',period);
-    const startField=field('From',from),endField=field('Through',to);
     field('Purchase orders',orderSource);field('Supplier bills',source);
     const status=node('select','','input');
     for(const text of ['All statuses','Unpaid','Partially paid','Paid','Balance unavailable','Voided'])status.add(new Option(text,text));
@@ -62,10 +73,6 @@ window.PdsDesktopReview = (() => {
     let qbBills=[],company='',synced='',error='',userSelectedSource=false;
     fetchJSON('/accounting-ledger/pds/desktop-supplier-bills').then(data=>{
       qbBills=data.items;synced=data.synced;company=data.scope;
-      const existing=new Set([...period.options].map(o=>o.value));
-      for(const month of [...new Set([...bills,...qbBills].map(b=>b.bill_date?.slice(0,7)).filter(Boolean))].sort().reverse()){
-        if(!existing.has(month))period.add(new Option(month,month));
-      }
       if(synced&&!userSelectedSource)source.value='qb';
     }).catch(e=>{error=e.message;}).finally(()=>{if(source.isConnected)refresh();});
     const inspect=b=>window.PDSOfficePanels('QuickBooks supplier bill '+(b.bill_number||''),box=>{
@@ -93,18 +100,18 @@ window.PdsDesktopReview = (() => {
       for(const id of b.orders||[]){const o=qbOrders.get(id);if(o)box.append(action('Open PO '+o.po_number,()=>showOrder(box,o)));}
     });
     function includes(day){
-      const p=period.value;
-      if(!p)return true;
+      if(mode==='all')return true;
       if(!day)return false;
-      if(p==='custom')return (!from.value||day>=from.value)&&(!to.value||day<=to.value);
-      const d=new Date();d.setDate(1);
-      if(p==='last')d.setMonth(d.getMonth()-1);
-      const month=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
-      return day.startsWith(p==='year'?month.slice(0,4):['this','last'].includes(p)?month:p);
+      if(mode==='month')return !!month.value&&day.slice(0,7)===month.value;
+      if(mode==='year')return year.checkValidity()&&day.slice(0,4)===year.value;
+      return (!from.value||day>=from.value)&&(!to.value||day<=to.value);
     }
     function filter(list){
-      startField.hidden=endField.hidden=from.hidden=to.hidden=period.value!=='custom';
-      if(!from.hidden){from.max=to.value;to.min=from.value;}
+      for(const b of modes.children)b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+      month.hidden=mode!=='month';year.hidden=mode!=='year';
+      from.hidden=through.hidden=to.hidden=mode!=='custom';
+      from.max=to.value;to.min=from.value;
+      errorText.textContent=mode==='custom'&&from.value&&to.value&&from.value>to.value?'End date must be on or after the start date.':'';
       const sourceMatches=o=>!orderSource.value||(orderSource.value==='qb'?!!o.desktop_order:o.id!==o.desktop_order?.id);
       const filtered=list.filter(o=>includes(orderDate(o))&&sourceMatches(o));
       const sum=(list,key)=>list.reduce((n,r)=>n+Math.round(100*Number(key(r)||0)),0)/100;
@@ -145,7 +152,7 @@ window.PdsDesktopReview = (() => {
       return filtered;
     }
     source.onchange=()=>{userSelectedSource=true;refresh();};
-    status.onchange=orderSource.onchange=period.onchange=from.onchange=to.onchange=refresh;
+    status.onchange=orderSource.onchange=month.onchange=year.onchange=from.onchange=to.onchange=refresh;
     return filter;
   }
 

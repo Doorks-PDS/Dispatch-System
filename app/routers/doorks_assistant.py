@@ -1858,6 +1858,10 @@ def _reviewed_chat(payload,request):
     if response := field_help(request, workspace, payload):
         return {"workspace":workspace,"answer":response,"matches":[],"navigation":[],"read_only":True}
     if workspace == "pds" and getattr(request.app.state,"data_dir",None):
+        from app.services.moses_workspaces import inbox_question
+        if inbox_question(payload.message) and not payload.job_context and not getattr(payload.task_context,'attachment_id',None):
+            from app.routers.pds_moses_center import inbox_brief
+            return inbox_brief(request)
         from app.services.pds_part_chat import handle as part_chat
         if result := part_chat(request,payload):
             return result

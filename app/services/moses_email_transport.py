@@ -54,6 +54,8 @@ def send_resend(message, pdf_bytes=None, *, idempotency_key=None):
     payload = {'from':header(message['from']), 'to':addresses(message['to']),
                'subject':header(message['subject']), 'text':message['text'],
                'reply_to':header(message['reply_to'])}
+    if message.get('thread_headers'):
+        payload['headers'] = {key:header(value) for key,value in message['thread_headers'].items() if key in ('In-Reply-To','References')}
     if message.get('html'):
         payload['html'] = message['html']
     if message.get('cc'):

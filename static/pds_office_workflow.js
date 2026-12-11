@@ -18,7 +18,7 @@
   function selection(kind,bar,openBoard,fetchJSON){
     const all=toggle('Select all'), boxes=new Map(), status=node('small'), title=kind==='invoice'?'invoices':'estimates';
     status.setAttribute('role','status');
-    const draft=button('⛰ Moses · Draft '+title,async()=>{
+    const draft=button('Moses · Draft '+title,async()=>{
       const ids=new Set([...boxes].filter(([,b])=>b.checked).map(([id])=>id));
       if(!ids.size)return;
       draft.disabled=all.box.disabled=true;
@@ -42,7 +42,7 @@
         openBoard(kind,failures.join(' '),selected.length>0 || board.rows.some(r=>r.kind===kind && ids.has(r.job_id) && (r.draft||r.number)));
       }catch(error){status.textContent=error.message;}
       finally{boxes.forEach(b=>b.disabled=false);sync();}
-    },'btn btn-orange pds-moses-draft');
+    },'btn pds-moses-tool pds-moses-draft');
     function sync(){
       const count=[...boxes.values()].filter(b=>b.checked).length;
       draft.disabled=!count;all.box.disabled=!boxes.size;all.box.checked=boxes.size>0 && count===boxes.size;

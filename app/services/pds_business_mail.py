@@ -199,6 +199,13 @@ def submit(request, ident, version):
                 raise HTTPException(409, 'The estimate changed. Attach its current PDF and review again.')
         outgoing = {k: row[k] for k in ('from','reply_to','to','cc','subject')}
         outgoing.update(text=row['body'], attachments=parts)
+        if row.get('case_id'):
+            from app.routers.pds_moses_center import database
+            from app.services.pds_mail_threads import reply_headers
+            with database(request) as db:
+                incoming=db.execute('SELECT data FROM cases WHERE id=?',(row['case_id'],)).fetchone()
+            if incoming:
+                outgoing['thread_headers']=reply_headers(json.loads(incoming[0]),row['to'])
         user = request.state.auth_user
         row.update(sent_by=str(user['id']), sent_by_name=user.get('name') or user.get('username') or '')
         reminder = row.get('invoice_reminder')

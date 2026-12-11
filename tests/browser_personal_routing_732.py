@@ -69,7 +69,7 @@ def check(base,chrome,screenshots):
         nav(lead,"#navMyAssignments")
         expect(lead.get_by_role("heading",name=re.compile("My Assigned Quotes"))).to_contain_text("(1)")
         quote=lead.locator(".pds-draft-toolbar").filter(has_text="My Assigned Quotes")
-        go=button(quote,"⛰ Moses · Draft estimates")
+        go=button(quote,"Moses · Draft estimates")
         expect(go).to_be_disabled()
         quote.get_by_role("switch",name="Select all").check();go.click()
         confirm=lead.get_by_role("dialog",name="Confirm estimate drafts")

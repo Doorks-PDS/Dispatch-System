@@ -20,7 +20,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.services import moses_resend_events, pds_business_mail
+from app.services import moses_resend_events, pds_business_mail, pds_mail_threads
 
 router=APIRouter(prefix='/pds-moses-center')
 Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
@@ -126,7 +126,9 @@ def photo_type(raw):
 
 
 def classify(data,extracted):
-    forwarded=bool(re.search(r'^(?:\s*(?:re|fw|fwd)\s*:)*\s*(?:fw|fwd)\s*:',data.subject,re.I) or re.search(r'forwarded message|-----original message-----',data.body,re.I))
+    reply_prefix=bool(re.match(r'^\s*re\s*:',data.subject,re.I))
+    forwarded=bool(re.match(r'^\s*(?:fw|fwd)\s*:',data.subject,re.I) or
+                   (not reply_prefix and re.search(r'forwarded message|-----original message-----',data.body,re.I)))
     origin_header=re.search(r'^\s*>?\s*From:\s*([^\r\n]+)',data.body,re.I|re.M) if forwarded else None
     original=data.body[origin_header.end():] if origin_header else data.body
     clean=email_request_text(original)
@@ -169,11 +171,19 @@ def classify(data,extracted):
     from app.services.pds_estimate_replies import reference
     number,approved=reference(data.subject,data.body)
     is_reply=bool(re.match(r'(?i)^\s*(?:(?:fw|fwd)\s*:\s*)*re\s*:',data.subject))
-    if kind!='Spam' and not po_message and number and (is_reply or approved):
-        kind='Estimate approval' if approved else 'Estimate correspondence'
-    elif kind not in ('Spam','Shipment','Order confirmation','Supplier bill') and is_reply:
-        if re.search(r'\binvoice\b|\bJS\d{5,}\b',data.subject,re.I):kind='Invoice correspondence'
-        elif po_message:kind='Purchase order correspondence'
+    if kind!='Spam':
+        # A question about shipping or an invoice line stays with the numbered
+        # document even when the quoted outgoing text mentions other paperwork.
+        question=bool('?' in clean or re.search(r'\b(?:question|clarify|could you|can you|what|which|why)\b',clean,re.I))
+        if is_reply and re.search(r'\bestimate\b|\bRE\d{5,}\b',data.subject,re.I):
+            kind='Estimate approval' if approved else 'Estimate correspondence'
+        elif is_reply and (re.search(r'\bJS\d{5,}\b',data.subject,re.I) or
+                           (kind!='Supplier bill' and re.search(r'\binvoice\b',data.subject,re.I))):
+            kind='Invoice correspondence'
+        elif is_reply and re.search(po_title,data.subject,re.I) and (question or kind not in ('Shipment','Order confirmation','Supplier bill')):
+            kind='Purchase order correspondence'
+        elif approved and number and not po_message:
+            kind='Estimate approval'
     suggested_work = ''
     if kind=='Estimate request':
         suggested_work='Sales lead'
@@ -208,7 +218,7 @@ def classify(data,extracted):
                 tracking=first(r'\b(1Z[A-Z0-9]{16})\b',content) or first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
 
 
-def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None):
+def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,mail=None):
     case_id=uuid4().hex
     text=[]
     warnings=list(warnings)
@@ -259,6 +269,8 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None):
             fields['acceptance']=True
         row=dict(id=case_id,**data.model_dump(),**fields,files=attachments,warnings=list(warnings),
                  state='Review',version=1,created=now(),history=[],job_id='',reply_id='')
+        row.update(mail or {})
+        row['thread_key']=pds_mail_threads.assign(db,row)
         row.setdefault('routing_pending',False)
         db.execute('INSERT INTO cases VALUES(?,?,?)',(case_id,source,json.dumps(row)))
     return case_id
@@ -335,7 +347,7 @@ def receive(req,event):
             warnings.append('Additional attachments are available in Outlook.')
     item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
                subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
-    return {'tracked':True,'id':store(req,item,ident,files,warnings,auto_route='Moses' in lanes)}
+    return {'tracked':True,'id':store(req,item,ident,files,warnings,auto_route='Moses' in lanes,mail=pds_mail_threads.envelope(email))}
 
 
 @router.post('/inbound')
@@ -404,6 +416,22 @@ def open_inquiries(req:Request):
             'items':[{'id':key,'subject':subject} for key,subject,_ in results]}
 
 
+def inbox_brief(req):
+    admin(req)
+    with database(req) as db:
+        prepare_existing_inquiries(db)
+        pending = "json_extract(data,'$.state')='Review' AND json_extract(data,'$.routing_pending')=1"
+        count = db.execute("SELECT count(*) FROM cases WHERE "+pending).fetchone()[0]
+        entries = db.execute("SELECT data FROM cases WHERE "+pending+" ORDER BY rowid LIMIT 3").fetchall()
+    lines = [f"{count} new {'inquiry needs' if count == 1 else 'inquiries need'} routing." if count else "Your inquiry queue is clear."]
+    for (raw,) in entries:
+        row = json.loads(raw)
+        lines.append(f"• {row['subject']} → {destination(row['kind'])}")
+    if count:
+        lines.append("Open Moses Center to approve a suggestion or use Edit / assign to change it.")
+    return dict(workspace="pds",read_only=True,answer="\n".join(lines),workspace_card={"key":"receptionist","title":"Moses Center"})
+
+
 def reply_summary(req,row):
     if row.get('reply_owner') != str(req.state.auth_user['id']) or not row.get('reply_id'):
         return None
@@ -421,6 +449,10 @@ def suggested_reply(row):
         'Customer purchase order': 'Thank you for sending the purchase order. Our office will review it and follow up if we need any further information.',
         'Service request': 'Thank you for your service request. Our office will review the work and follow up with the next steps.',
         'Estimate request': 'Thank you for requesting an estimate. Our office will review the scope and follow up with pricing or any questions.',
+        'Estimate approval': 'Thank you for your approval. Our office will check the estimate details and follow up about scheduling.',
+        'Estimate correspondence': 'Thank you for following up on the estimate. Our office will review your message and get back to you.',
+        'Invoice correspondence': 'Thank you for contacting us about the invoice. Our accounting team will review your message and follow up.',
+        'Purchase order correspondence': 'Thanks for checking in. We’ll review the purchase order and get back to you.',
         'Supplier bill': 'Thank you for sending the bill. Our accounting team will review it and contact you if we need additional information.',
         'Payment inquiry': 'Thank you for checking in. Our accounting team will review your question and follow up.',
         'Shipment': 'Thank you for the shipping update. Our office will review the details against the purchase order.',
@@ -428,6 +460,8 @@ def suggested_reply(row):
     }.get(kind,'Thank you for your message. Our office will review your request and follow up.')
     if row.get('job_number'):
         message=f"Thank you for your request. We have recorded it under job {row['job_number']}. Our office will follow up with the next steps."
+    if kind=='Estimate approval' and row.get('job_number'):
+        message=f"Thank you for approving the estimate. We have recorded your approval on job {row['job_number']}. Our office will be in touch about the next steps."
     if kind=='Customer purchase order' and row.get('job_number') and row.get('po_number'):
         message=f"Thank you for sending purchase order {row['po_number']}. We have linked it to job {row['job_number']}."
     return message+'\n\nMoses\nPriority Door Systems'
@@ -478,6 +512,40 @@ def attachment(req:Request,ident:str,preview:bool=False):
     return Response(found[1],media_type='application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(found[0],safe=''),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
 
+@router.get('/cases/{ident}/conversation')
+def conversation(req:Request,ident:str):
+    admin(req)
+    with database(req) as db:
+        found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not found:raise HTTPException(404,'Inquiry unavailable.')
+        return {'messages':pds_mail_threads.timeline(req,db,json.loads(found[0]))}
+
+
+class TrashReview(BaseModel):
+    version:int
+    restore:bool=False
+
+
+@router.post('/cases/{ident}/trash')
+def trash(req:Request,ident:str,payload:TrashReview):
+    actor=admin(req)
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        hit=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not hit:raise HTTPException(404,'Case unavailable.')
+        row=json.loads(hit[0])
+        expected='Trash' if payload.restore else 'Review'
+        if row['version']!=payload.version or row['state']!=expected:
+            raise HTTPException(409,'This inquiry changed. Refresh and review it again.')
+        if row.get('reply_id') and not payload.restore:
+            raise HTTPException(409,'This ticket has a reply draft or sent message. Resolve it to keep the correspondence in History.')
+        row.update(state='Review' if payload.restore else 'Trash',version=row['version']+1)
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],
+                                   action='Restored inquiry' if payload.restore else 'Moved to Trash'))
+        db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+        return row
+
+
 class Decision(BaseModel):
     action: Literal['Save review','Approve job','Approve lead','Approve routing','Approve parts order','Approve schedule','Draft reply','Resolve','Deny','Reopen']
     schedule_day:date|None=None
@@ -488,6 +556,7 @@ class Decision(BaseModel):
     contact:str=Field(max_length=320)
     scope:str=Field(max_length=8000)
     owner:str=Field(max_length=180)
+    assign_to_me:bool=False
     note:str=Field(max_length=2000)
     phone:str|None=Field(default=None,max_length=100)
     site_contact:str|None=Field(default=None,max_length=200)
@@ -505,6 +574,7 @@ def review(req:Request,ident:str,payload:Decision):
         if not found:raise HTTPException(404,'Case unavailable.')
         row=json.loads(found[0])
         if row['version']!=payload.version:raise HTTPException(409,'This case changed. Reopen it before saving.')
+        if row['state']=='Trash':raise HTTPException(409,'Restore the inquiry before editing it.')
         action=payload.action
         if row['state']!='Review' and action!='Reopen' and not (action=='Draft reply' and row['state'] in ('Approved','Resolved')):raise HTTPException(409,'Reopen this case first.')
         if row.get('routing_pending') and action not in ('Approve routing','Save review','Resolve','Deny'):
@@ -521,7 +591,9 @@ def review(req:Request,ident:str,payload:Decision):
             raise HTTPException(409,'Approve the new inbox destination after changing the message type.')
         if payload.kind!=row['kind']:
             row['suggested_work']={'Estimate request':'Sales lead','Service request':'Dispatch'}.get(payload.kind,'')
-        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day'}))
+        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day','assign_to_me'}))
+        if payload.assign_to_me:
+            row['owner']=actor.get('name') or actor.get('username') or str(actor['id'])
         if action=='Approve routing':
             row['routing_pending']=False
             target=destination(row['kind'])
@@ -552,7 +624,7 @@ def review(req:Request,ident:str,payload:Decision):
             if row['reply_id'] and row.get('reply_owner')!=actor['id']:
                 raise HTTPException(409,'Another reviewer already owns the reply for this ticket.')
             if not row['reply_id']:
-                draft=pds_business_mail.Draft(to=row['contact'],subject='Re: '+row['subject'][:170],body=suggested_reply(row))
+                draft=pds_business_mail.Draft(to=row['contact'],subject=(row['subject'] if re.match(r'^re\s*:',row['subject'],re.I) else 'Re: '+row['subject'])[:180],body=suggested_reply(row))
                 row['reply_owner']=actor['id']
                 row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft,case_id=ident)['id']
         elif action in ('Reopen','Resolve','Deny'):

@@ -26,7 +26,7 @@ VIEWS = {
     "bills": ("Supplier bills and payments","navAccounting","Supplier Bills & Payments",OFFICE),
     "tax": ("Overview and tax report","navAccounting","Overview & Tax Report",OFFICE),
     "quickbooks": ("QuickBooks Hub","navQuickBooks","",{"office_admin"}),
-    "receptionist": ("Receptionist Hub","navReceptionist","",OFFICE),
+    "receptionist": ("Moses Center","navReceptionist","",{"office_admin"}),
     "technical": ("Technical library","navTechnicalLibrary","",STAFF),
 }
 ALIASES = {
@@ -37,7 +37,7 @@ ALIASES = {
     "door records":"door-records","door logs":"door-records","receipt upload":"receipts","time card":"timecard",
     "time cards":"timecard","time off":"time-off","time off requests":"time-off","accounts payable":"payables",
     "accounts receivable":"receivables","supplier bills":"bills","tax report":"tax","sales tax report":"tax",
-    "quickbooks hub":"quickbooks","receptionist hub":"receptionist","technical library":"technical",
+    "moses center":"receptionist","moses inbox":"receptionist","inquiries":"receptionist","quickbooks hub":"quickbooks","receptionist hub":"receptionist","technical library":"technical",
 }
 PREFIX = re.compile(r"^(?:(?:hey moses|moses|please|can you|could you|okay)[, ]+)*(?:open|show(?: me)?|bring up|pull up|take me to|let me see)\s+(?:(?:the|our|my|saved|pds)\s+)*",re.I)
 
@@ -70,3 +70,9 @@ def requested(message,role):
         return None
     view=spec(key,role)
     return dict(workspace="pds",read_only=True,answer=view["title"],workspace_card={"key":key,"title":view["title"]})
+
+def inbox_question(message):
+    text = message.casefold().replace("’", "'")
+    inbox = re.search(r"\b(?:inbox|inquiries|inquiry queue|moses cent(?:er|re)|incoming (?:mail|emails?)|forwarded (?:mail|emails?))\b", text)
+    review = re.search(r"\b(?:review|waiting|pending|needs?|new|next|check|show|open|look|triage|unread|what|anything|any|how many|help|catch me up)\b", text)
+    return bool(inbox and review)

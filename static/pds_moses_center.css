@@ -31,3 +31,34 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .moses-po-link .btn[aria-pressed=true]{background:#92440e;color:white}
 .moses-po-matches{display:grid;gap:.35rem;max-height:14rem;overflow:auto}
 .moses-po-matches button{text-align:left;white-space:normal}
+
+.pds-ap-period{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;background:#f5f8f6}
+.pds-ap-period strong{flex-basis:100%}
+.moses-inquiry-ticket{border:1px solid #d5dfda;border-radius:12px;margin:.7rem 0;overflow:hidden;background:white}
+.moses-inquiry-ticket .moses-case{margin:0;border:0;border-radius:0;border-left:4px solid #b45b22}
+.moses-ticket-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;padding:.5rem .8rem;background:#f6f8f7}
+.moses-ticket-actions:empty{display:none}
+.moses-ticket-actions .btn{display:inline-flex;align-items:center;gap:.35rem;min-height:40px}
+.moses-action-icon{font-size:1rem;font-weight:700}
+.moses-intake nav .btn{min-height:40px}
+
+.moses-intake nav .btn{display:inline-flex;align-items:center;gap:.4rem}
+.moses-intake nav .btn span[aria-hidden]{width:1.4rem;line-height:1.4rem;border-radius:.3rem;background:#79512e17;text-align:center}
+.pds-ap-period .pds-period-modes{display:flex;flex-wrap:wrap;gap:.35rem}
+.pds-ap-period .btn[aria-pressed=true]{background:#e4efe9;color:#204636;border-color:#88aa98}
+
+.moses-thread{margin-block:1rem;min-width:0;color:#213c32}
+.moses-thread h4{margin:0 0 .45rem}
+.moses-thread .moses-mail{padding:0;margin:.35rem 0;background:#fff;border:1px solid #cad8d1;border-radius:.65rem}
+.moses-mail>summary,.moses-thread-group>summary{cursor:pointer;padding:.7rem .85rem}
+.moses-mail>summary{display:flex;align-items:center;gap:.6rem}
+.moses-mail>summary::before{content:'▸';color:#486558}
+.moses-mail[open]>summary::before{content:'▾'}
+.moses-mail-who{min-width:0;flex:1;display:grid;overflow-wrap:anywhere}
+.moses-mail time,.moses-mail small{font-size:.78rem;color:#4d6058}
+.moses-mail time{max-width:40%;text-align:right}
+.moses-mail-content{padding:.75rem .85rem;border-top:1px solid #e3eae6;overflow-wrap:anywhere}
+.moses-mail-content>small,.moses-mail-content>strong{display:block;margin-bottom:.35rem}
+.moses-mail-content>.moses-message{max-height:none;line-height:1.5;margin:.6rem 0}
+.moses-mail-files{display:flex;gap:.4rem;flex-wrap:wrap}
+.moses-mail-files>*{padding:.35rem .6rem;border:1px solid #cbd7cf;border-radius:.4rem;font-size:.85rem}
