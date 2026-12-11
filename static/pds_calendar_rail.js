@@ -46,20 +46,15 @@ window.PdsCalendarRail = (() => {
       }
       body.append(search,filter);
       if(openInquiries){
-        const subjects=el('div','','pds-rail-controls');
-        const all=button('Review Moses inquiries',()=>openInquiries('',refreshInquiries),'btn');
-        body.append(all,subjects);
-        let request=0;
-        async function refreshInquiries(){
-          const revision=++request;
-          try{
-            const inbox=await fetchJSON('/pds-moses-center/inquiries');
-            if(!subjects.isConnected || request!==revision)return;
-            all.textContent='Review Moses inquiries ('+inbox.total+')';
-            subjects.replaceChildren(...inbox.items.map(row=>button(row.subject,()=>openInquiries(row.id,refreshInquiries),'btn')));
-          }catch{ /* The full inbox remains accessible if the summary request fails. */ }
-        }
-        void refreshInquiries();
+        const inboxButton=button('Moses Inquiries',()=>openInquiries(host),'pds-rail-action pds-inquiry-link');
+        const badge=el('span','','pds-rail-count');
+        inboxButton.append(badge);
+        body.append(inboxButton);
+        fetchJSON('/pds-moses-center/inquiries').then(inbox=>{
+          if(!inboxButton.isConnected || !Number.isInteger(inbox.total))return;
+          badge.textContent=String(inbox.total);
+          inboxButton.setAttribute('aria-label','Moses Inquiries ('+inbox.total+')');
+        }).catch(()=>{ /* The link still opens the inbox when the count is unavailable. */ });
       }
     }
     if(!office){

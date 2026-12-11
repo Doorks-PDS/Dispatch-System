@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import HTTPException
+from app.services import pds_mail_routing as routing
 from app.services.moses_delivery import _email
 from app.services.moses_email_transport import ready
 
@@ -70,8 +71,8 @@ def _verified_email(job,recipient):
 def email_readiness(request):
     """Check live configured email gates without contacting Resend or exposing secrets."""
     _guard(request)
-    sender = os.getenv('MOSES_DOCUMENTS_FROM', '').strip()
-    reply = os.getenv('PDS_GENERAL_REPLY_TO', 'reception@prioritydoors.com').strip()
+    sender = routing.MOSES
+    reply = routing.MOSES
     issues = []
     if os.getenv('PDS_SCHEDULE_EMAIL_SEND_ENABLED', '').strip().lower() != 'true':
         issues.append('Customer schedule emails are disabled in Render.')
@@ -161,15 +162,14 @@ def decide(request,pid,approve):
             raise HTTPException(503,'Schedule emails disabled')
         job=_job(request,row['job_id'])
         _verified_email(job,row['recipient'])
-        sender=os.getenv('MOSES_DOCUMENTS_FROM','').strip()
+        sender=routing.MOSES
         ready(sender)
         db.execute("UPDATE proposals SET status='needs_review',decided_at=?,sent_by=? WHERE id=?",
                    (_now(),str(request.state.auth_user["id"]),pid))
         db.commit()
-    message={'from':sender,'to':row['recipient'],'reply_to':os.getenv('PDS_GENERAL_REPLY_TO','reception@prioritydoors.com'),
+    message={'from':sender,'to':row['recipient'],'reply_to':routing.MOSES,
              'subject':row['subject'],'text':row['message']}
-    if row['cc']:
-        message['cc'] = row['cc']
+    message['cc'] = routing.copies(request,[row['recipient']],[row['cc']] if row['cc'] else [])
     # Reuse Resend's shared provider approval transport, but no fake document attachment.
     from app.services.moses_email_transport import send_resend
     try:

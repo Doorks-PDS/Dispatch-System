@@ -17,7 +17,7 @@ from app.services import moses_pds_document_actions as actions
 from app.services import moses_pds_document_email as delivery
 
 
-ESTIMATE_DIGEST = '7ed09b28838b83c85f05f21d3214804612d2b09d589dfee22b367ff199f9ef19'
+ESTIMATE_DIGEST = '37c5d93dc2ec69e7d628cba0e4865c40976894ec786c8eb31cd29f30d2e2742c'
 
 INVOICE_DIGEST = '93436fbf0da1435dd2f74ed65ffe1a7cc685191e2e61325d73ffbd439a0c3eca'
 
@@ -105,8 +105,8 @@ def make_context(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('kind,subject,text,reply', [
-    ('estimate', 'Estimate #RE00106 - Fixture Customer A', ESTIMATE_DIGEST, 'estimates@example.test'),
-    ('invoice', 'Invoice #JS00001 - Fixture Customer B', INVOICE_DIGEST, 'invoices@example.test'),
+    ('estimate', 'Estimate #RE00106 - Fixture Customer A', ESTIMATE_DIGEST, 'moses@prioritydoors.com'),
+    ('invoice', 'Invoice #JS00001 - Fixture Customer B', INVOICE_DIGEST, 'moses@prioritydoors.com'),
 ])
 def test_exact_office_copy_survives_preview_approval_and_real_transport(make_context, kind, subject, text, reply):
     ctx = make_context(kind)
@@ -128,10 +128,10 @@ def test_exact_office_copy_survives_preview_approval_and_real_transport(make_con
     assert len(ctx.calls) == 1
     sent = json.loads(ctx.calls[0].data)
     assert sent['subject'] == subject and copy_digest(sent['text']) == text
-    assert sent['from'] == 'NoReply@example.test'
+    assert sent['from'] == 'moses@prioritydoors.com'
     assert sent['reply_to'] == reply
     assert sent['to'] == ['customer@example.test']
-    assert sent['cc'] == ['officecopy@example.test', 'estimates@prioritydoors.com' if kind=='estimate' else 'invoice@prioritydoors.com']
+    assert set(sent['cc']) == {'officecopy@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'}
     assert sent['attachments'][0]['filename'] == ctx.number + '.pdf'
     assert base64.b64decode(sent['attachments'][0]['content']) == original_pdf
     assert ctx.pdf.read_bytes() == original_pdf and ctx.doc == original_doc
@@ -201,7 +201,7 @@ def test_change_after_approval_request_blocks_provider(make_context, monkeypatch
     assert ctx.calls == [] and ctx.writes == []
 
 
-@pytest.mark.parametrize('change', ['address', 'pdf', 'reply_to'])
+@pytest.mark.parametrize('change', ['address', 'pdf', 'template'])
 def test_preview_token_changes_if_document_changes_before_proposal(make_context, monkeypatch, change):
     ctx = make_context()
     preview = delivery.preview(ctx.request, ctx.kind, ctx.number)
@@ -210,7 +210,7 @@ def test_preview_token_changes_if_document_changes_before_proposal(make_context,
     elif change == 'pdf':
         ctx.pdf.write_bytes(b'%PDF-1.4\nNew attachment\n')
     else:
-        monkeypatch.setenv('MOSES_PDS_ESTIMATES_REPLY_TO', 'another@example.test')
+        monkeypatch.setattr(delivery,'EMAIL_TEMPLATE_VERSION','new-version')
     proposed = delivery.propose(ctx.request, ctx.kind, ctx.number)['proposal']
     assert proposed['content_fingerprint'] != preview['content_fingerprint']
     assert ctx.calls == []
@@ -226,7 +226,7 @@ def test_recipient_selection_keeps_reviewed_body_but_is_bound_to_approval(make_c
     assert proposal['content_fingerprint'] == preview['content_fingerprint']
     assert proposal['text'] == preview['text']
     assert proposal['to_recipients'] == ['first@example.test', 'second@example.test']
-    assert proposal['cc_recipients'] == ['copy@example.test','estimates@prioritydoors.com']
+    assert proposal['cc_recipients'] == ['copy@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com']
     delivery.decide(ctx.request, proposal['id'], True)
     sent = json.loads(ctx.calls[0].data)
     assert sent['to'] == proposal['to_recipients'] and sent['cc'] == proposal['cc_recipients']

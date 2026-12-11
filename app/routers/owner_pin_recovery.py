@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.services import login_guard, moses_email_transport, staff_sessions
+from app.services import login_guard, moses_email_transport, pds_mail_routing, staff_sessions
 from app.services.file_transaction import atomic_write_text, file_transaction
 
 router = APIRouter(prefix="/auth/owner-pin")
@@ -80,7 +80,7 @@ def send_code(request: Request):
                           "challenge": challenge, "hash": digest(code), "attempts": 0,
                           "credential": staff_sessions.credential_stamp(user)})
     address = request.app.state.pin_recovery_owner["email"]
-    sender = os.getenv("MOSES_DOCUMENTS_FROM", "").strip()
+    sender = pds_mail_routing.MOSES if address.casefold().endswith("@prioritydoors.com") else os.getenv("MOSES_DOCUMENTS_FROM", "").strip()
     try:
         moses_email_transport.send_resend({
             "from": sender, "reply_to": sender, "to": address,

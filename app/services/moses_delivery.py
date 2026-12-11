@@ -196,6 +196,9 @@ def preview_dispatch_eta(request, platform: str, record_id: str, mode: str,
         issues.append('Enter the update message')
     if str(job.get('status') or '').lower() in ('cancelled', 'canceled'):
         issues.append('Job is cancelled; review before contacting customer')
+    if platform=='pds':
+        from app.services.pds_mail_routing import copies
+        cc=', '.join(copies(request,[recipient],[cc] if cc else []))
     company = 'Priority Door Systems' if platform == 'pds' else 'Our Team'
     subjects = {
         'scheduled': 'Your upcoming visit', 'en_route': 'Arrival time update',

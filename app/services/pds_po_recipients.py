@@ -1,5 +1,6 @@
 """Build the PO envelope from the signed-in sender and the linked supplier."""
 from fastapi import HTTPException
+from app.services import pds_mail_routing as routing
 from app.services.moses_pds_document_email import _mailboxes
 from app.services.pds_staff_email_613 import _valid_email
 
@@ -7,6 +8,7 @@ from app.services.pds_staff_email_613 import _valid_email
 def envelope(request, platform, item, to, configured, selected=(), *, include_choices=False):
     actor = request.state.auth_user if isinstance(request.state.auth_user, dict) else {}
     sender = _valid_email(actor.get("email"))
+    if platform == "pds":sender = routing.staff_email(request) or sender
     if not sender and platform == "pds":
         store = getattr(request.app.state, "employees_store", None)
         linked = [r for r in store.list() if r.get("login_user_id") == actor.get("id")
@@ -16,6 +18,7 @@ def envelope(request, platform, item, to, configured, selected=(), *, include_ch
     if not sender:
         raise HTTPException(409, "Add an email to your signed-in employee account before sending a purchase order.")
     defaults = _mailboxes(configured, field="Purchasing CC") + [sender]
+    if platform=='pds':defaults.extend(routing.OFFICE)
     choices = {}
     def add(name, email, group):
         if _valid_email(email):

@@ -31,7 +31,8 @@ def ready(sender):
         if not os.getenv('RESEND_API_KEY', '').startswith('re_'):
             raise HTTPException(503, 'Resend API key not configured')
         configured = os.getenv('MOSES_DOCUMENTS_FROM', '').strip()
-        if _email(configured) != _email(sender):
+        from app.services.pds_mail_routing import MOSES
+        if _email(sender) not in {MOSES, _email(configured)}:
             raise HTTPException(503, 'Resend sender must match configured company sender')
         return
     needed = ('DOORKS_SMTP_HOST','DOORKS_SMTP_USERNAME','DOORKS_SMTP_PASSWORD','DOORKS_SMTP_FROM')

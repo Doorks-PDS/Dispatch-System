@@ -18,6 +18,7 @@ import os
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from app.services import pds_mail_routing as routing
 from app.services.pds_supplier_archive import write_guard, validate_references, is_archived
 
 router = APIRouter(prefix='/pds-supplier-quotes', tags=['pds-supplier-quotes'])
@@ -131,11 +132,11 @@ def _supplier(request, supplier_id, supplier_name, supplier_email):
 def _email_readiness(recipient: str = '') -> dict:
     """Safe, read-only configuration check; no key or outbound request is exposed."""
     from app.services.moses_delivery import _email
-    sender = os.getenv('MOSES_DOCUMENTS_FROM', '').strip()
-    reply = os.getenv('PDS_SUPPLIER_QUOTES_REPLY_TO', 'reception@prioritydoors.com').strip()
+    sender = routing.MOSES
+    reply = routing.MOSES
     problems = []
     if not _email(sender):
-        problems.append('Set MOSES_DOCUMENTS_FROM in Render (NoReply@prioritydoors.com).')
+        problems.append('Configure a valid PDS sender address.')
     if os.getenv('MOSES_EMAIL_PROVIDER', '').strip().lower() != 'resend':
         problems.append('Set MOSES_EMAIL_PROVIDER=resend in Render.')
     if not os.getenv('RESEND_API_KEY', '').startswith('re_'):
@@ -364,10 +365,10 @@ def preview_supplier_email(quote_id: str, request: Request):
         row = _find_quote(_read(path), quote_id)
     name, address = _supplier(request, row.get('supplier_id') or '',
                               row.get('supplier_name') or '', row.get('supplier_email') or '')
-    reply = os.getenv('PDS_SUPPLIER_QUOTES_REPLY_TO', 'reception@prioritydoors.com').strip()
+    reply = routing.MOSES
     readiness = _email_readiness(address)
     return {'status': row.get('status'), 'from': readiness['from'],
-            'to': address, 'recipient_verified': bool(_email(address)), 'reply_to': reply,
+            'to': address, 'recipient_verified': bool(_email(address)), 'reply_to': reply, 'cc':routing.copies(request,[address]),
             'send_ready': readiness['send_ready'], 'setup_issues': readiness['setup_issues'],
             'subject': _safe_subject(row), 'text': _email_details(row, name),
             'attachments': row.get('attachments', []), 'quote_id': quote_id}
@@ -388,8 +389,8 @@ def send_supplier_request(quote_id: str, decision: SendDecision, request: Reques
         raise HTTPException(422, 'Explicit send approval is required')
     from app.services.moses_delivery import _email
     from app.services.moses_email_transport import ready, send_resend
-    sender = os.getenv('MOSES_DOCUMENTS_FROM', '').strip()
-    reply = os.getenv('PDS_SUPPLIER_QUOTES_REPLY_TO', 'reception@prioritydoors.com').strip()
+    sender = routing.MOSES
+    reply = routing.MOSES
     ready(sender)
     if not _email(reply):
         raise HTTPException(503, 'Supplier quote reply-to address is invalid')
@@ -421,7 +422,7 @@ def send_supplier_request(quote_id: str, decision: SendDecision, request: Reques
         intent = row['send_intent_id']
         _save(path, rows)
     message = {'from': sender, 'to': recipient, 'reply_to': reply,
-               'subject': subject, 'text': message_text}
+               'subject': subject, 'text': message_text, 'cc':routing.copies(request,[recipient])}
     if attachments:
         message['attachments'] = attachments
     try:

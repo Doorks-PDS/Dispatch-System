@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
+from app.services import pds_mail_routing as routing
 from app.services import moses_email_transport as transport, moses_pds_document_email as delivery
 from app.services import pds_desktop_directory as directory, pds_desktop_masters as masters
 from app.services import pds_desktop_numbers as numbers, pds_qbwc as desktop
@@ -220,9 +221,9 @@ def mail_login(request, email, accounts):
         text="Choose the company you want to open. These private links expire in 15 minutes.\n\n"
         + "\n\n".join(links)
         + "\n\nIf you did not request this email, you can ignore it.",
-        reply_to=os.getenv("PDS_GENERAL_REPLY_TO", "reception@prioritydoors.com"),
+        reply_to=routing.MOSES,
     )
-    message["from"] = os.getenv("MOSES_DOCUMENTS_FROM", "")
+    message["from"] = routing.MOSES
     try:
         transport.send_resend(message, idempotency_key="portal-" + keys[0])
     except Exception:

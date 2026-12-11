@@ -7,6 +7,7 @@ retry a potentially accepted provider request.
 """
 from __future__ import annotations
 
+from app.services import pds_mail_routing as routing
 from app.services.job_history import editor_fields
 from app.services.pds_quote_followup import chosen_document, combined_cycle
 import fcntl
@@ -67,7 +68,7 @@ def _email_content(kind, number, customer, job):
         text = (
             'Hello,\n\n'
             f'Attached is estimate {number} for the recommended work {location}.\n\n'
-            'Please review and let us know if you would like to proceed. '
+            f'To approve this estimate, reply “Approved {number}”. '
             'Scheduling will be coordinated upon approval.\n\n'
             '***PLEASE NOTE: Invoices 10 days past due will automatically incur a Late Charge of $35 '
             'and after 15 days there will be a 22% APR interest charge applied. '
@@ -247,7 +248,7 @@ def _staff_contact_choices(request):
     return directory(request)['items']
 
 
-def _snapshot(request, kind, number, recipients=None, *, service_note="", billing_review=None):
+def _snapshot(request, kind, number, recipients=None, *, service_note="", billing_review=None, approving=False):
     _guard(request, kind)
     prefix = KINDS.get(kind)
     if not prefix or not re.fullmatch(prefix + r'[0-9]{5,}', number or '', re.I):
@@ -352,13 +353,17 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
         raise HTTPException(422, 'At least one To recipient is required')
     archive = 'estimates@prioritydoors.com' if kind == 'estimate' else 'invoice@prioritydoors.com'
     if archive not in {x.casefold() for x in cc_list}: cc_list.append(archive)
-    cc_list = [x for x in cc_list if x.casefold() not in {t.casefold() for t in to_list}]
+    if approving:
+        from app.services.moses_email_transport import merged_cc
+        cc_list=merged_cc(to_list,cc_list,routing.OFFICE)
+    else:
+        cc_list = routing.copies(request, to_list, cc_list)
     if len(to_list) + len(cc_list) > 12:
         raise HTTPException(422, 'Too many To/CC recipients')
     if getattr(request.state, 'auth_role', None) == 'tech':
         if any(x.casefold() not in known for x in to_list + cc_list):
             known.update(x['email'].casefold() for x in _staff_contact_choices(request))
-        if any(x.casefold() not in known for x in to_list) or any(x.casefold() not in known | {archive} | {v.casefold() for v in saved_cc} for x in cc_list):
+        if any(x.casefold() not in known for x in to_list) or any(x.casefold() not in known | set(routing.OFFICE) | {routing.staff_email(request).casefold()} | {archive} | {v.casefold() for v in saved_cc} for x in cc_list):
             raise HTTPException(403, 'Technicians can select only saved customer contacts or active PDS staff emails')
     customer = _message_value(doc['customer'], 'customer name')
     content = _email_content(kind, qb_number or str(doc['number']), customer, {'address': doc.get('service_address')} if standalone else job)
@@ -721,7 +726,7 @@ def decide(request, proposal_id, approve):
             **({'covers_followup': True} if snap.get('covers_followup') else {}),
             'to': snap.get('to_recipients') or [snap['to']],
             'cc': snap.get('cc_recipients') or [],
-        }, **({'service_note':snap['service_note']} if snap.get('service_note') else {}))
+        }, approving=True, **({'service_note':snap['service_note']} if snap.get('service_note') else {}))
         # Older pending reviews predate the jobsite tax snapshot.
         if 'accounting_source_hash' not in snap:
             fresh.pop('accounting_source_hash', None)
@@ -764,6 +769,8 @@ def decide(request, proposal_id, approve):
                           else snap.get('cc_recipients') or []), 'reply_to': snap['reply_to'],
                    'subject': snap['subject'],
                    'text': snap['text']}
+        message['cc']=routing.copies(request,snap.get('to_recipients') or [snap['to']],snap['cc_recipients'])
+        row['submitted_cc']=message['cc']
         key = hashlib.sha256((row['id'] + row['fingerprint']).encode()).hexdigest()
         try:
             provider_id = send_resend_attachment(message, content, snap['filename'],

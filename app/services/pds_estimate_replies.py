@@ -1,0 +1,125 @@
+"""Match a customer's written approval to an issued PDS estimate and its job."""
+import hashlib
+import json
+import re
+from datetime import datetime, timezone
+from email.utils import parseaddr
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from app.services import moses_pds_document_email as mail
+from app.services.file_transaction import file_transaction
+from app.services.pds_visit_slot import open_work_bucket
+
+
+def reference(subject, body):
+    # A quoted approval invitation is never a customer's answer.
+    newest = re.split(
+        r'(?im)^\s*(?:>|from:|sent:|on .{3,250} wrote:|[- ]*(?:original message|forwarded message)[- ]*)',
+        body, maxsplit=1,
+    )[0]
+    numbers = {n.upper() for n in re.findall(r'\bRE\d{5,}\b', subject + '\n' + newest, re.I)}
+    if len(numbers) != 1:
+        return '', False
+    number = numbers.pop()
+    answer = re.split(
+        r'(?im)^\s*(?:thank(?:s| you)\b|regards\b|best regards\b|--\s*$|sent from my|get outlook for)',
+        newest, maxsplit=1,
+    )[0].strip()
+    answer = re.sub(r'^(?:hi|hello|good morning|good afternoon)(?: [\w -]{1,40})?[,!.]?\s*\n', '', answer, count=1, flags=re.I)
+    affirmative = re.fullmatch(
+        r'(?:approved|i approve|we approve|please proceed|you have (?:our|my) approval)'
+        + r'(?:[ ,:-]+(?:estimate\s*#?\s*)?' + number + r')?(?:[,.! ]+please proceed)?[.!\s]*',
+        answer, re.I,
+    )
+    conditions = re.search(r"\b(?:if|unless|pending|except|only|but|not|don't|hold|subject to|provided that|conditional)\b", newest, re.I)
+    return number, bool(affirmative and not conditions)
+
+
+def issued_versions(req, filename, recipient):
+    for record in mail._load(mail._file(req)):
+        if record.get('state') != 'sent' or not record.get('provider_message_id'):
+            continue
+        snapshot = record.get('snapshot', {})
+        addresses = snapshot.get('to_recipients') or [snapshot.get('to', '')]
+        if (snapshot.get('kind') == 'estimate' and snapshot.get('number') == filename[:-4]
+                and recipient in {addr.casefold() for addr in addresses}):
+            yield snapshot.get('pdf_sha256')
+    # Moses Center can also issue estimates as attachments to a reviewed reply.
+    drafts = Path(req.app.state.data_dir) / 'pds_business_mail'
+    for path in drafts.glob('*/*.json'):
+        draft = json.loads(path.read_text())
+        if (draft.get('status') == 'submitted' and draft.get('provider_id') and draft.get('case_id')
+                and draft.get('estimate_file') == filename
+                and recipient in {addr.casefold() for addr in draft['to']}):
+            yield from (part.get('sha256') for part in draft['attachments'] if part['filename'] == filename)
+
+
+def match(req, row):
+    number, approved = reference(row['subject'], row['body'])
+    if not approved:
+        raise HTTPException(409, 'Review the customer’s wording before recording an approval.')
+    sender = parseaddr(row['sender'])[1].casefold()
+    docs = req.app.state.documents_store
+    filename = number + '.pdf'
+    doc = docs.get_document(filename)
+    if not doc or doc.get('type') != 'estimate' or doc.get('platform', 'pds') != 'pds':
+        raise HTTPException(409, 'Review the estimate number against a saved PDS estimate.')
+    path = docs.dir / filename
+    if not path.is_file():
+        raise HTTPException(409, 'The estimate PDF is unavailable.')
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if set(issued_versions(req, filename, sender)) != {digest}:
+        raise HTTPException(409, 'Verify the original recipient and estimate revision. The reply could not be matched to one issued version.')
+    return doc, digest
+
+
+def work(req, doc, actor, apply=False):
+    store = req.app.state.calendar_store
+    number = doc['number']
+    with file_transaction(store.path):
+        jobs = store.list_jobs()
+        if doc.get('job_id'):
+            matches = [j for j in jobs if j['id'] == doc['job_id']]
+        elif doc.get('job_number'):
+            matches = [j for j in jobs if j.get('job_number') == doc['job_number']]
+        else:
+            matches = [j for j in jobs if number in (j.get('estimate_number'), j.get('sent_quote_number'))]
+        if len(matches) > 1 or (not matches and (doc.get('job_id') or doc.get('job_number'))):
+            raise HTTPException(409, 'Review the existing job link before approving this estimate.')
+        job = next(iter(matches), {})
+        if job and ((job.get('platform') or 'pds') != 'pds'
+                    or str(job.get('customer', '')).strip().casefold() != str(doc['customer']).strip().casefold()
+                    or str(job.get('source', '')).startswith('LEGACY')
+                    or job.get('status') in ('Cancelled', 'Canceled', 'Invoiced', 'Done', 'Complete')):
+            raise HTTPException(409, 'Review the customer and current job status in the job ticket.')
+        if job.get('estimate_number') not in (None, '', number) and job.get('sent_quote_number') != number:
+            raise HTTPException(409, 'This job references a different estimate. Review it on the ticket.')
+
+        queue = job.get('status') in ('Quote Sent', 'Sales Lead', 'New', 'To Be Quoted', 'Quote')
+        if not apply:
+            action = 'Record approval on existing job'
+            if not job:
+                action = 'Create in Open Work'
+            elif queue:
+                action = 'Move to Open Work'
+            return dict(job_id=job.get('id', ''), job_number=job.get('job_number', ''),
+                        status=job.get('status', ''), updated_at=job.get('updated_at', ''), action=action)
+        if not job:
+            job = store.create_job(dict(
+                kind='dispatch', status='Dispatch', pds_register=True, customer=doc['customer'],
+                customer_id=doc.get('customer_id', ''), address=doc.get('service_address') or doc.get('address', ''),
+                description=doc.get('work', ''), job_notes=doc.get('work', ''), estimate_number=number,
+                po_number=doc.get('po_number', ''), created_by=actor['id'], created_by_name=actor.get('name', ''),
+            ), intake_id='approved-estimate-' + number, intake_digest=number)
+        office = {'last_modified_by': actor['id'], 'last_modified_by_name': actor.get('name', '')}
+        changes = dict(approved=True, approved_at=job.get('approved_at') or datetime.now(timezone.utc).isoformat(), **office)
+        if queue:
+            if job.get('kind') == 'sales_lead':
+                changes.update(kind='dispatch', _pds_update=True)
+            changes['status'] = 'Dispatch'
+        result = store.update_job(job['id'], changes)
+        if queue and not open_work_bucket(result):
+            result = store.move_to_open_work(result['id'], result.get('date', ''), result['status'], result['updated_at'], office)
+        return result

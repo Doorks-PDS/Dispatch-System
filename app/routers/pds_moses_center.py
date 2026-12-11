@@ -23,8 +23,8 @@ from starlette.concurrency import run_in_threadpool
 from app.services import moses_resend_events, pds_business_mail
 
 router=APIRouter(prefix='/pds-moses-center')
-Kind=Literal['Customer purchase order','Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
-Lane=Literal['Reception','Accounting','Parts & shipping']
+Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
+Lane=Literal['Reception','Accounting','Parts & shipping','Estimates','Invoices','Purchase orders']
 LIMIT=8*1024*1024
 
 
@@ -77,6 +77,9 @@ def supplier_evidence(text):
 
 
 def destination(kind):
+    if kind in ('Estimate approval','Estimate correspondence'):return 'Estimates'
+    if kind=='Invoice correspondence':return 'Invoices'
+    if kind=='Purchase order correspondence':return 'Purchase orders'
     if kind in ('Shipment','Order confirmation'):
         return 'Parts & shipping'
     if kind in ('Supplier bill', 'Payment inquiry'):
@@ -163,6 +166,14 @@ def classify(data,extracted):
         kind='Service request'
     else:
         kind='Question'
+    from app.services.pds_estimate_replies import reference
+    number,approved=reference(data.subject,data.body)
+    is_reply=bool(re.match(r'(?i)^\s*(?:(?:fw|fwd)\s*:\s*)*re\s*:',data.subject))
+    if kind!='Spam' and not po_message and number and (is_reply or approved):
+        kind='Estimate approval' if approved else 'Estimate correspondence'
+    elif kind not in ('Spam','Shipment','Order confirmation','Supplier bill') and is_reply:
+        if re.search(r'\binvoice\b|\bJS\d{5,}\b',data.subject,re.I):kind='Invoice correspondence'
+        elif po_message:kind='Purchase order correspondence'
     suggested_work = ''
     if kind=='Estimate request':
         suggested_work='Sales lead'
@@ -442,7 +453,7 @@ def morning_review(req:Request):
             row=json.loads(raw)
             if row['state']=='Review':
                 lane='Inquiries' if row.get('routing_pending') else destination(row['kind'])
-                queues[lane]+=1
+                queues[lane]=queues.get(lane,0)+1
                 by_kind=details.setdefault(lane,{})
                 by_kind[row['kind']]=by_kind.get(row['kind'],0)+1
             reply=reply_summary(req,row)
@@ -587,6 +598,51 @@ def search_po_jobs(req:Request,q:str=''):
     return {'items':[{k:job.get(k,'') for k in keys} for _,job in matches[:30]]}
 
 
+class ApprovalReview(BaseModel):
+    version:int
+    fingerprint:str=Field(pattern=r'^[a-f0-9]{64}$')
+
+
+def estimate_review(req,db,ident):
+    from app.services import pds_estimate_replies as replies
+    hit=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+    if not hit:raise HTTPException(404,'Inquiry unavailable.')
+    row=json.loads(hit[0])
+    if row.get('state')!='Review' or row.get('routing_pending') or row.get('kind')!='Estimate approval':
+        raise HTTPException(409,'Route this customer reply to Estimates first.')
+    doc,digest=replies.match(req,row)
+    plan=replies.work(req,doc,admin(req))
+    fields=dict(**plan,number=doc['number'],customer=doc['customer'],address=doc.get('service_address') or doc.get('address') or '',pdf_sha256=digest)
+    fields['fingerprint']=hashlib.sha256(json.dumps(fields,sort_keys=True).encode()).hexdigest()
+    return row,doc,fields
+
+
+@router.get('/cases/{ident}/estimate-approval')
+def preview_estimate_approval(req:Request,ident:str):
+    admin(req)
+    with database(req) as db:return estimate_review(req,db,ident)[2]
+
+
+@router.post('/cases/{ident}/estimate-approval')
+def record_estimate_approval(req:Request,ident:str,payload:ApprovalReview):
+    from app.services import pds_estimate_replies as replies
+    from app.services.file_transaction import file_transaction
+    actor=admin(req)
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        with file_transaction(req.app.state.documents_store.index_path),file_transaction(req.app.state.calendar_store.path):
+            row,doc,plan=estimate_review(req,db,ident)
+            if row['version']!=payload.version or plan['fingerprint']!=payload.fingerprint:
+                raise HTTPException(409,'The ticket or estimate changed. Review the current version.')
+            job=replies.work(req,doc,actor,apply=True)
+            req.app.state.document_approvals_store.set_approval('estimate:'+doc['number'],dict(approved=True,
+                approved_at=job.get('approved_at'),estimate_number=doc['number'],filename=doc['filename'],customer=doc['customer']))
+            row.update(state='Approved',job_id=job['id'],job_number=job['job_number'],version=row['version']+1)
+            row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action='Recorded approval of '+doc['number']+' on '+job['job_number']))
+            db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+            return row
+
+
 class CustomerPO(BaseModel):
     customer:str|None=Field(default=None,max_length=300)
     address:str|None=Field(default=None,max_length=600)
@@ -653,8 +709,15 @@ def attach_estimate(req:Request,ident:str,payload:AttachEstimate):
         body=body.replace('Please find estimate '+previous+' attached.', 'Please find estimate '+number+' attached.')
     elif not draft['attachments'] and body==suggested_reply(row):
         body=f"Thank you for the opportunity to quote this work. Please find estimate {number} attached. Let us know if you have questions or would like to proceed.\n\nMoses\nPriority Door Systems"
+    subject=draft['subject']
+    if draft.get('estimate_file') and draft['estimate_file']!=payload.filename:
+        previous=draft['estimate_file'][:-4]
+        subject=subject.replace(previous,number)
+        body=body.replace('“Approved '+previous+'”','“Approved '+number+'”')
+    if number.casefold() not in subject.casefold():subject=f'Estimate {number} · '+subject[:140]
+    if 'To approve this estimate' not in body:body+=f'\n\nTo approve this estimate, reply “Approved {number}”.'
     return pds_business_mail.save(req,draft['id'],pds_business_mail.Draft(version=payload.version,
-        to=';'.join(draft['to']),cc=';'.join(draft['cc']),subject=draft['subject'],body=body,attachment_ids=[item['id']]),
+        to=';'.join(draft['to']),cc=';'.join(draft['cc']),subject=subject,body=body,attachment_ids=[item['id']]),
         estimate_file=payload.filename)
 
 

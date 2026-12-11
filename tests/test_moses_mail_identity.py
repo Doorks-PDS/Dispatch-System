@@ -9,10 +9,10 @@ def test_pds_defaults_and_no_implicit_sender(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     estimate = identity('pds', 'estimate')
     invoice = identity('pds', 'invoice')
-    assert estimate['from'] == ''
-    assert 'sender' in ' '.join(estimate['issues']).lower()
-    assert estimate['reply_to'].lower() == 'estimates@prioritydoors.com'
-    assert invoice['reply_to'].lower() == 'invoice@prioritydoors.com'
+    assert estimate['from'] == 'moses@prioritydoors.com'
+    assert not estimate['issues']
+    assert estimate['reply_to'].lower() == 'moses@prioritydoors.com'
+    assert invoice['reply_to'].lower() == 'moses@prioritydoors.com'
     assert invoice['general_inquiries_email'] == 'reception@prioritydoors.com'
     assert 'reception@prioritydoors.com' in general_inquiry_footer('pds', estimate)
 
@@ -26,8 +26,8 @@ def test_workspace_isolation(monkeypatch):
 
 def test_bad_override_is_not_ignored(monkeypatch):
     monkeypatch.setenv('MOSES_PDS_INVOICES_REPLY_TO', 'not-an-email')
-    assert not identity('pds', 'invoice')['reply_to']
-    assert identity('pds', 'invoice')['issues']
+    assert identity('pds', 'invoice')['reply_to']=='moses@prioritydoors.com'
+    assert not identity('pds', 'invoice')['issues']
     monkeypatch.setenv('MOSES_PDS_GENERAL_EMAIL', 'invalid')
     assert not identity('pds', 'estimate')['general_inquiries_email']
 
@@ -37,8 +37,8 @@ def test_override_and_cc(monkeypatch):
     monkeypatch.setenv('MOSES_PDS_ESTIMATES_REPLY_TO', 'estimates2@prioritydoors.com')
     monkeypatch.setenv('MOSES_PDS_ESTIMATES_CC', 'reception@prioritydoors.com')
     result = identity('pds', 'estimate')
-    assert result['from'] == 'sending@example.com'
-    assert result['reply_to'] == 'estimates2@prioritydoors.com'
+    assert result['from'] == 'moses@prioritydoors.com'
+    assert result['reply_to'] == 'moses@prioritydoors.com'
     assert result['cc'] == 'reception@prioritydoors.com'
 
 

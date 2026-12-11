@@ -48,7 +48,7 @@ def test_rfq_cross_channel_history_and_approval(office):
     c=Conversation(r)
     review=turn(c,'Ask SecLock for a quote on two 311 closers and CC Jason.')
     row=mail.load(r,review['business_email_id'])
-    assert row['cc']==['jason@example.test'] and row['to']==['quotes@example.test']
+    assert set(row['cc'])=={'jason@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'} and row['to']==['quotes@example.test']
     assert 'two 311 closers' in row['body'] and review['task_decision']['approve']=='Yes, send email'
     assert 'jason' not in row['body'].lower() and not out
     lookup=turn(Conversation(r),'Did I already email SecLock for pricing?')
@@ -58,7 +58,7 @@ def test_rfq_cross_channel_history_and_approval(office):
         results=list(pool.map(lambda _: chat.chat(approval,r),range(3)))
     assert all('submitted' in result['answer'].lower() for result in results)
     assert len(out)==1 and out[0]['text']==row['body']
-    assert out[0]['reply_to']=='reception@example.test'
+    assert out[0]['reply_to']=='moses@prioritydoors.com'
     received=turn(Conversation(r),'Did I already ask SecLock for pricing?')
     assert 'Submitted to Resend' in received['answer']
     assert not turn(Conversation(r),'Did I already email CRL for pricing?').get('business_email_matches')
@@ -72,7 +72,7 @@ def test_actual_payload_and_attachment_and_replay(office):
     with ThreadPoolExecutor(3) as pool:
         rows=list(pool.map(lambda _:mail.submit(r,key,row['version']),range(3)))
     assert len(out)==1 and all(x['status']=='submitted' for x in rows)
-    assert out[0]['from']=='noreply@example.test' and out[0]['to']==['one@example.test','two@example.test'] and out[0]['cc']==['three@example.test','four@example.test']
+    assert out[0]['from']=='moses@prioritydoors.com' and out[0]['to']==['one@example.test','two@example.test'] and out[0]['cc']==['three@example.test','four@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com']
     assert out[0]['attachments'][0]['filename']=='takeoff.pdf'
 
 
@@ -166,7 +166,7 @@ def test_named_email_and_add_copy_keep_previous_address(office):
     r,out=office;c=Conversation(r)
     first=turn(c,'Could you send SecLock an email asking them for pricing on two frames and CC Jason.')
     row=mail.load(r,first['business_email_id'])
-    assert row['to']==['quotes@example.test'] and 'two frames' in row['body'] and row['cc']==['jason@example.test']
+    assert row['to']==['quotes@example.test'] and 'two frames' in row['body'] and set(row['cc'])=={'jason@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'}
     changed=turn(c,'Also add Sam Fox to CC')
     assert 'jason@example.test, sam@example.test' in changed['answer'] and not out
 

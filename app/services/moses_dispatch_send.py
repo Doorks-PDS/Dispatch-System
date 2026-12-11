@@ -104,6 +104,8 @@ def _public(row):
 def _transmit(message):
     from app.services.moses_email_transport import provider, send_resend
     if provider() == 'resend':
+        if ',' in (message.get('cc') or ''):
+            message={**message,'cc':[s.strip() for s in message['cc'].split(',')]}
         return send_resend(message)
     host = os.environ.get('DOORKS_SMTP_HOST','').strip()
     username = os.environ.get('DOORKS_SMTP_USERNAME','').strip()

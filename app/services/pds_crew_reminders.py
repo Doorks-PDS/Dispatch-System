@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from app.services import pds_mail_routing as routing
 from app.routers import pds_calendar_tasks as errands
 from app.routers.pds_scheduling import _people
 from app.services import moses_email_transport, pds_sms_consent
@@ -235,7 +236,7 @@ def channel_ready(request, channel, destination):
         if not (os.getenv("TWILIO_AUTH_TOKEN") and re.fullmatch(r"AC[0-9a-fA-F]{32}",os.getenv("TWILIO_ACCOUNT_SID","")) and os.getenv("PDS_TWILIO_NUMBER")): return "Twilio unavailable"
     else:
         if os.getenv("PDS_SCHEDULE_EMAIL_SEND_ENABLED","").lower() != "true": return "Schedule email disabled"
-        try: moses_email_transport.ready(os.getenv("MOSES_DOCUMENTS_FROM",""))
+        try: moses_email_transport.ready(routing.MOSES)
         except HTTPException: return "Email sender unavailable"
     return ""
 
@@ -259,11 +260,11 @@ def sms_messages(body):
 def submit(channel, destination, day, body):
     if channel == "email":
         reception = RECEPTION_EMAIL
-        message = {**body, "to": destination, "from": os.environ["MOSES_DOCUMENTS_FROM"],
-                   "reply_to": os.getenv("PDS_GENERAL_REPLY_TO") or reception}
+        message = {**body, "to": destination, "from": routing.MOSES,
+                   "reply_to": routing.MOSES}
         if not destination or destination.casefold() == reception:
             raise ValueError("A technician email address is required")
-        message["cc"] = reception
+        message["cc"] = body.get("cc") or reception
         return moses_email_transport.send_resend(message)
     from twilio.rest import Client
     from twilio.http.http_client import TwilioHttpClient
@@ -364,6 +365,7 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
                     signature += ":" + hashlib.sha256(note_key.encode()).hexdigest()
                 if channel == "email":
                     body = schedule_email(day, person.get("name") or "Crew schedule", display_stops, day_message)
+                    body["cc"] = moses_email_transport.merged_cc([destination], [RECEPTION_EMAIL], [routing.staff_email(request)])
                 else:
                     body = schedule_sms(day, display_stops, day_message)
                 reason = channel_ready(request, channel, destination)

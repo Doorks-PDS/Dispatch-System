@@ -30,7 +30,7 @@ def check(base,chrome,_):
         name=doc.json()['doc']['filename']
         page.get_by_role('button',name='Draft reply',exact=True).click()
         expect(page.get_by_label('To',exact=True)).to_have_value('mario@example.test')
-        expect(page.get_by_label('CC',exact=True)).to_have_value('documentqa@example.test')
+        assert set(page.get_by_label('CC',exact=True).input_value().split('; '))=={'documentqa@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'}
         page.get_by_label('Saved estimate').select_option(name)
         page.get_by_role('button',name='Attach selected estimate').click()
         expect(page.get_by_text('Attached: '+name,exact=True)).to_be_visible()

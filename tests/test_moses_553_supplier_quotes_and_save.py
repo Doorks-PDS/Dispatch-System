@@ -101,7 +101,7 @@ def test_resend_supplier_quote_requires_approval_and_never_retries_automatically
     assert result['item']['sent_via']=='resend'
     assert result['item']['delivery_status']=='accepted_by_provider'
     assert submitted[0]['to']=='quotes@dci.example'
-    assert submitted[0]['reply_to']=='reception@prioritydoors.com'
+    assert submitted[0]['reply_to']=='moses@prioritydoors.com'
     with pytest.raises(HTTPException) as exc:
         rfq.send_supplier_request(row['id'],rfq.SendDecision(approve=True),req)
     assert exc.value.status_code==409 and len(submitted)==1

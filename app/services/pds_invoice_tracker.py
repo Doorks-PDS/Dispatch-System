@@ -9,6 +9,7 @@ import logging
 import os
 import re
 
+from app.services import pds_mail_routing as routing
 from app.services.invoice_terms import payment_days
 from app.services import moses_pds_document_email as mail
 from app.services import pds_desktop_directory as directory
@@ -413,10 +414,10 @@ def send_imported_due(request, scope, number):
         events=mail._delivery_events(request,{h['provider_id'] for h in row['history'] if h.get('provider_id')})
         if any(v['delivery_status'] in STOP for v in events.values()):
             return
-        sender=os.getenv('MOSES_DOCUMENTS_FROM','').strip()
+        sender=routing.MOSES
         transport.ready(sender)
         subject,body=reminder_copy(row)
-        cc=transport.merged_cc(row['to'],row['cc'],OFFICE_COPIES)
+        cc=transport.merged_cc(row['to'],row['cc'],(*OFFICE_COPIES,*routing.OFFICE))
         entry=dict(at=datetime.now(timezone.utc).isoformat(),state='Sending',subject=subject,to=row['to'],cc=cc)
         history=config.setdefault('history',{}).setdefault(number,{})
         day=row['next_date']
@@ -425,7 +426,7 @@ def send_imported_due(request, scope, number):
         history[day]=entry
         qb._save(path,data)
         try:
-            message=dict(to=row['to'],cc=cc,subject=subject,text=body,reply_to=os.getenv('PDS_GENERAL_REPLY_TO','reception@prioritydoors.com'))
+            message=dict(to=row['to'],cc=cc,subject=subject,text=body,reply_to=routing.MOSES)
             message['from']=sender
             key=hashlib.sha256(f'{scope}|{number}|{day}'.encode()).hexdigest()
             entry['provider_id']=transport.send_resend(message,idempotency_key=key)
@@ -515,17 +516,17 @@ def _send_due_invoice(request,scope,number):
                       and hashlib.sha256(raw:=p.read_bytes()).hexdigest()==digest),None)
         if not content or digest not in (refs['invoice:'+number].get('pdf_hash'),refs['invoice:'+number].get('numbered_pdf_sha256')):
             return
-        ready(snap['from'])
+        ready(routing.MOSES)
         subject, body = reminder_copy(row)
-        copies = merged_cc(row['to'], row['cc'], OFFICE_COPIES)
-        message = dict(to=row['to'], cc=row['cc'], reply_to=snap['reply_to'], subject=subject, text=body)
-        message['from']=snap['from']
+        copies = merged_cc(row['to'], row['cc'], (*OFFICE_COPIES,*routing.OFFICE))
+        message = dict(to=row['to'], cc=row['cc'], reply_to=routing.MOSES, subject=subject, text=body)
+        message['from']=routing.MOSES
         entry=dict(at=now.isoformat(),state='Sending',to=row['to'],cc=copies,subject=message['subject'])
         config.setdefault('history',{}).setdefault(number,{})[day]=entry
         qb._save(path,data)
         key=hashlib.sha256(f'{scope}|{number}|{day}'.encode()).hexdigest()
         try:
-            entry['provider_id']=send_resend_attachment(message,content,number+'.pdf','application/pdf',idempotency_key=key, extra_cc=OFFICE_COPIES)
+            entry['provider_id']=send_resend_attachment(message,content,number+'.pdf','application/pdf',idempotency_key=key, extra_cc=(*OFFICE_COPIES,*routing.OFFICE))
             entry['state']='Accepted'
         except EmailNotSentError:
             entry['state']='Not sent'

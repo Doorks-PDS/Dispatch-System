@@ -17,15 +17,15 @@ def test_supplier_preview_config_is_read_only_no_secrets(monkeypatch):
     for key in ('MOSES_DOCUMENTS_FROM','MOSES_EMAIL_PROVIDER','RESEND_API_KEY'):
         monkeypatch.delenv(key, raising=False)
     info = supplier.supplier_quote_email_config(request())
-    assert info['reply_to'] == 'reception@prioritydoors.com'
+    assert info['reply_to'] == 'moses@prioritydoors.com'
     assert not info['send_ready']
-    assert any('MOSES_DOCUMENTS_FROM' in issue for issue in info['setup_issues'])
+    assert any('MOSES_EMAIL_PROVIDER' in issue for issue in info['setup_issues'])
     monkeypatch.setenv('MOSES_DOCUMENTS_FROM','NoReply@prioritydoors.com')
     monkeypatch.setenv('MOSES_EMAIL_PROVIDER','resend')
     monkeypatch.setenv('RESEND_API_KEY','re_fake_secret_just_for_tests')
     configured = supplier._email_readiness('supplier@example.com')
     assert configured['send_ready'] is True
-    assert configured['from'] == 'NoReply@prioritydoors.com'
+    assert configured['from'] == 'moses@prioritydoors.com'
     assert 'RESEND_API_KEY' not in configured
     assert 're_fake_secret' not in str(configured)
     assert not supplier._email_readiness('wrong-address')['send_ready']
@@ -43,7 +43,7 @@ def test_customer_email_gate_is_checked_before_send(monkeypatch):
     monkeypatch.setenv('MOSES_EMAIL_PROVIDER','resend')
     enabled = schedule.email_readiness(request())
     assert enabled['enabled'] is True
-    assert enabled['reply_to'] == 'reception@prioritydoors.com'
+    assert enabled['reply_to'] == 'moses@prioritydoors.com'
     assert 're_fake_secret' not in str(enabled)
 
 
