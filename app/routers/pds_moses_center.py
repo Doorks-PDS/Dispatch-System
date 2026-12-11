@@ -171,8 +171,15 @@ def classify(data,extracted,files=()):
                     or re.search(r'(?im)^\s*(?:customer )?purchase order(?:\s*(?:#|number|no\.|:|$))',extracted)
                     or re.search(r'\b(?:our|attached|enclosed|issuing)\s+(?:is\s+|please find\s+)?(?:our |the |a )?(?:purchase order|PO)\b',clean,re.I))
     current = re.split(r'(?im)^\s*(?:On .+ wrote:|-----Original Message-----|From:\s.+<[^>]+>)',clean,maxsplit=1)[0]
+    cover_words=set(re.findall(r"[a-z0-9]+",current.casefold()))
+    if extracted.strip() and cover_words.issubset({"hi","hello","team","fyi","please","see","find","review","the","this","attached","attachment","file","paperwork","document","forwarding","thanks","thank","you"}):
+        current=extracted[:12000]
+        if re.search(r"(?im)^\s*(?:request for (?:quotation|quote|estimate)|RFQ)\b",current):
+            quote_request=True
     wants_payment = bool(re.search(r"\b(?:how (?:can|do|should) (?:i|we) (?:pay|send payment)|(?:pay|paying) (?:by|with) (?:a |an? )?(?:card|credit card|check|ach)|payment link|where (?:can|do|should) (?:i|we) (?:pay|send (?:a |the )?check))\b", current,re.I))
     visit_status = bool(re.search(r"\b(?:(?:update|status|eta|timing) (?:on|for|of) (?:our |the |my |this )?(?:visit|service call|appointment|repair|job|dispatch)|when (?:is|are|will|can|should) (?:our |the |my |your )?(?:technician|tech|visit|crew|appointment|you (?:arrive|be (?:here|out)))|(?:confirm|check) (?:our |the |my )?(?:appointment|visit) (?:date|time))\b",current,re.I))
+    payment_intent=bool(re.search(r"\b(?:(?:i|we)(?:'d like| would like| want| need| am ready| are ready) to (?:pay|settle) (?:our |my |the |this |an? )?(?:bill|invoice|balance)|(?:can|could) (?:we|i) pay (?:this|it|the invoice))\b",current,re.I))
+    wants_payment = wants_payment or payment_intent
     if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
         kind='Spam'
     elif reading.invoice_confirmation(data.subject,data.body,data.sender,files):
@@ -181,6 +188,8 @@ def classify(data,extracted,files=()):
         kind='Payment inquiry'
     elif visit_status:
         kind='Schedule inquiry'
+    elif re.search(r'\b(?:update|status|follow[ -]?up) (?:on|for) (?:my |our |the |that )?(?:existing |previous )?(?:estimate|quote|proposal)\b', current, re.I):
+        kind='Estimate correspondence'
     elif quote_request:
         kind='Estimate request'
     elif re.search(r'\b(?:remittance|payment (?:status|confirmation|advice)|proof of payment|when (?:is|was|will).*?(?:due|paid)|past due reminder)\b',content,re.I):
@@ -195,7 +204,7 @@ def classify(data,extracted,files=()):
         kind='Service request'
     elif re.search(r'\b(invoice|bill)\b',content,re.I) and (data.lane=='Accounting' or supplier_evidence(content)) and not re.search(r'\b(remittance|paid|payment status)\b',content,re.I):
         kind='Supplier bill'
-    elif re.search(r'\b(tracking|shipment|shipped)\b',content,re.I):
+    elif re.search(r'(?im)^\s*(?:packing slip|shipping confirmation)\s*(?:$|[:#])',extracted) or re.search(r'\b(tracking|shipment|shipped)\b',content,re.I):
         kind='Shipment'
     elif re.search(r'\b(?:order (?:confirmation|acknowledg(?:e)?ment)|confirmed your order)\b',content,re.I):
         kind='Order confirmation'
@@ -261,11 +270,11 @@ def classify(data,extracted,files=()):
                 tracking=first(r'\b(1Z[A-Z0-9]{16})\b',content) or first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
 
 
-def read_attachment(name,raw,warnings):
+def read_attachment(name,raw,warnings,depth=0):
     """Return readable text and the original headers for an attached email."""
     from app.services import dispatch_files
     suffix=Path(name).suffix.lower()
-    if raw.startswith(b'%PDF'):
+    if dispatch_files.file_kind(name,'',raw)=='.pdf':
         try:
             from pypdf import PdfReader
             pages=PdfReader(BytesIO(raw)).pages
@@ -285,14 +294,39 @@ def read_attachment(name,raw,warnings):
     elif suffix in {'.eml','.msg'}:
         from app.services.outlook_intake import message_text
         try:
-            message=message_text(raw,suffix)
-            return email_request_text(message)[:24000],message
-        except HTTPException:
+            envelope=None
+            if suffix=='.eml' and depth==0:
+                from email import policy
+                from email.parser import BytesParser
+                envelope=BytesParser(policy=policy.default).parsebytes(raw)
+            try:
+                message=message_text(raw,suffix)
+            except HTTPException:
+                if envelope is None or not envelope.is_multipart():
+                    raise
+                message='\n'.join(f'{key}: {envelope[key]}' for key in ('From','To','Cc','Subject') if envelope[key])
+            parts=[email_request_text(message)]
+            if envelope is not None:
+                remaining=LIMIT
+                for index,part in enumerate(envelope.iter_attachments()):
+                    if index>=8:
+                        warnings.append('Additional attachments are available in '+name)
+                        break
+                    filename=part.get_filename()
+                    body=part.get_payload(decode=True)
+                    if not filename or not body or len(body)>remaining:
+                        continue
+                    remaining-=len(body)
+                    text,_=read_attachment(filename,body,warnings,depth+1)
+                    if text:
+                        parts.append(text)
+            return '\n'.join(parts)[:48000],message
+        except (HTTPException,ValueError,LookupError,TypeError,RecursionError):
             warnings.append('Review the original message: '+name)
-    elif suffix in dispatch_files.TEXT or suffix in {'.docx','.xlsx'}:
+    elif suffix in dispatch_files.TEXT | dispatch_files.OFFICE:
         try:
             text=dispatch_files.office_text(raw,suffix)[:24000]
-            if suffix in {'.csv','.tsv','.xlsx'}:
+            if suffix in {'.csv','.tsv','.xlsx','.ods'}:
                 text=dispatch_files.intake_table(text,suffix)
             return text,''
         except (HTTPException,ValueError,OSError):
@@ -324,6 +358,32 @@ def legacy_shipment_reading(database_path,ident,version):
     return {}
 
 
+REVIEW_STEPS = {
+    "Service request": "Review dispatch intake", "Estimate request": "Review estimate draft",
+    "Question": "Review the question and draft a reply", "Schedule inquiry": "Check the visit and reply",
+    "Estimate correspondence": "Review the estimate and reply", "Invoice correspondence": "Review the invoice and reply",
+    "Purchase order correspondence": "Review the PO and reply", "Estimate approval": "Review the estimate approval",
+    "Invoice receipt confirmation": "File the receipt confirmation", "Customer purchase order": "Match the PO to a job",
+    "Supplier bill": "Review bill and PO", "Payment inquiry": "Review the payment inquiry",
+    "Shipment": "Review shipment and PO", "Order confirmation": "Review order and PO",
+}
+
+
+def prepare_estimate(row):
+    from app.routers.documents import generate_description_from_data, proposal_from_intake
+    scope = proposal_from_intake(row.get("scope") or "")
+    proposal = generate_description_from_data({"doc_type":"estimate","completion_forms":[{"recommendations":scope}]}) if scope else ""
+    return {"proposal":proposal, "trip_qty":1, "fuel_qty":1}
+
+
+def prepared_step(row):
+    if row.get("routing_pending") or row.get("state")!="Review":
+        return ""
+    if row.get("kind")=="Estimate request" and not row.get("prepared_estimate",{}).get("proposal"):
+        return "Review estimate scope"
+    return REVIEW_STEPS.get(row.get("kind"),"")
+
+
 def read_case(req,row):
     view=reading.case_view(row)
     if view.get('forwarded_by'):
@@ -342,6 +402,9 @@ def read_case(req,row):
         for key,value in evidence.items():
             if value and not view.get(key):
                 view[key]=value
+    if view.get('kind')=='Estimate request' and not view.get('routing_pending') and view['state']=='Review' and 'prepared_estimate' not in view:
+        view['prepared_estimate']=prepare_estimate(view)
+    view['next_step']=prepared_step(view)
     return view
 
 
@@ -351,20 +414,37 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
     warnings=list(warnings)
     attachments=[]
     with database(req) as db:
+        prior=db.execute('SELECT id FROM cases WHERE source=?',(source,)).fetchone()
+        if prior:
+            return prior[0]
+    # Reading scans can take several seconds. Keep it outside the SQLite writer transaction.
+    from app.services.pds_scan_reading import printed_text
+    embedded=[]
+    scans=0
+    for name,raw in files:
+        notes=[]
+        extracted,message=read_attachment(name,raw,notes)
+        mime='application/pdf' if raw[:1024].lstrip().startswith(b'%PDF-') else photo_type(raw)
+        if not extracted.strip() and scans<2 and mime in {'image/jpeg','image/png','image/webp','application/pdf'}:
+            scans+=1
+            scan=printed_text(raw,mime)
+            if scan:
+                extracted=scan
+                notes=['Verify the scanned text against '+name+'.']
+        warnings.extend(notes)
+        if extracted:
+            text.append(extracted)
+        if message:
+            embedded.append(message)
+    with database(req) as db:
         db.execute('BEGIN IMMEDIATE')
         prior=db.execute('SELECT id FROM cases WHERE source=?',(source,)).fetchone()
         if prior:
             return prior[0]
-        embedded=[]
         for name,raw in files:
             ident=uuid4().hex
             db.execute('INSERT INTO files VALUES(?,?,?,?)',(ident,case_id,name,raw))
             attachments.append(dict(id=ident,name=name,photo_type=photo_type(raw)))
-            extracted,embedded_message=read_attachment(name,raw,warnings)
-            if extracted:
-                text.append(extracted)
-            if embedded_message:
-                embedded.append(embedded_message)
         content=data
         forwarded,_,_=reading.forward(data.subject,data.body,data.sender)
         if forwarded and not forwarded['original_sender'] and len(embedded)==1:
@@ -407,6 +487,8 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         row.update(mail or {})
         row['thread_key']=pds_mail_threads.assign(db,row)
         row.setdefault('routing_pending',False)
+        if not row['routing_pending'] and row['kind']=='Estimate request':
+            row['prepared_estimate']=prepare_estimate(row)
         db.execute('INSERT INTO cases VALUES(?,?,?)',(case_id,source,json.dumps(row)))
     return case_id
 
@@ -657,7 +739,8 @@ def suggested_reply(row, req=None):
         'Invoice correspondence': 'Thank you for contacting us about the invoice. Our accounting team will review your message and follow up.',
         'Purchase order correspondence': 'Thanks for checking in. We’ll review the purchase order and get back to you.',
         'Supplier bill': 'Thank you for sending the bill. Our accounting team will review it and contact you if we need additional information.',
-        'Payment inquiry': 'Thank you for checking in. Our accounting team will review your question and follow up.',
+        'Payment inquiry': 'Thanks for checking in. I’ll have accounting confirm the payment details and get back to you.',
+        'Schedule inquiry': 'Let me check with dispatch on the timing for your visit. I’ll get back to you with an update.',
         'Shipment': 'Thank you for the shipping update. Our office will review the details against the purchase order.',
         'Order confirmation': 'Thank you for the order confirmation. Our office will review it against the purchase order.',
     }.get(kind,'Thanks for reaching out. Let me check on this and get back to you.')
@@ -876,6 +959,10 @@ def review(req:Request,ident:str,payload:Decision):
             row['routing_pending']=False
             target=destination(row['kind'])
             row['lane']='Reception' if target=='Spam' else target
+        if row['kind']=='Estimate request' and not row.get('routing_pending') and action in ('Approve routing','Save review','Reopen'):
+            row['prepared_estimate']=prepare_estimate(row)
+        elif row['kind']!='Estimate request':
+            row.pop('prepared_estimate',None)
         if action in ('Approve job','Approve lead','Approve parts order','Approve schedule'):
             estimate = issued_job_scope(req,row)
             if payload.estimate_digest and (not estimate or estimate['digest'] != payload.estimate_digest):

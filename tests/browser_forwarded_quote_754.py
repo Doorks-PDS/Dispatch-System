@@ -28,6 +28,8 @@ def check(base,chrome,_):
             body='From: Leslie <customer@example.test>\nCan you quote a new closet for this glass door at 110 Avenue of Sample suite #5?\nThanks\nLeslie Jones\nExample Properties\n22 Other Road',
             files={'name':'entry.jpg','mimeType':'image/jpeg','buffer':pic.getvalue()})).ok
         page.locator('#navReceptionist').evaluate('b=>b.click()')
+        page.get_by_role('button',name='Approve to Estimates').click()
+        page.locator('.moses-queue-tile[data-queue="Office"]').click()
         page.get_by_role('button',name='Estimates (1)',exact=True).click()
         page.get_by_role('button',name='FW: Quote request',exact=False).click()
         page.get_by_text('Original email and attachments (1)',exact=True).click()
@@ -38,7 +40,7 @@ def check(base,chrome,_):
         expect(page.get_by_label('Scope',exact=True)).to_be_visible()
         expect(page.get_by_text('Confirm the requested part.',exact=False)).to_be_visible()
         page.get_by_label('Scope',exact=True).fill('Replace the closer on the glass entry door.')
-        page.get_by_role('button',name='Review estimate draft').click()
+        page.get_by_role('button',name='Review estimate draft',exact=True).click()
         expect(page.locator('#doc_customer')).to_have_value('Example Properties')
         expect(page.locator('#doc_work')).to_have_value(re.compile('closer',re.I))
         expect(page.locator('.pds-thread-reference').last).to_contain_text('entry.jpg')

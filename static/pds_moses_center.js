@@ -83,7 +83,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     const inBin=(r,name)=>name==='Office'?officeLanes.includes(group(r)):group(r)===name;
     const tiles=el('div','','moses-queue-tiles'),utilities=el('div','','moses-inbox-tools');
     nav.setAttribute('aria-label','Moses Center queues');nav.append(tiles,utilities);
-    const icons={Inquiries:'✉','My replies':'↩',Reception:'☎',Office:'▤',Accounting:'$',Spam:'⊘',History:'◷',Trash:'⌫'};
+    const icons={Inquiries:'✉','My replies':'↩',Reception:'☎',Office:'💼',Accounting:'🧾',Spam:'⊘',History:'◷',Trash:'⌫'};
     for(const [name,glyph] of Object.entries(icons)){
       const count=name==='My replies'?replies.length:rows.filter(r=>inBin(r,name)).length;
       const label=name+' ('+count+')',tile=button('',()=>{tab=name;receiptsOnly=false;draw();});
@@ -138,6 +138,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const tags=el('div','','moses-ticket-tags');
       tags.append(el('span',identifiedKind(r),'moses-kind-tag'),el('span',r.routing_pending?'Suggested: '+officeName(destination(r)):r.state));
       b.append(el('small',from(r)),tags);
+      if(r.next_step)b.append(el('small',r.next_step,'moses-next-step'));
       if(r.kind==='Invoice receipt confirmation' && r.bill_number)b.append(el('small','Invoice '+r.bill_number));
       if(r.owner)b.append(el('small','Assigned to '+r.owner));
       if(r.forwarded_by)b.append(el('small',forwarded(r)));
@@ -177,6 +178,12 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           await post(base+'/cases/'+r.id,{...r,kind:identifiedKind(r),action:'Approve routing'});
           await reload();tools.onChange?.();
         },true);
+        if(!r.routing_pending && r.kind==='Estimate request' && r.prepared_estimate?.proposal && !r.job_id && !r.reply_id){
+          quick('Open prepared estimate','✎',async()=>{
+            if(!r.customer?.trim() || /\bcloset\b/i.test(r.scope) && /\bdoor\b/i.test(r.scope))return review(r);
+            await tools.estimate('',r,filename=>replyWithEstimate(r,filename));
+          },true);
+        }
         quick(r.routing_pending?'Edit / assign':'Routing and owner','✎',()=>editRouting(r));
         if(r.routing_pending && !r.owner)quick('Assign to me','＋',async()=>{
           await post(base+'/cases/'+r.id,{...r,action:'Save review',assign_to_me:true});
@@ -260,6 +267,16 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       list.append(el('p','Earlier messages could not be loaded. Reopen the ticket to retry.','hint'));
     });
     return section;
+  }
+  async function replyWithEstimate(row,filename,refreshCase){
+    await reload();
+    let current=rows.find(item=>item.id===row.id);
+    if(!current)throw Error('The source inquiry is unavailable.');
+    if(current.reply_id && !current.my_reply){refreshCase?.(current);return;}
+    if(!current.reply_id)await post(base+'/cases/'+current.id,{...current,action:'Draft reply'});
+    await reload();current=rows.find(item=>item.id===row.id);
+    if(!current)throw Error('Reopen the request to review its saved estimate.');
+    refreshCase?.(current);compose(current,filename);
   }
   function compose(row,selectedFile=''){panel('Review Moses reply',async box=>{
     box.classList.add('moses-intake');const feedback=el('p');feedback.setAttribute('role','status');box.append(feedback);
@@ -436,7 +453,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           if(!(r.intake_read_version>=2))result=await fetchJSON(base+'/cases/'+encodeURIComponent(r.id)+'/intake-preview');
           const cover=!scope.value.trim() || /^(?:(?:please )?(?:see|find|review) (?:the )?attach|let me know when you can)/i.test(scope.value);
           if(cover && !result.fields.scope && !r.routing_pending){
-            const file=r.files.find(f=>/\.(?:pdf|docx|xlsx|eml|msg|txt|csv)$/i.test(f.name))||r.files.find(f=>f.photo_type);
+            const file=r.files.find(f=>/\.(?:pdf|docx|xlsx|odt|ods|odp|pptx|eml|msg|txt|csv)$/i.test(f.name))||r.files.find(f=>f.photo_type);
             if(file){
               status.textContent='Reading '+file.name+'…';
               const data=new FormData();data.append('file',await readSource(file));data.append('email_text',[r.subject,r.body].join('\n').slice(0,29000));
@@ -500,13 +517,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           contact:contact.value,scope:scope.value,owner:owner.value,po_number:po.value,site_contact:siteContact.value,phone:phone.value,note:note.value,acceptance:flag.checked,sender_rule:senderRule.checked});
         await reload();r=rows.find(row=>row.id===r.id)||r;tools.onChange?.();paint();return r;
       };
-      const resumeReply=async filename=>{
-        await reload();
-        r=rows.find(item=>item.id===r.id)||r;
-        if(r.reply_id&&!r.my_reply){paint();return;}
-        if(!r.reply_id)r=await post(base+'/cases/'+r.id,{...r,action:'Draft reply'});
-        await reload();r=rows.find(item=>item.id===r.id)||r;paint();compose(r,filename);
-      };
+      const resumeReply=filename=>replyWithEstimate(r,filename,current=>{r=current;paint();});
       if(r.state==='Review'){
         const routeLabel=()=>target(kind.value);
         const route=button('',async()=>{
@@ -516,7 +527,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         const updateRoute=()=>{route.textContent='Approve routing to '+routeLabel();route.hidden=!r.routing_pending&&kind.value===r.kind&&r.lane===routeLabel()&&r.kind!=='Spam';};
         kind.onchange=updateRoute;updateRoute();actions.append(route);
         if(['Service request','Estimate request','Question'].includes(r.kind)){
-          const files=r.files.filter(f=>/\.(pdf|png|jpe?g|webp|docx|xlsx|txt|md|csv|tsv|html?|eml|msg)$/i.test(f.name));
+          const files=r.files.filter(f=>/\.(pdf|png|jpe?g|webp|docx|xlsx|odt|ods|odp|pptx|txt|md|csv|tsv|html?|eml|msg)$/i.test(f.name));
           const alternate=el('details');alternate.append(el('summary','Read a different source'));editor.append(alternate);
           const source=field(alternate,'Prefill from','','',['Email text',...files.map(f=>f.name)]);
           add('Prefill work request',async()=>{

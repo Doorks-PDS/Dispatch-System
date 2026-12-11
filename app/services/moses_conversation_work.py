@@ -1,6 +1,7 @@
 """Prepare and commit chat tasks through the PDS form, document and inventory services."""
 
 from app.services.job_history import editor_fields
+from app.services.pds_field_narrative import return_labor, visit_notes
 import os
 import re
 from datetime import datetime
@@ -86,20 +87,42 @@ def completion(request, t, m, job, commit):
             "notes": note,
             "work": note,
             "parts": parts_key,
-            "parts used": parts_key,
+            "parts used": "parts_used",
+            "work performed": note,
             "recommendations": "recommendations"
             if lead
             else "additional_recommendations",
             "location": "door_location",
         }
-        fields = labelled(m, labels)
+        if lead:
+            labels.update({"time required":"time_required", "labor required":"time_required", "parts required":"parts_required"})
+        explicit_fields = labelled(m, labels)
+        fields = dict(explicit_fields)
         if not fields and len(m.split()) > 5:
             fields = snippets(m, set(labels.values()))
+        if lead:
+            duration=return_labor(m)
+            if duration:
+                fields["time_required"]=duration
+            if not duration and d.get("time_required") and re.match(r"^(?:actually[, ]+)?(?:make that|change (?:the )?(?:labor|time) to) ",m,re.I):
+                corrected=re.sub(r"^(?:actually[, ]+)?(?:make that|change (?:the )?(?:labor|time) to) ","Allow ",m,flags=re.I)
+                duration=return_labor(corrected)
+                if duration:
+                    fields["time_required"]=duration
+            if not explicit_fields:
+                observations=visit_notes(m)
+                if observations:
+                    prior=d.get(note,"")
+                    fields[note]=(prior+" "+observations).strip() if prior and observations.casefold() not in prior.casefold() else prior or observations
         if not lead and not fields.get(note):
             performed = re.search(r"\b(?:I|we) (?:adjusted|replaced|repaired|installed|tested|aligned|secured|inspected|lubricated)\b[^.!?;]*", m, re.I)
             if performed:
-                fields[note] = performed[0].strip(" ,")
+                fields[note] = visit_notes(m) or performed[0].strip(" ,")
+            elif visit_notes(m):
+                fields[note] = visit_notes(m)
         if re.search(r"\b(?:no parts (?:were )?used|(?:I|we) (?:used no|didn['’]t use any) parts)\b",m,re.I):
+            fields["parts_used"] = "None"
+        if lead and re.search(r"\bno (?:additional |new )?parts (?:are )?(?:required|needed)\b",m,re.I):
             fields[parts_key] = "None"
         if wait in (note, parts_key, "additional_recommendations") and not fields:
             fields[wait] = m
@@ -167,7 +190,7 @@ def completion(request, t, m, job, commit):
                 "time_in",
                 "What were your time in and time out? Include AM or PM, or use 24-hour times.",
             ),
-            (note, "What do you recommend?" if lead else "What did you do on site?"),
+            (note, "What did you find on site, and what work do you recommend?" if lead else "What did you do on site?"),
             (
                 parts_key,
                 "Which parts and quantities "
@@ -193,6 +216,8 @@ def completion(request, t, m, job, commit):
             d[note],
             "Parts: " + d[parts_key],
         ]
+        if lead and d.get("time_required"):
+            lines.append("Estimated return labor: " + d["time_required"])
         if d.get("door_location"):
             lines.append("Location: " + d["door_location"])
         if d.get("additional_recommendations"):

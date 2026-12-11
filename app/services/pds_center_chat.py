@@ -25,6 +25,8 @@ JOB_PREVIEW = re.compile(r"^(?:please )?(?:prepare|create|start|make|draft) (?:a
 JOB_CONFIRM = re.compile(r"^confirm create (dispatch|sales lead)[.!]?$",re.I)
 DETAIL = re.compile(r"^(?:what(?:'s| is) missing|what (?:else )?do (?:we|you) need|show (?:me )?(?:its |the )?source|where did (?:it|this) come from)[?.!]*$",re.I)
 
+NEXT_STEP = re.compile(r"^(?:(?:what(?:'s| is)(?: the)? (?:next(?: step)?|ready)|what (?:should|can) (?:we|i) do next)(?: (?:for|with|on) (?:this|that)(?: inquiry| request| email)?)?|(?:show|review|read)(?: me)? (?:the |this |that )?(?:prepared |draft )?(?:estimate draft|estimate scope|proposal|draft estimate))[?.!]*$",re.I)
+
 RELATED = re.compile(r"^(?:(?:show|find|look up)(?: me)? (?:the |its )?(?:related |matching |linked )?(?:job|ticket|contact|schedule)|(?:what|which) (?:job|contact|ticket) (?:goes with|matches|is linked to) (?:this|that)(?: inquiry| email| request)?|when is (?:this|the) (?:job|visit|appointment) scheduled)[?.!]*$", re.I)
 
 
@@ -110,7 +112,7 @@ def handle(request,payload):
     preview=JOB_PREVIEW.fullmatch(text)
     confirm=JOB_CONFIRM.fullmatch(text)
     no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
-    follow=bool(choice or edit or action or preview or confirm or no_contact or DETAIL.fullmatch(text) or RELATED.fullmatch(text))
+    follow=bool(choice or edit or action or preview or confirm or no_contact or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text))
     thread=getattr(payload.task_context,"thread","")
     turn=getattr(payload.task_context,"turn","")
     actor=getattr(request.state,"auth_user",None) or {}
@@ -124,7 +126,7 @@ def handle(request,payload):
         inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
         re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
     prior=bool(thread and path.is_file())
-    if getattr(payload.task_context,"attachment_id",None) or payload.job_context or not (explicit or follow and prior):
+    if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or follow and prior):
         if prior:
             with file_transaction(path):
                 path.unlink(missing_ok=True)
@@ -159,6 +161,21 @@ def handle(request,payload):
             if not row or row["state"]=="Trash":
                 return {"workspace":"pds","read_only":True,"answer":"That inquiry is no longer available. Search Moses Center again."}
             result=detail(row)
+            if NEXT_STEP.fullmatch(text):
+                if row.get('routing_pending'):
+                    result['answer']='Review the suggested routing to '+center.destination(row.get('suggested_kind') or row['kind'])+' first.'
+                elif row.get('next_step'):
+                    result['answer']=row['next_step']+'.'
+                    proposal=(row.get('prepared_estimate') or {}).get('proposal')
+                    if proposal:
+                        result['answer']+='\n'+proposal+'\nThe estimate starts with one trip and one fuel surcharge. Review quantities and pricing before sending.'
+                    elif row.get('scope'):
+                        result['answer']+='\n'+row['scope'][:500]
+                    missing=center.missing_details(row)
+                    if missing:
+                        result['answer']+='\nStill needed: '+', '.join(missing)+'.'
+                else:
+                    result['answer']='This inquiry is in '+row['state']+'. Open the ticket to review its history.'
             if RELATED.fullmatch(text):
                 jobs=pds_inquiry_jobs.matches(request,row)
                 lines=[] if jobs else ['I could not match this inquiry to a PDS ticket. Check the job number or jobsite address.']
@@ -192,6 +209,7 @@ def handle(request,payload):
                     decision=ACTIONS[action][1] if action else "Save review"
                     try:
                         row=center.review(request,row["id"],center.Decision(**{**row,**fields,"action":decision}))
+                        row=center.read_case(request,row)
                         result=detail(row)
                         result["answer"]={"Save review":"Inquiry updated.","Approve routing":"Routing approved.",
                                           "Draft reply":"Reply draft ready in My replies. Review it before sending."}[decision]+"\n"+result["answer"]
@@ -207,6 +225,8 @@ def handle(request,payload):
                 if row["state"]=="Review" and row.get("routing_pending"):
                     result["task_choices"].append({"label":"Approve routing","text":"Approve the suggested routing"})
                 elif row["state"]=="Review" and not row.get("reply_id") and row["kind"]!="Spam":
+                    if row.get("next_step"):
+                        result["task_choices"].append({"label":"Review next step","text":"What's ready for this inquiry?"})
                     result["task_choices"].append({"label":"Draft reply","text":"Draft a reply for this inquiry"})
         else:
             query=LOOKUP.fullmatch(text.strip(" .?!"))

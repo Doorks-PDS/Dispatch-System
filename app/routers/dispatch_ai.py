@@ -40,11 +40,11 @@ async def extract(request: Request, file: Optional[UploadFile] = File(default=No
             from app.services.outlook_intake import message_text
             email_text = (email_text+"\n"+message_text(raw,suffix)).strip()
             file = None
-        elif suffix in dispatch_files.TEXT | {".docx",".xlsx"}:
+        elif suffix in dispatch_files.TEXT | dispatch_files.OFFICE:
             email_text = (email_text+"\n"+dispatch_files.office_text(raw,suffix)).strip()
             file = None
         elif suffix not in ALLOWED:
-            raise HTTPException(415,"Choose a PDF, email, image, Word, Excel, or text file.")
+            raise HTTPException(415,"Choose a PDF, email, image, Office, OpenDocument, or text file.")
         elif suffix==".pdf" and not email_text.strip() and not thread_question:
             fields=dispatch_files.service_request(raw)
             if fields:

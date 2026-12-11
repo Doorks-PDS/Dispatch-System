@@ -74,6 +74,9 @@ async def assist_form(request: Request, payload: dict, x_api_key: Optional[str] 
             raise ValueError("AI returned an unexpected format")
         fields = {k: str(result.get(k) or "")[:5000] for k in
                   ("work_performed", "parts_used", "recommendations", "door_location", "door_type", "parts_required", "time_required")}
+        if form_type=="recommendation" and not fields["time_required"]:
+            from app.services.pds_field_narrative import return_labor
+            fields["time_required"]=return_labor(transcript)
         fields["narrative"] = form_narrative(form_type, fields, transcript)
         return {"ok": True, "fields": fields}
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:

@@ -22,7 +22,7 @@ def answer(message, links=None, changed=False):
 
 
 def handle(request,payload):
-    if request.state.auth_role not in {"office","office_admin"} or payload.job_context or getattr(payload.task_context,"attachment_id",""):
+    if request.state.auth_role not in {"office","office_admin"} or getattr(payload.job_context,"job_id","") or getattr(payload.task_context,"attachment_id",""):
         return None
     text = re.sub(r"^(?:(?:okay|ok|hey moses|moses|please|go ahead and|can you|could you)[ ,]+)+", "", payload.message.strip(), flags=re.I).strip(" .!?").replace("’","'")
     listing = TODAY.fullmatch(text)

@@ -477,15 +477,17 @@ def build(request, job, kind):
             if entry["id"]==job["id"]:
                 issues.extend("Supplier pricing · "+n["assembly"]+" · "+n["status"].replace("_"," ") for n in entry["needs"] if n["status"] not in ("quote_received","ready_for_estimate"))
         hours_reported = [str(f["time_required"]).strip() for f in forms if f.get("time_required")]
-        labor = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\s*[,·/-]?\s*(single(?: tech(?:nician)?)?|one tech(?:nician)?|crew|two tech(?:nician)?s)", hours_reported[0], re.I) if len(hours_reported)==1 else None
-        if labor and 0<float(labor[1])<=24:
-            crew = labor[2].lower().startswith(("crew","two"))
+        labor = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?)\s*[,·/-]?\s*(single(?: tech(?:nician)?)?|(?:one|1) tech(?:nician)?|crew|(?:two|2) (?:tech(?:nician)?s|men|guys))", hours_reported[0], re.I) if len(hours_reported)==1 else None
+        hours=float(labor[1])/(60 if labor[2].lower().startswith("min") else 1) if labor else 0
+        if 0<hours<=24:
+            crew = labor[3].lower().startswith(("crew","two","2"))
             items.extend([line("CREW" if crew else "LABOR","Crew labor" if crew else "Single tech labor",
-                               float(labor[1]),pricing.get("crew_labor" if crew else "labor"),"labor"),
+                               hours,pricing.get("crew_labor" if crew else "labor"),"labor"),
                           line("TRIP","Trip Charge",1,pricing.get("trip"),"trip"),
                           line("FUEL","Fuel Surcharge",1,pricing.get("fuel"),"fuel")])
         else:
-            issues.append("Confirm proposed labor and pricing.")
+            stated=" / ".join(dict.fromkeys(hours_reported))
+            issues.append("Confirm proposed labor and pricing"+(" · "+stated[:400] if stated else "."))
     if not work:issues.append("Enter the customer description.")
     for item in items:
         if item["kind"]=="part" and not item.get("rate"):

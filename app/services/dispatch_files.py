@@ -12,7 +12,11 @@ from pypdf import PdfReader
 from app.services.outlook_intake import html_text
 
 TEXT = {".txt", ".md", ".csv", ".tsv", ".html", ".htm"}
-MIME = {"application/pdf":".pdf","image/jpeg":".jpg","image/png":".png","image/webp":".webp",
+OFFICE = {".docx", ".xlsx", ".odt", ".ods", ".pptx", ".odp"}
+MIME = {"application/vnd.oasis.opendocument.text":".odt",
+        "application/vnd.oasis.opendocument.spreadsheet":".ods",
+        "application/vnd.oasis.opendocument.presentation":".odp",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation":".pptx","application/pdf":".pdf","image/jpeg":".jpg","image/png":".png","image/webp":".webp",
         "message/rfc822":".eml","application/vnd.ms-outlook":".msg","text/plain":".txt",
         "text/csv":".csv","text/html":".html",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document":".docx",
@@ -41,6 +45,19 @@ def office_text(raw, suffix):
                 root = ElementTree.fromstring(archive.read("word/document.xml"))
                 return "\n".join("".join(t.text or "" for t in p.iterfind(".//{*}t"))
                                  for p in root.iterfind(".//{*}p"))
+            if suffix in {".odt", ".odp", ".ods"}:
+                root = ElementTree.fromstring(archive.read("content.xml"))
+                if suffix == ".ods":
+                    return "\n".join("\t".join(" ".join(cell.itertext()).strip()
+                        for cell in row if cell.tag.endswith("}table-cell"))
+                        for row in root.iterfind(".//{*}table-row"))
+                return "\n".join("".join(p.itertext()) for p in root.iter()
+                                 if p.tag.rsplit("}", 1)[-1] in {"p", "h"})
+            if suffix == ".pptx":
+                slides = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                                key=lambda n: int(re.search(r"(\d+)\.xml$", n)[1]))
+                return "\n".join("".join(t.text or "" for t in p.iterfind(".//{*}t"))
+                                 for slide in slides for p in ElementTree.fromstring(archive.read(slide)).iterfind(".//{*}p"))
             from openpyxl import load_workbook
             book = load_workbook(BytesIO(raw),read_only=True,data_only=True)
             try:
@@ -57,7 +74,7 @@ def office_text(raw, suffix):
                 return "\n".join(lines)
             finally:
                 book.close()
-    except (BadZipFile,KeyError,ValueError,OSError,ElementTree.ParseError) as exc:
+    except (BadZipFile,KeyError,IndexError,TypeError,RuntimeError,ValueError,OSError,ElementTree.ParseError) as exc:
         raise HTTPException(422,"This Office file could not be read. Export a PDF and try again.") from exc
 
 

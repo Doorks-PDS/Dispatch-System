@@ -1,0 +1,66 @@
+diff --git a/static/app.js b/static/app.js
+index 7da1347b95..3ee0472d88 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -1722 +1722 @@
+-  const menuWorkspace = document.querySelector('main.layout > .workspace');
++
+@@ -1728,0 +1729,15 @@
++  let menuScroll = null;
++  let inertBackground = [];
++  function freezeMenuBackground(menu) {
++    menuScroll = {x: window.scrollX, y: window.scrollY};
++    const body = document.body, header = document.querySelector('.topbar');
++    const shade = el('pdsMenuShade');
++    const background = [...body.children, ...menu.parentElement.children].filter(node =>
++      !node.contains(menu) && !node.contains(header) && node !== shade &&
++      !node.matches('script,link,style,template') && !node.inert);
++    inertBackground = [...new Set(background)];
++    for (const node of inertBackground) node.inert = true;
++    body.style.setProperty('--pds-page-offset', -menuScroll.y+'px');
++    body.style.setProperty('--pds-nav-top', header.getBoundingClientRect().height+'px');
++    document.documentElement.classList.add('pds-phone-menu-open');
++  }
+@@ -1734 +1749,6 @@
+-    menuWorkspace.inert = false;
++    document.documentElement.classList.remove('pds-phone-menu-open');
++    document.body.style.removeProperty('--pds-page-offset');
++    for (const node of inertBackground) node.inert = false;
++    inertBackground = [];
++    if (menuScroll) window.scrollTo({left:menuScroll.x, top:menuScroll.y, behavior:'instant'});
++    menuScroll = null;
+@@ -1755,0 +1776,4 @@
++    if (!phoneNavigation.matches) return;
++    const menu=document.getElementById(menuToggle.getAttribute('aria-controls'))||pdsMenu;
++    freezeMenuBackground(menu);
++    document.body.classList.add('pds-nav-open');
+@@ -1757 +1780,0 @@
+-    document.body.classList.add('pds-nav-open');
+@@ -1760,2 +1783 @@
+-    menuWorkspace.inert = true;
+-    const menu=document.getElementById(menuToggle.getAttribute('aria-controls'))||pdsMenu;
++
+@@ -1765 +1787,16 @@
+-  el('pdsMenuShade').onclick = () => closePdsMenu(true);
++  const menuShade = el('pdsMenuShade');
++  menuShade.onclick = () => closePdsMenu(true);
++  let shadeTouch = null;
++  menuShade.addEventListener('touchstart',e=>{
++    const touch=e.touches[0];
++    shadeTouch=e.touches.length===1?[touch.clientX,touch.clientY]:null;
++  },{passive:true});
++  menuShade.addEventListener('touchmove',e=>{
++    const touch=e.touches[0];
++    if(shadeTouch && (e.touches.length!==1 || Math.hypot(touch.clientX-shadeTouch[0],touch.clientY-shadeTouch[1])>8))shadeTouch=null;
++  },{passive:true});
++  menuShade.addEventListener('touchcancel',()=>shadeTouch=null);
++  menuShade.addEventListener('touchend',e=>{
++    if(shadeTouch && !e.touches.length){e.preventDefault();closePdsMenu(true);}
++    shadeTouch=null;
++  },{passive:false});
+@@ -20083 +20120 @@
+-        if(initialType==='estimate'&&!job?.id&&!editDoc&&!ctx.editorContext)parts.push(saveKey);
++        if(initialType==='estimate'&&!job?.id&&!editDoc&&!ctx.editorContext)parts.push(ctx.intakeId||saveKey);
+@@ -20851 +20888 @@
+-          intakeId:row.id,onIntakeEstimateSaved,...(!job?{standaloneEstimate:{customer:row.customer,address:row.address,scope}}:{}),
++          intakeId:row.id,onIntakeEstimateSaved,estimateReview:!job ? row.prepared_estimate : undefined,...(!job?{standaloneEstimate:{customer:row.customer,address:row.address,scope}}:{}),

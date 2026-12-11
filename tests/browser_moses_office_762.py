@@ -42,6 +42,8 @@ def check(base, chrome, _):
             'files':{'name':'gate-order.pdf','mimeType':'application/pdf','buffer':raw.getvalue()}})
         assert result.ok,result.text()
         page.locator('#navReceptionist').click()
+        page.get_by_role('button',name='Inquiries (1)',exact=True).click()
+        page.get_by_role('button',name='Approve to Reception').click()
         page.get_by_role('button',name='Reception (1)',exact=True).click()
         page.locator('.moses-case').filter(has_text=subject).click()
         scope=page.get_by_label('Scope',exact=True)
