@@ -702,7 +702,7 @@ def list_documents(
     _require(request, x_api_key)
     items = _store(request).list_documents(job_id=job_id)
     if _require(request, x_api_key) == 'tech':
-        items = [item for item in items if item.get('type') in ('estimate', 'invoice')]
+        items = [item for item in items if item.get('type') in ('estimate', 'invoice') or (type=='signoff' and item.get('type')=='signoff' and may_view_signoff(request,item))]
     if type:
         items = [item for item in items if str(item.get("type") or "") == str(type)]
     from app.services import pds_desktop_numbers as desktop
@@ -911,7 +911,7 @@ def download_document(request: Request, filename: str, x_api_key: Optional[str] 
     role = _require(request, x_api_key)
     if role == 'tech':
         doc = _store(request).get_document(filename)
-        if not doc or doc.get('type') not in ('estimate', 'invoice'):
+        if not doc or (doc.get('type') not in ('estimate', 'invoice') and not (doc.get('type')=='signoff' and may_view_signoff(request,doc))):
             raise HTTPException(403, 'Technicians can access estimates and invoices only')
     path = request.app.state.documents_store.dir / filename
     if not path.exists():
@@ -920,6 +920,39 @@ def download_document(request: Request, filename: str, x_api_key: Optional[str] 
     path, _ = desktop.invoice_attachment(request, filename)
     headers = {"Content-Disposition": f"inline; filename=\"{filename}\""} if inline else None
     return FileResponse(path=str(path), media_type="application/pdf", filename=None if inline else filename, headers=headers)
+
+
+def signoff_number(value):
+    from app.services.pds_job_log import reference
+    text=str(value or '').strip().lstrip('#').strip()
+    return reference(text) or text.casefold()
+
+
+def signoff_jobs(request,number):
+    key=signoff_number(number)
+    return [j for j in request.app.state.calendar_store.list_jobs() if key and signoff_number(j.get('job_number'))==key]
+
+
+def may_view_signoff(request,doc):
+    user=getattr(request.state,'auth_user',None) or {}
+    if user.get('id') and user['id']==doc.get('created_by_id'):return True
+    from app.services.pds_conversation_tasks import visible_job
+    job=request.app.state.calendar_store.get_job(doc['job_id']) if doc.get('job_id') else None
+    if not job and not doc.get('job_id'):
+        matches=signoff_jobs(request,doc.get('job_number'))
+        job=matches[0] if len(matches)==1 else None
+    return bool(job and visible_job(request,job))
+
+
+@router.get('/job-signoffs/{job_id}')
+def job_signoffs(job_id:str,request:Request,x_api_key:Optional[str]=Header(default=None)):
+    role=_require(request,x_api_key)
+    job=request.app.state.calendar_store.get_job(job_id)
+    if not job:raise HTTPException(404,'Job unavailable.')
+    unique=len(signoff_jobs(request,job.get('job_number')))==1
+    docs=[d for d in _store(request).list_indexed_documents() if d.get('type')=='signoff' and (
+        d.get('job_id')==job_id or (not d.get('job_id') and unique and signoff_number(d.get('job_number'))==signoff_number(job.get('job_number'))))]
+    return {'items':[_doc_response(d) for d in reversed(docs) if role!='tech' or may_view_signoff(request,d)]}
 
 
 @router.post("/signoff")
@@ -932,10 +965,23 @@ def create_signoff(request: Request, payload: SignoffCreate, x_api_key: Optional
     import io, base64, json
 
     store = _store(request)
+    from uuid import uuid4
+    job=None
+    if payload.job_id:
+        job=request.app.state.calendar_store.get_job(payload.job_id)
+        if not job or (payload.job_number and signoff_number(payload.job_number)!=signoff_number(job.get('job_number'))):
+            raise HTTPException(409,'Job number differs from the open ticket. Verify the number.')
+    elif payload.job_number.strip():
+        matches=signoff_jobs(request,payload.job_number)
+        if len(matches)!=1:
+            raise HTTPException(422,'Choose the matching job ticket or correct the job number. Your signature is still on the form.')
+        job=matches[0]
+    if job:payload=payload.model_copy(update={'job_id':job['id'],'job_number':job['job_number'],'customer':payload.customer.strip() or job.get('customer','')})
     number = (payload.job_number or datetime.now().strftime("SIGNOFF-%Y%m%d-%H%M%S")).strip()
     safe_number = number.replace("/", "_").replace("\\", "_")
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"SIGNOFF_{safe_number}_{stamp}.pdf"
+    ident=uuid4().hex
+    filename = f"SIGNOFF_{safe_number}_{stamp}_{ident[:12]}.pdf"
     path = store.dir / filename
 
     c = canvas.Canvas(str(path), pagesize=letter)
@@ -972,9 +1018,9 @@ def create_signoff(request: Request, payload: SignoffCreate, x_api_key: Optional
     c.showPage()
     c.save()
 
-    data = store._load()
     item = {
-        "id": f"signoff-{safe_number}",
+        "id": f"signoff-{ident}",
+        "created_by_id": (getattr(request.state,"auth_user",None) or {}).get("id",""),
         "type": "signoff",
         "filename": filename,
         "number": payload.job_number or safe_number,
@@ -992,30 +1038,12 @@ def create_signoff(request: Request, payload: SignoffCreate, x_api_key: Optional
         "additional_techs_onsite": payload.additional_techs_onsite,
         "signature_data": payload.signature_data,
     }
-    items = data.get("items", [])
-    items.append(item)
-    data["items"] = items
-    store._save(data)
-
-    job_store = getattr(request.app.state, "calendar_store", None)
-    if job_store and payload.job_id:
-        try:
-            job = job_store.get_job(payload.job_id)
-            if job:
-                docs = dict(job.get("documents") or {})
-                signoffs = list(docs.get("signoffs") or [])
-                signoffs.append(filename)
-                docs["signoffs"] = signoffs
-                job_store.update_job(payload.job_id, {**editor_fields(request), "job_notes": job.get("job_notes") or "", "office_notes": job.get("office_notes") or "", "parts_order": job.get("parts_order") or {}, "completion_forms": job.get("completion_forms") or [],})
-                data2 = job_store._load()
-                for i,j in enumerate(data2.get("jobs", [])):
-                    if str(j.get("id")) == str(payload.job_id):
-                        data2["jobs"][i]["signoff_file"] = filename
-                        data2["jobs"][i]["documents"] = docs
-                        job_store._save(data2)
-                        break
-        except Exception:
-            pass
+    from app.services.file_transaction import file_transaction
+    with file_transaction(store.index_path):
+        data=store._load()
+        data.setdefault("items",[]).append(item)
+        store._save(data)
+    if job:request.app.state.calendar_store.attach_signoff(job['id'],filename)
 
     return {"ok": True, "doc": _doc_response(item)}
 

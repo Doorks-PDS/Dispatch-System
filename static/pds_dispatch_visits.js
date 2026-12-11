@@ -91,6 +91,18 @@
     plan.addEventListener('input', () => staffReminder.syncScope());
     plan.addEventListener('change', () => staffReminder.syncScope());
     plan.append(head,row,roster,clock,instructions,staffReminder,note);
+    if(job.visit_note_history?.length){
+      const history=document.createElement('details');
+      history.append(make('summary','','Previous visit instructions'));
+      for(const visit of [...job.visit_note_history].reverse()){
+        history.append(make('strong','',visit.date));
+        if(visit.crew_note)history.append(make('p','','Crew: '+visit.crew_note));
+        for(const [id,text] of Object.entries(visit.technician_notes||{})){
+          history.append(make('p','',(previousNames[id]||staff.find(p=>p.id===id)?.name||'Individual instruction')+' · '+text));
+        }
+      }
+      plan.append(history);
+    }
     const fold = (btn, panel, open) => {panel.hidden = !open;btn.setAttribute('aria-expanded', String(open));};
     const formatDay = iso => iso ? new Date(iso+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : 'Undated';
     function options() {
@@ -131,7 +143,18 @@
       if (value) {const [h,m] = value.split(':');parts.push((Number(h)%12||12)+':'+m+(Number(h)<12?' AM':' PM'));}
       timing.textContent = parts.join(' · ') || 'Time / stop';timing.title = timing.textContent;
     }
+    const dayNotes=new Map();
+    let editingDay='';
+    dateInput.addEventListener('change',()=>{
+      if(dateInput.value===editingDay)return;
+      dayNotes.set(editingDay,{crewNote,personalNotes:{...personalNotes}});
+      editingDay=dateInput.value;
+      const prior=dayNotes.get(editingDay);
+      crewNote=prior?.crewNote||'';personalNotes={...prior?.personalNotes};
+      showInstructions();
+    });
     function display(v) {
+      dayNotes.clear();editingDay=v.date;
       selected = v;
       crewNote = v.crew_note || '';
       personalNotes = {...v.technician_notes};

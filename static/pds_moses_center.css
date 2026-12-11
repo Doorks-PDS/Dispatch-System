@@ -18,3 +18,7 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 #pdsMorningReview{position:fixed;right:1rem;bottom:5rem;z-index:80;max-width:calc(100vw - 2rem);padding:1rem;background:white;color:#222;box-shadow:0 3px 18px #0003;border:1px solid #ddd;border-radius:12px}
 #pdsMorningReview p{margin:0 0 .6rem}
 #pdsMorningReview button+button{margin-left:.5rem}
+
+.moses-photos{display:flex;gap:.75rem;flex-wrap:wrap;margin:.75rem 0}
+.moses-photos a{display:grid;gap:.25rem;max-width:10rem;overflow-wrap:anywhere}
+.moses-photos img{width:100%;height:7rem;object-fit:contain;background:#f5f5f5;border-radius:.35rem}

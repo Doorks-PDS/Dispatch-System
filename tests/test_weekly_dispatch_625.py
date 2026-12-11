@@ -10,7 +10,7 @@ def job(store, name, day, number):
     return store.create_job(dict(customer=name, date=day, kind="dispatch", job_number=number))
 
 
-def test_spoken_moves_keep_crew_notes_time_and_return_visits(dispatch):
+def test_spoken_moves_keep_crew_and_time_and_archive_prior_instructions(dispatch):
     req, _, _ = dispatch
     store = req.app.state.calendar_store
     coffee = job(store, "S3 Coffee", "2026-12-01", "1226-31")
@@ -28,8 +28,9 @@ def test_spoken_moves_keep_crew_notes_time_and_return_visits(dispatch):
     assert "Moved S3 Coffee" in c.send("Yes.")
     saved = store.get_job(coffee["id"])
     assert saved["assigned_lead_id"] == "steven" and saved["assigned_technician_ids"] == ["alfredo"]
-    assert saved["date"] == "2026-12-02" and saved["crew_note"] == "Collect material"
-    assert saved["technician_notes"]["alfredo"] == "Bring the ladder"
+    assert saved["date"] == "2026-12-02" and not saved["crew_note"]
+    assert not saved["technician_notes"]
+    assert saved["visit_note_history"][-1]["technician_notes"]["alfredo"]=="Bring the ladder"
     preview = c.send("Move the intercontinental job that's on tomorrow's date to next Monday, December 7th.")
     assert "2026-12-02 → 2026-12-07" in preview and "First job · 7:45 AM" in preview
     confirmation = c.payload("yes")
@@ -37,7 +38,8 @@ def test_spoken_moves_keep_crew_notes_time_and_return_visits(dispatch):
     saved = store.get_job(hotel["id"])
     assert saved["date"] == "2026-11-30"
     assert [v["date"] for v in saved["schedule_visits"]] == ["2026-12-07"]
-    assert saved["schedule_visits"][0]["crew_note"] == "Loading dock"
+    assert not saved["schedule_visits"][0].get("crew_note")
+    assert saved["visit_note_history"][-1]["crew_note"]=="Loading dock"
 
 
 def test_target_correction_and_switch_do_not_use_destination_candidates(dispatch):

@@ -80,6 +80,16 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       box.replaceChildren();box.append(el('h3',r.subject),el('p',r.sender+' · '+(r.routing_pending?'Inquiries':destination(r))));
       const original=el('details');original.open=false;original.append(el('summary','Original email'),el('p',r.body,'moses-message'));
       for(const f of r.files){const link=el('a',f.name,'btn');link.href=base+'/files/'+encodeURIComponent(f.id);original.append(link);}
+      const photos=(r.files||[]).filter(f=>f.photo_type|| (f.photo_type===undefined&&/\.(?:jpg|jpeg|png|gif|webp)$/i.test(f.name)));
+      if(photos.length){
+        const gallery=el('section','','moses-photos');gallery.setAttribute('aria-label','Attached photos');
+        for(const f of photos){
+          const photo=el('img');photo.alt=f.name;photo.loading='lazy';
+          const view=el('a');view.href=base+'/files/'+encodeURIComponent(f.id)+'?preview=true';view.target='_blank';view.rel='noopener';photo.src=view.href;
+          view.append(photo,el('span',f.name));gallery.append(view);
+        }
+        box.append(gallery);
+      }
       for(const w of r.warnings)original.append(el('p',w));box.append(original);
       const form=el('div','','moses-review-fields');box.append(form);
       const kind=field(form,'Proposed action',r.kind,'',kinds),customer=field(form,'Customer or supplier',r.customer),
@@ -123,11 +133,19 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             status.textContent=result.clarification||'Review the suggested fields and choose the work destination.';
           });
         }
+        if(r.kind==='Estimate request' && /\bcloset\b/i.test(r.scope) && /\bdoor\b/i.test(r.scope)){
+          const prompt=el('p','Confirm the requested part. The customer wrote “closet.” If they meant “closer,” update the scope before drafting.');form.append(prompt);
+        }
         if(!r.routing_pending){
         add('Save review',()=>save('Save review'));
         if(r.revision_filename)add('Open estimate revision',()=>tools.revision(r));
         if(['Service request','Estimate request'].includes(r.kind)&&!r.job_id){
           if(r.suggested_work)form.append(el('p','Suggested destination · '+r.suggested_work,'hint'));
+          if(r.kind==='Estimate request')add('Review estimate draft',async()=>{
+            if(!customer.value.trim()||!scope.value.trim())throw Error('Enter the customer and requested work to draft the estimate.');
+            if(/\bcloset\b/i.test(scope.value)&&/\bdoor\b/i.test(scope.value)&&!confirm('Keep “closet” as written in the estimate scope? Cancel to edit it.'))return;
+            await save('Save review');await tools.estimate('',r);
+          });
           add('Approve dispatch',()=>save('Approve job'));
           add('Approve sales lead',()=>save('Approve lead'));
           add('Move to Parts on Order',()=>save('Approve parts order'));
@@ -161,7 +179,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         form.querySelectorAll('input,textarea,select').forEach(n=>n.disabled=true);
         add('Reopen',()=>save('Reopen'));
       }
-      if(r.job_id){add('Open job '+r.job_number,()=>tools.job(r.job_id));if(r.kind==='Estimate request')add('Draft estimate',()=>tools.estimate(r.job_id));}
+      if(r.job_id){add('Open job '+r.job_number,()=>tools.job(r.job_id));if(r.kind==='Estimate request')add('Draft estimate',()=>tools.estimate(r.job_id,r));}
       if(r.reply_id)add('Open email draft',()=>tools.mail(r.reply_id));
       if(r.history.length){const h=el('details');h.append(el('summary','Decision history'));for(const entry of r.history)h.append(el('p',[new Date(entry.at).toLocaleString(),entry.actor,entry.action,entry.owner].filter(Boolean).join(' · ')));box.append(h);}
     }paint();

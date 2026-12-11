@@ -84,10 +84,57 @@ def destination(kind):
     return 'Spam' if kind == 'Spam' else 'Reception'
 
 
+def email_request_text(body):
+    """Use the newest substantive message, including the first forwarded customer block."""
+    blocks=re.split(r'(?im)^\s*(?:>\s*)?(?:from:\s+[^\n]+|on [^\n]{3,200} wrote:|[- ]*(?:original message|forwarded message)[- ]*)\s*$',body)
+    for block in blocks:
+        lines=[]
+        for raw in block.splitlines():
+            line=raw.strip().lstrip('>').strip()
+            if re.match(r'^(?:sent|to|cc|bcc|subject|date|reply-to):',line,re.I):continue
+            if re.match(r'^(?:--$|thanks[,.!]*$|thank you[,.!]*$|best regards|kind regards|sent from my |get outlook for|confidentiality notice|this (?:e-?mail|message) (?:is intended|and any attachments))',line,re.I):break
+            if re.fullmatch(r'(?:please )?(?:see|refer to) (?:the |attached )?(?:pictures|photos|images)(?: attached| for reference)?[.! ]*',line,re.I):continue
+            if not line or re.fullmatch(r'(?:hi|hello|hey|good (?:morning|afternoon))(?: [\w -]{1,40})?[,!.]?',line,re.I):continue
+            if re.fullmatch(r'(?:fyi|please see (?:below|attached)|see (?:below|attached)|forwarding (?:this|for review))[.! ]*',line,re.I):continue
+            lines.append(line)
+        if lines:return '\n'.join(lines)[:4000]
+    return ''
+
+
+def signature_contact(body):
+    # Contact details are useful evidence, but the office address is never a jobsite.
+    split=re.split(r'(?im)^\s*(?:thanks|thank you|best regards|kind regards)[,.! ]*$',body,maxsplit=1)
+    if len(split)<2:return {}
+    footer=re.split(r'(?im)^\s*(?:from:|on .+ wrote:|outlook for|sent from|the information contained|confidentiality)',split[1],maxsplit=1)[0]
+    lines=[line.strip() for line in footer.splitlines() if line.strip()][:12]
+    signature='\n'.join(lines)
+    company=next((line for line in lines[1:] if len(line)<=100 and re.search(r' & |\b(?:LLC|Inc\.?|Corporation|Company|Properties|Management|Realty)\b',line,re.I)), '')
+    person=lines[0] if lines and re.fullmatch(r"[A-Za-zÀ-ÿ.'’-]+(?: [A-Za-zÀ-ÿ.'’-]+){1,4}",lines[0]) else ''
+    return dict(company=company,person=person,email=first(r'([\w.+-]+@[\w.-]+\.[A-Za-z]{2,})',signature),
+                phone=first(r'(\(?\d{3}\)?[ .-]+\d{3}[ .-]\d{4})',signature))
+
+
+def photo_type(raw):
+    if raw.startswith(b'\xff\xd8\xff'):return 'image/jpeg'
+    if raw.startswith(b'\x89PNG\r\n\x1a\n'):return 'image/png'
+    if raw.startswith((b'GIF87a',b'GIF89a')):return 'image/gif'
+    if raw[:4]==b'RIFF' and raw[8:12]==b'WEBP':return 'image/webp'
+    return ''
+
+
 def classify(data,extracted):
-    content=data.subject+'\n'+data.body+'\n'+extracted
+    forwarded=bool(re.search(r'^(?:\s*(?:re|fw|fwd)\s*:)*\s*(?:fw|fwd)\s*:',data.subject,re.I) or re.search(r'forwarded message|-----original message-----',data.body,re.I))
+    origin_header=re.search(r'^\s*>?\s*From:\s*([^\r\n]+)',data.body,re.I|re.M) if forwarded else None
+    original=data.body[origin_header.end():] if origin_header else data.body
+    clean=email_request_text(original)
+    content=data.subject+'\n'+clean+'\n'+extracted
+    quote_request=bool(re.search(r'\b(?:RFQ|request for (?:a |an )?(?:quotation|quote|estimate)|(?:quote|estimate|pricing) request)\b',data.subject,re.I) or
+        re.search(r'\b(?:please|could you|can you|we need|looking for|please provide|please send|could we get|can I get)\s+(?:(?:send|give|provide|prepare)\s+)?(?:(?:us|me)\s+)?(?:an?\s+)?(?:quote|estimate|pricing|price)\b',clean,re.I))
+
     if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
         kind='Spam'
+    elif quote_request:
+        kind='Estimate request'
     elif re.search(r'\b(?:remittance|payment (?:status|confirmation|advice)|proof of payment|when (?:is|was|will).*?(?:due|paid)|past due reminder)\b',content,re.I):
         kind='Payment inquiry'
     elif re.search(r'\b(?:shipped|shipment|shipping confirmation|tracking (?:number|no\.|#)|packing slip)\b',data.subject,re.I):
@@ -121,7 +168,6 @@ def classify(data,extracted):
         else:
             suggested_work='Dispatch'
     name,email=parseaddr(data.sender)
-    forwarded=bool(re.search(r'^(?:\s*(?:re|fw|fwd)\s*:)*\s*(?:fw|fwd)\s*:',data.subject,re.I) or re.search(r'forwarded message|-----original message-----',data.body,re.I))
     if forwarded:
         origin=first(r'^\s*>?\s*From:\s*([^\r\n]+)',data.body)
         name,email=parseaddr(re.sub(r'\s*\[mailto:([^]]+)\]',r' <\1>',origin))
@@ -130,10 +176,13 @@ def classify(data,extracted):
     work=first(r'^(?:requested work|scope(?: of work)?|problem description|service requested|work requested|work description|issue description|description of work)\s*:\s*([^\r\n]+)',content)
     phone=first(r'^(?:site phone|contact phone|phone)\s*:\s*([+()\d][\d(). x+-]{6,25})',content)
     person=first(r'^(?:site contact|contact name|on-site contact)\s*:\s*([^\r\n]+)',content)
+    signature=signature_contact(original)
+    if not site:
+        site=first(r'\b(?:at|located at)\s+(\d{1,7}\s+(?:[\w.-]+[ \t]+){0,7}(?:avenue of [\w-]+|street|st|avenue|ave|road|rd|boulevard|blvd|way|drive|dr|lane|ln|court|ct)\b(?:[ ,]+(?:suite|ste|unit|#)\s*#?\s*[\w-]+)?)',clean)
     carrier=first(r'\b(UPS|FedEx|USPS|DHL)\b',content)
     reference=first(r'\b(?:work order|WO)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content)
-    return dict(work_order_reference=reference,carrier=carrier,phone=phone,site_contact=person,kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or name,address=site or first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
-                contact=email,scope=(work or data.body or extracted or data.subject)[:4000],owner='',note='',
+    return dict(work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or signature.get('company') or name,address=site or first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content),
+                contact=email or signature.get('email',''),scope=(work or clean or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
                 po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
                 bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),
@@ -155,7 +204,7 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None):
         for name,raw in files:
             ident=uuid4().hex
             db.execute('INSERT INTO files VALUES(?,?,?,?)',(ident,case_id,name,raw))
-            attachments.append(dict(id=ident,name=name))
+            attachments.append(dict(id=ident,name=name,photo_type=photo_type(raw)))
             if raw.startswith(b'%PDF'):
                 try:
                     from pypdf import PdfReader
@@ -169,7 +218,11 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None):
             else:
                 from app.services import dispatch_files
                 suffix=Path(name).suffix.lower()
-                if suffix in dispatch_files.TEXT or suffix in {'.docx','.xlsx'}:
+                if suffix in {'.eml','.msg'}:
+                    from app.services.outlook_intake import message_text
+                    try:text.append(email_request_text(message_text(raw,suffix))[:24000])
+                    except HTTPException:warnings.append('Review the original message: '+name)
+                elif suffix in dispatch_files.TEXT or suffix in {'.docx','.xlsx'}:
                     try:
                         text.append(dispatch_files.office_text(raw,suffix)[:24000])
                     except (HTTPException,ValueError,OSError):
@@ -352,13 +405,17 @@ def morning_review(req:Request):
 
 
 @router.get('/files/{ident}')
-def attachment(req:Request,ident:str):
+def attachment(req:Request,ident:str,preview:bool=False):
     admin(req)
     from urllib.parse import quote
     with database(req) as db:
         found=db.execute('SELECT name,content FROM files WHERE id=?',(ident,)).fetchone()
     if not found:
         raise HTTPException(404,'Attachment unavailable.')
+    if preview:
+        mime=photo_type(found[1])
+        if not mime:raise HTTPException(415,'Open the original attachment to review this file.')
+        return Response(found[1],media_type=mime,headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
     return Response(found[1],media_type='application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(found[0],safe=''),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
 

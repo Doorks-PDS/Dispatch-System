@@ -879,6 +879,10 @@ class CalendarStore:
         existing = next((v for v in [primary, *extras] if v["id"] == visit_id), None)
         requested = {**(existing or {"employee_ids": [], "time": "", "order": ""}),
                      **fields, "id": visit_id}
+        if existing and requested["date"] != existing["date"]:
+            # A move carries the crew and stop, but only explicitly entered new-day notes.
+            requested["crew_note"] = fields.get("crew_note", "")
+            requested["technician_notes"] = fields.get("technician_notes", {})
         if "technician_notes" in requested:
             requested["technician_notes"] = {k: v for k, v in requested["technician_notes"].items()
                                              if k in requested["employee_ids"] and v}
@@ -938,6 +942,18 @@ class CalendarStore:
         if all(job.get(key) == value for key, value in updates.items()):
             return {}
         return updates
+
+    @transactional
+    def attach_signoff(self,job_id,filename):
+        data=self._load()
+        job=next((j for j in data['jobs'] if j['id']==job_id),None)
+        if job is None:raise KeyError(job_id)
+        docs=job.setdefault('documents',{})
+        files=docs.setdefault('signoffs',[])
+        if filename not in files:
+            files.append(filename)
+            job['signoff_file']=filename
+            self._save(data)
 
     @transactional
     def assign_invoice_preparer(self, job_id, job_number, name):
@@ -1014,6 +1030,16 @@ class CalendarStore:
         schedule_keys = {"date", "kind", "schedule_visits", "assigned_employee_ids", "assigned_lead_id", "assigned_technician_ids"}
         previous_visits = list(paperwork.assigned_visits(j)) if schedule_keys.intersection(payload) and not str(j.get("source", "")).upper().startswith("LEGACY") else []
         old_number = j.get("job_number")
+        def remember_notes(visit):
+            if visit.get("date") and (visit.get("crew_note") or visit.get("technician_notes")):
+                j.setdefault("visit_note_history", []).append({k:visit.get(k) for k in ("id","date","crew_note","technician_notes")})
+        if "schedule_visits" in payload:
+            new_days={v["id"]:v["date"] for v in payload["schedule_visits"]}
+            for v in j.get("schedule_visits",[]):
+                if v["id"] in new_days and new_days[v["id"]]!=v["date"]:remember_notes(v)
+        if "date" in payload and payload["date"]!=j.get("date"):
+            remember_notes(primary_visit(j))
+            payload={"crew_note":"","technician_notes":{},**payload}
         for kind, field in routing.FIELDS.items():
             if field in payload and (str(payload[field] or "").strip() != routing.owner(j,kind) or payload.get("_manual_document_owner") == kind):
                 j.setdefault("document_routing", {})[kind] = {"source":"manual"}

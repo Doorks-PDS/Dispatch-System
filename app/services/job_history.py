@@ -22,7 +22,7 @@ def display_jobs(request, jobs):
     if getattr(getattr(request, "state", None), "auth_role", None) not in {"office", "office_admin"}:
         # The personal schedule returns each technician's own instructions.
         def shared_view(record):
-            return {k: v for k, v in record.items() if k not in {"crew_note", "technician_notes"}}
+            return {k: v for k, v in record.items() if k not in {"crew_note", "technician_notes", "visit_note_history"}}
         jobs = [dict(shared_view(job), schedule_visits=[shared_view(v) for v in job["schedule_visits"]])
                 if job.get("schedule_visits") else shared_view(job) for job in jobs]
     fields = ("created_by", "last_modified_by")

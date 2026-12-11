@@ -347,8 +347,8 @@ def review_board(request,task):
         visited.add(key)
         ids=list(dict.fromkeys(ids))
         desired=dict(date=day,employee_ids=ids,order=op["order"],time=op.get("time") or v["time"],
-                     technician_notes={k:n for k,n in v.get("technician_notes",{}).items() if k in ids},
-                     crew_note=v.get("crew_note",""))
+                     technician_notes={k:n for k,n in v.get("technician_notes",{}).items() if k in ids and v["date"]==day},
+                     crew_note=v.get("crew_note","") if v["date"]==day else "")
         unplaced = v["id"] == "primary" and bool(open_work_bucket(j))
         plan.append(dict(from_open_work=unplaced,job=j["id"],visit=v["id"],number=str(j["job_number"]),signature=job_signature(j),expected=v,fields=desired,op=n))
         previous=", ".join(names.get(i,i) for i in v["employee_ids"])
