@@ -189,10 +189,12 @@ def classify(data,extracted,files=()):
     carrier=first(r'\b(UPS|FedEx|USPS|DHL)\b',content)
     reference=first(r'\b(?:work order|WO)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content)
     reference_text=' '.join((data.subject,email_request_text(cover),clean,extracted,*files))
-    property_name=first(r'^property\s*:\s*([^\r\n]+)',clean) if reading.portal_po(data.subject,clean) else ''
+    portal=reading.portal_po(data.subject,clean)
+    property_name=first(r'^property\s*:\s*([^\r\n]+)',clean) if portal else ''
+    reply_address=reading.purchasing_contact(original) if portal else email or signature.get('email','')
     fallback_address='' if kind=='Customer purchase order' else first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content)
     return dict(**source,job_reference=reading.job_reference(reference_text),work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or property_name or signature.get('company') or name,address=site or fallback_address,
-                contact=email or signature.get('email',''),scope=(work or clean or extracted or data.subject)[:4000],owner='',note='',
+                contact=reply_address,scope=(work or clean or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
                 po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
                 bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),

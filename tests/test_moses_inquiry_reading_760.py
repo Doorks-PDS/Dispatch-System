@@ -104,7 +104,7 @@ def test_nested_forward_keeps_external_sender_and_ignores_older_quote():
 def test_portal_po_with_attached_estimate_points_to_existing_job(req):
     number="TEST-4502"
     subject="Fw: A Purchase Order: TEST-4502 from Example Property has been submitted to you. Please process this order."
-    body="From: purchasing@example.test <purchasing@example.test>\nProperty: Example Property\nBuyer PO number: TEST-4502\nVendor address: 123 Vendor Street\nShipping and tracking instructions."
+    body="From: purchasing@example.test <purchasing@example.test>\nProperty: Example Property\nBuyer PO number: TEST-4502\nVendor address: 123 Vendor Street\nSent By: Example Buyer\nbuyer@example.test\nClick the Reply button.\nShipping and tracking instructions."
     html=b"<html><body><p>Purchase Order TEST-4502</p><p>Include tracking when shipping.</p></body></html>"
     msg=center.Input(sender=FORWARDER,subject=subject,body=body)
     estimate=BytesIO()
@@ -113,7 +113,7 @@ def test_portal_po_with_attached_estimate_points_to_existing_job(req):
     pdf.save()
     center.store(req,msg,"portal-order",[("PO_portal.html",html),("Company RE00999.pdf",estimate.getvalue())],auto_route=True)
     row,=center.index(req)["items"]
-    assert row["original_sender"]=="purchasing@example.test"
+    assert row["original_sender"]=="purchasing@example.test" and row["contact"]=="buyer@example.test"
     assert row["kind"]=="Customer purchase order" and row["customer"]=="Example Property" and not row["address"]
     assert row["job_reference"]=="RE00999" and row["po_number"]==number and not center.missing_details(row)
     legacy=reading.case_view({**row,"kind":"Shipment","address":"123 Vendor Street","customer":"Order desk"})
@@ -131,3 +131,11 @@ def test_portal_po_with_attached_estimate_points_to_existing_job(req):
     from pathlib import Path
     assert "Purchase Order TEST-4502" in Path(text["path"]).read_text()
     assert "<html>" not in Path(text["path"]).read_text()
+
+def test_outlook_last_first_name_and_unreviewed_reply_address():
+    msg=dict(subject="FW: Latch request",sender=FORWARDER,body="From: Example, Buyer <buyer@example.test>\nPlease repair the latch.",
+             state="Review",history=[],contact="",kind="Service request",routing_pending=True)
+    read=reading.case_view(msg)
+    assert read["original_sender"]=="Example, Buyer <buyer@example.test>" and read["contact"]=="buyer@example.test"
+    assert reading.case_view({**msg,"contact":"assigned@example.test"})["contact"]=="assigned@example.test"
+    assert not reading.purchasing_contact("Sent By: A <a@example.test> and B <b@example.test>\nClick Reply")

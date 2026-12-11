@@ -38,10 +38,13 @@ def addresses(values):
 
 def mailbox(line):
     line=re.sub(r'\s*\[mailto:([^]]+)\]',r' <\1>',line).strip()
-    # Outlook sometimes uses the same email as the unquoted display name.
-    duplicate=re.fullmatch(r'([^<>\s@]+@[^<>\s@]+)\s*<([^<>\s@]+@[^<>\s@]+)>',line)
-    if duplicate and duplicate[1].casefold()==duplicate[2].casefold():
-        return '',duplicate[2]
+    # Outlook emits unquoted "Last, First" names and sometimes repeats
+    # the email as its display name. Accept one unambiguous angle address.
+    single=re.fullmatch(r'([^<>]*)<([^<>\s@]+@[^<>\s@]+)>',line)
+    if single:
+        name,addr=single[1].strip().strip('"'),single[2]
+        if '@' not in name or name.casefold()==addr.casefold():
+            return (name if name.casefold()!=addr.casefold() else ''),addr
     name,addr=parseaddr(line)
     return (name.strip(),addr) if re.fullmatch(r'[^<>\s@]+@[^<>\s@]+',addr) else ('','')
 
@@ -86,6 +89,16 @@ def portal_po(subject,request):
                             re.search(r'\bbuyer PO (?:number|no\.|#)',request,re.I)))
 
 
+def purchasing_contact(request):
+    # Procurement portals identify the buyer separately from the mail robot.
+    label=re.search(r'(?im)^\s*(?:buyer (?:e-?mail|contact)|sent by)\s*:\s*',request)
+    if not label:
+        return ''
+    block=re.split(r'(?im)^\s*(?:click|to edit|vendor|supplier|ship to|from:|to:|cc:)',request[label.end():],maxsplit=1)[0][:450]
+    found={s.casefold() for s in re.findall(r'[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}',block)}
+    return next(iter(found)) if len(found)==1 else ''
+
+
 def customer_po(subject,request,cover,attachment,files=()):
     """Distinguish a customer's authorization from a supplier's fulfillment notice."""
     words=' '.join((subject,cover,request))
@@ -115,6 +128,10 @@ def case_view(row):
     result={**row,**source}
     if source and row.get('original_sender'):
         result['original_sender']=row['original_sender']
+    if (source and row.get('state')=='Review' and not row.get('history') and not row.get('contact')
+        and result.get('original_sender')):
+        result['contact']=(purchasing_contact(original) if portal_po(row.get('subject',''),original)
+                           else mailbox(result['original_sender'])[1])
     evidence=' '.join((row.get('subject',''),cover,email_request_text(original)))
     names=[f['name'] for f in row.get('files',[])]
     result['job_reference']=row.get('job_reference') or job_reference(evidence+' '+' '.join(names))
