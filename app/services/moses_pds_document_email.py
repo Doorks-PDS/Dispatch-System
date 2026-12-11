@@ -353,7 +353,9 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
         raise HTTPException(422, 'At least one To recipient is required')
     archive = 'estimates@prioritydoors.com' if kind == 'estimate' else 'invoice@prioritydoors.com'
     from app.services.moses_email_transport import merged_cc
-    defaults = () if 'cc' in recipients else (archive, routing.staff_email(request))
+    # The review screen lists this archive separately from editable additional CCs.
+    # Only suggest the employee on initial preview. Preserve the reviewed audience after edits.
+    defaults = (archive,) if 'cc' in recipients else (archive, routing.staff_email(request))
     cc_list = merged_cc(to_list, cc_list, defaults)
     if len(to_list) + len(cc_list) > 12:
         raise HTTPException(422, 'Too many To/CC recipients')

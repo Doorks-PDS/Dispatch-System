@@ -141,6 +141,7 @@ class JobUpdate(BaseModel):
     invoice_number: Optional[str] = None
     po_number: Optional[str] = None
 
+    description: Optional[str] = None
     job_notes: Optional[str] = None
     office_notes: Optional[str] = None
     completion_forms: Optional[List[Dict[str, Any]]] = None

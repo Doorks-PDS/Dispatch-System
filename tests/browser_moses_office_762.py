@@ -46,6 +46,8 @@ def check(base, chrome, _):
         page.locator('.moses-case').filter(has_text=subject).click()
         scope=page.get_by_label('Scope',exact=True)
         expect(scope).to_be_visible()
+        assert page.locator('.moses-review-actions').evaluate("actions=>Boolean(actions.compareDocumentPosition(actions.parentElement.querySelector('.moses-review-fields').closest('details')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+
         expect(scope).to_have_value('Rear gate not latching when closing')
         expect(page.get_by_label('Jobsite',exact=True)).to_have_value('42 Example Way')
         page.get_by_label('Customer or supplier').fill('Example Properties')
@@ -65,6 +67,18 @@ def check(base, chrome, _):
         assert ticket.get_by_text('Customer sign-offs',exact=True).count()==0
         assert ticket.locator('summary').filter(has_text='Technician preferences').evaluate(
             "s=>Boolean(s.compareDocumentPosition([...s.closest('.pds-office-ticket').querySelectorAll('h3')].find(h=>h.textContent==='Job & contact information')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+        sign=ticket.get_by_role('button',name='New sign-off',exact=True)
+        expect(sign).to_be_visible()
+        assert sign.evaluate("b=>[...b.parentElement.querySelectorAll('button')].some(x=>x.textContent==='Request supplier quote')")
+        ticket.get_by_role('button',name='Edit',exact=True).click()
+        primary=page.get_by_label('Job description',exact=True)
+        expect(primary).to_have_value('Rear gate not latching when closing')
+        primary.fill('Repair the rear gate latch.')
+        page.locator('.drawer').last.get_by_role('button',name='Save',exact=True).click()
+        expect(ticket).to_contain_text('Repair the rear gate latch.')
+        expect(ticket.get_by_text('Additional Job Notes',exact=True)).to_have_count(0)
+        changed=api.get(base+'/calendar/jobs/'+item['job_id']).json()['job']
+        assert changed['description']==changed['job_notes']=='Repair the rear gate latch.'
         reference=api.get(base+'/pds-moses-center/document-source',params={'job_id':item['job_id']}).json()
         assert reference['items'][0]['files'][0]['name']=='gate-order.pdf'
         file_url=base+'/pds-moses-center/files/'+reference['items'][0]['files'][0]['id']+'?preview=true'

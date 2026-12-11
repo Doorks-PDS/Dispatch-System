@@ -362,7 +362,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         form.addEventListener('input',ask);ask();
       }
       const senderRule=field(form,'Flag future requests from this sender for acceptance','','checkbox');senderRule.checked=!!r.sender_rule;
-      const actions=el('div','','moses-case-actions'),status=el('p');status.setAttribute('role','status');box.append(editor,original,actions,status);
+      const actions=el('div','','moses-case-actions'),status=el('p');status.setAttribute('role','status');actions.classList.add('moses-review-actions');box.append(actions,status,editor,original);
       const workRequest=['Service request','Estimate request'].includes(r.kind);
       editor.open=workRequest && r.state==='Review' && !r.routing_pending;
       let prepared=Promise.resolve();
@@ -404,11 +404,36 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           original.querySelector('summary').after(note);
         }).catch(()=>{});
       }
-      const add=(name,fn,group=actions)=>group.append(button(name,async()=>{
-        actions.inert=true;status.textContent='';
-        try{await prepared;await fn();}catch(err){editor.open=true;status.textContent=err.message;}finally{actions.inert=false;}
-      }));
+      let issuedScope,jobDescription;
+      if(workRequest && !r.job_id && r.reply_status==='submitted' && r.state==='Review'){
+        prepared=prepared.then(async()=>{
+          const result=await fetchJSON(base+'/cases/'+encodeURIComponent(r.id)+'/job-scope');
+          issuedScope=result.estimate;
+          if(issuedScope){
+            jobDescription=field(form,'Job description from estimate '+issuedScope.number,issuedScope.description,'area');
+            form.prepend(jobDescription.closest('label'));
+          }
+        });
+        // A failed lookup blocks work creation while leaving other review actions available.
+        prepared=prepared.catch(error=>{issuedScope={error:error.message};status.textContent=error.message;});
+      }
+      const add=(name,fn,group=actions)=>{
+        const control=button(name,async()=>{
+          actions.inert=true;status.textContent='';
+          try{await prepared;await fn();}catch(err){editor.open=true;status.textContent=err.message;}finally{actions.inert=false;}
+        });
+        if(group===actions){
+          if(/reply/i.test(name))control.classList.add('moses-action-reply');
+          else if(/estimate|bill|purchase|PO|shipment/i.test(name))control.classList.add('moses-action-document');
+          else if(/dispatch|job|sales lead|parts on order/i.test(name))control.classList.add('moses-action-job');
+        }
+        group.append(control);
+      };
       const save=async (action,extra={})=>{
+        if(['Approve job','Approve lead','Approve parts order','Approve schedule'].includes(action) && issuedScope){
+          if(issuedScope.error)throw Error(issuedScope.error);
+          extra={...extra,estimate_digest:issuedScope.digest,job_description:jobDescription.value};
+        }
         r=await post(base+'/cases/'+r.id,{...extra,action,version:r.version,kind:r.suggested_kind && kind.value===r.suggested_kind && action!=='Approve routing'?r.kind:kind.value,customer:customer.value,address:address.value,
           contact:contact.value,scope:scope.value,owner:owner.value,po_number:po.value,site_contact:siteContact.value,phone:phone.value,note:note.value,acceptance:flag.checked,sender_rule:senderRule.checked});
         await reload();r=rows.find(row=>row.id===r.id)||r;tools.onChange?.();paint();return r;
@@ -455,11 +480,13 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
               area.classList.add('moses-intake');
               area.append(el('h3',plan.number+' · '+plan.customer),el('p',[plan.address,plan.job_number&&'Job '+plan.job_number,plan.status].filter(Boolean).join(' · ')),el('p',rowText()));
               function rowText(){return r.sender+' · '+r.subject;}
+              const jobScope=field(area,'Job description',plan.description||'','area');
+              jobScope.readOnly=!plan.edit_description;
               const email=el('details');email.append(el('summary','Customer reply'),el('p',r.body,'moses-message'));area.append(email);
               const pdf=el('a','View estimate PDF','btn');pdf.href='/documents/download/'+encodeURIComponent(plan.number)+'.pdf?inline=1';pdf.target='_blank';pdf.rel='noopener';area.append(pdf);
               const feedback=el('p');
               const approve=button('Approve · '+plan.action,async()=>{approve.disabled=true;
-                try{r=await post(url,{version:r.version,fingerprint:plan.fingerprint});await reload();tools.onChange?.();area.closest('.drawer').querySelector('.drawer-close').click();paint();}
+                try{r=await post(url,{version:r.version,fingerprint:plan.fingerprint,...(plan.edit_description?{description:jobScope.value}:{})});await reload();tools.onChange?.();area.closest('.drawer').querySelector('.drawer-close').click();paint();}
                 catch(err){feedback.textContent=err.message;approve.disabled=false;}
               },true);
               area.append(approve,feedback);

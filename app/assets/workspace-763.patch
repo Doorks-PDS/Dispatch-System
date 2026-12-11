@@ -1,0 +1,45 @@
+diff --git a/static/app.js b/static/app.js
+index 1a9b214b..6f4273b6 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -8805,0 +8806,4 @@
++    if(activePlatform==='pds' && job.id){
++      const sign=document.createElement('button');sign.type='button';sign.className='btn';sign.textContent='New sign-off';
++      sign.onclick=()=>openSignOffView(job);secondaryActions.append(sign);
++    }
+@@ -9168,2 +9171,0 @@
+-      const add=document.createElement('button');add.className='btn';add.textContent='New sign-off';add.onclick=()=>openSignOffView(job);
+-      signedFiles.append(add);
+@@ -9173 +9175 @@
+-          link.textContent=['Signed PDF',doc.date,doc.contact_name||doc.completed_by].filter(Boolean).join(' · ');signedFiles.insertBefore(link,add);
++          link.textContent=['Signed PDF',doc.date,doc.contact_name||doc.completed_by].filter(Boolean).join(' · ');signedFiles.append(link);
+@@ -9364,4 +9366,10 @@
+-      notes.innerHTML = `<div class="label">Job Notes</div>`;
+-      const ta = document.createElement("textarea");
+-      ta.value = job.job_notes || "";
+-      notes.appendChild(ta);
++      const isPdsTicket=activePlatform==='pds';
++      const mainText=isPdsTicket?(job.description || job.job_notes || ''):(job.job_notes || '');
++      const hasSeparateNotes=isPdsTicket && Boolean(job.description?.trim() && job.job_notes?.trim() && job.description.trim()!==job.job_notes.trim());
++      const makeTextField=(caption,value)=>{
++        const label=document.createElement('label');label.className='label';label.textContent=caption;
++        const input=document.createElement('textarea');input.className='input';input.rows=4;input.value=value;
++        label.append(input);notes.append(label);return input;
++      };
++      const ta=makeTextField(isPdsTicket?'Job description':'Job Notes',mainText);
++      const additional=hasSeparateNotes?makeTextField('Additional job notes',job.job_notes):null;
+@@ -9501 +9509,2 @@
+-            job_notes: ta.value.trim(),
++            ...(ta.value!==mainText ? (isPdsTicket?{description:ta.value.trim(),...(!additional?{job_notes:ta.value.trim()}:{})}:{job_notes:ta.value.trim()}) : {}),
++            ...(additional && additional.value!==job.job_notes ? {job_notes:additional.value.trim()} : {}),
+@@ -18611 +18620,3 @@
+-            toInput.value=(proposal.to_recipients || [proposal.to]).filter(Boolean).join('; ');
++            const reviewedTo=(proposal.to_recipients || [proposal.to]).filter(Boolean).join('; ');
++            const toChanged=toInput.value.trim().toLowerCase()!==reviewedTo.trim().toLowerCase();
++            toInput.value=reviewedTo;
+@@ -18613,2 +18624,3 @@
+-            status.textContent='Review the updated To and CC addresses above, then choose Send email to confirm.';
+-            toInput.focus();return;
++            if(toChanged && billing)updateAP();
++            status.textContent='Review the updated recipients, then choose Send email to confirm.';
++            (toChanged?toInput:ccInput).focus();return;

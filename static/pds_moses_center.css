@@ -96,3 +96,12 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .pds-thread-reference h4{margin:0 0 5px}.pds-thread-reference summary{cursor:pointer;font-weight:650}
 .pds-thread-reference p{white-space:pre-line;margin:4px 0 8px}.pds-thread-reference .btn{margin:2px 6px 2px 0}
 .doc-catalog-suggestions[open]{max-height:16rem;overflow:auto;overscroll-behavior:contain}
+
+.moses-review-actions{align-items:center;gap:.55rem;margin:.8rem 0}
+.moses-review-actions .btn{font-weight:650;border-color:#9eacb8;background:#eef2f5;color:#2d414f}
+.moses-review-actions .btn-orange{color:#fff;background:#a9490b;border-color:#96420b}
+.moses-review-actions .moses-action-job{color:#115541;background:#e0f3e9;border-color:#80b7a0}
+.moses-review-actions .moses-action-document{color:#503779;background:#f0eafb;border-color:#b6a1d7}
+.moses-review-actions .moses-action-reply{color:#164e75;background:#e2f1fd;border-color:#8bb7d7}
+.moses-review-actions .btn:hover{filter:brightness(.95)}
+.moses-review-actions .btn:focus-visible{outline:3px solid #155f90;outline-offset:2px}

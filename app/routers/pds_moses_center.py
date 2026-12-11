@@ -556,7 +556,7 @@ def reply_summary(req,row):
     return case_reply_summary(req,row)
 
 
-def case_reply_summary(req,row):
+def _case_reply(req,row):
     ident,owner=row.get('reply_id'),row.get('reply_owner')
     if not owner or not re.fullmatch('[a-f0-9]{32}',ident or ''):
         return None
@@ -565,7 +565,41 @@ def case_reply_summary(req,row):
         return None
     draft=json.loads(path.read_text())
     if draft.get('case_id')==row['id']:
+        return draft
+
+
+def case_reply_summary(req,row):
+    draft=_case_reply(req,row)
+    if draft:
         return {key:draft.get(key) for key in ('id','status','subject')}
+
+
+def issued_job_scope(req, row):
+    """Resolve only the exact PDF issued in this inquiry's reply."""
+    draft = _case_reply(req,row)
+    if not draft or draft.get('status') != 'submitted' or not draft.get('provider_id') or not draft.get('estimate_file'):
+        return None
+    filename = draft['estimate_file']
+    if not re.fullmatch(r'RE[0-9]+\.pdf', filename):
+        raise HTTPException(409,'Review the issued estimate link before creating the job.')
+    store = req.app.state.documents_store
+    doc = store.get_document(filename)
+    pdf = store.dir / filename
+    issued = [f.get('sha256') for f in draft.get('attachments',[]) if f.get('filename') == filename]
+    if not doc or doc.get('type') != 'estimate' or not pdf.is_file() or issued != [hashlib.sha256(pdf.read_bytes()).hexdigest()]:
+        raise HTTPException(409,'The saved PDF differs from the issued estimate. Review the estimate revision first.')
+    from app.services.pds_estimate_replies import approved_scope
+    return {'number':doc['number'], 'digest':issued[0], 'description':approved_scope(doc)}
+
+
+@router.get('/cases/{ident}/job-scope')
+def preview_job_scope(req:Request,ident:str):
+    admin(req)
+    with database(req) as db:
+        hit=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+    if not hit:
+        raise HTTPException(404,'Request unavailable.')
+    return {'estimate':issued_job_scope(req,json.loads(hit[0]))}
 
 
 def missing_details(row):
@@ -747,6 +781,8 @@ def trash(req:Request,ident:str,payload:TrashReview):
 
 
 class Decision(BaseModel):
+    estimate_digest: str | None = Field(default=None,pattern=r'^[a-f0-9]{64}$')
+    job_description: str | None = Field(default=None,max_length=20000)
     action: Literal['Save review','Approve job','Approve lead','Approve routing','Approve parts order','Approve schedule','Draft reply','Resolve','Deny','Reopen']
     schedule_day:date|None=None
     version:int
@@ -794,7 +830,7 @@ def review(req:Request,ident:str,payload:Decision):
             row['job_reference']=read_case(req,row).get('job_reference','')
         if payload.kind!=row['kind']:
             row['suggested_work']={'Estimate request':'Sales lead','Service request':'Dispatch'}.get(payload.kind,'')
-        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day','assign_to_me'}))
+        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day','assign_to_me','job_description','estimate_digest'}))
         if payload.assign_to_me:
             row['owner']=actor.get('name') or actor.get('username') or str(actor['id'])
         if action=='Approve routing':
@@ -802,7 +838,13 @@ def review(req:Request,ident:str,payload:Decision):
             target=destination(row['kind'])
             row['lane']='Reception' if target=='Spam' else target
         if action in ('Approve job','Approve lead','Approve parts order','Approve schedule'):
-            if row['kind'] not in ('Service request','Estimate request') or not all(row[k].strip() for k in ('customer','address','scope')):
+            estimate = issued_job_scope(req,row)
+            if payload.estimate_digest and (not estimate or estimate['digest'] != payload.estimate_digest):
+                raise HTTPException(409,'The issued estimate changed. Reopen the job preview.')
+            job_scope = row['scope']
+            if estimate:
+                job_scope = payload.job_description if payload.estimate_digest and payload.job_description is not None else estimate['description']
+            if row['kind'] not in ('Service request','Estimate request') or not all(x.strip() for x in (row['customer'],row['address'],job_scope)):
                 raise HTTPException(422,'Review the request type, customer, address and scope first.')
             if action=='Approve schedule' and not payload.schedule_day:
                 raise HTTPException(422,'Choose the calendar date first.')
@@ -810,7 +852,8 @@ def review(req:Request,ident:str,payload:Decision):
                 fields=dict(kind='sales_lead' if action=='Approve lead' else 'dispatch',
                             status={'Approve lead':'Sales Lead','Approve schedule':'Scheduled','Approve parts order':'Parts on Order'}.get(action,'Dispatch'),
                             date=payload.schedule_day.isoformat() if action=='Approve schedule' else '',pds_register=True,
-                            customer=row['customer'],address=row['address'],job_notes=row['scope'],description=row['scope'],
+                            customer=row['customer'],address=row['address'],job_notes=job_scope,description=job_scope,
+                            **({'estimate_number':estimate['number']} if estimate else {}),
                             email=row['contact'],phone=row.get('phone',''),contact=row.get('site_contact',''),po_number=row.get('po_number',''),office_notes='\n'.join(filter(None,[row['note'],'Customer work order '+row['work_order_reference'] if row.get('work_order_reference') else '', 'Check work order acceptance with customer.' if row['acceptance'] else ''])),created_by=actor['id'],created_by_name=actor.get('name') or actor['id'])
                 # The reply address can belong to the sender of a forwarded work order.
                 fields["site_contact_email"]=""
@@ -903,6 +946,7 @@ def search_po_jobs(req:Request,q:str=''):
 
 
 class ApprovalReview(BaseModel):
+    description: str | None = Field(default=None, max_length=20000)
     version:int
     fingerprint:str=Field(pattern=r'^[a-f0-9]{64}$')
 
@@ -938,7 +982,7 @@ def record_estimate_approval(req:Request,ident:str,payload:ApprovalReview):
             row,doc,plan=estimate_review(req,db,ident)
             if row['version']!=payload.version or plan['fingerprint']!=payload.fingerprint:
                 raise HTTPException(409,'The ticket or estimate changed. Review the current version.')
-            job=replies.work(req,doc,actor,apply=True)
+            job=replies.work(req,doc,actor,apply=True,description=payload.description)
             req.app.state.document_approvals_store.set_approval('estimate:'+doc['number'],dict(approved=True,
                 approved_at=job.get('approved_at'),estimate_number=doc['number'],filename=doc['filename'],customer=doc['customer']))
             row.update(state='Approved',job_id=job['id'],job_number=job['job_number'],version=row['version']+1)

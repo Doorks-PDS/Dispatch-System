@@ -233,7 +233,7 @@ def test_recipient_selection_keeps_reviewed_body_but_is_bound_to_approval(make_c
     assert proposal['content_fingerprint'] == preview['content_fingerprint']
     assert proposal['text'] == preview['text']
     assert proposal['to_recipients'] == ['first@example.test', 'second@example.test']
-    assert proposal['cc_recipients'] == ['copy@example.test']
+    assert proposal['cc_recipients'] == ['copy@example.test', 'estimates@prioritydoors.com']
     delivery.decide(ctx.request, proposal['id'], True)
     sent = json.loads(ctx.calls[0].data)
     assert sent['to'] == proposal['to_recipients'] and sent['cc'] == proposal['cc_recipients']

@@ -75,7 +75,16 @@ def match(req, row):
     return doc, digest
 
 
-def work(req, doc, actor, apply=False):
+def approved_scope(doc):
+    text = str(doc.get('work') or '').strip()
+    # Keep opening labels and qualifications in the proposal. Strip the standard PDS footer.
+    text = re.sub(r'(?im)^[ \t]*Please allow 1[-–]3 weeks for material delivery and scheduling\.?[ \t]*$', '', text).strip()
+    text = re.sub(r'(?im)^\s*\*+EXCLUDES: HIDDEN CONDITIONS OR SPECIAL SCHEDULING ARRANGEMENTS\*+\s*$', '', text).strip()
+    text = re.sub(r'(?i)^Proposal Includes\s*[-–:]\s*(?:Proposed work\s*\n+)?', '', text).strip()
+    return text
+
+
+def work(req, doc, actor, apply=False, description=None):
     store = req.app.state.calendar_store
     number = doc['number']
     with file_transaction(store.path):
@@ -98,6 +107,8 @@ def work(req, doc, actor, apply=False):
             raise HTTPException(409, 'This job references a different estimate. Review it on the ticket.')
 
         queue = job.get('status') in ('Quote Sent', 'Sales Lead', 'New', 'To Be Quoted', 'Quote')
+        replaces_scope = not job or queue or not (job.get('description') or job.get('job_notes'))
+        scope = approved_scope(doc) if replaces_scope else (job.get('description') or job.get('job_notes') or '')
         if not apply:
             action = 'Record approval on existing job'
             if not job:
@@ -105,16 +116,25 @@ def work(req, doc, actor, apply=False):
             elif queue:
                 action = 'Move to Open Work'
             return dict(job_id=job.get('id', ''), job_number=job.get('job_number', ''),
-                        status=job.get('status', ''), updated_at=job.get('updated_at', ''), action=action)
+                        status=job.get('status', ''), updated_at=job.get('updated_at', ''), action=action,
+                        description=scope, edit_description=replaces_scope)
+        if replaces_scope:
+            scope = (description if description is not None else scope).strip()
+            if not scope:
+                raise HTTPException(422, 'Enter the approved work from the estimate before creating or updating the job.')
         if not job:
             job = store.create_job(dict(
                 kind='dispatch', status='Dispatch', pds_register=True, customer=doc['customer'],
                 customer_id=doc.get('customer_id', ''), address=doc.get('service_address') or doc.get('address', ''),
-                description=doc.get('work', ''), job_notes=doc.get('work', ''), estimate_number=number,
+                description=scope, job_notes=scope, estimate_number=number,
                 po_number=doc.get('po_number', ''), created_by=actor['id'], created_by_name=actor.get('name', ''),
             ), intake_id='approved-estimate-' + number, intake_digest=number)
         office = {'last_modified_by': actor['id'], 'last_modified_by_name': actor.get('name', '')}
         changes = dict(approved=True, approved_at=job.get('approved_at') or datetime.now(timezone.utc).isoformat(), **office)
+        if replaces_scope:
+            changes['description'] = scope
+            if not job.get('description') or not job.get('job_notes') or job['job_notes'].strip() == job['description'].strip():
+                changes['job_notes'] = scope
         if queue:
             if job.get('kind') == 'sales_lead':
                 changes.update(kind='dispatch', _pds_update=True)
