@@ -369,6 +369,8 @@ def index(req:Request):
     with database(req) as db:
         prepare_existing_inquiries(db)
         rows=[json.loads(r[0]) for r in db.execute('SELECT data FROM cases ORDER BY rowid DESC')]
+    for row in rows:
+        row['my_reply'] = reply_summary(req,row)
     return {'items':rows,'receiving_address':os.getenv('PDS_INBOUND_MOSES','').strip(),'configured':bool((os.getenv('PDS_INBOUND_MOSES') or (os.getenv('PDS_INBOUND_ACCOUNTING') and os.getenv('PDS_INBOUND_RECEPTION'))) and os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY'))}
 
 
@@ -385,6 +387,32 @@ def open_inquiries(req:Request):
             'items':[{'id':key,'subject':subject} for key,subject,_ in results]}
 
 
+def reply_summary(req,row):
+    if row.get('reply_owner') != str(req.state.auth_user['id']) or not row.get('reply_id'):
+        return None
+    try:
+        draft=pds_business_mail.load(req,row['reply_id'])
+    except HTTPException as exc:
+        if exc.status_code==404:return None
+        raise
+    return {key:draft.get(key) for key in ('id','status','subject')}
+
+
+def suggested_reply(row):
+    kind=row['kind']
+    message={
+        'Service request': 'Thank you for your service request. Our office will review the work and follow up with the next steps.',
+        'Estimate request': 'Thank you for requesting an estimate. Our office will review the scope and follow up with pricing or any questions.',
+        'Supplier bill': 'Thank you for sending the bill. Our accounting team will review it and contact you if we need additional information.',
+        'Payment inquiry': 'Thank you for checking in. Our accounting team will review your question and follow up.',
+        'Shipment': 'Thank you for the shipping update. Our office will review the details against the purchase order.',
+        'Order confirmation': 'Thank you for the order confirmation. Our office will review it against the purchase order.',
+    }.get(kind,'Thank you for your message. Our office will review your request and follow up.')
+    if row.get('job_number'):
+        message=f"Thank you for your request. We have recorded it under job {row['job_number']}. Our office will follow up with the next steps."
+    return message+'\n\nMoses\nPriority Door Systems'
+
+
 @router.post('/morning-review')
 def morning_review(req:Request):
     from zoneinfo import ZoneInfo
@@ -398,10 +426,21 @@ def morning_review(req:Request):
         day=today.date().isoformat()
         if seen and seen[0]==day:return {'show':False}
         prepare_existing_inquiries(db)
-        counts=db.execute("""SELECT COUNT(*),COALESCE(SUM(CASE WHEN json_extract(data,'$.routing_pending')=1 THEN 1 ELSE 0 END),0)
-            FROM cases WHERE json_extract(data,'$.state')='Review'""").fetchone()
+        queues={name:0 for name in ('Inquiries','Reception','Accounting','Parts & shipping','Spam')}
+        details={}
+        replies=0
+        for (raw,) in db.execute("SELECT data FROM cases WHERE json_extract(data,'$.state')='Review' OR json_extract(data,'$.reply_id')!=''"):
+            row=json.loads(raw)
+            if row['state']=='Review':
+                lane='Inquiries' if row.get('routing_pending') else destination(row['kind'])
+                queues[lane]+=1
+                by_kind=details.setdefault(lane,{})
+                by_kind[row['kind']]=by_kind.get(row['kind'],0)+1
+            reply=reply_summary(req,row)
+            if reply and reply['status'] in ('draft','needs_review'):replies+=1
         db.execute('INSERT OR REPLACE INTO morning_reviews VALUES(?,?)',(actor['id'],day))
-    return {'show':True,'inquiries':counts[1],'awaiting_review':counts[0]-counts[1]}
+    return {'show':True,'inquiries':queues['Inquiries'],'awaiting_review':sum(queues.values())-queues['Inquiries'],
+            'queues':queues,'details':details,'replies':replies}
 
 
 @router.get('/files/{ident}')
@@ -447,7 +486,7 @@ def review(req:Request,ident:str,payload:Decision):
         row=json.loads(found[0])
         if row['version']!=payload.version:raise HTTPException(409,'This case changed. Reopen it before saving.')
         action=payload.action
-        if row['state']!='Review' and action!='Reopen':raise HTTPException(409,'Reopen this case first.')
+        if row['state']!='Review' and action!='Reopen' and not (action=='Draft reply' and row['state'] in ('Approved','Resolved')):raise HTTPException(409,'Reopen this case first.')
         if row.get('routing_pending') and action not in ('Approve routing','Save review','Resolve','Deny'):
             raise HTTPException(409,'Approve the inbox destination first.')
         if payload.sender_rule is not None and payload.sender_rule!=row.get('sender_rule',False):
@@ -490,16 +529,69 @@ def review(req:Request,ident:str,payload:Decision):
             row['state']='Approved'
         elif action=='Draft reply':
             if row['kind']=='Spam':raise HTTPException(422,'Reclassify this message before drafting a reply.')
-            if not row['reply_id'] or row.get('reply_owner')!=actor['id']:
-                draft=pds_business_mail.Draft(to=row['contact'],subject='Re: '+row['subject'][:170],body='')
+            if row['reply_id'] and row.get('reply_owner')!=actor['id']:
+                raise HTTPException(409,'Another reviewer already owns the reply for this ticket.')
+            if not row['reply_id']:
+                draft=pds_business_mail.Draft(to=row['contact'],subject='Re: '+row['subject'][:170],body=suggested_reply(row))
                 row['reply_owner']=actor['id']
-                row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft)['id']
+                row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft,case_id=ident)['id']
         elif action in ('Reopen','Resolve','Deny'):
             row['state']={'Reopen':'Review','Resolve':'Resolved','Deny':'Denied'}[action]
         row['version']+=1
         row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=('Routed to '+target if action=='Approve routing' else action),owner=row['owner']))
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
     return row
+
+
+def case_estimates(req,ident):
+    admin(req)
+    with database(req) as db:
+        hit=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+    if not hit:raise HTTPException(404,'Case unavailable.')
+    row=json.loads(hit[0])
+    docs=[d for d in req.app.state.documents_store.list_documents()
+          if d.get('type')=='estimate' and d.get('platform','pds')=='pds'
+          and ((row.get('job_id') and row['job_id']==d.get('job_id'))
+               or str(d.get('save_key','')).startswith(ident+'-'))]
+    return row,docs
+
+
+@router.get('/cases/{ident}/estimates')
+def estimates(req:Request,ident:str):
+    _,docs=case_estimates(req,ident)
+    return {'items':[{'filename':d['filename'],'number':d['number'],'customer':d.get('customer','')} for d in docs]}
+
+
+class AttachEstimate(BaseModel):
+    version:int
+    filename:str=Field(pattern=r'^RE[0-9]+\.pdf$')
+
+
+@router.post('/cases/{ident}/estimate-attachment')
+def attach_estimate(req:Request,ident:str,payload:AttachEstimate):
+    row,docs=case_estimates(req,ident)
+    if not any(d['filename']==payload.filename for d in docs):
+        raise HTTPException(409,'Select a saved estimate linked to this inquiry or job.')
+    if row.get('reply_owner')!=str(admin(req)['id']):
+        raise HTTPException(403,'Open your reply draft first.')
+    draft=pds_business_mail.load(req,row['reply_id'])
+    if draft['status']!='draft' or draft['version']!=payload.version:
+        raise HTTPException(409,'Reopen the latest draft.')
+    path=req.app.state.documents_store.dir/payload.filename
+    if not path.is_file():raise HTTPException(404,'Estimate PDF unavailable.')
+    raw=path.read_bytes()
+    if len(raw)>pds_business_mail.MAX_FILE_BYTES:raise HTTPException(413,'Estimate exceeds the email attachment limit.')
+    item=pds_business_mail.files.save(req,draft['id'],payload.filename,raw)
+    number=payload.filename[:-4]
+    body=draft['body']
+    if draft.get('estimate_file'):
+        previous=draft['estimate_file'][:-4]
+        body=body.replace('Please find estimate '+previous+' attached.', 'Please find estimate '+number+' attached.')
+    elif not draft['attachments'] and body==suggested_reply(row):
+        body=f"Thank you for the opportunity to quote this work. Please find estimate {number} attached. Let us know if you have questions or would like to proceed.\n\nMoses\nPriority Door Systems"
+    return pds_business_mail.save(req,draft['id'],pds_business_mail.Draft(version=payload.version,
+        to=';'.join(draft['to']),cc=';'.join(draft['cc']),subject=draft['subject'],body=body,attachment_ids=[item['id']]),
+        estimate_file=payload.filename)
 
 
 class BillReview(BaseModel):

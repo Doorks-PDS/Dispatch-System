@@ -27,7 +27,7 @@ def test_review_role_rules_draft_and_duplicates(ctx):
     r=row(req)
     assert row(req)['id']==r['id']
     saved=decide(req,r,'Draft reply',note='Private instruction',sender_rule=True)
-    assert mail.load(req,saved['reply_id'])['body']==''
+    assert 'Thank you' in mail.load(req,saved['reply_id'])['body'] and 'Private instruction' not in mail.load(req,saved['reply_id'])['body']
     assert row(req,'second')['acceptance']
     with pytest.raises(HTTPException) as stale:decide(req,r,'Approve job')
     assert stale.value.status_code==409

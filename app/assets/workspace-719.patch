@@ -2384,7 +2384,7 @@ index 14babf7..b3a5da8 100644
        }
 +      const scopeDraft=ctx.estimateSeries?.rows[ctx.estimateSeries.index];
 +      const restored=ctx.batchDraft?.packet.editor||scopeDraft?.editor;
-+      let saveKey=scopeDraft?.id||ctx.mosesDraft?.draft_id||crypto.randomUUID();
++      let saveKey=scopeDraft?.id||ctx.mosesDraft?.draft_id||(ctx.intakeId?ctx.intakeId+'-'+crypto.randomUUID():crypto.randomUUID());
 +      if(restored){
 +        for(const [field,key] of Object.entries({customer:'customer',address:'address',ship:'ship_to',po:'po_number',work:'work',completedBy:'completed_by',date:'date',reference:'reference'})){
 +          if(dom[field] && restored[key]!=null)dom[field].value=restored[key];
@@ -2761,25 +2761,27 @@ index 14babf7..b3a5da8 100644
          }else if(ctx.queueDraft?.scope){helperPrefill.scopeText=ctx.queueScopeText??ctx.queueDraft.scope;helperPrefill.autoFill=false;}
          if(linkedEstimate){
            // Never layer helper trip, fuel, labor or parts onto copied quote lines.
-@@ -19813,8 +20697,39 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+@@ -19812,9 +20696,40 @@ function openEstimateDrawer(job, container = null, ctx = null) {
+       window.PdsCustomerPortalOffice.mount(workspaceBody,fetchJSON,renderEstimatePage);
      }}];
    }
-   async function renderPdsReceptionist(){
+-  async function renderPdsReceptionist(){
++  async function renderPdsReceptionist(filter){
 +    if(activePlatform!=='pds'||currentUser?.role!=='office_admin')return;
 +    setNavActive(navReceptionist);setWorkspace('Moses Center');clearWorkspaceActions();
-+    return mountMosesInbox(workspaceBody);
++    return mountMosesInbox(workspaceBody,'',null,typeof filter==='string'?filter:'Inquiries');
 +  }
 +  function openMosesInquiries(caseId,onChange){
 +    window.PDSOfficePanels('Moses inquiries',host=>mountMosesInbox(host,caseId,onChange));
 +  }
-+  async function mountMosesInbox(host,caseId,onChange){
++  async function mountMosesInbox(host,caseId,onChange,initialTab){
 +    const unlock=async()=>{
 +      if((await fetchJSON('/accounting/access')).unlocked)return true;
 +      const pin=await requestMaskedOfficePin('Accounting Hub');if(pin===null)return false;
 +      await fetchJSON('/accounting/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});return true;
 +    };
 +    const leaveCase=()=>document.querySelector('.moses-intake.drawer-bd')?.closest('.drawer')?.querySelector('.drawer-close')?.click();
-+    await window.pdsMosesCenter(host,fetchJSON,{caseId,onChange,revision:async row=>{
++    await window.pdsMosesCenter(host,fetchJSON,{caseId,onChange,initialTab,revision:async row=>{
 +      const docs=await apiListDocuments({type:'estimate'}),doc=docs.find(d=>d.filename===row.revision_filename);
 +      if(!doc)throw Error('Estimate unavailable. Review the request with the technician.');
 +      leaveCase();return openEstimateInvoiceDrawer({id:doc.job_id,job_number:doc.job_number,customer:doc.customer,address:doc.address,__docEdit:doc},'estimate',null,{revisionInstruction:row.scope});
@@ -2791,7 +2793,7 @@ index 14babf7..b3a5da8 100644
 +        const job=id?await apiGetJob(id):null;
 +        const scope=row.scope.trim();
 +        return openEstimateInvoiceDrawer(job,'estimate',null,{skipHelper:true,
-+          ...(!job?{standaloneEstimate:{customer:row.customer,address:row.address,scope}}:{}),
++          intakeId:row.id,...(!job?{standaloneEstimate:{customer:row.customer,address:row.address,scope}}:{}),
 +          helperPrefill:{...(job?{scopeText:scope}:{}),tripQty:0,fuelQty:0,reference:row.po_number||row.work_order_reference||''}});
 +      }});
 +  }

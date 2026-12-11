@@ -60,7 +60,7 @@ def test_morning_counts_zero_once_daily(ctx,monkeypatch):
     monkeypatch.setattr(center,'datetime',Clock)
     assert center.morning_review(req)=={'show':False}
     Clock.hour_value=8
-    assert center.morning_review(req)=={'show':True,'inquiries':0,'awaiting_review':0}
+    assert center.morning_review(req)=={'show':True,'inquiries':0,'awaiting_review':0,'queues':dict.fromkeys(('Inquiries','Reception','Accounting','Parts & shipping','Spam'),0),'details':{},'replies':0}
     assert center.morning_review(req)=={'show':False}
 
 

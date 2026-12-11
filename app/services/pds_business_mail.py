@@ -119,7 +119,19 @@ def attachments(request, keys, *, contents=False):
     return result
 
 
-def save(request, ident, draft, *, reminder=None):
+def approver_address(request):
+    user = request.state.auth_user
+    if user.get('email'):
+        addresses = _mailboxes(user['email'], field='Approver')
+        if len(addresses) == 1:
+            return addresses[0]
+    if getattr(request.app.state, 'users_store', None):
+        return next((r['email'] for r in account_directory(request)['items']
+                     if r['employee_id'] == str(user['id'])), '')
+    return ''
+
+
+def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=None):
     path = path_for(request, ident)
     to = _mailboxes(draft.to, field='To')
     cc = [x for x in _mailboxes(draft.cc, field='CC') if x.casefold() not in {y.casefold() for y in to}]
@@ -129,6 +141,14 @@ def save(request, ident, draft, *, reminder=None):
                   attachments=attachments(request, draft.attachment_ids), **settings(request))
     with file_transaction(path):
         row = load(request, ident) if path.exists() else dict(id=ident, version=0, status='draft')
+        if estimate_file:
+            fields['estimate_file'] = estimate_file
+        if case_id or row.get('case_id'):
+            fields['case_id'] = case_id or row['case_id']
+            fields['reply_to'] = 'moses@prioritydoors.com'
+            approver = approver_address(request)
+            if approver and approver.casefold() not in {v.casefold() for v in cc}:
+                fields['cc'] = [*cc, approver]
         if row['status'] != 'draft':
             raise HTTPException(409, 'This message has already been submitted or needs delivery review.')
         if all(row.get(k) == v for k, v in fields.items()):
@@ -154,7 +174,13 @@ def submit(request, ident, version):
             raise HTTPException(409, 'A submission is awaiting provider review. Check Resend before sending again.')
         if not (row['to'] and row['subject'] and row['body']):
             raise HTTPException(422, 'Add a recipient, subject and message before sending.')
-        if any(row[k] != v for k, v in settings(request).items()):
+        identity = settings(request)
+        if row.get('case_id'):
+            identity['reply_to'] = 'moses@prioritydoors.com'
+            approver = approver_address(request)
+            if not approver or approver.casefold() not in {v.casefold() for v in row['cc']}:
+                raise HTTPException(409, 'Set the approving account email and save this reply again.')
+        if any(row[k] != v for k, v in identity.items()):
             raise HTTPException(409, 'The sending identity changed. Save and review the message again.')
         transport.ready(row['from'])
         if len(_mailboxes(row['reply_to'], field='Reply-To')) != 1:
@@ -162,6 +188,11 @@ def submit(request, ident, version):
         parts = attachments(request, [a['id'] for a in row['attachments']], contents=True)
         if [a['sha256'] for a in parts] != [a['sha256'] for a in row['attachments']]:
             raise HTTPException(409, 'Review the changed attachments before sending.')
+        if row.get('estimate_file'):
+            name = row['estimate_file']
+            estimate_path = request.app.state.documents_store.dir / name
+            if len(parts)!=1 or parts[0]['filename']!=name or not estimate_path.is_file() or sha256(estimate_path.read_bytes()).hexdigest()!=parts[0]['sha256']:
+                raise HTTPException(409, 'The estimate changed. Attach its current PDF and review again.')
         outgoing = {k: row[k] for k in ('from','reply_to','to','cc','subject')}
         outgoing.update(text=row['body'], attachments=parts)
         user = request.state.auth_user
