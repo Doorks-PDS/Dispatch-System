@@ -61,6 +61,7 @@ window.PdsDocumentBrief = (() => {
             else if(f.notes)section.append(el('p',f.notes));
             if(f.parts)section.append(el('p','Parts used · '+f.parts));
             if(f.recommended||f.required)section.append(el('p','Recommended · '+[f.recommended,f.required].filter(Boolean).join(' · ')));
+            if(kind==='estimate' && f.estimated_time)section.append(el('p','Time required · '+f.estimated_time));
             section.append(button('Open '+f.kind.toLowerCase()+' form',()=>openForm(f)));
             summary.append(section);
           }

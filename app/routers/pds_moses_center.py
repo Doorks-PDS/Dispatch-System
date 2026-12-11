@@ -21,13 +21,14 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.services import pds_bill_reading, pds_inquiry_jobs
 from app.services import pds_center_access as access
 from app.routers.pds_office_reports import PinInput
 from app.services.pds_inquiry_reading import email_request_text
 from app.services import moses_resend_events, pds_business_mail, pds_mail_threads, pds_inquiry_reading as reading
 
 router=APIRouter(prefix='/pds-moses-center')
-Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Invoice receipt confirmation','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
+Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Invoice receipt confirmation','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Schedule inquiry','Supplier bill','Shipment','Order confirmation','Payment inquiry','Spam']
 Lane=Literal['Reception','Accounting','Parts & shipping','Estimates','Invoices','Purchase orders']
 LIMIT=8*1024*1024
 
@@ -169,10 +170,17 @@ def classify(data,extracted,files=()):
     po_message=bool(re.search(po_title,data.subject,re.I)
                     or re.search(r'(?im)^\s*(?:customer )?purchase order(?:\s*(?:#|number|no\.|:|$))',extracted)
                     or re.search(r'\b(?:our|attached|enclosed|issuing)\s+(?:is\s+|please find\s+)?(?:our |the |a )?(?:purchase order|PO)\b',clean,re.I))
+    current = re.split(r'(?im)^\s*(?:On .+ wrote:|-----Original Message-----|From:\s.+<[^>]+>)',clean,maxsplit=1)[0]
+    wants_payment = bool(re.search(r"\b(?:how (?:can|do|should) (?:i|we) (?:pay|send payment)|(?:pay|paying) (?:by|with) (?:a |an? )?(?:card|credit card|check|ach)|payment link|where (?:can|do|should) (?:i|we) (?:pay|send (?:a |the )?check))\b", current,re.I))
+    visit_status = bool(re.search(r"\b(?:(?:update|status|eta|timing) (?:on|for|of) (?:our |the |my |this )?(?:visit|service call|appointment|repair|job|dispatch)|when (?:is|are|will|can|should) (?:our |the |my |your )?(?:technician|tech|visit|crew|appointment|you (?:arrive|be (?:here|out)))|(?:confirm|check) (?:our |the |my )?(?:appointment|visit) (?:date|time))\b",current,re.I))
     if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
         kind='Spam'
     elif reading.invoice_confirmation(data.subject,data.body,data.sender,files):
         kind='Invoice receipt confirmation'
+    elif wants_payment:
+        kind='Payment inquiry'
+    elif visit_status:
+        kind='Schedule inquiry'
     elif quote_request:
         kind='Estimate request'
     elif re.search(r'\b(?:remittance|payment (?:status|confirmation|advice)|proof of payment|when (?:is|was|will).*?(?:due|paid)|past due reminder)\b',content,re.I):
@@ -204,7 +212,7 @@ def classify(data,extracted,files=()):
     from app.services.pds_estimate_replies import reference
     number,approved=reference(data.subject,data.body)
     is_reply=bool(re.match(r'(?i)^\s*(?:(?:fw|fwd)\s*:\s*)*re\s*:',data.subject))
-    if kind not in ('Spam','Invoice receipt confirmation') and not (link_po and kind=='Customer purchase order'):
+    if kind not in ('Spam','Invoice receipt confirmation','Schedule inquiry') and not wants_payment and not (link_po and kind=='Customer purchase order'):
         # A question about shipping or an invoice line stays with the numbered
         # document even when the quoted outgoing text mentions other paperwork.
         question=bool('?' in clean or re.search(r'\b(?:question|clarify|could you|can you|what|which|why)\b',clean,re.I))
@@ -374,11 +382,20 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             proposed = destination(fields['kind'])
             data = data.model_copy(update={'lane': 'Reception' if proposed=='Spam' else proposed})
             fields['routing_pending'] = True
-        if fields['kind']=='Invoice receipt confirmation':
+        if fields['kind']=='Invoice receipt confirmation' and not auto_route:
             data=data.model_copy(update={'lane':'Invoices'})
             fields['routing_pending']=False
         fields['due_date']=iso_date(fields['due_date'])
         fields['bill_date']=iso_date(first(r'\binvoice date\s*:?\s*([\d/-]+)',data.body+'\n'+'\n'.join(text)))
+        if fields['kind']=='Supplier bill':
+            _, original, _ = reading.forward(content.subject,content.body,content.sender)
+            evidence, conflicts = pds_bill_reading.fields('\n'.join([content.subject,email_request_text(original or content.body),*text]))
+            fields.update(evidence)
+            fields['bill_read_version']=1
+            fields['bill_conflicts']=conflicts
+            for key in conflicts:
+                fields[key]=''
+                warnings.append('Multiple values for '+key.replace('_',' ')+'. Review the original bill.')
         fields['sender_rule']=bool(db.execute('SELECT 1 FROM acceptance_rules WHERE sender=?',(parseaddr(data.sender)[1].casefold(),)).fetchone())
         if fields['sender_rule'] and fields['kind'] in ('Service request','Estimate request'):
             fields['acceptance']=True
@@ -468,7 +485,7 @@ def receive(req,event):
     mail=pds_mail_threads.envelope({**email,'to':email.get('to') or meta.get('to'),'cc':email.get('cc') or meta.get('cc')})
     cc=reading.addresses(email.get('cc') or meta.get('cc'))
     mail['moses_cc']=bool(unified and unified in cc and unified not in reading.addresses(email.get('to') or meta.get('to')))
-    return {'tracked':True,'id':store(req,item,ident,files,warnings,auto_route='Moses' in lanes,mail=mail)}
+    return {'tracked':True,'id':store(req,item,ident,files,warnings,auto_route=True,mail=mail)}
 
 
 @router.post('/inbound')
@@ -485,7 +502,7 @@ async def inbound(req:Request):
 @router.post('/cases')
 def manual(req:Request,payload:Input):
     admin(req)
-    return {'id':store(req,payload,'manual-'+uuid4().hex)}
+    return {'id':store(req,payload,'manual-'+uuid4().hex,auto_route=True)}
 
 
 def prepare_existing_inquiries(db):
@@ -815,6 +832,11 @@ class Decision(BaseModel):
     phone:str|None=Field(default=None,max_length=100)
     site_contact:str|None=Field(default=None,max_length=200)
     po_number:str|None=Field(default=None,max_length=150)
+    vendor_order_number:str|None=Field(default=None,max_length=100)
+    bill_number:str|None=Field(default=None,max_length=100)
+    amount:str|None=Field(default=None,max_length=30)
+    bill_date:str|None=Field(default=None,max_length=10)
+    due_date:str|None=Field(default=None,max_length=10)
     acceptance:bool=False
     sender_rule:bool|None=None
 
@@ -931,6 +953,33 @@ def original_recipients(req:Request,ident:str):
 def estimates(req:Request,ident:str):
     _,docs=case_estimates(req,ident)
     return {'items':[{'filename':d['filename'],'number':d['number'],'customer':d.get('customer',''),'from_request':str(d.get('save_key','')).startswith(ident+'-')} for d in docs]}
+
+
+@router.get('/cases/{ident}/bill-preview')
+def bill_preview(req:Request,ident:str):
+    admin(req)
+    with database(req) as db:
+        record=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not record:raise HTTPException(404,'Case unavailable.')
+        row=json.loads(record[0])
+        if row.get('kind')!='Supplier bill' or row['state']!='Review' or row.get('bill_read_version'):
+            return {'fields':{},'conflicts':row.get('bill_conflicts',[])}
+        _,original,_=reading.forward(row['subject'],row['body'],row['sender'])
+        evidence=[row['subject'],email_request_text(original or row['body'])]
+        for name,raw in db.execute('SELECT name,content FROM files WHERE case_id=?',(ident,)):
+            evidence.append(read_attachment(name,raw,[])[0])
+        fields,conflicts=pds_bill_reading.fields('\n'.join(evidence))
+        return {'fields':{k:v for k,v in fields.items() if not row.get(k)},'conflicts':conflicts}
+
+
+@router.get('/cases/{ident}/related-jobs')
+def related_jobs(req:Request,ident:str):
+    admin(req)
+    with database(req) as db:
+        saved=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not saved:raise HTTPException(404,'Case unavailable.')
+        row=read_case(req,json.loads(saved[0]))
+    return {'items':pds_inquiry_jobs.matches(req,row)}
 
 
 @router.get('/po-jobs')
@@ -1103,6 +1152,7 @@ def attach_estimate(req:Request,ident:str,payload:AttachEstimate):
 class BillReview(BaseModel):
     version:int
     order_id:str=Field(min_length=1,max_length=150)
+    vendor_order_number:str=Field(default='',max_length=100)
     bill_number:str=Field(min_length=1,max_length=100)
     amount:str=Field(pattern=r'^\d{1,9}(\.\d{1,2})?$')
     due_date:str=Field(default='',max_length=10)
@@ -1158,7 +1208,7 @@ def record_bill(req:Request,ident:str,payload:BillReview):
             raise HTTPException(422,'Check the bill and due dates.')
         data=dict(supplier=selected.get('vendor') or selected.get('supplier'),po_id=selected['id'],po_number=selected['po_number'],
                   bill_number=payload.bill_number.strip(),amount=payload.amount,bill_date=payload.bill_date,
-                  due_date=payload.due_date,moses_case=ident)
+                  due_date=payload.due_date,vendor_order_number=payload.vendor_order_number.strip(),moses_case=ident)
         previous=next((b for b in ledger.listing('pds','bills',req)['items'] if b.get('moses_case')==ident),None)
         if previous:
             bill=previous
@@ -1174,7 +1224,8 @@ def record_bill(req:Request,ident:str,payload:BillReview):
                     Path(folder,'original').write_bytes(raw)
                     original=({'name':Path(source[0]).stem[:120]+'.'+ext},Path(folder))
                 bill=ledger._create('pds','bills',req,data,original=original)['item']
-        row.update(state='Approved',po_number=data['po_number'],bill_id=bill['id'],version=row['version']+1)
+        row.update({key:bill.get(key,data[key]) for key in ('po_number','bill_number','vendor_order_number','amount','bill_date','due_date')})
+        row.update(state='Approved',bill_id=bill['id'],version=row['version']+1)
         row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action='Recorded bill '+bill['bill_number']))
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
     return row
@@ -1195,7 +1246,7 @@ async def upload_manual(req:Request):
             raw=await file.read(LIMIT-used+1);used+=len(raw)
             if used>LIMIT:raise HTTPException(413,'Attachments exceed 8 MB.')
             files.append((Path(file.filename or 'Attachment').name[:180],raw))
-    return {'id':await run_in_threadpool(store,req,item,'manual-'+uuid4().hex,files)}
+    return {'id':await run_in_threadpool(store,req,item,'manual-'+uuid4().hex,files,auto_route=True)}
 
 
 class TrackingReview(BaseModel):

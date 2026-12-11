@@ -45,6 +45,7 @@ def check(base, chrome, _):
         page.get_by_role('button',name='Inquiries (2)',exact=True).click()
         page.locator('.moses-thread-group>summary').click()
         page.get_by_role('button',name='Approve to Purchase orders').first.click()
+        page.locator('[data-queue="Office"].moses-queue-tile').click()
         page.get_by_role('button',name='Purchase orders (1)',exact=True).click()
         page.locator('.moses-case').click()
         page.get_by_text('Original email',exact=True).click()

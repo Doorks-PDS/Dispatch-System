@@ -30,6 +30,10 @@ def check(base, chrome, _):
         for subject,body in [('AP102 - A new ticket has been opened','Thank you for contacting the Accounts Payable Service Ticket Center. Your request has been received and logged successfully.\nEmail Reference: Invoice #JS00101'),
                              ('Re: Invoice #JS00102','This email acknowledging the receipt of your batch of invoices was automatically generated.')]:
             assert api.post(base+'/pds-moses-center/cases',data=dict(subject=subject,body=body,sender='ap@example.test')).ok
+        for item in api.get(base+'/pds-moses-center/cases').json()['items']:
+            if item['kind']=='Invoice receipt confirmation':
+                assert item['routing_pending']
+                assert api.post(base+'/pds-moses-center/cases/'+item['id'],data={**item,'action':'Approve routing'}).ok
         p=ctx.new_page()
         p.set_default_timeout(6500)
         p.goto(base+'/ui')
@@ -39,6 +43,7 @@ def check(base, chrome, _):
         rail.get_by_role('button',name='Moses Inquiries (1)').click()
         expect(p.locator('#workspaceTitle')).to_have_text('Moses Center')
         expect(p.get_by_role('button',name='Inquiries (1)',exact=True)).to_have_attribute('aria-pressed','true')
+        p.get_by_role('button',name='Office (2)',exact=True).click()
         p.get_by_role('button',name='Invoices (2)',exact=True).click()
         p.get_by_role('button',name='Receipt confirmations (2)',exact=True).click()
         expect(p.locator('.moses-inquiry-ticket')).to_have_count(2)
@@ -94,6 +99,7 @@ def check(base, chrome, _):
         p.get_by_label('Subject',exact=True).fill('Work order for review')
         p.get_by_label('Original email').fill('Please accept the work order. Need help at 100 Example Way.')
         p.get_by_role('button',name='Add for review').click()
+        p.get_by_role('button',name='Approve routing to Reception',exact=True).click()
         expect(p.get_by_label('Jobsite')).to_have_value('100 Example Way')
         expect(p.get_by_label('Office note')).to_be_visible()
         p.on('dialog',lambda dialog:dialog.accept())

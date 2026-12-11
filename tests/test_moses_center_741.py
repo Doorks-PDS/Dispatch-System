@@ -63,7 +63,9 @@ def test_routed_delivery(ctx,monkeypatch):
     orders=path/'records.json'
     orders.write_text(json.dumps([dict(id='local',po_number='PO-00123',vendor='Supplier',total=50,status='Ordered')]))
     req.session['accounting_pin_user']=req.state.auth_user['id']
-    bill=center.BillReview(version=1,order_id='local',bill_number='B123',amount='55',due_date=r['due_date'],bill_date=r['bill_date'])
+    assert r['routing_pending']
+    routed=decide(req,r,'Approve routing')
+    bill=center.BillReview(version=routed['version'],order_id='local',bill_number='B123',amount='55',due_date=r['due_date'],bill_date=r['bill_date'])
     assert center.record_bill(req,r['id'],bill)['bill_id']
     with pytest.raises(HTTPException):center.record_bill(req,r['id'],bill)
     shipment=row(req,'tracking',subject='Shipped',body='Tracking #ABC12345678 PO-00123')

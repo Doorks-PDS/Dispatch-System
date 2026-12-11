@@ -1,0 +1,70 @@
+diff --git a/static/app.js b/static/app.js
+index 680f604eaf..7da1347b95 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -1722,0 +1723,6 @@
++  const positionDesktopDrawers=()=>{
++    const right=pdsMenu.getBoundingClientRect().right;
++    document.body.style.setProperty('--pds-sidebar-right',Math.max(0,right)+'px');
++  };
++  new ResizeObserver(positionDesktopDrawers).observe(pdsMenu);
++  window.addEventListener('resize',positionDesktopDrawers);
+@@ -1778,0 +1785,6 @@
++  document.addEventListener('keydown',event=>{
++    if(activePlatform!=='pds'||event.key!=='Escape'||event.defaultPrevented||document.querySelector('dialog[open]')||document.body.classList.contains('pds-nav-open'))return;
++    const top=[...document.querySelectorAll('body > .overlay')].at(-1);
++    const close=top?.querySelector(':scope > .drawer > .drawer-hd > .drawer-close');
++    if(close){event.preventDefault();close.click();}
++  });
+@@ -1781,0 +1794,16 @@
++    const destination=event.target.closest('#pdsSidebar .navbtn,#headerCalendarBtn');
++    if(activePlatform==='pds' && destination && event.isTrusted){
++      const layers=[...document.querySelectorAll('body > .overlay')].filter(layer=>layer.querySelector(':scope > .drawer')).reverse();
++      if(layers.length){
++        event.preventDefault();event.stopImmediatePropagation();
++        const edited=layers.some(layer=>!layer.editorGuard && [...layer.querySelectorAll('[data-doorks-initial-value]')].some(input=>input.value!==input.dataset.doorksInitialValue));
++        if(edited&&!window.confirm('Discard unsaved changes and open '+(destination.textContent.trim()||'the calendar')+'?'))return;
++        const guards=layers.map(layer=>layer.editorGuard).filter(Boolean);
++        function continueNavigation(){
++          if(guards.length){guards.shift().leave(continueNavigation);return;}
++          for(const layer of layers)layer.remove();
++          destination.click();
++        }
++        continueNavigation();return;
++      }
++    }
+@@ -4885,0 +4914 @@
++    if(activePlatform==="pds")overlay.dataset.workspaceDrawer="true";
+@@ -8073 +8102 @@
+-  // Only the five office reference fields are inline-editable. Each update
++  // Office reference numbers and assignments are inline-editable. Each update
+@@ -8085,5 +8114 @@
+-    if (job.kind === 'sales_lead') {
+-      if (!['office_admin','office','admin','lead'].includes(currentUser?.role)) return;
+-      keys.delete('Estimate #');
+-      for (const [label, key] of [['Address','address'],['Contact','contact'],['Phone','phone'],['Email','email']]) keys.set(label,key);
+-    }
++    if (job.kind === 'sales_lead' && !['office_admin','office','admin','lead'].includes(currentUser?.role)) return;
+@@ -9958,0 +9984,2 @@
++      const narrative=window.PdsFieldForms.bindNarrative(transcript,card.querySelector(isSalesLead?'#cf_lead_recs':'#cf_tech_notes'));
++      const syncTime=isSalesLead?window.PdsFieldForms.bindRecommendedTime(transcript,card.querySelector('#cf_lead_time')):()=>{};
+@@ -9961 +9988 @@
+-        readyLabel:'Review the transcript, record more, or fill the form.'});
++        readyLabel:'Dictation added to your form. Review before saving.',onTranscript:()=>{if(!aiBtn.disabled)aiBtn.click();}});
+@@ -9980 +10007 @@
+-        const text=transcript.value.trim();if(!text){alert("Record or type your notes first.");return;}
++        const text=transcript.value.trim();if(!text){alert("Record or type your notes first.");return;}narrative.sync();
+@@ -9993 +10020,3 @@
+-          const mapping=isSalesLead?[["recommendations","#cf_lead_recs"],["parts_used","#cf_lead_parts"]]:[["work_performed","#cf_tech_notes"],["parts_used","#cf_parts"],["recommendations","#cf_add_recs"]];
++          if(!card.isConnected||text!==transcript.value.trim())return;
++          narrative.organize(text,fields.narrative||(isSalesLead?[fields.work_performed,fields.recommendations].filter(Boolean).join("\n\n"):fields.work_performed)||text);
++          const mapping=isSalesLead?[["parts_required","#cf_lead_parts"],["time_required","#cf_lead_time"]]:[["parts_used","#cf_parts"],["recommendations","#cf_add_recs"]];
+@@ -9999 +10028 @@
+-        }catch(e){speechHint.textContent=`Moses could not complete the form. Your notes are still here. ${e.message||e}`;}
++        }catch(e){speechHint.textContent="Your dictation is in the form. Review the notes, parts and times before saving.";}
+@@ -10073,0 +10103,2 @@
++        if(formVoice.busy){speechPanel.open=true;speechHint.textContent='Finish transcribing the recording before saving.';return;}
++        narrative.sync();syncTime();
+@@ -13356 +13387 @@
+-          <div class="grid2">
++          <div class="grid2 pds-part-identifiers">

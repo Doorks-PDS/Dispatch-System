@@ -9,6 +9,18 @@ from app.routers.moses_voice import transcribe
 router = APIRouter(prefix="/moses", tags=["moses"])
 router.add_api_route("/transcribe", transcribe, methods=["POST"])
 
+def form_narrative(form_type, fields, transcript):
+    work = fields.get("work_performed", "").strip()
+    recommendation = fields.get("recommendations", "").strip()
+    if form_type == "completion":
+        return work or transcript
+    if not work or work.casefold() in recommendation.casefold():
+        return recommendation or transcript
+    if not recommendation or recommendation.casefold() in work.casefold():
+        return work
+    return work + "\n\n" + recommendation
+
+
 @router.post("/form-assist")
 async def assist_form(request: Request, payload: dict, x_api_key: Optional[str] = Header(default=None)):
     """AI draft only. Does not save forms or mutate existing records."""
@@ -36,6 +48,14 @@ async def assist_form(request: Request, payload: dict, x_api_key: Optional[str] 
         "Never infer a door type from a part alone. For unstated fields return an empty string. "
         "Do not include any commentary outside the JSON."
     )
+    if form_type == "recommendation":
+        instructions += (" This is a recommendation form. Capture the visit, observations, symptoms and cause "
+                         "in work_performed even when no repair was performed. Use recommendations only for "
+                         "next steps the technician actually proposed. Also return parts_required and time_required "
+                         "for explicitly stated future materials, crew and labor. Keep these separate from materials "
+                         "already installed and time already spent.")
+    else:
+        instructions += " This is a completion form. Include inspection findings and work done in work_performed."
     body = {"model": os.getenv("DOORKS_RECEIPT_VISION_MODEL", "gpt-4.1-mini"),
             "store": False, "max_output_tokens": 1000,
             "input": [{"role": "user", "content": [{"type": "input_text", "text": instructions + "\n\nTechnician transcript:\n" + transcript}]}]}
@@ -53,7 +73,8 @@ async def assist_form(request: Request, payload: dict, x_api_key: Optional[str] 
         if not isinstance(result, dict):
             raise ValueError("AI returned an unexpected format")
         fields = {k: str(result.get(k) or "")[:5000] for k in
-                  ("work_performed", "parts_used", "recommendations", "door_location", "door_type")}
+                  ("work_performed", "parts_used", "recommendations", "door_location", "door_type", "parts_required", "time_required")}
+        fields["narrative"] = form_narrative(form_type, fields, transcript)
         return {"ok": True, "fields": fields}
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
         raise HTTPException(502, "Try again when Moses is available.") from exc

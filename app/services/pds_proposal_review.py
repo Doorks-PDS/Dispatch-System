@@ -63,3 +63,37 @@ def paired_threshold_scope(forms):
     if re.search(r"\b(?:work|job)\b.{0,40}\b(?:on (?:the |a )?weekend|a weekend for the job)\b",raw):
         scope.append("Weekend scheduling is required.")
     return next(iter(titles))+" · Threshold Replacement", " ".join(scope)
+
+
+_CONDITION = re.compile(
+    r"\b(?:rubb(?:ing|ed)|bind(?:ing|s)|obstruct(?:ed|ing)|drag(?:ging|s)|leak(?:ing|s)|"
+    r"cracked|bent|misaligned|broken|worn|damaged|interfer(?:es|ing)|would(?: not|n['’]t) "
+    r"(?:open|close|latch)|does(?: not|n['’]t) (?:open|close|latch))\b",re.I)
+_HARDWARE = re.compile(r"\b(?:door|sweep|closer|operator|hinge|track|pivot|guide|roller|threshold|seal|latch|lock|sensor|strike|gate|leaf|frame)s?\b",re.I)
+_PLAN = re.compile(r"\b(?:and |so )?(?:(?:I|we|the technician) )?(?:recommend(?:ed)?\b|quote to\b|propos(?:e|ed) to\b)",re.I)
+
+
+def visit_finding(sentence):
+    """Separate a documented physical condition from any proposed action in the same sentence."""
+    if re.search(r"\b(?:code|password|keypad|contact (?:name|number)|alarm|access instructions)\b|https?://|@",sentence,re.I):
+        return '',sentence
+    plan=_PLAN.search(sentence)
+    observation=sentence[:plan.start()] if plan else sentence
+    if plan and re.search(r"\b(?:if|unless|pending|may|might|would consider|not|never|didn['’]t)\b[^.,;]{0,32}$",observation,re.I):
+        return '',sentence
+    if not (_CONDITION.search(observation) and _HARDWARE.search(observation)):
+        return '',sentence
+    if re.match(r"^(?:if|unless|replace|adjust|install|inspect|repair|furnish|provide|quote|recommend|should|may)\b",observation,re.I):
+        return '',sentence
+    found=re.search(r"\b(?:found|observed|noticed|determined)\s+(?:that\s+)?",observation,re.I)
+    if found:observation=observation[found.end():]
+    observation=observation.strip(' .,;:-')
+    if not observation:return '',sentence
+    finding=observation[:1].upper()+observation[1:]+'.'
+    scope=sentence[plan.start():] if plan else ''
+    scope=re.sub(r'^(?:and|so)\s+','',scope,flags=re.I)
+    if scope and len(_HARDWARE.findall(observation))==1:
+        subject=re.match(r"^(?:the |a |an )?([a-z -]{0,45}?\b(?:sweep|closer|operator|hinge|track|pivot|guide|roller|threshold|seal|latch|lock|sensor|strike|gate|door|frame)) (?:is|was|had|has)\b",observation,re.I)
+        if subject:
+            scope=re.sub(r"\b(replacing|adjusting|repairing) it\b",lambda m:m[1]+" the "+subject[1].lower(),scope,flags=re.I)
+    return finding,scope

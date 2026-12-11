@@ -264,7 +264,69 @@
     retry.onclick=run;
     return run();
   }
-  const api={clock,roundedClock,parseTime,spokenRange,sectionLinks,fileSelection,upload,makeId};
+  function recommendedTime(words){
+    const count=String.raw`(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|an?)`;
+    const duration=new RegExp(String.raw`\b(?:(?:half (?:an? )?hour|(?:a )?half[- ]hour|(?:a )?quarter (?:of )?an hour)|${count}(?:\s*(?:to|[-–])\s*${count})?\s*(?:hours?|hrs?|minutes?|mins?)(?: and a half)?)(?!\w)`,'gi');
+    const durations=new Set();
+    for(const clause of words.split(/(?<!\d)[.!?;\n]|[.!?;\n](?!\d)/)){
+      for(const hit of clause.matchAll(duration)){
+        const before=clause.slice(0,hit.index).trim(),after=clause.slice(hit.index+hit[0].length).trim();
+        const cue=/\b(?:allow|allot|budget|quote|estimate|recommend|put|need(?:s)?|(?:will|would|should|could) take|going to take|time (?:needed|required)|labor(?: time)?|plan (?:on|for)|figure(?: on)?|give (?:it|us))\b[^,.;!?]{0,42}$/i;
+        const past=/\b(?:spent|took|wait(?:ed|ing)|worked|was there|were there|on[- ]site for|already|ago)\b/i;
+        const standalone=!before.replace(/^(?:about|approximately|roughly|another|around|maybe)\b/i,'').trim();
+        if(!cue.test(before)&&!(standalone&&!past.test(after))&&!/^\s*(?:of (?:shop |field )?labor|for (?:the |a )?(?:return|repair|install)|should (?:do|cover) it)\b/i.test(after))continue;
+        if(past.test(before.split(/(?:,|\bbut\b)/i).at(-1))&&!cue.test(before.split(/(?:,|\bbut\b)/i).at(-1)))continue;
+        const names={a:'1',an:'1',one:'1',two:'2',three:'3',four:'4',five:'5',six:'6',seven:'7',eight:'8',nine:'9',ten:'10',eleven:'11',twelve:'12'};
+        let value=hit[0].toLowerCase();
+        if(/half.*hour/.test(value))value='0.5 hours';
+        else if(value.includes('quarter'))value='0.25 hours';
+        else if(/^(?:an?|one|1) hour and a half$/.test(value))value='1.5 hours';
+        else value=value.replace(/\b(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/g,w=>names[w]);
+        const crew=(before+' '+after).match(/\b(?:two|2|one|1|single)\s+(?:tech(?:nician)?s?|men|guys?)\b|\b(?:two[- ]person )?crew\b/i);
+        durations.add(value+(crew?' · '+crew[0]:''));
+      }
+    }
+    return durations.size===1?[...durations][0]:'';
+  }
+
+  function bindRecommendedTime(transcript,field){
+    let automatic='',edited=false;
+    field.addEventListener('input',()=>{edited=true;});
+    const sync=()=>{
+      if(edited||field.value!==automatic)return;
+      automatic=recommendedTime(transcript.value);field.value=automatic;
+    };
+    transcript.addEventListener('input',sync);
+    return sync;
+  }
+
+  function bindNarrative(transcript, field) {
+    let previous='', prefix=field.value.trim(), written=field.value, canOrganize=true;
+    const write=text=>{
+      field.value=text;
+      written=text;
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    function sync(){
+      const text=transcript.value.trim();
+      if(!text || text===previous)return;
+      let addition=text;
+      if(field.value!==written || !canOrganize){
+        prefix=field.value.trim();
+        if(previous && !text.startsWith(previous)){previous=text;canOrganize=false;return;}
+        addition=text.slice(previous.length).trim();
+        if(previous)canOrganize=false;
+      }
+      if(addition)write([prefix,addition].filter(Boolean).join('\n\n'));
+      previous=text;
+    }
+    transcript.addEventListener('input',sync);
+    return {sync,organize(source,text){
+      if(text && source===transcript.value.trim() && canOrganize && field.value===written)
+        write([prefix,text].filter(Boolean).join('\n\n'));
+    }};
+  }
+  const api={recommendedTime,bindRecommendedTime,bindNarrative,clock,roundedClock,parseTime,spokenRange,sectionLinks,fileSelection,upload,makeId};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else window.PdsFieldForms=api;
 })();

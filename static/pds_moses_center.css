@@ -131,3 +131,20 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .moses-inquiry-ticket .moses-ticket-actions{padding:.45rem 1rem;border-top:1px solid #e1e9e4}
 .moses-queue-tile:focus-visible{outline:3px solid #236195;outline-offset:1px}
 @media(max-width:520px){.moses-queue-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.moses-inbox-tools{justify-content:flex-start}}
+
+.moses-review-fields{display:flex;flex-direction:column;gap:.65rem}
+.moses-field-group{min-width:0;border:1px solid #cedbd5;border-radius:.65rem;padding:.6rem .85rem .85rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem .85rem}
+.moses-field-group legend{font-weight:700;color:#264b3c;padding:0 .3rem}
+.moses-field-group label,.moses-field-group .moses-search-picker{margin:0;min-width:0}
+.moses-field-group label:has(textarea),.moses-field-group label:has(input[type=file]),.moses-field-group label:has(input[type=checkbox]){grid-column:1/-1}
+.moses-field-group input[type=checkbox]{width:1rem;height:1rem;flex:none}
+.moses-field-group textarea{min-height:5.5rem;resize:vertical}
+.moses-field-group[hidden]{display:none}
+.moses-related-jobs h4{margin:.6rem 0 .25rem}
+.moses-queue-tile[data-queue="Office"]{--queue-color:#62438a}
+#part_mfg,#part_item{inline-size:100%;max-inline-size:26ch}
+@media(max-width:560px){.moses-field-group{grid-template-columns:minmax(0,1fr)}}
+.pds-part-identifiers{grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),max-content));justify-content:start;gap:.75rem}
+@media(min-width:1025px){
+  html:not(.pds-secondary) body[data-platform=pds]:not(.second-active)>.overlay[data-workspace-drawer]:not(:has(.document-editor-expanded,.billing-editor)){left:var(--pds-sidebar-right,0px)}
+}

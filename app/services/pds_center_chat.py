@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from app.routers import pds_moses_center as center
 from app.services.pds_inquiry_reading import case_view
+from app.services import pds_inquiry_jobs
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.moses_workspaces import inbox_question
 
@@ -23,6 +24,8 @@ UPDATE = re.compile(r"^(?:set|update) (?:this inquiry.s |the )?(jobsite address|
 JOB_PREVIEW = re.compile(r"^(?:please )?(?:prepare|create|start|make|draft) (?:a |an |new |a new )?(dispatch|job|sales lead)(?: (?:from|for) (?:this|that|the selected) (?:inquiry|message|request))?[.!]?$",re.I)
 JOB_CONFIRM = re.compile(r"^confirm create (dispatch|sales lead)[.!]?$",re.I)
 DETAIL = re.compile(r"^(?:what(?:'s| is) missing|what (?:else )?do (?:we|you) need|show (?:me )?(?:its |the )?source|where did (?:it|this) come from)[?.!]*$",re.I)
+
+RELATED = re.compile(r"^(?:(?:show|find|look up)(?: me)? (?:the |its )?(?:related |matching |linked )?(?:job|ticket|contact|schedule)|(?:what|which) (?:job|contact|ticket) (?:goes with|matches|is linked to) (?:this|that)(?: inquiry| email| request)?|when is (?:this|the) (?:job|visit|appointment) scheduled)[?.!]*$", re.I)
 
 
 def lane(row):
@@ -107,7 +110,7 @@ def handle(request,payload):
     preview=JOB_PREVIEW.fullmatch(text)
     confirm=JOB_CONFIRM.fullmatch(text)
     no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
-    follow=bool(choice or edit or action or preview or confirm or no_contact or DETAIL.fullmatch(text))
+    follow=bool(choice or edit or action or preview or confirm or no_contact or DETAIL.fullmatch(text) or RELATED.fullmatch(text))
     thread=getattr(payload.task_context,"thread","")
     turn=getattr(payload.task_context,"turn","")
     actor=getattr(request.state,"auth_user",None) or {}
@@ -156,6 +159,15 @@ def handle(request,payload):
             if not row or row["state"]=="Trash":
                 return {"workspace":"pds","read_only":True,"answer":"That inquiry is no longer available. Search Moses Center again."}
             result=detail(row)
+            if RELATED.fullmatch(text):
+                jobs=pds_inquiry_jobs.matches(request,row)
+                lines=[] if jobs else ['I could not match this inquiry to a PDS ticket. Check the job number or jobsite address.']
+                if len(jobs)>1:lines.append('Several tickets match. Choose the one you want to review.')
+                for job in jobs:
+                    lines.append(' · '.join(str(part) for part in [job['job_number'],job['customer'],job['address'],job['contact'],job['scheduled_date'] or 'No scheduled date',job['reason']] if part))
+                    if not any(n.get('job_id')==job['id'] for n in result['navigation']):
+                        result['navigation'].append({'target':'job','job_id':job['id'],'label':'Open '+job['job_number']})
+                result['answer']='\n'.join(lines)
             if no_contact:
                 state["no_contact"]=[row["id"],row["version"]]
                 result["answer"]="Understood. You can prepare the dispatch or sales lead with the site contact blank."
@@ -191,7 +203,7 @@ def handle(request,payload):
             if choice or edit or action:
                 state.pop("pending_job",None)
             if thread and not result.get("task_choices"):
-                result["task_choices"]=[{"label":"Show source details","text":"Show its source"}]
+                result["task_choices"]=[{"label":"Show source details","text":"Show its source"},{"label":"Find related job","text":"Find the related job"}]
                 if row["state"]=="Review" and row.get("routing_pending"):
                     result["task_choices"].append({"label":"Approve routing","text":"Approve the suggested routing"})
                 elif row["state"]=="Review" and not row.get("reply_id") and row["kind"]!="Spam":
@@ -201,7 +213,7 @@ def handle(request,payload):
             if query:
                 words=query[1].strip(' "').casefold().split()
                 items=[r for r in rows if r["state"]!="Trash" and all(w in " ".join(str(r.get(k) or "") for k in
-                       ("subject","sender","original_sender","customer","address","work_order_reference","job_reference","job_number","po_number","bill_number","kind","suggested_kind","owner")).casefold() for w in words)]
+                       ("subject","sender","original_sender","customer","address","work_order_reference","job_reference","job_number","po_number","bill_number","vendor_order_number","contact","site_contact","phone","kind","suggested_kind","owner")).casefold() for w in words)]
                 title=f'{len(items)} matching {"inquiry" if len(items)==1 else "inquiries"}.'
             elif re.search(r"\b(?:overview|summary|going on|all queues|across|follow.?ups?)\b",text,re.I):
                 items=[r for r in rows if r["state"]=="Review"]

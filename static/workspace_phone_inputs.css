@@ -1,0 +1,14 @@
+/* Apply the same focus sizing to new drawers and to forms mounted in the tools frame. */
+@media (max-width:767px), (pointer:coarse) and (max-width:1024px){
+  body :is(textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"],
+    input:not([type="button"],[type="submit"],[type="reset"],[type="checkbox"],[type="radio"],[type="range"],[type="file"],[type="color"],[type="hidden"])){
+    font-size:max(16px,1rem)!important;
+    max-inline-size:100%;
+    box-sizing:border-box;
+  }
+  body[data-platform=pds] :is(.workspace,.workspace-bd,.drawer,.drawer-bd,.moses-field-group,.moses-search-picker){
+    min-inline-size:0;
+  }
+  .drawer .grid2>*,.moses-field-group>*{min-inline-size:0}
+  .moses-case,.moses-related-jobs,.moses-mail,.moses-review-summary{overflow-wrap:anywhere}
+}
