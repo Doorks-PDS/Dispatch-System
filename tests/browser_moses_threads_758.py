@@ -1,7 +1,7 @@
 """Route two related purchase-order questions and approve a reply in the mobile UI."""
 from playwright.sync_api import expect, sync_playwright
 
-from browser_document_integrity_719 import SERVER, TEST_PASSWORD, TEST_PIN
+from browser_document_integrity_719 import CENTER_PIN, SERVER, TEST_PASSWORD, TEST_PIN
 from browser_moses_office_662 import run_fixture
 
 
@@ -36,6 +36,7 @@ def check(base, chrome, _):
         api = context.request
         assert api.post(base+'/auth/login', data=dict(username='documentqa',password=TEST_PASSWORD)).ok
         assert api.post(base+'/auth/login-pin', data=dict(pin=TEST_PIN)).ok
+        assert api.post(base+'/pds-moses-center/unlock',data={'pin':CENTER_PIN}).ok
         page = context.new_page()
         errors = []
         page.on('pageerror', lambda err:errors.append(str(err)))

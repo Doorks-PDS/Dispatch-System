@@ -9,6 +9,9 @@ TEST_PASSWORD = secrets.token_hex(20)
 TEST_PIN = str(secrets.randbelow(9000) + 1000)
 SERVER = FIXTURE_SERVER.replace("uvicorn.run", f"s.users_store.create_user(username='documentqa',name='Document QA',role='office_admin',active=True,email='documentqa@example.test',password={TEST_PASSWORD!r},pin={TEST_PIN!r})\nuvicorn.run")
 
+CENTER_PIN = str(secrets.randbelow(9000)+1000)
+SERVER = "import os\nos.environ['PDS_MOSES_CENTER_PIN']="+repr(CENTER_PIN)+"\n"+SERVER
+
 
 def open_blank_document(page, kind):
     label = {"estimate":"Estimates", "invoice":"Invoices", "purchase_order":"Purchase Orders"}[kind]
@@ -52,7 +55,7 @@ def check(base, chrome, screenshots):
         expect(page.locator('#doc_work')).to_have_value(re.compile('adjust the rear pivot',re.I))
         page.locator('#doc_work').fill('Revised second scope for review.')
         page.get_by_role('button',name='Save draft',exact=True).click()
-        expect(page.get_by_text('Estimate draft saved.',exact=True)).to_be_visible()
+        expect(page.get_by_text('Estimate saved to the Draft Board.',exact=True)).to_be_visible()
         helper('Estimate')
         page.locator('summary').filter(has_text='Multiple estimates').click()
         page.get_by_role('button',name='Estimate 2',exact=True).click()

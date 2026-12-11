@@ -21,6 +21,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.services import pds_center_access as access
+from app.routers.pds_office_reports import PinInput
 from app.services.pds_inquiry_reading import email_request_text
 from app.services import moses_resend_events, pds_business_mail, pds_mail_threads, pds_inquiry_reading as reading
 
@@ -30,10 +32,25 @@ Lane=Literal['Reception','Accounting','Parts & shipping','Estimates','Invoices',
 LIMIT=8*1024*1024
 
 
-def admin(req):
-    if req.session.get('active_platform')!='pds' or getattr(req.state,'auth_role','')!='office_admin' or not getattr(req.state,'auth_user',None):
-        raise HTTPException(403,'PDS office administrator required.')
-    return req.state.auth_user
+admin = access.require
+
+
+@router.get('/access')
+def center_access(req: Request):
+    access.office(req)
+    return {"unlocked": access.unlocked(req)}
+
+
+@router.post('/unlock')
+def unlock_center(req: Request, payload: PinInput):
+    return access.unlock(req, payload.pin)
+
+
+@router.post('/lock')
+def lock_center(req: Request):
+    access.office(req)
+    req.session.pop(access.SESSION_KEY, None)
+    return {"unlocked": False}
 
 
 def now():
@@ -108,6 +125,36 @@ def photo_type(raw):
     if raw.startswith((b'GIF87a',b'GIF89a')):return 'image/gif'
     if raw[:4]==b'RIFF' and raw[8:12]==b'WEBP':return 'image/webp'
     return ''
+
+
+def work_order_fields(subject, text):
+    """Read explicit form fields without importing private property/access instructions."""
+    result = {}
+    heading = r'(?:requested work|work (?:order )?description|scope(?: of work)?|problem description|description(?: of work)?|service requested|maintenance request)'
+    field = re.search(r'(?im)^[ \t]*'+heading+r'[ \t]*(?::[ \t]*|[ \t]*\n)', text)
+    if field:
+        lines = []
+        for raw in text[field.end():].splitlines():
+            value = raw.strip()
+            if not value:
+                if lines:
+                    break
+                continue
+            if re.match(r'(?i)^(?:issue details|property notes|tenant|permission to enter|job site|access (?:code|instructions)|authorized by|vendor instructions|contact|invoice|site contact|priority|work order #|PO(?: number)?|purchase order|service address|phone|email|due date|supplier)\b',value):
+                break
+            lines.append(value)
+            if len(lines) == 12:
+                break
+        if lines:
+            result['scope'] = ' '.join(lines)[:4000]
+    street = re.search(r'(?im)^[ \t]*(?:job\s*site(?: address)?|service address|site address|property address)\s*(?::\s*|[ \t]{2,}|\n\s*)(\d[^\n]+)', text)
+    if street:
+        result['address'] = re.split(r'[ \t]{3,}',street[1].strip())[0][:500]
+    else:
+        match = re.search(r'(?i)\b(?:work order|wo)\s*(?:#|no\.?|number)?\s*[\w-]*\d[\w-]*\s+for\s+(\d{1,7}\s+.+?)(?:\s+from\s+|$)', subject)
+        if match:
+            result['address'] = match[1].strip()[:500]
+    return result
 
 
 def classify(data,extracted,files=()):
@@ -193,8 +240,9 @@ def classify(data,extracted,files=()):
     property_name=first(r'^property\s*:\s*([^\r\n]+)',clean) if portal else ''
     reply_address=reading.purchasing_contact(original) if portal else email or signature.get('email','')
     fallback_address='' if kind=='Customer purchase order' else first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content)
-    return dict(**source,job_reference=reading.job_reference(reference_text),work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or property_name or signature.get('company') or name,address=site or fallback_address,
-                contact=reply_address,scope=(work or clean or extracted or data.subject)[:4000],owner='',note='',
+    packet = work_order_fields(data.subject, extracted) if kind in ('Service request','Estimate request') else {}
+    return dict(**source,job_reference=reading.job_reference(reference_text),work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or property_name or signature.get('company') or name,address=packet.get('address') or site or fallback_address,
+                contact=reply_address,scope=(packet.get('scope') or work or clean or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
                 po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
                 bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),
@@ -211,7 +259,14 @@ def read_attachment(name,raw,warnings):
         try:
             from pypdf import PdfReader
             pages=PdfReader(BytesIO(raw)).pages
-            text='\n'.join((page.extract_text() or '')[:6000] for page in pages[:20])
+            def page_text(page):
+                # Forms often draw the labels before all values. Preserve their visual order.
+                try:
+                    layout = page.extract_text(extraction_mode='layout') or ''
+                except (ValueError, TypeError, KeyError):
+                    layout = ''
+                return (layout if layout.strip() else page.extract_text() or '')[:18000]
+            text='\n'.join(page_text(page) for page in pages[:20])
             if len(pages)>20 or not text.strip():
                 warnings.append('Review the original PDF for additional work order details: '+name)
             return text,''
@@ -233,7 +288,7 @@ def read_attachment(name,raw,warnings):
         except (HTTPException,ValueError,OSError):
             warnings.append('Review the original attachment: '+name)
     elif photo_type(raw):
-        warnings.append('Photo attached. Open the image or use Prefill work request to review its details: '+name)
+        warnings.append('Photo attached. Open the image to review its details: '+name)
     else:
         warnings.append('File saved for review. Open the original attachment: '+name)
     return '',''
@@ -322,7 +377,7 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         fields['sender_rule']=bool(db.execute('SELECT 1 FROM acceptance_rules WHERE sender=?',(parseaddr(data.sender)[1].casefold(),)).fetchone())
         if fields['sender_rule'] and fields['kind'] in ('Service request','Estimate request'):
             fields['acceptance']=True
-        row=dict(id=case_id,intake_read_version=1,**data.model_dump(),**fields,files=attachments,warnings=list(warnings),
+        row=dict(id=case_id,intake_read_version=2,**data.model_dump(),**fields,files=attachments,warnings=list(warnings),
                  state='Review',version=1,created=now(),history=[],job_id='',reply_id='')
         if content is not data:
             _, original, _ = reading.forward(content.subject,content.body,content.sender)
@@ -468,7 +523,7 @@ def index(req:Request):
 
 @router.get('/inquiries')
 def open_inquiries(req:Request):
-    admin(req)
+    access.office(req)
     with database(req) as db:
         prepare_existing_inquiries(db)
         results=db.execute("""SELECT id,json_extract(data,'$.subject'),COUNT(*) OVER()
@@ -476,7 +531,7 @@ def open_inquiries(req:Request):
                               AND json_extract(data,'$.routing_pending')=1
                               ORDER BY rowid DESC LIMIT 3""").fetchall()
     return {'total':results[0][2] if results else 0,
-            'items':[{'id':key,'subject':subject} for key,subject,_ in results]}
+            'items':[{'id':key,'subject':subject} for key,subject,_ in results if access.unlocked(req)]}
 
 
 def inbox_brief(req):
@@ -563,7 +618,7 @@ def suggested_reply(row, req=None):
 @router.post('/morning-review')
 def morning_review(req:Request):
     from zoneinfo import ZoneInfo
-    actor=admin(req)
+    actor=access.office(req)
     today=datetime.now(ZoneInfo('America/Los_Angeles'))
     if today.hour<8:return {'show':False}
     with database(req) as db:
@@ -590,7 +645,7 @@ def morning_review(req:Request):
             if reply and reply['status'] in ('draft','needs_review'):replies+=1
         db.execute('INSERT OR REPLACE INTO morning_reviews VALUES(?,?)',(actor['id'],day))
     return {'show':True,'inquiries':queues['Inquiries'],'awaiting_review':sum(queues.values())-queues['Inquiries'],
-            'queues':queues,'details':details,'replies':replies,**({'tickets':tickets} if tickets else {})}
+            'queues':queues,'details':details,'replies':replies,**({'tickets':tickets} if tickets and access.unlocked(req) else {})}
 
 
 @router.get('/files/{ident}')
@@ -602,10 +657,59 @@ def attachment(req:Request,ident:str,preview:bool=False):
     if not found:
         raise HTTPException(404,'Attachment unavailable.')
     if preview:
-        mime=photo_type(found[1])
+        mime='application/pdf' if found[1].startswith(b'%PDF-') else photo_type(found[1])
         if not mime:raise HTTPException(415,'Open the original attachment to review this file.')
         return Response(found[1],media_type=mime,headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
     return Response(found[1],media_type='application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(found[0],safe=''),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+
+
+@router.get('/cases/{ident}/intake-preview')
+def intake_preview(req: Request, ident: str):
+    admin(req)
+    with database(req) as db:
+        record = db.execute('SELECT data FROM cases WHERE id=?', (ident,)).fetchone()
+        if not record:
+            raise HTTPException(404, "Request unavailable.")
+        row = json.loads(record[0])
+        # Existing saved reviews can include deliberate edits or intentionally empty fields.
+        if row.get('intake_read_version', 0) >= 2:
+            return {'fields': {}}
+        reviewed = row.get('state') != 'Review' or row.get('intake_reviewed') or any(
+            event.get('action') == 'Save review' for event in row.get('history', [])
+        )
+        for name, raw in db.execute('SELECT name,content FROM files WHERE case_id=? ORDER BY rowid', (ident,)):
+            text, _ = read_attachment(name, raw, [])
+            fields = work_order_fields(row['subject'], text)
+            if fields.get('scope'):
+                return {'fields': {} if reviewed else fields, 'source_fields': fields, 'filename': name}
+    return {'fields': {}}
+
+
+@router.get('/document-source')
+def document_source(req: Request, case_id: str = '', job_id: str = ''):
+    admin(req)
+    with database(req) as db:
+        if case_id:
+            records = db.execute('SELECT data FROM cases WHERE id=?',(case_id,))
+        elif job_id:
+            records = db.execute("SELECT data FROM cases WHERE json_extract(data,'$.job_id')=? ORDER BY rowid DESC LIMIT 12",(job_id,))
+        else:
+            return {'items': []}
+        items = []
+        seen = set()
+        for (record,) in records:
+            row = json.loads(record)
+            if row.get('state') == 'Trash':
+                continue
+            for message in pds_mail_threads.timeline(req,db,row):
+                key=(message.get('case_id'),message['date'],message['direction'],message['subject'])
+                if key in seen:
+                    continue
+                seen.add(key)
+                body=message.get('body') or ''
+                items.append(dict(subject=message['subject'],sender=message.get('original_sender') or message.get('sender',''),
+                                  excerpt=email_request_text(body)[:800],files=[f for f in message.get('files',[]) if f.get('id') and message['direction']=='Received']))
+    return {'items': items}
 
 
 @router.get('/cases/{ident}/conversation')
@@ -652,6 +756,7 @@ class Decision(BaseModel):
     contact:str=Field(max_length=320)
     scope:str=Field(max_length=8000)
     owner:str=Field(max_length=180)
+    intake_reviewed:bool|None=None
     assign_to_me:bool=False
     note:str=Field(max_length=2000)
     phone:str|None=Field(default=None,max_length=100)
@@ -765,7 +870,7 @@ def original_recipients(req:Request,ident:str):
 @router.get('/cases/{ident}/estimates')
 def estimates(req:Request,ident:str):
     _,docs=case_estimates(req,ident)
-    return {'items':[{'filename':d['filename'],'number':d['number'],'customer':d.get('customer','')} for d in docs]}
+    return {'items':[{'filename':d['filename'],'number':d['number'],'customer':d.get('customer',''),'from_request':str(d.get('save_key','')).startswith(ident+'-')} for d in docs]}
 
 
 @router.get('/po-jobs')
@@ -930,7 +1035,7 @@ def attach_estimate(req:Request,ident:str,payload:AttachEstimate):
         from app.services.moses_email_transport import merged_cc
         cc=merged_cc(draft['to'],cc,['estimates@prioritydoors.com'])
     return pds_business_mail.save(req,draft['id'],pds_business_mail.Draft(version=payload.version,
-        to=';'.join(draft['to']),cc=';'.join(cc),subject=subject,body=signed_text(body, 'estimate'),attachment_ids=[item['id']]),
+        to=';'.join(draft['to']),cc=';'.join(cc),subject=subject,body=signed_text(body, 'estimate'),attachment_ids=[a['id'] for a in draft['attachments'] if a['filename'] not in (draft.get('estimate_file'),payload.filename)]+[item['id']]),
         estimate_file=payload.filename)
 
 

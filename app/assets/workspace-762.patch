@@ -1,0 +1,101 @@
+diff --git a/static/app.js b/static/app.js
+index ca70f0a4..1a9b214b 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -695 +695 @@
+-              await openEstimateInvoiceDrawer(current,'estimate',null,{skipHelper:true,helperPrefill:{autoFill:true,tripQty:0,fuelQty:0}});
++              await openEstimateInvoiceDrawer(current,'estimate',null,{skipHelper:true,helperPrefill:{autoFill:true,tripQty:1,fuelQty:1}});
+@@ -4356 +4356 @@
+-    window.pdsMorningReview?.(platform==='pds'&&currentUser?.role==='office_admin'&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist);
++    window.pdsMorningReview?.(platform==='pds'&&['office','office_admin'].includes(currentUser?.role)&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist);
+@@ -5918 +5918 @@
+-    if(role!=='office_admin')window.pdsMorningReview?.('');
++    if(!['office','office_admin'].includes(role))window.pdsMorningReview?.('');
+@@ -5931 +5931 @@
+-    setVisible(navReceptionist, activePlatform==="pds" && role==="office_admin");
++    setVisible(navReceptionist, activePlatform==="pds" && ['office','office_admin'].includes(role));
+@@ -8994,0 +8995,3 @@
++    if(activePlatform==='pds'&&['office','office_admin'].includes(currentUser?.role)&&['dispatch','sales_lead'].includes(job.kind||'dispatch')&&!String(job.source||'').toUpperCase().startsWith('LEGACY')){
++      window.PDSReview635.dispatchRanks(card,job,fetchJSON);
++    }
+@@ -8997,17 +8999,0 @@
+-    if(activePlatform==='pds'&&job.id){
+-      const section=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');
+-      summary.textContent='Customer sign-offs';section.className='pds635-details';section.append(summary,body);card.append(section);
+-      section.ontoggle=async()=>{
+-        if(!section.open)return;
+-        body.textContent='Loading sign-offs…';
+-        try{
+-          const result=await fetchJSON('/documents/job-signoffs/'+encodeURIComponent(job.id));body.replaceChildren();
+-          for(const doc of result.items){const a=document.createElement('a');a.className='btn';a.href=doc.open_url;a.target='_blank';a.rel='noopener';a.textContent=[doc.date||'Signed PDF',doc.contact_name||doc.completed_by].filter(Boolean).join(' · ');body.append(a);}
+-          if(!result.items.length)body.append(document.createTextNode('No signed PDFs yet. '));
+-          const add=document.createElement('button');add.className='btn';add.textContent='New sign-off';add.onclick=()=>openSignOffView(job);body.append(add);
+-        }catch(e){body.textContent=e.message;}
+-      };
+-    }
+-    if(activePlatform==='pds'&&['office','office_admin'].includes(currentUser?.role)&&['dispatch','sales_lead'].includes(job.kind||'dispatch')&&!String(job.source||'').toUpperCase().startsWith('LEGACY')){
+-      window.PDSReview635.dispatchRanks(card,job,fetchJSON);
+-    }
+@@ -9176,3 +9162,16 @@
+-    card.appendChild(renderAttachmentSection("Attachments", job.attachments || [], {
+-      inlinePreview:true, removeUrl:attachmentRemovalPath(job.id), urlBuilder: (file) => buildJobAttachmentUrl(job.id, file.filename),
+-    }));
++    const attachments=renderAttachmentSection("Attachments", job.attachments || [], {
++      inlinePreview:true, removeUrl:attachmentRemovalPath(job.id), urlBuilder:file=>buildJobAttachmentUrl(job.id,file.filename),
++    });
++    card.append(attachments);
++    if(activePlatform==='pds' && job.id){
++      const signedFiles=document.createElement('div');signedFiles.className='moses-case-actions';attachments.append(signedFiles);
++      const add=document.createElement('button');add.className='btn';add.textContent='New sign-off';add.onclick=()=>openSignOffView(job);
++      signedFiles.append(add);
++      fetchJSON('/documents/job-signoffs/'+encodeURIComponent(job.id)).then(result=>{
++        for(const doc of result.items){
++          const link=document.createElement('a');link.className='btn';link.href=doc.open_url;link.target='_blank';link.rel='noopener';
++          link.textContent=['Signed PDF',doc.date,doc.contact_name||doc.completed_by].filter(Boolean).join(' · ');signedFiles.insertBefore(link,add);
++        }
++        if(result.items.length)attachments.querySelector(':scope > .hint')?.remove();
++      }).catch(()=>{const message=document.createElement('small');message.textContent='Signed files could not be loaded.';signedFiles.append(message);});
++    }
+@@ -10910 +10909 @@
+-        const expanded=window.PdsCalendarRail.mount({host:body,office:true,expanded:true,filters,openInquiries:currentUser?.role==="office_admin"?openMosesInquiries:null,
++        const expanded=window.PdsCalendarRail.mount({host:body,office:true,expanded:true,filters,openInquiries:["office","office_admin"].includes(currentUser?.role)?openMosesInquiries:null,
+@@ -10981 +10980 @@
+-      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,openInquiries:currentUser?.role==="office_admin"?openMosesInquiries:null,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
++      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,openInquiries:["office","office_admin"].includes(currentUser?.role)?openMosesInquiries:null,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
+@@ -14070 +14069 @@
+-      const hint=document.createElement('p');hint.textContent='Enter your office PIN to continue.';hint.className='hint';hint.style.margin='0';
++      const hint=document.createElement('p');hint.textContent=title==='Moses Center'?'Enter the Moses Center PIN to continue.':'Enter your office PIN to continue.';hint.className='hint';hint.style.margin='0';
+@@ -18925,0 +18925,3 @@
++      if(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) && (ctx.intakeId||job?.id||editDoc?.job_id)){
++        window.pdsDocumentSource(card,overlay,fetchJSON,ctx.intakeId,job?.id||editDoc?.job_id);
++      }
+@@ -19425 +19427 @@
+-          trip.qty = Number(helper.tripQty || 0);
++          trip.qty = Number(helper.tripQty ?? trip.qty ?? 1);
+@@ -19435 +19437 @@
+-          fuel.qty = Number(helper.fuelQty || 0);
++          fuel.qty = Number(helper.fuelQty ?? fuel.qty ?? 1);
+@@ -19520 +19522 @@
+-        try {result=await apiAutoFillDescription({doc_type:kind,status:job?.status||'',completion_forms:[form]});}
++        try {result=await apiAutoFillDescription({doc_type:kind,status:job?.status||'',completion_forms:[form],...(ctx.intakeId?{intake_scope:scope}:{})});}
+@@ -20770 +20772,9 @@
+-    if(activePlatform!=='pds'||currentUser?.role!=='office_admin')return;
++    if(activePlatform!=='pds'||!['office','office_admin'].includes(currentUser?.role))return;
++    try{
++      const access=await fetchJSON('/pds-moses-center/access');
++      if(!access.unlocked){
++        const pin=await requestMaskedOfficePin('Moses Center');
++        if(pin===null)return;
++        await fetchJSON('/pds-moses-center/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});
++      }
++    }catch(err){showDoorksToast(err.message||'Unable to unlock Moses Center.');return;}
+@@ -20798 +20808 @@
+-          helperPrefill:{...(job?{scopeText:scope}:{}),tripQty:0,fuelQty:0,reference:row.po_number||row.work_order_reference||''}});
++          helperPrefill:{...(job?{scopeText:scope}:{}),tripQty:1,fuelQty:1,reference:row.po_number||row.work_order_reference||''}});
+@@ -21041 +21051 @@
+-      ...(activePlatform==='pds' && currentUser?.role==='office_admin' ? [{
++      ...(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? [{
+@@ -21922,0 +21933,3 @@
++      }
++      if(isPds && ['office','office_admin'].includes(currentUser?.role)){
++        window.pdsDocumentSource(q('upoEditor'),q('upoEditor'),fetchJSON,'',form.dataset.linkedJobId);

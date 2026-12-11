@@ -484,6 +484,33 @@ def _proposal_paragraph(sentences):
     return " ".join([first, *rest])
 
 
+def proposal_from_intake(scope):
+    """Separate a customer's requested work from greetings, scheduling and signatures."""
+    result = []
+    for line in scope.splitlines():
+        line = line.strip()
+        if re.match(r'(?i)^(?:thank(?:s| you)|best regards|sent from|from:|confidentiality)\s*[,!.:]?\s*$',line):
+            break
+        if re.match(r'(?i)^(?:from|to|cc|sent|subject|job site|work order #|property notes|access code)\s*:',line):
+            continue
+        for sentence in re.split(r'(?<=[.!?])\s+',line):
+            sentence = re.sub(r'(?i)^(?:hello|hi|hey)(?:\s+[\w -]{1,24})?[,!]\s*','',sentence).strip()
+            if not sentence or re.match(r'(?i)^(?:let (?:me|us) know|please (?:see|find) (?:the )?attached|thanks\b|thank you\b|when (?:can|could) you|please (?:call|email) me)',sentence):
+                continue
+            sentence = re.sub(r'(?i)^(?:(?:can|could|would) you(?: please)?|please|we (?:need|would like))\s+', '', sentence)
+            sentence = re.sub(r'(?i)^(?:(?:provide|send|prepare|give)(?: us| me)?\s+)?(?:an?\s+)?(?:quote|estimate|pricing)(?:\s+(?:for|on|to))?\s+', '', sentence)
+            sentence = re.sub(r'(?i)^replac(?:ing|ement of)\s+', 'Replace ', sentence)
+            sentence = re.sub(r'(?i)^install(?:ing|ation of)\s+', 'Install ', sentence)
+            sentence = re.sub(r'(?i)^a new\s+', 'Provide a new ', sentence)
+            fault = re.fullmatch(r'(?i)(?:the )?(.{2,85}?\b(?:gate|door|closer|operator|lock|doors))\s+(?:is |are )?(not (?:locking|closing|opening|latching)|won.t (?:lock|close|open|latch)|is sticking|sticks|binds)(\b.*)', sentence.rstrip('.?!'))
+            if fault:
+                opening=fault[1][:1].lower()+fault[1][1:]
+                sentence=f'Inspect the {opening} to determine why it is {fault[2]}{fault[3]}' if fault[2].lower().startswith('not ') else f'Inspect the {opening}, which the customer reports {fault[2]}{fault[3]}'
+            if sentence:
+                result.append(sentence[:1].upper()+sentence[1:].rstrip('.?!')+'.')
+    return '\n'.join(result)
+
+
 def generate_description_from_data(data: dict[str, Any]) -> str:
     doc_type = _clean_text(data.get("doc_type") or data.get("type") or "estimate").lower()
     if doc_type == "invoice":
@@ -1150,6 +1177,8 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
                     saved = candidates[0]
         return {**row, **saved}
     if _clean_text(data.get("doc_type") or data.get("type") or "estimate").lower() == "invoice":
+        if payload.get('intake_scope'):
+            return {"ok": True, "description": "", "ai_used": False, "office_review": ["Select a completion form or enter the work performed."]}
         # An explicit selection (including no selected forms) must not expand
         # back to every job form when the payload is merged with saved data.
         selected_keys = [key for key in ('completion_forms', 'completionForms') if key in payload]
@@ -1200,6 +1229,9 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
                 if not isinstance(payload[key], list) or any(not isinstance(f,dict) for f in payload[key]):
                     raise HTTPException(422, 'Select valid field forms.')
                 data[key]=[selected_form(row) for row in payload[key]]
+    if payload.get('intake_scope'):
+        description_scope=proposal_from_intake(str(payload['intake_scope'])[:8000])
+        data['completion_forms']=[{'recommendations':description_scope}]
     draft = generate_description_from_data(data)
     if not draft:
         forms = _collect_forms(data)

@@ -41,7 +41,7 @@ def ctx(tmp_path, monkeypatch):
         state=SimpleNamespace(
             auth_user={"id": "u-j", "name": "Jason Office"}, auth_role="office_admin"
         ),
-        session={"active_platform": "pds"},
+        session={"active_platform": "pds", "pds_center_pin_user": ["u-j", "office_admin"]},
     )
     s.require_key = lambda *args: r.state.auth_role
     job = s.calendar_store.create_job(

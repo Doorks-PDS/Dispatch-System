@@ -86,13 +86,18 @@ def load(request, ident):
     path = path_for(request, ident)
     if not path.is_file():
         raise HTTPException(404, 'Email draft unavailable.')
-    return json.loads(path.read_text())
+    row = json.loads(path.read_text())
+    if row.get('case_id'):
+        from app.services.pds_center_access import require
+        require(request)
+    return row
 
 
 def history(request, limit=200):
+    from app.services.pds_center_access import unlocked
     paths = sorted(folder(request).glob('*.json'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
     return [{k: row[k] for k in ('id', 'subject', 'to', 'cc', 'status', 'updated_at')}
-            for path in paths[:limit] for row in [json.loads(path.read_text())]]
+            for path in paths[:limit] for row in [json.loads(path.read_text())] if not row.get('case_id') or unlocked(request)]
 
 
 def persist(path, row):
@@ -199,7 +204,8 @@ def submit(request, ident, version):
         if row.get('estimate_file'):
             name = row['estimate_file']
             estimate_path = request.app.state.documents_store.dir / name
-            if len(parts)!=1 or parts[0]['filename']!=name or not estimate_path.is_file() or sha256(estimate_path.read_bytes()).hexdigest()!=parts[0]['sha256']:
+            matches = [item for item in parts if item['filename'] == name]
+            if len(matches)!=1 or not estimate_path.is_file() or sha256(estimate_path.read_bytes()).hexdigest()!=matches[0]['sha256']:
                 raise HTTPException(409, 'The estimate changed. Attach its current PDF and review again.')
         outgoing = {k: row[k] for k in ('from','reply_to','to','cc','subject')}
         outgoing.update(text=signed_text(row['body']), attachments=parts)

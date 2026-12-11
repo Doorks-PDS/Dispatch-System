@@ -10,7 +10,7 @@ from app.services.calendar_store import CalendarStore
 @pytest.fixture
 def req(tmp_path):
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(data_dir=tmp_path,calendar_store=CalendarStore(tmp_path))),
-        state=SimpleNamespace(auth_user={'id':'office','name':'Office'},auth_role='office_admin'),session={'active_platform':'pds'})
+        state=SimpleNamespace(auth_user={'id':'office','name':'Office'},auth_role='office_admin'),session={'active_platform':'pds','pds_center_pin_user':['office','office_admin']})
 
 
 def ticket(req):

@@ -3,7 +3,7 @@ import re
 from io import BytesIO
 from PIL import Image
 from playwright.sync_api import expect,sync_playwright
-from browser_document_integrity_719 import SERVER,TEST_PASSWORD,TEST_PIN
+from browser_document_integrity_719 import CENTER_PIN,SERVER,TEST_PASSWORD,TEST_PIN
 from browser_moses_office_662 import run_fixture
 
 
@@ -14,13 +14,19 @@ def check(base,chrome,_):
         api=ctx.request
         assert api.post(base+'/auth/login',data=dict(username='documentqa',password=TEST_PASSWORD)).ok
         assert api.post(base+'/auth/login-pin',data=dict(pin=TEST_PIN)).ok
+        page=ctx.new_page()
+        page.goto(base+'/ui')
+        page.locator('#navReceptionist').click()
+        pin=page.get_by_label('Office PIN')
+        expect(pin).to_have_attribute('type','password')
+        pin.fill(CENTER_PIN)
+        page.get_by_role('button',name='Unlock',exact=True).click()
+        expect(page.locator('[data-moses-inbox]')).to_be_visible()
         pic=BytesIO()
         Image.new('RGB',(32,24)).save(pic,format='JPEG')
         assert api.post(base+'/pds-moses-center/manual',multipart=dict(lane='Reception',sender='reception@example.test',subject='FW: Quote request',
             body='From: Leslie <customer@example.test>\nCan you quote a new closet for this glass door at 110 Avenue of Sample suite #5?\nThanks\nLeslie Jones\nExample Properties\n22 Other Road',
             files={'name':'entry.jpg','mimeType':'image/jpeg','buffer':pic.getvalue()})).ok
-        page=ctx.new_page()
-        page.goto(base+'/ui')
         page.locator('#navReceptionist').evaluate('b=>b.click()')
         page.get_by_role('button',name='Estimates (1)',exact=True).click()
         page.get_by_role('button',name='FW: Quote request',exact=False).click()
@@ -29,12 +35,14 @@ def check(base,chrome,_):
         expect(photo).to_be_visible()
         page.wait_for_function("document.querySelector('.moses-photos img')?.naturalWidth===32")
         expect(page.get_by_label('Jobsite')).to_have_value('110 Avenue of Sample suite #5')
-        page.get_by_text('Edit intake details',exact=True).click()
+        expect(page.get_by_label('Scope',exact=True)).to_be_visible()
         expect(page.get_by_text('Confirm the requested part.',exact=False)).to_be_visible()
         page.get_by_label('Scope',exact=True).fill('Replace the closer on the glass entry door.')
         page.get_by_role('button',name='Review estimate draft').click()
         expect(page.locator('#doc_customer')).to_have_value('Example Properties')
         expect(page.locator('#doc_work')).to_have_value(re.compile('closer',re.I))
+        expect(page.locator('.pds-thread-reference').last).to_contain_text('entry.jpg')
+        assert {'TRIP','FUEL'} <= {x.upper() for x in page.locator('#doc_items [data-k=code]').evaluate_all('inputs=>inputs.map(i=>i.value)')}
         assert not api.get(base+'/documents?type=estimate').json()['items']
         page.locator('#doc_completed_by').select_option(label='Document QA')
         page.locator('#doc_terms').select_option('Net 30')
@@ -52,7 +60,7 @@ def check(base,chrome,_):
         expect(page.get_by_label('To',exact=True)).to_have_value('customer@example.test')
         selected=page.get_by_label('Saved estimate').input_value()
         assert selected.endswith('.pdf')
-        page.get_by_role('button',name='Attach selected estimate').click()
+        expect(page.get_by_role('button',name='Attach selected estimate')).to_have_count(0)
         expect(page.get_by_text('Attached: '+selected,exact=True)).to_be_visible()
         assert api.get(base+'/pds-moses-center/cases').json()['items'][0]['owner']==''
         browser.close()

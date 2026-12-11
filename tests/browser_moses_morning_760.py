@@ -1,6 +1,6 @@
 """Exercise the Pacific reminder, its grouped queue link and queue search in a real workspace."""
 from playwright.sync_api import expect, sync_playwright
-from browser_document_integrity_719 import SERVER, TEST_PASSWORD, TEST_PIN
+from browser_document_integrity_719 import CENTER_PIN, SERVER, TEST_PASSWORD, TEST_PIN
 from browser_moses_office_662 import run_fixture
 
 CLOCK = """
@@ -25,6 +25,7 @@ def check(base, chrome, screenshots):
         api=context.request
         assert api.post(base+"/auth/login",data={"username":"documentqa","password":TEST_PASSWORD}).ok
         assert api.post(base+"/auth/login-pin",data={"pin":TEST_PIN}).ok
+        assert api.post(base+'/pds-moses-center/unlock',data={'pin':CENTER_PIN}).ok
         page=context.new_page()
         page.set_default_timeout(7000)
         page.clock.install(time="2026-12-11T07:59:40-08:00")

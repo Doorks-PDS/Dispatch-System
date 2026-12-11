@@ -86,10 +86,13 @@
     if(open.hidden){hide();context=null;return;}
     if(context!==current){
       context=current;hide();reference=editor?.querySelector('.doc-field-reference,.pds-po-catalog');
-      if(editor&&!reference&&editor.querySelector('#doc_type')&&!frame?.contentDocument?.querySelector('.overlay:not([hidden]),#upoEditor:not([hidden])'))navigate('navAllJobs','All Jobs');
+      if(editor&&!editor.dataset.threadSource&&!reference&&editor.querySelector('#doc_type')&&!frame?.contentDocument?.querySelector('.overlay:not([hidden]),#upoEditor:not([hidden])'))navigate('navAllJobs','All Jobs');
     }
 
   }
+  document.addEventListener('pds-thread-source-ready',event=>{
+    if(event.target===context && !context.dataset.threadSource){context=null;sync();}
+  });
   document.addEventListener('pds-calendar-tools',()=>{
     if(!allowed || !desktop.matches || !document.querySelector('.pds-office-month'))return;
     context=null;show();build();menu.hidden=false;choose.setAttribute('aria-expanded','true');

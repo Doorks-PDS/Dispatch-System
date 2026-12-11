@@ -77,6 +77,7 @@ def normalize_retired_session(request: Request) -> bool:
     if str(request.session.get("active_platform") or "").casefold() != RETIRED_WORKSPACE:
         return False
     request.session["active_platform"] = "pds"
+    request.session.pop("pds_center_pin_user", None)
     request.session.pop("accounting_pin_user", None)
     if getattr(request.state, "auth_user", None):
         request.session[NOTICE_KEY] = RETIRED_WORKSPACE

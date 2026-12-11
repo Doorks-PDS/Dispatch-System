@@ -24,7 +24,6 @@
     state.setAttribute('role', 'status');
     const refine = el('button', 'Refine with Moses', 'btn'); refine.type='button';
     const heading=el(compact?'summary':'strong','Suggested catalog parts');
-    let firstMatches=true;
     if(compact){
       const disclosure=el('details');disclosure.className='doc-catalog-suggestions';
       actions.append(refine);disclosure.append(heading,state,output,actions);host.append(disclosure);
@@ -68,7 +67,6 @@
           output.append(box);
         }
         if(compact)heading.textContent=groups?'Suggested catalog parts ('+groups+')':'Find catalog parts';
-        if(compact && openMatches && groups && firstMatches){heading.parentElement.open=true;firstMatches=false;}
         if(compact && openMatches && !groups && !result.truncated)host.hidden=true;
         state.textContent=(result.truncated?'Showing the first 40 lines. ':'')+(useAI&&!result.refined?'Showing catalog matches. ':'')+(groups?'':compact?'No catalog matches in these notes.':'No material matches for this source.');
       } catch (_) {

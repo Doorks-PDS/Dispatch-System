@@ -194,10 +194,14 @@ def activity(request, start, end):
             )
         )
 
+    from app.services.pds_center_access import unlocked
+    center_open = unlocked(request)
     own = mail.folder(request)
     paths = own.parent.glob("*/*.json") if office else own.glob("*.json")
     for path in paths:
         row = json.loads(path.read_text())
+        if row.get('case_id') and not center_open:
+            continue
         add("Business email", row.get("status"), row.get("updated_at"), row.get("provider_id"), row,
             staff_id=row.get("sent_by") or private_folders.get(path.parent.name, ""), staff_name=row.get("sent_by_name") or "")
     for row in delivery._load(delivery._file(request)):

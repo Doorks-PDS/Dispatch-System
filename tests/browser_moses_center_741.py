@@ -4,7 +4,10 @@ from browser_quickbooks_batch_680 import ENV, run_fixture, sync_playwright, expe
 
 password=secrets.token_urlsafe(24)
 pin=str(secrets.randbelow(9000)+1000)
-server=ENV+f'''from main import app
+center_pin=str(secrets.randbelow(9000)+1000)
+server=ENV+f'''import os
+os.environ['PDS_MOSES_CENTER_PIN']={center_pin!r}
+from main import app
 import uvicorn, sys
 from types import SimpleNamespace
 from app.routers import pds_moses_center as center
@@ -23,6 +26,7 @@ def check(base, chrome, _):
         assert not api.get(base+'/pds-moses-center/cases').ok
         for url,data in [('login',dict(username='intakeqa',password=password)),('login-pin',dict(pin=pin))]:
             assert api.post(base+'/auth/'+url,data=data).ok
+        assert api.post(base+'/pds-moses-center/unlock',data={'pin':center_pin}).ok
         p=ctx.new_page()
         p.set_default_timeout(6500)
         p.goto(base+'/ui')
@@ -77,7 +81,8 @@ def check(base, chrome, _):
         p.get_by_label('Original email').fill('Please accept the work order. Need help at 100 Example Way.')
         p.get_by_role('button',name='Add for review').click()
         expect(p.get_by_label('Jobsite')).to_have_value('100 Example Way')
-        p.get_by_text('Edit intake details',exact=True).click()
+        expect(p.get_by_label('Office note')).to_be_visible()
+        p.on('dialog',lambda dialog:dialog.accept())
         p.get_by_label('Office note').fill('Internal only')
         p.get_by_role('button',name='Approve dispatch',exact=True).click()
         expect(p.get_by_role('button',name='Reopen',exact=True)).to_be_visible()

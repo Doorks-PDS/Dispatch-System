@@ -6,6 +6,7 @@ from test_moses_center_741 import ctx, decide
 
 
 def office(req):
+    req.session['pds_center_pin_user']=[str(req.state.auth_user['id']),'office_admin']
     req.state.auth_role='office_admin'
     req.session['active_platform']='pds'
 

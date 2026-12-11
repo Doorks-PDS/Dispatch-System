@@ -26,7 +26,7 @@ VIEWS = {
     "bills": ("Supplier bills and payments","navAccounting","Supplier Bills & Payments",OFFICE),
     "tax": ("Overview and tax report","navAccounting","Overview & Tax Report",OFFICE),
     "quickbooks": ("QuickBooks Hub","navQuickBooks","",{"office_admin"}),
-    "receptionist": ("Moses Center","navReceptionist","",{"office_admin"}),
+    "receptionist": ("Moses Center","navReceptionist","",{"office","office_admin"}),
     "technical": ("Technical library","navTechnicalLibrary","",STAFF),
 }
 ALIASES = {

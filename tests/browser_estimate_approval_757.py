@@ -1,6 +1,6 @@
 """Approve a customer reply in the office UI with a simulated email provider."""
 from playwright.sync_api import expect, sync_playwright
-from browser_document_integrity_719 import SERVER, TEST_PASSWORD, TEST_PIN
+from browser_document_integrity_719 import CENTER_PIN, SERVER, TEST_PASSWORD, TEST_PIN
 from browser_moses_office_662 import run_fixture
 
 OFFLINE_SERVER=SERVER.replace('uvicorn.run', """import os
@@ -17,6 +17,7 @@ def check(base,chrome,_):
         api=ctx.request
         assert api.post(base+'/auth/login',data=dict(username='documentqa',password=TEST_PASSWORD)).ok
         assert api.post(base+'/auth/login-pin',data=dict(pin=TEST_PIN)).ok
+        assert api.post(base+'/pds-moses-center/unlock',data={'pin':CENTER_PIN}).ok
         number=api.post(base+'/documents/estimate',data=dict(customer='Example Properties',
             address='14 Example Road',work='Replace the closer.')).json()['doc']['number']
         prop=api.post(f'{base}/moses-pds-email/estimate/{number}/proposal',data={'to':'buyer@example.test'}).json()['proposal']
