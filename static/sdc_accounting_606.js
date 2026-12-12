@@ -54,6 +54,7 @@
     const sections = {overview:'sdcAccountOverview', orders:'sdcAccountOrders', payments:'sdcAccountPayments', reports:'sdcAccountReports'};
     for (const button of shell.querySelectorAll('[data-account-section]')) button.onclick = () => q(sections[button.dataset.accountSection]).scrollIntoView({behavior:'smooth', block:'start'});
     for (const [title, note, action] of [
+      ['Atlas Center', 'Review forwarded bills, receipts and original attachments.', 'onAtlasInbox'],
       ['Accounts receivable', 'Review customer balances and payment records.', 'onReceivables'],
       ['Accounts payable', 'Review purchase order commitments and payment status.', 'onPayables'],
       ['Supplier bills & payments', 'Open saved supplier bills and manually recorded payments.', 'onBills'],

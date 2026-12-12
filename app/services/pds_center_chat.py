@@ -89,6 +89,7 @@ def inquiry_brief(row):
 
 QUEUE_KINDS = {
     'phone tickets': (), 'urgent calls': (), 'urgent inquiries': (),
+    'forwarded receipts': ('Expense receipt',), 'receipts to review': ('Expense receipt',), 'vendor bills': ('Supplier bill',), 'bills to review': ('Supplier bill',), 'forwarded bills': ('Supplier bill',),
     'expense receipts': ('Expense receipt',), 'expenses': ('Expense receipt',),
     'will-call pickups': ('Will-call pickup',), 'pickup notices': ('Will-call pickup',),
     'shipping updates': ('Shipment','Order confirmation','Will-call pickup'),
@@ -202,7 +203,7 @@ def handle(request,payload):
         re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
     prior=bool(thread and path.is_file())
     queue=QUEUE.fullmatch(text)
-    if queue and (prior or CENTER.search(text)):
+    if queue and (prior or CENTER.search(text) or queue[1].casefold() in {'forwarded receipts','receipts to review','bills to review','forwarded bills'}):
         explicit=True
     if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or follow and prior):
         if prior:

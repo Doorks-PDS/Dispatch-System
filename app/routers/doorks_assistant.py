@@ -1849,6 +1849,10 @@ def _reviewed_chat(payload,request):
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
+    if workspace == 'sdc' and getattr(request.app.state,'data_dir',None):
+        from app.services.sdc_mail_intake import chat as atlas_mail
+        if result := atlas_mail(request,payload):
+            return result
     from app.services.pds_estimate_revision import revision_request
     if workspace=='pds' and revision_request(payload.message):
         return dict(workspace=workspace,read_only=True,matches=[],answer="Choose the saved Doorks estimate to preview the revision.",navigation=[

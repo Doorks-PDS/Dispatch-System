@@ -6,6 +6,13 @@ MOSES = 'moses@prioritydoors.com'
 OFFICE = ('estimates@prioritydoors.com', 'invoice@prioritydoors.com', 'reception@prioritydoors.com')
 
 
+REMINDER_COPIES = ('invoice@prioritydoors.com', 'office@prioritydoors.com')
+
+
+def reminder_copies(to):
+    return merged_cc(to, (), REMINDER_COPIES)
+
+
 def staff_email(request):
     user = getattr(request.state, 'auth_user', {}) or {}
     if not isinstance(user, dict):

@@ -1,0 +1,150 @@
+/* SDC mail and its accounting records share the same review drawer. */
+window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge}) {
+  const api = '/sdc/accounting/inbox';
+  const kinds = ['Supplier bill','Expense receipt','Statement','Inquiry'];
+  const active = () => document.body.dataset.platform === 'sdc';
+  const el = (tag, value='', cls='') => {
+    const node = document.createElement(tag);
+    node.className=cls; node.textContent=value;
+    return node;
+  };
+  function button(label, click, primary=false) {
+    const b=el('button',label,primary?'btn btn-orange':'btn');
+    b.type='button'; b.onclick=click; return b;
+  }
+  const stack=[];
+  function closeAll(){for(const d of [...stack].reverse())d.close();}
+  new MutationObserver(closeAll).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
+  function sheet(title){
+    const d=el('dialog','','assistant-center-sheet atlas-mail-sheet');d.setAttribute('aria-label',title);
+    const head=el('header'),body=el('div','','assistant-center-body'),status=el('p','','hint');
+    status.setAttribute('role','status');head.append(el('h2',title),button('Close',()=>d.close()));
+    d.append(head,body,status);document.body.append(d);stack.push(d);
+    d.addEventListener('close',()=>{const i=stack.indexOf(d);if(i>=0)stack.splice(i,1);d.remove();},{once:true});
+    d.showModal();return {d,body,status};
+  }
+  async function detail(id,refresh=()=>{}){
+    if(!active())return;
+    const {d,body,status}=sheet('Atlas ticket');
+    async function load(row){
+      if(!d.open || !active())return;
+      body.replaceChildren(el('h3',row.subject),el('small',[row.original_sender || row.sender,row.state].filter(Boolean).join(' · ')));
+      if(row.original_sender && row.sender!==row.original_sender)body.append(el('small','Forwarded by '+row.sender));
+      for(const line of row.warnings)body.append(el('p',line,'atlas-mail-warning'));
+      const source=el('details');source.append(el('summary','Original email and attachments'),el('pre',row.body));
+      for(const a of row.attachments){
+        const link=el('a',a.name,'btn');link.href=api+'/'+id+'/files/'+a.idx;link.download=a.name;source.append(link);
+        if(row.state==='Review' && /\.(?:pdf|png|jpg|jpeg|webp)$/i.test(a.name)){
+          const read=button('Read '+a.name+' with Atlas',async()=>{
+            read.disabled=true;status.textContent='Reading the original…';
+            try{
+              const resp=await fetch(link.href,{credentials:'same-origin'});if(!resp.ok)throw new Error('Original unavailable');
+              const data=new FormData();data.append('document_type',type.value==='Supplier bill'?'vendor_bill':'receipt');
+              data.append('file',await resp.blob(),a.name);
+              const result=await fetchJSON('/document-vault/sdc/preview-file',{method:'POST',body:data});
+              if(!d.open||!active()||!read.isConnected)return;
+              const v=result.fields||{};
+              for(const [key,value] of Object.entries({vendor:v.vendor,reference:v.document_number,date:v.document_date,
+                due_date:v.due_date,po_number:v.po_number,amount:v.currency&&v.currency!=='USD'?'':v.amount,notes:v.notes})){
+                if(value&&!form[key].value)form[key].value=value;
+              }
+              status.textContent=v.currency&&v.currency!=='USD'?'This document uses '+v.currency+'. Review the currency before filing.':'Review the suggested fields, then save your draft.';
+            }catch(error){if(d.open)status.textContent=error.message;}finally{read.disabled=false;}
+          });source.append(read);
+        }
+      }
+      const fields=el('div','','atlas-mail-fields'),controls=el('div','','atlas-mail-actions');
+      const form={};let kind=row.kind;
+      function input(key,label,type='text'){
+        const wrap=el('label',label),entry=el(key==='notes'?'textarea':'input');if(key!=='notes')entry.type=type;
+        entry.value=row.fields[key]||'';entry.readOnly=row.state!=='Review';wrap.append(entry);fields.append(wrap);form[key]=entry;
+      }
+      const wrap=el('label','Message type'),type=el('select');wrap.append(type);fields.append(wrap);
+      kinds.forEach(k=>type.add(new Option(k,k)));type.value=kind;type.disabled=row.state!=='Review';
+      input('vendor','Vendor or sender');input('reference','Invoice or receipt number');input('amount','Amount');
+      input('date','Document date','date');input('due_date','Due date','date');input('po_number','Purchase order');input('category','Expense category');input('notes','Review notes');
+      const paidLabel=el('label','','atlas-mail-paid'),paid=el('input');paid.type='checkbox';
+      paidLabel.append(paid,document.createTextNode('I verified this expense was paid.'));
+      const file=button('',()=>save(kind==='Supplier bill'||kind==='Expense receipt'?'file':'complete'),true);
+      function types(){
+        kind=type.value;
+        for(const key of ['amount','reference','date'])form[key].parentElement.hidden=!kinds.slice(0,2).includes(kind);
+        form.category.parentElement.hidden=kind!=='Expense receipt';form.due_date.parentElement.hidden=kind!=='Supplier bill';
+        form.po_number.parentElement.hidden=kind!=='Supplier bill';paidLabel.hidden=kind!=='Expense receipt'||row.state!=='Review';
+        file.textContent=kind==='Expense receipt'?'File paid expense':kind==='Supplier bill'?'File open supplier bill':'Mark reviewed';
+      }
+      async function save(action){
+        for(const b of controls.querySelectorAll('button'))b.disabled=true;
+        status.textContent='Saving…';
+        try{
+          const values=Object.fromEntries(Object.entries(form).map(([k,v])=>[k,v.value]));
+          const result=await fetchJSON(api+'/'+id,{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({...values,action,kind,version:row.version,paid:paid.checked})});
+          if(!d.open||!active())return;
+          await load(result);status.textContent=result.state==='Filed'?'Filed in SDC Accounting.':result.state==='Reviewed'?'Review complete.':'Draft saved.';
+          await refresh();
+        }catch(error){status.textContent=error.message;for(const b of controls.querySelectorAll('button'))b.disabled=false;}
+      }
+      type.onchange=types;types();
+      if(row.state==='Review')controls.append(button('Save draft',()=>save('save')),file);
+      if(row.state==='Filed')controls.append(button(row.kind==='Supplier bill'?'Open supplier bills':'Open expenses',()=>{closeAll();(row.kind==='Supplier bill'?openBills:openExpenses)();},true));
+      body.append(fields,paidLabel,controls,source);
+      const reply=el('details'),saved=row.reply||{};reply.append(el('summary',saved.status?'Reply · '+saved.status:'Reply by email'));
+      const locked=['Accepted','Sending','Check delivery'].includes(saved.status);
+      const rf=el('div','','atlas-mail-fields'),entries={};
+      reply.append(el('p','From '+(row.sender_address||'Awaiting configuration')+' · Replies return to '+(row.reply_address||'Atlas')),rf);
+      for(const [key,label,value] of [['to','To',saved.to||row.reply_recipient],['subject','Subject',saved.subject||'Re: '+row.subject.replace(/^(?:(?:re|fw|fwd):\s*)+/i,'')],['body','Reply',saved.body||'']]){
+        const wrap=el('label',label),entry=el(key==='body'?'textarea':'input');entry.value=value;entry.readOnly=locked;wrap.append(entry);rf.append(wrap);entries[key]=entry;
+      }
+      if(!locked){
+        const actions=el('div','','atlas-mail-actions');
+        const saveReply=button('Save reply draft',()=>replyAction('save')),send=button('Approve and send',()=>replyAction('send'),true);
+        const dirty=()=>{send.disabled=!(saved.status==='Draft'&&Object.entries(entries).every(([k,v])=>v.value===saved[k]));};
+        for(const e of Object.values(entries))e.oninput=dirty;dirty();actions.append(saveReply,send);reply.append(actions);
+        async function replyAction(action){
+          saveReply.disabled=send.disabled=true;
+          try{
+            const data=await fetchJSON(api+'/'+id+'/reply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+              version:row.version,action,...Object.fromEntries(Object.entries(entries).map(([k,v])=>[k,v.value]))})});
+            await load(data);if(d.open){body.lastElementChild.open=true;status.textContent=action==='save'?'Reply saved. Review the recipient and wording before sending.':'Resend accepted the reply.';}
+          }catch(error){status.textContent=error.message;saveReply.disabled=false;dirty();}
+        }
+      }
+      body.append(reply);
+    }
+    try{await load(await fetchJSON(api+'/'+id));}catch(error){if(d.open)status.textContent=error.message;}
+  }
+  async function open(filter=''){
+    if(!active())return;
+    const {d,body,status}=sheet('Atlas Center');
+    const actions=el('div','','atlas-mail-actions'),address=el('p'),nav=el('div','','atlas-mail-actions'),search=el('input'),list=el('div','','atlas-mail-list');
+    search.type='search';search.placeholder='Search vendor, sender, or subject';search.setAttribute('aria-label',search.placeholder);
+    let selected=kinds.includes(filter)?filter:'Needs review',items=[];
+    actions.append(button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
+    body.append(address,actions,nav,search,list);
+    function draw(){
+      list.replaceChildren();nav.replaceChildren();const term=search.value.trim().toLowerCase();
+      for(const label of ['Needs review',...kinds,'History']){
+        const b=button(label,()=>{selected=label;draw();});b.setAttribute('aria-pressed',String(label===selected));nav.append(b);
+      }
+      const rows=items.filter(r=>(selected==='History'?r.state!=='Review':r.state==='Review'&&(selected==='Needs review'||r.kind===selected))&&
+        [r.vendor,r.subject,r.original_sender].join(' ').toLowerCase().includes(term));
+      for(const row of rows){
+        const b=button('',()=>detail(row.id,load));b.className='atlas-mail-ticket';
+        b.append(el('strong',row.subject),el('small',[row.kind,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.state==='Review'?'':row.state].filter(Boolean).join(' · ')));list.append(b);
+      }
+      status.textContent=rows.length===1?'1 ticket':rows.length+' tickets';if(!rows.length)list.append(el('p','No matching tickets.'));
+    }
+    async function load(){
+      try{
+        const data=await fetchJSON(api);if(!d.open||!active())return;
+        items=data.items;address.replaceChildren();
+        if(data.receiving_address){address.append('Forward SDC bills and receipts to ',el('strong',data.receiving_address));}
+        else address.textContent='Atlas receiving mail is awaiting configuration.';
+        draw();
+      }catch(error){if(d.open)status.textContent=error.message;}
+    }
+    search.oninput=draw;await load();
+  }
+  return {open,detail};
+};

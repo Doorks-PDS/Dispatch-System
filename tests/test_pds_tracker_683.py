@@ -117,7 +117,7 @@ def test_invoice_reminders_from_balance_receipts(client,ready,tmp_path,monkeypat
     sync('57.75')
     assert len(sent)==1 and sent[0][1]==pdf and '57.75' in sent[0][0]['text']
     assert 'QuickBooks #683' in sent[0][0]['subject'] and 'QuickBooks #683' in sent[0][0]['text']
-    assert sent[0][0]['to']==snap['to_recipients'] and sent[0][0]['cc']==list(dict.fromkeys([*snap['cc_recipients'],*tracker.OFFICE_COPIES,*tracker.routing.OFFICE]))
+    assert sent[0][0]['to']==snap['to_recipients'] and sent[0][0]['cc']==['invoice@prioritydoors.com','office@prioritydoors.com']
     assert client.get(BASE+'/tracker').json()['invoices'][0]['history'][0]['cc']==sent[0][0]['cc']
     now+=timedelta(days=16)
     tracker.morning_batch(background)

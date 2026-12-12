@@ -365,7 +365,7 @@ def reminder_copy(row):
 
 
 REMINDER_HOUR = 7
-OFFICE_COPIES = ('invoice@prioritydoors.com', 'office@prioritydoors.com')
+from app.services.pds_mail_routing import REMINDER_COPIES as OFFICE_COPIES
 
 
 def morning_batch(request):
@@ -417,7 +417,7 @@ def send_imported_due(request, scope, number):
         sender=routing.MOSES
         transport.ready(sender)
         subject,body=reminder_copy(row)
-        cc=transport.merged_cc(row['to'],row['cc'],(*OFFICE_COPIES,*routing.OFFICE))
+        cc=routing.reminder_copies(row['to'])
         entry=dict(at=datetime.now(timezone.utc).isoformat(),state='Sending',subject=subject,to=row['to'],cc=cc)
         history=config.setdefault('history',{}).setdefault(number,{})
         day=row['next_date']
@@ -477,7 +477,7 @@ def install_reminder_clock(app):
 
 def _send_due_invoice(request,scope,number):
     from app.services import pds_qbwc as desktop
-    from app.services.moses_email_transport import ready, merged_cc, send_resend_attachment, EmailNotSentError
+    from app.services.moses_email_transport import ready, send_resend_attachment, EmailNotSentError
     if os.getenv('MOSES_PDS_DOCUMENT_SEND_ENABLED','').lower()!='true' or qb._mode(request)!='desktop':
         return
     path=ledger(request)
@@ -518,15 +518,15 @@ def _send_due_invoice(request,scope,number):
             return
         ready(routing.MOSES)
         subject, body = reminder_copy(row)
-        copies = merged_cc(row['to'], row['cc'], (*OFFICE_COPIES,*routing.OFFICE))
-        message = dict(to=row['to'], cc=row['cc'], reply_to=routing.MOSES, subject=subject, text=body)
+        copies = routing.reminder_copies(row['to'])
+        message = dict(to=row['to'], cc=copies, reply_to=routing.MOSES, subject=subject, text=body)
         message['from']=routing.MOSES
         entry=dict(at=now.isoformat(),state='Sending',to=row['to'],cc=copies,subject=message['subject'])
         config.setdefault('history',{}).setdefault(number,{})[day]=entry
         qb._save(path,data)
         key=hashlib.sha256(f'{scope}|{number}|{day}'.encode()).hexdigest()
         try:
-            entry['provider_id']=send_resend_attachment(message,content,number+'.pdf','application/pdf',idempotency_key=key, extra_cc=(*OFFICE_COPIES,*routing.OFFICE))
+            entry['provider_id']=send_resend_attachment(message,content,number+'.pdf','application/pdf',idempotency_key=key)
             entry['state']='Accepted'
         except EmailNotSentError:
             entry['state']='Not sent'

@@ -163,7 +163,9 @@ def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=No
         if case_id or row.get('case_id'):
             fields['case_id'] = case_id or row['case_id']
             fields['reply_to'] = 'moses@prioritydoors.com'
-        elif (cc_reviewed or row.get('cc_reviewed')) and not (reminder or row.get('invoice_reminder')):
+        elif reminder or row.get('invoice_reminder'):
+            fields['cc'] = routing.reminder_copies(to)
+        elif cc_reviewed or row.get('cc_reviewed'):
             fields['cc_reviewed']=True
         else:
             fields['cc'] = routing.copies(request, to, cc)
@@ -223,6 +225,7 @@ def submit(request, ident, version):
         reminder = row.get('invoice_reminder')
         if reminder:
             from app.services import pds_invoice_tracker as tracker
+            row['cc'] = outgoing['cc'] = routing.reminder_copies(row['to'])
             tracker.record_manual(request, row, 'Sending')
         row['status'] = 'needs_review'
         persist(path, row)

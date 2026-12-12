@@ -1,0 +1,76 @@
+diff --git a/static/app.js b/static/app.js
+index 0000000..0000001 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -1064,7 +1064,7 @@
+             window.PdsMosesCards.workspace(reply,{key:related[n.target],title:n.label},()=>currentThread===thread && requestScope===window.MosesOffice613?.scopeToken());
+             return;
+           }
+-          if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={revise_estimate:async()=>{
++          if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={atlas_inbox:()=>workspace==='sdc'&&window.atlasInbox.open(n.kind),atlas_ticket:()=>workspace==='sdc'&&window.atlasInbox.detail(n.case_id),sdc_accounting:()=>workspace==='sdc'&&renderSdcAccounting(),sdc_bills:()=>workspace==='sdc'&&renderManualAccountingLedger('sdc','bills'),sdc_expenses:()=>workspace==='sdc'&&renderSdcSpending604(),revise_estimate:async()=>{
+             const docs=await apiListDocuments({type:'estimate',...(n.job_id?{job_id:n.job_id}:{})});
+             window.PDSOfficePanels('Select estimate to revise',area=>{
+               const input=document.createElement('input');input.type='search';input.className='input';input.placeholder='Find estimate, job or customer';
+@@ -1386,7 +1386,7 @@
+       stopSpeaking();chatVoice.reset();resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();lastRead=null;input.value='';
+       if(chat){
+         thread=chat.id;
+-        for(const turn of chat.turns){add('You',turn.display_question||turn.question);const reply=add('Atlas',turn.answer);attachPublicReferences(reply,turn);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
++        for(const turn of chat.turns){add('You',turn.display_question||turn.question);const reply=add('Atlas',turn.answer);for(const link of turn.atlas_mail_links||[]){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=link.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc')window.atlasInbox.detail(link.case_id);};reply.append(b);}attachPublicReferences(reply,turn);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
+       }
+       command.hidden=true;command.style.display='none';actionPanel.hidden=true;panel.classList.remove('moses-action-view');setMosesMode('idle');input.focus();
+     }
+@@ -1395,8 +1395,9 @@
+       if(panel.hidden)launch.click();
+       if(!send.disabled)submitMosesTurn(words);
+     }});
++    window.atlasInbox=window.SdcAtlasInbox({fetchJSON,openBills:()=>renderManualAccountingLedger('sdc','bills'),openExpenses:()=>renderSdcSpending604(),openAccounting:renderSdcAccounting,openKnowledge:()=>window.assistantCenters.open()});
+     const centerButton=document.createElement('button');centerButton.type='button';centerButton.className='btn';
+-    centerButton.onclick=()=>window.assistantCenters.open();menu.append(centerButton);
++    centerButton.onclick=()=>document.body.dataset.platform==='sdc'?window.atlasInbox.open():window.assistantCenters.open();menu.append(centerButton);
+     const bins=document.createElement('button');bins.type='button';bins.className='btn';bins.textContent='Conversation bins';
+     bins.onclick=()=>{menuOpen(false);submitMosesTurn('Show conversation bins');};menu.append(bins);
+     const projectFiles=window.JesusFiles({fetchJSON,submit:submitMosesTurn,panel});
+@@ -2389,7 +2390,7 @@
+     q('mlBills').onclick=()=>switchMode('bills');q('mlSent').onclick=()=>switchMode('sent');if(q('mlReceived'))q('mlReceived').onclick=()=>switchMode('received');
+     const schema={bills:[['supplier','Supplier','text'],['bill_number','Bill Number','text'],['amount','Bill Amount','number'],['bill_date','Bill Date','date'],['due_date','Due Date','date'],['po_number','Related PO #','text'],['status','Status','select:Open|On Hold|Voided']],sent:[['reference_id','Supplier Bill Reference','text'],['party','Supplier','text'],['amount','Amount Paid','number'],['date','Payment Date','date'],['method','Payment Method','select:Check|Cash|ACH|E-Check|Card|Wire|Other'],['confirmation','Check / Transaction Reference','text']],received:[['reference_id','Customer Invoice Reference','text'],['party','Customer','text'],['amount','Amount Received','number'],['date','Payment Date','date'],['method','Payment Method','select:Check|Cash|ACH|E-Check|Card|Wire|Other'],['confirmation','Check / Transaction Reference','text']]};
+     if(platform==='pds')schema.bills.splice(3,0,['freight','Freight included in bill total','number']);
+-    function openForm(item=null){editing=item;q('mlEditor').hidden=false;q('mlFormTitle').textContent=(item?'Edit ':'New ')+(mode==='bills'?'Supplier Bill':mode==='sent'?'Payment Sent':'Payment Received');const host=q('mlFields');host.replaceChildren();for(const [key,label,type] of schema[mode]){const wrap=document.createElement('label');wrap.textContent=label;let input;if(type.startsWith('select:')){input=document.createElement('select');for(const val of type.slice(7).split('|')){const o=document.createElement('option');o.value=val;o.textContent=val;input.append(o);}}else{input=document.createElement('input');input.type=type;if(type==='number'){input.min='0';input.step='0.01';}}input.className='input';input.name=key;if(key==='po_number'&&item?.po_id)input.readOnly=true;input.required=['supplier','bill_number','amount','reference_id','method'].includes(key);input.value=item?.[key]??(key==='status'?'Open':'');wrap.append(input);host.append(wrap);}
++    function openForm(item=null){editing=item;q('mlEditor').hidden=false;q('mlFormTitle').textContent=(item?'Edit ':'New ')+(mode==='bills'?'Supplier Bill':mode==='sent'?'Payment Sent':'Payment Received');const host=q('mlFields');host.replaceChildren();if(platform==='sdc'&&item?.atlas_ticket_id){const source=document.createElement('button');source.type='button';source.className='btn';source.textContent='Open Atlas source email';source.onclick=()=>window.atlasInbox.detail(item.atlas_ticket_id);host.append(source);}for(const [key,label,type] of schema[mode]){const wrap=document.createElement('label');wrap.textContent=label;let input;if(type.startsWith('select:')){input=document.createElement('select');for(const val of type.slice(7).split('|')){const o=document.createElement('option');o.value=val;o.textContent=val;input.append(o);}}else{input=document.createElement('input');input.type=type;if(type==='number'){input.min='0';input.step='0.01';}}input.className='input';input.name=key;if(key==='po_number'&&item?.po_id)input.readOnly=true;input.required=['supplier','bill_number','amount','reference_id','method'].includes(key);input.value=item?.[key]??(key==='status'?'Open':'');wrap.append(input);host.append(wrap);}
+       if(platform==='pds'&&mode==='bills'&&!item)window.pdsBillAttachment(host,q('mlForm'),fetchJSON,prefill?.po_number);
+       q('mlForm').elements.namedItem('notes').value=item?.notes||'';q('mlEditor').scrollIntoView({behavior:'smooth',block:'start'});}
+     q('mlNew').onclick=()=>openForm();q('mlCancel').onclick=()=>{q('mlEditor').hidden=true;editing=null;};
+@@ -2625,6 +2626,7 @@
+     function openExpense(item=null,doc=null){
+       if(!data){q('sdcSpendStatus').textContent='Wait for the expense list to finish loading.';return;}
+       const isUpdate=!!item?.record_id&&item.source!=='legacy';const ui=dialog(item?'Review expense':'Add expense');
++      if(item?.atlas_ticket_id){const source=label('button','Open Atlas source email','btn');source.type='button';source.onclick=()=>window.atlasInbox.detail(item.atlas_ticket_id);ui.panel.append(source);}
+       if(item?.source==='legacy')ui.panel.append(label('p','Save corrected details here. The earlier source is retained and this expense continues to count once.','sdc-spend-notice'));
+       if(doc){ui.panel.append(label('p',(doc.document_type==='statement'?'Statement: ':'Receipt: ')+[doc.vendor,doc.document_number,doc.original_filename].filter(Boolean).join(' · '),'hint'));const original=attachmentLink(doc,'Open original document');if(original)ui.panel.append(original);if(doc.document_type==='statement')ui.panel.append(label('p','Enter one transaction from the statement. Do not enter the statement balance or a payment covering other recorded expenses.','sdc-spend-notice'));}
+       const suggested=doc?.document_type==='receipt'?doc.suggested_amount:null,currency=String(doc?.suggested_currency||'').toUpperCase();
+@@ -2677,7 +2679,7 @@
+     if(!window.SdcAccounting606?.render){workspaceBody.innerHTML='<div class="card"><h2>Accounting Hub</h2><p>Accounting Hub could not load. Refresh this page to try again.</p></div>';return;}
+     return window.SdcAccounting606.render({
+       host:workspaceBody,fetchJSON,isActive:()=>activePlatform==='sdc',filters:options.filters,
+-      onBack:()=>showPlatformShell('sdc'),
++      onBack:()=>showPlatformShell('sdc'),onAtlasInbox:()=>window.atlasInbox.open(),
+       onOrders:()=>renderBusinessCollection('sdc','orders',false,renderSdcAccounting),
+       onOpenOrder:recordId=>openSdcOrderTicket(recordId),
+       onExpenses:filters=>renderSdcSpending604({filters,backAction:renderSdcAccounting}),
+@@ -2894,7 +2896,7 @@
+       el('businessHubActions').closest('.card').querySelector('.hint').remove();
+     }
+     makeHubCards(el('businessHubActions'),[
+-      ...(platform==='sdc'&&currentUser?.role==='office_admin'?[{icon:'',summit:true,label:'Atlas Center',description:'Knowledge bins, connected lessons and improvement history.',open:()=>window.assistantCenters.open()}]:[]),
++      ...(platform==='sdc'&&currentUser?.role==='office_admin'?[{icon:'',summit:true,label:'Atlas Center',description:'Review incoming mail, supplier bills and receipts.',open:()=>window.atlasInbox.open()}]:[]),
+       {icon:'📝',label:'Generator',description:'Create or edit estimate and invoice records.',open:()=>renderWorkspaceEstimateInvoice(platform,true,()=>renderBusinessHub(platform))},
+       {icon:'📁',label:'Document Library',description:'Search all saved library documents and upload or analyze new files.',open:()=>renderDocumentVault(platform,'',()=>renderBusinessHub(platform),'business')},
+       {icon:'📋',label:'Estimates',description:'Review saved estimates and create a new estimate.',open:()=>docs('Estimate')},
+@@ -4457,6 +4459,7 @@
+ 
+       addSdc('sdcJobNav','Products',()=>renderBusinessCollection('sdc','products'));
+       addSdc('sdcOfficeNav','Business Hub',()=>renderBusinessHub('sdc'));
++      addSdc('sdcOfficeNav','Atlas Center',()=>window.atlasInbox.open());
+       addSdc('sdcOfficeNav','Accounting Hub',()=>renderSdcAccounting());
+       addSdc('sdcOfficeNav','Data Import',()=>renderAIDataImportCenter('sdc'));
+       addSdc('sdcDevelopmentNav','Sales & Inquiry Report',()=>window.location.assign('/sdc/sales-reports'));

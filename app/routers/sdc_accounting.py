@@ -33,3 +33,68 @@ def create_expense(request: Request, payload: ExpensePayload):
 @router.patch('/expenses/{record_id}')
 def update_expense(record_id: str, request: Request, payload: ExpensePayload):
     return sdc_spending.save_expense(request, payload.data, record_id)
+
+
+from typing import Literal
+from urllib.parse import quote
+from fastapi import HTTPException, Response
+from pydantic import Field
+from app.services import sdc_mail_intake as inbox
+
+
+class MailReview(BaseModel):
+    version: int = Field(ge=1)
+    action: Literal['save','file','complete']
+    kind: Literal['Supplier bill','Expense receipt','Statement','Inquiry']
+    vendor: str = Field('',max_length=300)
+    date: str = Field('',max_length=20)
+    due_date: str = Field('',max_length=20)
+    amount: str = Field('',max_length=40)
+    reference: str = Field('',max_length=200)
+    category: str = Field('',max_length=200)
+    po_number: str = Field('',max_length=200)
+    notes: str = Field('',max_length=4000)
+    paid: bool = False
+
+
+@router.get('/inbox')
+def mail_inbox(request: Request):
+    return inbox.listing(request)
+
+
+@router.get('/inbox/{ident}')
+def mail_ticket(request: Request, ident: str):
+    sdc_spending.guard(request)
+    with inbox.database(request) as db:
+        return inbox.ticket(db,ident)
+
+
+@router.post('/inbox/{ident}')
+def review_mail(request: Request, ident: str, payload: MailReview):
+    return inbox.review(request,ident,payload)
+
+
+@router.get('/inbox/{ident}/files/{index}')
+def mail_original(request: Request, ident: str, index: int):
+    sdc_spending.guard(request)
+    with inbox.database(request) as db:
+        row = db.execute('SELECT name,content FROM originals WHERE ticket=? AND idx=?',(ident,index)).fetchone()
+    if not row:
+        raise HTTPException(404,'Attachment unavailable')
+    return Response(row['content'],media_type='application/octet-stream',headers={
+        'Content-Disposition':"attachment; filename*=UTF-8''"+quote(row['name'],safe=''),
+        'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+
+
+class AtlasReply(BaseModel):
+    version: int = Field(ge=1)
+    action: Literal['save','send']
+    to: str = Field(min_length=3,max_length=254)
+    subject: str = Field(min_length=1,max_length=350)
+    body: str = Field(min_length=1,max_length=12000)
+
+
+@router.post('/inbox/{ident}/reply')
+def ticket_reply(request: Request, ident: str, payload: AtlasReply):
+    from app.services import sdc_atlas_delivery
+    return sdc_atlas_delivery.reply(request,ident,payload)

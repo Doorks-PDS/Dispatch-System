@@ -757,16 +757,29 @@ def receive(req,event):
     unified=os.getenv('PDS_INBOUND_MOSES','').strip().casefold()
     if unified:
         routes[unified]='Moses'
-    if not unified and len(routes)!=2:
-        raise HTTPException(503,'Configure two distinct PDS receiving addresses.')
     addresses=(reading.addresses(meta['received_for']) if meta.get('received_for') else
                reading.addresses(meta.get('to')) | reading.addresses(meta.get('cc')))
     lanes={routes[a] for a in addresses if a in routes}
-    if not lanes:
-        return {'tracked':False}
-    with database(req) as db:
-        if db.execute('SELECT id FROM cases WHERE source=?',(ident,)).fetchone():
-            return {'tracked':True}
+    from app.services import sdc_mail_intake as atlas
+    atlas_recipient = atlas.receiving_address()
+    atlas_delivery = bool(atlas_recipient and atlas_recipient in addresses)
+    if atlas_delivery and lanes:
+        # The provider's delivery envelope disambiguates a forwarded or copied message.
+        # If absent, never copy a financial message into two separate workspaces.
+        return {'tracked':False,'reason':'Ambiguous workspace recipients'}
+    if not atlas_delivery:
+        if not unified and len(routes)!=2:
+            raise HTTPException(503,'Configure two distinct PDS receiving addresses.')
+        if not lanes:
+            return {'tracked':False}
+        with database(req) as db:
+            if db.execute('SELECT id FROM cases WHERE source=?',(ident,)).fetchone():
+                return {'tracked':True}
+    else:
+        with atlas.database(req) as db:
+            prior = db.execute('SELECT id FROM tickets WHERE source=?',(ident,)).fetchone()
+            if prior:
+                return {'tracked':True,'id':prior['id']}
     email=provider(ident)
     body=email.get('text') or ''
     parser=PlainHTML();parser.feed(email.get('html') or '')
@@ -795,6 +808,13 @@ def receive(req,event):
             warnings.append('Additional attachments are available in Outlook.')
     item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
                subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
+    if atlas_delivery:
+        atlas_id = atlas.ingest(req,ident,item,files,warnings)
+        probe = os.getenv('SDC_ATLAS_MAIL_CHECK')
+        if probe and item.subject == 'Atlas mailbox check '+probe:
+            import logging
+            logging.getLogger(__name__).warning('Atlas mailbox check received in SDC, ticket %s',atlas_id)
+        return {'tracked':True,'id':atlas_id}
     mail=pds_mail_threads.envelope({**email,'to':email.get('to') or meta.get('to'),'cc':email.get('cc') or meta.get('cc')})
     mail['source_links']=parser.links
     mail['portal_anchors']=parser.anchors

@@ -193,7 +193,7 @@ def normalized(row, source, kind, index, known_people):
             'document_links': raw_links(row), 'authorization_status': text(row.get('authorization_status'), 100),
             'issues': issues, 'issue_codes': codes, 'conflict': False,
             'editable': bool(record_id or source == 'legacy'), 'duplicate_record_ids': [],
-            'source_record_id': record_id, 'source_index': index}
+            'atlas_ticket_id': text(row.get('atlas_ticket_id')), 'source_record_id': record_id, 'source_index': index}
 
 
 def canonical_rows(current, legacy, known_people):
@@ -460,7 +460,7 @@ def save_atomic(path, rows):
             temporary.unlink(missing_ok=True)
 
 
-def save_expense(request, payload, record_id=None):
+def save_expense(request, payload, record_id=None, *, atlas_ticket_id=None):
     guard(request)
     from app.routers import workspaces as ws, document_vault as vault
     if not isinstance(payload, dict) or set(payload) - EDITABLE:
@@ -519,6 +519,8 @@ def save_expense(request, payload, record_id=None):
             current.update(id=uuid.uuid4().hex, created_at=now,
                            created_by_id=text(request.state.auth_user.get('id'), 180),
                            created_by_name=text(request.state.auth_user.get('name') or request.state.auth_user.get('username'), 180))
+            if atlas_ticket_id:
+                current['atlas_ticket_id'] = atlas_ticket_id
             if origin:
                 current.update(legacy_saddleback_key=requested_legacy, legacy_saddleback_id=text(origin[1].get('id')),
                                legacy_record_type=origin[0], source='historical_saddleback', migrated_at=now)
