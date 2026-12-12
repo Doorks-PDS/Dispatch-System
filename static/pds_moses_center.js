@@ -153,6 +153,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const summary=r.request_excerpt;
       if(r.routing_pending && summary && summary.toLowerCase()!==r.subject.toLowerCase())b.append(el('small',summary,'moses-request-excerpt'));
       if(r.estimate_review==='supplier_reprice')b.append(el('small','Updated supplier pricing and written approval needed','moses-next-step'));
+      if(r.estimate_review==='after_service' && r.routing_pending)b.append(el('small','Service visit with a follow-up estimate','moses-next-step'));
       if(r.estimate_review==='site_visit' && r.routing_pending)b.append(el('small','Estimating visit requested','moses-next-step'));
       if(r.next_step)b.append(el('small',r.next_step,'moses-next-step'));
       if(r.kind==='Invoice receipt confirmation' && r.bill_number)b.append(el('small','Invoice '+r.bill_number));
@@ -456,6 +457,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       }
       if(r.estimate_review==='supplier_reprice')info.append(el('p','The customer requested updated pricing before giving final approval. Confirm the revised amount and any spending limit.','hint'));
       if(r.estimate_review==='site_visit')info.append(el('p','The customer asked for an estimating visit. Review the sales lead and confirm a date with the customer.','hint'));
+      if(r.estimate_review==='after_service')info.append(el('p','The customer requested service and pricing. Include the estimate follow-up in the technician’s visit notes.','hint'));
       if(r.kind==='Service concern')info.append(el('p','Check the previous visit and technician notes before responding.','hint'));
       if(r.routing_pending && identifiedKind(r)==='Customer purchase order' && !r.job_reference)info.append(el('p','After routing, select the existing job to link this PO.'));
       box.append(info);

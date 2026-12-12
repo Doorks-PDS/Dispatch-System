@@ -51,6 +51,8 @@ def inquiry_brief(row):
             step='Check revised supplier pricing before requesting final written approval'
         elif row.get('estimate_review')=='site_visit':
             step='Review the sales lead for an estimating visit'
+        elif row.get('estimate_review')=='after_service':
+            step='Review the service visit and collect details for a follow-up estimate'
         if row.get('routing_pending') and kind in ('Question','Schedule inquiry','Job status inquiry'):
             step='Use Quick reply to check the ticket and review a draft'
         lines.append('Next · '+step+'.')

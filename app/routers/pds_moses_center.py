@@ -228,6 +228,16 @@ def classify(data,extracted,files=()):
     material_pricing=bool(re.search(r'\b(?:re[- ]?pric(?:e|ing)|updated (?:pricing|price)|revised (?:price|pricing))\b',current,re.I)
                          and re.search(r'\b(?:approval to proceed|subject to|not[- ]to[- ]exceed|NTE|pending (?:written )?approval)\b',current,re.I))
     visit_for_quote=bool(re.search(r'\b(?:appointment|site visit|walk[- ]?through) (?:for|to (?:get|provide|prepare)) (?:a |an )?(?:quote|estimate)\b',current,re.I))
+    mixed_service=bool(re.search(r"\b(?:please|can you|could you|we need (?:you )?to)\s+(?:please\s+)?(?:send|schedule|dispatch)\s+(?:out\s+)?(?:a|your|the)\s+(?:service\s+)?tech(?:nician)?\b",current,re.I)
+                       and re.search(r'\b(?:inspect|repair|troubleshoot|fix|not latching|won.t (?:open|close))\b',current,re.I)
+                       and re.search(r'\b(?:quote|estimate|pric(?:e|ing))\b',current,re.I)
+                       and not re.search(r"\b(?:do not|don['’]t|no need to)\s+(?:send|dispatch|schedule)|\b(?:only|just|solely) (?:for |to (?:get|provide) )?(?:an? )?(?:quote|estimate|pricing)\b",current,re.I))
+    trade_bid=bool(construction and re.search(r"\b(?:we['’]re|we are|is|are) bidding (?:on )?(?:(?:a|an|the|this) )?[^.!?\n]{0,90}\b(?:remodel|renovation|construction|project)\b",current,re.I)
+                   and re.search(r'\b(?:trade scope|scope[- ]of[- ]work|bid deadline|pricing (?:is )?due|division 0?8)\b',bid_text,re.I))
+    bill_notice=bool(re.search(r'\b(?:your (?:invoice|bill)\b.{0,110}\b(?:available|ready)|(?:bills?|invoices?) (?:are|is) (?:now )?available from)\b',data.subject+'\n'+current,re.I)
+                     and re.search(r'\binvoice\s+(?:number|#|no\.?)\s*\|?\s*(?:invoice\s+)?amount\b',current,re.I))
+    order_received=bool(re.search(r'\b(?:thank you for your order|your\b[^!?\n]{0,75}\border (?:has been|was) received|your order (?:has been|was) received|order acknowledg(?:e)?ment)\b',data.subject,re.I)
+                        or re.search(r"\b(?:we['’]ve|we have) received your order\s*(?:number|no\.?|#)\s*[\w-]*\d",current,re.I))
     shipment_notice=bool(re.match(r'^(?:(?:fw|fwd)\s*:\s*)*(?:shipment notification|shipping confirmation|shipment confirmation)\b',data.subject,re.I)
                          and re.search(r'\b(?:ship(?:ped| date)|tracking|sold to|packing slip)\b',current+' '+extracted,re.I))
     if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
@@ -251,9 +261,13 @@ def classify(data,extracted,files=()):
         kind='Will-call pickup'
     elif schedule_followup:
         kind='Work order correspondence'
+    elif bill_notice:
+        kind='Supplier bill'
     elif wants_payment:
         kind='Payment inquiry'
-    elif bid_invite and construction:
+    elif order_received:
+        kind='Shipment' if reading.FULFILLMENT.search(data.subject+'\n'+current) else 'Order confirmation'
+    elif (bid_invite and construction) or trade_bid:
         kind='Large-scale bid'
     elif status_question and not quote_request:
         kind='Job status inquiry'
@@ -263,6 +277,8 @@ def classify(data,extracted,files=()):
         kind='Schedule inquiry'
     elif re.search(r'\b(?:update|status|follow[ -]?up) (?:on|for) (?:my |our |the |that )?(?:existing |previous )?(?:estimate|quote|proposal)\b', current, re.I):
         kind='Estimate correspondence'
+    elif mixed_service and not visit_for_quote:
+        kind='Service request'
     elif quote_request:
         kind='Estimate request'
     elif re.search(r'\b(?:remittance|payment (?:status|confirmation|advice)|proof of payment|when (?:is|was|will).*?(?:due|paid)|past due reminder)\b',content,re.I):
@@ -358,14 +374,19 @@ def classify(data,extracted,files=()):
         external=[addr for addr in recipients if not email_domain_is_office(addr)]
         reply_address=external[0] if len(external)==1 else ''
     fallback_address='' if office_message or kind in ('Order confirmation','Shipment','Will-call pickup','Customer purchase order','Large-scale bid','Signed agreement','Job status inquiry') else first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content)
+    if bill_notice:fallback_address=''
     packet = work_order_fields(data.subject, extracted) if kind in ('Service request','Estimate request') else {}
     if kind=='Large-scale bid':
         lines=[re.sub(r'https?://\S+','',line).strip() for line in (extracted+'\n'+current).splitlines()]
         scope_lines=[line for line in lines if re.search(r'\b(?:division 0?8|doors?|frames?|hardware|openings|auditorium entry|addenda|addendum|bid due|bids due|bids are due|quotes due|deadline|closing date|rfi requests|after hours|phased mobilizations)\b',line,re.I)]
         work='\n'.join(dict.fromkeys(scope_lines))[:3000] or 'Review the project documents for the door and hardware scope.'
     estimate_review=('supplier_reprice' if material_pricing and kind=='Estimate correspondence' else
+                     'after_service' if mixed_service and kind=='Service request' else
                      'site_visit' if visit_for_quote and kind=='Estimate request' else '')
     vendor_order=first(r'\border\s*#\s*([A-Z0-9-]*\d[A-Z0-9-]*)',data.subject) if kind in ('Shipment','Order confirmation','Will-call pickup') else ''
+    if kind=='Order confirmation' and not vendor_order:
+        vendor_order=first(r'\b(?:your order|order confirmation)\s*(?:number|no\.|#)?\s+([A-Z0-9-]*\d[A-Z0-9-]*)\b',data.subject)
+        vendor_order=vendor_order or first(r'\byour order\s*(?:number|no\.|#)\s*([A-Z0-9-]*\d[A-Z0-9-]*)\b',current)
     return dict(**source,estimate_review=estimate_review,vendor_order_number=vendor_order,job_reference=reading.job_reference(reference_text),work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or property_name or signature.get('company') or name,address=packet.get('address') or site or fallback_address,
                 contact=reply_address,scope=(packet.get('scope') or work or clean or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
@@ -477,6 +498,16 @@ REVIEW_STEPS = {
 }
 
 
+def read_supplier_bill(fields,content,text,warnings):
+    _,original,_=reading.forward(content.subject,content.body,content.sender)
+    evidence,conflicts=pds_bill_reading.fields('\n'.join([content.subject,email_request_text(original or content.body),*text]))
+    fields.update(evidence,bill_read_version=1,bill_conflicts=conflicts)
+    for key in conflicts:
+        fields[key]=''
+        note='Multiple values for '+key.replace('_',' ')+'. Review the original bill.'
+        if note not in warnings:warnings.append(note)
+
+
 def prepare_estimate(row):
     from app.routers.documents import generate_description_from_data, proposal_from_intake
     scope = proposal_from_intake(row.get("scope") or "")
@@ -491,6 +522,8 @@ def prepared_step(row):
         return 'Review the requested estimating visit'
     if row.get('estimate_review')=='supplier_reprice' and row['kind']=='Estimate correspondence':
         return 'Check supplier pricing and the customer’s approval conditions'
+    if row.get('estimate_review')=='after_service' and row['kind']=='Service request':
+        return 'Review the service visit and collect details for the follow-up estimate'
     if row.get("kind")=="Estimate request" and not row.get("prepared_estimate",{}).get("proposal"):
         return "Review estimate scope"
     return REVIEW_STEPS.get(row.get("kind"),"")
@@ -500,10 +533,15 @@ def read_case(req,row):
     view=reading.case_view(row)
     decision=view.get('work_order_review') or pds_work_order_review.inspect(row['subject'],row.get('body',''),row.get('files',[]),row.get('portal_anchors',[]))
     if decision:
+        if view.get('work_order_review') and decision.get('site') and not decision.get('address'):
+            fresh=pds_work_order_review.inspect(row['subject'],row.get('body',''),row.get('files',[]),row.get('portal_anchors',[]))
+            if fresh.get('address'):decision={**decision,'address':fresh['address']}
         if not view.get('work_order_reference'):
             view['work_order_reference']=first(r'\b(WO[-–][A-Z0-9-]*\d[A-Z0-9-]*)\b',row.get('subject',''))
         view['work_order_review']=decision
-        if decision.get('acceptance_required') and not row.get('history'):view['acceptance']=True
+        if not row.get('history'):
+            if decision.get('reported_status'):view['acceptance']=False
+            elif decision.get('acceptance_required'):view['acceptance']=True
         if row.get('routing_pending') and not row.get('history'):
             if decision.get('address'):view['address']=decision['address']
             if decision.get('scope') and row['kind'] in ('Service request','Customer purchase order'):
@@ -602,18 +640,12 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         fields['due_date']=iso_date(fields['due_date'])
         fields['bill_date']=iso_date(first(r'\binvoice date\s*:?\s*([\d/-]+)',data.body+'\n'+'\n'.join(text)))
         if fields['kind']=='Supplier bill':
-            _, original, _ = reading.forward(content.subject,content.body,content.sender)
-            evidence, conflicts = pds_bill_reading.fields('\n'.join([content.subject,email_request_text(original or content.body),*text]))
-            fields.update(evidence)
-            fields['bill_read_version']=1
-            fields['bill_conflicts']=conflicts
-            for key in conflicts:
-                fields[key]=''
-                warnings.append('Multiple values for '+key.replace('_',' ')+'. Review the original bill.')
+            read_supplier_bill(fields,content,text,warnings)
         decision=pds_work_order_review.inspect(content.subject,content.body,[{'excerpt':part} for part in text],(mail or {}).get('portal_anchors',[]))
         if decision:
             fields['work_order_review']=decision
-            if decision.get('acceptance_required'):fields['acceptance']=True
+            if decision.get('reported_status'):fields['acceptance']=False
+            elif decision.get('acceptance_required'):fields['acceptance']=True
             if decision.get('address'):fields['address']=decision['address']
             if decision.get('scope') and fields['kind'] in ('Service request','Customer purchase order'):fields['scope']=decision['scope']
             if decision.get('account') or decision.get('customer'):fields['customer']=decision.get('account') or decision['customer']
@@ -809,6 +841,48 @@ def prepare_existing_inquiries(db):
                 row.update(lane=destination(row['kind']),version=row['version']+1)
                 db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('pending-correspondence-v768')")
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='pending-intake-v769'").fetchone():
+        pending=db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.routing_pending')=1
+            AND json_extract(data,'$.state')='Review' AND COALESCE(json_array_length(data,'$.history'),0)=0
+            AND COALESCE(json_extract(data,'$.owner'),'')='' AND COALESCE(json_extract(data,'$.reply_id'),'')=''
+            AND COALESCE(json_extract(data,'$.job_id'),'')='' AND COALESCE(json_extract(data,'$.intake_reviewed'),0)=0""").fetchall()
+        for ident,raw in pending:
+            row=json.loads(raw)
+            content=Input(**row)
+            files=row.get('files',[])
+            excerpts=[f['excerpt'] for f in files if f.get('excerpt')]
+            fresh=classify(content,'\n'.join(excerpts),[f['name'] for f in files])
+            new_kind=fresh['kind']
+            allowed={
+                'Supplier bill':('Payment inquiry','Question'),
+                'Order confirmation':('Shipment','Payment inquiry','Question'),
+                'Large-scale bid':('Estimate request','Question'),
+                'Service request':('Estimate request',) if fresh['estimate_review']=='after_service' else (),
+            }
+            changed=False
+            if row['kind'] in allowed.get(new_kind,()):
+                row.update({key:fresh[key] for key in ('kind','scope','address','suggested_work','estimate_review')})
+                row.update(lane=destination(new_kind))
+                row.pop('prepared_estimate',None)
+                if new_kind=='Order confirmation':
+                    row.update(tracking='',carrier='')
+                if new_kind=='Supplier bill':
+                    read_supplier_bill(row,content,excerpts,row.setdefault('warnings',[]))
+                changed=True
+            if row['kind']==new_kind=='Order confirmation' and fresh['vendor_order_number'] and not row.get('vendor_order_number'):
+                row['vendor_order_number']=fresh['vendor_order_number']
+                changed=True
+            existing=row.get('work_order_review') or {}
+            if existing.get('site') and not existing.get('address'):
+                packet=pds_work_order_review.inspect(content.subject,content.body,files,row.get('portal_anchors',[]))
+                if packet.get('address'):
+                    row['work_order_review']={**existing,'address':packet['address']}
+                    row['address']=packet['address']
+                    changed=True
+            if changed:
+                row['version']+=1
+                db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('pending-intake-v769')")
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
     if not os.getenv('PDS_INBOUND_MOSES') or any(os.getenv('PDS_INBOUND_'+k) for k in ('ACCOUNTING','RECEPTION')):

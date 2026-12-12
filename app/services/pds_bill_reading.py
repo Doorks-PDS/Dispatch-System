@@ -44,6 +44,18 @@ def label_columns(text):
 
 
 def fields(text):
+    # Online bill notices often put the two headings together, then emit each
+    # cell on its own line. Read only consecutive invoice/amount pairs.
+    header = r'\binvoice\s+(?:number|no\.?|#)\s*\|?\s*(?:invoice\s+)?amount\b'
+    pair = re.compile(r'\s*\|?\s*('+TOKEN+r')(?:\s*\|\s*|\s+)(?:USD\s*)?\$?([\d,]+\.\d{2})(?![\w.])',re.I)
+    table_rows = []
+    for heading in re.finditer(header,text,re.I):
+        offset = heading.end()
+        while match := pair.match(text,offset):
+            table_rows.append((match[1],match[2]))
+            offset = match.end()
+    if table_rows:
+        text += '\n'+'\n'.join('Invoice Number: '+number+'\nInvoice Total: '+amount for number,amount in table_rows)
     text=label_columns(text)
     result = {}
     conflicts = []
@@ -69,4 +81,7 @@ def fields(text):
         if numbers:
             collect('amount',[n.replace(',','')+'.00' if '.' not in n else n.replace(',','') for n in numbers if len(n)<18 and n.replace(',','').replace('.','').isdigit()])
             break
+    if 'bill_number' in conflicts and table_rows and 'amount' not in conflicts:
+        result.pop('amount',None)
+        conflicts.append('amount')
     return result, conflicts

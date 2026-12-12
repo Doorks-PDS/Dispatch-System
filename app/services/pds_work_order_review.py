@@ -37,7 +37,8 @@ def inspect(subject,body,files=(),anchors=()):
     docs=[f.get('excerpt','') for f in files if not f.get('signature_image')]
     evidence=next((b for b in [*blocks,*docs] if re.search(r'(?im)^\s*[*•>-]?\s*(?:'+NTE+
         r'\s*(?::|\n)|(?:site address|service location|problem description|work order priority|location details)\s*(?::|$))',b)), '')
-    candidate=evidence or next((b for b in blocks if DECISION.search(b)), '')
+    candidate=evidence or next((part for part in [*blocks,*docs] if DECISION.search(part)), '')
+    decisions='\n'.join(dict.fromkeys([candidate,*docs]))
     # Do not treat an acceptance instruction in an unrelated quote or invoice as a work order.
     if not re.search(r'\b(?:work order|service request|purchase order|dispatch(?:ed)?|customer PO|WO[-# ]\d+)\b',subject+'\n'+candidate,re.I):
         return {}
@@ -50,11 +51,17 @@ def inspect(subject,body,files=(),anchors=()):
     amount_line=r'(?im)^\s*[*•>-]?\s*'+NTE+r'[ \t]*(?:[:=]|\r?\n)[ \t]*'+MONEY
     # Conflicting caps between the message and attached work orders need a human decision.
     limits={Decimal(m.replace(',','')) for source in [evidence,*docs] for m in re.findall(amount_line,source)}
-    required=bool(paired_buttons or DECISION.search(subject+'\n'+candidate) or
+    required=bool(paired_buttons or DECISION.search(subject+'\n'+decisions) or
                   re.search(r'(?im)^\s*accept\s*[<\[]?https://',candidate) and re.search(r'(?im)^\s*(?:decline|reject)\b',candidate))
-    if re.search(r"\b(?:no (?:acceptance|acknowledg(?:e)?ment) (?:is )?required|(?:do not|don['’]t) (?:need to )?accept)\b",candidate,re.I):
+    if re.search(r"\b(?:no (?:acceptance|acknowledg(?:e)?ment) (?:is )?required|(?:do not|don['’]t) (?:need to )?accept)\b",decisions,re.I):
         required=False
-    reported=FINISHED.search(subject+'\n'+(candidate or ''))
+    current_blocks=blocks[:blocks.index(candidate)+1] if candidate in blocks else [candidate]
+    reported=None
+    for line in '\n'.join([subject,*current_blocks]).splitlines():
+        status=FINISHED.search(line)
+        if status and '?' not in line and not re.search(r'\b(?:if|unless|whether|when|once|until)\b',line[:status.start()],re.I):
+            reported=status
+            break
     site=value(evidence,'location name|service location name|site name|customer name')
     address=value(evidence,'site address|jobsite address|service address|property address')
     location=value(evidence,'service location')
@@ -65,6 +72,12 @@ def inspect(subject,body,files=(),anchors=()):
             site=site or location[:street.start()].strip(' ,:-')
         else:
             site=site or location
+            if not address:
+                # Read the street immediately below this service location. A
+                # footer or a later billing/sender address belongs elsewhere.
+                street_line=re.search(r'(?im)^[ \t>*•-]*service location[ \t]*:[\s>*•-]*'
+                    +re.escape(location)+r'[ \t]*\r?\n[ \t>]*(\d{1,7}[ \t]+[^\r\n<>]{3,140})\r?$',evidence)
+                if street_line:address=street_line[1].strip()
     if not address and 'location details' in evidence.lower():
         address=value(re.split('location details',evidence,flags=re.I)[-1], 'address')
     instructions=value(evidence,'special instructions|site instructions|check-in instructions|service instructions',420)
@@ -81,13 +94,14 @@ def inspect(subject,body,files=(),anchors=()):
         if extra:address+=', '+extra[1]
     customer=value(evidence,'customer')
     service_site=site or customer
-    links={}
-    supplied=[(m[1],m[2]) for m in LINK.finditer(candidate)]
+    targets={}
+    supplied=[(m[1],m[2]) for m in LINK.finditer(decisions)]
     for label,url in [*supplied,*[(a.get('label',''),a.get('url','')) for a in anchors]]:
         if not re.fullmatch(ACTION_LABEL,label.strip(),re.I) or not portal(url):
             continue
         key={'accept':'accept','decline':'decline','reject':'decline'}.get(label.strip().lower(),'portal')
-        links.setdefault(key,url)
+        targets.setdefault(key,set()).add(url)
+    links={key:next(iter(urls)) for key,urls in targets.items() if len(urls)==1}
     # A message may require an app login without including separate decision links.
     if required and 'portal' not in links:
         for url in re.findall(r'https://[^\s<>\]]+',candidate,re.I):
