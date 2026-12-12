@@ -1,0 +1,49 @@
+diff --git a/static/app.js b/static/app.js
+index 0000000..0000001 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -1064,7 +1064,7 @@
+             window.PdsMosesCards.workspace(reply,{key:related[n.target],title:n.label},()=>currentThread===thread && requestScope===window.MosesOffice613?.scopeToken());
+             return;
+           }
+-          if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={atlas_inbox:()=>workspace==='sdc'&&window.atlasInbox.open(n.kind),atlas_ticket:()=>workspace==='sdc'&&window.atlasInbox.detail(n.case_id),sdc_accounting:()=>workspace==='sdc'&&renderSdcAccounting(),sdc_bills:()=>workspace==='sdc'&&renderManualAccountingLedger('sdc','bills'),sdc_expenses:()=>workspace==='sdc'&&renderSdcSpending604(),revise_estimate:async()=>{
++          if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={atlas_inbox:()=>workspace==='sdc'&&window.atlasInbox.open(n.kind),atlas_ticket:()=>workspace==='sdc'&&window.atlasInbox.detail(n.case_id,undefined,n),sdc_accounting:()=>workspace==='sdc'&&renderSdcAccounting({filters:n.filters}),sdc_bills:()=>workspace==='sdc'&&renderManualAccountingLedger('sdc','bills'),sdc_expenses:()=>workspace==='sdc'&&renderSdcSpending604(),revise_estimate:async()=>{
+             const docs=await apiListDocuments({type:'estimate',...(n.job_id?{job_id:n.job_id}:{})});
+             window.PDSOfficePanels('Select estimate to revise',area=>{
+               const input=document.createElement('input');input.type='search';input.className='input';input.placeholder='Find estimate, job or customer';
+@@ -1395,7 +1395,7 @@
+       if(panel.hidden)launch.click();
+       if(!send.disabled)submitMosesTurn(words);
+     }});
+-    window.atlasInbox=window.SdcAtlasInbox({fetchJSON,openBills:()=>renderManualAccountingLedger('sdc','bills'),openExpenses:()=>renderSdcSpending604(),openAccounting:renderSdcAccounting,openKnowledge:()=>window.assistantCenters.open()});
++    window.atlasInbox=window.SdcAtlasInbox({fetchJSON,openOrder:openSdcOrderTicket,openBills:()=>renderManualAccountingLedger('sdc','bills'),openExpenses:id=>renderSdcSpending604(id?{sdcTicket:{recordId:id}}:{}),openAccounting:renderSdcAccounting,openKnowledge:()=>window.assistantCenters.open()});
+     const centerButton=document.createElement('button');centerButton.type='button';centerButton.className='btn';
+     centerButton.onclick=()=>document.body.dataset.platform==='sdc'?window.atlasInbox.open():window.assistantCenters.open();menu.append(centerButton);
+     const bins=document.createElement('button');bins.type='button';bins.className='btn';bins.textContent='Conversation bins';
+@@ -2662,16 +2662,9 @@
+     q('sdcSpendExport').onclick=()=>{if(!data||loading)return;const cells=value=>{if(typeof value==='number'&&Number.isFinite(value))return String(value);let raw=String(value??'');if(/^[\s]*[=+@-]/.test(raw))raw="'"+raw;return '"'+raw.replaceAll('"','""')+'"';};const rows=[['Date','Vendor','Description','Category','Amount','Paid by','Expense type','Reference','Source','Needs review'],...(data.items||[]).map(x=>[x.date,x.vendor,x.description,x.category,x.amount==null?'':Number(x.amount),x.person_name,x.expense_scope,x.reference,sourceName(x),(x.issues||[]).map(sdcIssue604).join('; ')])];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(row=>row.map(cells).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='sdc_spending_'+state.period+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+     if(options.showSources)q('sdcSpendSources').open=true;
+     await load();if(!alive()||!data)return;
+-    if(options.sdcTicket?.recordId){const item=(data.items||[]).find(x=>String(x.record_id)===String(options.sdcTicket.recordId))||(await allExpenses()).find(x=>String(x.record_id)===String(options.sdcTicket.recordId));if(!alive())return;if(item)openExpense(item);else q('sdcSpendStatus').textContent='That expense is not available. Open All time to review saved records.';}
++    if(options.sdcTicket?.recordId){const item=(data.items||[]).find(x=>[x.id,x.record_id].includes(options.sdcTicket.recordId))||(await allExpenses()).find(x=>[x.id,x.record_id].includes(options.sdcTicket.recordId));if(!alive())return;if(item)openExpense(item);else q('sdcSpendStatus').textContent='That expense is not available. Open All time to review saved records.';}
+     else if(options.document){const doc=(data.documents||[]).find(x=>String(x.id)===String(options.document.id))||options.document;if(options.linkExisting)chooseExpense(doc);else if(doc.document_type==='receipt'&&doc.linked_expense_ids?.length)openLinked(doc);else openExpense(null,doc);}
+     else if(options.openExpense)openExpense();
+-  }
+-  function renderSdcSpendingCards604(host){
+-    const today=sdcToday604();
+-    for(const [period,title]of [['month','Spent this month'],['year','Spent this year'],['all','Spent all time']]){
+-      const card=document.createElement('button');card.type='button';card.className='btn';card.style.cssText='display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:18px;border:1px solid #f0d4bb;border-radius:14px;background:#fff6ed;text-align:left;min-height:115px';const caption=document.createElement('span');caption.textContent=title;caption.style.fontWeight='700';const value=document.createElement('strong');value.style.fontSize='27px';value.textContent='…';const note=document.createElement('small');note.className='hint';note.textContent='Loading recorded expenses';card.append(caption,value,note);card.onclick=()=>renderSdcSpending604({filters:{period,month:today.slice(0,7),year:today.slice(0,4),person:'all',scope:'all'}});host.append(card);
+-      const params=new URLSearchParams({period,person:'all',scope:'all'});if(period==='month')params.set('month',today.slice(0,7));if(period==='year')params.set('year',today.slice(0,4));fetchJSON('/sdc/accounting/spending?'+params).then(result=>{if(!card.isConnected)return;const s=result.summary||{};value.textContent=Number(s.included_count)>0?sdcMoney604(s.net):'—';note.textContent=!Number(s.transaction_count)?'No expenses recorded'+(s.partial?' · Sources need review':''):s.partial?'Recorded amount · Some details need review':Number(s.unassigned_count)?'Recorded amount · '+s.unassigned_count+' unassigned':'Expenses less refunds · Everyone';}).catch(()=>{value.textContent='—';note.textContent='Spending unavailable · Open to retry';});
+-    }
+   }
+   function renderSdcAccounting(options={}){
+     if(activePlatform!=='sdc')return;
+@@ -4533,7 +4526,7 @@
+           ['Open Receivables','receivables',a=>a.filter(x=>!['paid','closed','cancelled','canceled'].includes(String(x.status||'').toLowerCase())).length]
+         ];
+         metricRoot.replaceChildren();
+-        renderSdcSpendingCards604(metricRoot);
++        window.SdcAccounting606.renderDashboard({host:metricRoot,fetchJSON,openAccounting:renderSdcAccounting,today:sdcToday604()});
+         for(const [label,kind,calculate] of definitions){
+           const card=document.createElement('button');card.type='button';card.className='btn';
+           card.style.cssText='display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:16px;border:1px solid #d9dee7;border-radius:12px;background:#fff;text-align:left;min-height:92px';

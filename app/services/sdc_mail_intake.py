@@ -11,7 +11,7 @@ import sqlite3
 from uuid import uuid4
 
 from fastapi import HTTPException
-from app.services import pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
+from app.services import office_conversation, sdc_paid_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
 
 KINDS = ('Supplier bill', 'Expense receipt', 'Statement', 'Inquiry')
 FIELDS = ('vendor', 'date', 'amount', 'reference', 'category', 'due_date', 'po_number', 'notes')
@@ -142,6 +142,7 @@ def ticket(db, ident):
 def listing(req):
     sdc_spending.guard(req)
     with database(req) as db:
+        sdc_paid_receipts.refresh_pending(req,db)
         rows = [dict(r) for r in db.execute("""SELECT id,subject,kind,state,received,original_sender,
             json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount
             FROM tickets ORDER BY received DESC""")]
@@ -154,6 +155,7 @@ def review(req, ident, payload):
     sdc_spending.guard(req)
     with database(req) as db:
         db.execute('BEGIN IMMEDIATE')
+        sdc_paid_receipts.refresh_pending(req,db)
         row = ticket(db,ident)
         if row['state'] != 'Review':
             return row
@@ -162,7 +164,13 @@ def review(req, ident, payload):
         kind = payload.kind
         fields = {k:str(getattr(payload,k) or '').strip() for k in FIELDS}
         state, record_id = 'Review', ''
-        if payload.action == 'file':
+        if payload.action == 'link_existing':
+            candidates=sdc_paid_receipts.matches(req,fields) if kind=='Expense receipt' else []
+            chosen=next((r for r in candidates if r['id']==payload.existing_id),None)
+            if not chosen:
+                raise HTTPException(409,'The expense match changed. Reopen the ticket and compare it again.')
+            state, record_id = 'Linked expense', chosen['id']
+        elif payload.action == 'file':
             if kind not in KINDS[:2]:
                 raise HTTPException(422,'Choose a bill or expense to file in Accounting.')
             amount = sdc_spending.money(fields['amount'].replace(',',''))
@@ -176,7 +184,17 @@ def review(req, ident, payload):
                 source = (fields['vendor'].casefold()+'|'+fields['reference'].casefold()) if fields['reference'] else ident
                 data = {k:fields[k] for k in ('vendor','amount','category','date','reference','notes')}
                 data.update(expense_scope='business',request_id='atlas-'+sha256(source.encode()).hexdigest())
-                result = sdc_spending.save_expense(req,data,atlas_ticket_id=ident)
+                from app.routers import workspaces
+                with workspaces._lock:
+                    candidates=sdc_paid_receipts.matches(req,fields)
+                    if len(candidates)==1 and candidates[0]['exact']:
+                        existing=candidates[0]
+                        result={'item':{'id':existing['record_id'] or existing['id']}}
+                        state='Linked expense'
+                    else:
+                        if any(r['exact'] for r in candidates) or candidates and not payload.separate_expense:
+                            raise HTTPException(409,'A saved expense matches. Compare it before adding another charge.')
+                        result = sdc_spending.save_expense(req,data,atlas_ticket_id=ident)
             else:
                 if not fields['reference']:
                     raise HTTPException(422,'Enter the supplier invoice number.')
@@ -188,7 +206,7 @@ def review(req, ident, payload):
                         dict(supplier=fields['vendor'],bill_number=fields['reference'],bill_date=fields['date'],
                              amount=str(amount),due_date=fields['due_date'],po_number=fields['po_number'],
                              notes=fields['notes'],atlas_ticket_id=ident))
-            state, record_id = 'Filed', result['item']['id']
+            state, record_id = ('Linked expense' if state=='Linked expense' else 'Filed'), result['item']['id']
         elif payload.action == 'complete':
             if kind in KINDS[:2]:
                 raise HTTPException(422,'File the reviewed accounting document or save the draft.')
@@ -198,25 +216,87 @@ def review(req, ident, payload):
         return ticket(db,ident)
 
 
+RESUME = re.compile(r"(?:go back to|resume|return to|back to) (?:the |that |my )?(?:atlas |last |previous )?(?:ticket|inquiry|email|inbox conversation)")
+REPLY = re.compile(r"(?:please )?(?:draft|write|prepare|show me|review) (?:me )?(?:a |the |that )?(?:quick |prepared )?(?:reply|response)(?: (?:for|to) (?:it|this|that|the selected)(?: one| email| inquiry| ticket)?)?")
+SOURCE = re.compile(r"(?:which order is (?:it|this|that)(?: about)?|what(?:'s| is) (?:the source|this about|missing|the next step)|(?:show|check) (?:its|the) (?:source|order)|what should (?:i|we) ask for)")
+TRACK = re.compile(r"(?:(?:actually|wait|no|please)[, ]+)?(leave out|omit|remove|include|add back|put back) (?:the |that )?tracking(?: number| info| details)?(?: (?:from|in) (?:the |that )?(?:reply|draft))?")
+FINANCE = re.compile(r"(?:how much (?:did we|have we) (?:make|made|sell|sold|spend|spent|receive|received|bring in|brought in)(?: and (?:sell|sold|spend|spent|receive|received))?|(?:show(?: me)?|what (?:are|were)) (?:our |the )?(?:sales(?: and (?:spending|expenses))?|spending|expenses|cash received)) (?:for |in )?(this month|last month|this year|last year|all time|[12]\d{3}(?:-(?:0[1-9]|1[0-2]))?)")
+
+
+def finance_reply(req, period):
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    from app.services.sdc_accounting_overview import overview
+    today = datetime.now(ZoneInfo('America/Los_Angeles')).date()
+    if period in ('this month','last month') or '-' in period:
+        month = (today.replace(day=1)-timedelta(days=1) if period=='last month' else today).strftime('%Y-%m') if 'month' in period else period
+        filters, label = {'period':'month','month':month}, month
+    elif period=='all time':
+        filters, label = {'period':'all'}, 'All time'
+    else:
+        year = str(today.year-(period=='last year')) if 'year' in period else period
+        filters, label = {'period':'year','year':year}, year
+    summary = overview(req,**filters)['summary']
+    lines=[label]
+    for title,key in [('Net order sales','net_order_sales'),('Recorded expenses, net of refunds','net_expenses'),('Net cash received from customers','net_recorded_receipts')]:
+        amount=summary[key]
+        lines.append(title+' · '+('$'+amount if amount is not None else 'Needs review'))
+    if summary['partial']:
+        lines.append('Some source records need review.')
+    return dict(workspace='sdc',read_only=True,matches=[],answer='\n'.join(lines),navigation=[
+        dict(target='sdc_accounting',label='Review this period in Accounting',filters=filters)])
+
+
 def chat(req, payload):
-    """Read the reviewed inbox in natural language and reopen the actual source."""
-    text = ' '.join(payload.message.casefold().replace('’',"'").split())
-    previous = getattr(req.state,'atlas_mail_links',[])
-    choice = re.fullmatch(r"(?:please )?(?:open|show me|review|read)(?: the)? (first|second|third|next)(?: one| ticket| bill| receipt)?[.!?]*",text)
-    open_view = re.search(r'\b(?:show|open|check|find|review|take me|where|how many|what|anything|which|do (?:i|we) have|catch me up|pull up|walk me through)\b',text)
-    if choice and previous:
-        index = {'first':0,'next':0,'second':1,'third':2}[choice[1]]
-        if index >= len(previous):
-            return dict(workspace='sdc',read_only=True,matches=[],navigation=[],answer='That ticket was outside the last list. Try “show my forwarded bills”.')
+    from app.services.sdc_inquiry_review import preview
+    text = ' '.join(payload.message.casefold().replace('’',"'").split()).strip(' .!?')
+    if re.search(r'\b(?:moses|pds|priority doors)\b',text):
+        return None
+    financial = FINANCE.fullmatch(text)
+    period_revision = re.fullmatch(r"(?:actually[, ]+|sorry[, ]+|i meant |make that |what about |how about )(this month|last month|this year|last year|all time|[12]\d{3}(?:-(?:0[1-9]|1[0-2]))?)(?: instead)?",text)
+    if financial or period_revision and getattr(req.state,'atlas_finance_active',False):
+        period = (financial or period_revision)[1]
+        return {**finance_reply(req,period),'atlas_finance_active':True}
+    memory = dict(getattr(req.state,'atlas_mail_context',{}) or {})
+    options = memory.get('options',[]) or getattr(req.state,'atlas_mail_links',[])
+    index = memory.get('selected',0 if len(options)==1 else None)
+    pick, draft_reply, source, tracking = (r.fullmatch(text) for r in (office_conversation.PICK,REPLY,SOURCE,TRACK))
+    resume = RESUME.fullmatch(text)
+    if (pick or draft_reply or source or tracking or resume) and options and (not memory.get('paused') or resume or pick):
         sdc_spending.guard(req)
+        if pick:
+            index = office_conversation.selection(pick[1],index,len(options))
+            draft_reply = draft_reply or pick[2]
+        if index is None or not 0 <= index < len(options):
+            return dict(workspace='sdc',read_only=True,matches=[],navigation=options,atlas_mail_context=memory,
+                        answer='Choose a ticket from the last list first.' if index is None else 'That ticket is outside the last list.')
+        selected = options[index]
         with database(req) as db:
-            row = ticket(db,previous[index]['case_id'])
+            row=ticket(db,selected['case_id'])
+        prefs=dict(memory.get('omit_tracking',{}))
+        if tracking:
+            prefs[row['id']] = tracking[1] in ('leave out','omit','remove')
+        memory=dict(options=options,selected=index,omit_tracking=prefs)
+        link=dict(selected)
         fields=row['fields']
         bits=[row['subject'],row['kind']+' · '+row['state']]
-        bits.extend(label+value for label,value in [('Vendor · ',fields['vendor']),('Amount · $',fields['amount']),('Due · ',fields['due_date'])] if value)
-        links=[previous[index]]
-        return dict(workspace='sdc',read_only=True,matches=[],atlas_mail_links=links,navigation=links,answer='\n'.join(bits))
-    if not open_view or re.search(r'\b(?:moses|pds|priority doors)\b',text):
+        if draft_reply or source or tracking:
+            suggestion=preview(req,row,prefs.get(row['id'],False))
+            bits += [suggestion['evidence']]
+            if not source or 'ask' in text or 'next step' in text or 'missing' in text:
+                saved=row.get('reply') or {}
+                if saved.get('body'):
+                    bits+=['Saved reply · '+saved.get('status','Draft'),saved['body']]
+                    if tracking:
+                        bits+=['Edit the saved wording in the ticket to apply this change.']
+                else:
+                    bits+=[suggestion['body']]
+            link.update(label='Review reply · '+row['subject'],review_reply=True,omit_tracking=prefs.get(row['id'],False))
+        else:
+            bits.extend(label+value for label,value in [('Vendor · ',fields['vendor']),('Amount · $',fields['amount']),('Due · ',fields['due_date'])] if value)
+        return dict(workspace='sdc',read_only=True,matches=[],atlas_mail_context=memory,atlas_mail_links=[link],navigation=[link],answer='\n'.join(bits))
+    open_view = re.search(r"\b(?:show|open|check|find|search|list|review|take me|where|how many|what|anything|any|which|do (?:i|we) have|catch me up|pull up|walk me through)\b",text)
+    if not open_view:
         return None
     if not re.search(r'\b(?:atlas cent(?:er|re)|inbox|forward(?:ed|ing)?|incoming mail|receipts?|supplier bills?|vendor bills?|accounts payable|accounting hub|unpaid bills?|bills? to (?:enter|input|review))\b',text):
         return None
@@ -228,15 +308,19 @@ def chat(req, payload):
     if re.search(r'\b(?:address|where .*forward|forward .*where)\b',text):
         answer='Forward SDC mail to '+data['receiving_address']+'. I’ll prepare it for review in Atlas Center.' if data['receiving_address'] else 'Receiving is awaiting configuration in Atlas Center.'
         return dict(workspace='sdc',read_only=True,matches=[],navigation=[dict(target='atlas_inbox',label='Open Atlas Center')],answer=answer)
-    kind='Supplier bill' if 'bill' in text else 'Expense receipt' if 'receipt' in text or 'expense' in text else 'Statement' if 'statement' in text else ''
+    kind='Supplier bill' if 'bill' in text else 'Expense receipt' if 'receipt' in text or 'expense' in text else 'Statement' if 'statement' in text else 'Inquiry' if re.search(r'\binquir(?:y|ies)\b',text) else ''
     query=re.search(r'\b(?:from|for) (?!review\b|me\b|approval\b|filing\b)(.{2,80}?)[.!?]*$',text)
     items=[r for r in data['items'] if r['state']=='Review' and (not kind or r['kind']==kind)]
+    lookup = re.search(r'\b(?:search|find|look up) (?:the |my )?(?:atlas center|inbox)(?: for)? (.+)$',text)
+    if lookup:
+        query = lookup
     if query:
-        items=[r for r in items if query[1] in ' '.join(str(r[k] or '') for k in ('subject','vendor','original_sender')).casefold()]
+        needle=re.sub(r'\s+in (?:the |my |our )?(?:inbox|atlas center)$','',query[1]).strip()
+        items=[r for r in items if all(word in ' '.join(str(r[k] or '') for k in ('subject','vendor','original_sender')).casefold() for word in needle.split())]
     links=[dict(target='atlas_ticket',label=r['subject'][:130],case_id=r['id']) for r in items[:5]]
     label=kind.lower() if kind else 'ticket'
     answer=f"{len(items)} {label}{'' if len(items)==1 else 's'} awaiting review."
     if links:
         answer+='\n'+'\n'.join(str(i)+'. '+r['label'] for i,r in enumerate(links,1))
-    return dict(workspace='sdc',read_only=True,matches=[],answer=answer,atlas_mail_links=links,
+    return dict(workspace='sdc',read_only=True,matches=[],answer=answer,atlas_mail_links=links,atlas_mail_context=dict(options=links,selected=0 if len(links)==1 else None),
                 navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind=kind)])

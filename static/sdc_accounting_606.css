@@ -81,3 +81,9 @@ body[data-platform=sdc] .sdc-spend .sdc-spend-people-details>.sdc-spend-list{mar
 @media(max-width:1180px){.sdc-accounting-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.sdc-accounting-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.sdc-accounting .card{padding:17px}.sdc-accounting-columns{grid-template-columns:1fr}.sdc-accounting-head{align-items:flex-start}.sdc-accounting h2{font-size:25px}.sdc-accounting-nav{gap:6px}.sdc-accounting-nav button{flex:1 1 calc(50% - 6px)}.sdc-accounting-periods{width:100%}.sdc-accounting-periods button{flex:1;padding:10px 8px}.sdc-accounting-field{flex:1;min-width:125px}.sdc-accounting-metric{padding:14px}.sdc-accounting-metric strong{font-size:23px}.sdc-accounting-tool-grid{grid-template-columns:1fr}.sdc-accounting-section-head{align-items:flex-start}body[data-platform=sdc] .sdc-spend .sdc-spend-metrics{grid-template-columns:1fr}body[data-platform=sdc] .sdc-spend .sdc-spend-list.sdc-spend-category-grid{grid-template-columns:1fr}}
 @media(max-width:380px){.sdc-accounting-metrics{grid-template-columns:1fr}.sdc-accounting-actions{width:100%}.sdc-accounting-actions>.btn{flex:1}.sdc-accounting-periods button{flex-basis:40%}}
+
+.sdc-dashboard-finances{grid-column:1/-1;min-width:0}.sdc-dashboard-finances h3{margin:.1rem 0 .7rem}
+.sdc-dashboard-finances label{display:grid;gap:.25rem}.sdc-dashboard-finances [hidden]{display:none}
+.sdc-dashboard-amounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.6rem;margin-top:.8rem}
+.sdc-dashboard-amounts .btn{display:grid;gap:.35rem;text-align:left;justify-content:start;background:#f2f7f4;border-color:#c9ddd4;padding:.85rem}.sdc-dashboard-amounts strong{font-size:1.5rem;color:#214f40}
+@media(max-width:540px){.sdc-dashboard-finances input{font-size:16px}}

@@ -1,0 +1,112 @@
+"""Prepare a customer-facing response from the newest email and attributable SDC records."""
+import re
+from email.utils import parseaddr
+
+from app.routers import workspaces
+from app.services import pds_inquiry_reading, sdc_order_documents
+
+ORDER_REFERENCE = re.compile(r'\b(?:order|confirmation|reference|ref)(?:\s+(?:no\.?|number))?\s*[:#-]?\s*([a-z0-9]+(?:[-/][a-z0-9]+)*)', re.I)
+QUOTE = re.compile(r'\b(?:estimate|quotes?|quotation|pricing|price|how much|cost)\b',re.I)
+STATUS = {
+    'new': 'in our order queue', 'pending': 'pending', 'confirmed': 'confirmed',
+    'in production': 'in production', 'in progress': 'in progress', 'in transit': 'in transit',
+    'shipped': 'shipped', 'delivered': 'delivered', 'completed': 'complete',
+    'ready for pickup': 'ready for pickup', 'cancelled': 'cancelled', 'canceled': 'cancelled',
+}
+
+
+def email(value):
+    return parseaddr(str(value or ''))[1].casefold().strip()
+
+
+def matching_order(request, source, address):
+    if not address or '@' not in address:
+        return None
+    with workspaces._lock:
+        profiles = workspaces.load(workspaces.location(request, 'sdc', 'customers'))
+        orders = workspaces.load(workspaces.location(request, 'sdc', 'orders'))
+    def names(profile):
+        return {str(profile[k]).strip().casefold() for k in ('name','company','customer') if profile.get(k)}
+    owners = [p for p in profiles if address in {email(p.get(k)) for k in ('email','customer_email','contact_email')}]
+    ids = {p['id'] for p in owners if p.get('id')}
+    other_names = {n for p in profiles if p.get('id') not in ids for n in names(p)}
+    labels = {n for p in owners for n in names(p)} - other_names
+    authorized = []
+    for row in orders:
+        if not row.get('id'):
+            continue
+        direct = {email(row.get(k)) for k in ('email','customer_email','contact_email')} - {''}
+        linked = row.get('customer_id') in ids if row.get('customer_id') else str(row.get('customer') or row.get('customer_name') or '').strip().casefold() in labels
+        if (address in direct if direct else linked):
+            authorized.append(row)
+    references = {s.casefold() for s in ORDER_REFERENCE.findall(source) if any(c.isdigit() for c in s)}
+    def refs(row):
+        return {str(row[k]).strip().casefold() for k in ('ref','order_number','work_order_number','job_number') if row.get(k)}
+    # An explicit order number wins over a sender-only match, even when it is unknown.
+    tokens = set(re.findall(r"[a-z0-9]+(?:[-/][a-z0-9]+)*",source.casefold()))
+    mentioned = {ref for row in orders for ref in refs(row) if len(ref)>=3 and any(c.isdigit() for c in ref) and ref in tokens}
+    requested = references | mentioned
+    matches = [r for r in authorized if requested <= refs(r)]
+    return matches[0] if len(matches)==1 else None
+
+
+def preview(request, row, omit_tracking=False):
+    forward, original, _ = pds_inquiry_reading.forward(row['subject'],row['body'],row['sender'])
+    text = pds_inquiry_reading.email_request_text(original if forward else row['body'])
+    subject = re.sub(r'^(?:(?:re|fw|fwd):\s*)+', '', row['subject'], flags=re.I)
+    source = subject+'\n'+text
+    matched = None
+    evidence = ''
+    if row['kind'] in ('Supplier bill','Expense receipt','Statement'):
+        intent = row['kind']
+        doc = {'Supplier bill':'invoice','Expense receipt':'receipt','Statement':'statement'}[intent]
+        reference = row['fields'].get('reference') or ''
+        wording = f'Thanks for sending the {doc}'+(f' ({reference})' if reference else '')+'. We’ve received it.'
+        evidence = 'Original '+doc
+    elif re.search(r'\b(?:arrived damaged|shipping damage|cracked|split panel|wrong (?:size|finish)|damaged (?:door|panel|shipment))\b',source,re.I):
+        intent = 'Order concern'
+        matched = matching_order(request,source,email(row['original_sender']))
+        wording = 'Thanks for letting us know. '+('Could you send ' + ('your order number and ' if not matched else '') + 'a photo of the issue so we can review it?'
+                    if not row.get('attachments') else ('Could you confirm your order number so we can review the issue?' if not matched else 'We’ll review the attachment against your order and follow up about the next step.'))
+        evidence = 'Original customer concern'+(' · Matching SDC order' if matched else '')
+    elif re.search(r'\b(?:copy of (?:my |our |the |an? )?invoice|send (?:my |our |the |an? )?invoice|how (?:do|can) (?:we|i) pay|payment link)\b',source,re.I):
+        intent = 'Billing question'
+        matched = matching_order(request,source,email(row['original_sender']))
+        wording = ('We’ll check the billing details for your order and follow up with you.' if matched else
+                   'Could you send your order or invoice number so we can pull up the right billing details?')
+        evidence = 'Original billing request'
+    elif re.search(r'\b(?:track(?:ing)?|delivery|ship(?:ped|ping)?|when|status|update|progress|production|ready for pickup)\b',source,re.I) and not QUOTE.search(source):
+        intent = 'Order update'
+        matched = matching_order(request,source,email(row['original_sender']))
+        wording = 'Could you confirm your order number so we can check the latest update for you?'
+        if matched:
+            ref = sdc_order_documents.order_reference(matched)
+            if ref == str(matched['id']):
+                ref = ''
+            status = STATUS.get(str(matched.get('status','')).strip().casefold())
+            wording = ('Our records show '+('order '+ref if ref else 'your order')+' is '+status+'.') if status else 'We found your order. We’ll check its current status and get back to you.'
+            tracker = str(matched.get('tracking_number') or '').strip()
+            if not omit_tracking and status in ('shipped','in transit','delivered') and re.fullmatch(r'[a-zA-Z0-9-]{5,60}',tracker):
+                wording += ' Your tracking number is '+tracker+'.'
+            evidence = 'SDC order '+(ref or '')+(' · '+status if status else '')
+        else:
+            evidence = 'No single order verified for the original sender'
+    elif QUOTE.search(source):
+        intent = 'Quote request'
+        missing = []
+        if not re.search(r'\d+(?:[./]\d+)?\s*(?:["″]|in(?:ches)?|ft|feet)?\s*(?:[x×]|by)\s*\d+',source,re.I):
+            missing.append('the opening dimensions')
+        if not re.search(r'\b(?:rattan|oak|maple|walnut|paint.grade|mahogany|cherry|alder|birch|pine)\b',source,re.I):
+            missing.append('your preferred material or finish')
+        postal_text = re.sub(r'\b(?:order|quote|ref(?:erence)?|invoice|sku)(?:\s+(?:number|no\.?))?\s*[#:-]?\s*\d{5}\b','',text,flags=re.I)
+        if not re.search(r'(?<![\w-])\d{5}(?:-\d{4})?(?![\w-])',postal_text):
+            missing.append('the delivery ZIP code')
+        ask = ', '.join(missing[:-1])+', and '+missing[-1] if len(missing)>2 else ' and '.join(missing)
+        wording = ('Thanks for reaching out. Could you send '+ask+' so we can put together a quote?') if missing else 'Thanks for the dimensions, material details, and ZIP code. We’ll review them and put together a quote.'
+        evidence = 'Original quote request'
+    else:
+        intent = 'Customer inquiry'
+        wording = 'Thanks for reaching out. We’ve received your message and will follow up with you.'
+        evidence = 'Original email'
+    return dict(intent=intent,body='Hi,\n\n'+wording+'\n\nThank you,\nSaddleback Design Co.',evidence=evidence,
+                order_id=matched['id'] if matched else '')

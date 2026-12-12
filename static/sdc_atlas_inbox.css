@@ -12,3 +12,6 @@
 .atlas-mail-sheet [hidden]{display:none}
 .atlas-mail-warning {color:#754418;background:#fff3de;padding:.45rem}
 @media(max-width:540px){.atlas-mail-fields {grid-template-columns:minmax(0,1fr)}.atlas-mail-sheet input,.atlas-mail-sheet select,.atlas-mail-sheet textarea {font-size:16px!important}}
+
+.atlas-mail-comparison:not(:empty){border-left:4px solid #b17b25;background:#fff7e6;padding:.7rem .9rem;border-radius:.45rem}
+.atlas-mail-comparison p{margin:.45rem 0}.atlas-mail-comparison label{display:block;margin-top:.65rem}

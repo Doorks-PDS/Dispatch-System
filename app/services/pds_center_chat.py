@@ -8,21 +8,22 @@ from fastapi import HTTPException
 
 from app.routers import pds_moses_center as center
 from app.services.pds_inquiry_reading import case_view
-from app.services import pds_inquiry_jobs
+from app.services import office_conversation, pds_inquiry_jobs
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.moses_workspaces import inbox_question
 
 CENTER = re.compile(r"\b(?:moses cent(?:er|re)|moses inbox|inquir(?:y|ies)|inbox)\b", re.I)
-OPEN = re.compile(r"^(?:please )?(?:open|review|show(?: me)?|check) (?:the )?(first|second|third|fourth|fifth|[1-5])(?: (?:one|inquiry|message|ticket))?[.!?]*$",re.I)
+RESUME = re.compile(r"^(?:go back to|resume|return to|back to) (?:the |that |my )?(?:moses |last |previous )?(?:inquiry|inbox conversation|inbox ticket)[.!?]*$",re.I)
 ACTIONS = {
     "assign": (r"assign (?:this|that|the selected)(?: inquiry| message| one)? to me", "Save review"),
     "route": (r"approve (?:the |its |this )?(?:suggested )?routing", "Approve routing"),
     "reply": (r"(?:(?:prepare|draft) (?:a |the )?(?:quick )?reply|quick reply)(?: (?:for|to) (?:this|that|the selected)(?: inquiry| message| one)?)?", "Draft reply"),
 }
 LOOKUP = re.compile(r'^(?:please )?(?:search|find|look up) (?:in )?(?:the )?(?:moses cent(?:er|re)|inbox|inquiries)(?: for)?\s+(.+)$',re.I)
-UPDATE = re.compile(r"^(?:set|update) (?:this inquiry.s |the )?(jobsite address|site contact|customer name|requested work)(?: to|:)\s+(.{1,600})$",re.I)
+UPDATE = re.compile(r"^(?:(?:actually|wait|sorry|no)[, ]+)?(?:set|update|change|correct) (?:this inquiry.s |the |that )?(jobsite address|site contact|customer name|requested work)(?: to|:)\s+(.{1,600})$",re.I)
 JOB_PREVIEW = re.compile(r"^(?:please )?(?:prepare|create|start|make|draft) (?:a |an |new |a new )?(dispatch|job|sales lead)(?: (?:from|for) (?:this|that|the selected) (?:inquiry|message|request))?[.!]?$",re.I)
 JOB_CONFIRM = re.compile(r"^confirm create (dispatch|sales lead)[.!]?$",re.I)
+REPLY_PREVIEW = re.compile(r"^(?:what (?:would|should) (?:we|i|you) (?:say|write)(?: back)?|(?:preview|read|show)(?: me)? (?:my |the |that |our )?(?:suggested |draft |saved )?(?:reply|response))(?: (?:to|for) (?:this|that|them))?[.!?]*$",re.I)
 DETAIL = re.compile(r"^(?:what(?:'s| is) missing|what (?:else )?do (?:we|you) need|show (?:me )?(?:its |the )?source|where did (?:it|this) come from)[?.!]*$",re.I)
 
 BRIEF = re.compile(r"^(?:(?:hey[, ]+)?(?:give me (?:a |the )?(?:quick )?(?:rundown|read)|walk me through (?:this|it)|what(?:'s| is) (?:this|that) (?:one )?about|why (?:is it here|did (?:this|it) go (?:here|there))|what (?:should|can) (?:i|we) do with (?:this|it))|(?:what(?:'s| is) (?:in|attached to) (?:this|the attachments?|the files?)|what did they attach|(?:show|summarize|read) (?:me )?(?:the |its )?(?:attachments?|files?)))(?: (?:inquiry|request|email))?[?!. ]*$",re.I)
@@ -182,13 +183,14 @@ def job_review(request,row,work,state,confirmed):
 
 def handle(request,payload):
     text=" ".join(payload.message.replace("’","'").split())
-    choice=OPEN.fullmatch(text)
+    resume=RESUME.fullmatch(text)
+    choice=office_conversation.PICK.fullmatch(text)
     edit=UPDATE.fullmatch(text)
     action=next((name for name,(pattern,_) in ACTIONS.items() if re.fullmatch(r"(?:please )?"+pattern+r"[.!]?",text,re.I)),None)
     preview=JOB_PREVIEW.fullmatch(text)
     confirm=JOB_CONFIRM.fullmatch(text)
     no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
-    follow=bool(choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
+    follow=bool(resume or choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or REPLY_PREVIEW.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
     thread=getattr(payload.task_context,"thread","")
     turn=getattr(payload.task_context,"turn","")
     actor=getattr(request.state,"auth_user",None) or {}
@@ -208,12 +210,26 @@ def handle(request,payload):
     if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or follow and prior):
         if prior:
             with file_transaction(path):
-                path.unlink(missing_ok=True)
+                if path.exists():
+                    paused=json.loads(path.read_text())
+                    paused.pop("pending_job",None)
+                    if not paused.get("paused"):
+                        paused["paused"]=True
+                        atomic_write_text(path,json.dumps(paused))
         return None
     center.admin(request)
     # Bare references are only meaningful within a real, account-scoped conversation.
     with file_transaction(path):
         state=json.loads(path.read_text()) if thread and path.is_file() else {}
+        receipts=state.get("mutation_receipts",[])
+        replay=next((prior for prior in receipts if turn and prior["turn"]==turn),None)
+        if replay:
+            if replay["text"]!=text:
+                raise HTTPException(409,"This message ID was already used")
+            return replay["response"]
+        if state.get("paused") and follow and not resume:
+            return None
+        state.pop("paused",None)
         if turn and state.get("turn")==turn:
             if state.get("text")!=text:
                 raise HTTPException(409,"This message ID was already used")
@@ -226,9 +242,8 @@ def handle(request,payload):
             if follow:
                 index=state.get("selected")
                 if choice:
-                    token=choice[1].lower()
-                    index=int(token)-1 if token.isdigit() else ["first","second","third","fourth","fifth"].index(token)
-                if index is None or index>=len(options):
+                    index=office_conversation.selection(choice[1],index,len(options))
+                if index is None or not 0 <= index < len(options):
                     return {"workspace":"pds","read_only":True,"answer":"Choose an inquiry from the results first. For example, say “open the first inquiry”."}
                 ref=options[index]
                 saved=db.execute("SELECT data FROM cases WHERE id=?",(ref["id"],)).fetchone()
@@ -242,6 +257,17 @@ def handle(request,payload):
             result=detail(row)
             if BRIEF.fullmatch(text):
                 result['answer']=inquiry_brief(row)
+            if REPLY_PREVIEW.fullmatch(text) or choice and choice[2]:
+                if row.get("reply_id"):
+                    if row.get("reply_owner")==str(actor["id"]):
+                        saved=center._case_reply(request,row)
+                        result["answer"]=(saved or {}).get("body") or "Open the ticket to review the saved reply."
+                    else:
+                        result["answer"]="This inquiry already has a reply with another reviewer. Open the ticket for its status."
+                elif row.get("kind")=="Spam" or row.get("channel")=="Phone" and "@" not in row.get("contact",""):
+                    result["answer"]="There is no email reply to prepare for this inquiry."
+                else:
+                    result["answer"]=center.suggested_reply(row,request)
             if VISIT_COST.fullmatch(text):
                 result['answer']=visit_answer(row)
             if NEXT_STEP.fullmatch(text):
@@ -352,6 +378,8 @@ def handle(request,payload):
                 result["task_choices"]=[{"label":"Review "+r["subject"],"text":f"Open the {ordinals[i]} inquiry"} for i,r in enumerate(page)]
         response={"workspace":"pds","matches":[],"read_only":not changed,**result}
         if thread:
-            state.update(turn=turn,text=text,response=response)
+            if changed and turn:
+                receipts=[*receipts[-15:],dict(turn=turn,text=text,response=response)]
+            state.update(turn=turn,text=text,response=response,mutation_receipts=receipts)
             atomic_write_text(path,json.dumps(state))
         return response

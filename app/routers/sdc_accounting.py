@@ -44,7 +44,7 @@ from app.services import sdc_mail_intake as inbox
 
 class MailReview(BaseModel):
     version: int = Field(ge=1)
-    action: Literal['save','file','complete']
+    action: Literal['save','file','complete','link_existing']
     kind: Literal['Supplier bill','Expense receipt','Statement','Inquiry']
     vendor: str = Field('',max_length=300)
     date: str = Field('',max_length=20)
@@ -55,6 +55,8 @@ class MailReview(BaseModel):
     po_number: str = Field('',max_length=200)
     notes: str = Field('',max_length=4000)
     paid: bool = False
+    existing_id: str = Field('',max_length=500)
+    separate_expense: bool = False
 
 
 @router.get('/inbox')
@@ -66,7 +68,23 @@ def mail_inbox(request: Request):
 def mail_ticket(request: Request, ident: str):
     sdc_spending.guard(request)
     with inbox.database(request) as db:
-        return inbox.ticket(db,ident)
+        inbox.sdc_paid_receipts.refresh_pending(request,db)
+        row=inbox.ticket(db,ident)
+    if row['kind']=='Expense receipt' and row['state']=='Review':
+        entries=sdc_spending.overview(request,period='all')['items']
+        row['expense_matches']=inbox.sdc_paid_receipts.matches(request,row['fields'],entries)
+        if row['fields'].get('category') in ('','Other'):
+            key=inbox.sdc_paid_receipts.merchant_key(row['fields'].get('vendor'))
+            prior={e['category'] for e in entries if key and inbox.sdc_paid_receipts.merchant_key(e['vendor'])==key}
+            if len(prior)==1 and 'Uncategorized' not in prior:
+                row['fields']['category']=prior.pop()
+    return row
+
+
+@router.get('/inbox/{ident}/reply-preview')
+def mail_reply_preview(ident: str, request: Request, omit_tracking: bool = False):
+    from app.services.sdc_inquiry_review import preview
+    return preview(request, mail_ticket(request,ident), omit_tracking)
 
 
 @router.post('/inbox/{ident}')

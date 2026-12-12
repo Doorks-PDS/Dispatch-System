@@ -91,7 +91,7 @@ def respond(request,payload,run):
         if prior:
             if prior["question"]!=payload.message:
                 raise HTTPException(409,"This message changed. Start a new turn.")
-            return {"workspace":"sdc","answer":prior["answer"],"navigation":prior.get("atlas_mail_links",[]),"assistant_review":prior.get("assistant_review"),"clarification":prior.get("clarification"),"studio_image_url":prior.get("studio_image_url"),"studio_form":prior.get("studio_form"),"form_turn":prior["id"],"conversation_bins":prior.get("conversation_bins"),"public_topic":prior.get("public_topic"),"research_sources":prior.get("research_sources",[])}
+            return {"workspace":"sdc","answer":prior["answer"],"navigation":prior.get("navigation",prior.get("atlas_mail_links",[])),"assistant_review":prior.get("assistant_review"),"clarification":prior.get("clarification"),"studio_image_url":prior.get("studio_image_url"),"studio_form":prior.get("studio_form"),"form_turn":prior["id"],"conversation_bins":prior.get("conversation_bins"),"public_topic":prior.get("public_topic"),"research_sources":prior.get("research_sources",[])}
         from app.services.jesus_pds import legacy_handoff
         context=[]
         for turn in data["turns"][-5:]:
@@ -105,6 +105,8 @@ def respond(request,payload,run):
                 context[-1]["content"]+="\nUser-entered form data: "+json.dumps(dict(zip(form["fields"],form["values"])),ensure_ascii=False)[:3000]
         request.state.jesus_thread = key
         last = data["turns"][-1] if data["turns"] else {}
+        request.state.atlas_finance_active = bool(last.get("atlas_finance_active"))
+        request.state.atlas_mail_context = data.get("atlas_mail_context",{})
         request.state.atlas_mail_links = last.get("atlas_mail_links", [])
         request.state.atlas_browser_links = last.get("atlas_browser_links", [])
         request.state.jesus_previous_question = last.get("project_request",last.get("question","")) if last.get("choose_project") else ""
@@ -125,6 +127,14 @@ def respond(request,payload,run):
         for key in ("research_sources","public_topic"):
             if result.get(key):
                 data["turns"][-1][key]=result[key]
+        if result.get("atlas_finance_active"):
+            data["turns"][-1]["atlas_finance_active"]=True
+        if "atlas_mail_context" in result:
+            data["atlas_mail_context"] = result["atlas_mail_context"]
+        elif data.get("atlas_mail_context"):
+            data["atlas_mail_context"]["paused"] = True
+        if result.get("navigation"):
+            data["turns"][-1]["navigation"] = result["navigation"]
         if result.get("atlas_mail_links"):
             data["turns"][-1]["atlas_mail_links"]=result["atlas_mail_links"]
         if result.get("choose_project") and result.get("dialogue_recovery"):

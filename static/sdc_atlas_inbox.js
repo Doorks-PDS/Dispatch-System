@@ -1,5 +1,5 @@
 /* SDC mail and its accounting records share the same review drawer. */
-window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge}) {
+window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge, openOrder}) {
   const api = '/sdc/accounting/inbox';
   const kinds = ['Supplier bill','Expense receipt','Statement','Inquiry'];
   const active = () => document.body.dataset.platform === 'sdc';
@@ -23,7 +23,7 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     d.addEventListener('close',()=>{const i=stack.indexOf(d);if(i>=0)stack.splice(i,1);d.remove();},{once:true});
     d.showModal();return {d,body,status};
   }
-  async function detail(id,refresh=()=>{}){
+  async function detail(id,refresh=()=>{},options={}){
     if(!active())return;
     const {d,body,status}=sheet('Atlas ticket');
     async function load(row){
@@ -73,22 +73,38 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
         form.po_number.parentElement.hidden=kind!=='Supplier bill';paidLabel.hidden=kind!=='Expense receipt'||row.state!=='Review';
         file.textContent=kind==='Expense receipt'?'File paid expense':kind==='Supplier bill'?'File open supplier bill':'Mark reviewed';
       }
-      async function save(action){
+      const comparisons=el('div','','atlas-mail-comparison'),distinct=el('input');distinct.type='checkbox';
+      const matches=row.expense_matches||[];
+      if(matches.length){
+        comparisons.append(el('strong',matches.some(m=>m.exact)?'Receipt already in Expenses':'Possible existing expense'));
+        for(const m of matches){
+          comparisons.append(el('p',[m.vendor,m.date,'$'+m.amount,m.reference,m.category].filter(Boolean).join(' · ')),
+            button('Use this existing expense',()=>save('link_existing',m.id)));
+        }
+        if(matches.every(m=>!m.exact)){
+          const label=el('label');label.append(distinct,document.createTextNode(' I verified this is a separate charge.'));comparisons.append(label);
+        }
+      }
+      if(row.state==='Supporting copy'){
+        comparisons.append(button('Open the paid receipt',()=>{d.close();detail(row.record_id,refresh);}));
+      }
+      if(row.state==='Linked expense')comparisons.append(el('p','Linked to the existing SDC expense.'),button('Open linked expense',()=>{closeAll();openExpenses(row.record_id);}));
+      async function save(action,existing_id=''){
         for(const b of controls.querySelectorAll('button'))b.disabled=true;
         status.textContent='Saving…';
         try{
           const values=Object.fromEntries(Object.entries(form).map(([k,v])=>[k,v.value]));
           const result=await fetchJSON(api+'/'+id,{method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({...values,action,kind,version:row.version,paid:paid.checked})});
+            body:JSON.stringify({...values,action,kind,version:row.version,paid:paid.checked,existing_id,separate_expense:distinct.checked})});
           if(!d.open||!active())return;
-          await load(result);status.textContent=result.state==='Filed'?'Filed in SDC Accounting.':result.state==='Reviewed'?'Review complete.':'Draft saved.';
+          await load(result.state==='Review'?await fetchJSON(api+'/'+id):result);status.textContent=result.state==='Filed'?'Filed in SDC Accounting.':result.state==='Linked expense'?'Linked to the existing expense.':result.state==='Reviewed'?'Review complete.':'Draft saved.';
           await refresh();
         }catch(error){status.textContent=error.message;for(const b of controls.querySelectorAll('button'))b.disabled=false;}
       }
       type.onchange=types;types();
       if(row.state==='Review')controls.append(button('Save draft',()=>save('save')),file);
       if(row.state==='Filed')controls.append(button(row.kind==='Supplier bill'?'Open supplier bills':'Open expenses',()=>{closeAll();(row.kind==='Supplier bill'?openBills:openExpenses)();},true));
-      body.append(fields,paidLabel,controls,source);
+      body.append(fields,comparisons,paidLabel,controls,source);
       const reply=el('details'),saved=row.reply||{};reply.append(el('summary',saved.status?'Reply · '+saved.status:'Reply by email'));
       const locked=['Accepted','Sending','Check delivery'].includes(saved.status);
       const rf=el('div','','atlas-mail-fields'),entries={};
@@ -111,6 +127,29 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
         }
       }
       body.append(reply);
+      if (!locked) {
+        const review = button(saved.body?'Review saved reply':'Review suggested reply', prepare, true);
+        body.insertBefore(review,fields);
+        const evidence=el('p','','hint');
+        reply.insertBefore(evidence,rf);
+        async function prepare(){
+          reply.open=true;
+          if(saved.body || entries.body.value){entries.body.focus();return;}
+          const initial=entries.body.value;
+          review.disabled=true;evidence.textContent='Checking the original and related records…';
+          try{
+            const data=await fetchJSON(api+'/'+id+'/reply-preview'+(options.omit_tracking?'?omit_tracking=true':''));
+            if(!d.open || !review.isConnected || !active())return;
+            if(entries.body.value===initial)entries.body.value=data.body;
+            evidence.textContent=data.evidence;
+            if(data.order_id && openOrder){
+              evidence.append(' ',button('Open related order',()=>{closeAll();openOrder(data.order_id);}));
+            }
+            entries.body.focus();
+          }catch(error){if(d.open){evidence.textContent='';status.textContent=error.message;}}finally{review.disabled=false;}
+        }
+        if(options.review_reply){options={...options,review_reply:false};await prepare();}
+      }
     }
     try{await load(await fetchJSON(api+'/'+id));}catch(error){if(d.open)status.textContent=error.message;}
   }

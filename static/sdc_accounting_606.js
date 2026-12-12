@@ -201,5 +201,56 @@
     }
     await load();
   }
-  window.SdcAccounting606 = {render};
+  function renderDashboard({host,fetchJSON,openAccounting,today}) {
+    const section=document.createElement('section');
+    section.className='sdc-dashboard-finances';
+    section.innerHTML=`<h3>Sales and spending</h3><div class="sdc-accounting-filters">
+      <div class="sdc-accounting-periods" role="group" aria-label="Dashboard period"></div>
+      <label hidden>Month<input class="input" type="month" name="month"></label>
+      <label hidden>Year<input class="input" type="number" min="1900" max="9999" name="year"></label>
+      <label hidden>From<input class="input" type="date" name="from_date"></label>
+      <label hidden>Through<input class="input" type="date" name="to_date"></label></div>
+      <div class="sdc-dashboard-amounts"></div><p class="hint" role="status"></p>`;
+    host.append(section);
+    const periods=section.querySelector('[role=group]'),metrics=section.querySelector('.sdc-dashboard-amounts');
+    const status=section.querySelector('[role=status]'),fields=Array.from(section.querySelectorAll('input'));
+    const defaults={month:today.slice(0,7),year:today.slice(0,4),from_date:today.slice(0,7)+'-01',to_date:today};
+    let period='all',sequence=0;
+    for(const [key,label] of [['month','Month'],['year','Year'],['all','All time'],['custom','Date range']]){
+      const b=document.createElement('button');b.textContent=label;b.type='button';b.dataset.period=key;
+      b.onclick=()=>{period=key;load();};periods.append(b);
+    }
+    for(const input of fields){input.value=defaults[input.name];input.onchange=load;}
+    async function load(){
+      const current=++sequence,filters={period};
+      for(const b of periods.children)b.setAttribute('aria-pressed',String(b.dataset.period===period));
+      for(const f of fields){
+        const used=period===f.name || period==='custom' && ['from_date','to_date'].includes(f.name);
+        f.parentElement.hidden=!used;if(used)filters[f.name]=f.value;
+      }
+      metrics.replaceChildren();status.textContent='Loading accounting totals…';
+      if(Object.values(filters).includes('') || period==='custom' && filters.from_date>filters.to_date ||
+          period==='year' && !/^[1-9]\d{3}$/.test(filters.year)){
+        status.textContent='Choose a valid reporting period.';return;
+      }
+      try{
+        const {summary}=await fetchJSON('/sdc/accounting/overview?'+new URLSearchParams(filters));
+        if(!section.isConnected || current!==sequence)return;
+        for(const [label,key] of [['Net order sales','net_order_sales'],['Recorded expenses','net_expenses'],['Net customer payments','net_recorded_receipts']]){
+          const card=document.createElement('button'),amount=document.createElement('strong');
+          card.className='btn';card.type='button';card.append(label,amount);metrics.append(card);
+          amount.textContent=summary[key]==null?'Needs review':Number(summary[key]).toLocaleString('en-US',{style:'currency',currency:'USD'});
+          card.onclick=()=>openAccounting({filters});
+        }
+        status.textContent=summary.partial?'Some source records need review. Open a total for details.':'Sales and expenses include recorded refunds.';
+      }catch(error){
+        if(!section.isConnected || current!==sequence)return;
+        status.textContent='Accounting totals unavailable. ';
+        const retry=document.createElement('button');retry.type='button';retry.className='btn';retry.textContent='Retry';retry.onclick=load;status.append(retry);
+      }
+    }
+    load();
+  }
+
+  window.SdcAccounting606 = {render,renderDashboard};
 })();
