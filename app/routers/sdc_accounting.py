@@ -18,6 +18,12 @@ def accounting_overview(request: Request, period: str = 'month', month: str = ''
                                            from_date=from_date, to_date=to_date)
 
 
+@router.get('/statements/{ident}/reconciliation')
+def statement_reconciliation(ident: str, request: Request):
+    from app.services.statement_review import sdc_report
+    return sdc_report(request,ident)
+
+
 @router.get('/spending')
 def spending(request: Request, period: str = 'month', month: str = '', year: str = '',
              from_date: str = '', to_date: str = '', person: str = 'all', scope: str = 'all'):

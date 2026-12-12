@@ -33,6 +33,8 @@ def payment(subject, body, sender):
         return {}
     charges = re.findall(r'\b(?:amount paid|charged today|total paid)\s*[:|]?\s*'+PRICE,clean,re.I)
     topup = re.search(r'\bwe charged\b[^$\n]{0,180}'+PRICE+r'\s+to bring the balance to',clean,re.I)
+    if not charges and re.search(r'\breceipt from\b',subject,re.I):
+        charges.extend(re.findall(PRICE+r'(?:\s+USD)?\s+paid (?:on )?'+STAMP,clean,re.I))
     if topup:
         charges.append(topup[1])
     amounts = {sdc_spending.money(x.replace(',','')) for x in charges}
@@ -47,6 +49,8 @@ def payment(subject, body, sender):
     if not reference:
         reference = re.search(r'\breceipt from [^\n#]+#\s*'+REF,subject,re.I)
     merchant = re.search(r'(?im)^\s*(?:your )?receipt from\s+([^\n<#]{2,120})',clean)
+    if not merchant:
+        merchant=re.search(r'(?im)^\s*(?:merchant|vendor|sold by)\s*:\s*([^\n|<]{2,120})',clean)
     vendor = merchant[1].strip() if merchant else parseaddr(forwarded.get('original_sender') or sender)[0]
     # A branded heading can identify the merchant behind a personal sender name.
     logos = re.findall(r'(?m)^\s*\[([\w &.-]{2,45})\]\s*$',clean)
@@ -83,6 +87,9 @@ def companion(req, db, rows, facts):
     from app.routers.pds_moses_center import read_attachment
     receipt_text='\n'.join(read_attachment(f['name'],f['content'],[])[0] for f in originals[i] if Path(f['name']).stem.casefold()=='receipt-'+receipt_ref)
     proof=rows[i]['body']+'\n'+receipt_text
+    # Some PDF fonts map a printed dash to a null byte or a nonbreaking hyphen.
+    # Normalize only separators flanked by identifier characters for this comparison.
+    proof=re.sub(r'(?<=[A-Za-z0-9])[\x00\u2010-\u2014\u2212](?=[A-Za-z0-9])','-',proof)
     if not re.search(r'(?<![\w-])'+re.escape(ref)+r'(?![\w-])',proof,re.I):
         return
     amounts = [sdc_spending.money(json.loads(row['fields']).get('amount')) for row in rows]
@@ -93,12 +100,51 @@ def companion(req, db, rows, facts):
     return rows[i],rows[other]
 
 
+def reconcile_companion_files(req, db):
+    """Recover separately routed PDFs, including receipts linked before this release."""
+    db.execute('CREATE TABLE IF NOT EXISTS paired_pdf_review (ticket TEXT PRIMARY KEY)')
+    pending=db.execute("""SELECT * FROM tickets t WHERE kind='Supplier bill' AND state='Review' AND reviewed_by=''
+        AND NOT EXISTS (SELECT 1 FROM paired_pdf_review p WHERE p.ticket=t.id)
+        AND subject LIKE '% · %.pdf'""").fetchall()
+    if not pending:
+        return
+    if not db.in_transaction:
+        db.execute('BEGIN IMMEDIATE')
+    for candidate in pending:
+        bill=db.execute("SELECT * FROM tickets WHERE id=? AND state='Review' AND reviewed_by=''",(candidate['id'],)).fetchone()
+        if not bill:
+            continue
+        base,_,suffix=bill['source'].rpartition(':')
+        if not suffix.isdigit() or not db.execute('SELECT 1 FROM tickets WHERE source=?',(base,)).fetchone():
+            base=bill['source']
+        # Mail intake assigns consecutive source suffixes per attachment packet.
+        siblings=db.execute('SELECT * FROM tickets WHERE source=? OR substr(source,1,?)=?',(base,len(base)+1,base+':')).fetchall()
+        if len(siblings)!=2:
+            db.execute('INSERT OR IGNORE INTO paired_pdf_review VALUES (?)',(bill['id'],))
+            continue
+        receipt=next((r for r in siblings if r['id']!=bill['id'] and r['kind']=='Expense receipt'),None)
+        if receipt:
+            facts=payment(receipt['subject'],receipt['body'],receipt['sender'])
+            data=json.loads(receipt['fields'])
+            if not facts and receipt['state'] in ('Linked expense','Filed'):
+                facts=dict(reference=data.get('reference',''),amount=data.get('amount',''))
+            if facts and companion(req,db,[receipt,bill],facts):
+                offset=db.execute('SELECT COALESCE(MAX(idx),-1)+1 FROM originals WHERE ticket=?',(receipt['id'],)).fetchone()[0]
+                for i,part in enumerate(db.execute('SELECT name,content FROM originals WHERE ticket=? ORDER BY idx',(bill['id'],))):
+                    db.execute('INSERT INTO originals VALUES (?,?,?,?)',(receipt['id'],offset+i,part['name'],part['content']))
+                db.execute("UPDATE tickets SET state='Supporting copy',record_id=?,version=version+1 WHERE id=?",(receipt['id'],bill['id']))
+                db.execute('UPDATE tickets SET version=version+1 WHERE id=?',(receipt['id'],))
+            elif receipt['state']=='Review':
+                continue
+        db.execute('INSERT OR IGNORE INTO paired_pdf_review VALUES (?)',(bill['id'],))
+
+
 def refresh_pending(req, db):
     db.execute('CREATE TABLE IF NOT EXISTS paid_source_review (source TEXT PRIMARY KEY)')
     query = """SELECT * FROM tickets t WHERE state='Review' AND version=1
                      AND NOT EXISTS(SELECT 1 FROM paid_source_review p WHERE p.source=t.source) ORDER BY rowid"""
     if not db.execute(query).fetchone():
-        return
+        return reconcile_companion_files(req,db)
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
     new=db.execute(query).fetchall()
@@ -140,6 +186,7 @@ def refresh_pending(req, db):
                 db.execute("UPDATE tickets SET kind='Expense receipt',fields=?,version=version+1 WHERE id=? AND version=1",
                        (json.dumps(fields),primary['id']))
         db.executemany('INSERT OR IGNORE INTO paid_source_review VALUES (?)',[(row['source'],) for row in rows])
+    reconcile_companion_files(req,db)
 
 
 def merchant_key(name):

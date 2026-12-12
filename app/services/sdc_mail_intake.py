@@ -135,6 +135,9 @@ def ticket(db, ident):
     data['reply_address'] = receiving_address()
     for key in ('fields','warnings'):
         data[key] = json.loads(data[key])
+    if data['kind']=='Statement':
+        from app.services.statement_review import portal
+        data['statement_portal']=portal(data['original_sender'] or data['sender'],data['subject'],data['body'])
     data['attachments'] = [dict(r) for r in db.execute('SELECT idx,name FROM originals WHERE ticket=? ORDER BY idx',(ident,))]
     return data
 
@@ -252,6 +255,9 @@ def chat(req, payload):
     text = ' '.join(payload.message.casefold().replace('’',"'").split()).strip(' .!?')
     if re.search(r'\b(?:moses|pds|priority doors)\b',text):
         return None
+    from app.services import statement_review
+    if statement_review.REVIEW_QUESTION.fullmatch(text):
+        return statement_review.chat_report(req,"sdc")
     financial = FINANCE.fullmatch(text)
     period_revision = re.fullmatch(r"(?:actually[, ]+|sorry[, ]+|i meant |make that |what about |how about )(this month|last month|this year|last year|all time|[12]\d{3}(?:-(?:0[1-9]|1[0-2]))?)(?: instead)?",text)
     if financial or period_revision and getattr(req.state,'atlas_finance_active',False):

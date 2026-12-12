@@ -1,5 +1,5 @@
 /* SDC mail and its accounting records share the same review drawer. */
-window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge, openOrder}) {
+window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge, openOrder, openStatement}) {
   const api = '/sdc/accounting/inbox';
   const kinds = ['Supplier bill','Expense receipt','Statement','Inquiry'];
   const active = () => document.body.dataset.platform === 'sdc';
@@ -32,9 +32,32 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
       if(row.original_sender && row.sender!==row.original_sender)body.append(el('small','Forwarded by '+row.sender));
       for(const line of row.warnings)body.append(el('p',line,'atlas-mail-warning'));
       const source=el('details');source.append(el('summary','Original email and attachments'),el('pre',row.body));
+      if(row.kind==='Statement'){
+        const actions=el('div','','atlas-mail-actions');
+        if(row.statement_portal?.url){
+          const link=el('a','Open '+row.statement_portal.name,'btn btn-orange');
+          link.href=row.statement_portal.url;link.target='_blank';link.rel='noopener noreferrer';actions.append(link);
+        }
+        actions.append(button('Upload downloaded statement',()=>{closeAll();openStatement();}));
+        if(!row.attachments.length)body.append(el('p','This is a statement notice. Download the statement to review its transactions.'));
+        body.append(actions);
+      }
       for(const a of row.attachments){
         const link=el('a',a.name,'btn');link.href=api+'/'+id+'/files/'+a.idx;link.download=a.name;source.append(link);
-        if(row.state==='Review' && /\.(?:pdf|png|jpg|jpeg|webp)$/i.test(a.name)){
+        if(row.kind==='Statement' && /\.(?:pdf|csv|txt)$/i.test(a.name)){
+          const review=button('Review charges in '+a.name,async()=>{
+            review.disabled=true;
+            try{
+              const original=await fetch(link.href,{credentials:'same-origin'});
+              if(!original.ok)throw Error('Could not load the original statement.');
+              const form=new FormData();form.append('document_type','statement');form.append('library_scope','accounting');
+              form.append('vendor',row.fields.vendor||'');form.append('file',await original.blob(),a.name);
+              const saved=await fetchJSON('/document-vault/sdc',{method:'POST',body:form});
+              if(d.open&&active())await statementReview(saved.item.id);
+            }catch(error){status.textContent=error.message;}finally{review.disabled=false;}
+          });body.append(review);
+        }
+        if(row.state==='Review' && kinds.slice(0,2).includes(row.kind) && /\.(?:pdf|png|jpg|jpeg|webp)$/i.test(a.name)){
           const read=button('Read '+a.name+' with Atlas',async()=>{
             read.disabled=true;status.textContent='Reading the original…';
             try{
@@ -185,5 +208,40 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     }
     search.oninput=draw;await load();
   }
-  return {open,detail};
+  async function statementReview(id){
+    if(!active())return;
+    const {d,body,status}=sheet('Statement charges');
+    const list=el('div','','atlas-statement-lines'),summary=el('p');
+    const reload=button('Refresh matches',load),missing=el('input'),filter=el('label','');
+    missing.type='checkbox';filter.append(missing,document.createTextNode(' Show missing receipts only'));
+    body.append(summary,filter,reload,list);let rows=[];
+    function draw(){
+      list.replaceChildren();
+      for(const row of rows.filter(r=>!missing.checked||r.status.toLowerCase().includes('missing'))){
+        const card=el('article','','atlas-statement-line');
+        card.append(el('strong',row.vendor||'Merchant needs review'),el('span',[row.date,row.amount==null?'Amount needs review':String(row.amount)].filter(Boolean).join(' · ')));
+        card.append(el('small',row.status,row.status==='Receipt matched'?'atlas-statement-matched':'atlas-statement-status'));
+        const source=row.source;
+        if(source?.target==='atlas')card.append(button('Open receipt',()=>detail(source.id)));
+        if(source?.target==='expense')card.append(button('Open expense',()=>{closeAll();openExpenses(source.id);}));
+        if(source?.target==='document'){
+          const link=el('a','Open original receipt','btn');link.href='/document-vault/sdc/'+encodeURIComponent(source.id)+'/file?inline=true';
+          link.target='_blank';link.rel='noopener noreferrer';card.append(link);
+        }
+        list.append(card);
+      }
+      if(!list.children.length)list.append(el('p',rows.length?'No missing receipts in these rows.':'No transactions could be read. Open the original or upload a CSV export with transaction dates, descriptions and debit/credit amounts.'));
+    }
+    async function load(){
+      reload.disabled=true;status.textContent='Checking receipts…';
+      try{
+        const result=await fetchJSON('/sdc/accounting/statements/'+encodeURIComponent(id)+'/reconciliation');
+        if(!d.open||!active())return;
+        rows=result.items;summary.textContent=[rows.length+' rows read',...Object.entries(result.counts).map(([label,n])=>label+' ('+n+')')].join(' · ');
+        draw();status.textContent='Compare the rows read with the original statement.';
+      }catch(error){status.textContent=error.message;}finally{reload.disabled=false;}
+    }
+    missing.onchange=draw;await load();
+  }
+  return {open,detail,statementReview,uploadStatement:openStatement};
 };

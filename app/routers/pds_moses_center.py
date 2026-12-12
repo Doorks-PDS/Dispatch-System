@@ -30,7 +30,7 @@ from app.services.pds_inquiry_reading import email_request_text
 from app.services import moses_resend_events, pds_business_mail, pds_mail_threads, pds_inquiry_reading as reading
 
 router=APIRouter(prefix='/pds-moses-center')
-Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Invoice receipt confirmation','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Document request','Schedule inquiry','Job status inquiry','Work order correspondence','Large-scale bid','Signed agreement','Expense receipt','Supplier bill','Shipment','Order confirmation','Will-call pickup','Service concern','Payment inquiry','Spam']
+Kind=Literal['Financial statement','Estimate approval','Estimate correspondence','Invoice correspondence','Invoice receipt confirmation','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Document request','Schedule inquiry','Job status inquiry','Work order correspondence','Large-scale bid','Signed agreement','Expense receipt','Supplier bill','Shipment','Order confirmation','Will-call pickup','Service concern','Payment inquiry','Spam']
 Lane=Literal['Reception','Accounting','Parts & shipping','Estimates','Invoices','Purchase orders','Large-scale bids','Agreements']
 LIMIT=8*1024*1024
 
@@ -107,7 +107,7 @@ def destination(kind):
     if kind in ('Purchase order correspondence','Customer purchase order'):return 'Purchase orders'
     if kind in ('Shipment','Order confirmation','Will-call pickup'):
         return 'Parts & shipping'
-    if kind in ('Expense receipt','Supplier bill', 'Payment inquiry'):
+    if kind in ('Financial statement','Expense receipt','Supplier bill', 'Payment inquiry'):
         return 'Accounting'
     return 'Spam' if kind == 'Spam' else 'Reception'
 
@@ -343,6 +343,9 @@ def classify(data,extracted,files=()):
             kind='Purchase order correspondence'
         elif approved and number and not po_message:
             kind='Estimate approval'
+    from app.services.statement_review import portal
+    if portal(source.get('original_sender') or data.sender,data.subject,clean):
+        kind='Financial statement'
     suggested_work = ''
     if kind=='Estimate request':
         suggested_work='Sales lead'
@@ -505,6 +508,7 @@ def legacy_shipment_reading(database_path,ident,version):
 
 
 REVIEW_STEPS = {
+    "Financial statement":"Open the statement and review its charges in Accounting",
     "Expense receipt":"Verify the payment and file the receipt in Accounting",
     "Service request": "Review dispatch intake", "Estimate request": "Review estimate draft",
     "Signed agreement": "Review executed agreement and audit record", "Work order correspondence": "Review the requested work order change", "Job status inquiry": "Check the ticket and reply", "Large-scale bid": "Review bid scope and deadline",
@@ -551,6 +555,9 @@ def prepared_step(row):
 
 def read_case(req,row):
     view=reading.case_view(row)
+    from app.services.statement_review import portal
+    source, original, _ = reading.forward(row['subject'],row.get('body',''),row.get('sender',''))
+    view['statement_portal']=portal(source.get('original_sender') or row.get('sender',''),row['subject'],original or row.get('body',''))
     decision=view.get('work_order_review') or pds_work_order_review.inspect(row['subject'],row.get('body',''),row.get('files',[]),row.get('portal_anchors',[]))
     if decision:
         if view.get('work_order_review') and ((decision.get('site') and not decision.get('address')) or

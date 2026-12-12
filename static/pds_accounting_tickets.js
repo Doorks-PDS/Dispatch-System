@@ -25,11 +25,11 @@
    header.append(title,close);const content=el('div','drawer-bd');drawer.append(header,content);overlay.append(drawer);document.body.append(overlay);
    const trigger=document.activeElement;close.focus();const dismiss=()=>{overlay.remove();if(trigger?.isConnected)trigger.focus();};overlay.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();dismiss();}});close.onclick=dismiss;overlay.addEventListener('dblclick',event=>{if(event.target===overlay)dismiss()});
    const summary=el('section','card pds-accounting-summary');content.append(summary);
-   let links=[],categoriesSaved=[];
+   let links=[],pendingReceipts=[],categoriesSaved=[];
    if(kind==='statement'){
       try{
         const results=await Promise.all([request('/accounting/review/receipt-links'),request('/receipts/categories')]);
-        links=results[0].links;categoriesSaved=results[1].items;
+        links=results[0].links;pendingReceipts=results[0].pending||[];categoriesSaved=results[1].items;
       }catch(e){content.append(el('p','hint','Could not check linked receipts: '+e.message));return;}
       if(!overlay.isConnected)return;
       field(summary,'Issuer',record.issuer);field(summary,'Statement period',[record.period_start,record.period_end].filter(Boolean).join(' — '));
@@ -48,7 +48,11 @@
          const card=el('section','card pds-tx-row');entries.append(card);
          const top=el('div','pds-tx-heading');top.append(el('strong','',tx.vendor||'Unidentified transaction'),el('strong','',dollars(tx.amount)));card.append(top);
          field(card,'Date',tx.date);field(card,'Card',tx.card_last4?'•••• '+tx.card_last4:'—');field(card,'Reference',tx.receipt_number);field(card,'Employee',tx.employee);field(card,'Notes',tx.notes);
-         const match=tx.matched_receipt_id?[]:likely(tx,receipts.filter(r=>!links.some(l=>l.receipt_id===r.id)));const matches=el('div','pds-tx-matches');matches.append(el('strong','',`Possible receipts: ${match.length}`));
+         const pending=pendingReceipts.find(r=>r.statement_id===record.id&&r.index===index);
+         const match=tx.matched_receipt_id||tx.po_number?[]:likely(tx,receipts.filter(r=>!links.some(l=>l.receipt_id===r.id)));const matches=el('div','pds-tx-matches');matches.append(el('strong','',tx.matched_receipt_id?'Receipt matched':tx.po_number?'PO '+tx.po_number+' · review purchasing record':tx.exclude_from_expenses?'Excluded from expenses':Number(tx.amount)<0?'Credit or deposit':pending?'Receipt awaiting office review':match.length?'Review possible receipts ('+match.length+')':'Missing receipt'));
+         if(pending&&!tx.matched_receipt_id){
+           const open=el('button','btn','Review Moses receipt');open.type='button';open.onclick=()=>{dismiss();document.dispatchEvent(new CustomEvent('pds-statement-receipt',{detail:pending.case_id}));};matches.append(open);
+         }
          match.slice(0,12).forEach(r=>{const link=el('a','',`${r.vendor||'Receipt'} · ${r.date||''} · ${dollars(r.amount)}`);link.href='/receipts/'+encodeURIComponent(r.id)+'/file';link.target='_blank';link.rel='noopener noreferrer';matches.append(link);const attach=el('button','btn','Link receipt');attach.type='button';attach.onclick=()=>save(r.id);matches.append(attach)});
          if(match.length>12){const more=el('select','input');more.setAttribute('aria-label','Other possible receipts');more.add(new Option('Other possible receipts',''));for(const r of match.slice(12))more.add(new Option([r.vendor,r.date,dollars(r.amount),r.receipt_number].filter(Boolean).join(' · '),r.id));const link=el('button','btn','Link selected receipt');link.type='button';link.disabled=true;more.onchange=()=>{link.disabled=!more.value;};link.onclick=()=>{if(more.value)save(more.value);};matches.append(more,link);}
          const linked=(receipts||[]).find(r=>r.id&&r.id===tx.matched_receipt_id);

@@ -1,0 +1,361 @@
+"""Read statement transactions and compare office evidence without booking a charge."""
+import csv
+from collections import Counter, defaultdict
+from datetime import date, datetime
+import json
+from decimal import Decimal, InvalidOperation
+from email.utils import parseaddr
+from io import BytesIO, StringIO
+from pathlib import Path
+import re
+
+from app.services import sdc_paid_receipts
+
+PORTALS = {
+    'americanexpress.com': ('American Express','https://www.americanexpress.com/'),
+    'chase.com': ('Chase','https://www.chase.com/'),
+    'citi.com': ('Citi','https://www.citi.com/'),
+    'bankofamerica.com': ('Bank of America','https://www.bankofamerica.com/'),
+    'wellsfargo.com': ('Wells Fargo','https://www.wellsfargo.com/'),
+    'capitalone.com': ('Capital One','https://www.capitalone.com/'),
+    'usbank.com': ('U.S. Bank','https://www.usbank.com/'),
+    'aexp.com': ('American Express','https://www.americanexpress.com/'),
+}
+
+
+def portal(sender, subject, body):
+    subject=str(subject or '')
+    body=str(body or '')
+    phrase=r'\b(?:(?:monthly|bank|checking|account|card|billing|electronic) statements?|statements? (?:is |are |now )?(?:ready|available|enclosed|attached)|(?:download|view|access) your statement)\b'
+    if not re.search(phrase,subject+' '+body[:1900],re.I):
+        return {}
+    domain=parseaddr(sender or '')[1].lower().partition('@')[2]
+    for suffix,(name,url) in PORTALS.items():
+        if domain==suffix or domain.endswith('.'+suffix):
+            return dict(name=name,url=url)
+    return {}
+
+
+def cents(value):
+    s=str(value if value is not None else '').strip().replace(',','').replace('$','')
+    if s.startswith('(') and s.endswith(')'):s='-'+s[1:-1]
+    try:
+        n=Decimal(s)
+        return int(n*100) if n.is_finite() and abs(n)<=100000000 and n==n.quantize(Decimal('.01')) else None
+    except (InvalidOperation,ValueError):
+        return None
+
+
+def day(value):
+    raw = str(value or '').strip()
+    normalized = sdc_paid_receipts.iso_date(raw)
+    if normalized:
+        return normalized
+    try:
+        return datetime.strptime(raw, '%m/%d/%y').date().isoformat()
+    except ValueError:
+        return ''
+
+
+def merchant(name):
+    s=re.sub(r'^(?:SQ\s*\*|TST\s*\*|SP\s*\*|PAYPAL\s*\*)','',str(name or ''),flags=re.I)
+    return sdc_paid_receipts.merchant_key(s)
+
+
+def card(value):
+    s=str(value or '').strip()
+    if re.fullmatch(r'\d{4}',s):return s
+    hit=re.search(r'(?:ending(?: in)?|last four|last 4|[x*•]{2,}|\[(?:Visa|American Express|Mastercard)\]\s*-)\s*[:*x• -]*(\d{4})(?!\d)',s,re.I)
+    return hit[1] if hit else ''
+
+
+def excluded(tx):
+    amount=cents(tx.get('amount'))
+    if tx.get('currency') and str(tx['currency']).upper() != 'USD':
+        return 'Review currency'
+    if tx.get('direction_unknown'):
+        return 'Review debit or credit'
+    if tx.get('exclude_from_expenses') or re.search(r'\b(?:card payment|payment (?:thank you|received)|autopay payment|balance transfer|transfer between accounts)\b',
+                                                     str(tx.get('vendor',''))+' '+str(tx.get('category','')),re.I):
+        return 'Payment or transfer'
+    if amount is not None and amount<0:return 'Credit or deposit'
+    if tx.get('po_number'):return 'PO reference · review purchasing record'
+    return ''
+
+
+def csv_rows(text, convention=''):
+    try:
+        reader=csv.DictReader(StringIO(text.lstrip('\ufeff')))
+        names={s.strip().casefold():s for s in reader.fieldnames or []}
+        def col(*options):return next((names[k] for k in options if k in names),None)
+        when=col('date','transaction date','posting date','posted date','trans date')
+        vendor=col('vendor','merchant','description','payee','transaction description')
+        amount=col('amount','transaction amount');debit=col('debit','debits','withdrawal','charge','charges')
+        credit=col('credit','credits','deposit','deposits')
+        if not when or not vendor or not (amount or debit or credit):return []
+        result=[]
+        for r in reader:
+            if not any(str(x or '').strip() for x in r.values()):
+                continue
+            if len(result) >= 1500:
+                from fastapi import HTTPException
+                raise HTTPException(422, 'Split statements with more than 1,500 transactions before importing.')
+            description = str(r.get(vendor) or '').strip()[:240]
+            trx_type = str(r.get(col('type','transaction type','debit/credit')) or '').strip().casefold()
+            debit_value, credit_value = cents(r.get(debit)), cents(r.get(credit))
+            v = cents(r.get(amount))
+            unknown = False
+            if debit_value and credit_value:
+                unknown = True
+            elif debit_value is not None and not credit_value:
+                v = abs(debit_value)
+            elif credit_value is not None:
+                v = -abs(credit_value)
+            elif v is not None:
+                if trx_type in ('purchase','sale','debit','charge','withdrawal','fee'):
+                    v = abs(v)
+                elif trx_type in ('credit','deposit','return','refund','payment'):
+                    v = -abs(v)
+                elif convention == 'negative_purchases':
+                    v = -v
+                elif convention != 'positive_purchases' and 'appears on your statement as' not in names:
+                    unknown = True
+            result.append(dict(date=day(r.get(when)),vendor=description,amount=None if v is None else format(Decimal(v)/100,'.2f'),
+                               direction_unknown=unknown, currency=str(r.get(col('currency','currency code')) or '').strip().upper()[:6],
+                               exclude_from_expenses=trx_type in ('payment','transfer'),
+                               receipt_number=str(r.get(col('receipt number','receipt #','receipt')) or '')[:100],
+                               card_last4=card(r.get(col('card last4','card last 4','card last four','last 4','card'))),
+                               po_number=str(r.get(col('purchase order','po','po number')) or '')[:100]))
+        return result
+    except (csv.Error,ValueError,TypeError):
+        return []
+
+
+DATE_FIELD = r'(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2}(?:\d{2})?)?)'
+FULL_DATE = r'(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2}(?:\d{2})?|[A-Za-z]{3,9} \d{1,2},? \d{4})'
+PRINTED_ROW = re.compile(r'^\s*('+DATE_FIELD+r')\s+(?:('+DATE_FIELD+r')\s+)?(.{2,200}?)\s{2,}(\(?-?\$?[\d,]+\.\d{2}\)?)(?:\s+(CR|DR))?\s*$',re.I)
+
+
+def printed_rows(text):
+    """Use printed section headings and statement dates to interpret PDF columns."""
+    period=re.search(r'(?im)(?:statement period|billing period|opening/closing date)\s*[: ]*('+FULL_DATE+r')\s*(?:-|–|to|through)\s*('+FULL_DATE+r')',text)
+    span=[day(x) for x in period.groups()] if period else []
+    credit_card=bool(re.search(r'\b(?:credit card statement|credit limit|minimum payment due)\b',text,re.I))
+    direction=''
+    rows=[]
+    for line in text.splitlines():
+        normalized=' '.join(line.casefold().split()).strip(':')
+        if normalized in ('payments and credits','deposits and credits','deposits','credits','payments received','payments'):
+            direction='credit'
+        elif normalized in ('purchases','new charges','withdrawals','withdrawals and debits','electronic withdrawals','debits','fees charged'):
+            direction='debit'
+        elif normalized in ('account activity','transaction details','transactions','transaction activity'):
+            direction=''
+        match=PRINTED_ROW.fullmatch(line)
+        if not match:
+            continue
+        raw_date, _, vendor, printed_amount, marker=match.groups()
+        vendor=vendor.strip()
+        if re.search(r'\b(?:opening|closing|previous|ending|beginning|available) balance\b|^total\b',vendor,re.I):
+            continue
+        amount=cents(printed_amount)
+        if amount is None:
+            continue
+        when=day(raw_date)
+        if not when and len(span)==2 and all(span) and raw_date.count('/')==1:
+            years={span[0][:4],span[1][:4]}
+            eligible=[d for year in years if (d:=day(raw_date+'/'+year)) and span[0]<=d<=span[1]]
+            when=eligible[0] if len(eligible)==1 else ''
+        if marker:
+            amount=abs(amount) if marker.upper()=='DR' else -abs(amount)
+        elif direction:
+            amount=abs(amount) if direction=='debit' else -abs(amount)
+        po=re.search(r'\b(?:PO|purchase order)\s*#?[: -]*([A-Z0-9-]*\d[A-Z0-9-]*)\b',vendor,re.I)
+        rows.append(dict(date=when,vendor=vendor,amount=format(Decimal(amount)/100,'.2f'),
+                         direction_unknown=not (direction or marker or credit_card),po_number=po[1] if po else ''))
+        if len(rows)>1500:
+            from fastapi import HTTPException
+            raise HTTPException(422,'Split statements with more than 1,500 transactions before importing.')
+    return rows
+
+
+def extract(name,raw,convention=''):
+    suffix=Path(name).suffix.lower()
+    if suffix in ('.csv','.txt'):
+        try:text=raw.decode('utf-8-sig')
+        except UnicodeDecodeError:text=raw.decode('cp1252',errors='replace')
+        rows=csv_rows(text,convention)
+        if rows:return rows
+    elif suffix=='.pdf':
+        from pypdf import PdfReader
+        try:text='\n'.join((p.extract_text(extraction_mode='layout') or '')[:64000] for p in PdfReader(BytesIO(raw)).pages[:60])
+        except Exception:return []
+    else:return []
+    return printed_rows(text)
+
+
+def compatible(tx, receipt):
+    if cents(tx.get('amount')) is None or cents(tx.get('amount'))!=cents(receipt.get('amount')) or cents(tx.get('amount'))<=0:
+        return False
+    v=merchant(tx.get('vendor'))
+    receipt_names={merchant(s) for s in re.split(r'\s+d\.?b\.?a\.?\s+',str(receipt.get('vendor') or ''),flags=re.I)}
+    tx_names={merchant(s) for s in re.split(r'\s+d\.?b\.?a\.?\s+',str(tx.get('vendor') or ''),flags=re.I)}
+    if not v or not ((tx_names & receipt_names) - {''}):return False
+    d1,d2=day(tx.get('date')),day(receipt.get('date'))
+    if not d1 or not d2:return False
+    a,b=card(tx.get('card_last4')),card(receipt.get('card_last4'))
+    n,m=[str(t.get('receipt_number') or '').strip().casefold() for t in (tx,receipt)]
+    if a and b and a!=b or n and m and n!=m:return False
+    delta=abs((date.fromisoformat(d1)-date.fromisoformat(d2)).days)
+    return delta<=5 and bool(a and a==b or n and n==m or delta==0)
+
+
+def sdc_report(req, ident):
+    from fastapi import HTTPException
+    from app.routers import document_vault as vault
+    from app.services import sdc_mail_intake as mail, sdc_spending as spending
+    spending.guard(req)
+    with vault._lock:
+        folder,idx=vault.paths(req,'sdc')
+        docs=vault.read(idx)
+    statements=[r for r in docs if r.get('document_type')=='statement' and r.get('library_scope','accounting')=='accounting']
+    target=next((r for r in statements if r['id']==ident),None)
+    if not target:raise HTTPException(404,'Statement unavailable')
+    expenses=spending.overview(req,period='all')['items']
+    receipts={}
+    for doc in docs:
+        if doc.get('document_type')!='receipt' or doc.get('library_scope','accounting')!='accounting':continue
+        f=doc.get('extracted') or {}
+        if f.get('currency') and str(f['currency']).upper()!='USD':
+            continue
+        receipts['doc:'+doc['id']]=dict(vendor=doc.get('vendor') or f.get('vendor'),date=doc.get('document_date') or f.get('document_date'),
+            amount=f.get('amount'),receipt_number=doc.get('document_number'),card_last4=card(f.get('card_last4')),
+            target='document' if doc.get('attachment') else 'document_entry',id=doc['id'],label=doc.get('original_filename') or 'Saved receipt')
+    with mail.database(req) as db:
+        mail.sdc_paid_receipts.refresh_pending(req,db)
+        for row in db.execute("SELECT id,subject,body,fields,state,record_id FROM tickets WHERE kind='Expense receipt' AND state!='Supporting copy'"):
+
+            f=json.loads(row['fields'])
+            key='atlas:'+row['id']
+            for exp in expenses:
+                if row['record_id'] and row['state'] in ('Linked expense','Filed') and row['record_id'] in (exp['id'],exp['record_id']):
+                    doc_id=next((link['document_id'] for link in exp.get('document_links',[]) if 'doc:'+link['document_id'] in receipts),'')
+                    key='doc:'+doc_id if doc_id else 'expense:'+exp['id']
+                    break
+            receipts[key]=dict(vendor=f.get('vendor'),date=f.get('date'),amount=f.get('amount'),receipt_number=f.get('reference'),
+                               card_last4=card(row['body']),target='atlas',id=row['id'],label=row['subject'])
+    saved={};used=set()
+    for exp in expenses:
+        for link in exp.get('document_links',[]):
+            line=link.get('document_line_id')
+            if line:
+                saved[(link['document_id'],line)]=exp
+                used.update('doc:'+x['document_id'] for x in exp['document_links'] if 'doc:'+x['document_id'] in receipts)
+                used.add('expense:'+exp['id'])
+    by_amount=defaultdict(list)
+    for key,r in receipts.items():
+        if key not in used:by_amount[cents(r.get('amount'))].append((key,r))
+    candidates={};claims=Counter();seen=set();shown=[]
+    for st in [target]+[s for s in statements if s['id']!=ident]:
+        digest=st.get('statement_digest') or st['id']
+        if digest in seen:continue
+        seen.add(digest)
+        lines=(st.get('extracted') or {}).get('transactions') or []
+        if not lines and st.get('attachment') and Path(st['attachment']).name==st['attachment']:
+            file=folder/'attachments'/st['attachment']
+            if file.exists():lines=extract(st.get('original_filename',''),file.read_bytes())
+        for i,tx in enumerate(lines[:1500]):
+            if not isinstance(tx,dict):continue
+            line_id=str(tx.get('line_id') or i+1)
+            key=(st['id'],line_id)
+            opts=[] if excluded(tx) or saved.get(key) else [k for k,r in by_amount[cents(tx.get('amount'))] if compatible(tx,r)]
+            candidates[key]=opts;claims.update(set(opts))
+            if st['id']==ident:shown.append((key,tx))
+    result=[]
+    for key,tx in shown:
+        opts=candidates[key];match=None
+        status=excluded(tx)
+        if not status:
+            if key in saved:
+                exp=saved[key]
+                has_receipt = 'expense:'+exp['id'] in receipts or any('doc:'+l['document_id'] in receipts for l in exp.get('document_links',[]))
+                status='Receipt matched' if has_receipt else 'Expense recorded · receipt missing'
+                match=dict(target='expense',id=exp['id'],label=exp['vendor'])
+            elif len(opts)==1 and claims[opts[0]]==1:
+                match=receipts[opts[0]];status='Receipt matched'
+            elif opts:status='Possible receipts · review'
+            elif not day(tx.get('date')) or cents(tx.get('amount')) is None or not merchant(tx.get('vendor')):status='Review statement line'
+            else:
+                known=[e for e in expenses if compatible(tx,dict(e,receipt_number=e.get('reference')))]
+                status='Expense recorded · receipt missing' if known else 'Missing receipt'
+                if len(known)==1:match=dict(target='expense',id=known[0]['id'],label=known[0]['vendor'])
+        result.append(dict(line=key[1],date=tx.get('date'),vendor=tx.get('vendor'),amount=tx.get('amount'),status=status,
+                           source={k:match[k] for k in ('target','id','label')} if match else None))
+    return dict(items=result,counts=dict(Counter(r['status'] for r in result)))
+
+
+def pending_pds_receipts(req, statements):
+    """Relate paid Moses intake to an open line while the original awaits filing."""
+    from app.services import pds_center_access
+    if not pds_center_access.unlocked(req):
+        return []
+    from app.routers import pds_moses_center as center
+    by_amount = defaultdict(list)
+    with center.database(req) as db:
+        drafts = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='expense_drafts' AND type='table'").fetchone():
+            drafts = {ident:json.loads(data) for ident,data in db.execute('SELECT case_id,data FROM expense_drafts')}
+        for ident,data in db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.kind')='Expense receipt'
+                                      AND json_extract(data,'$.state')='Review'"""):
+            row=json.loads(data)
+            receipt={**(row.get('expense_review') or {}),**drafts.get(ident,{})}
+            if receipt.get('payment_evidence')=='Payment shown':
+                by_amount[cents(receipt.get('amount'))].append((ident,receipt))
+    candidates=[]
+    claims=Counter()
+    for st in statements:
+        if st.get('deleted_at'):
+            continue
+        for i,tx in enumerate(st.get('transactions') or []):
+            if excluded(tx) or tx.get('matched_receipt_id') or tx.get('receipt_link_suppressed'):
+                continue
+            options=[ident for ident,receipt in by_amount.get(cents(tx.get('amount')),[]) if compatible(tx,receipt)]
+            claims.update(options)
+            if len(options)==1:
+                candidates.append((st['id'],i,options[0]))
+    return [dict(statement_id=st,index=i,case_id=ident) for st,i,ident in candidates if claims[ident]==1]
+
+
+REVIEW_QUESTION=re.compile(
+    r"(?:please )?(?:(?:show(?: me)?|review|check|open|reconcile) (?:the |our |my )?(?:latest |last |most recent )?"
+    r"(?:(?:bank|card|credit card) )?statement(?: (?:charges|receipts|matches))?|(?:show(?: me)? |which |any |are there (?:any )?)?"
+    r"(?:missing receipts|receipts (?:are |am i |are we )?missing)(?: (?:on|from|for) (?:my |our |the )?(?:last |latest )?statement)?)",re.I)
+
+
+def chat_report(req, workspace):
+    if workspace=='sdc':
+        from app.routers import document_vault as vault
+        docs=vault.listing('sdc',req,'statement','accounting')['items']
+        if not docs:
+            return dict(workspace='sdc',read_only=True,matches=[],answer='Upload a statement to see which charges have receipts.',navigation=[
+                dict(target='sdc_statement_upload',label='Upload statement')])
+        st=max(docs,key=lambda d:d.get('created_at') or '')
+        report=sdc_report(req,st['id'])
+        summary=', '.join(f'{v} {k.lower()}' for k,v in report['counts'].items()) or 'no transaction rows read'
+        name=st.get('original_filename') or st.get('vendor') or 'Latest upload'
+        return dict(workspace='sdc',read_only=True,matches=[],answer=f'{name} · {summary}.',navigation=[
+            dict(target='sdc_statement',label='Review statement charges',statement_id=st['id'])])
+    from app.routers import accounting
+    accounting.require_office(req,pin=False)
+    answer='Open Accounting to review statement charges and receipt matches.'
+    if accounting.access(req)['unlocked']:
+        rows=[s for s in accounting.read(accounting.paths(req),'statements') if not s.get('deleted_at')]
+        if rows:
+            st=max(rows,key=lambda r:r.get('created_at') or '')
+            lines=st.get('transactions') or []
+            linked=sum(bool(t.get('matched_receipt_id')) for t in lines)
+            answer=f"{st.get('issuer') or 'Latest statement'} · {len(lines)} transactions, {linked} filed receipts linked. Open the statement to review outstanding charges."
+        else:
+            answer='Upload your first statement in Accounting to review its charges against receipts.'
+    return dict(workspace='pds',read_only=True,matches=[],answer=answer,navigation=[
+        dict(target='pds_statements',label='Open statements in Accounting')])

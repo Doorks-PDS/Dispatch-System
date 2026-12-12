@@ -15,3 +15,9 @@
 
 .atlas-mail-comparison:not(:empty){border-left:4px solid #b17b25;background:#fff7e6;padding:.7rem .9rem;border-radius:.45rem}
 .atlas-mail-comparison p{margin:.45rem 0}.atlas-mail-comparison label{display:block;margin-top:.65rem}
+
+.atlas-mail-actions a.btn,.atlas-statement-line a.btn{text-decoration:none}
+.atlas-statement-lines{display:grid;gap:.65rem}
+.atlas-statement-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem .8rem;padding:.8rem;border:1px solid #d6e0da;border-radius:.65rem;align-items:center}
+.atlas-statement-line>strong{overflow-wrap:anywhere}
+.atlas-statement-status{color:#764d18}.atlas-statement-matched{color:#24603d}
