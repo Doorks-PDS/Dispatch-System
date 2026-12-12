@@ -43,7 +43,7 @@ def queue_items(request):
                 for change in job.get("status_history") or []:
                     if isinstance(change, dict) and change.get("from") not in {"Dispatch","New","Sales Lead","Parts on Order"} and change.get("to") in {"Dispatch","New","Sales Lead","Parts on Order"}:
                         entered = change.get("changed_at") or entered
-            rows.append(dict(age_days=queue_age(entered, current_day), bucket=bucket, created_at=job.get("created_at"), id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
+            rows.append(dict(age_days=queue_age(entered, current_day), open_since=entered, bucket=bucket, created_at=job.get("created_at"), id=job["id"], kind=job.get("kind","dispatch"), title=job.get("customer") or "Unnamed customer",
                              number=job.get("job_number", ""), address=job.get("address", ""),
                              contact=job.get("contact") or job.get("contact_name") or "", description=(job.get("description") or job.get("job_notes") or "")[:500],
                              status=job.get("status"), estimate=job.get("estimate_number") or job.get("sent_quote_number") or "",

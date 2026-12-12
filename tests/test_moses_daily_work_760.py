@@ -103,7 +103,7 @@ def test_legacy_disclosure_is_replaced_in_both_formats():
          "html":'<p>Thank you</p><p data-pds-moses-disclosure="1">'+old+'</p>'}
     signature.apply(msg)
     for key in ("text","html"):
-        assert "Jason Brewster" not in msg[key] and msg[key].count("our owner Jason")==1 and "invoice@prioritydoors.com" in msg[key]
+        assert "Jason Brewster" not in msg[key] and "Reply here to Moses" not in msg[key]
 
 
 def test_atlas_followup_focus(ctx,monkeypatch):

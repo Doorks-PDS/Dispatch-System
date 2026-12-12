@@ -150,3 +150,8 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 @media(min-width:1025px){
   html:not(.pds-secondary) body[data-platform=pds]:not(.second-active)>.overlay[data-workspace-drawer]:not(:has(.document-editor-expanded,.billing-editor)){left:var(--pds-sidebar-right,0px)}
 }
+
+.moses-routing-picker {position:relative;max-width:23rem;min-width:0}
+.moses-routing-picker .moses-case-actions:not(:empty) {max-height:12rem;overflow-y:auto;overscroll-behavior:contain;display:grid;justify-items:stretch}
+.moses-routing-picker .moses-case-actions .btn {text-align:left}
+.moses-date-flag {padding:.45rem .65rem;color:#764007;background:#fff1ce;border-radius:.45rem}

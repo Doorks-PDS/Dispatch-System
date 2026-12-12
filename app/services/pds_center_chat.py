@@ -17,7 +17,7 @@ OPEN = re.compile(r"^(?:please )?(?:open|review|show(?: me)?|check) (?:the )?(fi
 ACTIONS = {
     "assign": (r"assign (?:this|that|the selected)(?: inquiry| message| one)? to me", "Save review"),
     "route": (r"approve (?:the |its |this )?(?:suggested )?routing", "Approve routing"),
-    "reply": (r"(?:prepare|draft) (?:a |the )?reply(?: (?:for|to) (?:this|that|the selected)(?: inquiry| message| one)?)?", "Draft reply"),
+    "reply": (r"(?:(?:prepare|draft) (?:a |the )?(?:quick )?reply|quick reply)(?: (?:for|to) (?:this|that|the selected)(?: inquiry| message| one)?)?", "Draft reply"),
 }
 LOOKUP = re.compile(r'^(?:please )?(?:search|find|look up) (?:in )?(?:the )?(?:moses cent(?:er|re)|inbox|inquiries)(?: for)?\s+(.+)$',re.I)
 UPDATE = re.compile(r"^(?:set|update) (?:this inquiry.s |the )?(jobsite address|site contact|customer name|requested work)(?: to|:)\s+(.{1,600})$",re.I)
@@ -162,7 +162,9 @@ def handle(request,payload):
                 return {"workspace":"pds","read_only":True,"answer":"That inquiry is no longer available. Search Moses Center again."}
             result=detail(row)
             if NEXT_STEP.fullmatch(text):
-                if row.get('routing_pending'):
+                if row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry'):
+                    result['answer']='Use Quick reply to review matching tickets and prepare a response.'
+                elif row.get('routing_pending'):
                     result['answer']='Review the suggested routing to '+center.destination(row.get('suggested_kind') or row['kind'])+' first.'
                 elif row.get('next_step'):
                     result['answer']=row['next_step']+'.'
@@ -222,6 +224,8 @@ def handle(request,payload):
                 state.pop("pending_job",None)
             if thread and not result.get("task_choices"):
                 result["task_choices"]=[{"label":"Show source details","text":"Show its source"},{"label":"Find related job","text":"Find the related job"}]
+                if row['state']=='Review' and row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry'):
+                    result['task_choices'].append({'label':'Quick reply','text':'Draft a quick reply'})
                 if row["state"]=="Review" and row.get("routing_pending"):
                     result["task_choices"].append({"label":"Approve routing","text":"Approve the suggested routing"})
                 elif row["state"]=="Review" and not row.get("reply_id") and row["kind"]!="Spam":

@@ -38,8 +38,7 @@
   function destinations(){return [...document.querySelectorAll('#pdsSidebar button.navbtn[id]')].filter(b=>b.getClientRects().length&&!b.disabled&&!/calendar|logout|platform/i.test(b.id));}
   function build(){
     menu.replaceChildren();
-    if(document.querySelector('.pds-office-month'))menu.append(button('Open Work',()=>{hide();document.querySelector('.pds-expand-work')?.focus();}));
-    menu.append(button('New Intake',()=>navigate('intake','New Intake')));
+    menu.append(button('New Intake',()=>navigate('intake','New Intake')),button('Open Work',()=>navigate('open-work','Open Work')));
     if(reference)menu.append(button(reference.getAttribute('aria-label'),()=>{
       hide();
       if(reference.hidden){
@@ -54,17 +53,18 @@
     }
   }
   function navigate(id,label){
-    if(!allowed || (id!=='intake' && !destinations().some(b=>b.id===id)))return;
+    if(!allowed || (!['intake','open-work'].includes(id) && !destinations().some(b=>b.id===id)))return;
     selector=id;heading.textContent=label;menu.hidden=true;show();
     if(!frame){frame=elem('iframe');frame.id='pdsSecondFrame';frame.title='Secondary PDS workspace';frame.src='/ui?pds-panel=1';root.append(frame);}
     const target=frame;let retries=0;
     function route(){
       if(frame!==target||selector!==id)return;
       const doc=target.contentDocument,nav=doc?.getElementById(id);
-      if(id==='intake' && target.contentWindow.openPdsToolsIntake?.(()=>{
-        document.querySelector('.cal-grid')?.dispatchEvent(new Event('pds-visit-saved'));
+      const launch=id==='intake'?target.contentWindow.openPdsToolsIntake:id==='open-work'?target.contentWindow.openPdsToolsWork:null;
+      if(launch?.(()=>{
+        document.querySelector('.cal-grid,[data-weekly-dispatch]')?.dispatchEvent(new Event('pds-visit-saved'));
       }))return;
-      if(id==='intake'||!doc||!nav||!target.contentWindow.MosesOffice613?.canUseOfficePanel()){
+      if(['intake','open-work'].includes(id)||!doc||!nav||!target.contentWindow.MosesOffice613?.canUseOfficePanel()){
         if(++retries<160)setTimeout(route,125);else{heading.textContent='Unable to open workspace';menu.hidden=false;build();}return;
       }
       nav.click();

@@ -188,11 +188,16 @@ window.PdsCalendarRail = (() => {
         if(!(row.task?.repeat_months || row.task?.repeat_days))actions.append(button('Schedule',()=>picker(row),'pds-rail-action'));
       }
       const age=el('small',Number.isInteger(row.age_days)?row.age_days+(row.age_days===1?' day':' days'):'Age unknown','pds-open-age');
-      age.title='Calendar days in Open Work';item.append(age);
+      age.title='Calendar days in Open Work';
+      if(row.kind!=='task' && row.open_since && Number.isInteger(row.age_days)){
+        const day=new Date(row.open_since.length===10?row.open_since+'T12:00:00-08:00':row.open_since);
+        if(Number.isFinite(day.getTime()))age.append(' · '+day.toLocaleDateString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric'}));
+      }
+      const footer=el('div','','pds-work-footer');footer.append(age);
       if(row.kind!=='task'){
         const read=quickRead(item,row);
-        actions.append(read.toggle);item.append(actions,read.box);
-      }else item.append(actions);
+        footer.append(read.toggle);item.append(actions,footer,read.box);
+      }else item.append(actions,footer);
       if(item.draggable){
         item.ondragstart=e=>{if(saving){e.preventDefault();return;}dragging=row;e.dataTransfer.setData('text/plain',row.id);e.dataTransfer.effectAllowed='move';};
         item.ondragend=()=>{dragging=null;host.querySelectorAll('.pds-drop-day').forEach(n=>n.classList.remove('pds-drop-day'));};

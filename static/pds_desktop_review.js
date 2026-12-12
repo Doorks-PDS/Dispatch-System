@@ -69,7 +69,7 @@ window.PdsDesktopReview = (() => {
     const status=node('select','','input');
     for(const text of ['All statuses','Unpaid','Partially paid','Paid','Balance unavailable','Voided'])status.add(new Option(text,text));
     field('Bill status',status);
-    search.parentElement.after(filters,sync,billList,summary);
+    summary.classList.add('pds-po-count');search.parentElement.after(filters,billList,summary);
     let qbBills=[],company='',synced='',error='',userSelectedSource=false;
     fetchJSON('/accounting-ledger/pds/desktop-supplier-bills').then(data=>{
       qbBills=data.items;synced=data.synced;company=data.scope;
@@ -128,6 +128,7 @@ window.PdsDesktopReview = (() => {
         const disclosure=node('details'),needle=search.value.trim().toLowerCase();
         const visible=periodBills.filter(b=>[b.supplier,b.bill_number,b.payment_status].join(' ').toLowerCase().includes(needle));
         disclosure.append(node('summary',(qb?'QuickBooks bills (':'Doorks bills (')+visible.length+')'));disclosure.open=Boolean(needle);
+        if(qb){sync.className='pds-bill-asof';disclosure.firstChild.append(' ',sync);}
         for(const b of visible)disclosure.append(action([b.supplier,b.bill_number,b.payment_status,b.balance!=null&&money(b.balance),b.desktopBill&&'QuickBooks balance'].filter(Boolean).join(' · '),()=>qb||b.desktopBill?inspect(b.desktopBill||b):openBill(b)));
         billList.append(disclosure);
       }

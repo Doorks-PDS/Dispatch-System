@@ -58,6 +58,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     if(activity)body.append(el('h3','Document history'));
     if(!fixedMode)body.append(nav);
     const metrics=el('div','','pds-tracker-metrics');body.append(metrics);
+    if(fixedMode==='invoice'&&!activity)metrics.classList.add('pds-ar-metrics');
     let amounts=[],billedTax=[],reportError='';
     if(fixedMode==='invoice' && !activity){
       try{const report=await fetchJSON('/pds-quickbooks/desktop/receivables-tax');amounts=report.invoices;billedTax=report.billed_tax;}
@@ -179,7 +180,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
       const invoices=new Map(linked.map(r=>[r.number,r]));
       const verifiedAmounts=new Map(amounts.filter(r=>r.calculation_verified).map(r=>[r.number,r]));
       function tile(label,value,members,measure='Balance due',field='balance'){
-        metrics.append(button(label+' · '+value,()=>window.PDSOfficePanels(label,panel=>{
+        const metric=button(label+' · '+value,()=>window.PDSOfficePanels(label,panel=>{
           const header=el('div','','pds-breakdown-heading');
           header.append(el('strong',String(value)),el('span',members.length+' '+(members.length===1?'entry':'entries')));
           panel.append(header);
@@ -222,7 +223,9 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             panel.append(card);
           }
           if(!members.length)panel.append(el('p','No matching documents.'));
-        })));
+        }));
+        if(metrics.classList.contains('pds-ar-metrics'))metric.replaceChildren(el('span',label),el('strong',String(value)));
+        metrics.append(metric);
       }
       if(fixedMode==='invoice' && !activity){
         const verified=open.filter(r=>r.balance!=null);

@@ -196,3 +196,7 @@
   padding:5px 10px;margin:0 0 9px;background:white;color:#345c49;
 }
 .pds-inquiry-link .pds-rail-count {margin:0;font-variant-numeric:tabular-nums}
+
+.pds-work-footer {display:flex;align-items:center;justify-content:space-between;gap:.45rem;margin-top:auto}
+.pds-work-footer button {margin-inline-start:auto}
+.pds-rail-controls:empty {display:none}

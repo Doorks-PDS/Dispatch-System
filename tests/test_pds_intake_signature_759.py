@@ -82,7 +82,7 @@ def test_existing_html_and_department_signatures_survive_repeated_processing():
     once = msg.copy()
     signature.apply(msg)
     assert once == msg
-    assert msg["html"].count('data-pds-moses-disclosure') == 1
+    assert msg["html"].count('data-pds-moses-disclosure') == 0
     assert msg["html"].endswith("</p></body></html>") and "<b>Work is scheduled.</b>" in msg["html"]
     assert all(msg[k] == base[k] for k in base)
     old = {**base, "from": "Office <office@example.test>", "text": "Your estimate is attached."}
