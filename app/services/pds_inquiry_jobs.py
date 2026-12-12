@@ -25,6 +25,10 @@ def matches(request, row):
     email = norm(parseaddr(row.get('contact') or row.get('original_sender') or row.get('sender') or '')[1])
     crm=getattr(request.app.state,'crm_store',None)
     customer_ids={c['customer_id'] for c in crm.list_contacts() if email and norm(c.get('email'))==email and c.get('customer_id')} if crm and email else set()
+    if (link:=row.get('directory_links',{}).get('customer_id')):
+        customer_ids.add(link)
+    from app.services.pds_center_intake import number_key
+    callback=number_key(row.get('phone')) if row.get('channel')=='Phone' else ''
     company=norm(row.get('customer'))
     company_words=set(re.findall(r'[a-z0-9]+',company))-{'llc','inc','the','company','hotel','resort','properties','management','and','group'}
     terms=set(re.findall(r'[a-z]{4,}',norm(row.get('subject'))+' '+norm(row.get('scope'))))-set(
@@ -55,10 +59,11 @@ def matches(request, row):
         else:
             same_email=email and email in (norm(job.get('site_contact_email')),norm(job.get('email')))
             same_customer=job.get('customer_id') in customer_ids or bool(company_words and company_words.issubset(re.findall(r'[a-z0-9]+',norm(job.get('customer')))))
-            if same_email or same_customer:
+            same_phone=bool(callback and callback in (number_key(job.get('phone')),number_key(job.get('site_contact_phone'))))
+            if same_email or same_phone or same_customer:
                 context=set(re.findall(r'[a-z]{4,}',norm(job.get('description'))+' '+norm(job.get('job_notes'))))
                 overlap=sorted((terms-company_words)&context)
-                score,reason=(1.5 if overlap else 1),('Contact email' if same_email else 'Customer record')
+                score,reason=(1.5 if overlap else 1),('Contact email' if same_email else 'Callback number' if same_phone else 'Customer record')
                 if overlap:reason+=' and scope ('+', '.join(overlap[:3])+')'
         if score:
             item = {k:job.get(k) or '' for k in ('id','job_number','customer','address','status','scheduled_date')}

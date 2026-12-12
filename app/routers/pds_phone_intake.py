@@ -122,6 +122,8 @@ def intake(payload: IntakeCall, request: Request, authorization: str = Header(de
     same_request = original == digest if original else all(str(job.get(k) or "") == v for k, v in fields.items())
     if not same_request:
         raise HTTPException(409, "A different intake already exists for this call. Transfer to the office for changes.")
+    from app.routers.pds_moses_center import phone_case
+    phone_case(request,key,fields,job)
     return {"saved":True, "reference":job["job_number"], "kind":job["kind"], "appointment_confirmed":False}
 
 
@@ -190,6 +192,8 @@ def leave_message(payload: MessageCall, request: Request, authorization: str = H
         else:
             rows[ident] = {**fields, "id":ident, "created_at":datetime.now(timezone.utc).isoformat(), "handled":False}
             atomic_json(path, rows)
+    from app.routers.pds_moses_center import phone_case
+    phone_case(request,'pds-phone-message-'+ident,fields)
     return {"saved":True, "kind":fields["kind"]}
 
 
@@ -202,16 +206,31 @@ def practice_message(payload: MessageCall, authorization: str = Header(default="
 def handle_message(message_id: str, request: Request):
     from app.routers.pds_customer_portal import office
     office(request)
+    # Follow the same case-then-message lock order as office review and recover on retry.
+    from app.routers import pds_moses_center as center
+    with center.database(request) as db:
+        db.execute('BEGIN IMMEDIATE')
+        found=db.execute('SELECT data FROM cases WHERE source=?',('pds-phone-message-'+message_id,)).fetchone()
+        mark_message(request,message_id,True)
+        if found:
+            row=json.loads(found[0])
+            if row['state']=='Review':
+                row.update(state='Resolved',version=row['version']+1)
+                row['history'].append(dict(at=center.now(),actor=request.state.auth_user['id'],action='Handled in Phone intake'))
+                db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),row['id']))
+    return {"handled":True}
+
+
+def mark_message(request,message_id,handled):
     path = message_path(request)
     with catalog_lock(path):
         rows = read_messages(path)
         if message_id not in rows:
             raise HTTPException(404, "Message not found")
-        if not rows[message_id].get("handled"):
-            rows[message_id].update(handled=True, handled_at=datetime.now(timezone.utc).isoformat(),
-                                    handled_by=request.state.auth_user["id"])
+        if bool(rows[message_id].get('handled'))!=handled:
+            rows[message_id].update(handled=handled, handled_at=datetime.now(timezone.utc).isoformat(),
+                                    handled_by=request.state.auth_user["id"] if handled else '')
             atomic_json(path, rows)
-    return {"handled":True}
 
 
 @router.get("/status")

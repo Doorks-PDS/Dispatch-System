@@ -205,7 +205,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
                 if(field!=='tax')fact('Sales tax',currency(Number(saved.tax)));
               }
               if(field!=='balance')fact('Balance due',r.balance==null?'Awaiting sync':currency(Number(r.balance)));
-              fact('QuickBooks invoice',r.qb_number);fact('Status',r.status);fact('Due date',r.due);
+              fact('QuickBooks invoice',r.qb_number);if(r.po_number)fact('Customer PO',r.po_number);if(r.terms)fact('Terms',r.terms);fact('Status',r.status);fact('Due date',r.due);
             }else{
               fact('Remaining',r.outstanding);fact('Ordered',r.ordered);fact('Received',r.received);fact('QuickBooks PO',r.reference);
             }
@@ -289,6 +289,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         actions.prepend(button('Details & history',()=>window.PDSOfficePanels(r.desktop?'QuickBooks #'+r.qb_number:r.number,host=>{
           host.append(el('h3',r.customer),el('p',r.status+' · '+(r.due?'Due '+r.due:'No due date recorded')));
           showDue(host,r);
+          if(r.desktop&&(r.po_number||r.terms))host.append(el('p',[r.po_number&&'Customer PO · '+r.po_number,r.terms&&'Terms · '+r.terms].filter(Boolean).join(' · ')));
           if(data.connected)host.append(billingLink(r));
           if(r.to.length)host.append(el('p','To '+r.to.join(', ')+(r.cc.length?' · CC '+r.cc.join(', '):'')));
           if(r.sent)host.append(el('p','Invoice emailed · '+r.sent));

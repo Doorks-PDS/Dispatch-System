@@ -177,6 +177,7 @@ def advance(request, task, message, confirm):
         edit = re.match(r'^(?:(?:please|actually)[, ]+)?(?:(?:change|set|replace|update|add)\s+(?:the )?)?(to|recipient|cc|copy|subject|body|message)\s*(?::\s*|\s+to\s+|\s+)(.+)$', message, re.I)
         if correction:
             pending = correction
+            if correction.get("cc")=="":f["cc_reviewed"]=True
         elif extra_cc:
             pending = {'cc':extra_cc[1], 'append_cc':True}
         elif edit:
@@ -221,7 +222,7 @@ def advance(request, task, message, confirm):
         f.pop('await_file',None)
     subject = f.get('subject') or ('Request for quotation' + (' – '+f['topic'][:115] if f.get('topic') else '') if f.get('rfq') else 'Message from Priority Door Systems')
     row = mail.save(request, ident, mail.Draft(version=task.get('mail_version',0), to=';'.join(f.get('to',[])),
-                    cc=';'.join(f.get('cc',[])), subject=subject, body=f.get('body',''), attachment_ids=f.get('files',[])))
+                    cc=';'.join(f.get('cc',[])), subject=subject, body=f.get('body',''), attachment_ids=f.get('files',[])),cc_reviewed=f.get('cc_reviewed',False))
     task['mail_version'] = row['version']
     for key in ('to','cc'):
         if f.get(key+'_issues') or key=='to' and not row['to']:

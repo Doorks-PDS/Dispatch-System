@@ -49,6 +49,12 @@ def inquiry_brief(row):
     lines=[f"{kind} · {place}", row.get('request_excerpt') or row['subject']]
     refs=[label+' '+str(row[key]) for label,key in [('PO','po_number'),('Invoice','bill_number'),('Order','vendor_order_number'),('Tracking','tracking'),('Amount','amount')] if row.get(key)]
     if refs:lines.append(' · '.join(refs))
+    if row.get('channel')=='Phone':lines.append('Phone intake · '+(row.get('site_contact') or 'Caller')+' · '+(row.get('phone') or 'Callback unavailable'))
+    if row.get('triage'):lines.append(row['triage']['level']+' · '+row['triage']['reason'])
+    receipt=row.get('expense_review') or {}
+    if kind=='Expense receipt' and receipt:
+        lines.append(' · '.join(filter(None,[receipt.get('vendor'),receipt.get('category'),('$'+receipt['amount']) if receipt.get('amount') else '',receipt.get('payment_evidence')])))
+    for label,value in (row.get('bid_facts') or {}).items():lines.append(label+' · '+value)
     if row.get('requested_documents'):lines.append('Requested paperwork · '+' and '.join(row['requested_documents']))
     order=row.get('work_order_review') or {}
     for key,label in [('account','Issued by'),('site','Service location'),('address','Jobsite'),('nte','Source NTE · $'),('requested_nte','Requested increase · $'),('priority','Priority')]:
@@ -82,6 +88,8 @@ def inquiry_brief(row):
 
 
 QUEUE_KINDS = {
+    'phone tickets': (), 'urgent calls': (), 'urgent inquiries': (),
+    'expense receipts': ('Expense receipt',), 'expenses': ('Expense receipt',),
     'will-call pickups': ('Will-call pickup',), 'pickup notices': ('Will-call pickup',),
     'shipping updates': ('Shipment','Order confirmation','Will-call pickup'),
     'document requests': ('Document request',), 'customer pos': ('Customer purchase order',), 'supplier bills': ('Supplier bill',),
@@ -236,7 +244,9 @@ def handle(request,payload):
             if VISIT_COST.fullmatch(text):
                 result['answer']=visit_answer(row)
             if NEXT_STEP.fullmatch(text):
-                if row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry','Document request'):
+                if row.get('channel')=='Phone' and row.get('phone'):
+                    result['answer']='Call '+row['phone']+' to follow up. '+(row.get('next_step') or 'Review the caller’s request in Moses Center.')
+                elif row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry','Document request'):
                     result['answer']='Use Quick reply to review the requested paperwork.' if row['kind']=='Document request' else 'Use Quick reply to review matching tickets and prepare a response.'
                 elif row.get('routing_pending'):
                     result['answer']='Review the suggested routing to '+center.destination(row.get('suggested_kind') or row['kind'])+' first.'
@@ -298,19 +308,23 @@ def handle(request,payload):
                 state.pop("pending_job",None)
             if thread and not result.get("task_choices"):
                 result["task_choices"]=[{"label":"Quick rundown","text":"Give me a quick rundown"},{"label":"Show source details","text":"Show its source"},{"label":"Find related job","text":"Find the related job"}]
-                if row['state']=='Review' and row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry','Document request'):
+                if row.get('channel')!='Phone' and row['state']=='Review' and row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry','Document request'):
                     result['task_choices'].append({'label':'Quick reply','text':'Draft a quick reply'})
                 if row["state"]=="Review" and row.get("routing_pending"):
                     result["task_choices"].append({"label":"Approve routing","text":"Approve the suggested routing"})
                 elif row["state"]=="Review" and not row.get("reply_id") and row["kind"]!="Spam":
                     if row.get("next_step"):
                         result["task_choices"].append({"label":"Review next step","text":"What's ready for this inquiry?"})
-                    result["task_choices"].append({"label":"Draft reply","text":"Draft a reply for this inquiry"})
+                    if row.get('channel')!='Phone' or '@' in row.get('contact',''):result["task_choices"].append({"label":"Draft reply","text":"Draft a reply for this inquiry"})
         else:
             query=LOOKUP.fullmatch(text.strip(" .?!"))
             if queue:
-                kinds=QUEUE_KINDS[queue[1].casefold()]
-                items=[r for r in rows if r['state']=='Review' and (r.get('suggested_kind') or r['kind']) in kinds]
+                name=queue[1].casefold()
+                kinds=QUEUE_KINDS[name]
+                items=[r for r in rows if r['state']=='Review']
+                if name in ('phone tickets','urgent calls'):items=[r for r in items if r.get('channel')=='Phone']
+                if name in ('urgent inquiries','urgent calls'):items=[r for r in items if (r.get('triage') or {}).get('level') in ('Immediate review','Priority callback','Clarify urgency')]
+                if kinds:items=[r for r in items if (r.get('suggested_kind') or r['kind']) in kinds]
                 title=f"{queue[1].capitalize()} awaiting review · {len(items)}"
             elif query:
                 words=query[1].strip(' "').casefold().split()

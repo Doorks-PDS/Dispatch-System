@@ -492,3 +492,47 @@ async def extract_receipt(request: Request, file: UploadFile = File(...), x_api_
     if isinstance(card_last4, str) and re.fullmatch(r"\d{4}", card_last4):
         fields["card_last4"] = card_last4
     return {"ok": True, "fields": fields, "message": "AI read the receipt. Review extracted details before saving."}
+
+
+def save_moses_receipt(request, details, original):
+    """Write to the shared receipt register, including recovery after a case-save retry."""
+    base,index=_paths(request)
+    with write_guard(request),_lock:
+        items=_load(index)
+        prior=next((r for r in items if r.get('moses_case')==details['moses_case']),None)
+        if prior:
+            if prior.get('deleted_at'):
+                raise HTTPException(409,'This inquiry’s original receipt was removed. Check Accounting before filing again.')
+            return prior
+        def same_purchase(r):
+            if r.get('deleted_at') or r.get('document_type','Receipt')!='Receipt':
+                return False
+            norm=lambda v:str(v or '').strip().casefold()
+            if norm(r.get('vendor'))!=norm(details['vendor']) or str(r.get('amount',''))=='':
+                return False
+            if expenses.cents(r['amount'])!=expenses.cents(details['amount']):return False
+            ref=norm(details['receipt_number'])
+            if ref and norm(r.get('receipt_number')):return ref==norm(r['receipt_number'])
+            return r.get('date')==details['date'] and (not r.get('card_last4') or not details['card_last4'] or r['card_last4']==details['card_last4'])
+        if any(same_purchase(r) for r in items):
+            raise HTTPException(409,'A matching expense is already in Accounting. Review the existing receipt before filing.')
+        validate_references(request,details)
+        rid=uuid.uuid4().hex
+        name=Path(original[0]).name
+        filename=rid+Path(name).suffix.lower()
+        record=dict(details,id=rid,filename=name,stored_file=filename,created_at=datetime.now(timezone.utc).isoformat())
+        target=base/filename
+        target.write_bytes(original[1])
+        try:
+            from app.services.pds_catalog_guard import atomic_json
+            atomic_json(index,[*items,record])
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+    from app.routers.accounting import reconcile_saved_receipts
+    try:
+        with write_guard(request):
+            reconcile_saved_receipts(request)
+    except (OSError,ValueError):
+        logging.getLogger(__name__).exception('Deferred statement matching for %s',rid)
+    return record

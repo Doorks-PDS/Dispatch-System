@@ -140,7 +140,7 @@ def approver_address(request):
     return ''
 
 
-def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=None):
+def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=None, cc_reviewed=False):
     path = path_for(request, ident)
     to = _mailboxes(draft.to, field='To')
     cc = [x for x in _mailboxes(draft.cc, field='CC') if x.casefold() not in {y.casefold() for y in to}]
@@ -163,6 +163,8 @@ def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=No
         if case_id or row.get('case_id'):
             fields['case_id'] = case_id or row['case_id']
             fields['reply_to'] = 'moses@prioritydoors.com'
+        elif (cc_reviewed or row.get('cc_reviewed')) and not (reminder or row.get('invoice_reminder')):
+            fields['cc_reviewed']=True
         else:
             fields['cc'] = routing.copies(request, to, cc)
         if row['status'] != 'draft':

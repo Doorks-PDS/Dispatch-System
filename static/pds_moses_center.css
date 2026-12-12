@@ -178,3 +178,7 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .moses-visit-cost p,.moses-supply-review .hint{margin:.35rem 0 0}
 .moses-limit-review{border-color:#c36d1f;background:#fff6e9}
 .moses-supply-review{background:#f5f6fa;border-color:#d2d5e1}
+.moses-expense-line{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(5rem,8rem) auto;align-items:end;gap:.5rem;margin:.4rem 0}
+.moses-expense-line label{min-width:0}
+.moses-ticket-tags strong.moses-limit-review{padding:.22rem .55rem;border-radius:.5rem;background:#fff1d3;color:#70410d}
+@media(max-width:520px){.moses-expense-line{grid-template-columns:minmax(0,1fr) 6rem}.moses-expense-line button{justify-self:start}}

@@ -25,7 +25,7 @@ def query(session):
     if not cursor:
         ET.SubElement(ET.SubElement(rq, "ModifiedDateRangeFilter"), "FromModifiedDate").text = ar.START.isoformat()+"T00:00:00"
     ET.SubElement(rq, "IncludeLinkedTxns").text = "true"
-    for field in ("TxnID","RefNumber","TxnDate","DueDate","VendorRef","AmountDue","IsPaid","OpenAmount","LinkedTxn"):
+    for field in ("TxnID","RefNumber","TxnDate","DueDate","VendorRef","TermsRef","Memo","AmountDue","IsPaid","OpenAmount","LinkedTxn"):
         ET.SubElement(rq, "IncludeRetElement").text = field
     session["stage"] = "bill_requested"
     return pds_qbxml.serialize(root)
@@ -50,6 +50,7 @@ def consume(request,record,session,root):
         status=("Balance unavailable" if balance is None else "Paid" if balance==0 else
                 "Partially paid" if 0<balance<amount else "Unpaid")
         rows.append(dict(txn=txn,bill_number=bill.findtext("RefNumber") or "",supplier=bill.findtext("VendorRef/FullName") or "",
+                         terms=bill.findtext("TermsRef/FullName") or "",memo=bill.findtext("Memo") or "",
                          bill_date=bill.findtext("TxnDate") or "",due_date=bill.findtext("DueDate") or "",amount=str(amount),
                          balance=str(balance) if balance is not None else None,payment_status=status,
                          orders=[link.findtext("TxnID") for link in bill.findall("LinkedTxn") if link.findtext("TxnType")=="PurchaseOrder" and link.findtext("TxnID")]))

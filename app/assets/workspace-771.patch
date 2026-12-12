@@ -1,0 +1,66 @@
+diff --git a/static/app.js b/static/app.js
+index 0000000..0000001 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -5088,7 +5088,41 @@
+       saved={...data,...(result?.item||result)};
+     },()=>onSaved(saved));
+   }
++  async function showMosesCaseLinks(host,url,title){
++    const scope=window.MosesOffice613.scopeToken();
++    try{
++      const personal=url==='/pds-moses-center/assigned';
++      if(!personal && !(await fetchJSON('/pds-moses-center/access')).unlocked)return;
++      if(scope!==window.MosesOffice613.scopeToken())return;
++      const data=await fetchJSON(url);
++      if(personal && data.locked && data.count && host.isConnected && scope===window.MosesOffice613.scopeToken()){
++        const open=document.createElement('button');open.type='button';open.className='btn';
++        open.textContent=title+' ('+data.count+') · Unlock Moses Center';open.onclick=()=>renderPdsReceptionist('Assigned to me');
++        host.append(open);host.hidden=false;return;
++      }
++      if(!host.isConnected || scope!==window.MosesOffice613.scopeToken() || !data.items?.length)return;
++      const label=document.createElement('h3');label.textContent=title+' ('+data.items.length+')';host.append(label);
++      const list=document.createElement('div');host.append(list);
++      const filter=document.createElement('input');filter.type='search';filter.className='input';filter.placeholder='Find a Moses ticket';
++      if(data.items.length>6){host.insertBefore(filter,list);filter.setAttribute('aria-label','Find a Moses ticket');}
++      function draw(){
++        list.replaceChildren();
++        const matches=data.items.filter(r=>[r.subject,r.kind,r.state,r.channel].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase()));
++        for(const row of matches.slice(0,filter.value?40:6)){
++        const b=document.createElement('button');b.className='btn';b.type='button';
++        b.textContent=[row.channel||'',row.subject,row.state||''].filter(Boolean).join(' · ');
++        b.onclick=()=>{host.closest('.drawer')?.querySelector('.drawer-close')?.click();renderPdsReceptionist(row.lane,row.id);};list.append(b);
++        }
++        if(matches.length>(filter.value?40:6)){const note=document.createElement('small');note.textContent='Search to find older tickets.';list.append(note);}
++      }
++      filter.oninput=draw;draw();host.hidden=false;
++    }catch(error){if(error?.status!==403 && host.isConnected)console.debug('Moses activity unavailable');}
++  }
+   function directoryHistory(host,kind,record){
++    if(activePlatform==='pds' && ['customer','contact'].includes(kind) && record.id && ['office','office_admin'].includes(currentUser?.role)){
++      const section=document.createElement('section');section.hidden=true;host.append(section);
++      showMosesCaseLinks(section,'/pds-moses-center/directory/'+kind+'/'+encodeURIComponent(record.id),'Moses activity');
++    }
+     if(activePlatform!=='pds'||!['office_admin','office'].includes(currentUser?.role)||!record.id)return;
+     const node=(tag,text)=>{const el=document.createElement(tag);el.textContent=text||'';return el;};
+     const panel=node('details'),title=node('summary','Related activity'),body=node('div');
+@@ -11537,6 +11571,10 @@
+     heading.append(h,filters);
+     root.append(heading);
+     mountTeamTodos(filters);
++    if(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role)){
++      const assigned=document.createElement('section');assigned.className='card';assigned.hidden=true;root.append(assigned);
++      showMosesCaseLinks(assigned,'/pds-moses-center/assigned','My Moses assignments');
++    }
+     if(activePlatform==='pds' && currentUser){
+       const section=document.createElement('section');
+       section.className='card pds-paperwork';section.dataset.personalPaperwork='';section.hidden=true;
+@@ -20887,7 +20925,7 @@
+       const docs=await apiListDocuments({type:'estimate'}),doc=docs.find(d=>d.filename===row.revision_filename);
+       if(!doc)throw Error('Estimate unavailable. Review the request with the technician.');
+       leaveCase();return openEstimateInvoiceDrawer({id:doc.job_id,job_number:doc.job_number,customer:doc.customer,address:doc.address,__docEdit:doc},'estimate',null,{revisionInstruction:row.scope});
+-    },phone:renderPdsPhoneDesk,unlock,
++    },phone:renderPdsPhoneDesk,receipts:()=>{leaveCase();return renderAccountingView("receipts");},unlock,
+       ar:()=>{leaveCase();return renderAccountingView('receivables');},ap:()=>{leaveCase();return renderAccountingView('payables');},
+       mail:id=>{leaveCase();return renderBusinessEmail(id);},
+       job:id=>window.PDSOfficePanels('Job details',async target=>renderJobDetails(target,await apiGetJob(id),{})),

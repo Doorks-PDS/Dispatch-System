@@ -78,6 +78,7 @@ window.PdsDesktopReview = (() => {
     const inspect=b=>window.PDSOfficePanels('QuickBooks supplier bill '+(b.bill_number||''),box=>{
       box.append(node('p',[b.supplier,b.bill_date,b.due_date&&'Due '+b.due_date].filter(Boolean).join(' · ')),
         node('p',[b.payment_status,'Bill '+money(b.amount),b.balance!=null&&'Balance '+money(b.balance)].filter(Boolean).join(' · ')));
+      if(b.terms||b.memo)box.append(node('p',[b.terms&&'Terms · '+b.terms,b.memo].filter(Boolean).join(' · ')));
       const normalized=value=>String(value||'').trim().toLowerCase();
       const local=bills.find(row=>row.id===b.local_id);
       if(local){

@@ -15,7 +15,7 @@ from app.services import pds_desktop_directory as directory, pds_qbxml
 START = date(2026, 12, 1)
 PACIFIC = ZoneInfo("America/Los_Angeles")
 FIELDS = ("TxnID","TimeCreated","RefNumber","TxnDate","CustomerRef","ShipAddress","BillAddress",
-          "DueDate","Subtotal","SalesTaxTotal","BalanceRemaining")
+          "PONumber","TermsRef","DueDate","Subtotal","SalesTaxTotal","BalanceRemaining")
 
 
 def start(record, session):
@@ -62,6 +62,7 @@ def header(node):
         return n
     tax=amount("SalesTaxTotal","0")
     return dict(txn=txn,qb_number=node.findtext("RefNumber") or "",customer=node.findtext("CustomerRef/FullName") or "",
+                po_number=node.findtext("PONumber") or "", terms=node.findtext("TermsRef/FullName") or "",
                 ship_city=node.findtext("ShipAddress/City") or "", ship_address=address("ShipAddress"),
                 customer_list_id=node.findtext("CustomerRef/ListID") or "",jobsite=address("ShipAddress") or address("BillAddress"),due=node.findtext("DueDate") or "",
                 invoice_date=node.findtext("TxnDate") or "",total=str(amount("Subtotal")+tax),tax=str(tax),
