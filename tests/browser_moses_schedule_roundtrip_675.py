@@ -9,7 +9,7 @@ from browser_moses_office_662 import FIXTURE_SERVER, run_fixture
 START = int(os.environ.get('CASE_START', '0'))
 COUNT = int(os.environ.get('CASE_COUNT', '3'))
 ROWS = [
-    dict(customer=f"{['Harbor', 'Mesa', 'Summit', 'Canyon'][i%4]} Service Site {i+1}",
+    dict(customer=f"{['Harbor', 'Mesa', 'Summit', 'Canyon'][i%4]} Service Site {i+1}", status="Scheduled",
          job_number=f'1126-{1000+i}', date=(date(2026,11,1)+timedelta(days=i%28)).isoformat())
     for i in range(START, START+COUNT)
 ]

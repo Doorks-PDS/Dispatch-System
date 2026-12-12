@@ -28,17 +28,37 @@ DETAIL = re.compile(r"^(?:what(?:'s| is) missing|what (?:else )?do (?:we|you) ne
 BRIEF = re.compile(r"^(?:(?:hey[, ]+)?(?:give me (?:a |the )?(?:quick )?(?:rundown|read)|walk me through (?:this|it)|what(?:'s| is) (?:this|that) (?:one )?about|why (?:is it here|did (?:this|it) go (?:here|there))|what (?:should|can) (?:i|we) do with (?:this|it))|(?:what(?:'s| is) (?:in|attached to) (?:this|the attachments?|the files?)|what did they attach|(?:show|summarize|read) (?:me )?(?:the |its )?(?:attachments?|files?)))(?: (?:inquiry|request|email))?[?!. ]*$",re.I)
 
 
+VISIT_COST = re.compile(r"^(?:what(?:'s| is) (?:the |their |our )?(?:NTE|visit minimum|spending limit)|does (?:that|it|the NTE|their limit) cover (?:the |our |a )?(?:visit|minimum|crew)|do we need (?:a crew|two techs)(?: for (?:this|that))?)[?!. ]*$",re.I)
+
+
+def visit_answer(row):
+    order=row.get('work_order_review') or {}
+    visit=row.get('visit_review') or {}
+    facts=[]
+    if order.get('nte'):facts.append('Provider NTE · $'+order['nte'])
+    if order.get('requested_nte'):facts.append('Requested NTE · $'+order['requested_nte']+' (confirm approval)')
+    if visit:
+        facts.extend(['PDS single-tech minimum · '+visit['minimum']+' ('+visit['breakdown']+').',visit['comparison']])
+        if visit['crew_note']:facts.append(visit['crew_note'])
+    return '\n'.join(facts) or 'This ticket has no service visit pricing to compare.'
+
+
 def inquiry_brief(row):
     kind=row.get('suggested_kind') or row['kind']
     place=center.destination(kind)
     lines=[f"{kind} · {place}", row.get('request_excerpt') or row['subject']]
     refs=[label+' '+str(row[key]) for label,key in [('PO','po_number'),('Invoice','bill_number'),('Order','vendor_order_number'),('Tracking','tracking'),('Amount','amount')] if row.get(key)]
     if refs:lines.append(' · '.join(refs))
+    if row.get('requested_documents'):lines.append('Requested paperwork · '+' and '.join(row['requested_documents']))
     order=row.get('work_order_review') or {}
     for key,label in [('account','Issued by'),('site','Service location'),('address','Jobsite'),('nte','Source NTE · $'),('requested_nte','Requested increase · $'),('priority','Priority')]:
         if order.get(key):lines.append(label+('' if label.endswith('$') else ' · ')+order[key])
     if order.get('acceptance_required'):lines.append('Provider acceptance required. Open the ticket to review the decision link or original instructions.')
     if order.get('scope'):lines.append(order['scope'][:400])
+    visit=row.get('visit_review')
+    if visit:
+        lines.append('PDS single-tech minimum · '+visit['minimum']+' ('+visit['breakdown']+'). '+visit['comparison'])
+        if visit['crew_note']:lines.append(visit['crew_note'])
     originals=[f for f in row.get('files',[]) if not f.get('signature_image')]
     for file in originals[:4]:
         excerpt=' '.join((file.get('excerpt') or '').split())
@@ -64,7 +84,7 @@ def inquiry_brief(row):
 QUEUE_KINDS = {
     'will-call pickups': ('Will-call pickup',), 'pickup notices': ('Will-call pickup',),
     'shipping updates': ('Shipment','Order confirmation','Will-call pickup'),
-    'customer pos': ('Customer purchase order',), 'supplier bills': ('Supplier bill',),
+    'document requests': ('Document request',), 'customer pos': ('Customer purchase order',), 'supplier bills': ('Supplier bill',),
     'schedule questions': ('Schedule inquiry',), 'service concerns': ('Service concern',),
     'large bids': ('Large-scale bid',), 'estimate requests': ('Estimate request',),
 }
@@ -159,7 +179,7 @@ def handle(request,payload):
     preview=JOB_PREVIEW.fullmatch(text)
     confirm=JOB_CONFIRM.fullmatch(text)
     no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
-    follow=bool(choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text))
+    follow=bool(choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
     thread=getattr(payload.task_context,"thread","")
     turn=getattr(payload.task_context,"turn","")
     actor=getattr(request.state,"auth_user",None) or {}
@@ -213,9 +233,11 @@ def handle(request,payload):
             result=detail(row)
             if BRIEF.fullmatch(text):
                 result['answer']=inquiry_brief(row)
+            if VISIT_COST.fullmatch(text):
+                result['answer']=visit_answer(row)
             if NEXT_STEP.fullmatch(text):
-                if row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry'):
-                    result['answer']='Use Quick reply to review matching tickets and prepare a response.'
+                if row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry','Document request'):
+                    result['answer']='Use Quick reply to review the requested paperwork.' if row['kind']=='Document request' else 'Use Quick reply to review matching tickets and prepare a response.'
                 elif row.get('routing_pending'):
                     result['answer']='Review the suggested routing to '+center.destination(row.get('suggested_kind') or row['kind'])+' first.'
                 elif row.get('next_step'):
@@ -276,7 +298,7 @@ def handle(request,payload):
                 state.pop("pending_job",None)
             if thread and not result.get("task_choices"):
                 result["task_choices"]=[{"label":"Quick rundown","text":"Give me a quick rundown"},{"label":"Show source details","text":"Show its source"},{"label":"Find related job","text":"Find the related job"}]
-                if row['state']=='Review' and row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry'):
+                if row['state']=='Review' and row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry','Document request'):
                     result['task_choices'].append({'label':'Quick reply','text':'Draft a quick reply'})
                 if row["state"]=="Review" and row.get("routing_pending"):
                     result["task_choices"].append({"label":"Approve routing","text":"Approve the suggested routing"})

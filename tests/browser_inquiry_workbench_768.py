@@ -60,11 +60,57 @@ def check(base,chrome,_):
         packet=page.locator('.moses-order-review')
         for fact in ['Sample Management','Rear Entrance Store','15 Example Road','$425.00','Rear entrance will not latch.']:
             expect(packet).to_contain_text(fact)
-        accept=packet.get_by_role('link',name='Open provider’s Accept link')
-        expect(accept).to_have_attribute('href','https://dispatch.officetrax.com/test/accept')
+        accept=packet.get_by_role('button',name='Accept',exact=True)
+        expect(packet).to_contain_text('PDS single-tech minimum · $400')
+        expect(accept).to_be_visible()
         page.once('dialog',lambda dialog:dialog.dismiss())
         accept.click()
         assert not external and api.get(base+'/pds-moses-center/cases').json()['items'][0]['state']=='Review'
+        shared=body.replace('/test/accept','/test/survey').replace('/test/decline','/test/survey')
+        assert api.post(base+'/pds-moses-center/cases',data=dict(sender='operator@example.test',subject='Pending acceptance Work Order WO-4451',body=shared)).ok
+        inbox()
+        page.locator('.moses-case').filter(has_text='WO-4451').click()
+        expect(packet.get_by_role('button',name='Review and respond')).to_be_visible()
+        expect(packet.get_by_role('button',name='Accept',exact=True)).to_have_count(0)
+        assert not external
+        for width in (320,390,768,1280):
+            page.set_viewport_size({'width':width,'height':840})
+            button=packet.get_by_role('button',name='Review and respond')
+            button.scroll_into_view_if_needed()
+            bounds=button.bounding_box()
+            assert 0<=bounds['x'] and bounds['x']+bounds['width']<=width+1 and bounds['height']>=44
+
+        assert api.post(base+'/pds-moses-center/cases',data=dict(sender='site@example.test',subject='Annual paperwork request',body='Please provide your COI and updated W-9.')).ok
+        inbox()
+        ticket=page.locator('.moses-inquiry-ticket').filter(has_text='Annual paperwork request')
+        expect(ticket).to_contain_text('Document request')
+        ticket.get_by_role('button',name='Quick reply').click()
+        expect(page.get_by_label('Reply',exact=True)).to_have_value(re.compile('certificate of insurance and W-9'))
+        file_input=page.get_by_label('Choose current office PDFs')
+        file_input.set_input_files(dict(name='example-certificate.pdf',mimeType='application/pdf',buffer=b'%PDF-1.4\nsynthetic QA\n%%EOF'))
+        save=page.get_by_role('button',name='Save for approval',exact=True)
+        save.click()
+        remove=page.get_by_role('button',name='Remove example-certificate.pdf')
+        expect(remove).to_be_visible()
+        expect(page.get_by_role('button',name='Approve and send')).to_be_enabled()
+        remove.click()
+        expect(page.get_by_role('button',name='Approve and send')).to_be_disabled()
+        save.click()
+        expect(page.get_by_text('No attachment',exact=True)).to_be_visible()
+        # Record a synthetic bill through the approval API, then check how a second
+        # delivery of the same bill appears to the next reviewer.
+        saved=next(row for row in api.get(base+'/pds-moses-center/cases').json()['items'] if row['subject']=='Supplier invoice')
+        record=api.post(base+'/pds-moses-center/cases/'+saved['id']+'/supplier-bill',data={
+            'version':saved['version'],'order_id':'qa-po','bill_number':'A-123','amount':'124.50','bill_date':'2026-12-11'})
+        assert record.ok,record.text()
+        assert api.post(base+'/pds-moses-center/cases',data=dict(sender='vendor@example.test',subject='Supplier invoice copy',
+            body='Supplier invoice # A-123\nPO # PO-00321\nInvoice total: $124.50')).ok
+        inbox()
+        page.get_by_role('button',name='Route & review supplier bill',exact=True).click()
+        expect(page.get_by_text('An existing bill matches',exact=False)).to_be_visible()
+        expect(page.get_by_role('button',name='Link selected bill')).to_be_enabled()
+        assert len(api.get(base+'/accounting-ledger/pds/bills').json()['items'])==1
+        print('Shared survey, document Quick reply, PDF selection, removal and reapproval verified.',flush=True)
         print('Acceptance flag, issuer, service address, NTE, scope and canceling the portal decision verified.',flush=True)
         print('One-click estimate, supplier bill, pickup and unmatched customer PO verified. Each left a reviewable record.',flush=True)
         browser.close()

@@ -168,3 +168,13 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .moses-order-review dt{font-weight:650;color:#36534b}
 .moses-order-review dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
 .moses-acceptance-flag{display:inline-block;color:#793707;background:#fff0cf;border-radius:4px;padding:.25rem .45rem}
+.moses-provider-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.65rem}
+.moses-provider-actions .moses-provider-button{appearance:none;min-height:44px;padding:.5rem 1.1rem;border:1px solid #526860;border-radius:.6rem;background:#fff;color:#274439;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
+.moses-provider-actions .moses-provider-accept,.moses-provider-actions .moses-provider-review,.moses-provider-actions .moses-provider-portal:only-child{background:#275641;border-color:#275641;color:white}
+.moses-provider-actions .moses-provider-decline{background:#fff9f6;color:#7d3726;border-color:#bd8273}
+.moses-provider-button:focus-visible{outline:3px solid #be5a11;outline-offset:3px}
+.moses-visit-cost{margin:.65rem 0;padding:.65rem .8rem;border-left:4px solid #779788;background:#fff;border-radius:.35rem}
+.moses-visit-cost small{display:block;margin-top:.15rem;color:#46544e}
+.moses-visit-cost p,.moses-supply-review .hint{margin:.35rem 0 0}
+.moses-limit-review{border-color:#c36d1f;background:#fff6e9}
+.moses-supply-review{background:#f5f6fa;border-color:#d2d5e1}

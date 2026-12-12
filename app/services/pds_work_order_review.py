@@ -1,13 +1,16 @@
 """Read a vendor dispatch for office review. Portal decisions stay with the reviewer."""
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 PORTALS = {'servicechannel.com':'ServiceChannel', 'officetrax.com':'OfficeTrax', 'truesource.com':'Affiliate Connect'}
 DECISION = re.compile(r'\b(?:pending acceptance|acceptance required|requires? (?:your )?(?:acceptance|acknowledg(?:e)?ment)|(?:please|must) acknowledge (?:this |the |our )?(?:purchase order|work order|PO)|accept (?:or|/) (?:reject|decline)|accept/decline|(?:please|required to|must) (?:log in to )?accept|click .{0,45}to accept|accept (?:this|the) (?:work order|service request|purchase order))\b',re.I)
 MONEY = r'\$?\s*(\d{1,9}(?:,\d{3})*(?:\.\d{2})?)(?!\d|\.\d)'
 NTE = r'(?:N\.?T\.?E\.?|not[ -]to[ -]exceed)(?:\s+(?:amount|limit))?'
-ACTION_LABEL = r'(?:view (?:the )?(?:work order|purchase order|service request)|affiliate connect(?: app)?|(?:open|review) (?:the )?(?:portal|work order)|accept|decline|reject)'
+CAP_LINE = re.compile(r'^[ \t>*•-]*(?:authorized[ \t]+)?'+NTE+
+    r'[ \t]*(?:[:=]|\r?\n|is[ \t]+|(?=\$))[ \t]*'+MONEY,re.I|re.M)
+RESPONSE_PAGE = r'(?:accept\s*(?:/|or)\s*(?:decline|reject)(?: (?:this |the )?(?:work order|purchase order|dispatch))?|respond to (?:this |the )?(?:dispatch|work order))'
+ACTION_LABEL = r'(?:'+RESPONSE_PAGE+r'|view (?:the )?(?:work order|purchase order|service request)|affiliate connect(?: app)?|(?:open|review) (?:the )?(?:portal|work order)|accept|decline|reject)'
 LINK = re.compile(r'(?im)(?<![\w/])('+ACTION_LABEL+r')\s*(?:\]|:)?[ \t]*(?:<|\()?\s*(https://[^\s<>()\]]+)')
 FINISHED = re.compile(r'\b(?:work order|purchase order|service request) (?:has (?:already )?been|was|is) (?:accepted|declined|rejected|cancelled|canceled|closed)\b',re.I)
 
@@ -23,6 +26,34 @@ def portal(url):
         return ''
 
 
+def visit_review(order, scope, rates):
+    """Compare source authorization with a first-hour dispatch. Nothing here approves work."""
+    try:
+        trip, fuel, single, crew = (Decimal(str(rates[key])) for key in ('trip','fuel','labor','crew_labor'))
+        if any(not n.is_finite() or n<0 for n in (trip,fuel,single,crew)):
+            return {}
+        cap = Decimal(order['nte']) if order.get('nte') and not order.get('nte_conflict') else None
+    except (InvalidOperation, KeyError, TypeError):
+        return {}
+    minimum = max(Decimal('400'), trip+fuel+single)
+    likely_crew = bool(re.search(r'\b(?:roll[ -]?up(?:s| doors?)?|rolling (?:door|grill[e]?|gate)|grill[e]?[ -]gate|(?:two|2)[ -](?:tech(?:nician)?s?|person|man|men)(?: crew)?)\b',scope,re.I))
+    crew_minimum = max(minimum, trip+fuel+crew) if likely_crew else None
+    def money(n):
+        return f'${n:,.2f}'.removesuffix('.00')
+    breakdown=f'{money(trip)} trip + {money(fuel)} fuel + {money(single)} first hour'
+    crew_note=f'Confirm whether two technicians are needed. First hour with crew: {money(crew_minimum)}.' if likely_crew else ''
+    if cap is None:
+        comparison='Confirm the authorized NTE with the provider.' if order.get('nte_conflict') else 'Source NTE unavailable.'
+    elif cap<minimum:
+        comparison=f'{money(minimum-cap)} below the PDS single-tech minimum.'
+    elif crew_minimum and cap<crew_minimum:
+        comparison=f'Meets the single-tech minimum. If a crew is required, the limit is {money(crew_minimum-cap)} short.'
+    else:
+        comparison='Covers the first-hour minimum.'
+    return dict(minimum=money(minimum),breakdown=breakdown,comparison=comparison,crew_note=crew_note,
+                needs_review=cap is None or cap<minimum or bool(crew_minimum and cap<crew_minimum))
+
+
 def value(text, heading, limit=300):
     match=re.search(r'(?im)^[ \t>*•-]*(?:'+heading+r')[ \t]*(?::[ \t]*|\r?\n[ \t]*)\s*([^\r\n]+)',text)
     if not match:
@@ -35,23 +66,23 @@ def inspect(subject,body,files=(),anchors=()):
     # Retain the latest structured dispatch as a unit, independent of later email signatures.
     blocks=re.split(r'(?im)^\s*(?:>\s*)?(?:from:[^\n]+|on [^\n]+ wrote:|--+original message--+)\s*$',body or '')
     docs=[f.get('excerpt','') for f in files if not f.get('signature_image')]
-    evidence=next((b for b in [*blocks,*docs] if re.search(r'(?im)^\s*[*•>-]?\s*(?:'+NTE+
-        r'\s*(?::|\n)|(?:site address|service location|problem description|work order priority|location details)\s*(?::|$))',b)), '')
-    candidate=evidence or next((part for part in [*blocks,*docs] if DECISION.search(part)), '')
+    evidence=next((b for b in [*blocks,*docs] if CAP_LINE.search(b) or re.search(
+        r'(?im)^\s*[*•>-]?\s*(?:site address|service location|problem description|work order priority|location details)\s*(?::|$)',b)), '')
+    candidate=evidence or next((part for part in [*blocks,*docs] if DECISION.search(part) or re.search(RESPONSE_PAGE,part,re.I)), '')
     decisions='\n'.join(dict.fromkeys([candidate,*docs]))
     # Do not treat an acceptance instruction in an unrelated quote or invoice as a work order.
     if not re.search(r'\b(?:work order|service request|purchase order|dispatch(?:ed)?|customer PO|WO[-# ]\d+)\b',subject+'\n'+candidate,re.I):
         return {}
     html_decisions={a.get('label','').strip().casefold() for a in anchors if portal(a.get('url',''))}
     paired_buttons='accept' in html_decisions and bool(html_decisions & {'reject','decline'})
-    if not candidate and not DECISION.search(subject) and not paired_buttons:
+    response_page=any(re.fullmatch(RESPONSE_PAGE,label,re.I) for label in html_decisions) or bool(re.search(RESPONSE_PAGE,decisions,re.I))
+    if not candidate and not DECISION.search(subject) and not paired_buttons and not response_page:
         return {}
     current=next((b for b in blocks if re.search(r'\b(?:increase|raise|revise)\b',b,re.I)), '')
     raised=re.search(r'\b(?:increase|raise|revise)\s+(?:the\s+)?'+NTE+r'\s+to\s*'+MONEY,current,re.I)
-    amount_line=r'(?im)^\s*[*•>-]?\s*'+NTE+r'[ \t]*(?:[:=]|\r?\n)[ \t]*'+MONEY
     # Conflicting caps between the message and attached work orders need a human decision.
-    limits={Decimal(m.replace(',','')) for source in [evidence,*docs] for m in re.findall(amount_line,source)}
-    required=bool(paired_buttons or DECISION.search(subject+'\n'+decisions) or
+    limits={Decimal(m.replace(',','')) for source in [evidence,*docs] for m in CAP_LINE.findall(source)}
+    required=bool(paired_buttons or response_page or DECISION.search(subject+'\n'+decisions) or
                   re.search(r'(?im)^\s*accept\s*[<\[]?https://',candidate) and re.search(r'(?im)^\s*(?:decline|reject)\b',candidate))
     if re.search(r"\b(?:no (?:acceptance|acknowledg(?:e)?ment) (?:is )?required|(?:do not|don['’]t) (?:need to )?accept)\b",decisions,re.I):
         required=False
@@ -99,7 +130,7 @@ def inspect(subject,body,files=(),anchors=()):
     for label,url in [*supplied,*[(a.get('label',''),a.get('url','')) for a in anchors]]:
         if not re.fullmatch(ACTION_LABEL,label.strip(),re.I) or not portal(url):
             continue
-        key={'accept':'accept','decline':'decline','reject':'decline'}.get(label.strip().lower(),'portal')
+        key='review' if re.fullmatch(RESPONSE_PAGE,label.strip(),re.I) else {'accept':'accept','decline':'decline','reject':'decline'}.get(label.strip().lower(),'portal')
         targets.setdefault(key,set()).add(url)
     links={key:next(iter(urls)) for key,urls in targets.items() if len(urls)==1}
     # A message may require an app login without including separate decision links.

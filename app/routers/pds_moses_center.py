@@ -28,7 +28,7 @@ from app.services.pds_inquiry_reading import email_request_text
 from app.services import moses_resend_events, pds_business_mail, pds_mail_threads, pds_inquiry_reading as reading
 
 router=APIRouter(prefix='/pds-moses-center')
-Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Invoice receipt confirmation','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Schedule inquiry','Job status inquiry','Work order correspondence','Large-scale bid','Signed agreement','Supplier bill','Shipment','Order confirmation','Will-call pickup','Service concern','Payment inquiry','Spam']
+Kind=Literal['Estimate approval','Estimate correspondence','Invoice correspondence','Invoice receipt confirmation','Purchase order correspondence','Customer purchase order','Service request','Estimate request','Question','Document request','Schedule inquiry','Job status inquiry','Work order correspondence','Large-scale bid','Signed agreement','Supplier bill','Shipment','Order confirmation','Will-call pickup','Service concern','Payment inquiry','Spam']
 Lane=Literal['Reception','Accounting','Parts & shipping','Estimates','Invoices','Purchase orders','Large-scale bids','Agreements']
 LIMIT=8*1024*1024
 
@@ -225,6 +225,7 @@ def classify(data,extracted,files=()):
     construction=re.search(r"\b(?:construction|remodel|renovation|general contractor|division 0?8|project manual|construction plans|addend(?:um|a)|bid documents|plan room|drawings and spec(?:ification)?s)\b",bid_text,re.I)
     payment_intent=bool(re.search(r"\b(?:(?:i|we)(?:'d like| would like| want| need| am ready| are ready) to (?:pay|settle) (?:our |my |the |this |an? )?(?:bill|invoice|balance)|(?:can|could) (?:we|i) pay (?:this|it|the invoice))\b",current,re.I))
     wants_payment = wants_payment or payment_intent
+    documents_requested=reading.requested_documents(data.subject,current)
     material_pricing=bool(re.search(r'\b(?:re[- ]?pric(?:e|ing)|updated (?:pricing|price)|revised (?:price|pricing))\b',current,re.I)
                          and re.search(r'\b(?:approval to proceed|subject to|not[- ]to[- ]exceed|NTE|pending (?:written )?approval)\b',current,re.I))
     visit_for_quote=bool(re.search(r'\b(?:appointment|site visit|walk[- ]?through) (?:for|to (?:get|provide|prepare)) (?:a |an )?(?:quote|estimate)\b',current,re.I))
@@ -302,6 +303,9 @@ def classify(data,extracted,files=()):
         kind='Order confirmation'
     elif po_message:
         kind='Customer purchase order'
+    elif documents_requested:
+        service_also=re.search(r'\b(?:send|schedule|dispatch) (?:out )?(?:a |the |your )?(?:service )?(?:tech(?:nician)?|crew)|\b(?:please|could you) (?:repair|fix)\b',current,re.I)
+        kind='Service request' if service_also else 'Document request'
     elif data.lane=='Accounting' or re.search(r'\b(payment|remittance)\b',content,re.I):
         kind='Payment inquiry'
     elif re.search(r'\b(quote|estimate|proposal|pricing)\b',content,re.I):
@@ -313,7 +317,7 @@ def classify(data,extracted,files=()):
     from app.services.pds_estimate_replies import reference
     number,approved=reference(data.subject,data.body)
     is_reply=bool(re.match(r'(?i)^\s*(?:(?:fw|fwd)\s*:\s*)*re\s*:',data.subject))
-    if not (billing_concern or material_pricing or shipment_notice) and kind not in ('Will-call pickup','Service concern','Spam','Invoice receipt confirmation','Schedule inquiry','Job status inquiry','Large-scale bid','Signed agreement','Work order correspondence') and not wants_payment and not (link_po and kind=='Customer purchase order'):
+    if not (billing_concern or material_pricing or shipment_notice) and kind not in ('Document request','Will-call pickup','Service concern','Spam','Invoice receipt confirmation','Schedule inquiry','Job status inquiry','Large-scale bid','Signed agreement','Work order correspondence') and not wants_payment and not (link_po and kind=='Customer purchase order'):
         # A question about shipping or an invoice line stays with the numbered
         # document even when the quoted outgoing text mentions other paperwork.
         question=bool('?' in clean or re.search(r'\b(?:question|clarify|could you|can you|what|which|why)\b',clean,re.I))
@@ -387,7 +391,7 @@ def classify(data,extracted,files=()):
     if kind=='Order confirmation' and not vendor_order:
         vendor_order=first(r'\b(?:your order|order confirmation)\s*(?:number|no\.|#)?\s+([A-Z0-9-]*\d[A-Z0-9-]*)\b',data.subject)
         vendor_order=vendor_order or first(r'\byour order\s*(?:number|no\.|#)\s*([A-Z0-9-]*\d[A-Z0-9-]*)\b',current)
-    return dict(**source,estimate_review=estimate_review,vendor_order_number=vendor_order,job_reference=reading.job_reference(reference_text),work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or property_name or signature.get('company') or name,address=packet.get('address') or site or fallback_address,
+    return dict(**source,requested_documents=documents_requested,estimate_review=estimate_review,vendor_order_number=vendor_order,job_reference=reading.job_reference(reference_text),work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or property_name or signature.get('company') or name,address=packet.get('address') or site or fallback_address,
                 contact=reply_address,scope=(packet.get('scope') or work or clean or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
                 po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
@@ -488,7 +492,7 @@ def legacy_shipment_reading(database_path,ident,version):
 REVIEW_STEPS = {
     "Service request": "Review dispatch intake", "Estimate request": "Review estimate draft",
     "Signed agreement": "Review executed agreement and audit record", "Work order correspondence": "Review the requested work order change", "Job status inquiry": "Check the ticket and reply", "Large-scale bid": "Review bid scope and deadline",
-    "Question": "Review the question and draft a reply", "Schedule inquiry": "Check the visit and reply",
+    "Document request": "Review the requested documents and draft a reply", "Question": "Review the question and draft a reply", "Schedule inquiry": "Check the visit and reply",
     "Estimate correspondence": "Review the estimate and reply", "Invoice correspondence": "Review the invoice and reply",
     "Purchase order correspondence": "Review the PO and reply", "Estimate approval": "Review the estimate approval",
     "Invoice receipt confirmation": "File the receipt confirmation", "Customer purchase order": "Match the PO to a job",
@@ -533,9 +537,11 @@ def read_case(req,row):
     view=reading.case_view(row)
     decision=view.get('work_order_review') or pds_work_order_review.inspect(row['subject'],row.get('body',''),row.get('files',[]),row.get('portal_anchors',[]))
     if decision:
-        if view.get('work_order_review') and decision.get('site') and not decision.get('address'):
+        if view.get('work_order_review') and ((decision.get('site') and not decision.get('address')) or
+                                                (decision.get('acceptance_required') and not decision.get('links'))):
             fresh=pds_work_order_review.inspect(row['subject'],row.get('body',''),row.get('files',[]),row.get('portal_anchors',[]))
             if fresh.get('address'):decision={**decision,'address':fresh['address']}
+            if fresh.get('links') and not decision.get('links'):decision={**decision,'links':fresh['links'],'portal_name':fresh.get('portal_name','')}
         if not view.get('work_order_reference'):
             view['work_order_reference']=first(r'\b(WO[-–][A-Z0-9-]*\d[A-Z0-9-]*)\b',row.get('subject',''))
         view['work_order_review']=decision
@@ -548,6 +554,19 @@ def read_case(req,row):
                 view['scope']=decision['scope']
                 view['request_excerpt']=decision['scope'][:170]
             if decision.get('account') or decision.get('customer'):view['customer']=decision.get('account') or decision['customer']
+    if row.get('kind')=='Service request' or (decision and (decision.get('nte') or decision.get('nte_conflict') or decision.get('scope'))):
+        rates=getattr(req.state,'moses_visit_rates',None)
+        if rates is None:
+            from app.services.pricing_store import DEFAULTS
+            pricing=getattr(req.app.state,'pricing_store',None)
+            rates=pricing.load() if pricing else DEFAULTS
+            req.state.moses_visit_rates=rates
+        order=decision or {}
+        scope=' '.join((row['subject'],order.get('scope') or view.get('scope','')))
+        view['visit_review']=pds_work_order_review.visit_review(order,scope,rates)
+    if 'requested_documents' not in view and re.search(r'\b(?:W[ -]?9s?|COIs?|certificates? of insurance|insurance certificates?)\b',row['subject']+'\n'+row.get('body',''),re.I):
+        _,original,_=reading.forward(row['subject'],row.get('body',''),row['sender'])
+        view['requested_documents']=reading.requested_documents(row['subject'],email_request_text(original or row.get('body','')))
     if view.get('forwarded_by'):
         staff=getattr(req.app.state,'users_store',None)
         if staff:
@@ -883,6 +902,20 @@ def prepare_existing_inquiries(db):
                 row['version']+=1
                 db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('pending-intake-v769')")
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='document-requests-v770'").fetchone():
+        pending=db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.routing_pending')=1
+            AND json_extract(data,'$.state')='Review' AND json_extract(data,'$.kind') IN ('Question','Payment inquiry')
+            AND COALESCE(json_array_length(data,'$.history'),0)=0 AND COALESCE(json_extract(data,'$.owner'),'')=''
+            AND COALESCE(json_extract(data,'$.reply_id'),'')='' AND COALESCE(json_extract(data,'$.job_id'),'')=''
+            AND COALESCE(json_extract(data,'$.intake_reviewed'),0)=0""").fetchall()
+        for ident,raw in pending:
+            row=json.loads(raw)
+            files=row.get('files',[])
+            hint=classify(Input(**row),'\n'.join(f.get('excerpt','') for f in files),[f['name'] for f in files])
+            if hint['kind']=='Document request':
+                row.update(kind=hint['kind'],requested_documents=hint['requested_documents'],lane=destination(hint['kind']),version=row['version']+1)
+                db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('document-requests-v770')")
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
     if not os.getenv('PDS_INBOUND_MOSES') or any(os.getenv('PDS_INBOUND_'+k) for k in ('ACCOUNTING','RECEPTION')):
@@ -1042,6 +1075,10 @@ def suggested_reply(row, req=None):
         message = service_reply(req,row)
     if req and kind in ('Job status inquiry','Schedule inquiry','Question'):
         message=pds_inquiry_jobs.reply(req,row) or message
+    if kind=='Document request':
+        _,original,_=reading.forward(row['subject'],row.get('body',''),row['sender'])
+        documents=row.get('requested_documents') or reading.requested_documents(row['subject'],email_request_text(original or row.get('body','')))
+        message='Thanks for reaching out. I’ll check with our office on '+('our '+' and '.join(documents) if documents else 'the paperwork you requested')+' and follow up with you.'
     missing = missing_details(row)
     if missing:
         details = ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
@@ -1226,7 +1263,7 @@ def review(req:Request,ident:str,payload:Decision):
         if row['state']=='Trash':raise HTTPException(409,'Restore the inquiry before editing it.')
         action=payload.action
         if row['state']!='Review' and action!='Reopen' and not (action=='Draft reply' and row['state'] in ('Approved','Resolved')):raise HTTPException(409,'Reopen this case first.')
-        direct_reply=action=='Draft reply' and row['kind'] in ('Job status inquiry','Schedule inquiry','Question')
+        direct_reply=action=='Draft reply' and row['kind'] in ('Job status inquiry','Schedule inquiry','Question','Document request')
         if payload.reply_job_id:
             candidates=pds_inquiry_jobs.matches(req,row)
             if not direct_reply or payload.reply_job_id not in {j['id'] for j in candidates}:

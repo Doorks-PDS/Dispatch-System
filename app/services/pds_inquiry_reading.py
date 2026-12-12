@@ -13,6 +13,22 @@ PO_HEADING = re.compile(r'(?im)^\s*(?:customer\s+)?purchase order\b(?:\s*(?:#|no
 FULFILLMENT = re.compile(r'\b(?:shipping confirmation|shipment confirmation|shipment notification|packing (?:list|slip)|(?:order|goods|items|parts|package|shipment) (?:has |have |was |were )?(?:been )?(?:shipped|dispatched|delivered)|tracking\s*(?:number|no\.?|#|:)\s*[:#]?\s*[a-z0-9-]*\d[a-z0-9-]{5,})\b',re.I)
 
 
+def requested_documents(subject, message):
+    """Return documents the sender asks PDS to provide in the current message."""
+    documents=[]
+    for name,pattern in [('certificate of insurance',r'(?:certificates? of insurance|COIs?|insurance certificates?)'),
+                         ('W-9',r'W[ -]?9s?')]:
+        doc=r'\b'+pattern+r'\b'
+        for line in re.split(r'[.!?;\n]',subject+'\n'+message):
+            if re.search(r"\b(?:no longer|no need|do not|don['’]t|not required|already (?:received|have)|please (?:find|see) (?:our |the )?attached)\b",line,re.I):
+                continue
+            request=r"\b(?:request(?:ing)?|need|looking for|please (?:send|provide|forward|share|update|renew|upload|email)|(?:could|can|would) (?:you (?:send|share|provide|forward|update|email|mind (?:sending|emailing))|we get)|send (?:us|me)|provide (?:us|an?|your))\b"
+            if re.search(request+r'.{0,90}?'+doc,line,re.I) or re.search(doc+r'.{0,28}\b(?:request(?:ed)?|needed|required|expired)\b',line,re.I):
+                documents.append(name)
+                break
+    return documents
+
+
 def email_request_text(body):
     """Use the newest substantive message, including the first forwarded customer block."""
     blocks=re.split(r'(?im)^\s*(?:>\s*)?(?:from:\s+[^\n]+|on [^\n]{3,200} wrote:|[- ]*(?:original message|forwarded message)[- ]*)\s*$',body)
