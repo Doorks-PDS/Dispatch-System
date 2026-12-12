@@ -25,6 +25,51 @@ JOB_PREVIEW = re.compile(r"^(?:please )?(?:prepare|create|start|make|draft) (?:a
 JOB_CONFIRM = re.compile(r"^confirm create (dispatch|sales lead)[.!]?$",re.I)
 DETAIL = re.compile(r"^(?:what(?:'s| is) missing|what (?:else )?do (?:we|you) need|show (?:me )?(?:its |the )?source|where did (?:it|this) come from)[?.!]*$",re.I)
 
+BRIEF = re.compile(r"^(?:(?:hey[, ]+)?(?:give me (?:a |the )?(?:quick )?(?:rundown|read)|walk me through (?:this|it)|what(?:'s| is) (?:this|that) (?:one )?about|why (?:is it here|did (?:this|it) go (?:here|there))|what (?:should|can) (?:i|we) do with (?:this|it))|(?:what(?:'s| is) (?:in|attached to) (?:this|the attachments?|the files?)|what did they attach|(?:show|summarize|read) (?:me )?(?:the |its )?(?:attachments?|files?)))(?: (?:inquiry|request|email))?[?!. ]*$",re.I)
+
+
+def inquiry_brief(row):
+    kind=row.get('suggested_kind') or row['kind']
+    place=center.destination(kind)
+    lines=[f"{kind} · {place}", row.get('request_excerpt') or row['subject']]
+    refs=[label+' '+str(row[key]) for label,key in [('PO','po_number'),('Invoice','bill_number'),('Order','vendor_order_number'),('Tracking','tracking'),('Amount','amount')] if row.get(key)]
+    if refs:lines.append(' · '.join(refs))
+    order=row.get('work_order_review') or {}
+    for key,label in [('account','Issued by'),('site','Service location'),('address','Jobsite'),('nte','Source NTE · $'),('requested_nte','Requested increase · $'),('priority','Priority')]:
+        if order.get(key):lines.append(label+('' if label.endswith('$') else ' · ')+order[key])
+    if order.get('acceptance_required'):lines.append('Provider acceptance required. Open the ticket to review the decision link or original instructions.')
+    if order.get('scope'):lines.append(order['scope'][:400])
+    originals=[f for f in row.get('files',[]) if not f.get('signature_image')]
+    for file in originals[:4]:
+        excerpt=' '.join((file.get('excerpt') or '').split())
+        lines.append(file['name']+(' — '+excerpt[:220] if excerpt else ' · open the original to review'))
+    if len(originals)>4:lines.append(f'{len(originals)-4} more files in the original email.')
+    if not originals:lines.append('No supporting files attached.')
+    if row['state']=='Review':
+        step=row.get('next_step') or center.REVIEW_STEPS.get(kind,'Review the inquiry')
+        if row.get('estimate_review')=='supplier_reprice':
+            step='Check revised supplier pricing before requesting final written approval'
+        elif row.get('estimate_review')=='site_visit':
+            step='Review the sales lead for an estimating visit'
+        if row.get('routing_pending') and kind in ('Question','Schedule inquiry','Job status inquiry'):
+            step='Use Quick reply to check the ticket and review a draft'
+        lines.append('Next · '+step+'.')
+    else:
+        lines.append('Status · '+row['state'])
+    return '\n'.join(lines)
+
+
+QUEUE_KINDS = {
+    'will-call pickups': ('Will-call pickup',), 'pickup notices': ('Will-call pickup',),
+    'shipping updates': ('Shipment','Order confirmation','Will-call pickup'),
+    'customer pos': ('Customer purchase order',), 'supplier bills': ('Supplier bill',),
+    'schedule questions': ('Schedule inquiry',), 'service concerns': ('Service concern',),
+    'large bids': ('Large-scale bid',), 'estimate requests': ('Estimate request',),
+}
+QUEUE = re.compile(r"^(?:(?:hey|ok)[, ]+)?(?:show (?:me )?|list |any |do we have (?:any )?)(?:the |our |open )?("+
+                   '|'.join(map(re.escape,QUEUE_KINDS))+r")(?: (?:in|from) (?:the )?(?:inbox|moses cent(?:er|re)))?[?.! ]*$",re.I)
+
+
 NEXT_STEP = re.compile(r"^(?:(?:what(?:'s| is)(?: the)? (?:next(?: step)?|ready)|what (?:should|can) (?:we|i) do next)(?: (?:for|with|on) (?:this|that)(?: inquiry| request| email)?)?|(?:show|review|read)(?: me)? (?:the |this |that )?(?:prepared |draft )?(?:estimate draft|estimate scope|proposal|draft estimate))[?.!]*$",re.I)
 
 RELATED = re.compile(r"^(?:(?:show|find|look up)(?: me)? (?:the |its )?(?:related |matching |linked )?(?:job|ticket|contact|schedule)|(?:what|which) (?:job|contact|ticket) (?:goes with|matches|is linked to) (?:this|that)(?: inquiry| email| request)?|when is (?:this|the) (?:job|visit|appointment) scheduled)[?.!]*$", re.I)
@@ -112,7 +157,7 @@ def handle(request,payload):
     preview=JOB_PREVIEW.fullmatch(text)
     confirm=JOB_CONFIRM.fullmatch(text)
     no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
-    follow=bool(choice or edit or action or preview or confirm or no_contact or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text))
+    follow=bool(choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text))
     thread=getattr(payload.task_context,"thread","")
     turn=getattr(payload.task_context,"turn","")
     actor=getattr(request.state,"auth_user",None) or {}
@@ -126,6 +171,9 @@ def handle(request,payload):
         inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
         re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
     prior=bool(thread and path.is_file())
+    queue=QUEUE.fullmatch(text)
+    if queue and (prior or CENTER.search(text)):
+        explicit=True
     if getattr(payload.task_context,"attachment_id",None) or getattr(payload.job_context,"job_id","") or not (explicit or follow and prior):
         if prior:
             with file_transaction(path):
@@ -161,6 +209,8 @@ def handle(request,payload):
             if not row or row["state"]=="Trash":
                 return {"workspace":"pds","read_only":True,"answer":"That inquiry is no longer available. Search Moses Center again."}
             result=detail(row)
+            if BRIEF.fullmatch(text):
+                result['answer']=inquiry_brief(row)
             if NEXT_STEP.fullmatch(text):
                 if row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry'):
                     result['answer']='Use Quick reply to review matching tickets and prepare a response.'
@@ -183,7 +233,7 @@ def handle(request,payload):
                 lines=[] if jobs else ['I could not match this inquiry to a PDS ticket. Check the job number or jobsite address.']
                 if len(jobs)>1:lines.append('Several tickets match. Choose the one you want to review.')
                 for job in jobs:
-                    lines.append(' · '.join(str(part) for part in [job['job_number'],job['customer'],job['address'],job['contact'],job['scheduled_date'] or 'No scheduled date',job['reason']] if part))
+                    lines.append(' · '.join(str(part) for part in [job['job_number'],job['customer'],job['address'],job['contact'],job['scheduled_date'] or 'No scheduled date',job['reason'],'Possibly already handled' if job.get('completed_reference') else ''] if part))
                     if not any(n.get('job_id')==job['id'] for n in result['navigation']):
                         result['navigation'].append({'target':'job','job_id':job['id'],'label':'Open '+job['job_number']})
                 result['answer']='\n'.join(lines)
@@ -223,7 +273,7 @@ def handle(request,payload):
             if choice or edit or action:
                 state.pop("pending_job",None)
             if thread and not result.get("task_choices"):
-                result["task_choices"]=[{"label":"Show source details","text":"Show its source"},{"label":"Find related job","text":"Find the related job"}]
+                result["task_choices"]=[{"label":"Quick rundown","text":"Give me a quick rundown"},{"label":"Show source details","text":"Show its source"},{"label":"Find related job","text":"Find the related job"}]
                 if row['state']=='Review' and row.get('routing_pending') and row['kind'] in ('Question','Job status inquiry','Schedule inquiry'):
                     result['task_choices'].append({'label':'Quick reply','text':'Draft a quick reply'})
                 if row["state"]=="Review" and row.get("routing_pending"):
@@ -234,7 +284,11 @@ def handle(request,payload):
                     result["task_choices"].append({"label":"Draft reply","text":"Draft a reply for this inquiry"})
         else:
             query=LOOKUP.fullmatch(text.strip(" .?!"))
-            if query:
+            if queue:
+                kinds=QUEUE_KINDS[queue[1].casefold()]
+                items=[r for r in rows if r['state']=='Review' and (r.get('suggested_kind') or r['kind']) in kinds]
+                title=f"{queue[1].capitalize()} awaiting review · {len(items)}"
+            elif query:
                 words=query[1].strip(' "').casefold().split()
                 items=[r for r in rows if r["state"]!="Trash" and all(w in " ".join(str(r.get(k) or "") for k in
                        ("subject","sender","original_sender","customer","address","work_order_reference","job_reference","job_number","po_number","bill_number","vendor_order_number","contact","site_contact","phone","kind","suggested_kind","owner")).casefold() for w in words)]

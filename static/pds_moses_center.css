@@ -155,3 +155,16 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .moses-routing-picker .moses-case-actions:not(:empty) {max-height:12rem;overflow-y:auto;overscroll-behavior:contain;display:grid;justify-items:stretch}
 .moses-routing-picker .moses-case-actions .btn {text-align:left}
 .moses-date-flag {padding:.45rem .65rem;color:#764007;background:#fff1ce;border-radius:.45rem}
+
+.moses-case .moses-request-excerpt{color:#34454c;line-height:1.4;font-size:.9rem;font-weight:400;overflow-wrap:anywhere}
+
+.moses-ticket-more summary{padding:.55rem .35rem;color:#415b53;font-weight:600;cursor:pointer}
+.moses-ticket-more[open]{flex-basis:100%}
+.moses-ticket-more .btn{margin:.15rem .4rem .2rem 0}
+
+.moses-order-review{margin:.65rem 0;padding:.75rem 1rem;border:1px solid #d3dfdd;border-radius:9px;background:#f5f9f8}
+.moses-order-review h4{margin:0 0 .45rem}
+.moses-order-review dl{display:grid;grid-template-columns:minmax(6rem,auto) minmax(0,1fr);gap:.3rem .8rem;margin:.5rem 0}
+.moses-order-review dt{font-weight:650;color:#36534b}
+.moses-order-review dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.moses-acceptance-flag{display:inline-block;color:#793707;background:#fff0cf;border-radius:4px;padding:.25rem .45rem}

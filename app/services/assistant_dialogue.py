@@ -51,6 +51,8 @@ def from_recent_tickets(request, text, history):
 
 def social_reply(request, text, platform, history=()):
     plain=text.strip(" .!?").casefold().replace("’","'")
+    if platform=='pds' and plain.replace(',', '') in {"hell yeah","hell yeah moses","heck yeah","nice work moses","that's awesome moses"}:
+        return "Hell yeah. What’s next?"
     if re.fullmatch(r"(?:thanks|thank you)(?: (?:so much|very much|for (?:that|your help)))?(?:[, ]+(?:moses|atlas))?",plain):
         return "You’re welcome."
     if plain in {"what did i just ask","what did i ask you","what did i just say","what was my last question"}:

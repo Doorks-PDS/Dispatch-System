@@ -109,7 +109,7 @@ def completion(request, t, m, job, commit):
                 duration=return_labor(corrected)
                 if duration:
                     fields["time_required"]=duration
-            if not explicit_fields:
+            if not explicit_fields.get(note):
                 observations=visit_notes(m)
                 if observations:
                     prior=d.get(note,"")

@@ -32,6 +32,8 @@ def matches(request, row):
     today=datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat()
     address=norm(row.get('address'))
     street_prefix=re.compile(re.escape(address)+r'(?:,|\s)') if re.fullmatch(r'\d+\s+[\w .-]{4,90}',address) else None
+    external=norm(row.get('work_order_reference'))
+    work_reference=re.compile(r'\b(?:work order|WO)\s*(?:number|no\.?|#|:)?\s*'+re.escape(external)+r'(?![\w-])',re.I) if external and len(external)>=4 else None
     scored = []
     for job in jobs:
         score = 0
@@ -42,6 +44,9 @@ def matches(request, row):
         elif numbers.intersection(norm(job.get(k)) for k in ('estimate_number','sent_quote_number','invoice_number')) or any(
                 d.get('job_id') == job['id'] or not d.get('job_id') and d.get('job_number') == job['job_number'] for d in matched_docs):
             score, reason = 4, 'Document number'
+        elif work_reference and (external in {norm(job.get('work_order_reference')),norm(job.get('work_order_number'))} or
+                work_reference.search(str(job.get('description') or '')+' '+str(job.get('job_notes') or ''))):
+            score, reason = 3.5, 'Customer work order'
         elif row.get('po_number') and norm(row['po_number']) == norm(job.get('po_number')):
             score, reason = 3, 'Purchase order'
         elif address and (address==norm(job.get('address')) or
@@ -58,7 +63,9 @@ def matches(request, row):
         if score:
             item = {k:job.get(k) or '' for k in ('id','job_number','customer','address','status','scheduled_date')}
             item['scheduled_date']=min((v['date'] for v in scheduled_visits([job],calendar_only=True) if (v.get('date') or '')>=today),default='')
+            item['description']=' '.join(str(job.get('description') or '').split())[:180]
             item['specific_match']=score>1
+            item['completed_reference']=score>=3 and norm(job.get('status')) in {'complete','completed','done','invoiced','to be invoiced'}
             item.update(contact=job.get('site_contact_name') or job.get('contact') or '',reason=reason)
             scored.append((score,item))
     best=max((score for score,_ in scored),default=0)

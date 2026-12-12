@@ -149,10 +149,40 @@ def customer_po(subject,request,cover,attachment,files=()):
                 or re.search(r'\bcustomer\s+'+PO,subject,re.I))
 
 
+def signature_image_names(body):
+    """Identify linked signature artwork. A generic camera filename alone is ambiguous."""
+    found=set()
+    for block in re.split(r'(?im)^\s*(?:>\s*)?(?:from:|on [^\n]+ wrote:|--+original message--+)', body or ''):
+        footer=False
+        for line in block.splitlines():
+            if re.fullmatch(r'\s*>?\s*(?:regards|best regards|kind regards|thanks|thank you|sincerely|best)[,!. ]*',line,re.I):
+                footer=True
+            for match in re.finditer(r'\[cid:([^\s@\]]+)(?:@[^\]]+)?\]\s*<?https?://([\w.-]+)',line,re.I):
+                host=match[2].casefold()
+                if footer or re.search(r'(?:^|\.)(?:linkedin|facebook|instagram|youtube|twitter)\.com$',host):
+                    found.add(match[1].casefold())
+    return found
+
+
 def case_view(row):
     """Enrich old pending mail for review without writing a routing or job decision."""
     source,original,cover=forward(row.get('subject',''),row.get('body',''),row.get('sender',''))
     result={**row,**source}
+    logos=signature_image_names(row.get('body',''))
+    names=[f['name'].casefold() for f in row.get('files',[])]
+    logos={name for name in logos if names.count(name)==1}
+    if logos:
+        result['files']=[{**f,'signature_image':True} if f['name'].casefold() in logos else f for f in row.get('files',[])]
+        logo_warnings={prefix+f['name']+suffix for f in result['files'] if f.get('signature_image') for prefix,suffix in
+                      [('Photo attached. Open the image to review its details: ',''),('Verify the scanned text against ','.')]}
+        result['warnings']=[w for w in row.get('warnings',[]) if w not in logo_warnings]
+    excerpt=row.get('scope') or email_request_text(original)
+    if row.get('kind') in ('Shipment','Order confirmation','Will-call pickup') and (row.get('po_number') or row.get('tracking') or row.get('vendor_order_number')):
+        references=[label+' '+str(row[key]) for key,label in [('po_number','PO'),('vendor_order_number','Supplier order'),('tracking','Tracking')] if row.get(key)]
+        excerpt=' · '.join([row['kind'],*references])
+    excerpt=' '.join(re.sub(r'https?://\S+|\[cid:[^\]]+\]','',excerpt,flags=re.I).split())
+    result['request_excerpt']=excerpt if len(excerpt)<=170 else excerpt[:167].rsplit(' ',1)[0]+'…'
+
     if source and row.get('original_sender'):
         result['original_sender']=row['original_sender']
     if (source and row.get('state')=='Review' and not row.get('history') and not row.get('contact')

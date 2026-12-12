@@ -4,8 +4,8 @@ import re
 
 COUNT = r"(?:\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 DURATION = rf"(?:half an? hour|{COUNT}(?:\s*(?:to|[-–])\s*{COUNT})?\s*(?:hours?|hrs?|minutes?|mins?)(?: and a half)?)"
-FUTURE = r"(?:allow|allot|budget|quote|estimate|plan (?:on|for)|set aside|(?:will|would|should) take|time (?:needed|required)|labor(?: time)?)"
-VERB = re.compile(r"\b(?:arrived on[- ]?site|inspected|checked|noticed|found|observed|tested|adjusted|replaced|installed|secured|repaired|recommended?|recommend|was (?:rubbing|obstructing)|(?:would|will|could) not (?:open|close|latch)|wouldn['’]t (?:open|close|latch))\b",re.I)
+FUTURE = r"(?:allow|allot|budget|quote|estimate|plan (?:on|for)|figure (?:on|about)|give (?:me|us)|set aside|(?:will|would|should) take|time (?:needed|required)|labor(?: time)?)"
+VERB = re.compile(r"\b(?:got (?:on ?site|there)|swapped(?: out)?|tightened|lined up|binding|dragging|arrived on[- ]?site|inspected|checked|noticed|found|observed|tested|adjusted|replaced|installed|secured|repaired|recommended?|recommend|was (?:rubbing|obstructing)|(?:would|will|could) not (?:open|close|latch)|wouldn['’]t (?:open|close|latch))\b",re.I)
 
 
 def return_labor(text):
@@ -14,7 +14,7 @@ def return_labor(text):
     for match in re.finditer(rf"\b{DURATION}\b", text, re.I):
         before, after = text[:match.start()], text[match.end():]
         if (re.search(rf"\b{FUTURE}\s*(?:[:=]\s*)?(?:(?:about|around|roughly|approximately)\s+)?$", before, re.I)
-                or re.match(r"\s+(?:of (?:field |shop )?labor|for (?:the |a )?(?:return visit|return trip|repair|installation))\b", after, re.I)):
+                or re.match(r"\s+(?:of (?:field |shop )?labor|for (?:the |a )?(?:return visit|return trip|return|follow[- ]?up|repair|installation))\b", after, re.I)):
             if re.search(r"\b(?:spent|worked|waited|took)\s*$", before,re.I):
                 continue
             value=re.sub(r"^(?:an?|one)\s+(?=hour\b)", "1 ", match[0],flags=re.I)
@@ -29,6 +29,18 @@ def return_labor(text):
 
 
 def visit_notes(text):
-    clauses = re.split(r"(?<=[.!?;])\s+|\n+", text)
-    return " ".join(s.strip() for s in clauses if VERB.search(s) and not s.rstrip().endswith("?")
-                    and not re.search(r"\b(?:completion|recommendation) (?:form|paperwork)\b",s,re.I))
+    notes=[]
+    for clause in re.split(r"(?<=[.!?;])\s+|\n+",text):
+        if clause.rstrip().endswith("?"):
+            continue
+        # A field command and the finding often arrive as a single dictated sentence.
+        label=re.search(r'\b(?:completion|recommendation) (?:form|paperwork|report)\b',clause,re.I)
+        if label:
+            tail=clause[label.end():].strip(' ,:.—-')
+            if not VERB.search(tail):
+                continue
+            clause=tail
+        clause=re.split(r'\s*[,;]?\s*\b(?:parts (?:used|required)|time required|labor required|location)\s*:',clause,maxsplit=1,flags=re.I)[0].strip(' ,')
+        if VERB.search(clause):
+            notes.append(clause)
+    return " ".join(notes)

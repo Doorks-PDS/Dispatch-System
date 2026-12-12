@@ -73,7 +73,7 @@ def day_from(text):
 
 
 # A request for the next visit can be paired with dictated field paperwork.
-NEXT_VISITS = re.compile(r"\b(?:what(?:['’]s| is) (?:my (?:next (?:job|stop|visit)|(?:remaining )?schedule)(?: look like)?|next (?:on my schedule|for me)|the rest of my (?:day|schedule))|what(?:'s| does) my schedule look like|(?:show|give) me (?:my (?:remaining )?schedule|the rest of my (?:day|schedule)))(?: (?:for )?today)?[?!. ]*$", re.I)
+NEXT_VISITS = re.compile(r"\b(?:(?:(?:hey|yo)[, ]+(?:moses[, ]+)?)?(?:where(?: am i| are we| do i go) (?:headed |heading |off to )?next|where to next|(?:what(?:['’]s| is) )?my next stop|what(?:['’]s| is) left on my route)|what(?:['’]s| is) (?:my (?:next (?:job|stop|visit)|(?:remaining )?schedule)(?: look like)?|next (?:on my schedule|for me)|the rest of my (?:day|schedule))|what(?:'s| does) my schedule look like|(?:show|give) me (?:my (?:remaining )?schedule|the rest of my (?:day|schedule)))(?: (?:for )?today)?[?!. ]*$", re.I)
 
 
 def lookup_intent(text, previous=None):
