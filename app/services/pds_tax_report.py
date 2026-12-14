@@ -226,7 +226,7 @@ def report(request, period="month", month="", year="", start="", end=""):
             site = entry["jobsite"]
             add(dict(kind="Accounts receivable", date=entry["date"], number=entry["qb_number"] or entry["number"],
                      _source=["receivable",entry["number"]], address=site, city=entry["city"] or city_for(site, known), rate="", customer=entry["customer"],
-                     job_number=entry["job_number"], reference="", filename="", status="", ar_billed_tax=entry["tax"]))
+                     job_number=entry["job_number"], reference="", filename="", status="", ledger_source="QuickBooks" if entry["qb_number"] else "Doorks", ar_billed_tax=entry["tax"]))
 
     fields = MONEY_FIELDS if include_receivables else MONEY_FIELDS[1:]
     grouped = defaultdict(lambda: {k: ZERO for k in fields})

@@ -124,3 +124,14 @@ dialog.pds-charge-flags {box-sizing:border-box;margin:auto;width:min(26rem,calc(
 .document-activity-breakdown summary {cursor:pointer;padding-block:8px}
 #qbhBatch {padding:8px 0}
 #qbhBatch details {margin-top:6px}
+.pds-field-clock-hint:empty{display:none}
+.pds-van-toggle.btn{display:inline-flex;gap:.35rem;align-items:center;cursor:pointer;margin:.35rem 0;list-style:none}
+.pds-van-toggle::-webkit-details-marker{display:none}
+@media(max-width:767px){
+ body[data-platform=sdc].pds-nav-open:not(.doorks-logged-out) #doorksBusinessSidebar{inset:var(--pds-nav-top) auto 0 0;flex-direction:column;align-items:stretch;overflow-x:hidden}
+ #doorksBusinessSidebar>.panel{flex:none;min-width:0}
+}
+.pds-week-proposal{box-sizing:border-box;width:min(43rem,94vw);max-height:86dvh;border:1px solid #cad6de;border-radius:12px;padding:1rem;overflow:auto;overscroll-behavior:contain}
+.pds-week-proposal::backdrop{background:#14243370}
+.pds-week-proposal fieldset{margin:.6rem 0;border:1px solid #d3dce4;border-radius:8px;min-width:0}
+.pds-week-proposal small{display:block}.pds-week-proposal select{max-width:100%;font-size:16px;padding:.35rem;margin:.2rem}.pds-week-proposal .btn{margin:.3rem}

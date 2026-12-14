@@ -267,6 +267,13 @@ def _opening(form, data, names):
 
 def _fact_key(sentence):
     text = re.sub(r"\blubed\b","lubricated",sentence.casefold())
+    text = re.sub(r"^(?:we|i)\s+", "", text)
+    text = re.sub(r"\b(?:swapped out|changed out)\b", "replaced", text)
+    # Match simple passive reports to the same active action. Qualifiers,
+    # negation, location, quantity and hardware identifiers remain significant.
+    passive = re.fullmatch(r"([\w /#-]+?) (?:was|were) (replaced|installed|adjusted|repaired|lubricated|tested|secured|tightened)[.]?", text)
+    if passive:
+        text = passive[2] + " " + passive[1]
     text = re.sub(r"\b(?:the|a|an)\b", "", text)
     text = re.sub(r"\bphoto[ -]eyes?\b",lambda m: "photo eyes" if m[0].endswith("s") else "photo eye",text)
     return " ".join(text.strip(" .").split())

@@ -1044,6 +1044,35 @@ class CalendarStore:
         return job
 
     @transactional
+    def approve_week(self, build, approval, editor):
+        from fastapi import HTTPException
+        data = self._load()
+        plan = build(data["jobs"])
+        if plan["revision"] != approval.revision:
+            raise HTTPException(409, "The board or staffing changed. Generate a fresh proposal.")
+        originals = {row["job"]: row for row in plan["rows"]}
+        seen = set()
+        for choice in approval.rows:
+            day = choice.day.isoformat()
+            row = originals.get(choice.job)
+            if not row or choice.job in seen or day not in plan["days"] or len(set(choice.staff)) != len(row["staff"]) or len(choice.staff)!=len(row["staff"]):
+                raise HTTPException(422, "Review the selected jobs, days and crew sizes.")
+            seen.add(choice.job)
+            for uid in choice.staff:
+                capacity = plan["reserved"][day].get(uid)
+                if capacity is None or uid in plan["away"][day] or capacity[0]+row["hours"]>8 or capacity[1]>=4:
+                    raise HTTPException(409, "A crew member is unavailable or over capacity on that day.")
+                capacity[0] += row["hours"]
+                capacity[1] += 1
+            saved = self._apply_job_update(data,choice.job,dict(date=day,scheduled_date=day,
+                scheduled_time="",published_visit_time="",status="Scheduled",planned_employee_ids=choice.staff,
+                planned_employee_id=choice.staff[0],assigned_employee_ids=choice.staff,
+                assigned_lead_id="",assigned_technician_ids=[],assignment_tentative=False,**editor))
+            saved.setdefault("week_planner_history",[]).append(dict(proposed=row,approved=choice.model_dump(mode="json"),**editor))
+        self._save(data)
+        return {"scheduled":len(seen)}
+
+    @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             data = self._load()

@@ -1,0 +1,19 @@
+diff --git a/static/app.js b/static/app.js
+index 0000000..0000001 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -4549 +4549 @@
+-          const title=document.createElement('h3');title.textContent='SDC Orders & Production Calendar';title.style.margin='0';
++          const title=document.createElement('h3');title.textContent='SDC Calendar';title.style.margin='0';
+@@ -7264 +7264 @@
+-      timeHint.textContent = "Now rounds to the nearest half hour. For an exact time, type 830 and tap AM or PM.";
++      timeHint.setAttribute("role","status");
+@@ -9731 +9731 @@
+-      timeHint.textContent = "Now rounds to the nearest half hour. For an exact time, type 830 and tap AM or PM.";
++      timeHint.setAttribute("role","status");
+@@ -9807 +9807 @@
+-            <details><summary>Record parts from van stock</summary>
++            <details><summary class="btn pds-van-toggle"><span aria-hidden="true">▦</span> Van stock</summary>
+@@ -11884 +11884 @@
+-    controls.append(window.PDSCalendarTasks.btn('Open Work',()=>showOpenWork({},refresh)),staffReminders);
++    controls.append(window.PDSCalendarTasks.btn('Open Work',()=>showOpenWork({},refresh)),staffReminders,window.PDSWeekPlanner(fetchJSON,week=>{scope.value="week";dayField.value=week;dayField.dispatchEvent(new Event("change"));}));

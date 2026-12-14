@@ -21,3 +21,9 @@
 .atlas-statement-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem .8rem;padding:.8rem;border:1px solid #d6e0da;border-radius:.65rem;align-items:center}
 .atlas-statement-line>strong{overflow-wrap:anywhere}
 .atlas-statement-status{color:#764d18}.atlas-statement-matched{color:#24603d}
+.atlas-queues{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.45rem}
+.atlas-queues .btn{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:.4rem;min-height:40px}
+.atlas-queue-count{border-radius:1rem;background:#edf2ef;color:#22493c;min-width:1.6rem;text-align:center}
+.atlas-mail-ticket[data-kind="Supplier bill"]{border-left-color:#90622c}
+.atlas-mail-ticket[data-kind="Statement"]{border-left-color:#5166a2}
+.atlas-mail-ticket small{line-height:1.5}.atlas-mail-sheet .assistant-center-body>*{min-width:0}

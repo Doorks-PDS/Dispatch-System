@@ -551,3 +551,32 @@ def read_rank(job_id: str,request: Request):
 def write_rank(job_id: str,payload: DispatchRanking,request: Request):
     from app.services.pds_dispatch_ranks import save
     return save(request,job_id,payload.ranked,payload.previous,payload.crew_size,payload.previous_size)
+
+
+class WeekChoice(BaseModel):
+    job: str
+    day: date
+    staff: list[str] = Field(min_length=1,max_length=30)
+
+
+class WeekApproval(BaseModel):
+    revision: str
+    rows: list[WeekChoice] = Field(min_length=1,max_length=500)
+
+
+@router.get('/week-proposal')
+def week_proposal(request: Request, next_week: bool = True):
+    from datetime import timedelta
+    from app.services import pds_week_planner as planner
+    _dispatcher(request)
+    today=planner.office_today()
+    monday=today+timedelta(days=(7 if next_week else 0)-today.weekday())
+    return {**planner.build(request,monday,request.app.state.calendar_store.list_jobs()),'start':monday}
+
+
+@router.post('/week-proposal/{start}')
+def save_week_proposal(request: Request,start: date,payload: WeekApproval):
+    from app.services import pds_week_planner as planner
+    _dispatcher(request)
+    return request.app.state.calendar_store.approve_week(
+        lambda jobs:planner.build(request,start,jobs),payload,editor_fields(request))

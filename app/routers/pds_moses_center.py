@@ -558,6 +558,23 @@ def read_case(req,row):
     from app.services.statement_review import portal
     source, original, _ = reading.forward(row['subject'],row.get('body',''),row.get('sender',''))
     view['statement_portal']=portal(source.get('original_sender') or row.get('sender',''),row['subject'],original or row.get('body',''))
+    if row.get('kind')=='Large-scale bid':
+        from app.routers.data import _parts_path, _read_parts_catalog
+        models=getattr(req.state,'bid_catalog_models',None)
+        if models is None:
+            try:
+                parts=_read_parts_catalog(_parts_path(req))["items"]
+            except HTTPException as exc:
+                if exc.status_code!=503:raise
+                parts=[]
+            models={str(p.get('part_number') or '').strip().casefold() for p in parts
+                    if not p.get('catalog_archived') and (p.get('item_type') or 'part')=='part'}
+            req.state.bid_catalog_models=models
+        scope=' '.join([row.get('scope') or '',*(row.get('bid_facts') or {}).values()])
+        references=[word for word in re.findall(r'[A-Za-z0-9]+(?:[./-][A-Za-z0-9]+)*',scope)
+                    if re.search(r'[A-Za-z]',word) and re.search(r'\d',word) and word.casefold() in models]
+        if references:
+            view['bid_facts']={**(view.get('bid_facts') or {}),'Catalog models to review':', '.join(dict.fromkeys(word.upper() for word in references))}
     decision=view.get('work_order_review') or pds_work_order_review.inspect(row['subject'],row.get('body',''),row.get('files',[]),row.get('portal_anchors',[]))
     if decision:
         if view.get('work_order_review') and ((decision.get('site') and not decision.get('address')) or

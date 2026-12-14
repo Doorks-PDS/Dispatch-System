@@ -96,6 +96,9 @@ def bid_facts(text):
     patterns={'Due date':r'(?:bid(?:s|ding)? (?:due|deadline)|proposals? due|pricing (?:is )?due)',
               'Door and hardware scope':r'(?:division 0?8|door schedule|door hardware|hollow metal|storefront|automatic doors?)',
               'Addenda and alternates':r'(?:addend(?:um|a)|alternates?|allowances?)',
+              'Openings and hardware sets':r'(?:opening (?:no\.?|number|mark)|hardware (?:set|group)s?\s*[#:\d]|door (?:mark|number|tag))',
+              'Specification sections':r'(?:08[ -](?:11|14|33|41|42|71)[ -]\d{2}|division (?:eight|0?8))',
+              'Pricing exclusions':r'(?:by others|owner[- ]furnished|exclude(?:d)? from (?:scope|bid))',
               'Site walk':r'(?:site walk|pre[- ]bid (?:meeting|walk))'}
     result={}
     for label,pattern in patterns.items():

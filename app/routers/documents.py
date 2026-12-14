@@ -522,7 +522,8 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
     groups = {}
     def sentence_key(text):
         # Ignore only articles and punctuation that cannot change hardware dimensions.
-        return " ".join(re.sub(r"\b(?:the|a|an)\b", " ", text.casefold()).rstrip(". ").split())
+        from app.services.pds_invoice_description import _fact_key
+        return _fact_key(text)
     def add(title, value):
         if not isinstance(value, str) or not has_scope(_clean_text(value)):
             return

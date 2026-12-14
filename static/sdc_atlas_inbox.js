@@ -183,16 +183,18 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     search.type='search';search.placeholder='Search vendor, sender, or subject';search.setAttribute('aria-label',search.placeholder);
     let selected=kinds.includes(filter)?filter:'Needs review',items=[];
     actions.append(button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
+    nav.classList.add("atlas-queues");
     body.append(address,actions,nav,search,list);
     function draw(){
       list.replaceChildren();nav.replaceChildren();const term=search.value.trim().toLowerCase();
       for(const label of ['Needs review',...kinds,'History']){
-        const b=button(label,()=>{selected=label;draw();});b.setAttribute('aria-pressed',String(label===selected));nav.append(b);
+        const b=button(label,()=>{selected=label;draw();});const count=items.filter(row=>label==='History'?row.state!=='Review':row.state==='Review'&&(label==='Needs review'||label===row.kind)).length;
+        b.append(el('span',String(count),'atlas-queue-count'));b.setAttribute('aria-pressed',String(label===selected));nav.append(b);
       }
       const rows=items.filter(r=>(selected==='History'?r.state!=='Review':r.state==='Review'&&(selected==='Needs review'||r.kind===selected))&&
         [r.vendor,r.subject,r.original_sender].join(' ').toLowerCase().includes(term));
       for(const row of rows){
-        const b=button('',()=>detail(row.id,load));b.className='atlas-mail-ticket';
+        const b=button('',()=>detail(row.id,load));b.className='atlas-mail-ticket';b.dataset.kind=row.kind;
         b.append(el('strong',row.subject),el('small',[row.kind,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.state==='Review'?'':row.state].filter(Boolean).join(' · ')));list.append(b);
       }
       status.textContent=rows.length===1?'1 ticket':rows.length+' tickets';if(!rows.length)list.append(el('p','No matching tickets.'));

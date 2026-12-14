@@ -18,6 +18,7 @@ window.PdsSalesTax = (() => {
   function sourceCard(row) {
     const item=el('article'),title=el('strong',row.kind+' · '+(row.number||row.reference||'No invoice reference'));
     item.append(title,el('span',[row.date,row.customer,row.job_number&&'Job #'+row.job_number].filter(Boolean).join(' · ')));
+    if(row.ledger_source)item.append(el('small',row.ledger_source+' receivable'));
     if(row.city_reason)item.append(el('small',[row.city_hint,row.city_reason].filter(Boolean).join(' · ')));
     if(row.rate!=='' && row.rate!=null)item.append(el('small','Recorded rate '+row.rate+'%'));
     if(row.tax_exemption)item.append(el('small','Recorded exemption: '+row.tax_exemption));
@@ -58,7 +59,7 @@ window.PdsSalesTax = (() => {
     function render(data) {
       const summary=el('div',undefined,'pds-tax-metrics');
       const metrics=[['Receivables sales tax billed','ar_billed_tax'],['Tax on issued Doorks documents','invoice_tax'],['Taxable invoice lines before tax','taxable'],
-                     ['Tax on unissued invoices','saved_invoice_tax'],['Projected tax on estimates','estimate_tax']];
+                     ['Tax on unissued Doorks invoices','saved_invoice_tax'],['Projected tax on estimates','estimate_tax']];
       if(Number(data.totals.exempt_sales)) metrics.push(["Exempt sales invoiced","exempt_sales"]);
       if(data.payments_visible) metrics.push(['Payments recorded','payments'],['Estimated tax share of payments','payment_tax_share']);
       for (const [name,key] of metrics) {
@@ -79,6 +80,7 @@ window.PdsSalesTax = (() => {
       }
       const notes=el('details',undefined,'pds-report-notes');
       notes.append(el('summary','How these amounts are calculated'),el('p','Taxable invoice lines include anything marked taxable, such as parts and materials. This is billed revenue before tax or cost of goods. Tax billed is the tax on issued invoices. Saved invoices and estimates show potential tax separately. Recorded payments appear by payment date, with the tax share allocated proportionally.','hint'));
+      notes.append(el('p','Unissued invoices are saved Doorks documents. The QuickBooks feed supplies posted receivables. A separate QuickBooks draft-tax total is unavailable.','hint'));
       for (const [message,count] of Object.entries(data.warnings||{})) notes.append(el('p',message+' · '+count,'hint'));
       if(!data.payments_visible && admin){
         const payments=el('button','Unlock payment details','btn');
@@ -101,19 +103,18 @@ window.PdsSalesTax = (() => {
         const title=summary.innerText||summary.textContent;trigger.append(...summary.childNodes);const fields=[...detail.children].filter(n=>n!==summary);
         trigger.onclick=()=>window.PDSOfficePanels(title,panel=>{panel.classList.add('pds-tax');panel.append(...fields);});detail.replaceWith(trigger);
       }};
-      content.append(el('h4','By jobsite city and rate'));
+      content.append(el('h4','By jobsite city'));
       if (!data.rows.length) {content.append(el('p','No records in this period.','hint'));panels();return;}
       const groups=new Map();
       for (const r of data.rows) {
-        const key=JSON.stringify(r.city==="Jobsite needs review"?[r.city,"",""]:[r.city,r.rate,r.tax_exemption||""]);
+        const key=String(r.city||'Jobsite needs review').normalize('NFKC').trim().replace(/\s+/g,' ').replace(/,\s*(?:CA|California)$/i,'').toLocaleLowerCase();
         if(!groups.has(key))groups.set(key,[]);
         groups.get(key).push(r);
       }
-      for(const city of data.cities) {
+      for(const [,rows] of [...groups].sort(([a],[b])=>a.localeCompare(b))) {
         const details=el('details',null,'pds-tax-city'), header=el('summary');
-        const rows=groups.get(JSON.stringify([city.city,city.rate,city.tax_exemption||""]))||[];
-        header.append(el('strong',city.city+({tribal:" · Tribal exemption",government:" · Government exemption"}[city.tax_exemption]||"")+(city.rate!==''?' · '+city.rate+'%':'')),
-                      el('span',money(city.ar_billed_tax)+' receivables tax'+(Number(city.estimate_tax)?' · '+money(city.estimate_tax)+' estimated':'')+' · '+rows.length+(rows.length===1?' record':' records')));
+        const total=key=>rows.reduce((cents,row)=>cents+Math.round(Number(row[key]||0)*100),0)/100;
+        header.append(el('strong',rows[0].city),el('span',money(total('ar_billed_tax'))+' receivables tax · '+rows.length+(rows.length===1?' record':' records')));
         details.append(header);
         for (const row of rows) {
           const card=sourceCard(row);
