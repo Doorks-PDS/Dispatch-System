@@ -602,6 +602,11 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
         add(title,data.get('custom_parts_text'))
         add(title,data.get("scope_intent"))
     if not groups:
+        # A documented fault supports a diagnostic visit, not an assumed replacement.
+        for name,observations in findings.items():
+            if observations and not any(re.search(r'\b(?:resolved|repaired|replaced|restored|now (?:works|operates)|no (?:further|additional) work)\b',field_note_text(f),re.I) for f in forms if openings.get(id(f))==name):
+                add(name,'Inspect the reported condition and confirm the repair scope.')
+    if not groups:
         return ''
     headings = [name for name in groups if name]
     title = ' / '.join(headings) or 'Proposed work'
@@ -1253,6 +1258,11 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
     if payload.get('intake_scope'):
         description_scope=proposal_from_intake(str(payload['intake_scope'])[:8000])
         data['completion_forms']=[{'recommendations':description_scope}]
+    additions = {}
+    if payload.get('include_suggested_lines') is True:
+        _document_permission(request, x_api_key, 'estimate')
+        from app.services.pds_document_brief import proposed_lines
+        additions['proposed_lines'] = proposed_lines(request, _collect_forms(data))
     draft = generate_description_from_data(data)
     if not draft:
         forms = _collect_forms(data)
@@ -1262,15 +1272,15 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
             description = generate_description_from_data({"completion_forms": recovered,
                 "door_location":data.get("door_location"), "door_type":data.get("door_type")})
             if description:
-                return {"ok":True, "description":description, "ai_used":True}
+                return {"ok":True, "description":description, "ai_used":True, **additions}
     if not draft:
-        return {"ok":True, "description":"", "template":"Proposal Includes -\n\n\nPlease allow 1-3 weeks for material delivery and scheduling.\n\n*EXCLUDES: HIDDEN CONDITIONS OR SPECIAL SCHEDULING ARRANGEMENTS*",
+        return {"ok":True, **additions, "description":"", "template":"Proposal Includes -\n\n\nPlease allow 1-3 weeks for material delivery and scheduling.\n\n*EXCLUDES: HIDDEN CONDITIONS OR SPECIAL SCHEDULING ARRANGEMENTS*",
                 "ai_used":False,"office_review":["Enter the proposed work before saving."]}
     try:
         description = _ai_document_description(data)
         if description:
-            return {"ok": True, "description": description, "ai_used": True}
+            return {"ok": True, "description": description, "ai_used": True, **additions}
     except Exception:
         pass  # Retain the local customer draft on provider errors.
 
-    return {"ok": True, "description": draft, "ai_used": False}
+    return {"ok": True, "description": draft, "ai_used": False, **additions}

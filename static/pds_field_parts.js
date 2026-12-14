@@ -10,8 +10,9 @@
   function source(form, type) {
     if (!form) return '';
     if (type === 'invoice') return [form.parts_used, form.tech_notes].filter(Boolean).join('\n');
-    return [form.parts_required, form.recommendations, form.additional_recommendations].filter(Boolean).join('\n')
-      || [form.parts_used, form.tech_notes].filter(Boolean).join('\n');
+    const planned=(form.tech_notes||form.work_performed||'').split(/(?<=[.!?])\s+|[;\n]/).filter(line=>/\b(?:recommend\w*|needs?|should|quote|return to)\b/i.test(line));
+    return [form.parts_required,form.recommendations,form.additional_recommendations,...planned].filter(Boolean).join('\n')
+      || (form.form_kind==='recommendation' ? form.tech_notes||'' : '');
   }
   function sources(forms,type) {
     const lines=forms.filter(form=>type!=='invoice'||form.form_kind!=='recommendation')
@@ -22,6 +23,7 @@
     const output = el('div'), state = el('small', '', 'hint'), actions = el('div', undefined, 'field-part-actions');
     host.classList.add('field-parts-review');
     state.setAttribute('role', 'status');
+    output.className='field-part-results';
     const refine = el('button', 'Refine with Moses', 'btn'); refine.type='button';
     const heading=el(compact?'summary':'strong','Suggested catalog parts');
     if(compact){

@@ -462,6 +462,10 @@ def save_atomic(path, rows):
 
 def save_expense(request, payload, record_id=None, *, atlas_ticket_id=None):
     guard(request)
+    return _write_expense(request,payload,record_id,atlas_ticket_id,request.state.auth_user)
+
+
+def _write_expense(request,payload,record_id,atlas_ticket_id,actor):
     from app.routers import workspaces as ws, document_vault as vault
     if not isinstance(payload, dict) or set(payload) - EDITABLE:
         raise HTTPException(422, 'Unsupported expense fields')
@@ -517,8 +521,8 @@ def save_expense(request, payload, record_id=None, *, atlas_ticket_id=None):
         if current is None:
             current = dict(origin[1]) if origin else {}
             current.update(id=uuid.uuid4().hex, created_at=now,
-                           created_by_id=text(request.state.auth_user.get('id'), 180),
-                           created_by_name=text(request.state.auth_user.get('name') or request.state.auth_user.get('username'), 180))
+                           created_by_id=text(actor.get('id'), 180),
+                           created_by_name=text(actor.get('name') or actor.get('username'), 180))
             if atlas_ticket_id:
                 current['atlas_ticket_id'] = atlas_ticket_id
             if origin:

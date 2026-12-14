@@ -1,0 +1,64 @@
+diff --git a/static/app.js b/static/app.js
+index 0000000..0000001 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -19492,2 +19492,20 @@
+       }
++      const proposedItems=new Map();
++      let proposalLinesEdited=false;
++      card.addEventListener('input',event=>{if(event.isTrusted && event.target.closest('#doc_items'))proposalLinesEdited=true;});
++      function fillProposalLines(plan){
++        if(!plan || proposalLinesEdited || editDoc || ctx.mosesOfficeDraft || ctx.queueDraft || ctx.estimateSeries?.rows[ctx.estimateSeries.index]?.editor)return;
++        if([...proposedItems].some(([item,before])=>!items.includes(item)||JSON.stringify(item)!==before))return;
++        items=items.filter(it=>!proposedItems.has(it));proposedItems.clear();
++        const lines=[...plan.parts];
++        if(plan.labor){const crew=plan.labor.crew;
++          lines.push({code:crew?'CREW':'LABOR',description:crew?'Crew Tech Labor':'Single Tech Labor',qty:plan.labor.hours,rate:crew?pricing.crew_labor:pricing.labor,kind:'labor',taxable:false});
++        }
++        for(const line of lines){
++          if(items.some(it=>it.code===line.code||line.catalog_part_id && it.catalog_part_id===line.catalog_part_id||line.kind==='labor' && it.kind==='labor'))continue;
++          const material=createDocLineItem(line);items.push(material);proposedItems.set(material,JSON.stringify(material));
++        }
++        renderItems();
++        if(plan.warnings.length)showDescriptionStatus(plan.warnings.join(' '));
++      }
+       async function generateSelectedDescription(addDefaultCharges=false) {
+@@ -19509,2 +19527,3 @@
+             job_notes: (job && (job.job_notes || job.description)) || "",
++            include_suggested_lines:kind==='estimate',
+             completion_forms: completionForms,
+@@ -19521,2 +19540,3 @@
+           applyDescription(resp, workBeforeRequest);
++          if(kind==='estimate')fillProposalLines(resp.proposed_lines);
+           if(addDefaultCharges){
+@@ -19635,3 +19655,3 @@
+               job_notes: (job && (job.job_notes || job.description)) || "",
+-              completion_forms: completionForms,
++              include_suggested_lines:docType==='estimate',completion_forms: completionForms,
+               recommendation_forms: completionForms.filter(isRecommendationLikeForm),
+@@ -19648,2 +19668,3 @@
+             if(request===generation)applyDescription(resp, workBeforeRequest);
++            if(request===generation && docType==='estimate')fillProposalLines(resp.proposed_lines);
+           } catch (e) {
+@@ -19939,2 +19960,3 @@
+         }
++        let offeredSource=false;
+         function drawOptions(){
+@@ -19966,3 +19988,7 @@
+           const linkHost=document.createElement('div');section.append(linkHost);
+-          window.PdsDocumentWorkspace.linkedChoices(linkHost,{job,api:apiListDocuments,linked:pdsLinkedEstimateCandidates,current:invoiceSource,apply:async doc=>{
++          window.PdsDocumentWorkspace.linkedChoices(linkHost,{job,api:apiListDocuments,linked:pdsLinkedEstimateCandidates,current:invoiceSource,jobApproved:isApprovedEstimateJob(job),approval:()=>fetchJSON('/document-approvals'),offer:()=>{
++            if(offeredSource||editorChanged||ctx.helperPrefill?.scopeText||ctx.sourceFormId||ctx.spokenInvoice||ctx.batchDraft)return false;
++            offeredSource=true;return true;
++          },blank:()=>{++generation;manualBilling=true;automatic.clear();items=[createDocLineItem({})];dom.work.value='';generatedWork=null;renderItems();},apply:async doc=>{
++            if(waitForBilling)await waitForBilling();
+             const previous=snapshot(),beforeItems=JSON.stringify(items);
+@@ -22076,3 +22102,3 @@
+         catalogPanel?.open();
+-        estimatePicker.refresh(form.dataset.linkedJobId);
++        estimatePicker.refresh(form.dataset.linkedJobId,'',!!form.dataset.linkedJobId && !item && !purchaseEditor && !mosesPurchaseDraft);
+       }
+@@ -24849,2 +24875,2 @@
+-    renderCalendarView();
++    if(!currentView)renderCalendarView();
+     apiListTimeOff({ limit: 500 }).then(items => {

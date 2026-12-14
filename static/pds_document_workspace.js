@@ -145,7 +145,34 @@
       revision=result.revision;document.dispatchEvent(new Event('pds-estimate-plan-changed'));
     }};
   }
-  async function linkedChoices(host,{job,api,linked,current,apply}) {
+  function offerSource(host, choices, kind, apply, blank) {
+    if (!choices.length || !host.isConnected) return;
+    const dialog=node('dialog','','pds-source-choice');
+    const title=kind==='invoice'?'Invoice from an estimate?':'Order parts from an estimate?';
+    dialog.setAttribute('aria-label',title);
+    dialog.append(node('h3',title));
+    const choicesBox=node('div','','pds-source-choices');
+    dialog.append(choicesBox);
+    for(const entry of choices){
+      const button=action('',async()=>{
+        for(const b of dialog.querySelectorAll('button'))b.disabled=true;
+        try{await apply(entry);dialog.close();}
+        catch(e){status.textContent=e.message;for(const b of dialog.querySelectorAll('button'))b.disabled=false;}
+      });
+      button.classList.add('pds-source-option');
+      const lines=entry.items||entry.lines||[];
+      const label=kind==='invoice'?'Use estimate ':'Use parts from ';
+      button.append(node('strong',label+entry.number),node('small',[entry.approved?'Approved':'Linked to job',entry.customer,lines.length+' '+(kind==='invoice'?'estimate lines':'material lines')].filter(Boolean).join(' · ')));
+      choicesBox.append(button);
+    }
+    const status=node('p','','hint');status.setAttribute('role','status');
+    const no=action('No, start blank',()=>{blank();dialog.close();});
+    const back=action('Cancel',()=>dialog.close());
+    dialog.append(node('p',kind==='invoice'?'Use the quoted prices for work completed as quoted. You can edit the invoice before sending.':'Use the quoted materials and quantities. Review the supplier and purchase costs before saving.'),status,no,back);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    host.append(dialog);dialog.showModal();
+  }
+  async function linkedChoices(host,{job,api,linked,current,apply,offer,jobApproved,approval,blank}) {
     const notice=node('small','','hint');
     let options;
     try {options=linked(job,await api({type:'estimate'}));}
@@ -169,11 +196,24 @@
     const box=node('div');
     box.append(select,use,notice);
     host.append(disclosure(current?'Estimate lines · '+current.number:'Use a linked estimate',box));
+    if(offer && !current){
+      let approvals;
+      try{approvals=(await approval()).approvals?.items||{};}catch{return;}
+      if(!host.isConnected || !offer())return;
+      const key=value=>String(value||'').trim().toLowerCase();
+      const jobRefs=[job.estimate_number,job.sent_quote_number].map(key).filter(Boolean);
+      const candidates=options.filter(doc=>doc.items?.length && key(doc.customer)===key(job.customer) &&
+        (!doc.platform || doc.platform==='pds') && approvals['estimate:'+doc.number]?.approved!==false &&
+        !(/complete\s*\/\s*quote/i.test(job.status||'') && doc.number===job.sent_quote_number && !approvals['estimate:'+doc.number]?.approved))
+        .map(doc=>({...doc,approved:approvals['estimate:'+doc.number]?.approved===true || (jobApproved && jobRefs.includes(key(doc.number)))}));
+      const approved=candidates.filter(doc=>doc.approved);
+      offerSource(host,approved.length?approved:candidates,'invoice',apply,blank);
+    }
   }
   for(const name of ['pds-job-work-changed','pds-estimate-plan-changed']){
     document.addEventListener(name,()=>{
       for(const host of document.querySelectorAll('[data-estimate-progress]'))host.dispatchEvent(new Event('pds-refresh-estimate-progress'));
     });
   }
-  window.PdsDocumentWorkspace={reference,estimateDrafts,linkedChoices,nextScope};
+  window.PdsDocumentWorkspace={reference,estimateDrafts,linkedChoices,nextScope,offerSource};
 })();

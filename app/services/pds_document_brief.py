@@ -58,14 +58,17 @@ def form_parts(form,catalog):
                 m=re.fullmatch(r"\s*(\d+)\s*[×x]\s+.+?\[([^\]]+)\]\s*",token,re.I)
                 if m and m[2] in catalog and int(m[1])>0:stock[m[2]]=stock.get(m[2],0)+int(m[1])
                 elif token.strip():review.append("Check stock entry: "+token.strip())
-    notes=str(form.get("tech_notes") or form.get("work_performed") or "")
+    from app.services.pds_invoice_description import field_note_text
+    notes=field_note_text(form)
     entries=[(line,False) for line in re.split(r"[;\n]",re.sub(r"(?im)^van stock used:.*$","",raw))]
-    entries.extend((line,True) for line in re.split(r"(?<=[.!?])\s+|[;\n]",notes)
-                   if re.search(r"\b(installed|used|fitted|supplied)\b",line,re.I))
+    for clause in matching.material_clauses(notes):
+        line=matching.replacement_material(clause)
+        if re.search(r"\b(installed|used|fitted|supplied)\b",line,re.I):
+            entries.append((line,True))
     seen=set()
     for line,from_notes in entries:
         line=re.sub(r"^other parts used:\s*","",line.strip(),flags=re.I)
-        if not line or line.casefold() in seen or matching.NEGATIVE.search(line) or matching.FUTURE.search(line):continue
+        if not line or line.casefold() in seen or matching.NEGATIVE.search(line) or matching.FUTURE.search(line) or matching.uncertain_install(line):continue
         seen.add(line.casefold())
         kind,rows=matching.options_for(line,list(catalog.values()),{})
         if len(rows)!=1 or kind not in {"model","selected"}:
@@ -74,7 +77,7 @@ def form_parts(form,catalog):
         if from_notes and not re.search(r"\b(?:used|installed|fitted|supplied)\s+(?:(?:a|an|the|new|one|two|three|four|\d+[x×]?)\s+)*"+re.escape(rows[0]["part_number"])+r"(?![\w/-])",line,re.I):
             review.append("Confirm part mentioned in notes: "+line);continue
         key=rows[0]["id"]
-        if key not in stock:quantities[key]=max(quantities.get(key,0),matching.quantity(line))
+        if key not in stock:quantities[key]=max(quantities.get(key,0),matching.quantity(re.sub(r"^(?:we|I)\s+", "", line, flags=re.I)))
     return stock,quantities,review
 
 
@@ -217,3 +220,59 @@ def answer(brief,question,previous):
     else:
         lines=[r["day"]+" · "+r["kind"]+": "+r["notes"] for r in brief["forms"] if r["notes"]]
     return "\n".join(dict.fromkeys(s for s in lines if s)) or "That detail isn't recorded in these forms."
+
+
+def proposed_lines(request, forms):
+    """Prefill only stated return labor and uniquely identified, priced catalog materials."""
+    from app.routers.documents import _scope_from_notes
+    from app.services.pds_field_narrative import return_labor
+    from app.services.pds_invoice_description import field_note_text
+    from app.services.pds_quote_followup import has_scope
+
+    catalog=[r for r in pds_technical_library._catalog(request).values()
+             if r.get('part_number') and not r.get('catalog_archived') and r.get('item_type','part')=='part']
+    evidence=defaultdict(dict)
+    durations=set()
+    warnings=[]
+    for form in forms:
+        location=str(form.get('door_id') or form.get('door_location') or '').strip().casefold()
+        required=str(form.get('parts_required') or '')
+        if not has_scope(required):required=''
+        notes='\n'.join([required,str(form.get('recommendations') or ''),str(form.get('additional_recommendations') or ''),*_scope_from_notes(form)])
+        for clause in matching.material_clauses(notes):
+            line=matching.replacement_material(clause,proposed=True)
+            if not line.strip() or matching.NEGATIVE.search(line) or matching.uncertain_install(line) or re.search(r"\b(?:if|unless|might|possibly|alternat(?:e|ive)|or|pending|tbd)\b",line,re.I):
+                continue
+            kind,rows=matching.options_for(line,catalog,{})
+            if kind not in ('selected','model') or len(rows)!=1:continue
+            part=rows[0]
+            try:price=Decimal(str(part.get('price')))
+            except InvalidOperation:continue
+            if not price.is_finite() or price<0:continue
+            # Quantities must describe this item, not a count of doors elsewhere in the note.
+            before=re.split(r'(?<![\w/-])'+re.escape(str(part['part_number']))+r'(?![\w/-])',line,flags=re.I)[0]
+            count=re.search(r'\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*[x×]?\s*$',before,re.I)
+            qty=matching.quantity(line) if not count else (int(count[1]) if count[1].isdigit() else matching.WORDS.index(count[1].lower())+1)
+            if 0<qty<=100000:evidence[part['id']].setdefault(location,set()).add(qty)
+        raw=str(form.get('time_required') or return_labor(field_note_text(form)) or '').strip()
+        if raw:
+            m=re.fullmatch(r'(?:(?:allow|budget)\s+)?(\d+(?:\.\d+)?|one|an?)\s*(hours?|hrs?|minutes?|mins?)(?:\s*(?:[·,/-]|for|of)?\s*(?:a |one |1 |2 |two |single )?(crew|techs?|technicians?|men))?\.?',raw,re.I)
+            if m:
+                count=1 if not m[1][0].isdigit() else float(m[1])
+                hours=count/60 if m[2].lower().startswith('m') else count
+                crew=bool(re.search(r'\b(?:crew|(?:two|2)\s+(?:techs?|technicians?|men))\b',raw,re.I))
+                if 0<hours<=24:durations.add((hours,crew,location))
+            else:warnings.append('Review the proposed labor: '+raw[:100])
+    parts=[]
+    by_id={p['id']:p for p in catalog}
+    for key,openings in evidence.items():
+        if any(len(q)!=1 for q in openings.values()) or ('' in openings and len(openings)>1):
+            warnings.append('Confirm the quantity for '+by_id[key]['part_number']+'.');continue
+        p=by_id[key]
+        parts.append(dict(catalog_part_id=key,code=p['part_number'],description=p.get('description',''),qty=sum(next(iter(q)) for q in openings.values()),rate=float(p['price']),kind='part',taxable=True))
+    labor=None
+    if len(durations)==1:
+        hours,crew,_=durations.pop()
+        labor=dict(hours=hours,crew=crew)
+    elif durations:warnings.append('Compare the reported return visits and crew hours before pricing labor.')
+    return dict(parts=parts,labor=labor,warnings=list(dict.fromkeys(warnings)))

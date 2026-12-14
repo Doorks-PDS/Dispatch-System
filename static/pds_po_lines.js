@@ -129,7 +129,7 @@ window.PdsPurchaseLines = (() => {
       if(activeJob !== form.dataset.linkedJobId)refresh(form.dataset.linkedJobId,number);
       else update();
     };
-    async function refresh(jobId, keepNumber = '') {
+    async function refresh(jobId, keepNumber = '', offer = false) {
       const current=++revision;
       activeJob=jobId||'';estimates=[];input.value='';input.disabled=true;select(null);
       if(!keepNumber)status.replaceChildren();
@@ -141,6 +141,13 @@ window.PdsPurchaseLines = (() => {
         const approved=linked.filter(e=>e.approved);
         const candidate=estimates.find(e=>e.number===keepNumber) || (approved.length===1 ? approved[0] : linked.length===1 ? linked[0] : null);
         select(candidate||null);
+        if(offer && linked.length && form.isConnected){
+          window.PdsDocumentWorkspace.offerSource(form,approved.length?approved:linked,'purchase_order',estimate=>{
+            select(estimate);
+            if(vendors.hidden || vendors.value)button.click();
+            else {status.textContent='Choose the supplier for this purchase order.';requestAnimationFrame(()=>vendors.focus());}
+          },()=>{select(null);status.textContent='';});
+        }
         if(linked.length>1)input.placeholder='Search '+linked.length+' linked estimates or find another…';
         else input.placeholder='Search estimate #, customer or address…';
       } catch {

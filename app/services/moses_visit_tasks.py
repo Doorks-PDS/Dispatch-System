@@ -290,7 +290,7 @@ def standalone(request, task, message):
         from app.services.moses_document_request import SCOPE_BREAK, party
         parts=SCOPE_BREAK.split(customer[1],maxsplit=1)
         name=party(parts[0])
-        if name:d.setdefault("customer",name)
+        if name and not re.fullmatch(r'(?:(?:a |the |this )?(?:new )?(?:job|customer|project|site)|this|that|this one)',name,re.I):d.setdefault("customer",name)
         if len(parts)==2:d.setdefault("scope",parts[1].strip(" ."))
     if address:
         d.setdefault("address", address[1].strip(" .,;:"))

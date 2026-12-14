@@ -27,3 +27,8 @@
 .atlas-mail-ticket[data-kind="Supplier bill"]{border-left-color:#90622c}
 .atlas-mail-ticket[data-kind="Statement"]{border-left-color:#5166a2}
 .atlas-mail-ticket small{line-height:1.5}.atlas-mail-sheet .assistant-center-body>*{min-width:0}
+.atlas-finance-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.7rem;padding:.8rem 1rem;border:1px solid #b9d1c8;background:#f2f7f4;border-radius:9px}
+.atlas-finance-summary div{display:grid;gap:.2rem;overflow-wrap:anywhere}
+.atlas-finance-summary small{color:#4d635b}.atlas-filed{margin:0;border-left:3px solid #44806a;padding:.5rem .75rem}
+.atlas-finance-editor{border:1px solid #d0dbd5;padding:.65rem .8rem;border-radius:8px}
+.atlas-finance-editor summary{cursor:pointer;font-weight:650}.atlas-finance-editor[open] summary{margin-bottom:.7rem}

@@ -60,6 +60,7 @@ class MailReview(BaseModel):
     category: str = Field('',max_length=200)
     po_number: str = Field('',max_length=200)
     notes: str = Field('',max_length=4000)
+    payment_method: str = Field('',max_length=120)
     paid: bool = False
     existing_id: str = Field('',max_length=500)
     separate_expense: bool = False
@@ -122,3 +123,15 @@ class AtlasReply(BaseModel):
 def ticket_reply(request: Request, ident: str, payload: AtlasReply):
     from app.services import sdc_atlas_delivery
     return sdc_atlas_delivery.reply(request,ident,payload)
+
+
+
+class FilingVersion(BaseModel):
+    version: int
+
+
+@router.post('/inbox/{ident}/retract')
+def retract_filing(request: Request,ident: str,payload: FilingVersion):
+    from app.services.mail_finance import retract
+    sdc_spending.guard(request)
+    return retract(request,'sdc',ident,payload.version,request.state.auth_user['id'])

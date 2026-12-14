@@ -20,3 +20,15 @@
 .pds-timeoff-head .holiday-actions {display:flex;gap:8px;flex-wrap:wrap}
 .holiday-actions>.btn {width:auto}
 .pds-sick-review details label {display:block;margin:5px 0}
+
+.billing-editor .doc-catalog-suggestions[open] {max-height:none;overflow:visible}
+.doc-catalog-suggestions .field-part-results {max-height:min(12rem,26dvh);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.doc-catalog-suggestions summary {padding:.4rem 0}
+.doc-catalog-suggestions .field-part-option {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.5rem}
+.pds-source-choice {box-sizing:border-box;width:min(28rem,calc(100vw - 2rem));max-height:80dvh;overflow:auto;border:1px solid #bfcfc5;border-radius:14px;padding:1.15rem;color:#20392f}
+.pds-source-choice::backdrop {background:#152b2490}
+.pds-source-choice h3 {margin:0 0 .8rem}
+.pds-source-choice > button {margin-right:.45rem}
+.pds-source-choices {display:grid;gap:.4rem;max-height:30dvh;overflow:auto}
+.pds-source-option {display:grid;gap:.25rem;text-align:left;padding:.7rem;background:#f0f7f3;border-color:#84a393}
+@media(min-width:1000px){.billing-editor #doc_items td {vertical-align:top;padding-block:.42rem}.billing-editor #doc_items input[data-k=qty]{min-width:3.25rem}.billing-editor #doc_items td:has([data-k=description]){width:36%}}

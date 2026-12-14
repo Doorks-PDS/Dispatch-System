@@ -16,6 +16,11 @@ def profile(request):
         return None
     if request.session.get("active_platform") != "pds" or not getattr(request.app.state, "data_dir", None):
         return None
+    return company_profile(request)
+
+
+def company_profile(request):
+    """Verified PDS connection used by office views and the inbound accounting worker."""
     path = desktop._path(request)
     if not path.exists() or qb._mode(request) != "desktop":
         return None

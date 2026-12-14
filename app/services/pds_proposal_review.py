@@ -67,9 +67,9 @@ def paired_threshold_scope(forms):
 
 _CONDITION = re.compile(
     r"\b(?:rubb(?:ing|ed)|bind(?:ing|s)|obstruct(?:ed|ing)|drag(?:ging|s)|leak(?:ing|s)|"
-    r"cracked|bent|misaligned|broken|worn|damaged|interfer(?:es|ing)|would(?: not|n['’]t) "
+    r"failed|inoperative|not working|(?:did|does|would)n['’]?t work|cracked|bent|misaligned|broken|worn|damaged|interfer(?:es|ing)|would(?: not|n['’]t) "
     r"(?:open|close|latch)|does(?: not|n['’]t) (?:open|close|latch))\b",re.I)
-_HARDWARE = re.compile(r"\b(?:door|sweep|closer|operator|hinge|track|pivot|guide|roller|threshold|seal|latch|lock|sensor|strike|gate|leaf|frame)s?\b",re.I)
+_HARDWARE = re.compile(r"\b(?:door|sweep|closer|operator|hinge|track|pivot|guide|roller|threshold|seal|latch|lock|sensor|strike|gate|leaf|frame|lockset|weatherstrip|relay|controller|motor)s?\b",re.I)
 _PLAN = re.compile(r"\b(?:and |so )?(?:(?:I|we|the technician) )?(?:recommend(?:ed)?\b|quote to\b|propos(?:e|ed) to\b)",re.I)
 
 

@@ -344,7 +344,8 @@ def classify(data,extracted,files=()):
         elif approved and number and not po_message:
             kind='Estimate approval'
     from app.services.statement_review import portal
-    if portal(source.get('original_sender') or data.sender,data.subject,clean):
+    statement_title=re.sub(r'[_-]+',' ',data.subject+' '+' '.join(files))
+    if portal(source.get('original_sender') or data.sender,data.subject,clean) or (files and re.search(r'\b(?:(?:credit )?card|bank|auto loan|monthly|billing|account|honda|amex|american express) statement\b',statement_title,re.I)):
         kind='Financial statement'
     suggested_work = ''
     if kind=='Estimate request':
@@ -791,19 +792,23 @@ def receive(req,event):
         # The provider's delivery envelope disambiguates a forwarded or copied message.
         # If absent, never copy a financial message into two separate workspaces.
         return {'tracked':False,'reason':'Ambiguous workspace recipients'}
+    from app.services import mail_finance
     if not atlas_delivery:
         if not unified and len(routes)!=2:
             raise HTTPException(503,'Configure two distinct PDS receiving addresses.')
         if not lanes:
             return {'tracked':False}
         with database(req) as db:
-            if db.execute('SELECT id FROM cases WHERE source=?',(ident,)).fetchone():
-                return {'tracked':True}
+            prior=db.execute('SELECT id FROM cases WHERE source=?',(ident,)).fetchone()
+        if prior:
+            mail_finance.process(req,'pds',ident)
+            return {'tracked':True}
     else:
         with atlas.database(req) as db:
             prior = db.execute('SELECT id FROM tickets WHERE source=?',(ident,)).fetchone()
-            if prior:
-                return {'tracked':True,'id':prior['id']}
+        if prior:
+            mail_finance.process(req,'sdc',ident)
+            return {'tracked':True,'id':prior['id']}
     email=provider(ident)
     body=email.get('text') or ''
     parser=PlainHTML();parser.feed(email.get('html') or '')
@@ -830,10 +835,12 @@ def receive(req,event):
             files.append((name,bytes(raw)));used+=len(raw)
         if listing.get('has_more'):
             warnings.append('Additional attachments are available in Outlook.')
+    if len(body)>100000:warnings.append('See original email for the complete message.')
     item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
                subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
     if atlas_delivery:
-        atlas_id = atlas.ingest(req,ident,item,files,warnings)
+        atlas_id = atlas.ingest(req,ident,item,files,warnings,automatic=mail_finance.office_forward(req,email,'sdc'))
+        mail_finance.process(req,'sdc',ident)
         probe = os.getenv('SDC_ATLAS_MAIL_CHECK')
         if probe and item.subject == 'Atlas mailbox check '+probe:
             import logging
@@ -844,7 +851,10 @@ def receive(req,event):
     mail['portal_anchors']=parser.anchors
     cc=reading.addresses(email.get('cc') or meta.get('cc'))
     mail['moses_cc']=bool(unified and unified in cc and unified not in reading.addresses(email.get('to') or meta.get('to')))
-    return {'tracked':True,'id':store(req,item,ident,files,warnings,auto_route=True,mail=mail)}
+    if mail_finance.office_forward(req,email,'pds'):mail['auto_intake']='pending'
+    case_id=store(req,item,ident,files,warnings,auto_route=True,mail=mail)
+    mail_finance.process(req,'pds',ident)
+    return {'tracked':True,'id':case_id}
 
 
 @router.post('/inbound')
@@ -1983,3 +1993,18 @@ def expense_preview(req:Request,ident:str):
                 and r.get('card_last4')==last4 and r.get('employee','').strip()}
         if len(people)==1:expense['employee_hint']=people.pop()
     return expense
+
+
+
+class FilingVersion(BaseModel):
+    version:int
+
+
+@router.post('/cases/{ident}/retract-filing')
+def retract_filing(req:Request,ident:str,payload:FilingVersion):
+    from app.routers import accounting
+    from app.services.mail_finance import retract
+    actor=admin(req)
+    accounting.require_office(req)
+    if req.state.auth_role!='office_admin':raise HTTPException(403,'Office Admin required to reverse an accounting filing.')
+    return retract(req,'pds',ident,payload.version,actor['id'])

@@ -658,6 +658,16 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const acceptanceVisibility=()=>{acceptance.hidden=!['Service request','Estimate request','Customer purchase order'].includes(kind.value);};
       acceptanceVisibility();kind.addEventListener('change',acceptanceVisibility);
       const actions=el('div','','moses-case-actions'),status=el('p');status.setAttribute('role','status');actions.classList.add('moses-review-actions');box.append(actions,status,editor,original);
+      if(r.auto_reason)box.insertBefore(el('p',r.auto_reason,'hint'),actions);
+      if(r.auto_filing){
+        const f=r.auto_filing;
+        box.insertBefore(el('p',[(f.created?'Filed automatically in ':'Linked existing record in ')+f.collection,f.fields?.payment_method].filter(Boolean).join(' · '),'hint'),actions);
+        actions.append(button(f.created?'Retract filing':'Remove ticket link',async()=>{
+          if(!confirm(f.created?'Return this filing to review and remove its unmodified accounting entry?':'Return this ticket to review?'))return;
+          try{await post(base+'/cases/'+r.id+'/retract-filing',{version:r.version});await reload();r=rows.find(i=>i.id===r.id);paint();}catch(e){status.textContent=e.message}
+        }));
+        if(f.collection==='statements')actions.append(button('Review filed statement',()=>tools.statements()));
+      }
       if(r.statement_portal?.url){
         const portal=el('a','Open '+r.statement_portal.name,'btn btn-orange');
         portal.href=r.statement_portal.url;portal.target='_blank';portal.rel='noopener noreferrer';portal.style.textDecoration='none';

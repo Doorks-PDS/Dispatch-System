@@ -64,9 +64,9 @@ def merchant(name):
 
 def card(value):
     s=str(value or '').strip()
-    if re.fullmatch(r'\d{4}',s):return s
-    hit=re.search(r'(?:ending(?: in)?|last four|last 4|[x*•]{2,}|\[(?:Visa|American Express|Mastercard)\]\s*-)\s*[:*x• -]*(\d{4})(?!\d)',s,re.I)
-    return hit[1] if hit else ''
+    if re.fullmatch(r'-?\d{4,5}',s):return s[-4:]
+    hit=re.search(r'(?:ending(?: in)?|last four|last 4|[x*•]{2,}|\[(?:Visa|American Express|Mastercard)\]\s*-)\s*[:*x• -]*(\d{4,5})(?!\d)',s,re.I)
+    return hit[1][-4:] if hit else ''
 
 
 def excluded(tx):
@@ -124,7 +124,7 @@ def csv_rows(text, convention=''):
                                direction_unknown=unknown, currency=str(r.get(col('currency','currency code')) or '').strip().upper()[:6],
                                exclude_from_expenses=trx_type in ('payment','transfer'),
                                receipt_number=str(r.get(col('receipt number','receipt #','receipt')) or '')[:100],
-                               card_last4=card(r.get(col('card last4','card last 4','card last four','last 4','card'))),
+                               card_last4=card(r.get(col('card last4','card last 4','card last four','last 4','card','account #','card ending','account ending'))),
                                po_number=str(r.get(col('purchase order','po','po number')) or '')[:100]))
         return result
     except (csv.Error,ValueError,TypeError):
@@ -243,7 +243,7 @@ def sdc_report(req, ident):
                     key='doc:'+doc_id if doc_id else 'expense:'+exp['id']
                     break
             receipts[key]=dict(vendor=f.get('vendor'),date=f.get('date'),amount=f.get('amount'),receipt_number=f.get('reference'),
-                               card_last4=card(row['body']),target='atlas',id=row['id'],label=row['subject'])
+                               card_last4=card(f.get('payment_method')) or card(row['body']),target='atlas',id=row['id'],label=row['subject'])
     saved={};used=set()
     for exp in expenses:
         for link in exp.get('document_links',[]):

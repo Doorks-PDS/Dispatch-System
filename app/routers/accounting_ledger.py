@@ -180,6 +180,10 @@ def create(platform:str,kind:str,request:Request,payload:Payload):
 
 def _create(platform, kind, request, data, *, original=None):
     guard(request,platform)
+    return _store_record(platform,kind,request,data,request.state.auth_user,original=original)
+
+
+def _store_record(platform,kind,request,data,actor,*,original=None):
     if kind not in KINDS:raise HTTPException(404,'Unknown collection')
     protected = {"id", "original_filename", "has_original","cost_history", "created_at", "created_by","created_by_id"}
     record=normalize(kind,{k:v for k,v in data.items() if k not in protected})
@@ -190,7 +194,7 @@ def _create(platform, kind, request, data, *, original=None):
             order=next((r for r in load(po_path) if r.get("id")==record["po_id"]),None)
             if str(record["po_id"]).startswith("qbpo-"):
                 from app.services import pds_desktop_references as refs, pds_native_purchase_orders as desktop
-                order=next((r for r in desktop.snapshot(request,refs.profile(request)) if r["id"]==record["po_id"]),None)
+                order=next((r for r in desktop.snapshot(request,refs.company_profile(request)) if r["id"]==record["po_id"]),None)
                 if order and record.get('supplier','').strip().casefold()!=order['supplier'].strip().casefold():
                     raise HTTPException(409,"The supplier must match the selected QuickBooks order.")
             if not order or record.get("po_number")!=order.get("po_number"):
@@ -200,7 +204,7 @@ def _create(platform, kind, request, data, *, original=None):
         if kind == 'payments':
             validate_supplier_allocation(record, load(path(request, platform, 'bills')), items)
         if kind=='bills' and any(x.get('bill_number','').casefold()==str(record['bill_number']).casefold() and x.get('supplier','').casefold()==str(record['supplier']).casefold() for x in items):raise HTTPException(409,'Duplicate supplier bill number')
-        record.update(id=uuid.uuid4().hex,created_at=datetime.now(timezone.utc).isoformat(),created_by=str(request.state.auth_user.get('name') or request.state.auth_user.get('id') or ''),created_by_id=str(request.state.auth_user.get('id') or ''))
+        record.update(id=uuid.uuid4().hex,created_at=datetime.now(timezone.utc).isoformat(),created_by=str(actor.get('name') or actor.get('id') or ''),created_by_id=str(actor.get('id') or ''))
         if original:
             meta, source = original
             # Server-owned bill ID determines the path. A reviewer can reopen it after the chat ends.

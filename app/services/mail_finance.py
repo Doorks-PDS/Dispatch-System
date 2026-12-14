@@ -1,0 +1,407 @@
+"""File source-backed inbound accounting evidence. Never initiates a payment or mail delivery."""
+from datetime import datetime, timezone
+from email.utils import parseaddr
+from hashlib import sha256
+from pathlib import Path
+import json
+import re
+from uuid import uuid4
+
+from fastapi import HTTPException
+from app.services import pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_paid_receipts, sdc_spending, statement_review
+from app.services.pds_supplier_archive import write_guard
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def instrument(text):
+    names={'amex':'American Express','american express':'American Express','mastercard':'Mastercard','master card':'Mastercard','visa':'Visa','discover':'Discover'}
+    amounts=set()
+    for m in re.finditer(r'(?i)\b(american express|amex|master ?card|visa|discover|card)\b[ \t]*(?:(?:card|ending(?: in)?|last (?:four|4)|no\.?)[ \t]*){0,3}[:#*x•·\- \t]*(\d{4,5})(?![\d-]|[ ]\d{3})',text):
+        amounts.add((names.get(m[1].casefold(),''),m[2]))
+    numbers={n for _,n in amounts};brands={b for b,_ in amounts if b}
+    if len(numbers)>1 or len(brands)>1:return '', '', True
+    number=next(iter(numbers),'')
+    return next(iter(brands),'') or ('Card' if number else ''),number,False
+
+
+def expense_evidence(subject,body,sender,attachment):
+    forward,original,_=pds_inquiry_reading.forward(subject,body,sender)
+    clean=pds_inquiry_reading.email_request_text(original or body)
+    text='\n'.join((subject,clean,attachment))
+    expense=pds_center_intake.expense(subject,clean,attachment,forward.get('original_sender') or sender)
+    proven=sdc_paid_receipts.payment(subject,body,sender)
+    brand,ending,conflict=instrument(text)
+    category=expense.get('category') or ''
+    if re.search(r'\b(?:meta (?:platforms|ads)|facebook ads|instagram ads|advertising receipt|ad account)\b',text,re.I):
+        category='Advertising'
+    facts=dict(vendor=expense.get('vendor',''),date=expense.get('date',''),reference=expense.get('receipt_number',''),
+               amount=expense.get('amount',''),category=category)
+    for key in facts:
+        if proven.get(key) and (key!='vendor' or not facts[key]):facts[key]=proven[key]
+    paid=bool(proven or expense.get('payment_evidence')=='Payment shown')
+    problem=bool(re.search(r'\b(?:refund|reversed|chargeback|failed|declined|unpaid|not paid|past due|payment pending|scheduled payment|preauthoriz\w*|CAD|AUD|EUR|GBP)\b',text,re.I))
+    balances=re.findall(r'\b(?:remaining balance|balance due|amount due)\s*[:|]?\s*\$\s*([\d,.]+)',text,re.I)
+    if any((statement_review.cents(b) or 0)>0 for b in balances):problem=True
+    facts.update(card_brand=brand,card_ending=ending,payment_method=' '.join(filter(None,[brand,'••'+ending if ending else ''])),
+                 card_conflict=conflict,paid=paid and not problem and not conflict)
+    return facts
+
+
+def receipt_ready(f):
+    return (f.get('paid') and f.get('vendor') and f.get('reference') and f.get('category') not in ('','Other',None)
+            and sdc_spending.expense_date(f.get('date')) and (statement_review.cents(f.get('amount')) or 0)>0)
+
+
+def auto_bill(req,platform,ident,fields):
+    from app.routers import accounting_ledger as ledger,pds_purchase_orders as orders
+    vendor,ref=fields.get('vendor','').strip(),fields.get('reference','').strip()
+    if not vendor or not ref or not sdc_spending.expense_date(fields.get('date')) or (statement_review.cents(fields.get('amount')) or 0)<=0:
+        raise HTTPException(422,'Check supplier, invoice number, invoice date and balance due.')
+    actor='Atlas' if platform=='sdc' else 'Moses'
+    data=dict(supplier=vendor,bill_number=ref,bill_date=fields['date'],amount=fields['amount'],
+              due_date=fields.get('due_date',''),po_number=fields.get('po_number',''),mail_ticket=ident)
+    with write_guard(req,platform),ledger.LOCK:
+        rows=ledger.load(ledger.path(req,platform,'bills'))
+        existing=[r for r in rows if r.get('bill_number','').casefold()==ref.casefold() and
+                  sdc_paid_receipts.merchant_key(r.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
+        if existing:
+            if len(existing)==1 and existing[0].get('status')!='Voided' and all((
+                statement_review.cents(existing[0].get('amount'))==statement_review.cents(data['amount']),
+                existing[0].get('bill_date')==data['bill_date'])):
+                return existing[0]['id'],existing[0].get('mail_ticket')==ident
+            raise HTTPException(409,'A bill with this supplier and reference already exists. Compare the records.')
+        if platform=='pds':
+            from app.services import pds_desktop_references, pds_native_purchase_orders, pds_native_supplier_bills
+            profile=pds_desktop_references.company_profile(req)
+            if profile:
+                desktop_bills=pds_native_supplier_bills.snapshot(req,profile)['items']
+                if any(str(b.get('bill_number','')).casefold()==ref.casefold() and sdc_paid_receipts.merchant_key(b.get('supplier'))==sdc_paid_receipts.merchant_key(vendor) for b in desktop_bills):
+                    raise HTTPException(409,'This supplier invoice is already in QuickBooks. Review the linked accounting records.')
+        if data['po_number']:
+            if platform=='pds':
+                pos=orders._read(orders._paths(req,create=False)[0],[])
+                if profile:
+                    pos=[*pos,*pds_native_purchase_orders.snapshot(req,profile)]
+            else:
+                from app.routers import workspaces
+                pos=workspaces.load(workspaces.location(req,platform,'purchase_orders'))
+            matches=[p for p in pos if data['po_number'] and str(p.get('po_number') or '').casefold()==data['po_number'].casefold() and
+                     sdc_paid_receipts.merchant_key(p.get('vendor') or p.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
+            if len(matches)!=1:raise HTTPException(409,'Confirm the supplier and matching purchase order.')
+            data.update(po_id=matches[0]['id'],po_number=matches[0]['po_number'])
+        if platform=='pds':data['moses_case']=ident
+        record=ledger._store_record(platform,'bills',req,data,dict(name=actor,id=actor.lower()))['item']
+        return record['id'],True
+
+
+def auto_expense(req,platform,ident,f,original):
+    if not receipt_ready(f):raise HTTPException(422,'Check payment evidence, merchant, date, reference, amount, category and card.')
+    if platform=='sdc':
+        from app.routers import workspaces,document_vault
+        with workspaces._lock,document_vault._lock:
+            current,legacy,_=sdc_spending.read_sources(req)
+            entries=sdc_spending.canonical_rows(current,legacy,{})[0]
+            peers=[r for r in entries if sdc_paid_receipts.merchant_key(r.get('vendor'))==sdc_paid_receipts.merchant_key(f['vendor'])]
+            same=[r for r in peers if r.get('reference','').casefold()==f['reference'].casefold()]
+            matches=sdc_paid_receipts.matches(req,f,entries)
+            if same or matches:
+                if len(matches)==len(same)==1 and matches[0]['exact'] and same[0]['date']==f['date'] and not same[0].get('conflict'):
+                    brand,old,_=instrument(same[0].get('payment_method',''))
+                    ending=f['card_ending']
+                    if (not old or not ending or old.endswith(ending) or ending.endswith(old)) and (not brand or brand=='Card' or f['card_brand'] in ('','Card',brand)):
+                        rid=same[0]['record_id'] or same[0]['id']
+                        return rid,any(r.get('id')==rid and r.get('atlas_ticket_id')==ident for r in current)
+                raise HTTPException(409,'Compare the possible existing expense.')
+            data={k:f[k] for k in ('vendor','date','amount','category','reference','payment_method')}
+            data.update(expense_scope='business',request_id='atlas-'+ident)
+            record=sdc_spending._write_expense(req,data,None,ident,dict(name='Atlas',id='atlas'))['item']
+            return record['id'],True
+    from app.routers import receipts
+    data=dict(vendor=f['vendor'],date=f['date'],amount=float(f['amount']),category=f['category'],
+              card_last4=f['card_ending'][-4:],payment_method=f['payment_method'],receipt_number=f['reference'],
+              document_type='Receipt',authorization_status='Pending Authorization',moses_case=ident,
+              uploaded_by_id='moses',employee='',job_number='',po_number='',customer='',expense_lines=[],notes='')
+    data.update({k:f[k] for k in ('employee','job_number','po_number','po_id','job_id','customer') if f.get(k)})
+    with write_guard(req):
+        same=[r for r in receipts._load(receipts._paths(req)[1]) if not r.get('deleted_at') and r.get('document_type','Receipt')=='Receipt' and
+              sdc_paid_receipts.merchant_key(r.get('vendor'))==sdc_paid_receipts.merchant_key(data['vendor']) and
+              str(r.get('receipt_number') or '').casefold()==f['reference'].casefold()]
+        if same:
+            if len(same)==1 and same[0].get('date')==f['date'] and statement_review.cents(same[0].get('amount'))==statement_review.cents(f['amount']) and not (same[0].get('card_last4') and data['card_last4'] and same[0]['card_last4']!=data['card_last4']):
+                return same[0]['id'],same[0].get('moses_case')==ident
+            raise HTTPException(409,'Compare the existing receipt with this payment.')
+        return receipts.save_moses_receipt(req,data,original)['id'],True
+
+
+def auto_statement(req,platform,ident,files,vendor):
+    candidates=[(n,b) for n,b in files if Path(n).suffix.lower() in ('.pdf','.csv','.txt')]
+    if len(candidates)!=1:raise HTTPException(422,'Choose the original statement attachment.')
+    name,raw=candidates[0]
+    tx=statement_review.extract(name,raw)
+    if not tx or any(not t.get('date') or not t.get('vendor') or t.get('amount') is None or t.get('direction_unknown') or t.get('currency') not in (None,'','USD') for t in tx):
+        raise HTTPException(422,'Review the statement rows or debit and credit direction.')
+    if platform=='sdc':
+        from app.routers import document_vault as vault
+        result=vault._store_document('sdc',req,'statement',vendor,'','','','','',dict(transactions=tx,atlas_ticket_id=ident),'accounting','',Path(name).name,raw,'Atlas')
+        return result['item']['id'],result['item'].get('extracted',{}).get('atlas_ticket_id')==ident
+    from app.routers import accounting
+    digest=sha256(raw).hexdigest()
+    with write_guard(req),accounting._lock:
+        base=accounting.paths(req);statements=accounting.read(base,'statements')
+        existing=next((s for s in statements if s.get('statement_digest')==digest and not s.get('deleted_at')),None)
+        if existing:return existing['id'],existing.get('moses_case')==ident
+        for t in tx:t['exclude_from_expenses']=bool(statement_review.excluded(t))
+        row=accounting.sanitize('statements',dict(issuer=vendor,transactions=tx,document_type='Statement'))
+        row.update(id=uuid4().hex,statement_digest=digest,moses_case=ident,created_at=timestamp())
+        row['attachment']=row['id']+Path(name).suffix.lower()
+        row['original_filename']=Path(name).name
+        folder=base/'attachments'
+        folder.mkdir(exist_ok=True)
+        original=folder/row['attachment']
+        original.write_bytes(raw)
+        try:
+            statements.append(row)
+            accounting.match_receipts(req,statements)
+            accounting.write(base,'statements',statements)
+        except Exception:
+            original.unlink(missing_ok=True)
+            raise
+        return row['id'],True
+
+
+def office_forward(req,email,platform):
+    """Only inbound copies from an active office address can enter the automatic register."""
+    sender=parseaddr(email.get('from') or '')[1].casefold()
+    verdict=email.get('authentication')
+    if not sender or not isinstance(verdict,dict) or verdict.get('dmarc')!='pass':
+        return False
+    users=getattr(req.app.state,'users_store',None)
+    roles={'office_admin'} if platform=='sdc' else {'office_admin','office'}
+    return bool(users and any(u.get('active',True) and u.get('role') in roles and
+                              str(u.get('email') or '').strip().casefold()==sender for u in users.list_users()))
+
+
+def financial_fields(kind,subject,body,sender,attachment):
+    forward,original,_=pds_inquiry_reading.forward(subject,body,sender)
+    clean=pds_inquiry_reading.email_request_text(original or body)
+    text='\n'.join((subject,clean,attachment))
+    if kind=='Expense receipt':
+        totals=re.findall(r'\b(?:amount paid|total paid|charged today|total charged)\s*[:|]?\s*\$?\s*([\d,]+(?:\.\d{2})?)',text,re.I)
+        if len({statement_review.cents(x) for x in totals})>1:
+            raise HTTPException(422,'This source shows more than one paid amount. Review the receipt.')
+    if re.search(r'[€£¥]|\b(?:CAD|AUD|EUR|GBP|MXN|NZD|JPY)\b',text,re.I):
+        raise HTTPException(422,'Confirm the currency before filing in USD.')
+    f=expense_evidence(subject,body,sender,attachment)
+    bills,conflicts=pds_bill_reading.fields(text)
+    if kind=='Supplier bill':
+        # A paid copy or a promise to pay is not evidence of an outstanding payable.
+        balances=re.findall(r'\b(?:remaining balance|balance due|amount due|total due)\s*[:|=]?\s*(?:USD\s*)?\$?\s*([\d,]+(?:\.\d{2})?)',text,re.I)
+        if any(statement_review.cents(x)!=statement_review.cents(bills.get('amount')) for x in balances):
+            raise HTTPException(422,'The invoice total and remaining balance differ. Review the payment history.')
+        if f['paid'] or not re.search(r'\b(?:amount due|balance due|invoice total|total due)\b',text,re.I) or re.search(r'\b(?:paid in full|amount paid|credited|deposit applied|credit memo|refund|CAD|AUD|EUR|GBP)\b',text,re.I):
+            raise HTTPException(422,'Check whether this bill is outstanding.')
+        f.update(reference=bills.get('bill_number',''),date=bills.get('bill_date',''),amount=bills.get('amount',''),
+                 due_date=bills.get('due_date',''),po_number=bills.get('po_number',''))
+    if conflicts:
+        raise HTTPException(422,'The source contains conflicting dates, references or amounts.')
+    merchant=pds_center_intake.capture(r'^\s*(?:merchant|vendor|supplier|sold by)\s*:\s*([^\n|]{2,100})',text)
+    f['bill_reference']=bills.get('bill_number','')
+    payment=pds_center_intake.capture(r'^\s*(?:receipt|transaction|payment)\s*(?:id|number|no\.?|#)\s*[:#]?\s*([\w.-]*\d[\w.-]*)',text)
+    if payment and kind=='Expense receipt':f['reference']=payment
+    if not merchant and f.get('vendor') and f['vendor'].casefold()==parseaddr(sender)[0].casefold() and not forward.get('original_sender'):
+        raise HTTPException(422,'Identify the merchant from the original receipt or invoice.')
+    if merchant:f['vendor']=merchant
+    elif not f['vendor']:f['vendor']=parseaddr(forward.get('original_sender',''))[0]
+    f['po_number']=bills.get('po_number','')
+    return f
+
+
+def supplier_payment(req,platform,ident,f):
+    """Apply confirmed payment evidence only to one identified supplier bill."""
+    from app.routers import accounting_ledger as ledger
+    with write_guard(req,platform),ledger.LOCK:
+        vendor_bills=[b for b in ledger.load(ledger.path(req,platform,'bills')) if
+                      sdc_paid_receipts.merchant_key(b.get('supplier'))==sdc_paid_receipts.merchant_key(f.get('vendor'))]
+        bills=[b for b in vendor_bills if f.get('bill_reference') and str(b.get('bill_number') or '').casefold()==f['bill_reference'].casefold()]
+        if not bills:
+            if any(b.get('status')!='Voided' and statement_review.cents(b.get('amount'))==statement_review.cents(f.get('amount')) for b in vendor_bills):
+                raise HTTPException(409,'A bill from this supplier has the same amount. Confirm its invoice number.')
+            return None
+        if len(bills)!=1 or bills[0].get('status')=='Voided' or not f['paid'] or not f.get('date') or not f['reference'] or f['reference'].casefold()==f['bill_reference'].casefold():
+            raise HTTPException(409,'Review the payment against the supplier bill.')
+        bill=bills[0]
+        payments=ledger.load(ledger.path(req,platform,'payments'))
+        found=[p for p in payments if p.get('direction')=='sent' and str(p.get('reference_id','')).casefold()==bill['bill_number'].casefold() and
+               str(p.get('party','')).casefold()==bill['supplier'].casefold()]
+        for p in found:
+            if p.get('payment_reference')==f['reference'] and p.get('date')==f['date'] and statement_review.cents(p.get('amount'))==statement_review.cents(f['amount']):
+                return p['id'],p.get('mail_ticket')==ident
+        if found:raise HTTPException(409,'Confirm this payment alongside earlier allocations.')
+        amount=statement_review.cents(f['amount'])
+        if not amount or amount<0 or amount!=statement_review.cents(bill.get('amount')):
+            raise HTTPException(409,'Review the partial or differing payment amount.')
+        actor='Atlas' if platform=='sdc' else 'Moses'
+        record=ledger._store_record(platform,'payments',req,dict(direction='sent',method='Card' if f['card_ending'] else 'Other',
+              amount=f['amount'],party=bill['supplier'],reference_id=bill['bill_number'],payment_reference=f['reference'],
+              date=f['date'],mail_ticket=ident,payment_method=f['payment_method']),dict(name=actor,id=actor.lower()))['item']
+        return record['id'],True
+
+
+def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings):
+    from app.routers.pds_moses_center import read_attachment
+    header=body.split('---------- Forwarded',1)[0].split('From:',1)[0]
+    if re.search(r"\b(?:do not|don't|never) (?:file|record|post)|\b(?:hold (?:this|off)|disput(?:e|ing)|wrong (?:amount|charge|card)|charged (?:me |us )?twice|please (?:reply|respond|check)|can you (?:check|explain|refund|reply))\b",subject+' '+header,re.I):
+        raise HTTPException(422,'The sender asked for a review. Check the message before filing.')
+    if kind in ('Statement','Financial statement'):
+        if any('original email' in w or 'Additional attachments' in w for w in warnings):
+            raise HTTPException(422,'Review the complete original statement attachments.')
+        vendor=statement_review.portal(sender,subject,body)
+        issuer=(vendor or {}).get('name') or re.sub(r'^(?:fw[d]?:\s*)+','',subject,flags=re.I)[:150]
+        rid,created=auto_statement(req,platform,ident,files,issuer)
+        return dict(record=rid,created=created,collection='statements')
+    if kind not in ('Expense receipt','Supplier bill'):return None
+    if warnings:raise HTTPException(422,'Review the original document before filing.')
+    readings=[]
+    for name,raw in files:
+        text,_=read_attachment(name,raw,[])
+        if text:readings.append(text)
+    if len(readings)>1:raise HTTPException(422,'Compare the attached documents before filing.')
+    f=financial_fields(kind,subject,body,sender,'\n'.join(readings))
+    if kind=='Supplier bill':
+        rid,created=auto_bill(req,platform,ident,f);collection='bills'
+    else:
+        payment=supplier_payment(req,platform,ident,f)
+        if payment:
+            return dict(record=payment[0],created=payment[1],collection='payments',fields={k:f[k] for k in ('vendor','date','amount','reference','payment_method')})
+        if f.get('po_number'):
+            raise HTTPException(422,'Confirm the PO and whether this receipt settles a supplier bill.')
+        original=next(((n,b) for n,b in files if Path(n).suffix.lower() in ('.pdf','.png','.jpg','.jpeg')),('Receipt email.txt',body.encode()))
+        rid,created=auto_expense(req,platform,ident,f,original);collection='expenses'
+    return dict(record=rid,created=created,collection=collection,fields={k:f[k] for k in ('vendor','date','reference','category','amount','payment_method') if f.get(k)})
+
+
+def process(req,platform,source):
+    from app.services import sdc_mail_intake as atlas
+    from app.routers import pds_moses_center as moses
+    with (atlas.database(req) if platform=='sdc' else moses.database(req)) as db:
+        db.execute('BEGIN IMMEDIATE')
+        if platform=='sdc':
+            atlas.sdc_paid_receipts.refresh_pending(req,db)
+            items=db.execute("SELECT id FROM tickets WHERE (source=? OR substr(source,1,?)=?) AND state='Review' AND json_extract(fields,'$.auto_intake')='pending'",(source,len(source)+1,source+':')).fetchall()
+            for item in items:
+                row=atlas.ticket(db,item[0]);fields=row['fields']
+                files=db.execute('SELECT name,content FROM originals WHERE ticket=? ORDER BY idx',(row['id'],)).fetchall()
+                try:
+                    if row['kind']=='Expense receipt':
+                        for other in db.execute("""SELECT id,fields FROM tickets WHERE id<>? AND kind='Expense receipt'
+                            AND state='Review' AND COALESCE(json_extract(fields,'$.auto_intake'),'')!='pending' """,(row['id'],)):
+                            prior=json.loads(other['fields'])
+                            same_merchant=sdc_paid_receipts.merchant_key(fields.get('vendor'))==sdc_paid_receipts.merchant_key(prior.get('vendor'))
+                            same_ref=bool(fields.get('reference') and str(prior.get('reference','')).casefold()==str(fields['reference']).casefold())
+                            same_charge=bool(fields.get('date') and fields['date']==prior.get('date') and fields.get('amount') and statement_review.cents(fields['amount'])==statement_review.cents(prior.get('amount')))
+                            if fields.get('vendor') and same_merchant and (same_ref or same_charge):
+                                fields['related_ticket']=other['id']
+                                raise HTTPException(409,'An earlier receipt for this purchase is waiting for review.')
+                    result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'])
+                except HTTPException as exc:
+                    if exc.status_code>=500:raise
+                    result=None;fields['auto_reason']=str(exc.detail)
+                fields['auto_intake']='checked'
+                if result:
+                    snapshot(req,platform,result)
+                    fields.update(result.get('fields',{}),auto_filing=result)
+                    state='Linked expense' if result['collection']=='expenses' and not result['created'] else 'Filed'
+                    db.execute('UPDATE tickets SET state=?,record_id=?,reviewed_by=? WHERE id=?',(state,result['record'],'Atlas',row['id']))
+                db.execute('UPDATE tickets SET fields=?,version=version+1 WHERE id=?',(json.dumps(fields),row['id']))
+        else:
+            raw=db.execute('SELECT data FROM cases WHERE source=?',(source,)).fetchone()
+            if not raw:return
+            row=json.loads(raw[0])
+            if row.get('auto_intake')!='pending' or row['state']!='Review':return
+            files=db.execute('SELECT name,content FROM files WHERE case_id=?',(row['id'],)).fetchall()
+            try:result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'])
+            except HTTPException as exc:
+                if exc.status_code>=500:raise
+                result=None;row['auto_reason']=str(exc.detail)
+            row['auto_intake']='checked'
+            if result:
+                snapshot(req,platform,result)
+                key={'expenses':'expense_id','bills':'bill_id','statements':'statement_id','payments':'payment_id'}[result['collection']]
+                row.update(state='Approved',routing_pending=False,lane='Accounting',auto_filing=result,**{key:result['record']})
+                row['history'].append(dict(at=timestamp(),actor='Moses',action=('Filed' if result['created'] else 'Linked existing')+' accounting record'))
+            row['version']+=1
+            db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),row['id']))
+
+
+def record_store(req,platform,collection):
+    from app.routers import accounting,accounting_ledger as ledger,document_vault as vault,receipts,workspaces
+    if collection in ('bills','payments'):return ledger.LOCK,ledger.path(req,platform,collection)
+    if collection=='expenses':
+        return (workspaces._lock,sdc_spending.paths(req)[0]) if platform=='sdc' else (receipts._lock,receipts._paths(req)[1])
+    return (vault._lock,vault.paths(req,'sdc')[1]) if platform=='sdc' else (accounting._lock,accounting.paths(req)/'statements.json')
+
+
+def snapshot(req,platform,result):
+    if result and result['created']:
+        lock,path=record_store(req,platform,result['collection'])
+        with lock:
+            target=next((r for r in json.loads(path.read_text()) if r.get('id')==result['record']),None)
+            if target:result['fingerprint']=fingerprint(target)
+
+
+def fingerprint(record):
+    return sha256(json.dumps(record,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def retract(req,platform,ident,version,actor):
+    from app.routers import accounting_ledger as ledger,pds_moses_center as center,receipts
+    from app.services import sdc_mail_intake as atlas
+    from app.services.file_transaction import atomic_write_text
+    with (atlas.database(req) if platform=='sdc' else center.database(req)) as db:
+        db.execute('BEGIN IMMEDIATE')
+        if platform=='sdc':
+            row=atlas.ticket(db,ident);fields=row['fields']
+        else:
+            stored=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+            if not stored:raise HTTPException(404,'Ticket unavailable.')
+            row=fields=json.loads(stored[0])
+        result=fields.get('auto_filing')
+        if row['version']!=version or not result:raise HTTPException(409,'Refresh the ticket before undoing a filing.')
+        if result['created']:
+            # A second forward may now point to this record. Preserve that shared record.
+            others=(db.execute("SELECT 1 FROM tickets WHERE id!=? AND record_id IN (?,?) LIMIT 1",(ident,result['record'],'workspace:'+result['record'])).fetchone() if platform=='sdc' else
+                    db.execute("SELECT 1 FROM cases WHERE id!=? AND (? IN (json_extract(data,'$.expense_id'),json_extract(data,'$.bill_id'),json_extract(data,'$.statement_id'),json_extract(data,'$.payment_id'))) LIMIT 1",(ident,result['record'])).fetchone())
+            if others:raise HTTPException(409,'Another ticket uses this record. Review the linked tickets first.')
+            collection=result['collection'];lock,path=record_store(req,platform,collection)
+            with write_guard(req,platform),lock:
+                records=json.loads(path.read_text())
+                target=next((r for r in records if r.get('id')==result['record']),None)
+                archive=Path(req.app.state.data_dir)/'mail_filing_history'/platform/(ident+'-'+result['record']+'.json')
+                if target is None and not archive.exists():raise HTTPException(409,'Review this record in Accounting.')
+                if target:
+                    if fingerprint(target)!=result.get('fingerprint'):raise HTTPException(409,'This record changed after filing. Review it in Accounting.')
+                    if collection=='bills' and float(ledger.bill_balances([target],ledger.load(ledger.path(req,platform,'payments')))[0]['paid_amount']):
+                        raise HTTPException(409,'A payment is allocated to this bill.')
+                    if collection=='expenses' and platform=='pds':receipts.check_statement_links(req,target,deleting=True)
+                    if collection=='statements':
+                        if platform=='sdc':
+                            current,_,_=sdc_spending.read_sources(req)
+                            if any(link['document_id']==target['id'] for r in current for link in sdc_spending.raw_links(r)):
+                                raise HTTPException(409,'An expense uses this statement. Review its links in Accounting.')
+                        elif any(t.get('matched_receipt_id') for t in target.get('transactions',[])):
+                            raise HTTPException(409,'Review the linked receipts before retracting the statement.')
+                    atomic_write_text(archive,json.dumps(dict(record=target,at=timestamp(),actor=actor)))
+                    atomic_write_text(path,json.dumps([r for r in records if r['id']!=target['id']],indent=2))
+        fields.pop('auto_filing')
+        fields['auto_reason']='Returned to review by '+actor
+        if platform=='sdc':
+            db.execute("UPDATE tickets SET fields=?,state='Review',record_id='',version=version+1,reviewed_by=? WHERE id=?",(json.dumps(fields),actor,ident))
+        else:
+            for key in ('expense_id','bill_id','statement_id','payment_id'):row.pop(key,None)
+            row.update(state='Review',routing_pending=False,version=version+1)
+            row['history'].append(dict(at=timestamp(),actor=actor,action='Returned accounting filing to review'))
+            db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+    return {'ok':True}

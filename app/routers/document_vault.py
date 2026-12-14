@@ -112,11 +112,20 @@ async def create(platform:str,request:Request,document_type:str=Form(...),vendor
     # are strings; a FastAPI Form default is treated as the absent optional link.
     source_order_id = source_order_id.strip() if isinstance(source_order_id,str) else ''
     if source_order_id and platform!='sdc':raise HTTPException(422,'Order links are available only for SDC documents')
+    return _store_document(platform,request,document_type,vendor,document_number,document_date,po_number,job_number,
+                           notes,parsed,library_scope,source_order_id,original,raw,trim(getattr(request.state,'auth_user',{}).get('name') or getattr(request.state,'auth_user',{}).get('username')))
+
+
+def _store_document(platform,request,document_type,vendor,document_number,document_date,po_number,job_number,
+                    notes,parsed,library_scope,source_order_id,original,raw,actor):
+    statement=platform=='sdc' and document_type=='statement' and library_scope=='accounting'
+    convention=parsed.get('sign_convention','')
+    suffix=Path(original).suffix.lower()
     folder,index=paths(request,platform);identifier=uuid.uuid4().hex
     stored=identifier+suffix if raw else ''
     record={'id':identifier,'library_scope':library_scope,'document_type':document_type,
             'source':'external' if library_scope=='business' and document_type in ('estimate','invoice','purchase_order') else 'reference',
-            'created_by':str(getattr(request.state,'auth_user',{}).get('name') or getattr(request.state,'auth_user',{}).get('username') or ''),
+            'created_by':actor,
             'vendor':trim(vendor),'document_number':trim(document_number),'document_date':trim(document_date,20),'po_number':trim(po_number),'job_number':trim(job_number),'notes':notes,'extracted':parsed,'original_filename':original,'attachment':stored,'created_at':datetime.now(timezone.utc).isoformat(),'review_status':'Saved - not posted'}
     from app.routers.workspaces import _lock as workspace_lock
     from app.services.pds_supplier_archive import write_guard, validate_references
@@ -140,7 +149,7 @@ async def create(platform:str,request:Request,document_type:str=Form(...),vendor
             if duplicate:
                 prior=duplicate.get('extracted') or {}
                 if (not prior.get('transactions') and parsed.get('transactions')) or (not prior.get('sign_convention') and convention and any(t.get('direction_unknown') for t in prior.get('transactions',[]))):
-                    duplicate['extracted']=parsed
+                    duplicate['extracted']={**prior,**{k:v for k,v in parsed.items() if k!='atlas_ticket_id'}}
                     write(index,items)
                 return {'item':duplicate,'already_saved':True}
             record['statement_digest']=digest

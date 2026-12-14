@@ -7,7 +7,7 @@ from app.services.pds_roles import may_purchase
 
 CREATE = re.compile(
     r"^(?:(?:hey[, ]+)?moses[, ]+)?(?:(?:okay|ok|please|can you|could you|would you|"
-    r"let.s|i need you to|i want you to|help me|go ahead and)[, ]+)*"
+    r"hey|please help me|can you help me|could you help me|let.s|i need you to|i want you to|help me|go ahead and)[, ]+)*"
     r"(?:create|start|draft|prepare|make|generate|build|write up|put together|work up)\s+"
     r"(?:(?:me|up|a|an|the|new|standalone|supplier)\s+)*"
     r"(?P<type>invoice|estimate|quote|proposal|purchase order|p\.?o\.?)\b", re.I)
@@ -33,7 +33,7 @@ def job_reference(text):
 def use_editor(task, message, open_job):
     if task.get('existing') or task.get('stock_order'):
         return False
-    if NO_JOB.search(message):
+    if NO_JOB.search(message) or (task.get("kind")=="estimate" and re.search(r"\b(?:brand[- ]new (?:job|customer|project)|new (?:job|customer|project|site) (?:estimate|quote)|(?:estimate|quote) for (?:a |this )?new (?:job|project|customer))\b",message,re.I) and not re.search(r"\b(?:existing|current|open) (?:job|ticket)\b|#?\b\d{4}-\d+\b",message)):
         return True
     if task.get('job'):
         return False

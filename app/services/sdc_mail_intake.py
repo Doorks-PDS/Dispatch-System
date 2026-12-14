@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from app.services import office_conversation, sdc_paid_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
 
 KINDS = ('Supplier bill', 'Expense receipt', 'Statement', 'Inquiry')
-FIELDS = ('vendor', 'date', 'amount', 'reference', 'category', 'due_date', 'po_number', 'notes')
+FIELDS = ('vendor', 'date', 'amount', 'reference', 'category', 'due_date', 'po_number', 'notes', 'payment_method')
 
 
 def receiving_address():
@@ -59,7 +59,7 @@ def draft(subject, body, sender, extracted):
     due = re.search(r'\b(?:balance due|amount due|payment due|please (?:pay|remit))\b', text, re.I)
     balance = re.search(r'(?:amount|balance) due\s*:?\s*\$?\s*([\d,]+(?:\.\d{2})?)',text,re.I)
     positive_balance = balance and (sdc_spending.money(balance[1].replace(',','')) or 0)>0
-    if re.search(r'\b(?:bank|card|monthly|account|billing) statement\b', subject + ' ' + extracted[:180], re.I):
+    if re.search(r'\b(?:bank|card|monthly|account|auto loan|honda|billing) statement\b', subject + ' ' + extracted[:180], re.I):
         kind = 'Statement'
     elif re.search(r'\b(?:remittance advice|we (?:have )?(?:paid|received) your invoice|can (?:you|I) (?:send|pay)|please (?:send|provide) (?:a |an |the )?(?:receipt|invoice)|credit memo|refund issued)\b', text, re.I):
         kind = 'Inquiry'
@@ -80,6 +80,11 @@ def draft(subject, body, sender, extracted):
                   amount=(expense.get('amount') if kind == 'Expense receipt' else bill.get('amount')) or '',
                   reference=bill.get('bill_number') or expense.get('receipt_number',''), category=category,
                   due_date=bill.get('due_date',''), po_number=bill.get('po_number',''), notes='')
+    from app.services.mail_finance import expense_evidence
+    evidence=expense_evidence(subject,body,sender,extracted)
+    if kind=='Expense receipt' or evidence['paid'] and kind not in ('Inquiry','Statement') and not positive_balance:
+        fields['payment_method']=evidence['payment_method']
+        if evidence['category'] not in ('','Other'):fields['category']=evidence['category']
     for key in conflicts:
         fields[{'bill_date':'date','bill_number':'reference'}.get(key,key)] = ''
     if kind in ('Statement','Inquiry'):
@@ -87,7 +92,7 @@ def draft(subject, body, sender, extracted):
     return effective, kind, fields, ['Multiple values for '+key.replace('_',' ')+'. Check the original.' for key in conflicts]
 
 
-def ingest(req, source, item, files, warnings):
+def ingest(req, source, item, files, warnings, *, automatic=False):
     from app.routers.pds_moses_center import read_attachment
     extracted = []
     for name, raw in files:
@@ -111,6 +116,9 @@ def ingest(req, source, item, files, warnings):
             forwarded = pds_inquiry_reading.forward(item.subject,item.body,item.sender)[0]
             sender = forwarded.get('original_sender') or ('' if forwarded else item.sender)
             effective, kind, fields, issues = draft(subject if len(packets)==1 else '',body,sender if len(packets)>1 else item.sender,text)
+            if attachments and kind=='Inquiry' and re.search(r'\b(?:card|bank|loan|billing|account|honda|amex|american express) statement\b',re.sub('[_-]+',' ',subject+' '+' '.join(n for n,_ in attachments)),re.I):
+                kind='Statement'
+            if automatic:fields["auto_intake"]="pending"
             ident = uuid4().hex
             first = first or ident
             db.execute("""INSERT INTO tickets (id,source,received,subject,sender,original_sender,body,kind,fields,warnings)
@@ -135,6 +143,10 @@ def ticket(db, ident):
     data['reply_address'] = receiving_address()
     for key in ('fields','warnings'):
         data[key] = json.loads(data[key])
+    if data['kind']=='Expense receipt' and not data['fields'].get('payment_method'):
+        from app.services.mail_finance import instrument
+        brand,digits,_=instrument(data['body'])
+        if digits:data['fields']['payment_method']=brand+' ••'+digits
     if data['kind']=='Statement':
         from app.services.statement_review import portal
         data['statement_portal']=portal(data['original_sender'] or data['sender'],data['subject'],data['body'])
@@ -147,7 +159,9 @@ def listing(req):
     with database(req) as db:
         sdc_paid_receipts.refresh_pending(req,db)
         rows = [dict(r) for r in db.execute("""SELECT id,subject,kind,state,received,original_sender,
-            json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount
+            json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
+            json_extract(fields,'$.payment_method') AS payment_method,json_extract(fields,'$.auto_reason') AS auto_reason,
+            (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
     address = receiving_address()
     return dict(items=rows, receiving_address=address if os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY') else '')
@@ -165,7 +179,9 @@ def review(req, ident, payload):
         if row['version'] != payload.version:
             raise HTTPException(409,'This ticket changed. Reopen it to review the latest fields.')
         kind = payload.kind
-        fields = {k:str(getattr(payload,k) or '').strip() for k in FIELDS}
+        fields = {k:str(getattr(payload,k,'') or '').strip() for k in FIELDS}
+        if re.search(r'(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)',fields['payment_method']):
+            raise HTTPException(422,'Use only the card brand and masked ending.')
         state, record_id = 'Review', ''
         if payload.action == 'link_existing':
             candidates=sdc_paid_receipts.matches(req,fields) if kind=='Expense receipt' else []
@@ -185,7 +201,7 @@ def review(req, ident, payload):
                     raise HTTPException(422,'Confirm this expense was paid before filing.')
                 # A stable vendor/reference key also catches separate forwards of the same receipt.
                 source = (fields['vendor'].casefold()+'|'+fields['reference'].casefold()) if fields['reference'] else ident
-                data = {k:fields[k] for k in ('vendor','amount','category','date','reference','notes')}
+                data = {k:fields[k] for k in ('vendor','amount','category','date','reference','notes','payment_method')}
                 data.update(expense_scope='business',request_id='atlas-'+sha256(source.encode()).hexdigest())
                 from app.routers import workspaces
                 with workspaces._lock:

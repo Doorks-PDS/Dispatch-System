@@ -43,6 +43,37 @@ def quantity(line):
     amount = next(g for g in match.groups() if g is not None).lower()
     return int(amount) if amount.isdigit() else WORDS.index(amount) + 1
 
+def material_clauses(text):
+    # An observation, repair, and proposed return can appear in one dictated line.
+    clauses = re.split(r'(?<=[.!?])\s+|[;\n]+|(?:,\s*|\s+(?:but|and then|and|then)\s+)(?=(?:(?:we|I)\s+)?(?:installed|fitted|used|supplied|recommend\w*|adjusted|tested|needs? to|didn.t)\b)', text, flags=re.I)
+    result=[]
+    for clause in clauses:
+        # A failed fit or reversal immediately following an installation qualifies that installation.
+        if result and re.match(r"^(?:it |they |that |we )?(?:did(?: not|n['’]?t) (?:fit|work)|would(?: not|n['’]?t) fit|took (?:it|them) (?:back )?(?:off|out)|removed (?:it|them) again)\b",clause.strip(),re.I):
+            result[-1]+='; '+clause
+        else:result.append(clause)
+    return result
+
+
+def replacement_material(line, proposed=False):
+    """When both models are named, identify only the hardware that went in or is proposed."""
+    if proposed:
+        action = r"(?:(?:we |I )?(?:recommend(?:ed)? |propose |plan to |need to ))?(?:replace|replacing|swap|swapping)"
+    else:
+        action = r"(?:(?:we|I|the technician)\s+)?(?:replaced|swapped(?: out)?)"
+    match = re.fullmatch(action + r"\s+[^;.!?]+?\s+(?:with|for)\s+(.+)", line.strip(), re.I)
+    if not match:
+        return line
+    target = match[1]
+    if re.search(r"\b(?:original|existing|reused|old|salvaged)\b", target, re.I):
+        return ""
+    return ("Replace " if proposed else "Installed ") + target
+
+
+def uncertain_install(text):
+    return bool(re.search(r"\b(?:(?:customer|owner|client)[ -](?:supplied|provided|furnished)|(?:supplied|provided|furnished) by (?:the )?(?:customer|owner|client)|(?:customer|owner|client) (?:said they |had |already )?(?:installed|fitted|used|supplied)|attempt(?:ed)?|tried|wouldn['’]?t|couldn['’]?t|failed|did(?: not|n['’]?t) (?:fit|work)|removed (?:it |them )?again|took (?:it|them) (?:back )?off|not installed|temporar(?:y|ily)|test[- ]fit(?:ted)?)\b",text,re.I))
+
+
 def options_for(line, parts, aliases):
     pinned = PIN.search(line)
     if pinned:
@@ -98,10 +129,11 @@ def suggestions(request, notes, intent, refine=False):
     aliases = pds_desktop_references.catalog_aliases(request,catalog) if office else {}
     groups = []
     interpreted = False
-    lines = [l.strip() for l in re.split(r"[;\n]+", notes) if l.strip()]
+    lines = [l.strip() for l in material_clauses(notes) if l.strip()]
     for line in lines[:40]:
         text = re.sub(r"^(?:Van stock used|Other parts used):\s*", "", line, flags=re.I)
-        if NEGATIVE.search(text) or (intent in ("invoice","used") and FUTURE.search(text)):
+        text = replacement_material(text, proposed=intent not in ("invoice", "used"))
+        if not text or NEGATIVE.search(text) or (intent in ("invoice","used") and (FUTURE.search(text) or uncertain_install(text))):
             continue
         kind, matches = options_for(text, parts, aliases)
         if refine and kind == "unmatched" and os.getenv("OPENAI_API_KEY") and not interpreted:
