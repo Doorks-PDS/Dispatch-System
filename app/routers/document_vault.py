@@ -326,7 +326,7 @@ async def reread_receipt(identifier:str,request:Request):
                    and r.get('library_scope','accounting')=='accounting'),None)
     if not item:
         raise HTTPException(404,'Saddleback receipt unavailable')
-    if item.get('receipt_read_status')=='Itemized':
+    if item.get('receipt_verified') or item.get('receipt_read_status')=='Itemized':
         return {'item':item}
     original=folder/'attachments'/Path(item.get('attachment') or '_').name
     if item.get('attachment') and not original.is_file():
@@ -344,6 +344,45 @@ async def reread_receipt(identifier:str,request:Request):
             receipt_details.save_read(current,facts)
             write(index,items)
         return {'item':current}
+
+
+class ReceiptCorrection(BaseModel):
+    revision: int
+    fields: dict
+
+
+@router.put('/sdc/{identifier}/receipt-review')
+def review_receipt(identifier:str, payload:ReceiptCorrection, request:Request):
+    guard(request,'sdc')
+    _,index=paths(request,'sdc')
+    source=payload.fields
+    if len(json.dumps(source))>140000 or not isinstance(source.get('items'),list) or len(source['items'])>250:
+        raise HTTPException(422,'Review up to 250 receipt lines at a time.')
+    fields=receipt_details.clean(source)
+    if not fields['vendor'] or not fields['document_date'] or fields['amount']=='':
+        raise HTTPException(422,'Enter the merchant, transaction date, and total paid.')
+    if source.get('card_last4') and not re.fullmatch(r'\d{4}',str(source['card_last4'])):
+        raise HTTPException(422,'Use only the last four card digits.')
+    if len(fields['items'])!=len(source['items']) or any(line['amount']=='' for line in fields['items']):
+        raise HTTPException(422,'Give each receipt line a description and an extended amount.')
+    if any(source.get(k) not in (None,'') and fields[k]=='' for k in receipt_details.MONEY_FIELDS):
+        raise HTTPException(422,'Check the receipt amounts.')
+    with _lock:
+        items=read(index)
+        current=next((r for r in items if r['id']==identifier and r.get('document_type')=='receipt'
+                      and r.get('library_scope','accounting')=='accounting'),None)
+        if current is None:
+            raise HTTPException(404,'Saddleback receipt unavailable')
+        if current.get('receipt_revision',0)!=payload.revision:
+            raise HTTPException(409,'The receipt changed. Reopen it before saving corrections.')
+        current['extracted']={**(current.get('extracted') or {}),**fields}
+        current['extracted'].pop('incomplete_items',None)
+        for k in ('vendor','document_date','document_number','po_number'):
+            current[k]=fields[k]
+        current.update(receipt_verified=True,receipt_revision=payload.revision+1,receipt_read_version=1,receipt_read_error='',
+                       receipt_read_status='Itemized' if receipt_details.allocations(fields) else 'Review receipt lines')
+        write(index,items)
+    return {'item':current}
 
 
 @router.get('/sdc/{identifier}/evidence')

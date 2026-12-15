@@ -48,6 +48,11 @@ def check(base,chrome,_):
         drawer=page.get_by_role('dialog',name='Receipt & purchasing details')
         for term in ['Example City','9.00','Bolts','0.40','0.60','ending 2345']:
             expect(drawer).to_contain_text(term)
+        drawer.get_by_role('button',name='Correct receipt').click()
+        review=page.get_by_role('dialog',name='Correct receipt')
+        review.get_by_label('City',exact=True).fill('Verified City')
+        review.get_by_role('button',name='Save verified details').click()
+        expect(drawer).to_contain_text('Verified City')
         drawer.get_by_role('button',name='View statement charge').click()
         charges=page.get_by_role('dialog',name='Statement charges')
         expect(charges).to_contain_text('Receipt matched')

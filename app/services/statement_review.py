@@ -305,7 +305,8 @@ def compatible(tx, receipt):
     if not same and tx.get('issuer')=='American Express':
         # Amex often appends the store location to the receipt's trading name.
         def store_name(name):
-            return re.sub(r'\bwal mart\b','walmart',name)
+            name=re.sub(r'^wal mart\b','walmart',name)
+            return re.sub(r'^walmart (?:wm )?supercenter', 'walmart ', name).replace('  ',' ').strip()
         store=store_name(v)
         same=any(len(store_name(name))>=5 and (store==store_name(name) or store.startswith(store_name(name)+' '))
                  for name in receipt_names)

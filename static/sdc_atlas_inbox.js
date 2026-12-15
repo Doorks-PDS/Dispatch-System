@@ -241,6 +241,51 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     }
     search.oninput=draw;await load();
   }
+  function correctReceipt(endpoint,doc,afterSave){
+    const {d,body,status}=sheet('Correct receipt');
+    const facts=doc.extracted||{}, inputs={};
+    function field(host,label,value,type='text'){
+      const wrap=el('label',label), input=el('input');
+      input.type=type;input.value=value??'';
+      if(type==='number')input.step='0.01';
+      wrap.append(input);host.append(wrap);return input;
+    }
+    const details=el('div','','atlas-mail-fields');body.append(details);
+    for(const [key,label,type] of [
+      ['vendor','Merchant'],['document_date','Transaction date','date'],['document_number','Receipt number'],
+      ['city','City'],['state','State'],['po_number','Purchase order'],['purchaser','Printed purchaser'],
+      ['card_brand','Payment method'],['card_last4','Last four digits'],['currency','Currency'],
+      ['amount','Total paid','number'],['subtotal','Subtotal','number'],['sales_tax','Sales tax','number'],
+      ['donation','Round-up / donation','number'],['fees','Fees','number'],['tip','Tip','number'],['discount','Discount','number']
+    ])inputs[key]=field(details,label,doc[key]??facts[key],type);
+    inputs.card_last4.maxLength=4;inputs.currency.maxLength=3;
+    const split=field(details,'Split tender','','checkbox');split.checked=Boolean(facts.split_tender);
+    body.append(el('h3','Receipt lines'));
+    const lines=el('section');body.append(lines);
+    const rows=[];
+    function addLine(line={}){
+      const wrap=el('fieldset','','atlas-mail-fields'), row={wrap};
+      for(const [key,label,type] of [['description','Item'],['quantity','Quantity'],['category','Category'],['amount','Extended amount','number']]){
+        row[key]=field(wrap,label,line[key],type);
+      }
+      wrap.append(button('Remove line',()=>{rows.splice(rows.indexOf(row),1);wrap.remove();}));
+      rows.push(row);lines.append(wrap);
+    }
+    for(const line of facts.items||[])addLine(line);
+    body.append(button('Add line',()=>addLine()));
+    if(doc.attachment){const link=el('a','Compare original','btn');link.href=endpoint+'/file?inline=true';link.target='_blank';link.rel='noopener';body.append(link);}
+    const save=button('Save verified details',async()=>{
+      if(!active()||!d.open)return;
+      const fields=Object.fromEntries(Object.entries(inputs).map(([key,input])=>[key,input.value.trim()]));
+      fields.split_tender=split.checked;
+      fields.items=rows.map(row=>Object.fromEntries(['description','quantity','category','amount'].map(k=>[k,row[k].value.trim()])));
+      save.disabled=true;
+      try{await fetchJSON(endpoint+'/receipt-review',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:doc.receipt_revision||0,fields})});
+        d.close();await afterSave();
+      }catch(e){status.textContent=e.message;save.disabled=false;}
+    },true);
+    body.append(save);
+  }
   async function evidence(id,refresh){
     if(!active())return;
     const {d,body,status}=sheet('Receipt & purchasing details');
@@ -262,12 +307,12 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
           for(const [name,value] of [['Payment',card],['Purchaser on receipt',facts.purchaser],...amounts.map(([n,v])=>[n,v!==''&&v!=null?String(v)+(facts.currency?' '+facts.currency:''):''])]){
             if(value){const box=el('div');box.append(el('small',name),el('strong',value));info.append(box);}
           }
-          body.append(info);
+          body.append(info,button('Correct receipt',()=>correctReceipt(endpoint,doc,async()=>{changed=true;await loadEvidence();})));
           if(facts.items?.length){body.append(el('h4','Receipt items'));for(const line of facts.items){
             const entry=el('div','','atlas-statement-line');
             entry.append(el('strong',line.description),el('small',[line.quantity&&('Qty '+line.quantity),line.category,line.amount].filter(Boolean).join(' · ')));body.append(entry);
           }}
-          if(doc.receipt_read_status!=='Itemized'){
+          if(doc.receipt_read_status!=='Itemized'&&!doc.receipt_verified){
             body.append(el('p',doc.receipt_read_error||'Check item prices and totals against the original.','hint'));
             const read=button('Read original with Atlas',async()=>{read.disabled=true;status.textContent='Reading the original…';try{await fetchJSON(endpoint+'/read-receipt',{method:'POST'});changed=true;await loadEvidence();}catch(e){status.textContent=e.message;read.disabled=false;}});body.append(read);
           }

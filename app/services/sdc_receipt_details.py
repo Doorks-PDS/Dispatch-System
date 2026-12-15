@@ -3,6 +3,7 @@ from collections import defaultdict
 from decimal import Decimal
 import base64
 import json
+from io import BytesIO
 import os
 from pathlib import Path
 import re
@@ -26,7 +27,12 @@ and discount are separate decimal amounts. Only report discount amounts not alre
 Do not count totals, coupons already netted, round-ups, tender or change as items. Do not count suggested
 tips, loyalty savings, future donations or change as amounts paid. Read signs including returns. Record
 split_tender=true if multiple methods paid this receipt. Use empty fields for unreadable or missing values.
-Never infer business or personal use. Omit policy, surveys and advertising. Return JSON only."""
+For purchaser, also return purchaser_evidence, quoting only a label such as "Cardholder" or "Customer"
+and its printed name. A name in a store header, cashier/operator line or order pickup name is insufficient.
+Read the transaction date near the tender, not a return deadline, and the masked card suffix beside its
+brand, never the authorization code. Count repeated scanned lines individually; never multiply the already
+extended price shown next to a multiline quantity. Check that the sum agrees with the printed subtotal.
+Several views of the same receipt are evidence of a single purchase. Never infer business or personal use. Omit policy, surveys and advertising. Return JSON only."""
 
 def short(value, size=180):
     if not isinstance(value, (str, int, float)) or isinstance(value, bool):
@@ -106,6 +112,48 @@ def from_text(source):
     return clean(facts)
 
 
+def photo_views(raw, fallback):
+    """Add enlarged sections of a narrow paper receipt without losing the original frame."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    views = [fallback]
+    try:
+        with Image.open(BytesIO(raw)) as original:
+            if original.width * original.height > 24_000_000:
+                return views
+            image = ImageOps.exif_transpose(original).convert('RGB')
+        thumb = image.copy()
+        thumb.thumbnail((160, 160))
+        w, h = thumb.size
+        rows, cols = [0]*h, [0]*w
+        for y in range(h):
+            for x in range(w):
+                rgb = thumb.getpixel((x, y))
+                if min(rgb) > 155 and max(rgb)-min(rgb) < 34:
+                    rows[y] += 1
+                    cols[x] += 1
+        xs = [x for x, n in enumerate(cols) if n >= max(cols)*0.33 and n > 2]
+        ys = [y for y, n in enumerate(rows) if n >= max(rows)*0.33 and n > 2]
+        if not xs or not ys:
+            return views
+        box = (max(0, (xs[0]-3)*image.width//w), max(0, (ys[0]-3)*image.height//h),
+               min(image.width,(xs[-1]+4)*image.width//w), min(image.height,(ys[-1]+4)*image.height//h))
+        paper = image.crop(box)
+        if paper.width > paper.height*1.5:
+            paper = paper.transpose(Image.Transpose.ROTATE_90)
+        if paper.height < paper.width*1.5 or paper.height < 900 or paper.width < 180:
+            return views
+        for y1, y2 in ((0, 0.55), (0.45, 1)):
+            crop = paper.crop((0, int(y1*paper.height), paper.width, int(y2*paper.height)))
+            crop.thumbnail((1400, 1700))
+            data = BytesIO()
+            crop.save(data, 'JPEG', quality=90)
+            views.append(dict(type='input_image', detail='high', image_url='data:image/jpeg;base64,'+
+                              base64.b64encode(data.getvalue()).decode('ascii')))
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        pass
+    return views
+
+
 async def extract(filename, raw):
     suffix=Path(filename).suffix.lower()
     plain=suffix in {'.txt','.csv','.tsv'}
@@ -122,8 +170,9 @@ async def extract(filename, raw):
         data='data:'+MIME[suffix]+';base64,'+base64.b64encode(raw).decode('ascii')
         source=({'type':'input_file','filename':'receipt.pdf','file_data':data} if suffix=='.pdf'
                 else {'type':'input_image','image_url':data,'detail':'high'})
-    body=dict(model=os.getenv('DOORKS_RECEIPT_VISION_MODEL','gpt-4.1-mini'),store=False,max_output_tokens=8000,
-              input=[dict(role='user',content=[dict(type='input_text',text=PROMPT),source])])
+    sources = photo_views(raw, source) if source['type']=='input_image' else [source]
+    body=dict(model=os.getenv('DOORKS_RECEIPT_VISION_MODEL','gpt-4.1'),store=False,max_output_tokens=8000,
+              input=[dict(role='user',content=[dict(type='input_text',text=PROMPT),*sources])])
     try:
         async with httpx.AsyncClient(timeout=90) as client:
             response=await client.post('https://api.openai.com/v1/responses',json=body,headers={'Authorization':'Bearer '+key})
@@ -135,18 +184,26 @@ async def extract(filename, raw):
         facts=json.loads(re.sub(r'^\s*```(?:json)?\s*|\s*```\s*$','',output).strip())
         if not isinstance(facts,dict):
             raise ValueError()
+        evidence=short(facts.get('purchaser_evidence'))
+        if not re.search(r'\b(card\s*holder|card\s*member|customer|purchaser|billed to|bill to)\b',evidence,re.I):
+            facts['purchaser']=''
         return clean(facts)
     except (httpx.HTTPError,ValueError,TypeError) as exc:
         raise HTTPException(422,'Atlas could not finish reading this original. Retry or review the receipt image.') from exc
 
 
 def save_read(record, facts):
+    if record.get('receipt_verified'):
+        return
     previous=record.get('extracted') or {}
     for field in ('vendor','document_date','document_number','po_number'):
         if facts.get(field) and (not record.get(field) or record[field]==previous.get(field)):
             record[field]=facts[field]
     # Keep earlier evidence if the new scan cannot read a field.
     record['extracted']={**previous,**{k:v for k,v in facts.items() if v not in ('',None,[])}}
+    if 'purchaser' in facts:
+        record['extracted']['purchaser']=facts['purchaser']
+    record['receipt_revision']=record.get('receipt_revision',0)+1
     record['receipt_read_version']=1
     record['receipt_read_status']='Itemized' if allocations(record['extracted']) else 'Review receipt lines'
     record['receipt_read_error']=''

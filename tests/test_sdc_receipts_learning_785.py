@@ -120,3 +120,35 @@ def test_request_for_onsite_assessment(request_text):
     msg=center.Input(sender='buyer@example.test',subject='Back entrance door',body='The back entrance latch sticks. '+request_text)
     row=center.classify(msg,'')
     assert (row['kind'],row['estimate_review'])==('Estimate request','site_visit')
+
+
+def test_review_receipt_repairs_match_and_protects_manual_edits(req):
+    doc=upload(req,'receipt','test.jpg',b'old receipt',facts(document_date='2022-12-02',purchaser='Cashier'))
+    st=upload(req,'statement','card.csv',HEADER+CHARGE)
+    assert not vault.sdc_evidence(doc['id'],req)['charges']
+    review=vault.ReceiptCorrection(revision=doc['receipt_revision'],fields=facts(purchaser=''))
+    corrected=vault.review_receipt(doc['id'],review,req)['item']
+    assert corrected['receipt_verified'] and corrected['extracted']['purchaser']==''
+    assert statement_review.sdc_report(req,st['id'])['items'][0]['receipt_ids']==[doc['id']]
+    assert vault.sdc_evidence(doc['id'],req)['charges'][0]['statements'][0]['id']==st['id']
+    reader.save_read(corrected,reader.clean(facts(purchaser='Other Person')))
+    assert corrected['extracted']['purchaser']==''
+    with pytest.raises(HTTPException) as stale:vault.review_receipt(doc['id'],review,req)
+    assert stale.value.status_code==409
+    req.session['active_platform']='pds'
+    with pytest.raises(HTTPException) as wrong:vault.review_receipt(doc['id'],review,req)
+    assert wrong.value.status_code==403
+
+
+def test_photo_detail_crops_and_trading_name():
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+    image=Image.new('RGB',(2400,1600),'#614a31')
+    ImageDraw.Draw(image).rectangle((50,580,2300,1020),fill='white')
+    stream=BytesIO();image.save(stream,'JPEG')
+    views=reader.photo_views(stream.getvalue(),{'type':'input_image'})
+    assert len(views)==3
+    tx=dict(issuer='American Express',vendor='Wal-Mart SupercenterExample XY',card_last4='1234',amount='10.50',date='2026-12-09')
+    receipt=dict(vendor='Walmart WM Supercenter',card_last4='1234',amount='10.50',date='2026-12-09')
+    assert statement_review.compatible(tx,receipt)
+    assert not statement_review.compatible(tx,dict(receipt,card_last4='3456'))
