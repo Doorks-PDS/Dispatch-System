@@ -20,7 +20,8 @@ def check(base,chrome,_):
             sidebar=page.locator(side)
             if platform=='sdc':
                 office=page.locator('#sdcOfficeNav')
-                assert office.get_by_role('button').all_text_contents()[:2]==['Atlas Center','Business Hub']
+                expect(office.get_by_role('button').nth(0)).to_have_text('Atlas Center')
+                expect(office.get_by_role('button').nth(1)).to_have_text('Business Hub')
                 sidebar.get_by_role('button',name='Sales & Inquiry Report').click()
                 expect(page.frame_locator('iframe[title]').get_by_role('button',name='Atlas',exact=True)).to_be_visible()
                 expect(sidebar.get_by_text('Atlas Software Inquiries',exact=True)).to_have_count(0)

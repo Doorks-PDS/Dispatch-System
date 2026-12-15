@@ -38,6 +38,12 @@ def check(base,chrome,_):
         charge.get_by_role('button',name='Open expense').click()
         form=page.get_by_role('dialog',name='Review expense')
         expect(form).to_be_visible()
+        payer=form.locator('[name=person_id]')
+        assert payer.locator('option').all_text_contents()==['Choose a person','Unassigned — review later','Jason Brewster','Reese Brewster']
+        payer.click()
+        expect(page.locator('.sdc-record-drawer[open]')).to_have_count(0)
+        page.keyboard.press('Escape')
+        payer.select_option('sdc:reese-brewster')
         form.locator('[name=expense_scope]').select_option('personal')
         form.get_by_role('checkbox',name='I checked the date',exact=False).check()
         form.locator('[type=submit]').click()
@@ -58,7 +64,7 @@ def check(base,chrome,_):
         expect(amount('Net spending')).to_have_text(f'${total:,.2f}')
         rows=context.request.get(base+'/sdc/accounting/spending?period=all').json()['items']
         matched=[r for r in rows if r['vendor']=='Ad purchase']
-        assert len(matched)==1 and matched[0]['expense_scope']=='business'
+        assert len(matched)==1 and matched[0]['expense_scope']=='business' and matched[0]['person_name']=='Reese Brewster'
         print('Passed retained workbook, automatic filing, statement review and editing the same expense.')
         browser.close()
 

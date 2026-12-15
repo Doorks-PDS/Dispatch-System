@@ -254,7 +254,9 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
         const card=el('article','','atlas-statement-line');
         card.append(el('strong',row.vendor||'Merchant needs review'),el('span',[row.date,row.amount==null?'Amount needs review':String(row.amount)].filter(Boolean).join(' · ')));
         card.append(el('small',row.status,row.status==='Receipt matched'?'atlas-statement-matched':'atlas-statement-status'));
-        const details=[row.cardholder,row.card_last4 && 'Card ending '+row.card_last4,row.category,row.scope].filter(Boolean);
+        const payer=row.paid_by && row.paid_by!=='Unassigned'?'Paid by '+row.paid_by:'';
+        const sourceName=!payer && row.cardholder?'On statement: '+row.cardholder:'';
+        const details=[payer||sourceName,row.card_last4 && 'Card ending '+row.card_last4,row.category,row.scope].filter(Boolean);
         if(details.length)card.append(el('small',details.join(' · ')));
         const source=row.source;
         if(row.expense_id && source?.target!=='expense')card.append(button('Edit expense',()=>{closeAll();openExpenses(row.expense_id);}));

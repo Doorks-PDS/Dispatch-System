@@ -33,7 +33,7 @@ def client(tmp_path):
     legacy = tmp_path / 'saddleback_data.json'
     vault = tmp_path / 'document_vault/sdc/records.json'
     write(current, [
-        {'id': 'e1', 'date': '2026-01-10', 'amount': '20.00', 'vendor': 'Same vendor', 'person_id': 'user:u1', 'person_name': 'Jason', 'expense_scope': 'personal'},
+        {'id': 'e1', 'date': '2026-01-10', 'amount': '20.00', 'vendor': 'Same vendor', 'person_id': 'user:u1', 'person_name': 'Jason Brewster', 'expense_scope': 'personal'},
         {'id': 'e2', 'date': '2026-01-10', 'amount': '20.00', 'vendor': 'Same vendor'},
         {'id': 'migrated', 'date': '2026-01-12', 'amount': '10.00', 'legacy_saddleback_key': 'expenses:l1', 'legacy_saddleback_id': 'l1'},
     ])
@@ -50,7 +50,7 @@ def client(tmp_path):
     write(tmp_path / 'document_vault/pds/records.json', [{'id': 'pds-only', 'document_type': 'receipt'}])
     write(tmp_path / 'business_workspaces/pds/expenses.json', [{'id': 'pds-expense', 'amount': 999999}])
     write(tmp_path / 'business_workspaces/sdc/orders.json', [{'id': 'order-sdc', 'ref': 'SDC-100'}])
-    write(tmp_path / 'users.json', {'items': [{'id': 'u1', 'name': 'Jason', 'active': True, 'password_hash': 'do-not-return'},
+    write(tmp_path / 'users.json', {'items': [{'id': 'u1', 'name': 'Jason Brewster', 'active': True, 'password_hash': 'do-not-return'},
                                             {'id': 'u2', 'name': 'Manny', 'active': True}]})
     write(tmp_path / 'employees.json', {'items': [{'id': 'emp1', 'name': 'Sam', 'status': 'Active', 'pay_rate': 77}]})
     def forbidden_read():
@@ -62,7 +62,7 @@ def client(tmp_path):
     @app.middleware('http')
     async def auth(request: Request, call_next):
         role = request.headers.get('x-role', 'office_admin')
-        request.state.auth_user = None if role == 'anonymous' else {'id': 'u1', 'name': 'Jason', 'role': role}
+        request.state.auth_user = None if role == 'anonymous' else {'id': 'u1', 'name': 'Jason Brewster', 'role': role}
         request.state.auth_role = None if role == 'anonymous' else role
         return await call_next(request)
 
@@ -113,11 +113,11 @@ def test_month_year_all_custom_and_person_use_transaction_dates(client):
     assert get(client, period='custom', from_date='2026-01-10', to_date='2026-01-12')['summary']['net'] == '50.00'
     result = get(client, person='self')
     assert result['summary']['net'] == '20.00'
-    assert result['items'][0]['person_id'] == 'user:u1'
+    assert result['items'][0]['person_id'] == 'sdc:jason-brewster'
     assert get(client, person='unassigned')['summary']['net'] == '63.50'
     assert get(client, scope='personal')['summary']['net'] == '20.00'
     assert get(client, scope='unclassified')['summary']['net'] == '63.50'
-    assert {row['id'] for row in result['people']} == {'unassigned', 'user:u1', 'user:u2', 'employee:emp1'}
+    assert {row['id'] for row in result['people']} == {'unassigned', 'sdc:jason-brewster', 'sdc:reese-brewster'}
 
 
 @pytest.mark.parametrize('params', [{'period': 'month', 'month': '2026-13'}, {'period': 'year', 'year': 'x'},
@@ -233,7 +233,7 @@ def test_upload_does_not_post_expense_and_reviewed_receipt_links_once(client):
     assert response.status_code == 200, response.text
     document = response.json()['item']['id']
     assert get(client)['summary']['net'] == before
-    saved = post(client, date='2026-01-25', amount='8.25', vendor='Supplier', person_id='user:u1',
+    saved = post(client, date='2026-01-25', amount='8.25', vendor='Supplier', person_id='sdc:jason-brewster',
                  expense_scope='business', document_id=document, source_order_id='order-sdc')
     assert saved.status_code == 200, saved.text
     identifier = saved.json()['item']['id']
@@ -275,7 +275,7 @@ def test_legacy_evidence_cannot_be_used_for_another_expense_but_its_original_can
     assert client.patch('/workspaces/sdc/expenses/e1', json={'data': data}).status_code == 409
     assert snapshot(client.root) == before
     assert get(client)['summary']['net'] == '83.50'
-    reviewed = post(client, **data, legacy_key='expenses:l2', person_id='user:u1')
+    reviewed = post(client, **data, legacy_key='expenses:l2', person_id='sdc:jason-brewster')
     assert reviewed.status_code == 200, reviewed.text
     identifier = reviewed.json()['item']['id']
     assert get(client)['summary']['net'] == '83.50'
@@ -295,12 +295,12 @@ def test_evidence_must_be_a_real_sdc_document(client, document):
 def test_legacy_review_creates_one_current_copy_and_keeps_original_bytes(client):
     original = client.legacy.read_bytes()
     item = next(row for row in get(client)['items'] if row['legacy_key'] == 'purchases:p1')
-    result = post(client, date=item['date'], amount='6.00', person_id='employee:emp1',
+    result = post(client, date=item['date'], amount='6.00', person_id='sdc:reese-brewster',
                   expense_scope='business', legacy_key=item['legacy_key'], notes='Reviewed amount against receipt')
     assert result.status_code == 200, result.text
     assert result.json()['item']['legacy_saddleback_key'] == 'purchases:p1'
     assert get(client)['summary']['net'] == '84.50'
-    assert get(client, person='employee:emp1')['summary']['net'] == '6.00'
+    assert get(client, person='sdc:reese-brewster')['summary']['net'] == '6.00'
     assert post(client, date=item['date'], amount='6.00', legacy_key=item['legacy_key']).status_code == 409
     assert client.legacy.read_bytes() == original
 
@@ -333,7 +333,7 @@ def test_generic_sdc_crud_cannot_forge_origin_or_bypass_amount_date_person_valid
     before = snapshot(client.root)
     for data in ({'amount': 'NaN'}, {'date': 'bad'}, {'transaction_date': 'bad'},
                  {'legacy_saddleback_key': 'expenses:l2'}, {'creation_request_id': 'forged'},
-                 {'person_name': 'Jason'}, {'document_id': 'pds-only'}):
+                 {'person_name': 'Jason Brewster'}, {'document_id': 'pds-only'}):
         response = client.patch('/workspaces/sdc/expenses/e1', json={'data': data})
         assert response.status_code == 422, response.text
     assert snapshot(client.root) == before

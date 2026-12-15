@@ -58,6 +58,7 @@
   function openChoice(e) {
     const select = e.target.closest?.('select');
     if (!select || !active() || select.disabled || select.multiple || select.size>1) return;
+    if (select.matches('#platformSelect, #sdcSpendPerson, #sdcSpendScope, .sdc-expense-form [name="person_id"], .sdc-expense-form [name="expense_scope"]')) return;
     if (e.type==='pointerdown' && e.button!==0) return;
     if (e.type==='keydown' && !['Enter',' ','ArrowDown','ArrowUp'].includes(e.key)) return;
     e.preventDefault();

@@ -753,12 +753,45 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.auto_reason)box.insertBefore(el('p',r.auto_reason,'hint'),actions);
       if(r.auto_filing){
         const f=r.auto_filing;
-        box.insertBefore(el('p',[(f.created?'Filed automatically in ':'Linked existing record in ')+f.collection,f.fields?.payment_method].filter(Boolean).join(' · '),'hint'),actions);
+        box.insertBefore(el('p',[(f.approved_by?'Approved in ':f.created?'Filed automatically in ':'Linked existing record in ')+f.collection,f.fields?.payment_method].filter(Boolean).join(' · '),'hint'),actions);
         actions.append(button(f.created?'Retract filing':'Remove ticket link',async()=>{
           if(!confirm(f.created?'Return this filing to review and remove its unmodified accounting entry?':'Return this ticket to review?'))return;
           try{await post(base+'/cases/'+r.id+'/retract-filing',{version:r.version});await reload();r=rows.find(i=>i.id===r.id);paint();}catch(e){status.textContent=e.message}
         }));
-        if(f.collection==='statements')actions.append(button('Review filed statement',()=>tools.statements()));
+        if(f.collection==='statements')actions.append(button('Review filed statement',()=>tools.statements(r.statement_id)));
+      }
+      if(r.kind==='Financial statement' && r.state==='Review'){
+        for(const file of (r.files||[]).filter(f=>/\.(xlsx|ods|tsv|csv|pdf|txt|docx|odt|jpeg|jpg|png|webp)$/i.test(f.name))){
+          const route=base+'/cases/'+encodeURIComponent(r.id)+'/statement/'+encodeURIComponent(file.id);
+          actions.append(button('Review '+file.name,async event=>{
+            const trigger=event.currentTarget;
+            trigger.disabled=true;
+            try{
+              const preview=await post(route+'/preview',{});
+              panel('Review statement charges',area=>{
+                const lines=preview.fields.transactions;
+                area.append(el('h3',preview.fields.issuer||file.name),el('p',lines.length+' transactions · '+[preview.fields.period_start,preview.fields.period_end].filter(Boolean).join(' – ')));
+                const confirm=button('Approve and file statement',async()=>{
+                  confirm.disabled=true;
+                  try{
+                    const saved=await post(route+'/approve',{version:preview.version,token:preview.token});
+                    await reload();tools.statements(saved.record);
+                  }catch(error){feedback.textContent=error.message;confirm.disabled=false;}
+                },true);
+                const feedback=el('p');feedback.setAttribute('role','status');area.append(confirm,feedback);
+                for(const line of lines){
+                  const entry=el('article','','moses-review-fields');
+                  entry.append(el('strong',line.vendor+' · '+Number(line.amount).toLocaleString('en-US',{style:'currency',currency:'USD'})),
+                    el('small',[line.date,line.employee,line.card_last4 && 'Card ending '+line.card_last4,line.category,
+                      line.exclude_from_expenses?'Excluded from expenses':line.expense_scope].filter(Boolean).join(' · ')));
+                  area.append(entry);
+                }
+              });
+            }catch(error){status.textContent=error.message;}
+            finally{trigger.disabled=false;}
+          }));
+        }
+        actions.append(button('Open Accounting',()=>tools.statements()));
       }
       if(r.statement_portal?.url){
         const portal=el('a','Open '+r.statement_portal.name,'btn btn-orange');

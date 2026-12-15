@@ -22,6 +22,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
+from app.services import sdc_payers
+
 CENT = Decimal('0.01')
 MAX_AMOUNT = Decimal('999999999.99')
 SCOPES = {'business', 'personal', 'unclassified'}
@@ -103,41 +105,8 @@ def legacy_key(kind, row):
     return _sdc_legacy_key(kind, row)
 
 
-def people(request, rows=()):
-    user = getattr(request.state, 'auth_user', None) or {}
-    me = 'user:' + text(user.get('id'), 180)
-    result = {'unassigned': {'id': 'unassigned', 'name': 'Unassigned', 'kind': 'unassigned', 'is_self': False, 'active': True}}
-    for store_name, kind in (('users_store', 'user'), ('employees_store', 'employee')):
-        store = getattr(request.app.state, store_name, None)
-        path = getattr(store, 'path', None)
-        if path is None:
-            continue
-        source = read_json(Path(path), {}, 'Staff identity list')
-        if not isinstance(source, dict) or not isinstance(source.get('items', []), list):
-            raise HTTPException(409, 'Staff identities could not be read safely')
-        for row in source.get('items', []):
-            if not isinstance(row, dict) or not text(row.get('id')):
-                continue
-            identifier = kind + ':' + text(row['id'], 180)
-            name = text(row.get('name') or row.get('username'), 180)
-            if not name:
-                continue
-            active = row.get('active', True) is not False and text(row.get('status', 'active')).casefold() != 'inactive'
-            result[identifier] = {'id': identifier, 'name': name, 'kind': kind, 'is_self': identifier == me, 'active': active}
-    if text(user.get('id')):
-        result[me] = {'id': me, 'name': text(user.get('name') or user.get('username') or user['id'], 180),
-                      'kind': 'user', 'is_self': True, 'active': True}
-    # Retain an explicitly recorded historical identity even if a staff member
-    # has since left. Never infer the spender from the uploader or record creator.
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        identifier = text(row.get('person_id'), 200)
-        name = text(row.get('person_name'), 180)
-        if identifier and identifier != 'unassigned' and identifier not in result:
-            result[identifier] = {'id': identifier, 'name': name or 'Former or unverified person',
-                                  'kind': 'historical', 'is_self': False, 'active': False}
-    return result
+def people(request):
+    return sdc_payers.roster(getattr(request.state, 'auth_user', None) or {})
 
 
 def raw_links(row):
@@ -167,7 +136,7 @@ def normalized(row, source, kind, index, known_people):
         issue('undated', 'Transaction date is missing or invalid; no upload date is substituted.')
     if row.get('atlas_ticket_id') and text(row.get('category')) in ('', 'Uncategorized'):
         issue('missing_category', 'Choose an expense category.')
-    identifier = text(row.get('person_id'), 200) or 'unassigned'
+    identifier = sdc_payers.saved_payer(text(row.get('person_id'), 200), row.get('person_name'))
     if identifier == 'unassigned':
         issue('unassigned', 'Person is unassigned.')
     person = known_people.get(identifier, {'name': text(row.get('person_name')) or 'Unassigned'})
@@ -186,6 +155,7 @@ def normalized(row, source, kind, index, known_people):
             'record_id': record_id if source == 'workspace' else '', 'source': source,
             'source_collection': kind, 'legacy_key': key, 'date': when, 'original_date': text(original_date, 80),
             'vendor': text(row.get('vendor'), 300), 'category': text(row.get('category'), 200) or 'Uncategorized',
+            'category_reviewed_at': text(row.get('category_reviewed_at'), 50),
             'description': text(row.get('description') or row.get('item'), 1000),
             'amount': money_text(amount) if amount is not None else None,
             'person_id': identifier, 'person_name': person['name'], 'expense_scope': scope,
@@ -312,19 +282,20 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
         raise HTTPException(422, 'Choose a valid expense scope')
     with ws._lock, vault._lock:
         current, legacy, raw_documents = read_sources(request)
-        known = people(request, [*current, *legacy.get('expenses', []), *legacy.get('purchases', [])])
+        known = people(request)
         all_rows, issues, deduplicated = canonical_rows(current, legacy, known)
         from app.services.sdc_card_activity import annotate
         annotate(all_rows,raw_documents,known)
         documents, document_issues = document_rows(raw_documents, all_rows)
         issues.extend(document_issues)
+    filter_person = person
     if person == 'self':
-        person = 'user:' + text(request.state.auth_user.get('id'), 180)
-    if person != 'all' and person not in known:
+        filter_person = next((row['id'] for row in known.values() if row['is_self']), None)
+    elif person != 'all' and person not in known:
         raise HTTPException(422, 'Choose a known person or Unassigned')
     rows = []
     for row in all_rows:
-        if person != 'all' and row['person_id'] != person or scope != 'all' and row['expense_scope'] != scope:
+        if filter_person != 'all' and row['person_id'] != filter_person or scope != 'all' and row['expense_scope'] != scope:
             continue
         when = row['date']
         if when and start and not start <= when <= end:
@@ -376,6 +347,9 @@ def validate_fields(request, data, current=None, records=(), *, reviewed=False):
     if any(key in data for key in PROTECTED):
         raise HTTPException(422, 'Source identity and evidence history cannot be supplied or overwritten directly')
     result = dict(data)
+    result.pop('category_reviewed_at', None)
+    if 'category' in data and text(data['category']) and text(data['category']) != text(current.get('category')):
+        result['category_reviewed_at'] = datetime.now(timezone.utc).isoformat()
     for key in ('amount',):
         if key in data:
             parsed = money(data[key])
@@ -400,8 +374,8 @@ def validate_fields(request, data, current=None, records=(), *, reviewed=False):
             raise HTTPException(422, 'Choose business, personal, or unclassified')
     if 'person_id' in data:
         identifier = text(data['person_id'], 200) or 'unassigned'
-        known = people(request, [current])
-        if identifier not in known or not known[identifier]['active'] and identifier != current.get('person_id'):
+        known = people(request)
+        if identifier not in known:
             raise HTTPException(422, 'Choose a known person or leave the expense Unassigned')
         result['person_id'], result['person_name'] = identifier, known[identifier]['name']
     elif 'person_name' in data:
@@ -500,7 +474,7 @@ def _write_expense(request,payload,record_id,atlas_ticket_id,actor):
             matches = [row for row in rows if row.get('id') == record_id]
             if not matches and record_id.startswith('amex-'):
                 from app.services.sdc_card_activity import annotate
-                known=people(request,rows)
+                known=people(request)
                 entries=canonical_rows(rows,legacy,known)[0]
                 annotate(entries,docs,known)
                 derived=next((r for r in entries if r.get('statement_charge') and r['record_id']==record_id),None)

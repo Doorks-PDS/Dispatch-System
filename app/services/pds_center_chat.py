@@ -185,8 +185,9 @@ def job_review(request,row,work,state,confirmed):
 def handle(request,payload):
     text=" ".join(payload.message.replace("’","'").split())
     from app.services import statement_review
-    if statement_review.REVIEW_QUESTION.fullmatch(text.strip(' .!?')) and not getattr(payload.task_context,'attachment_id',None) and not getattr(payload.job_context,'job_id',''):
-        return statement_review.chat_report(request,'pds')
+    statement_group=statement_review.breakdown_question(text)
+    if (statement_group or statement_review.REVIEW_QUESTION.fullmatch(text.strip(' .!?'))) and not getattr(payload.task_context,'attachment_id',None) and not getattr(payload.job_context,'job_id',''):
+        return statement_review.chat_report(request,'pds',statement_group)
     resume=RESUME.fullmatch(text)
     choice=office_conversation.PICK.fullmatch(text)
     edit=UPDATE.fullmatch(text)

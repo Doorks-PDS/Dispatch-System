@@ -385,7 +385,9 @@ def classify(data,extracted,files=()):
             kind='Estimate approval'
     from app.services.statement_review import portal
     statement_title=re.sub(r'[_-]+',' ',data.subject+' '+' '.join(files))
-    if portal(source.get('original_sender') or data.sender,data.subject,clean) or (files and re.search(r'\b(?:(?:credit )?card|bank|auto loan|monthly|billing|account|honda|amex|american express) statement\b',statement_title,re.I)):
+    activity_export = any(str(f).lower().endswith(('.xlsx','.csv','.tsv','.ods')) for f in files) and bool(
+        re.search(r'appears on your statement as|card member.{0,100}account #',extracted,re.I))
+    if activity_export or portal(source.get('original_sender') or data.sender,data.subject,clean) or (files and re.search(r'\b(?:(?:credit )?card|bank|auto loan|monthly|billing|account|honda|amex|american express) statement\b',statement_title,re.I)):
         kind='Financial statement'
     if intake_evidence.signed_copy(data.subject,data.body,data.sender):
         kind='Customer purchase order'
@@ -2390,3 +2392,65 @@ def retract_filing(req:Request,ident:str,payload:FilingVersion):
     accounting.require_office(req)
     if req.state.auth_role!='office_admin':raise HTTPException(403,'Office Admin required to reverse an accounting filing.')
     return retract(req,'pds',ident,payload.version,actor['id'])
+
+
+def statement_source(db, ident, file_id):
+    found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+    file=db.execute('SELECT name,content FROM files WHERE case_id=? AND id=?',(ident,file_id)).fetchone()
+    if not found or not file:
+        raise HTTPException(404,'Statement attachment unavailable.')
+    row=json.loads(found[0])
+    if row.get('kind')!='Financial statement' or row.get('state')!='Review':
+        raise HTTPException(409,'Reopen the financial statement in the inbox to review it.')
+    return row,file
+
+
+@router.post('/cases/{ident}/statement/{file_id}/preview')
+async def preview_statement(req:Request,ident:str,file_id:str):
+    from fastapi import UploadFile
+    from io import BytesIO
+    from app.routers import accounting
+    admin(req)
+    accounting.require_office(req)
+    with database(req) as db:
+        row,(name,raw)=statement_source(db,ident,file_id)
+    result=await accounting.extract('statements',req,UploadFile(BytesIO(raw),filename=name))
+    fields=result['fields']
+    if not fields.get('transactions'):
+        raise HTTPException(422,'No charges could be read. Review the original file.')
+    fields['issuer']=fields.get('issuer') or (row.get('statement_portal') or {}).get('name','')
+    packed=json.dumps(fields,sort_keys=True)
+    token=hashlib.sha256(packed.encode()).hexdigest()
+    with database(req) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS statement_previews(case_id TEXT,file_id TEXT,version INTEGER,token TEXT,fields TEXT,PRIMARY KEY(case_id,file_id))')
+        db.execute('INSERT OR REPLACE INTO statement_previews VALUES(?,?,?,?,?)',(ident,file_id,row['version'],token,packed))
+    return dict(fields=fields,version=row['version'],token=token)
+
+
+class StatementApproval(FilingVersion):
+    token:str=Field(pattern=r'^[0-9a-f]{64}$')
+
+
+@router.post('/cases/{ident}/statement/{file_id}/approve')
+def approve_statement(req:Request,ident:str,file_id:str,payload:StatementApproval):
+    from app.routers import accounting
+    from app.services import mail_finance
+    actor=admin(req)
+    accounting.require_office(req)
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        row,(name,raw)=statement_source(db,ident,file_id)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='statement_previews'").fetchone():
+            raise HTTPException(409,'Review the statement before filing.')
+        saved=db.execute('SELECT fields FROM statement_previews WHERE case_id=? AND file_id=? AND version=? AND token=?',
+                         (ident,file_id,payload.version,payload.token)).fetchone()
+        if row['version']!=payload.version or not saved:
+            raise HTTPException(409,'The statement changed. Review the current charges.')
+        record,created=mail_finance.save_pds_statement(req,ident,name,raw,json.loads(saved[0]))
+        filing=dict(record=record,created=created,collection='statements',approved_by=actor['id'])
+        mail_finance.snapshot(req,'pds',filing)
+        row.update(state='Approved',lane='Accounting',routing_pending=False,version=row['version']+1,statement_id=record,auto_filing=filing)
+        row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action='Approved statement for Accounting'))
+        db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+        db.execute('DELETE FROM statement_previews WHERE case_id=?',(ident,))
+        return dict(record=record,created=created)

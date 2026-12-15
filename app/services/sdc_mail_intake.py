@@ -304,8 +304,9 @@ def chat(req, payload):
     if re.search(r'\b(?:moses|pds|priority doors)\b',text):
         return None
     from app.services import statement_review
-    if statement_review.REVIEW_QUESTION.fullmatch(text):
-        return statement_review.chat_report(req,"sdc")
+    statement_group=statement_review.breakdown_question(text)
+    if statement_group or statement_review.REVIEW_QUESTION.fullmatch(text):
+        return statement_review.chat_report(req,"sdc",statement_group)
     financial = FINANCE.fullmatch(text)
     period_revision = re.fullmatch(r"(?:actually[, ]+|sorry[, ]+|i meant |make that |what about |how about )(this month|last month|this year|last year|all time|[12]\d{3}(?:-(?:0[1-9]|1[0-2]))?)(?: instead)?",text)
     if financial or period_revision and getattr(req.state,'atlas_finance_active',False):

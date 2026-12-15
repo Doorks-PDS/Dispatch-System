@@ -157,7 +157,7 @@ def answer(request, message, upload):
         require_office(request)
         missing=bool(re.search(r"\b(?:missing|unmatched|unlinked|need|without)\b",message,re.I))
         rows=[t for s in read(paths(request),"statements") if not s.get("deleted_at") for t in s.get("transactions",[])
-              if not t.get("exclude_from_expenses") and t.get("category") not in {"Card Payment / Transfer","Refund / Credit","Personal / Nonbusiness"}
+              if not t.get("exclude_from_expenses") and t.get("expense_scope") != "personal" and t.get("category") not in {"Card Payment / Transfer","Refund / Credit","Personal / Nonbusiness"}
               and t.get("amount",0)>0 and bool(t.get("matched_receipt_id")) != missing]
         lines=[f"{r.get('date','')} · {r.get('vendor') or 'Vendor unknown'} · \u0024{r['amount']:.2f}" for r in rows[:8]]
         return dict(answer=f"{len(rows)} saved statement charges "+("without a linked receipt." if missing else "with a linked receipt.")+

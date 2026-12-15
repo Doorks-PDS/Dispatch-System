@@ -8,7 +8,7 @@ from fastapi import Request
 from starlette.responses import Response
 
 BASE = "e24eac09e6f13737f7e6a246ed7684ec3faa48816f9fda1206c00315bf655966"
-RELEASE = "94496c631fb13d85aa2f4fb2aa7c954b89b106c540a7a10f237f653a50309ea7"
+RELEASE = "8d557a4a36793ea9bce973d157fbae51140c3564a181055eb6a2fde472afbac2"
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
 
@@ -66,7 +66,8 @@ def workspace_script(source: Path) -> bytes:
     previous = apply_patch(previous, ASSETS / "workspace-777.patch")
     previous = apply_patch(previous, ASSETS / "workspace-779.patch")
     previous = apply_patch(previous, ASSETS / "workspace-780.patch")
-    bundle = apply_patch(previous, ASSETS / "workspace-783.patch")
+    previous = apply_patch(previous, ASSETS / "workspace-783.patch")
+    bundle = apply_patch(previous, ASSETS / "workspace-784.patch")
     if sha256(bundle).hexdigest() != RELEASE:
         raise ValueError("Workspace script failed its release checksum")
     return bundle

@@ -149,14 +149,21 @@ def auto_statement(req,platform,ident,files,vendor):
         from app.routers import document_vault as vault
         result=vault._store_document('sdc',req,'statement',vendor,'','','','','',dict(transactions=tx,atlas_ticket_id=ident),'accounting','',Path(name).name,raw,'Atlas')
         return result['item']['id'],result['item'].get('extracted',{}).get('atlas_ticket_id')==ident
+    from app.services import pds_statement_activity
+    fields=pds_statement_activity.prepare(req,tx)
+    fields['issuer']=fields['issuer'] or vendor
+    return save_pds_statement(req,ident,name,raw,fields)
+
+
+def save_pds_statement(req,ident,name,raw,fields):
     from app.routers import accounting
     digest=sha256(raw).hexdigest()
     with write_guard(req),accounting._lock:
         base=accounting.paths(req);statements=accounting.read(base,'statements')
         existing=next((s for s in statements if s.get('statement_digest')==digest and not s.get('deleted_at')),None)
         if existing:return existing['id'],existing.get('moses_case')==ident
-        for t in tx:t['exclude_from_expenses']=bool(statement_review.excluded(t))
-        row=accounting.sanitize('statements',dict(issuer=vendor,transactions=tx,document_type='Statement'))
+        row=dict(fields)
+        accounting.check_statement_overlap(row,statements)
         row.update(id=uuid4().hex,statement_digest=digest,moses_case=ident,created_at=timestamp())
         row['attachment']=row['id']+Path(name).suffix.lower()
         row['original_filename']=Path(name).name

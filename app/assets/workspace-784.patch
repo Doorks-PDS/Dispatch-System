@@ -1,0 +1,86 @@
+diff --git a/static/app.js b/static/app.js
+index base..release 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -1080,3 +1080,3 @@
+             crew_proposal:()=>workspace==='pds'&&window.PDSWeekPlanner(fetchJSON,()=>currentView?.refresh?.(),n.next_week).click(),
+-            atlas_inbox:()=>workspace==='sdc'&&window.atlasInbox.open(n.kind),atlas_ticket:()=>workspace==='sdc'&&window.atlasInbox.detail(n.case_id,undefined,n),sdc_statement:()=>workspace==='sdc'&&window.atlasInbox.statementReview(n.statement_id),sdc_statement_upload:()=>workspace==='sdc'&&window.atlasInbox.uploadStatement(),pds_statements:()=>workspace==='pds'&&renderAccountingView('statements'),sdc_accounting:()=>workspace==='sdc'&&renderSdcAccounting({filters:n.filters}),sdc_bills:()=>workspace==='sdc'&&renderManualAccountingLedger('sdc','bills'),sdc_expenses:()=>workspace==='sdc'&&renderSdcSpending604(),revise_estimate:async()=>{
++            atlas_inbox:()=>workspace==='sdc'&&window.atlasInbox.open(n.kind),atlas_ticket:()=>workspace==='sdc'&&window.atlasInbox.detail(n.case_id,undefined,n),sdc_statement:()=>workspace==='sdc'&&window.atlasInbox.statementReview(n.statement_id),sdc_statement_upload:()=>workspace==='sdc'&&window.atlasInbox.uploadStatement(),pds_statements:()=>workspace==='pds'&&renderAccountingView('statements',n.statement_id?{statement:n.statement_id}:null),sdc_accounting:()=>workspace==='sdc'&&renderSdcAccounting({filters:n.filters}),sdc_bills:()=>workspace==='sdc'&&renderManualAccountingLedger('sdc','bills'),sdc_expenses:()=>workspace==='sdc'&&renderSdcSpending604(),revise_estimate:async()=>{
+             const docs=await apiListDocuments({type:'estimate',...(n.job_id?{job_id:n.job_id}:{})});
+@@ -13992,3 +13992,3 @@
+         const by=(key)=>{const totals=new Map();for(const t of txs.filter(t=>!t.exclude_from_expenses)){const k=String(t[key]||"Unassigned");totals.set(k,(totals.get(k)||0)+(Number(t.amount)||0));}return [...totals.entries()].sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]));};
+-        for(const [key,title] of [["category","Statement activity by category"],["employee","Statement activity by employee"],["card_last4","Statement activity by card"]]) {
++        for(const [key,title] of [["category","Statement activity by category"],["employee","Statement activity by employee"],["expense_scope","Statement activity by expense type"],["card_last4","Statement activity by card"]]) {
+           const h=document.createElement("h4");h.textContent=title;host.appendChild(h);
+@@ -14026,7 +14026,7 @@
+       if(kind==='statements'){
+-        upload.accept+=',.csv';
+-        const label=document.createElement('label');label.textContent='CSV amount format';label.hidden=true;
++        upload.accept+=',.csv,.xlsx,.ods,.tsv,.txt,.docx,.odt';
++        const label=document.createElement('label');label.textContent='Statement amount format';label.hidden=true;
+         csvFormat=document.createElement('select');csvFormat.className='input';
+         for(const [v,t] of [['','Detect from transaction type or debit/credit columns'],['positive_purchases','Purchases are positive'],['negative_purchases','Purchases are negative']])csvFormat.add(new Option(t,v));
+-        label.append(csvFormat);form.append(label);upload.onchange=()=>{label.hidden=!upload.files[0]?.name.toLowerCase().endsWith('.csv');};
++        label.append(csvFormat);form.append(label);upload.onchange=()=>{label.hidden=!/\.(csv|xlsx|ods|tsv|txt)$/i.test(upload.files[0]?.name||'');};
+       }
+@@ -14065,3 +14065,3 @@
+       const q=savedSearch.value.trim().toLowerCase();
+-      const periodRows=cachedItems.filter(item=>window.__doorksAcctInPeriod?.(kind==='receivables'?(item.invoice_date||item.due_date):kind==='statements'?(item.period_end||item.period_start):item.date));
++      const periodRows=cachedItems.filter(item=>item.id===recordId?.statement||window.__doorksAcctInPeriod?.(kind==='receivables'?(item.invoice_date||item.due_date):kind==='statements'?(item.period_end||item.period_start):item.date));
+       const matching=periodRows.filter(item=>!q||JSON.stringify(item).toLowerCase().includes(q));
+@@ -14071,3 +14071,3 @@
+       for(const item of matching){
+-        const row=document.createElement("div");row.className="card";row.style.marginBottom="8px";
++        const row=document.createElement("div");row.className="card";row.style.marginBottom="8px";row.dataset.recordId=item.id;
+         const summary=document.createElement("strong");summary.textContent=kind==="receiving"?`${item.date||""} ${item.supplier||""} PO ${item.po_number||""} (${item.status||""})`:kind==="statements"?`${item.document_type||"Credit Card Statement"} — ${item.issuer||""} ${item.period_start||""} — ${item.period_end||""} (${(item.transactions||[]).length} line items)`: `${item.customer||""} Invoice ${item.invoice_number||""} — $${Number(item.invoice_total||0).toFixed(2)} / Paid $${Number(item.paid_amount||0).toFixed(2)}`;
+@@ -14145,5 +14145,18 @@
+           const table=document.createElement("table");table.style.cssText="width:100%;border-collapse:collapse;font-size:13px";
+-          const cols=[["date","Date"],["vendor","Vendor"],["employee","Employee"],["card_last4","Card last 4"],["receipt_number","Receipt #"],["category","Category"],["amount","Amount"],["notes","Notes"]];
++          const cols=[["date","Date"],["vendor","Vendor"],["employee","Employee"],["card_last4","Card last 4"],["receipt_number","Receipt #"],["category","Category"],["amount","Amount"],["notes","Notes"],["expense_scope","Expense type"]];
+           const header=document.createElement("tr");for(const [,label] of cols){const th=document.createElement("th");th.textContent=label;th.style.cssText="text-align:left;padding:6px;border-bottom:1px solid #aaa";header.appendChild(th);}const categoryHead=document.createElement("th");categoryHead.textContent="Change category";categoryHead.style.padding="6px";header.appendChild(categoryHead);const excludeHead=document.createElement("th");excludeHead.textContent="Exclude from totals";excludeHead.style.padding="6px";header.appendChild(excludeHead);table.appendChild(header);
+           for(const [txIndex,tx] of txs.entries()){const tr=document.createElement("tr");for(const [key] of cols){const td=document.createElement("td");td.textContent=key==="amount"?Number(tx[key]||0).toFixed(2):String(tx[key]||"");td.style.cssText="padding:6px;border-bottom:1px solid #ddd";tr.appendChild(td);}
++            const scope=document.createElement('select');scope.className='input';scope.setAttribute('aria-label','Expense type');
++            for(const [value,label] of [['unclassified','Not classified'],['business','Business'],['personal','Personal']])scope.add(new Option(label,value));
++            scope.value=tx.expense_scope||'unclassified';tr.lastElementChild.replaceChildren(scope);
++            const payer=document.createElement('input');payer.className='input';payer.setAttribute('aria-label','Paid by');payer.maxLength=120;
++            payer.value=tx.employee||'';tr.children[2].replaceChildren(payer);
++            for(const [control,field] of [[scope,'expense_scope'],[payer,'employee']]){
++              control.onchange=async()=>{
++                control.disabled=true;
++                try{Object.assign(tx,await PDSReview635.charge(item.id,txIndex,tx,{[field]:control.value}));}
++                catch(error){control.value=tx[field]||(field==='expense_scope'?'unclassified':'');alert(error.message);}
++                finally{control.disabled=false;}
++              };
++            }
+             const catCell=document.createElement("td");const dropdown=document.createElement("select");dropdown.className="input";dropdown.setAttribute("aria-label","Change transaction category");
+@@ -14151,6 +14164,6 @@
+             for(const c of options){const o=document.createElement("option");o.value=c;o.textContent=c||"Uncategorized";dropdown.appendChild(o);}dropdown.value=tx.category||"";
+-            dropdown.addEventListener("change",async()=>{dropdown.disabled=true;const previous=tx.category;try{await PDSReview635.charge(item.id,txIndex,tx,{category:dropdown.value});tx.category=dropdown.value;txs[txIndex]={...txs[txIndex],category:dropdown.value};tr.children[5].textContent=dropdown.value;dropdown.title="Saved";}catch(e){dropdown.value=previous||"";alert(`Category update failed: ${e.message||e}`);}finally{dropdown.disabled=false;}});
++            dropdown.addEventListener("change",async()=>{dropdown.disabled=true;const previous=tx.category;try{Object.assign(tx,await PDSReview635.charge(item.id,txIndex,tx,{category:dropdown.value}));txs[txIndex]={...txs[txIndex],category:dropdown.value};tr.children[5].textContent=dropdown.value;dropdown.title="Saved";}catch(e){dropdown.value=previous||"";alert(`Category update failed: ${e.message||e}`);}finally{dropdown.disabled=false;}});
+             catCell.appendChild(dropdown);tr.appendChild(catCell);
+             const excludeCell=document.createElement("td");excludeCell.style.padding="6px";const exclude=document.createElement("input");exclude.type="checkbox";exclude.checked=!!tx.exclude_from_expenses;exclude.setAttribute("aria-label","Exclude this transaction from totals");
+-            exclude.addEventListener("change",async()=>{exclude.disabled=true;const previous=!!tx.exclude_from_expenses;try{await PDSReview635.charge(item.id,txIndex,tx,{exclude_from_expenses:exclude.checked});tx.exclude_from_expenses=exclude.checked;txs[txIndex]={...txs[txIndex],exclude_from_expenses:exclude.checked};tr.style.opacity=exclude.checked?"0.5":"1";toggle.textContent=`View ${txs.length} transactions — included net $${txs.filter(t=>!t.exclude_from_expenses).reduce((sum,t)=>sum+Number(t.amount||0),0).toFixed(2)}`;}catch(e){exclude.checked=previous;alert(`Could not save exclusion: ${e.message||e}`);}finally{exclude.disabled=false;}});
++            exclude.addEventListener("change",async()=>{exclude.disabled=true;const previous=!!tx.exclude_from_expenses;try{Object.assign(tx,await PDSReview635.charge(item.id,txIndex,tx,{exclude_from_expenses:exclude.checked}));txs[txIndex]={...txs[txIndex],exclude_from_expenses:exclude.checked};tr.style.opacity=exclude.checked?"0.5":"1";toggle.textContent=`View ${txs.length} transactions — included net $${txs.filter(t=>!t.exclude_from_expenses).reduce((sum,t)=>sum+Number(t.amount||0),0).toFixed(2)}`;}catch(e){exclude.checked=previous;alert(`Could not save exclusion: ${e.message||e}`);}finally{exclude.disabled=false;}});
+             excludeCell.appendChild(exclude);tr.appendChild(excludeCell);if(exclude.checked)tr.style.opacity="0.5";table.appendChild(tr);}
+@@ -14244,3 +14257,10 @@
+     if(recordId){
+-      const item=cachedItems.find(row=>row.id===recordId);if(item)editRecord(item);
++      if(recordId.statement){
++        const entry=list.querySelector('[data-record-id="'+CSS.escape(recordId.statement)+'"]');
++        const detail=entry?.querySelector('details');
++        if(detail)detail.open=true;
++        entry?.scrollIntoView({block:'center'});
++      }else{
++        const item=cachedItems.find(row=>row.id===recordId);if(item)editRecord(item);
++      }
+     }
+@@ -21067,3 +21087,3 @@
+       leaveCase();return openEstimateInvoiceDrawer({id:doc.job_id,job_number:doc.job_number,customer:doc.customer,address:doc.address,__docEdit:doc},'estimate',null,{revisionInstruction:row.scope});
+-    },purchase:async id=>{const job=await apiGetJob(id);openDrawer('New Purchase Order',(body,overlay)=>renderUnifiedPurchaseOrders('pds',true,null,body,null,null,'',{job,close:()=>overlay.remove(),refresh:()=>{}}),{stack:true,officeStack:true,documentEditorState:{}});},phone:renderPdsPhoneDesk,statements:()=>{leaveCase();return renderAccountingView('statements');},receipts:()=>{leaveCase();return renderAccountingView("receipts");},unlock,
++    },purchase:async id=>{const job=await apiGetJob(id);openDrawer('New Purchase Order',(body,overlay)=>renderUnifiedPurchaseOrders('pds',true,null,body,null,null,'',{job,close:()=>overlay.remove(),refresh:()=>{}}),{stack:true,officeStack:true,documentEditorState:{}});},phone:renderPdsPhoneDesk,statements:id=>{leaveCase();return renderAccountingView('statements',id?{statement:id}:null);},receipts:()=>{leaveCase();return renderAccountingView("receipts");},unlock,
+       ar:()=>{leaveCase();return renderAccountingView('receivables');},ap:()=>{leaveCase();return renderAccountingView('payables');},
+@@ -21583,3 +21603,3 @@
+       label.append(statementSign);uploadLabel.after(label);
+-      const chooseFormats=()=>{const statement=form.elements.document_type.value==='statement';form.elements.file.accept=statement?'.pdf,.csv,.txt,.png,.jpg,.jpeg,.webp':originalAccept;if(uploadLabel.firstChild.nodeType===3)uploadLabel.firstChild.textContent=statement?'Upload statement (PDF, CSV, text or image)':'Upload document';};
++      const chooseFormats=()=>{const statement=form.elements.document_type.value==='statement';form.elements.file.accept=statement?'.pdf,.csv,.xlsx,.ods,.tsv,.docx,.odt,.txt,.png,.jpg,.jpeg,.webp':originalAccept;if(uploadLabel.firstChild.nodeType===3)uploadLabel.firstChild.textContent=statement?'Upload statement (PDF, spreadsheet, text or image)':'Upload document';};
+       form.elements.document_type.addEventListener('change',chooseFormats);form.addEventListener('reset',()=>queueMicrotask(chooseFormats));chooseFormats();

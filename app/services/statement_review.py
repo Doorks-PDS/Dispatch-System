@@ -148,6 +148,7 @@ def printed_rows(text):
     credit_card=bool(re.search(r'\b(?:credit card statement|credit limit|minimum payment due)\b',text,re.I))
     is_amex=bool(re.search(r'\bamerican express\b',text,re.I) and credit_card)
     holder=last=''
+    pending_header=''
     direction=''
     rows=[]
     for line in text.splitlines():
@@ -161,12 +162,20 @@ def printed_rows(text):
         if is_amex:
             member=re.match(r'^\s*(?:card member|cardholder)\s*:\s*([^\d|:]{2,80}?)(?:\s{2,}|$)',line,re.I)
             account=re.search(r'\b(?:account|card) ending(?: in)?\s*[:*x -]*(\d{4,5})\b',line,re.I)
-            if member:
+            if member and account:
+                holder,last,pending_header=member[1].strip(),account[1][-4:],''
+            elif member:
                 holder=member[1].strip()
-                last=account[1][-4:] if account else ''
-            elif account and account[1][-4:]!=last:
+                if pending_header!='account':
+                    last=''
+                pending_header='member'
+            elif account:
+                if pending_header!='member' and last!=account[1][-4:]:
+                    holder=''
                 last=account[1][-4:]
-                holder=''
+                pending_header='account'
+            elif normalized:
+                pending_header=''
         match=PRINTED_ROW.fullmatch(line)
         if not match:
             continue
@@ -389,7 +398,7 @@ def sdc_report(req, ident):
                 status='Expense recorded · receipt missing' if known else 'Missing receipt'
                 if len(known)==1:match=dict(target='expense',id=known[0]['id'],label=known[0]['vendor'])
         exp=saved.get(key) or {}
-        result.append(dict(cardholder=tx.get('cardholder',''),card_last4=card(tx.get('card_last4')),category=exp.get('category') or tx.get('category',''),
+        result.append(dict(cardholder=tx.get('cardholder',''),paid_by=exp.get('person_name',''),card_last4=card(tx.get('card_last4')),category=exp.get('category') or tx.get('category',''),
                            scope=exp.get('expense_scope',''),expense_id=exp.get('id',''),line=key[1],date=tx.get('date'),vendor=tx.get('vendor'),amount=tx.get('amount'),status=status,
                            source={k:match[k] for k in ('target','id','label')} if match else None))
     return dict(items=result,counts=dict(Counter(r['status'] for r in result)))
@@ -433,7 +442,29 @@ REVIEW_QUESTION=re.compile(
     r"(?:missing receipts|receipts (?:are |am i |are we )?missing)(?: (?:on|from|for) (?:my |our |the )?(?:last |latest )?statement)?)",re.I)
 
 
-def chat_report(req, workspace):
+def breakdown_question(message):
+    text=message.casefold()
+    if not re.search(r'\b(?:statement|amex)\b',text) or not re.search(r'\b(?:how much|break ?down|breakdown|total|spen[dt](?:ing)?|show)\b',text):
+        return ''
+    if re.search(r'\b(?:person|employee|cardholder|card member|each person|paid by)\b',text):return 'person'
+    if re.search(r'\b(?:category|categories|merchant type)\b',text):return 'category'
+    if re.search(r'\b(?:business|personal|unclassified|expense type)\b',text):return 'scope'
+    return ''
+
+
+def breakdown_text(rows,group):
+    totals=defaultdict(int)
+    for label,value in rows:
+        amount=cents(value)
+        if amount is not None:totals[label or 'Unassigned']+=amount
+    if not totals:return 'No itemized spending is available on this statement.'
+    def fmt(value):
+        return ('-' if value<0 else '')+f'${abs(value)/100:,.2f}'
+    ordered=sorted(totals.items(),key=lambda pair:(-abs(pair[1]),pair[0]))
+    return 'Statement spending by '+group+'\n'+'\n'.join(f'{name} · {fmt(value)}' for name,value in ordered)
+
+
+def chat_report(req, workspace, group=''):
     if workspace=='sdc':
         from app.routers import document_vault as vault
         docs=vault.listing('sdc',req,'statement','accounting')['items']
@@ -444,10 +475,15 @@ def chat_report(req, workspace):
         report=sdc_report(req,st['id'])
         summary=', '.join(f'{v} {k.lower()}' for k,v in report['counts'].items()) or 'no transaction rows read'
         name=st.get('original_filename') or st.get('vendor') or 'Latest upload'
-        return dict(workspace='sdc',read_only=True,matches=[],answer=f'{name} · {summary}.',navigation=[
+        answer=f'{name} · {summary}.'
+        if group:
+            key={'person':'paid_by','category':'category','scope':'scope'}[group]
+            answer=breakdown_text(((r.get(key),r['amount']) for r in report['items'] if r.get('expense_id')),group)
+        return dict(workspace='sdc',read_only=True,matches=[],answer=answer,navigation=[
             dict(target='sdc_statement',label='Review statement charges',statement_id=st['id'])])
     from app.routers import accounting
     accounting.require_office(req,pin=False)
+    target=dict(target='pds_statements',label='Open statements in Accounting')
     answer='Open Accounting to review statement charges and receipt matches.'
     if accounting.access(req)['unlocked']:
         rows=[s for s in accounting.read(accounting.paths(req),'statements') if not s.get('deleted_at')]
@@ -455,8 +491,14 @@ def chat_report(req, workspace):
             st=max(rows,key=lambda r:r.get('created_at') or '')
             lines=st.get('transactions') or []
             linked=sum(bool(t.get('matched_receipt_id')) for t in lines)
-            answer=f"{st.get('issuer') or 'Latest statement'} · {len(lines)} transactions, {linked} filed receipts linked. Open the statement to review outstanding charges."
+            target['statement_id']=st['id']
+            missing=sum(not t.get('matched_receipt_id') and not t.get('exclude_from_expenses') and t.get('expense_scope')!='personal' and
+                        (cents(t.get('amount')) or 0)>0 for t in lines)
+            answer=f"{st.get('issuer') or 'Latest statement'} · {len(lines)} transactions, {linked} filed receipts linked, {missing} purchases without a linked receipt."
+            if group:
+                key={'person':'employee','category':'category','scope':'expense_scope'}[group]
+                answer=breakdown_text(((r.get(key) or ('unclassified' if group=='scope' else 'Unassigned'),r.get('amount'))
+                                       for r in lines if not r.get('exclude_from_expenses')),group)
         else:
             answer='Upload your first statement in Accounting to review its charges against receipts.'
-    return dict(workspace='pds',read_only=True,matches=[],answer=answer,navigation=[
-        dict(target='pds_statements',label='Open statements in Accounting')])
+    return dict(workspace='pds',read_only=True,matches=[],answer=answer,navigation=[target])

@@ -65,6 +65,6 @@ def test_excel_retry_from_original_notice(req):
         assert inbox['state']=='Filed' and not inbox['auto_reason']
         summary=spending(req)
         assert summary['summary']['net']=='85.00'
-        assert {(r['person_name'],r['expense_scope']) for r in summary['items']}=={('A Example','business'),('B Example','unclassified')}
-        edited=next(r for r in summary['items'] if r['person_name']=='A Example')
+        assert {(r['person_name'],r['expense_scope']) for r in summary['items']}=={('Unassigned','business'),('Unassigned','unclassified')}
+        edited=next(r for r in summary['items'] if 'A Example' in r['notes'])
         sdc_spending.save_expense(req,dict(person_id=edited['person_id'],expense_scope='business'),edited['record_id'])

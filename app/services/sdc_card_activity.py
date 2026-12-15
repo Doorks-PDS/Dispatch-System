@@ -3,7 +3,8 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 import re
 
-from app.services import sdc_spending as spending, statement_review as review
+from app.services import sdc_payers, sdc_spending as spending, statement_review as review
+from app.services.statement_categories import category_key, charge_category
 
 
 def annotate(rows, documents, people):
@@ -13,13 +14,10 @@ def annotate(rows, documents, people):
     linked = {}
     for row in rows:
         by_amount[review.cents(row['amount'])].append(row)
-        prior[review.merchant(row['vendor'])].append(row)
+        if not row.get('conflict'):
+            prior[category_key(row['vendor'])].append(row)
         for link in row['document_links']:
             linked[(link['document_id'],link['document_line_id'])]=row
-    identities = defaultdict(set)
-    for key,p in people.items():
-        if p.get('active') and key!='unassigned' and not key.startswith('cardholder:'):
-            identities[' '.join(p['name'].casefold().split())].add(key)
     appearances = defaultdict(list)
     for doc in documents:
         if doc.get('document_type')!='statement' or doc.get('library_scope','accounting')!='accounting':
@@ -67,17 +65,11 @@ def annotate(rows, documents, people):
                 if link not in saved['document_links']:saved['document_links'].append(link)
             continue
         who=spending.text(tx.get('cardholder'),120)
-        name=' '.join(who.casefold().split())
-        matches=identities[name]
-        person_id=next(iter(matches)) if len(matches)==1 else 'unassigned'
-        if who and person_id=='unassigned':
-            person_id='cardholder:'+sha256(name.encode()).hexdigest()[:24]
-            people.setdefault(person_id,dict(id=person_id,name=who,active=True,is_self=False,kind='cardholder'))
+        person_id=sdc_payers.NAMES.get(sdc_payers.name_key(who), 'unassigned')
         last=review.card(tx.get('card_last4'))
-        history=prior[review.merchant(tx['vendor'])]
+        history=[r for r in prior[category_key(tx['vendor'])] if r['date'] and r['date'] <= review.day(tx['date'])]
         classifications={r['expense_scope'] for r in history if last and review.card(r['payment_method'])==last and r['expense_scope'] in ('business','personal')}
-        categories={r['category'] for r in history if r['category']!='Uncategorized'}
-        category=next(iter(categories)) if len(categories)==1 else tx.get('category') or 'Uncategorized'
+        category=charge_category(tx,history)
         scope=next(iter(classifications)) if len(classifications)==1 else 'unclassified'
         if not classifications and (str(tx.get('category') or '').casefold()=='business services-advertising services' or
                                     re.match(r'^openai(?:\W|$)',str(tx.get('vendor') or ''),re.I)):

@@ -14,6 +14,8 @@ from fastapi import APIRouter, Request, Header, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse, Response
 from app.services.pds_supplier_archive import write_guard, validate_references
 
+from app.services import statement_review, pds_statement_activity
+
 router = APIRouter(prefix='/accounting', tags=['accounting'])
 _lock=RLock()
 MAX=12*1024*1024
@@ -70,6 +72,16 @@ def validate_links(request, statements, candidate, old=None):
             receipts = {r["id"]: r for r in _load(_paths(request)[1])}
         if not expenses.matchable(line, receipts.get(rid, {})):
             raise HTTPException(409, "Check the amount, posting date and card, or unlink this receipt.")
+
+
+def check_statement_overlap(item, statements):
+    # Require an issuer transaction reference, amount, date and card match.
+    def refs(record):
+        return {(t['transaction_ref'], t['date'], str(t['amount']), t['card_last4'])
+                for t in record.get('transactions', []) if t.get('transaction_ref') and t.get('date') and t.get('card_last4')}
+    incoming = refs(item)
+    if incoming and any(incoming & refs(old) for old in statements if not old.get('deleted_at')):
+        raise HTTPException(409, 'A transaction in this file is already on a saved statement. Review the overlapping period before filing.')
 
 
 def match_receipts(request, statements):
@@ -134,6 +146,12 @@ def sanitize(kind, data):
             expenses.cents(amount)
             if abs(amount)>100000000:raise HTTPException(400,'Invalid transaction amount')
             result['transactions'].append({'date':clean_text(line.get('date'),20),'vendor':clean_text(line.get('vendor')),'po_number':clean_text(line.get('po_number')),'employee':clean_text(line.get('employee')),'card_last4':clean_text(line.get('card_last4'),4),'receipt_number':clean_text(line.get('receipt_number')),'category':clean_text(line.get('category')),'amount':amount,'notes':clean_text(line.get('notes'),300),'exclude_from_expenses':line.get('exclude_from_expenses') is True,'matched_receipt_id':clean_text(line.get('matched_receipt_id'),64)})
+            charge = result['transactions'][-1]
+            for key in ('cardholder', 'transaction_ref', 'expense_scope', 'category_reviewed_at', 'scope_reviewed_at'):
+                if line.get(key):
+                    charge[key] = clean_text(line[key], 120)
+            if charge.get('expense_scope', 'unclassified') not in ('business', 'personal', 'unclassified'):
+                raise HTTPException(422, 'Choose a valid expense type.')
             if line.get("receipt_link_suppressed"):
                 result['transactions'][-1]['receipt_link_suppressed'] = True
         return result
@@ -241,6 +259,8 @@ async def create(kind:str,request:Request,x_api_key:Optional[str]=Header(None)):
             prior=next((row for row in items if not row.get('deleted_at') and row.get('statement_digest')==item['statement_digest']),None)
             if prior:
                 return {'ok':True,'item':prior,'already_saved':True}
+        if kind == 'statements':
+            check_statement_overlap(item,items)
         if kind == 'receivables' and submitted.get('from_issued_invoice') is True:
             def identity(record):
                 return tuple(str(record.get(k) or '').strip().casefold() for k in ('customer','invoice_number'))
@@ -291,7 +311,7 @@ async def change_charge(item_id: str, index: int, request: Request):
     if not isinstance(body,dict):
         raise HTTPException(400, "Invalid charge edit")
     edits = body.get("changes")
-    if not isinstance(edits,dict) or not edits or set(edits) - {"category","exclude_from_expenses","matched_receipt_id"}:
+    if not isinstance(edits,dict) or not edits or set(edits) - {"category","exclude_from_expenses","matched_receipt_id","expense_scope","employee"}:
         raise HTTPException(400, "Invalid charge edit")
     with write_guard(request), _lock:
         base = paths(request)
@@ -303,6 +323,9 @@ async def change_charge(item_id: str, index: int, request: Request):
         if not 0 <= index < len(rows) or rows[index] != body.get("expected"):
             raise HTTPException(409, "Charge changed. Reopen the statement.")
         charge = sanitize("statements", {"transactions":[{**rows[index], **edits}]})["transactions"][0]
+        for field, stamp in (('category','category_reviewed_at'), ('expense_scope','scope_reviewed_at')):
+            if field in edits and charge.get(field) != rows[index].get(field):
+                charge[stamp] = datetime.now(timezone.utc).isoformat()
         if "matched_receipt_id" in edits:
             if edits["matched_receipt_id"]:
                 charge.pop("receipt_link_suppressed", None)
@@ -352,23 +375,17 @@ async def extract(kind:str,request:Request,file:UploadFile=File(...),x_api_key:O
     require_office(request,x_api_key)
     if kind not in ('receiving','statements','receivables'):raise HTTPException(404)
     suffix=Path(file.filename or '').suffix.lower()
-    if suffix not in EXT and not (kind=='statements' and suffix=='.csv'):
+    if suffix not in EXT and not (kind=='statements' and suffix in statement_review.STATEMENT_FILES):
         raise HTTPException(400,'Choose a supported statement or document format.')
     raw=await file.read(MAX+1)
     if not raw or len(raw)>MAX:raise HTTPException(400,'File must be 1 byte to 12 MB')
-    if kind=='statements' and suffix=='.csv':
-        from app.services.statement_review import extract as extract_rows
-        convention=request.query_params.get('sign_convention','')
-        transactions=extract_rows(file.filename,raw,convention)
-        if not transactions:
-            raise HTTPException(422,'Use a CSV with dates, merchants and amounts or debit/credit columns.')
-        if any(row.get('direction_unknown') for row in transactions):
-            raise HTTPException(422,'Choose whether purchases appear as positive or negative amounts in this export, then read it again.')
-        if any(row['amount'] is None or not row['date'] or (row.get('currency') and row['currency']!='USD') for row in transactions):
-            raise HTTPException(422,'Review missing amounts, dates or non-USD amounts in the original CSV before importing.')
-        dates=[r['date'] for r in transactions]
-        fields=sanitize(kind,dict(document_type='Financial statement',period_start=min(dates),period_end=max(dates),transactions=transactions))
-        return {'ok':True,'fields':fields,'message':f'{len(transactions)} transactions read. Review against your original before saving.'}
+    if kind=='statements' and suffix in statement_review.STATEMENT_FILES:
+        transactions=statement_review.extract(file.filename,raw,request.query_params.get('sign_convention',''))
+        if transactions:
+            fields=pds_statement_activity.prepare(request,transactions)
+            return {'ok':True,'fields':fields,'message':f'{len(transactions)} transactions read. Review against your original before saving.'}
+        if suffix != '.pdf':
+            raise HTTPException(422,'No transaction rows found. Check the original for dates, merchants and amounts.')
     key=os.getenv('OPENAI_API_KEY','').strip()
     if not key:raise HTTPException(503,'OpenAI API key not configured')
     encoded=base64.b64encode(raw).decode('ascii');mime=EXT[suffix]
@@ -386,6 +403,8 @@ async def extract(kind:str,request:Request,file:UploadFile=File(...),x_api_key:O
         extracted=json.loads(content)
         if not isinstance(extracted,dict):raise ValueError('Unexpected extraction')
         cleaned=sanitize(kind,extracted)
+        if kind=='statements' and extracted.get('transactions'):
+            cleaned.update(transactions=pds_statement_activity.prepare(request,extracted['transactions'])['transactions'])
     except (httpx.HTTPError,ValueError,KeyError,TypeError,json.JSONDecodeError) as exc:
         raise HTTPException(422,'AI could not fully parse this document; please enter or correct details manually') from exc
     return {'ok':True,'fields':cleaned,'message':'AI suggestions only. Review all lines against the original before saving.'}
@@ -396,7 +415,7 @@ async def attach(kind:str,item_id:str,request:Request,file:UploadFile=File(...),
     require_office(request,x_api_key)
     if kind not in ('receiving','statements','receivables'):raise HTTPException(404)
     suffix=Path(file.filename or '').suffix.lower()
-    if suffix not in EXT and not (kind=='statements' and suffix=='.csv'):raise HTTPException(400,'Unsupported attachment')
+    if suffix not in EXT and not (kind=='statements' and suffix in statement_review.STATEMENT_FILES):raise HTTPException(400,'Unsupported attachment')
     raw=await file.read(MAX+1)
     if not raw or len(raw)>MAX:raise HTTPException(400,'Attachment must be 1 byte to 12 MB')
     with _lock:
