@@ -209,6 +209,20 @@ def _vault_rows(request):
     return _rows(Path(request.app.state.data_dir) / "document_vault" / "sdc" / "records.json")
 
 
+def receipt_po(document, purchase_orders):
+    """A printed PO must uniquely identify a saved Saddleback purchase order."""
+    number=_norm(document.get('po_number'))
+    if not number:
+        return None
+    matches=[row for row in purchase_orders if _norm(row.get('po_number'))==number]
+    if len(matches)!=1:
+        return None
+    po=matches[0]
+    if document.get('source_order_id') and po.get('source_order_id') and document['source_order_id']!=po['source_order_id']:
+        return None
+    return po
+
+
 def ticket_context(request, order_id):
     from app.routers import document_vault as vault, workspaces as ws
     ws.guard(request, "sdc", "orders")
@@ -219,10 +233,16 @@ def ticket_context(request, order_id):
         ambiguous = 0
         owners = _reference_owners(orders)
         refs = {_norm(order.get(key)) for key in ORDER_REF_FIELDS if _norm(order.get(key))}
+        purchase_orders = _rows(workspace_path(request,"purchase_orders"))
         for kind in (*COLLECTIONS, "document_vault"):
             rows = _vault_rows(request) if kind == "document_vault" else _rows(workspace_path(request, kind))
             for row in rows:
                 match = match_order(row, order, orders, collection=kind)
+                if not match and kind=='document_vault' and row.get('document_type') in ('receipt','packing_slip') and not any(
+                        row.get(k) for k in ('source_order_id',*DOC_REF_FIELDS)):
+                    po=receipt_po(row,purchase_orders)
+                    if po and match_order(po,order,orders,collection='purchase_orders'):
+                        match='purchase_order'
                 if match:
                     documents.append(_card(kind, row, match))
                 elif not row.get("source_order_id") and any(

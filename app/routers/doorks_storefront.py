@@ -26,6 +26,64 @@ PACKAGES = (
     {'name':'Personalized','description':'Custom integrations, branding, onboarding and tailored workflows.'},
 )
 
+LEARNING_PACKAGES = {
+    'Practical AI': ('AI101','Write effective prompts, verify AI output and design a workflow with human approval.'),
+    'Responsible AI': ('RSI','Practice oversight, evaluate uneven outcomes and decide when a person should intervene.'),
+    'Atlas Learning team bundle': ('TEAM','Practical AI and Responsible AI for the same team.'),
+}
+
+
+def valid_checkout(url):
+    return bool(re.fullmatch(r'https://buy\.stripe\.com/(?!test_)[A-Za-z0-9_-]{4,160}',url))
+
+
+def learning_catalog(links=None):
+    links=links or {}
+    return [dict(name=name,code=code,description=description,checkout_url=links.get(code,''))
+            for name,(code,description) in LEARNING_PACKAGES.items()]
+
+
+def learning_settings(request):
+    from app.routers.workspaces import load
+    path=Path(request.app.state.data_dir)/'business_workspaces'/'sdc'/'learning_checkout.json'
+    revisions=load(path)
+    return path,revisions
+
+
+class LearningLinks(BaseModel):
+    revision: int = Field(ge=0)
+    links: dict[str,str]
+
+
+@router.get('/api/software/learning-settings')
+def learning_settings_view(request:Request):
+    from app.routers.workspaces import guard
+    guard(request,'sdc','software_leads')
+    _,revisions=learning_settings(request)
+    return dict(revision=len(revisions),packages=learning_catalog(revisions[-1]['links'] if revisions else {}),
+                previous=revisions[-2]['links'] if len(revisions)>1 else {} if revisions else None)
+
+
+@router.put('/api/software/learning-settings')
+def set_learning_links(payload:LearningLinks,request:Request):
+    from app.routers.workspaces import guard,save
+    guard(request,'sdc','software_leads')
+    if set(payload.links)!={code for code,_ in LEARNING_PACKAGES.values()}:
+        raise HTTPException(422,'Review all three learning packages.')
+    links={k:v.strip() for k,v in payload.links.items()}
+    if any(url and not valid_checkout(url) for url in links.values()):
+        raise HTTPException(422,'Use a live buy.stripe.com payment link or leave the field blank for inquiries.')
+    with _shared_workspace_lock():
+        path,revisions=learning_settings(request)
+        if len(revisions)!=payload.revision:
+            raise HTTPException(409,'Settings changed in another session. Reopen the editor to review.')
+        if links!={k:(revisions[-1]['links'] if revisions else {}).get(k,'') for k in links}:
+            path.parent.mkdir(parents=True,exist_ok=True)
+            revisions.append(dict(links=links,at=datetime.now(timezone.utc).isoformat()))
+            save(path,revisions)
+        return learning_settings_view(request)
+
+
 class SoftwareInquiry(BaseModel):
     company: str = Field(min_length=1, max_length=160)
     contact: str = Field(min_length=1, max_length=120)
@@ -46,10 +104,11 @@ def software_storefront(request: Request):
     return FileResponse(path, media_type='text/html')
 
 @router.get('/api/software/packages')
-def software_packages():
+def software_packages(request:Request):
     # Keep the legacy URL and response keys for older clients without publishing
     # obsolete tiers. Historical selections remain readable in the private queue.
-    return {'packages': [], 'pricing': 'Scope and pricing are discussed after an inquiry',
+    _,revisions=learning_settings(request)
+    return {'packages': [], 'learning_packages':learning_catalog(revisions[-1]['links'] if revisions else {}), 'pricing': 'Scope and pricing are discussed after an inquiry',
             'inquiry_url': '/software#lead',
             'message': 'Tell us how your business works so we can discuss a tailored software setup.'}
 
@@ -117,7 +176,7 @@ def submit_software_inquiry(payload: SoftwareInquiry, request: Request):
     if any(ord(ch) < 32 and ch not in '\t\n\r' for ch in payload.notes):
         raise HTTPException(400,'Invalid inquiry text')
     package = payload.package.strip()
-    if package and package not in {p['name'] for p in PACKAGES}:
+    if package and package not in LEARNING_PACKAGES and package not in {p['name'] for p in PACKAGES}:
         raise HTTPException(400,'Unsupported inquiry option')
     if ('@' not in payload.email or '.' not in payload.email.rsplit('@',1)[-1]
             or any(ch.isspace() for ch in payload.email.strip())):
@@ -369,6 +428,9 @@ def printable_software_proposal(lead_id: str, request: Request):
         return safe(value).replace('\n', '<br>')
     package = str(lead.get('package') or 'Custom')
     description = next((p['description'] for p in PACKAGES if p['name'] == package), 'Custom software configuration, subject to agreed scope.')
+    learning=LEARNING_PACKAGES.get(package)
+    if learning:
+        description=learning[1]
     amount = lead.get('proposal_amount')
     from decimal import Decimal, InvalidOperation
     try:
@@ -385,7 +447,7 @@ header{{display:flex;justify-content:space-between;gap:20px;align-items:flex-sta
 h1{{font-size:42px;letter-spacing:-.055em;line-height:1.1;margin:40px 0 12px}}.subtitle{{color:#627768;font-size:16px;line-height:1.5}}.eyebrow{{font-size:11px;text-transform:uppercase;letter-spacing:.13em;color:#477455;font-weight:800;margin-bottom:10px}}.section{{margin-top:40px}}.grid{{display:grid;grid-template-columns:1fr 1fr;gap:18px}}.tile{{background:#f5f8f5;border:1px solid #e5ece5;border-radius:14px;padding:20px}}.tile strong{{display:block;font-size:17px;margin-top:6px}}.tile span{{color:#637568;font-size:12px}}h2{{font-size:19px;letter-spacing:-.035em}}p{{line-height:1.65}}.price{{font-size:30px;font-weight:800;letter-spacing:-.05em;color:#245137}}.terms{{white-space:normal;overflow-wrap:anywhere}}.footer{{margin-top:50px;padding-top:22px;border-top:1px solid #e1e9e2;color:#738277;font-size:12px}}.toolbar{{max-width:850px;margin:0 auto 20px;display:flex;justify-content:space-between;align-items:center;gap:16px}}button{{background:#245137;border:0;color:white;padding:12px 20px;border-radius:10px;font-weight:700;cursor:pointer}}.hint{{font-size:13px;color:#536a59}}
 @media(max-width:600px){{.sheet{{padding:27px 22px}}h1{{font-size:32px}}.grid{{grid-template-columns:1fr}}.toolbar{{flex-direction:column;align-items:flex-start}}}}
 @media print{{@page{{size:letter;margin:16mm}}body{{background:white;padding:0}}.toolbar{{display:none}}.sheet{{padding:0;box-shadow:none;border-radius:0;max-width:none}}.tile{{break-inside:avoid}}}}
-</style></head><body><div class="toolbar"><span class="hint">Internal preview · Print or save as PDF · Not automatically sent</span><button type="button" onclick="window.print()">Print / Save PDF</button></div><main class="sheet"><header><div class="brand">SADDLEBACK DESIGN CO.<small>SOFTWARE SOLUTIONS</small></div><div class="date">Proposal date<br><strong>{safe(proposal_date)}</strong><br>Reference {safe(lead_id[:8].upper())}</div></header><h1>Software proposal</h1><p class="subtitle">A tailored operations platform designed to simplify how your team works.</p><section class="section"><div class="eyebrow">Prepared for</div><h2>{safe(lead.get('company'))}</h2><p>{safe(lead.get('contact'))}<br>{safe(lead.get('email'))}<br>{safe(lead.get('phone'))}</p></section><section class="section grid"><div class="tile"><span>Recommended package</span><strong>{safe(package)}</strong><p>{safe(description)}</p></div><div class="tile"><span>Proposed investment (USD)</span><div class="price">{safe(formatted_amount)}</div><p>Billing frequency and any applicable taxes must be specified in the final agreement.</p></div></section><section class="section"><div class="eyebrow">Scope and commercial terms</div><div class="terms">{multiline(terms)}</div></section><section class="section"><div class="eyebrow">Next steps</div><p>Review the proposed scope, confirm implementation requirements and payment terms, and execute a separate written agreement before work begins.</p></section><div class="footer">Saddleback Design Co. · Proposal for discussion only; not an invoice, contract, or payment request.</div></main></body></html>"""
+</style></head><body><div class="toolbar"><span class="hint">Internal preview · Print or save as PDF · Not automatically sent</span><button type="button" onclick="window.print()">Print / Save PDF</button></div><main class="sheet"><header><div class="brand">SADDLEBACK DESIGN CO.<small>SOFTWARE SOLUTIONS</small></div><div class="date">Proposal date<br><strong>{safe(proposal_date)}</strong><br>Reference {safe(lead_id[:8].upper())}</div></header><h1>{'Atlas Learning proposal' if learning else 'Software proposal'}</h1><p class="subtitle">{'AI training for your team.' if learning else 'A tailored operations platform designed to simplify how your team works.'}</p><section class="section"><div class="eyebrow">Prepared for</div><h2>{safe(lead.get('company'))}</h2><p>{safe(lead.get('contact'))}<br>{safe(lead.get('email'))}<br>{safe(lead.get('phone'))}</p></section><section class="section grid"><div class="tile"><span>Recommended package</span><strong>{safe(package)}</strong><p>{safe(description)}</p></div><div class="tile"><span>Proposed investment (USD)</span><div class="price">{safe(formatted_amount)}</div><p>Billing frequency and any applicable taxes must be specified in the final agreement.</p></div></section><section class="section"><div class="eyebrow">Scope and commercial terms</div><div class="terms">{multiline(terms)}</div></section><section class="section"><div class="eyebrow">Next steps</div><p>Review the proposed scope, confirm implementation requirements and payment terms, and execute a separate written agreement before work begins.</p></section><div class="footer">Saddleback Design Co. · Proposal for discussion only; not an invoice, contract, or payment request.</div></main></body></html>"""
     return HTMLResponse(content, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow'})
 
 

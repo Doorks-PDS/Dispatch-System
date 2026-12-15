@@ -304,8 +304,13 @@ def compatible(tx, receipt):
     same=bool((tx_names & receipt_names)-{''})
     if not same and tx.get('issuer')=='American Express':
         # Amex often appends the store location to the receipt's trading name.
-        same=any(len(name)>=5 and v.startswith(name+' ') for name in receipt_names)
-    if not same:return False
+        def store_name(name):
+            return re.sub(r'\bwal mart\b','walmart',name)
+        store=store_name(v)
+        same=any(len(store_name(name))>=5 and (store==store_name(name) or store.startswith(store_name(name)+' '))
+                 for name in receipt_names)
+    if not same or receipt.get('split_tender') or str(receipt.get('card_brand') or '').lower()=='cash':return False
+    if tx.get('issuer')=='American Express' and str(receipt.get('card_brand') or '').lower() in ('visa','mastercard','discover'):return False
     d1,d2=day(tx.get('date')),day(receipt.get('date'))
     if not d1 or not d2:return False
     a,b=card(tx.get('card_last4')),card(receipt.get('card_last4'))
@@ -335,7 +340,7 @@ def sdc_report(req, ident):
             continue
         receipts['doc:'+doc['id']]=dict(vendor=doc.get('vendor') or f.get('vendor'),date=doc.get('document_date') or f.get('document_date'),
             amount=f.get('amount'),receipt_number=doc.get('document_number'),card_last4=card(f.get('card_last4')),
-            target='document' if doc.get('attachment') else 'document_entry',id=doc['id'],label=doc.get('original_filename') or 'Saved receipt')
+            card_brand=f.get('card_brand'),split_tender=f.get('split_tender'),target='document' if doc.get('attachment') else 'document_entry',id=doc['id'],label=doc.get('original_filename') or 'Saved receipt')
     with mail.database(req) as db:
         mail.sdc_paid_receipts.refresh_pending(req,db)
         for row in db.execute("SELECT id,subject,body,fields,state,record_id FROM tickets WHERE kind='Expense receipt' AND state!='Supporting copy'"):
@@ -399,7 +404,9 @@ def sdc_report(req, ident):
                 if len(known)==1:match=dict(target='expense',id=known[0]['id'],label=known[0]['vendor'])
         exp=saved.get(key) or {}
         result.append(dict(cardholder=tx.get('cardholder',''),paid_by=exp.get('person_name',''),card_last4=card(tx.get('card_last4')),category=exp.get('category') or tx.get('category',''),
-                           scope=exp.get('expense_scope',''),expense_id=exp.get('id',''),line=key[1],date=tx.get('date'),vendor=tx.get('vendor'),amount=tx.get('amount'),status=status,
+                           scope=exp.get('expense_scope',''),expense_id=exp.get('id',''),
+                           receipt_ids=list(dict.fromkeys([l['document_id'] for l in exp.get('document_links',[]) if l.get('document_type')=='receipt']+
+                               ([match['id']] if match and match.get('target') in ('document','document_entry') else []))),line=key[1],date=tx.get('date'),vendor=tx.get('vendor'),amount=tx.get('amount'),status=status,
                            source={k:match[k] for k in ('target','id','label')} if match else None))
     return dict(items=result,counts=dict(Counter(r['status'] for r in result)))
 

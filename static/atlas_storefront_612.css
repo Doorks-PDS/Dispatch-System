@@ -22,3 +22,10 @@
 .atlas-accounting{max-width:840px;padding:24px 0;border-top:2px solid #468166}
 .atlas-accounting p{line-height:1.6}
 @media(max-width:720px){.atlas-workflow-grid{grid-template-columns:1fr;gap:22px}.atlas-workflow summary{min-height:44px}}
+
+.atlas-learning{padding:46px 0 38px;background:#f3f5ec;color:var(--ink)}
+.learning-intro{background:linear-gradient(90deg,#122c22f2 5%,#142e23db 48%,#142e2333),url('/static/atlas_hero_mountains.webp') center bottom/auto 370%;border-radius:16px;overflow:hidden;color:#fff;padding:clamp(28px,5vw,70px)}
+.learning-intro .eyebrow{color:#d4e7b8}.learning-intro h1{font-size:clamp(42px,6vw,78px);line-height:1;letter-spacing:-.055em;margin:12px 0 20px}.learning-intro h1 em{color:#d4e7b8}.learning-intro p:last-child{max-width:49ch;line-height:1.6;font-size:18px}
+.learning-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:30px}.learning-options article{border-top:2px solid #6b805b;padding:17px 0 4px;display:flex;flex-direction:column;align-items:flex-start}.learning-options small{color:#496145}.learning-options h2{margin:10px 0;font-size:clamp(24px,2.5vw,32px);letter-spacing:-.04em}.learning-options p{line-height:1.55;color:var(--muted);margin-bottom:12px}.learning-options a{margin-top:auto;padding:9px 0;color:#234b35;font-weight:650;text-underline-offset:4px}.hero #hero-title{font-size:clamp(38px,4.8vw,72px);line-height:1.04;letter-spacing:-.05em}.inquiry-card select{display:block;width:100%;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;padding:10px;margin:6px 0 12px}
+@media(max-width:730px){.learning-options{grid-template-columns:1fr;gap:16px}.atlas-learning{padding:24px 0}.learning-intro{padding:28px 22px}.nav-links{gap:10px}.nav-links>a{font-size:13px}.learning-intro p:last-child{font-size:16px}}
+@media(max-width:430px){.nav-links .nav-cta{display:none}}

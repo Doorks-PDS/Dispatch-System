@@ -4,20 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="atlas-page-revision" content="atlas-personalized-612">
-  <title>Software Built Around Your Business | Atlas by Saddleback Design Co.</title>
-  <meta name="description" content="Custom software for the way your business works. Atlas brings your workflows, team and existing records together. See real software in action and tell us what you need.">
+  <title>Atlas Learning | Software Built Around Your Business</title>
+  <meta name="description" content="Explore workplace AI training in prompting and responsible use, or plan custom software around the way your business works.">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta name="theme-color" content="#183a2b">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Atlas | Software built around your business">
-  <meta property="og:description" content="A software development partner for your operation. Explore real workflows and start a conversation about your own Atlas.">
+  <meta property="og:title" content="Atlas Learning & Custom Business Software">
+  <meta property="og:description" content="AI courses for teams and software built around your business.">
   <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com/static/atlas_hero_mountains.webp">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/static/atlas_storefront_612.css">
+  <link rel="stylesheet" href="/static/atlas_storefront_612.css?v=785">
   <link rel="stylesheet" href="/static/atlas_moses_public.css">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Atlas","applicationCategory":"BusinessApplication","operatingSystem":"Web","description":"Custom business software built around service workflows, existing records, scheduling, documents, inventory and reporting.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
-  <script defer src="/static/atlas_storefront_612.js"></script>
-  <script defer src="/static/atlas_moses_public.js"></script>
+  <script defer src="/static/atlas_storefront_612.js?v=785"></script>
+  <script defer src="/static/atlas_moses_public.js?v=785"></script>
 <link rel="stylesheet" href="/static/sdc_navigation.css?v=711"><script defer src="/static/sdc_navigation.js?v=784"></script></head>
 <body data-sdc-page>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -25,17 +25,30 @@
     <div class="nav wrap">
       <a href="/software" class="brand" aria-label="Atlas by Saddleback Design Co.">atlas<span>BY SADDLEBACK DESIGN CO.</span></a>
       <nav class="nav-links" aria-label="Main navigation">
-        <a class="nav-example" href="#features">See it in action</a>
-        <a class="nav-process" href="#atlas-moses-workflows">Moses workflows</a>
+        <a href="#learning">Learning</a>
+        <a href="#software">Custom software</a>
         <a class="button nav-cta" href="#inquire">Let’s talk</a>
       </nav>
     </div>
   </header>
   <main id="main">
-    <section class="hero wrap" aria-labelledby="hero-title">
+    <section class="atlas-learning" aria-labelledby="learning-title" id="learning">
+      <div class="wrap">
+        <div class="learning-intro"><div><p class="eyebrow">Atlas Learning</p>
+          <h1 id="learning-title">Put AI to work<br><em>with confidence.</em></h1>
+          <p>Train your team to write better prompts, check the answers, and decide when a person needs to step in.</p>
+        </div></div>
+        <div class="learning-options" aria-label="Training packages">
+          <article><small>Course · 8 modules</small><h2>Practical AI</h2><p>Turn a rough request into a clear prompt. Check an invoice draft against the original notes and build a repeatable approval process.</p><a href="#inquire" data-learning="Practical AI">Ask about Practical AI</a></article>
+          <article><small>Course · 8 modules</small><h2>Responsible AI</h2><p>Work through decisions about oversight, uneven error rates and accountability. Practice recognizing when an AI-assisted decision needs human review.</p><a href="#inquire" data-learning="Responsible AI">Ask about Responsible AI</a></article>
+          <article><small>Team package · Both courses</small><h2>Learn together</h2><p>Bring both courses to your team. Discuss learner access, assessments and delivery through your learning management system.</p><a href="#inquire" data-learning="Atlas Learning team bundle">Ask about team access</a></article>
+        </div>
+      </div>
+    </section>
+    <section class="hero wrap" id="software" aria-labelledby="hero-title">
       <div class="hero-copy">
 
-        <h1 id="hero-title">Software built<br>around <em>your<br class="desktop-break"> business.</em></h1>
+        <h2 id="hero-title">Software built<br>around <em>your<br class="desktop-break"> business.</em></h2>
         <p class="lead">Connect service calls, crew schedules, field reports and billing in a workspace built around your team.</p>
         <p class="hero-detail">Keep the job history in Atlas and connect reviewed invoices and purchase orders to QuickBooks Desktop.</p>
         <a class="text-link" href="#atlas-moses-workflows">Explore 20 workflows</a> &nbsp; <a class="text-link" href="#features">Watch the demos <span class="play-mark" aria-hidden="true"><svg viewBox="0 0 12 12" width="10" height="10" fill="currentColor"><path d="M3 1.5 10 6 3 10.5z"/></svg></span></a>
@@ -46,16 +59,17 @@
       </div>
       <div class="inquiry-card" id="inquire">
 
-        <h2>What would make work easier?</h2>
+        <h2>Talk to Atlas</h2>
         <p class="form-intro">Start with your contact details. We’ll talk through the rest.</p>
         <form id="lead" data-endpoint="/api/software/inquiries">
           <div id="inquiry-fields">
+            <label>I'm interested in<select name="package"><option value="">Custom business software</option><option>Practical AI</option><option>Responsible AI</option><option>Atlas Learning team bundle</option></select></label>
             <div class="field-pair">
               <label>Your name<input name="contact" required maxlength="120" autocomplete="name" placeholder="First and last name"></label>
               <label>Business name<input name="company" required maxlength="160" autocomplete="organization" placeholder="Your business"></label>
             </div>
             <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@company.com"></label>
-            <label>What would you like to improve? <span class="optional">Optional</span><textarea name="notes" maxlength="2000" rows="3" placeholder="Tell us about a process, a problem, or an idea."></textarea></label>
+            <label>What does your team need? <span class="optional">Optional</span><textarea name="notes" maxlength="2000" rows="3" placeholder="Tell us about a process, a problem, or an idea."></textarea></label>
             <details class="extra-contact">
               <summary>Add a phone number or website <span class="optional">Optional</span></summary>
               <div class="field-pair">
@@ -65,14 +79,14 @@
             </details>
             <label class="honeypot" aria-hidden="true">Leave this blank<input name="website" autocomplete="off" tabindex="-1"></label>
             <input type="hidden" name="utm_source"><input type="hidden" name="utm_medium"><input type="hidden" name="utm_campaign"><input type="hidden" name="landing_page">
-            <button class="button submit-button" type="submit">Talk about my project</button>
+            <button class="button submit-button" type="submit">Send inquiry</button>
             <p class="privacy">Saddleback Design Co. will use your details to respond to this inquiry.</p>
           </div>
           <p id="result" role="status" aria-live="polite" tabindex="-1"></p>
           <div id="inquiry-success" class="inquiry-success" hidden tabindex="-1">
             <span class="success-mark" aria-hidden="true">✓</span>
             <h3>Your inquiry is in.</h3>
-            <p>Your inquiry has been saved. We’ll follow up using the email you provided to discuss your workflow and next steps.</p>
+            <p>Your inquiry has been saved. We’ll follow up using the email you provided to discuss your request and next steps.</p>
             <p class="reference">Your reference: <strong id="inquiry-reference"></strong></p>
             <button class="button secondary" type="button" id="inquiry-another">Send another inquiry</button>
           </div>
@@ -174,7 +188,7 @@
     </section>
     <section class="closing wrap" aria-labelledby="closing-heading"><h2 id="closing-heading">What should your software do next?</h2><a class="button" href="#inquire">Let’s build your Atlas</a></section>
   </main>
-  <footer class="site-footer"><div class="wrap"><a href="/software" class="brand">atlas<span>BY SADDLEBACK DESIGN CO.</span></a><p>Custom business software. Built around your operation.</p><a href="#inquire">Contact</a></div></footer>
+  <footer class="site-footer"><div class="wrap"><a href="/software" class="brand">atlas<span>BY SADDLEBACK DESIGN CO.</span></a><p>AI training and custom business software.</p><a href="#inquire">Contact</a></div></footer>
   <div id="atlas-moses-chat-widget" aria-label="Moses public product assistant">
     <button type="button" data-moses-open aria-expanded="false" aria-controls="atlas-moses-chat-panel">Moses · Ask about Atlas</button>
     <section data-moses-panel id="atlas-moses-chat-panel" role="dialog" aria-label="Moses product chat" hidden>

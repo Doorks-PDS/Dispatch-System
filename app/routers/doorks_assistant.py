@@ -114,6 +114,8 @@ async def atlas_public_chat(payload: AtlasPublicQuestion, request: Request):
         hits.append(now)
         _atlas_chat_hits[who] = hits
         _atlas_chat_global[day] = total + 1
+    if re.search(r'\b(?:courses?|training|atlas learning|AI101|SCORM)\b',payload.message,re.I):
+        return {'answer':'Atlas Learning has two courses for teams. Practical AI covers prompts, tools and workflows. Responsible AI covers oversight and accountability. Each has eight modules and a final assessment. Choose a course or team access in the Learning section for current availability.', 'scope':'public_product_only'}
     if _atlas_public_pricing_question(payload.message):
         return {'answer': _ATLAS_CUSTOM_INQUIRY_GUIDANCE, 'scope': 'public_product_only'}
     # Never send business records, secrets, private user sessions or file contents.

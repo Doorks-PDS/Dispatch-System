@@ -96,12 +96,15 @@ def annotate(rows, documents, people):
         if d.get('document_type')!='receipt' or d.get('library_scope','accounting')!='accounting' or (d['id'],'') in linked:
             continue
         facts=d.get('extracted') or {}
-        if str(facts.get('currency') or 'USD').upper()!='USD':continue
+        if str(facts.get('currency') or 'USD').upper()!='USD' or facts.get('split_tender') or facts.get('card_brand','').lower() in ('cash','visa','mastercard','discover'):continue
         receipts[review.cents(facts.get('amount'))].append((d['id'],dict(vendor=d.get('vendor') or facts.get('vendor'),
-            date=d.get('document_date') or facts.get('document_date'),amount=facts.get('amount'),card_last4=facts.get('card_last4'))))
+            date=d.get('document_date') or facts.get('document_date'),amount=facts.get('amount'),card_last4=facts.get('card_last4'),receipt_number=d.get('document_number'))))
     choices={};claims=Counter()
     for token,row in allocated.items():
         tx=appearances[token][0][0]
+        if any((link['document_id'],'') in linked and not link['document_line_id'] and
+               any(d['id']==link['document_id'] and d.get('document_type')=='receipt' for d in documents) for link in row['document_links']):
+            continue
         ids=[rid for rid,r in receipts[review.cents(tx['amount'])] if review.compatible(tx,r)]
         choices[token]=ids
         claims.update(ids)

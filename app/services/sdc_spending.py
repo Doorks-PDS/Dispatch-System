@@ -331,7 +331,8 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
             for amount in ('net', 'outflows', 'refunds'):
                 entry[amount] = money_text(entry[amount])
         return sorted(groups.values(), key=lambda entry: entry['name'].casefold())
-    return {'ok': True, 'workspace': 'sdc', 'currency': 'USD',
+    from app.services.sdc_receipt_details import category_totals
+    return {'ok': True, 'workspace': 'sdc', 'currency': 'USD', 'receipt_categories':category_totals(rows,raw_documents),
             'filters': {'period': period, 'month': month, 'year': year, 'from_date': start, 'to_date': end, 'person': person, 'scope': scope},
             'summary': summary, 'items': rows, 'people': sorted(known.values(), key=lambda entry: (entry['id'] != 'unassigned', entry['name'].casefold(), entry['id'])),
             'documents': documents, 'issues': issues,
@@ -391,6 +392,15 @@ def validate_fields(request, data, current=None, records=(), *, reviewed=False):
         if document['document_type'] == 'statement' and not line:
             raise HTTPException(422, 'Identify the individual statement transaction; the statement balance is not an expense')
         link = {'document_id': identifier, 'document_line_id': line}
+        if reviewed and document['document_type']=='receipt':
+            from app.services.sdc_card_activity import annotate
+            known=people(request)
+            projected=canonical_rows(records,legacy,known)[0]
+            annotate(projected,raw_documents,known)
+            for row in projected:
+                if link in row['document_links'] and row['record_id']!=current.get('id') and not (
+                        row['legacy_key'] and row['legacy_key']==current.get('legacy_saddleback_key')):
+                    raise HTTPException(409,'This receipt already supports an expense. Open its linked charge to edit it.')
         same_source = text(current.get('legacy_saddleback_key'))
         for other in records:
             if not isinstance(other, dict) or current.get('id') and other.get('id') == current.get('id'):

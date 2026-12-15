@@ -18,7 +18,9 @@ def test_floating_moses_replaces_inline_demo_without_removing_lead_form():
     assert 'id="atlas-moses-workflows"' in page
     assert 'id="lead"' in page and '/api/software/inquiries' in page
     assert 'id="packages"' not in page
-    assert 'name="package"' not in page
+    assert 'name="package"' in page and 'Atlas Learning team bundle' in page
+    for retired in ('Basic', 'Platinum', 'Premium'):
+        assert '<option>'+retired+'</option>' not in page
 
 
 def test_public_moses_uses_public_product_endpoint_only():

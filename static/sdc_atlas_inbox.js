@@ -1,5 +1,5 @@
 /* SDC mail and its accounting records share the same review drawer. */
-window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge, openOrder, openStatement}) {
+window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge, openOrder, openPo, openStatement}) {
   const api = '/sdc/accounting/inbox';
   const kinds = ['Supplier bill','Expense receipt','Statement','Inquiry'];
   const active = () => document.body.dataset.platform === 'sdc';
@@ -241,7 +241,84 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     }
     search.oninput=draw;await load();
   }
-  async function statementReview(id){
+  async function evidence(id,refresh){
+    if(!active())return;
+    const {d,body,status}=sheet('Receipt & purchasing details');
+    const endpoint='/document-vault/sdc/'+encodeURIComponent(id);
+    let changed=false;
+    if(refresh)d.addEventListener('close',()=>{if(changed&&active())refresh();},{once:true});
+    async function loadEvidence(){
+      try{
+        const result=await fetchJSON(endpoint+'/evidence');
+        if(!active()||!d.open)return;
+        const doc=result.item,facts=doc.extracted||{};
+        body.replaceChildren(el('h3',doc.vendor||doc.original_filename||'Saved document'));
+        body.append(el('p',[doc.document_date,[facts.city,facts.state].filter(Boolean).join(', '),doc.document_number].filter(Boolean).join(' · ')));
+        const receipt=doc.document_type==='receipt';
+        if(receipt){
+          const info=el('section','','atlas-finance-summary');
+          const card=[facts.card_brand,facts.card_last4&&'ending '+facts.card_last4].filter(Boolean).join(' ');
+          const amounts=[['Total paid',facts.amount],['Subtotal',facts.subtotal],['Sales tax',facts.sales_tax],['Round-up / donation',facts.donation],['Tip',facts.tip],['Fees',facts.fees],['Discount',facts.discount]];
+          for(const [name,value] of [['Payment',card],['Purchaser on receipt',facts.purchaser],...amounts.map(([n,v])=>[n,v!==''&&v!=null?String(v)+(facts.currency?' '+facts.currency:''):''])]){
+            if(value){const box=el('div');box.append(el('small',name),el('strong',value));info.append(box);}
+          }
+          body.append(info);
+          if(facts.items?.length){body.append(el('h4','Receipt items'));for(const line of facts.items){
+            const entry=el('div','','atlas-statement-line');
+            entry.append(el('strong',line.description),el('small',[line.quantity&&('Qty '+line.quantity),line.category,line.amount].filter(Boolean).join(' · ')));body.append(entry);
+          }}
+          if(doc.receipt_read_status!=='Itemized'){
+            body.append(el('p',doc.receipt_read_error||'Check item prices and totals against the original.','hint'));
+            const read=button('Read original with Atlas',async()=>{read.disabled=true;status.textContent='Reading the original…';try{await fetchJSON(endpoint+'/read-receipt',{method:'POST'});changed=true;await loadEvidence();}catch(e){status.textContent=e.message;read.disabled=false;}});body.append(read);
+          }
+          body.append(el('h4','Statement charge'));
+          if(!result.charges.length)body.append(el('p','No uniquely matched charge on file.','hint'));
+          for(const charge of result.charges){body.append(el('p',[charge.vendor,charge.date,charge.amount,charge.paid_by&&'Paid by '+charge.paid_by].filter(Boolean).join(' · ')));
+            if(charge.id)body.append(button('Open expense',()=>{closeAll();openExpenses(charge.id);}));
+            for(const st of charge.statements)body.append(button('View statement charge',()=>statementReview(st.id,st.line)));
+          }
+        }
+        if(result.po)body.append(button('Open '+result.po.number,()=>{closeAll();openPo(result.po.id);}));
+        else if(doc.po_number)body.append(el('p','PO '+doc.po_number+' · check purchase order match'));
+        for(const related of result.related)body.append(button('Related document · '+related.label,()=>evidence(related.id)));
+        if(doc.attachment){const link=el('a','Open original','btn');link.href=endpoint+'/file?inline=true';link.target='_blank';link.rel='noopener';body.append(link);
+          if(/\.(?:png|jpe?g|webp)$/i.test(doc.original_filename||'')){const img=el('img');img.alt='Original receipt or packing slip';img.src=link.href;img.style.maxWidth='100%';body.append(img);}}
+        status.textContent='';
+      }catch(e){status.textContent=e.message;}
+    }
+    await loadEvidence();
+  }
+  async function learningSettings(){
+    if(!active())return;
+    const {d,body,status}=sheet('Atlas Learning checkout');
+    try{
+      let data=await fetchJSON('/api/software/learning-settings');
+      if(!active()||!d.open)return;
+      body.append(el('p','Add a live Stripe payment link when the course and delivery are ready. A blank field sends visitors to the inquiry form.'));
+      const inputs={};
+      for(const pkg of data.packages){
+        const label=el('label',pkg.name),field=el('input');field.type='url';field.className='input';
+        field.placeholder='https://buy.stripe.com/…';field.value=pkg.checkout_url;label.append(field);body.append(label);inputs[pkg.code]=field;
+      }
+      const save=button('Save storefront links',async()=>{
+        if(Object.values(inputs).some(f=>!f.reportValidity()))return;
+        save.disabled=true;
+        try{
+          data=await fetchJSON('/api/software/learning-settings',{method:'PUT',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({revision:data.revision,links:Object.fromEntries(Object.entries(inputs).map(([k,f])=>[k,f.value.trim()]))})});
+          undo.hidden=data.previous===null;status.textContent='Storefront links saved.';
+        }catch(e){status.textContent=e.message;}finally{save.disabled=false;}
+      },true);
+      const undo=button('Restore previous links',()=>{for(const [code,field] of Object.entries(inputs))field.value=data.previous?.[code]||'';status.textContent='Previous links loaded. Save to publish them.';});
+      undo.hidden=data.previous===null;body.append(save,undo);
+    }catch(e){status.textContent=e.message;}
+  }
+  async function purchaseEvidence(id,host){
+    try{const result=await fetchJSON('/document-vault/sdc/purchase-evidence/'+encodeURIComponent(id));if(!host.isConnected||!active()||!result.items.length)return;
+      host.append(el('h4','Receipts and packing slips'));for(const item of result.items)host.append(button(item.label,()=>evidence(item.id)));
+    }catch(e){if(host.isConnected)host.textContent='Could not load purchasing documents: '+e.message;}
+  }
+  async function statementReview(id,focusLine){
     if(!active())return;
     const {d,body,status}=sheet('Statement charges');
     const list=el('div','','atlas-statement-lines'),summary=el('p');
@@ -258,6 +335,8 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
         const sourceName=!payer && row.cardholder?'On statement: '+row.cardholder:'';
         const details=[payer||sourceName,row.card_last4 && 'Card ending '+row.card_last4,row.category,row.scope].filter(Boolean);
         if(details.length)card.append(el('small',details.join(' · ')));
+        if(focusLine && row.line===focusLine){card.tabIndex=-1;requestAnimationFrame(()=>{if(d.open&&card.isConnected){card.scrollIntoView({block:'center'});card.focus({preventScroll:true});}});}
+        for(const rid of row.receipt_ids||[])card.append(button('Receipt details',()=>evidence(rid)));
         const source=row.source;
         if(row.expense_id && source?.target!=='expense')card.append(button('Edit expense',()=>{closeAll();openExpenses(row.expense_id);}));
         if(source?.target==='atlas')card.append(button('Open receipt',()=>detail(source.id)));
@@ -281,5 +360,5 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     }
     missing.onchange=draw;await load();
   }
-  return {open,detail,statementReview,uploadStatement:openStatement};
+  return {open,detail,statementReview,evidence,purchaseEvidence,learningSettings,uploadStatement:openStatement};
 };

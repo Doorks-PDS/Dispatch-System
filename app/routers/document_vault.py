@@ -60,7 +60,7 @@ def validate_type(t):
     if t not in TYPES:raise HTTPException(400,'Unsupported document type')
     return t
 
-from app.services import pds_alternate_fields as alternate, statement_review
+from app.services import pds_alternate_fields as alternate, statement_review, sdc_receipt_details as receipt_details
 from hashlib import sha256
 
 def trim(v,n=200):return str(v or '').strip()[:n]
@@ -88,7 +88,8 @@ async def create(platform:str,request:Request,document_type:str=Form(...),vendor
     if library_scope not in ('business','accounting'):raise HTTPException(400,'Invalid library scope')
     allowed_reference(request,platform,library_scope,document_type,write=True)
     statement = platform=='sdc' and document_type=='statement' and library_scope=='accounting'
-    if len(notes)>4000 or len(extracted_json)>(750000 if statement else 12000):raise HTTPException(400,'Text too long')
+    is_receipt = platform=='sdc' and document_type=='receipt' and library_scope=='accounting'
+    if len(notes)>4000 or len(extracted_json)>(750000 if statement else 140000 if is_receipt else 12000):raise HTTPException(400,'Text too long')
     try:parsed=json.loads(extracted_json) if extracted_json else {}
     except ValueError:raise HTTPException(400,'Invalid extracted data')
     if not isinstance(parsed,dict):raise HTTPException(400,'Extracted data must be an object')
@@ -99,6 +100,15 @@ async def create(platform:str,request:Request,document_type:str=Form(...),vendor
         raw=await file.read(MAX+1)
         if not raw or len(raw)>MAX:raise HTTPException(400,'File must be 1 byte to 12 MB')
     if not raw and not notes.strip() and not parsed:raise HTTPException(400,'Upload a document or enter text')
+    if is_receipt:
+        if parsed.get('receipt_read_version') == 1:
+            parsed = {**receipt_details.clean(parsed), 'receipt_read_version':1}
+        elif raw or notes:
+            try:
+                facts = await receipt_details.extract(original or 'receipt.txt',raw or notes.encode())
+                parsed = {**parsed, **{k:v for k,v in facts.items() if v not in ('',None,[])}, 'receipt_read_version':1}
+            except HTTPException as exc:
+                parsed['receipt_read_error'] = str(exc.detail)
     if statement:
         txs=parsed.get('transactions',[])
         if not isinstance(txs,list) or len(txs)>1500 or any(not isinstance(row,dict) for row in txs):
@@ -127,6 +137,11 @@ def _store_document(platform,request,document_type,vendor,document_number,docume
             'source':'external' if library_scope=='business' and document_type in ('estimate','invoice','purchase_order') else 'reference',
             'created_by':actor,
             'vendor':trim(vendor),'document_number':trim(document_number),'document_date':trim(document_date,20),'po_number':trim(po_number),'job_number':trim(job_number),'notes':notes,'extracted':parsed,'original_filename':original,'attachment':stored,'created_at':datetime.now(timezone.utc).isoformat(),'review_status':'Saved - not posted'}
+    if platform=='sdc' and document_type=='receipt' and library_scope=='accounting':
+        if parsed.get('receipt_read_version')==1:
+            receipt_details.save_read(record,parsed)
+        elif parsed.get('receipt_read_error'):
+            record['receipt_read_error']=parsed['receipt_read_error']
     from app.routers.workspaces import _lock as workspace_lock
     from app.services.pds_supplier_archive import write_guard, validate_references
     from contextlib import nullcontext
@@ -143,6 +158,28 @@ def _store_document(platform,request,document_type,vendor,document_number,docume
             record['source_order_id']=source_order_id
             record['job_number']=order_reference(order)
         items=read(index)
+        if platform=='sdc' and document_type=='receipt' and library_scope=='accounting' and raw:
+            digest=sha256(raw).hexdigest()
+            for existing in items:
+                if existing.get('document_type')!='receipt' or existing.get('library_scope','accounting')!='accounting':
+                    continue
+                if existing.get('receipt_digest')!=digest:
+                    if existing.get('receipt_digest') or not existing.get('attachment'):
+                        continue
+                    old=folder/'attachments'/Path(existing['attachment']).name
+                    if not old.is_file() or old.stat().st_size!=len(raw) or sha256(old.read_bytes()).hexdigest()!=digest:
+                        continue
+                for key in ('source_order_id','job_number','po_number'):
+                    if record.get(key) and existing.get(key) and record[key]!=existing[key]:
+                        raise HTTPException(409,'This original already has a different purchasing reference. Review its existing record.')
+                    if record.get(key) and not existing.get(key):
+                        existing[key]=record[key]
+                existing['receipt_digest']=digest
+                if record.get('receipt_read_version') and existing.get('receipt_read_status')!='Itemized':
+                    receipt_details.save_read(existing,record['extracted'])
+                write(index,items)
+                return {'item':existing,'already_saved':True}
+            record['receipt_digest']=digest
         if statement and raw:
             digest=sha256(raw).hexdigest()
             duplicate=next((x for x in items if x.get('statement_digest')==digest and x.get('library_scope')=='accounting' and x.get('document_type')=='statement'),None)
@@ -188,6 +225,9 @@ def preview_text(platform:str,request:Request,payload:TextPreview):
     for key,pattern in [('po_number',r'\b(?:PO|Purchase Order)\s*(?:#|No\.?|Number)?\s*[:#-]?\s*([A-Z0-9-]{3,30})'),('document_number',r'\b(?:Invoice|Receipt|Packing Slip|Statement)\s*(?:#|No\.?|Number)?\s*[:#-]?\s*([A-Z0-9-]{3,30})')]:
         match=re.search(pattern,text,re.I)
         if match:fields[key]=match.group(1)
+    if platform=='sdc' and payload.document_type=='receipt':
+        fields.update(receipt_details.from_text(text))
+        fields['receipt_read_version']=1
     if platform=='sdc' and payload.document_type=='statement':
         fields['transactions']=statement_review.extract('statement.txt',text.encode())
     if platform=='pds' and payload.document_type in alternate.KINDS:
@@ -204,6 +244,9 @@ async def preview_file(platform:str,request:Request,document_type:str=Form(...),
     if suffix not in MIME:raise HTTPException(400,'PDF or image only')
     raw=await file.read(MAX+1)
     if not raw or len(raw)>MAX:raise HTTPException(400,'File must be 1 byte to 12 MB')
+    if platform=='sdc' and document_type=='receipt':
+        facts=await receipt_details.extract(file.filename,raw)
+        return {'fields':dict(facts,receipt_read_version=1),'source':'Atlas receipt reader','message':'Compare the itemized amounts with the original.'}
     if platform=='sdc' and document_type=='statement':
         txs=statement_review.extract(file.filename or '',raw)
         if txs:
@@ -272,3 +315,77 @@ async def preview_file(platform:str,request:Request,document_type:str=Form(...),
 def invoice_preview(identifier: str, job_id: str, request: Request):
     from app.services.pds_external_estimate import preview
     return preview(request, identifier, job_id)
+
+
+@router.post('/sdc/{identifier}/read-receipt')
+async def reread_receipt(identifier:str,request:Request):
+    guard(request,'sdc')
+    folder,index=paths(request,'sdc')
+    with _lock:
+        item=next((r for r in read(index) if r['id']==identifier and r.get('document_type')=='receipt'
+                   and r.get('library_scope','accounting')=='accounting'),None)
+    if not item:
+        raise HTTPException(404,'Saddleback receipt unavailable')
+    if item.get('receipt_read_status')=='Itemized':
+        return {'item':item}
+    original=folder/'attachments'/Path(item.get('attachment') or '_').name
+    if item.get('attachment') and not original.is_file():
+        raise HTTPException(404,'Receipt attachment missing')
+    raw=original.read_bytes() if item.get('attachment') else (item.get('notes') or '').encode()
+    if not raw or len(raw)>MAX:
+        raise HTTPException(422,'Open the original to review this receipt')
+    facts=await receipt_details.extract(item.get('original_filename') or 'receipt.txt',raw)
+    with _lock:
+        items=read(index)
+        current=next((r for r in items if r['id']==identifier),None)
+        if not current:
+            raise HTTPException(404,'Receipt unavailable')
+        if current.get('receipt_read_status')!='Itemized':
+            receipt_details.save_read(current,facts)
+            write(index,items)
+        return {'item':current}
+
+
+@router.get('/sdc/{identifier}/evidence')
+def sdc_evidence(identifier:str,request:Request):
+    from app.services import sdc_spending, sdc_order_documents as orders
+    guard(request,'sdc')
+    docs=listing('sdc',request)['items']
+    item=next((r for r in docs if r['id']==identifier),None)
+    if not item or item.get('document_type') not in ('receipt','packing_slip'):
+        raise HTTPException(404,'Receipt or packing slip unavailable')
+    purchase_orders=orders._rows(orders.workspace_path(request,'purchase_orders'))
+    po=orders.receipt_po(item,purchase_orders)
+    peers=[dict(id=d['id'],label=d.get('document_number') or d.get('original_filename') or d['document_type'])
+           for d in docs if po and d['id']!=identifier and d.get('document_type') in ('receipt','packing_slip')
+           and orders.receipt_po(d,purchase_orders)==po]
+    charges=[]
+    if item.get('document_type')=='receipt':
+        for row in sdc_spending.overview(request,period='all')['items']:
+            if not any(l['document_id']==identifier for l in row['document_links']):
+                continue
+            charges.append(dict(id=row['id'],date=row['date'],vendor=row['vendor'],amount=row['amount'],paid_by=row['person_name'],
+                statements=[dict(id=l['document_id'],line=l['document_line_id']) for l in row['document_links'] if l.get('document_type')=='statement']))
+        if not any(charge['statements'] for charge in charges):
+            for doc in docs:
+                if doc.get('document_type')!='statement' or doc.get('library_scope','accounting')!='accounting':
+                    continue
+                for tx in statement_review.sdc_report(request,doc['id'])['items']:
+                    if identifier in tx.get('receipt_ids',[]):
+                        charges.append(dict(id=tx.get('expense_id',''),date=tx['date'],vendor=tx['vendor'],amount=tx['amount'],
+                            paid_by=tx['paid_by'] or tx['cardholder'],statements=[dict(id=doc['id'],line=tx['line'])]))
+    return dict(item=item,charges=charges,po=dict(id=po['id'],number=po['po_number']) if po else None,related=peers)
+
+@router.get('/sdc/purchase-evidence/{purchase_id}')
+def purchase_evidence(purchase_id:str,request:Request):
+    from app.services import sdc_order_documents as orders
+    guard(request,'sdc')
+    purchase_orders=orders._rows(orders.workspace_path(request,'purchase_orders'))
+    matches=[]
+    for row in listing('sdc',request)['items']:
+        if row.get('document_type') in ('receipt','packing_slip'):
+            po=orders.receipt_po(row,purchase_orders)
+            if po and po['id']==purchase_id:
+                label=row['document_type'].replace('_',' ').title()+' · '+(row.get('document_number') or row.get('vendor') or row['id'])
+                matches.append(dict(id=row['id'],label=label))
+    return dict(items=matches)

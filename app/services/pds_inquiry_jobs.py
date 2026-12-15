@@ -73,7 +73,9 @@ def matches(request, row):
                 if overlap:reason+=' and scope ('+', '.join(overlap[:3])+')'
         if score:
             item = {k:job.get(k) or '' for k in ('id','job_number','customer','address','status','scheduled_date')}
-            item['scheduled_date']=min((v['date'] for v in scheduled_visits([job],calendar_only=True) if (v.get('date') or '')>=today),default='')
+            item['scheduled_date']=min((v['date'] for v in scheduled_visits([job],calendar_only=True) if (v.get('date') or '')>=today
+                and not v.get('assignment_tentative') and (v.get('visit_id')!='primary' or norm(v.get('status')) in {'scheduled','in progress'}
+                or v.get('published_visit_time') or v.get('published_stop_order'))),default='')
             item['description']=' '.join(str(job.get('description') or '').split())[:180]
             item['specific_match']=score>1
             item['completed_reference']=score>=3 and norm(job.get('status')) in {'complete','completed','done','invoiced','to be invoiced'}

@@ -16,6 +16,21 @@
     form.elements.landing_page.value = (location.pathname + location.search).slice(0, 300);
   };
   attribution();
+  const choices=Array.from(document.querySelectorAll('[data-learning]'));
+  for(const link of choices)link.addEventListener('click',()=>{
+    if(link.dataset.checkout)return;
+    confirmation.hidden=true;fields.hidden=false;
+    form.elements.package.value=link.dataset.learning;
+    form.elements.contact.focus();
+  });
+  fetch('/api/software/packages').then(response=>response.ok?response.json():{}).then(catalog=>{
+    for(const product of catalog.learning_packages||[]){
+      const link=choices.find(a=>a.dataset.learning===product.name);
+      if(link&&product.checkout_url&&/^https:\/\/buy\.stripe\.com\/(?!test_)[a-zA-Z0-9_-]{4,160}$/.test(product.checkout_url)){
+        link.href=product.checkout_url;link.dataset.checkout='yes';link.textContent='Purchase '+product.name;
+      }
+    }
+  }).catch(()=>{ /* The inquiry form remains available offline. */ });
   const fieldNames = {company: 'Business name', contact: 'Your name', email: 'Email', phone: 'Phone', company_website: 'Website', notes: 'Project description'};
   function errorText(body, response) {
     if (typeof body.detail === 'string') return body.detail;
@@ -58,7 +73,7 @@
     } finally {
       sending = false;
       submit.disabled = false;
-      submit.textContent = 'Talk about my project';
+      submit.textContent = 'Send inquiry';
     }
   });
   document.getElementById('inquiry-another').addEventListener('click', () => {

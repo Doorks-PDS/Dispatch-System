@@ -256,7 +256,7 @@ def classify(data,extracted,files=()):
     onboarding=pds_vendor_onboarding.review(data.subject,current,original,documents_requested)
     material_pricing=bool(re.search(r'\b(?:re[- ]?pric(?:e|ing)|updated (?:pricing|price)|revised (?:price|pricing))\b',current,re.I)
                          and re.search(r'\b(?:approval to proceed|subject to|not[- ]to[- ]exceed|NTE|pending (?:written )?approval)\b',current,re.I))
-    asks_for_assessment = bool(re.search(r"\b(?:can|could|would|please|like to|need to|want to|possible to|hoping to)\b[^.!?\n]{0,100}\b(?:someone|somebody|a tech(?:nician)?|an estimator|you)\s+(?:(?:come|stop|go|head)\s+(?:by|out|over)\s+(?:and |to )?)?(?:take a look|look (?:at|into)|assess|inspect|evaluate|measure)\b", current, re.I))
+    asks_for_assessment = bool(re.search(r"\b(?:can|could|would|please|like to|need to|want to|possible to|hoping to)\b[^.!?\n]{0,100}\b(?:someone|somebody|a tech(?:nician)?|an estimator|you)\s+(?:(?:(?:come|stop|go|head)\s+)?(?:by|out|over)\s+(?:and |to )?)?(?:take a look|look (?:at|into)|assess|inspect|evaluate|measure)\b", current, re.I))
     visit_for_quote=bool(re.search(r'\b(?:appointment|site visit|walk[- ]?through) (?:for|to (?:get|provide|prepare)) (?:a |an )?(?:quote|estimate)\b',current,re.I))
     mixed_service=bool(re.search(r"\b(?:please|can you|could you|we need (?:you )?to)\s+(?:please\s+)?(?:send|schedule|dispatch)\s+(?:out\s+)?(?:a|your|the)\s+(?:service\s+)?tech(?:nician)?\b",current,re.I)
                        and re.search(r'\b(?:inspect|repair|troubleshoot|fix|not latching|won.t (?:open|close))\b',current,re.I)
@@ -1207,6 +1207,22 @@ def prepare_existing_inquiries(db,req=None):
                 if fresh['work_order_reference']:row['work_order_reference']=fresh['work_order_reference']
                 db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('work-order-updates-783')")
+
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='onsite-assessment-785'").fetchone():
+        pending=db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review'
+            AND json_extract(data,'$.kind')='Question' AND json_extract(data,'$.routing_pending')=1
+            AND COALESCE(json_array_length(data,'$.history'),0)=0""").fetchall()
+        for ident,raw in pending:
+            row=json.loads(raw)
+            if any(row.get(key) for key in ('owner','reply_id','job_id','intake_reviewed')):continue
+            files=row.get('files',[])
+            hint=classify(Input(subject=row['subject'],body=row['body'],sender=row['sender']),
+                          '\n'.join(f.get('excerpt','') for f in files),[f['name'] for f in files])
+            if hint.get('estimate_review')=='site_visit':
+                row.update(kind=hint['kind'],lane=destination(hint['kind']),estimate_review='site_visit',
+                           suggested_work=hint['suggested_work'],version=row['version']+1)
+                db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('onsite-assessment-785')")
 
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
