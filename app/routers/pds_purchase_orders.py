@@ -370,7 +370,7 @@ def list_orders(request: Request, payables: bool=False):
                         entry=json.loads(case)
                         order=by_id.get(entry['order_id'])
                         if order is not None:
-                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','tracking','carrier','created')})
+                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','tracking','carrier','created','packing_slip_id','job_number')})
         elif request.state.auth_role in {"office", "office_admin"}:
             from app.services.pds_native_purchase_orders import payable_orders
             items=payable_orders(request,items,include_external=False)
@@ -819,6 +819,30 @@ def list_receiving(platform:str,request:Request):
         return {"orders":result,"events":events,"received_stock_by_sku":inventory,
                 "note":"Received stock is a receiving-journal total, not live on-hand inventory."}
 
+def _release_received(request,order):
+    if order.get("status")!="Received" or not (order.get("job_id") or order.get("work_order") or order.get("work_order_number")):
+        return
+    from app.services import pds_operations_settings
+    from app.services.moses_delivery_intake import still_ready
+    from app.services.job_history import editor_fields
+    from app.services.file_transaction import file_transaction
+    if not pds_operations_settings.read(request)["rules"]["release_received_jobs"]:
+        return
+    try:
+        job=_verified_order_job(request,order)
+    except HTTPException as exc:
+        if exc.status_code==409:
+            return
+        raise
+    if not job or job.get("status")!="Parts on Order":
+        return
+    store=request.app.state.calendar_store
+    with file_transaction(store.path):
+        current=store.get_job(job["id"])
+        if current and current.get("status")=="Parts on Order" and still_ready(request,current):
+            store.reopen_parts_ticket(current["id"],editor_fields(request))
+
+
 @router.post("/receiving/{platform}/{po_id}")
 def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
     orders_path=_receive_context(request,platform)
@@ -845,6 +869,13 @@ def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
         existing=next((x for x in events if x.get("request_id")==payload.request_id),None)
         if existing:
             if existing["po_id"]!=po_id:raise HTTPException(409,"Request ID already used")
+            if platform=="pds" and (float(existing["quantity"])!=payload.quantity or (payload.reference and existing.get("reference","")!=payload.reference.strip()) or bool(existing.get("to_inventory"))!=payload.to_inventory or existing.get("sku","")!=payload.sku.strip()):
+                raise HTTPException(409,"This receipt request was recorded with different details.")
+            if platform=="pds" and sum(float(e["quantity"]) for e in events if e["po_id"]==po_id)>=ordered-0.000001:
+                if po.get("status")!="Received":
+                    po.update(status="Received",received_status="Received",updated_at=datetime.now(timezone.utc).isoformat())
+                    _write(orders_path,orders)
+                _release_received(request,po)
             return {"event":existing,"duplicate":True}
         if platform == 'doorks':
             try:
@@ -873,6 +904,7 @@ def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
             po['received_status'] = 'Received'
             po['updated_at'] = datetime.now(timezone.utc).isoformat()
             _write(orders_path, orders)
+            _release_received(request,po)
         return {"event":event,"received":round(received+payload.quantity,4),
                 "outstanding":max(0,round(ordered-received-payload.quantity,4))}
 
@@ -963,6 +995,7 @@ def receive_lines(po_id: str, payload: Delivery, request: Request):
         if received>=Decimal(str(_receive_qty(po))) and po.get("status")!="Received":
             po.update(status="Received",received_status="Received",updated_at=datetime.now(timezone.utc).isoformat())
             _write(path,orders)
+        _release_received(request,po)
         return {"received":float(received),"duplicate":bool(previous)}
 
 

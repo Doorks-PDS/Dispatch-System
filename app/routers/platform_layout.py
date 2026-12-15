@@ -1,0 +1,101 @@
+"""Versioned hub card layout preferences, scoped to the signed-in business."""
+from typing import Literal
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field, ConfigDict
+from app.services import workspace_revisions as revisions
+from app.services.pds_roles import ACCOUNT_ROLES
+
+router=APIRouter(prefix="/platform-layout",tags=["Platform Editor"])
+PAGES={
+ "pds":{"Communications":["Email workspace","Customer Portal","Moses Center"],
+        "Estimates, invoices & orders":["Estimates","Invoices","Purchase Orders","Draft Board"],
+        "Directories & settings":["Billing settings","Moses knowledge","Job Log","Customers & Contacts","Suppliers","Parts List","Business Settings","Document Library & AI Upload"],
+        "Reports & payments":["Overview & Tax Report","Accounts Receivable","Accounts Payable","Supplier Bills & Payments"],
+        "Documents & inventory":["Receipts & Statements","Paid QuickBooks Invoices","Document Library","Inventory & Receiving"],
+        "People & settings":["Employees","Accounting Settings"]},
+ "sdc":{"Business Hub":["Atlas Center","Generator","Document Library","Estimates","Invoices","Purchase Orders","Suppliers","Customers","Settings"],
+        "Accounting Hub":["Overview","Sales & orders","Income & payments","Expenses","Receipts & statements","Reports & exports"]}}
+
+
+class Card(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    key:str=Field(min_length=1,max_length=80)
+    label:str=Field(default="",max_length=60)
+    hidden:bool=False
+
+
+class Board(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    name:str=Field(min_length=1,max_length=60,pattern=r".*\S.*")
+    cards:list[Card]=Field(min_length=1,max_length=30)
+
+
+class Page(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    boards:list[Board]=Field(default_factory=list,max_length=12)
+    density:Literal["standard","compact"]="standard"
+    cards:list[Card]=Field(max_length=30)
+
+
+class Edit(BaseModel):
+    revision:int=Field(ge=0)
+    page:str=Field(max_length=80)
+    layout:Page
+
+
+class Restore(BaseModel):
+    revision:int=Field(ge=0)
+    restore:int=Field(ge=0)
+
+
+def guard(req,platform,write=False):
+    role=getattr(req.state,"auth_role",None)
+    if (platform not in PAGES or req.session.get("active_platform")!=platform or not getattr(req.state,"auth_user",None)
+            or role not in ACCOUNT_ROLES or ((write or platform=="sdc") and role!="office_admin")):
+        raise HTTPException(403,"Switch to the appropriate workspace with an authorized account.")
+
+
+@router.get('/{platform}')
+def get_layout(platform:str,request:Request,response:Response):
+    guard(request,platform)
+    response.headers['Cache-Control']='private, no-store'
+    version,layout=revisions.current(request,"hub-layout",{})
+    return dict(revision=version,layout=layout,pages=PAGES[platform] if request.state.auth_role=='office_admin' else {})
+
+
+@router.put('/{platform}')
+def publish(platform:str,request:Request,payload:Edit):
+    guard(request,platform,True)
+    keys=[c.key for c in payload.layout.cards]
+    if payload.page not in PAGES[platform] or len(set(keys))!=len(keys) or set(keys)-set(PAGES[platform][payload.page]):
+        raise HTTPException(422,"Choose cards from this section.")
+    names=[b.name.strip().casefold() for b in payload.layout.boards]
+    if len(names)!=len(set(names)):
+        raise HTTPException(422,"Choose a distinct name for each page.")
+    for board in payload.layout.boards:
+        modules=[c.key for c in board.cards]
+        if len(modules)!=len(set(modules)) or set(modules)-set(PAGES[platform][payload.page]) or not any(not c.hidden for c in board.cards):
+            raise HTTPException(422,"Include at least one visible module from this hub section.")
+    _,layout=revisions.current(request,"hub-layout",{})
+    layout[payload.page]=payload.layout.model_dump()
+    version,data=revisions.store(request,"hub-layout",payload.revision,layout,{})
+    return dict(revision=version,layout=data)
+
+
+@router.get('/{platform}/history')
+def history(platform:str,request:Request):
+    guard(request,platform,True)
+    return {"items":revisions.history(request,"hub-layout")}
+
+
+@router.post('/{platform}/revert')
+def revert(platform:str,request:Request,payload:Restore):
+    guard(request,platform,True)
+    version,layout=revisions.store(request,"hub-layout",payload.revision,None,{},payload.restore)
+    return dict(revision=version,layout=layout)
+
+
+@router.get('/{platform}/history/{number}')
+def preview_revision(platform:str,request:Request,number:int):
+    guard(request,platform,True)
+    return {"data":revisions.at(request,"hub-layout",number,{})}

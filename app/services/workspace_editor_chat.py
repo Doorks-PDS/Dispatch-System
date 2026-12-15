@@ -1,0 +1,158 @@
+"""Build revision-bound, editable admin proposals. Chat requests never publish."""
+import re
+from app.routers.platform_layout import PAGES
+from app.services import workspace_revisions as versions, pds_operations_settings as operations
+
+RULES={
+ "buffer_minutes":("scheduling","Travel and overrun",r"travel|drive|buffer|overrun"),
+ "short_stops":("scheduling","Short-stop limit",r"short stops?|minor jobs?"),
+ "regular_stops":("scheduling","Regular-stop limit",r"regular (?:stops?|jobs?)|jobs? per day"),
+ "flex_count":("scheduling","Flexible stops",r"flex(?:ible)? stops?|emergency (?:slots?|stops?)"),
+ "group_locations":("scheduling","Group nearby stops",r"group (?:nearby|locations?|stops)|grouping by (?:location|city)|location grouping"),
+ "large_first":("scheduling","Larger jobs first",r"(?:large|big|bigger|larger) jobs? first"),
+ "release_received_jobs":("accounting","Return received jobs to Dispatch",r"dispatch after receiving|release received jobs"),
+ "link_receipt_po":("accounting","Link receipts to purchase orders",r"(?:link|match) (?:receipts?|paperwork) to (?:purchase orders?|pos?)"),
+ "offer_po_send":("accounting","Offer PO delivery on approval",r"(?:purchase order|po) (?:delivery|send\w*) (?:on|with) approval"),
+}
+
+
+def answer(platform, nav, title, rows):
+    return dict(workspace=platform,read_only=True,answer=title,navigation=[nav],editor_preview=rows[:30])
+
+
+def handle(req,payload):
+    platform=req.session.get("active_platform")
+    if platform not in PAGES or getattr(req.state,"auth_role",None)!="office_admin" or not getattr(req.app.state,"data_dir",None):
+        return
+    msg=payload.message.strip()
+    if len(msg)>1800 or getattr(getattr(payload,"task_context",None),"attachment_id",""):
+        return
+    lower=msg.casefold()
+    if platform=="pds":
+        from app.services.pds_profile_chat import propose
+        profile=propose(req,msg)
+        if profile:return profile
+        categories=re.fullmatch(r"(?:please )?(?:add|create) (?:an? |new )?(?:receipt |expense )category (?:named |called )?(.{1,100})[.!]?",msg,re.I)
+        if categories:
+            name=categories[1].strip(" .!'\"")
+            if name:
+                return answer(platform,dict(target="expense_categories",label="Review expense category",proposal={"name":name}),
+                              "Review the category for future receipts.",[name])
+    change=re.search(r"\b(set|change|raise|lower|use|allow|enable|disable|turn|toggle|increase|reduce|make|limit)\b",lower)
+    restore=re.search(r"\b(?:restore|revert)\b.{0,75}?\b(?:version|revision)\s*#?(\d+)\b",lower)
+    if platform=="pds" and (change or restore):
+        billing={"trip":("Trip charge",r"trip (?:charge|fee|rate)"),"fuel":("Fuel surcharge",r"fuel (?:charge|fee|surcharge)"),"crew_labor":("Crew labor",r"crew (?:labor|rate)"),"labor":("Single technician labor",r"single (?:tech(?:nician)? |hourly )?(?:labor|rate)"),"tax":("Sales tax",r"sales tax(?: rate)?")}
+        matches=[(k,label) for k,(label,pattern) in billing.items() if re.search(r"\b(?:"+pattern+r")\b",lower)]
+        money=re.findall(r"(?<![\w.,-])-?\d+(?:\.\d{1,2})?(?![\w.,-])",lower)
+        store=getattr(req.app.state,"pricing_store",None)
+        if store and ((restore and re.search(r"\b(?:billing|pricing|freight)\b",lower)) or (len(matches)==1 and len(money)==1)):
+            history=store.versions()
+            current=history[-1]
+            nav=dict(target="billing_settings",label="Review billing settings",proposal={"revision":current["revision"]})
+            if restore:
+                number=int(restore[1]);prior=next((r for r in history if r["revision"]==number),None)
+                if prior:
+                    nav["proposal"]["restore"]=number
+                    return answer(platform,nav,f"Review billing settings from version {number}.",["Billing rates, terms, sales tax and estimate reminders"])
+            elif re.search(r"\b(?:to|at)\s*\$?\d",lower):
+                key,label=matches[0];value=float(money[0])
+                if 0<=value<=(100 if key=="tax" else 999999):
+                    nav["proposal"].update(key=key,value=value)
+                    return answer(platform,nav,"Review the proposed billing rate.",[f"{label} · {current['values'][key]:g} → {value:g}"])
+    if platform=="pds" and restore and re.search(r"\b(?:settings|rules)\b",lower):
+        current=operations.read(req);number=int(restore[1])
+        previous=versions.at(req,"operations",number,operations.Rules().model_dump())
+        changes=[f"{RULES[k][1]} · {current['rules'][k]} → {v}" for k,v in previous.items() if k in RULES and current["rules"][k]!=v]
+        return answer(platform,dict(target="accounting_rules" if "accounting" in lower else "crew_rules",label="Review rule history",proposal={"revision":current["revision"],"restore":number}),
+                      f"Review restoring all operating rules to version {number}.",changes or ["Same effective rules"])
+    if platform=="pds" and change:
+        for key,(kind,label,pattern) in RULES.items():
+            if not re.search(r"\b(?:"+pattern+r")\b",lower):
+                continue
+            current=operations.read(req)
+            old=current["rules"][key]
+            if type(old) is bool:
+                if re.search(r"\b(off|disable|false)\b",lower):new=False
+                elif re.search(r"\b(on|enable|true)\b",lower):new=True
+                else:continue
+            else:
+                nums=re.findall(r"(?<![\w.-])-?\d+(?![\w.-])",lower)
+                if len(nums)!=1:continue
+                new=int(nums[0])
+            return answer(platform,dict(target="accounting_rules" if kind=="accounting" else "crew_rules",label="Review scheduling rules" if kind=="scheduling" else "Review accounting rules",
+                proposal={"revision":current["revision"],"key":key,"value":new}),"Review the proposed setting.",[f"{label} · {old} → {new}"])
+    if re.search(r"\b(?:open|show|edit|change|review|find)\b",lower) and re.search(r"\b(?:business|accounting) settings\b",lower) and not re.search(r"\b(?:layout|platform editor|hide|rename|move)\b",lower):
+        area="accounting" if "accounting settings" in lower else "business"
+        return answer(platform,dict(target="settings_home",area=area,label="Open "+area+" settings"),"Choose the setting to review.",["Scheduling rules","Document assignments","Platform Editor"] if platform=="pds" and area=="business" else ["Purchasing & receipts","Expense categories","Platform Editor"] if platform=="pds" else ["Accounting Hub","Platform Editor"] if area=="accounting" else ["Assistant settings","Platform Editor","Accounting Hub"])
+    layout_word=re.search(r"\b(layout|platform editor|hub|dashboard|workspace page|business page|page|board)\b",lower)
+    if re.search(r"\b(?:business software|software for|business brief|development brief)\b",lower):
+        return
+    if re.search(r"\b(?:draft board|dispatch board|personal board|technical hub|quickbooks hub|billing board)\b",lower) and not re.search(r"\b(?:layout|rename|rearrange|platform editor)\b",lower):
+        return
+    if re.search(r"^(?:open|show)\b",lower) and not re.search(r"\b(?:layout|platform editor)\b",lower):
+        return
+    if re.search(r"\b(?:project|new client|repository|codex|not for|for atlas|for doorks)\b",lower) or (platform=="sdc" and "dashboard" in lower and not re.search(r"\b(?:layout|hub|module|called|named|with|using)\b",lower)):
+        return
+    if not layout_word and re.search(r"\b(?:copy|duplicate|replicate)\b",lower) and re.search(r"\b(?:as|called|named)\b",lower):
+        layout_word=True
+    if not layout_word or not re.search(r"\b(open|show|edit|preview|move|put|hide|show|rename|compact|reorder|rearrange|create|build|copy|duplicate|replicate|restore|revert|reset|design|make)\b",lower):
+        return
+    pages=PAGES[platform]
+    version,layout=versions.current(req,"hub-layout",{})
+    explicit=next((g for g in pages if g.casefold() in lower),None)
+    def mentions(k):
+        return re.search(r"(?<!\w)"+re.escape(k.casefold())+r"(?!\w)",lower)
+    def score(g):
+        return sum(bool(mentions(k)) for k in pages[g])+sum(2 for b in layout.get(g,{}).get("boards",[]) if mentions(b["name"]))
+    group=explicit or max(pages,key=score)
+    nav=dict(target="platform_editor",label="Review in Platform Editor",group=group)
+    if not (explicit or score(group) or platform=="sdc"):
+        if re.search(r"\b(?:create|build|copy|duplicate|replicate)\b",lower):group="Estimates, invoices & orders";nav["group"]=group
+    saved=layout.get(group,{})
+    entries=[dict(c) for c in saved.get("cards",[])]
+    entries.extend(dict(key=k,label="",hidden=False) for k in pages[group] if all(c["key"]!=k for c in entries))
+    boards=[dict(b) for b in saved.get("boards",[])]
+    draft=dict(cards=entries,boards=boards,density=saved.get("density","standard"))
+    change_text=""
+    restore=re.search(r"\b(?:version|revision)\s*#?(\d+)\b",lower)
+    if restore and re.search(r"\b(?:restore|revert)\b",lower):
+        target=int(restore[1])
+        data=versions.at(req,"hub-layout",target,{})
+        nav.update(restore=target,revision=version)
+        return answer(platform,nav,f"Review restoring all hub layouts to version {target}.",list(data) or ["Original hub layouts"])
+    source=next((b for b in boards if mentions(b["name"])),None)
+    def position(card):
+        hits=[m.start() for k in (card.get("label"),card["key"]) if k and (m:=mentions(k))]
+        return min(hits) if hits else len(msg)+1
+    selected=sorted((c for c in entries if position(c)<=len(msg)),key=position)
+    create=re.search(r"\b(?:create|build|make|copy|duplicate|replicate|design)\b",lower)
+    named=re.search(r"""["“]([^"”]{1,60})["”]|\b(?:called|named|as)\s+(.+?)(?=\s+(?:with|using|from|in the|containing)\b|[.!?]?$)""",msg,re.I)
+    if create and (named or source or re.search(r"\b(?:page|dashboard|board)\b",lower)):
+        name=next((n.strip() for n in (named.groups() if named else []) if n),None)
+        if not name:name=(source["name"]+" copy" if source else "New workspace page")[:60]
+        modules=source["cards"] if source else selected or entries
+        boards.append(dict(name=name,cards=[{**c,"hidden":False} for c in modules if not c.get("hidden") or c in selected]))
+        change_text=f"New page · {name}"
+    elif selected:
+        card=selected[0]
+        if re.search(r"\b(?:move|put)\b",lower) and re.search(r"\b(?:first|top|last|bottom)\b",lower):
+            entries.remove(card)
+            entries.insert(len(entries) if re.search(r"\b(last|bottom)\b",lower) else 0,card)
+            change_text="Change card order"
+        elif len(selected)>=2 and re.search(r"\b(?:before|after)\b",lower) and re.search(r"\b(?:move|put)\b",lower):
+            entries.remove(card)
+            entries.insert(entries.index(selected[1])+(1 if " after " in lower else 0),card)
+            change_text="Change card order"
+        elif re.search(r"\b(hide|show)\b",lower):
+            for card in selected:card["hidden"]=bool(re.search(r"\bhide\b",lower))
+            change_text="Change card visibility"
+        elif re.search(r"\brename\b",lower):
+            label=re.search(r'\bto\s+(.+?)(?=\s+(?:in|on) (?:the |my |our )?(?:[\w &,-]+ )?(?:hub|layout|dashboard)\b|[.!?]?$)',msg,re.I)
+            if label:
+                card["label"]=label[1].strip(' "“”')[:60];change_text="Rename card"
+    density=re.search(r"\b(compact|standard)\b",lower)
+    if density:
+        draft["density"]=density[1];change_text=change_text or density[1].title()+" layout"
+    if change_text:
+        nav.update(proposal=draft,revision=version)
+    return answer(platform,nav,change_text or "Review the hub layout.",[group,*[c.get("label") or c["key"] for c in (boards[-1]["cards"] if create and boards and change_text.startswith("New page") else entries) if not c.get("hidden")]])

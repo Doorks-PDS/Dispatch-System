@@ -29,7 +29,7 @@ def check(base,chrome,_):
         page=ctx.new_page()
         page.goto(base+'/ui')
         page.locator('#navReceptionist').evaluate('b=>b.click()')
-        page.get_by_role('button',name='Approve to Estimates').click()
+        expect(page.get_by_role('button',name='Approve to Estimates')).to_have_count(0)
         page.locator('.moses-queue-tile[data-queue="Office"]').click()
         page.get_by_role('button',name='Estimates (1)',exact=True).click()
         page.locator('.moses-case').click()

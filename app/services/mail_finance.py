@@ -63,6 +63,8 @@ def auto_bill(req,platform,ident,fields):
     actor='Atlas' if platform=='sdc' else 'Moses'
     data=dict(supplier=vendor,bill_number=ref,bill_date=fields['date'],amount=fields['amount'],
               due_date=fields.get('due_date',''),po_number=fields.get('po_number',''),mail_ticket=ident)
+    if platform == 'sdc':
+        data['category'] = fields.get('category') or 'Uncategorized'
     with write_guard(req,platform),ledger.LOCK:
         rows=ledger.load(ledger.path(req,platform,'bills'))
         existing=[r for r in rows if r.get('bill_number','').casefold()==ref.casefold() and
@@ -184,6 +186,15 @@ def office_forward(req,email,platform):
                               str(u.get('email') or '').strip().casefold()==sender for u in users.list_users()))
 
 
+def atlas_automatic(req, email):
+    if office_forward(req, email, 'sdc'):
+        return True
+    # Direct supplier mail may file evidence. Only an office forward can
+    # automatically record a payment against an outstanding bill.
+    auth = email.get('authentication') or {}
+    return 'direct' if isinstance(auth, dict) and auth.get('dmarc') == 'pass' else False
+
+
 def financial_fields(kind,subject,body,sender,attachment):
     forward,original,_=pds_inquiry_reading.forward(subject,body,sender)
     clean=pds_inquiry_reading.email_request_text(original or body)
@@ -219,7 +230,7 @@ def financial_fields(kind,subject,body,sender,attachment):
     return f
 
 
-def supplier_payment(req,platform,ident,f):
+def supplier_payment(req,platform,ident,f,*,direct=False):
     """Apply confirmed payment evidence only to one identified supplier bill."""
     from app.routers import accounting_ledger as ledger
     with write_guard(req,platform),ledger.LOCK:
@@ -230,6 +241,8 @@ def supplier_payment(req,platform,ident,f):
             if any(b.get('status')!='Voided' and statement_review.cents(b.get('amount'))==statement_review.cents(f.get('amount')) for b in vendor_bills):
                 raise HTTPException(409,'A bill from this supplier has the same amount. Confirm its invoice number.')
             return None
+        if direct:
+            raise HTTPException(409,'Review this receipt against the existing supplier bill.')
         if len(bills)!=1 or bills[0].get('status')=='Voided' or not f['paid'] or not f.get('date') or not f['reference'] or f['reference'].casefold()==f['bill_reference'].casefold():
             raise HTTPException(409,'Review the payment against the supplier bill.')
         bill=bills[0]
@@ -250,11 +263,41 @@ def supplier_payment(req,platform,ident,f):
         return record['id'],True
 
 
-def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings):
+def atlas_receivable(req, subject, body, sender, *, direct):
+    """Attach inbound correspondence to an issued invoice without changing its balance."""
+    from app.routers import workspaces
+    from app.services.sdc_accounting_overview import read_list
+    forward, original, _ = pds_inquiry_reading.forward(subject, body, sender)
+    address = parseaddr(sender if direct else forward.get('original_sender') or sender)[1].casefold()
+    clean = pds_inquiry_reading.email_request_text(original or body)
+    if not address or not re.search(r'\b(?:your invoice|we (?:have )?paid|remittance|payment (?:for|on)|invoice (?:received|approved))\b',clean,re.I):
+        return None
+    base = Path(req.app.state.data_dir) / 'business_workspaces/sdc'
+    matches = []
+    with workspaces._lock:
+        for collection in ('estimates_invoices','receivables'):
+            for row in read_list(base / (collection+'.json'),'SDC invoices'):
+                if not isinstance(row,dict):continue
+                if collection=='estimates_invoices' and str(row.get('document_type')).lower()!='invoice':
+                    continue
+                number = str(row.get('document_number') or row.get('invoice_number') or '').strip()
+                contacts = {parseaddr(str(row.get(k) or ''))[1].casefold() for k in ('billing_email','customer_email','email')}
+                if (address in contacts and number and row.get('id') and
+                    re.search(r'(?<![\w-])'+re.escape(number)+r'(?![\w-])',subject+' '+clean,re.I)):
+                    matches.append((collection,row['id'],number))
+    if len(matches)!=1:
+        raise HTTPException(422,'Match the customer and invoice number in accounts receivable.')
+    collection, rid, number = matches[0]
+    return dict(record=collection+':'+str(rid),created=False,collection='receivables',fields={'reference':number})
+
+
+def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,direct=False):
     from app.routers.pds_moses_center import read_attachment
     header=body.split('---------- Forwarded',1)[0].split('From:',1)[0]
     if re.search(r"\b(?:do not|don't|never) (?:file|record|post)|\b(?:hold (?:this|off)|disput(?:e|ing)|wrong (?:amount|charge|card)|charged (?:me |us )?twice|please (?:reply|respond|check)|can you (?:check|explain|refund|reply))\b",subject+' '+header,re.I):
         raise HTTPException(422,'The sender asked for a review. Check the message before filing.')
+    if platform=='sdc' and kind=='Inquiry':
+        return atlas_receivable(req,subject,body,sender,direct=direct)
     if kind in ('Statement','Financial statement'):
         if any('original email' in w or 'Additional attachments' in w for w in warnings):
             raise HTTPException(422,'Review the complete original statement attachments.')
@@ -270,10 +313,15 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings):
         if text:readings.append(text)
     if len(readings)>1:raise HTTPException(422,'Compare the attached documents before filing.')
     f=financial_fields(kind,subject,body,sender,'\n'.join(readings))
+    if platform == 'sdc':
+        from app.services.sdc_mail_intake import expense_category
+        f['category'] = expense_category('\n'.join((subject, body, *readings)), f.get('category'))
     if kind=='Supplier bill':
         rid,created=auto_bill(req,platform,ident,f);collection='bills'
     else:
-        payment=supplier_payment(req,platform,ident,f)
+        if direct and (f.get("po_number") or f.get("bill_number") or re.search(r"\b(?:invoice|bill)\s*(?:#|no\.|number)",subject+" "+body,re.I)):
+            raise HTTPException(422,"Review this receipt against the supplier bill.")
+        payment=supplier_payment(req,platform,ident,f,direct=direct)
         if payment:
             return dict(record=payment[0],created=payment[1],collection='payments',fields={k:f[k] for k in ('vendor','date','amount','reference','payment_method')})
         if f.get('po_number'):
@@ -305,7 +353,7 @@ def process(req,platform,source):
                             if fields.get('vendor') and same_merchant and (same_ref or same_charge):
                                 fields['related_ticket']=other['id']
                                 raise HTTPException(409,'An earlier receipt for this purchase is waiting for review.')
-                    result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'])
+                    result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'],direct=bool(fields.get('direct_delivery')))
                 except HTTPException as exc:
                     if exc.status_code>=500:raise
                     result=None;fields['auto_reason']=str(exc.detail)

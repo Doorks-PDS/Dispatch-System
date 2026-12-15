@@ -1009,6 +1009,22 @@ class CalendarStore:
         return target
 
     @transactional
+    def link_work_order(self, job_id, case, actor):
+        from fastapi import HTTPException
+        data=self._load()
+        previous=next((job for job in data['jobs'] if case['id'] in job.get('work_order_cases',[]) or job.get('reception_intake_id')=='center-'+case['id']),None)
+        if previous and previous['id']!=job_id:raise HTTPException(409,'The work order is already linked to another job.')
+        job=next((j for j in data['jobs'] if j['id']==job_id and (j.get('platform') or 'pds')=='pds' and j.get('job_number')),None)
+        if not job:raise HTTPException(404,'Selected PDS job unavailable.')
+        if not previous:
+            job.setdefault('work_order_cases',[]).append(case['id'])
+            lines=[job.get('office_notes',''), 'Customer work order '+(case.get('work_order_reference') or case['subject']),case.get('note','')]
+            job['office_notes']='\n'.join(filter(None,lines))
+            _touch_job(job,{'last_modified_by':actor['id'],'last_modified_by_name':actor.get('name') or actor['id']})
+            self._save(data)
+        return job
+
+    @transactional
     def apply_customer_po(self, case, target_id, number, actor, files, directory=None):
         from fastapi import HTTPException
         data=self._load()
@@ -1032,7 +1048,7 @@ class CalendarStore:
         if existing and existing.casefold()!=number.casefold():
             raise HTTPException(409,'This job already has PO '+existing+'. Review the ticket before changing it.')
         job['po_number']=existing or number
-        job['customer_po_confirmed']=True
+        job['customer_po_confirmed']=job['po_number']
         linked=job.setdefault('customer_po_cases',[])
         if case_id not in linked:linked.append(case_id)
         editor={'last_modified_by':actor['id'],'last_modified_by_name':actor.get('name','')}
@@ -1050,27 +1066,54 @@ class CalendarStore:
         plan = build(data["jobs"])
         if plan["revision"] != approval.revision:
             raise HTTPException(409, "The board or staffing changed. Generate a fresh proposal.")
+        from app.services.pds_week_planner import fits, occupied
         originals = {row["job"]: row for row in plan["rows"]}
+        people = {p["id"]:p for p in plan["staff"]}
+        from app.services import pds_week_history
+        from copy import deepcopy
+        jobs={j["id"]:j for j in data["jobs"]}
+        batch=dict(id=uuid.uuid4().hex,created_at=_now_iso(),actor=editor.get("last_modified_by_name",""),visits=[])
         seen = set()
         for choice in approval.rows:
             day = choice.day.isoformat()
             row = originals.get(choice.job)
-            if not row or choice.job in seen or day not in plan["days"] or len(set(choice.staff)) != len(row["staff"]) or len(choice.staff)!=len(row["staff"]):
+            if (not row or choice.job in seen or day not in plan["days"] or day in row.get("other_dates", [])
+                    or len(set(choice.staff)) != len(choice.staff) or len(choice.staff)<row.get("minimum_staff",len(row["staff"]))
+                    or any(uid not in people for uid in choice.staff)):
                 raise HTTPException(422, "Review the selected jobs, days and crew sizes.")
+            lead=people[choice.staff[0]]
+            if lead.get("needs_partner") or (len(choice.staff)>1 and not lead.get("can_lead",True)):
+                raise HTTPException(422, "Choose an eligible lead as the first crew member.")
+            if any(people[uid].get("needs_partner") for uid in choice.staff[1:]) and not lead.get("mentor"):
+                raise HTTPException(422,"Choose a lead or a technician marked as able to lead for this partner.")
             seen.add(choice.job)
             for uid in choice.staff:
-                capacity = plan["reserved"][day].get(uid)
-                if capacity is None or uid in plan["away"][day] or capacity[0]+row["hours"]>8 or capacity[1]>=4:
+                capacity = plan["reserved"][day][uid]
+                if uid in plan["away"][day] or not fits(capacity,row["hours"],plan["rules"]):
                     raise HTTPException(409, "A crew member is unavailable or over capacity on that day.")
-                capacity[0] += row["hours"]
+                capacity[0] += occupied(row["hours"],plan["rules"])
                 capacity[1] += 1
-            saved = self._apply_job_update(data,choice.job,dict(date=day,scheduled_date=day,
+            order=max(plan["booked_order"][day][uid] for uid in choice.staff)+1
+            for uid in choice.staff:plan["booked_order"][day][uid]=order
+            before=deepcopy(jobs[choice.job])
+            saved = self._apply_job_update(data,choice.job,dict(date=day,scheduled_date=day,stop_order=str(order),published_stop_order=str(order),
                 scheduled_time="",published_visit_time="",status="Scheduled",planned_employee_ids=choice.staff,
                 planned_employee_id=choice.staff[0],assigned_employee_ids=choice.staff,
                 assigned_lead_id="",assigned_technician_ids=[],assignment_tentative=False,**editor))
+            batch["visits"].append(pds_week_history.remember(before,saved,{**row,"day":day}))
             saved.setdefault("week_planner_history",[]).append(dict(proposed=row,approved=choice.model_dump(mode="json"),**editor))
+        data.setdefault("approved_weeks",[]).append(batch)
         self._save(data)
         return {"scheduled":len(seen)}
+
+    @transactional
+    def undo_week(self,ident,editor,today):
+        from app.services import pds_week_history
+        return pds_week_history.undo(self,self._load(),ident,editor,today)
+
+    def week_approvals(self):
+        from app.services import pds_week_history
+        return pds_week_history.batches(self._load())
 
     @transactional
     def update_job(self, job_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1500,21 +1543,13 @@ class CalendarStore:
             if str(door_type or "").strip().lower() == "roll up" and rollup_includes_lunch and rollup_adjusted_hours is not None:
                 rollup_adjusted_hours = max(0.0, round_half(float(rollup_adjusted_hours) - 0.5))
 
-            ready_to_quote = bool(payload.get("ready_to_quote", False))
+            has_recommendation = requested_kind == "recommendation" and j.get("kind") == "sales_lead"
+            ready_to_quote = has_recommendation or bool(payload.get("ready_to_quote", False))
             old_status = str(j.get("status") or "")
-
-            status_update = _normalize_status(payload.get("status_update"), str(j.get("status") or "Dispatch"))
-            # A submitted sales-lead recommendation is a request for office quoting,
-            # even when the technician forgot to tick Ready to Quote.  Do not
-            # regress a lead that has already progressed beyond quote preparation.
-            has_recommendation = bool(
-                ready_to_quote or str(payload.get("recommendations") or "").strip()
-                or str(payload.get("parts_required") or "").strip()
-                or str(payload.get("time_required") or "").strip()
-            )
-            if not payload.get("status_update") and j.get("kind") == "sales_lead" and has_recommendation and old_status in {"Sales Lead", "Dispatch", "Scheduled"}:
+            status_update = _normalize_status(payload.get("status_update"), old_status or "Dispatch")
+            if has_recommendation and old_status in {"New","Sales Lead","Dispatch","Scheduled","In Progress"}:
                 j["status"] = "Quote"
-            elif requested_kind == kind and status_update in STATUSES:
+            elif not has_recommendation and requested_kind == kind and status_update in STATUSES:
                 j["status"] = status_update
 
             if old_status == "Quote Sent" and str(j.get("status") or "") in {"Dispatch", "Parts on Order", "Complete/Quote", "Complete", "Done"}:
@@ -1650,13 +1685,12 @@ class CalendarStore:
 
                 old_status = str(j.get("status") or "")
 
-                if ({"recommendations", "parts_required", "time_required", "ready_to_quote"}.intersection(payload)
-                        and not payload.get("status_update") and j.get("kind") == "sales_lead" and old_status in {"Sales Lead", "Dispatch", "Scheduled"}
-                    and (bool(f.get("ready_to_quote")) or str(f.get("recommendations") or "").strip()
-                         or str(f.get("parts_required") or "").strip()
-                         or str(f.get("time_required") or "").strip())):
-                    j["status"] = "Quote"
-                    f["status_update"] = "Quote"
+                recommendation = j.get("kind")=="sales_lead" and f.get("form_kind","recommendation")=="recommendation"
+                if recommendation:
+                    f["ready_to_quote"] = True
+                    if old_status in {"New","Sales Lead","Dispatch","Scheduled","In Progress"}:
+                        j["status"]="Quote"
+                        f["status_update"]="Quote"
                 elif "status_update" in payload:
                     st = _normalize_status(payload.get("status_update"), str(j.get("status") or "Dispatch"))
                     if st in STATUSES and payload.get("status_update"):

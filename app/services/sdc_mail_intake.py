@@ -47,6 +47,17 @@ def database(req):
         db.close()
 
 
+def expense_category(text, category):
+    if not category or category == 'Other':
+        text = re.sub(r'^\s*(?:merchant|vendor|supplier|sold by|from|to|subject)\s*:.*$', '', text, flags=re.I | re.M)
+        for label, pattern in [('Materials', r'\b(?:plywood|lumber|hardwood|rattan|veneer|hinges|hardware supplies)\b'),
+                               ('Shipping', r'\b(?:freight charge|postage|shipping label)\b')]:
+            if re.search(pattern, text, re.I):
+                category = label
+                break
+    return category if category and category != 'Other' else 'Uncategorized'
+
+
 def draft(subject, body, sender, extracted):
     forward, original, _ = pds_inquiry_reading.forward(subject, body, sender)
     effective = forward.get('original_sender') or ('' if forward else sender)
@@ -61,7 +72,7 @@ def draft(subject, body, sender, extracted):
     positive_balance = balance and (sdc_spending.money(balance[1].replace(',','')) or 0)>0
     if re.search(r'\b(?:bank|card|monthly|account|auto loan|honda|billing) statement\b', subject + ' ' + extracted[:180], re.I):
         kind = 'Statement'
-    elif re.search(r'\b(?:remittance advice|we (?:have )?(?:paid|received) your invoice|can (?:you|I) (?:send|pay)|please (?:send|provide) (?:a |an |the )?(?:receipt|invoice)|credit memo|refund issued)\b', text, re.I):
+    elif re.search(r'\b(?:remittance advice|we (?:have )?(?:paid|received) your invoice|invoice (?:received|approved)|can (?:you|I) (?:send|pay)|please (?:send|provide) (?:a |an |the )?(?:receipt|invoice)|credit memo|refund issued)\b', text, re.I):
         kind = 'Inquiry'
     elif expense and expense.get('payment_evidence') == 'Payment shown' and not positive_balance:
         kind = 'Expense receipt'
@@ -69,13 +80,7 @@ def draft(subject, body, sender, extracted):
         kind = 'Supplier bill'
     else:
         kind = 'Expense receipt' if expense else 'Inquiry'
-    category = expense.get('category') or ''
-    if not category or category == 'Other':
-        for label, pattern in [('Materials', r'\b(?:plywood|lumber|hardwood|rattan|veneer|hinges|hardware supplies)\b'),
-                               ('Shipping', r'\b(?:freight charge|postage|shipping label)\b')]:
-            if re.search(pattern, text, re.I):
-                category = label
-                break
+    category = expense_category(text, expense.get('category'))
     fields = dict(vendor=merchant, date=bill.get('bill_date') or expense.get('date',''),
                   amount=(expense.get('amount') if kind == 'Expense receipt' else bill.get('amount')) or '',
                   reference=bill.get('bill_number') or expense.get('receipt_number',''), category=category,
@@ -118,7 +123,9 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
             effective, kind, fields, issues = draft(subject if len(packets)==1 else '',body,sender if len(packets)>1 else item.sender,text)
             if attachments and kind=='Inquiry' and re.search(r'\b(?:card|bank|loan|billing|account|honda|amex|american express) statement\b',re.sub('[_-]+',' ',subject+' '+' '.join(n for n,_ in attachments)),re.I):
                 kind='Statement'
-            if automatic:fields["auto_intake"]="pending"
+            if automatic:
+                fields["auto_intake"]="pending"
+                if automatic == "direct":fields["direct_delivery"]=True
             ident = uuid4().hex
             first = first or ident
             db.execute("""INSERT INTO tickets (id,source,received,subject,sender,original_sender,body,kind,fields,warnings)
@@ -159,7 +166,7 @@ def listing(req):
     with database(req) as db:
         sdc_paid_receipts.refresh_pending(req,db)
         rows = [dict(r) for r in db.execute("""SELECT id,subject,kind,state,received,original_sender,
-            json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
+            json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
             json_extract(fields,'$.payment_method') AS payment_method,json_extract(fields,'$.auto_reason') AS auto_reason,
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
@@ -224,7 +231,7 @@ def review(req, ident, payload):
                     result = {'item':prior} if prior else ledger._create('sdc','bills',req,
                         dict(supplier=fields['vendor'],bill_number=fields['reference'],bill_date=fields['date'],
                              amount=str(amount),due_date=fields['due_date'],po_number=fields['po_number'],
-                             notes=fields['notes'],atlas_ticket_id=ident))
+                             category=fields['category'] or 'Uncategorized',notes=fields['notes'],atlas_ticket_id=ident))
             state, record_id = ('Linked expense' if state=='Linked expense' else 'Filed'), result['item']['id']
         elif payload.action == 'complete':
             if kind in KINDS[:2]:
@@ -317,10 +324,11 @@ def chat(req, payload):
         else:
             bits.extend(label+value for label,value in [('Vendor · ',fields['vendor']),('Amount · $',fields['amount']),('Due · ',fields['due_date'])] if value)
         return dict(workspace='sdc',read_only=True,matches=[],atlas_mail_context=memory,atlas_mail_links=[link],navigation=[link],answer='\n'.join(bits))
-    open_view = re.search(r"\b(?:show|open|check|find|search|list|review|take me|where|how many|what|anything|any|which|do (?:i|we) have|catch me up|pull up|walk me through)\b",text)
+    filed = re.search(r"\b(?:what (?:did (?:atlas|you)|has atlas) (?:already |automatically )?file|(?:show|list|check) (?:me )?(?:the )?(?:auto[ -]?filed|automatically filed)|filed by atlas)\b",text)
+    open_view = filed or re.search(r"\b(?:show|open|check|find|search|list|review|take me|where|how many|what|anything|any|which|do (?:i|we) have|catch me up|pull up|walk me through)\b",text)
     if not open_view:
         return None
-    if not re.search(r'\b(?:atlas cent(?:er|re)|inbox|forward(?:ed|ing)?|incoming mail|receipts?|supplier bills?|vendor bills?|accounts payable|accounting hub|unpaid bills?|bills? to (?:enter|input|review))\b',text):
+    if not filed and not re.search(r'\b(?:atlas cent(?:er|re)|inbox|forward(?:ed|ing)?|incoming mail|receipts?|supplier bills?|vendor bills?|accounts payable|accounting hub|unpaid bills?|bills? to (?:enter|input|review))\b',text):
         return None
     sdc_spending.guard(req)
     if not re.search(r'\b(?:inbox|atlas cent(?:er|re)|forward(?:ed|ing)?|incoming|to review|to enter|to input)\b',text) and re.search(r'\b(?:open|take me|pull up)\b',text):
@@ -332,7 +340,7 @@ def chat(req, payload):
         return dict(workspace='sdc',read_only=True,matches=[],navigation=[dict(target='atlas_inbox',label='Open Atlas Center')],answer=answer)
     kind='Supplier bill' if 'bill' in text else 'Expense receipt' if 'receipt' in text or 'expense' in text else 'Statement' if 'statement' in text else 'Inquiry' if re.search(r'\binquir(?:y|ies)\b',text) else ''
     query=re.search(r'\b(?:from|for) (?!review\b|me\b|approval\b|filing\b)(.{2,80}?)[.!?]*$',text)
-    items=[r for r in data['items'] if r['state']=='Review' and (not kind or r['kind']==kind)]
+    items=[r for r in data['items'] if (r.get('filed_in') if filed else r['state']=='Review') and (not kind or r['kind']==kind)]
     lookup = re.search(r'\b(?:search|find|look up) (?:the |my )?(?:atlas center|inbox)(?: for)? (.+)$',text)
     if lookup:
         query = lookup
@@ -342,7 +350,8 @@ def chat(req, payload):
     links=[dict(target='atlas_ticket',label=r['subject'][:130],case_id=r['id']) for r in items[:5]]
     label=kind.lower() if kind else 'ticket'
     answer=f"{len(items)} {label}{'' if len(items)==1 else 's'} awaiting review."
+    if filed:answer=f"{len(items)} automatically filed {label}{'' if len(items)==1 else 's'}."
     if links:
         answer+='\n'+'\n'.join(str(i)+'. '+r['label'] for i,r in enumerate(links,1))
     return dict(workspace='sdc',read_only=True,matches=[],answer=answer,atlas_mail_links=links,atlas_mail_context=dict(options=links,selected=0 if len(links)==1 else None),
-                navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind=kind)])
+                navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind='Filed by Atlas' if filed else kind)])

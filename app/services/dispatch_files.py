@@ -96,7 +96,7 @@ def intake_table(text, suffix):
     return text
 
 
-def service_request(raw):
+def service_request(raw, *, customer_orders=False):
     try:
         reader=PdfReader(BytesIO(raw))
         if reader.is_encrypted or len(reader.pages)>24:
@@ -104,6 +104,10 @@ def service_request(raw):
         text="\n".join(page.extract_text() or "" for page in reader.pages)
     except Exception:
         return None  # The existing PDF reader can also handle image-only pages.
+    if customer_orders:
+        from app.services.pds_dispatch_scope import labeled_customer_order
+        order=labeled_customer_order(text)
+        if order:return order
     if "servicechannel" not in text.casefold() or text.count("Problem Description")!=1:
         return None
     text=re.sub(r"(?m)^\s*\d+\s*/\s*\d+\s*$","",text)

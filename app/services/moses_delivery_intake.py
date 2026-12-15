@@ -172,7 +172,11 @@ def post(request,t,d):
                 if job and d.get("file"):
                     meta,dest=files.read(request,d["file"],office_review=True)
                     files.attach_job(request,job,meta,dest)
-                if old["ready"] and job and job.get("status")=="Parts on Order" and still_ready(request,job):
+                from app.services.pds_operations_settings import read
+                if old["ready"] and job and job.get("status")=="Dispatch" and job.get("calendar_queue_reopened"):
+                    message+=f" Job #{old['number']} is ready to dispatch."
+                    t["schedule_number"]=old["number"]
+                elif old["ready"] and job and job.get("status")=="Parts on Order" and read(request)["rules"]["release_received_jobs"] and still_ready(request,job):
                     store.update_job(job["id"],dict(status="Dispatch",**editor_fields(request)))
                     message+=f" Job #{old['number']} is ready to dispatch."
                     t["schedule_number"]=old["number"]

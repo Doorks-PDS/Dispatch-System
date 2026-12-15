@@ -288,6 +288,8 @@ app.include_router(owner_pin_recovery_router)
 app.include_router(admin_router)
 app.include_router(addresses_router)
 app.include_router(saddleback_router)
+from app.routers.platform_layout import router as platform_layout_router
+app.include_router(platform_layout_router)
 app.include_router(shared_settings_router)
 app.include_router(document_approvals_router)
 app.include_router(door_logs_router)

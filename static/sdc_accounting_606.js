@@ -40,6 +40,12 @@
       <section class="card" id="sdcAccountReports"><div class="sdc-accounting-section-head"><div><h3>Reports & exports</h3><p class="hint">Export this selection or open the detailed order and tax report.</p></div></div><div class="sdc-accounting-actions" style="margin-top:16px"><button type="button" class="btn" id="sdcAccountExportSummary" disabled>Summary CSV</button><button type="button" class="btn" id="sdcAccountExportOrders" disabled>Orders CSV</button><button type="button" class="btn" id="sdcAccountExportPayments" disabled>Payments CSV</button><button type="button" class="btn" id="sdcAccountExportExpenses" disabled>Expenses CSV</button><button type="button" class="btn" id="sdcAccountExportCategories" disabled>Category totals CSV</button><button type="button" class="btn" id="sdcAccountExportHistory" disabled>Undated payment history CSV</button><button type="button" class="btn" id="sdcAccountTaxReport">Order sales & tax details</button></div><details class="sdc-accounting-basis"><summary>How these figures are counted</summary><ul id="sdcAccountBasis"><li>Sales follow order dates. Money received follows explicit payment dates.</li><li>Recorded cash flow is based on saved source records and is not a reconciled bank balance.</li></ul></details></section>
     </div>`;
     const shell = host.querySelector('#sdcAccounting606'), q = id => shell.querySelector('#' + id);
+    const nav=shell.querySelector('.sdc-accounting-nav');
+    window.PDSOperations?.apply(nav,'Accounting Hub','sdc',[...nav.children].map(n=>({label:n.textContent})));
+    if(options.editLayout){
+      const edit=element('button','▦ Platform Editor','btn');edit.type='button';edit.onclick=options.editLayout;
+      shell.querySelector('.sdc-accounting-actions').append(edit);
+    }
     const alive = () => shell.isConnected && isActive();
     let data = null, serial = 0, allOrders = false, allPayments = false;
     const go = (name, argument) => {if (alive() && typeof options[name] === 'function') return options[name](argument);};

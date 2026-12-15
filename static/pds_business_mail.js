@@ -70,7 +70,7 @@
       current.setAttribute('aria-selected','true'); input.setAttribute('aria-activedescendant',current.id);
       current.scrollIntoView({block:'nearest'});
     };
-    return {close};
+    return {close,refresh:()=>{if(document.activeElement===input)open();}};
   }
   function mount(host,fetchJSON,back,requestedId,voiceRecording,openAccounting){
     const root=element('div','','pds-mail');
@@ -424,5 +424,5 @@
       if(customersReady.status==='rejected')q('customer-status').textContent='Customer directory unavailable. You can still enter an email address.';
     });
   }
-  window.PdsBusinessMail={mount};
+  window.PdsBusinessMail={mount,searchableList};
 })();

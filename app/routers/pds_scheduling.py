@@ -9,7 +9,7 @@ from app.services.pds_roles import ACCOUNT_ROLES, FIELD_ROLES
 from app.services.job_history import display_jobs, editor_fields
 from datetime import date
 from uuid import UUID
-from typing import Annotated
+from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from app.services.pds_visit_slot import instruction_lines, primary_visit, scheduled_visits, visit_slot
@@ -113,8 +113,9 @@ def active_people(stores, *, include_unlinked=False):
     if users_store is not None:
         active_logins={str(u.get('id') or '') for u in users if isinstance(u,dict)
                        and u.get('active') is not False and u.get('id')}
+        disabled={str(u.get(k) or "").strip().casefold() for u in users if isinstance(u,dict) and u.get("active") is False for k in ("name","email","username") if str(u.get(k) or "").strip()}
         roster=[entry for entry in roster if entry.get('login_user_id') in active_logins
-                or (include_unlinked and not entry.get('login_user_id'))]
+                or (include_unlinked and not entry.get('login_user_id') and not disabled.intersection({entry['name'].strip().casefold(),entry['email'].strip().casefold()}))]
     return roster
 
 
@@ -141,7 +142,8 @@ def _visit_person(request, person_id):
 
 
 def _technician(request: Request, technician_id: str):
-    person = _person(request, technician_id)
+    person = next((p for p in _people(request,include_unlinked=True) if p['id']==technician_id),None)
+    if not person:raise HTTPException(404,'Active employee not found')
     if person['role'] not in FIELD_ROLES:
         raise HTTPException(403, 'Skill ratings are only available for field staff')
     # Skill persistence requires the existing employee record, not a login-only row.
@@ -404,15 +406,19 @@ def save_visit(job_id: str, visit_id: str, payload: VisitChange, request: Reques
 
 
 class Skills(BaseModel):
+    revision:int|None=Field(default=None,ge=0)
     ratings: dict[str, int] = Field(default_factory=dict)
     preferences: list[str] = Field(default_factory=list, max_length=20)
     can_lead_crew: bool = False
+    crew_preference: Literal["flexible","solo_preferred","partner_required"] = "flexible"
+    dispatch_priority: Literal["standard","first","preferred"] = "standard"
+    partner_id: str = Field(default="",max_length=100)
 
 
 @router.put('/technicians/{technician_id}/skills')
 def save_skills(technician_id: str, payload: Skills, request: Request):
     _admin(request)
-    _technician(request, technician_id)
+    employee = _technician(request, technician_id)
     if any(k not in DOOR_TYPES + EXPERIENCE_RATINGS or isinstance(v, bool) or v < 1 or v > 10
            for k, v in payload.ratings.items()):
         raise HTTPException(422, 'Use recognized skills and integer ratings 1–10')
@@ -420,18 +426,28 @@ def save_skills(technician_id: str, payload: Skills, request: Request):
         raise HTTPException(422, 'Invalid scheduling preference')
     profile = {'ratings': payload.ratings, 'preferences': payload.preferences,
                'can_lead_crew': payload.can_lead_crew}
-    saved = request.app.state.employees_store.update(technician_id, {'scheduling_profile': profile})
-    if not isinstance(saved, dict) or saved.get('scheduling_profile') != profile:
-        raise HTTPException(503, 'Skill profile storage not enabled')
-    return {'ok': True, 'technician_id': technician_id, 'profile': profile}
+    if payload.partner_id and (payload.partner_id==technician_id or not any(
+            p['id']==payload.partner_id and p['role'] in FIELD_ROLES for p in _people(request,include_unlinked=True))):
+        raise HTTPException(422,"Choose a different active field employee as the preferred partner.")
+    for key in ("dispatch_priority","crew_preference","partner_id"):
+        if key in payload.model_fields_set:
+            profile[key]=getattr(payload,key)
+        elif key in (employee.get("scheduling_profile") or {}):
+            profile[key]=employee["scheduling_profile"][key]
+    from app.services import pds_crew_profiles
+    return pds_crew_profiles.write(request,technician_id,profile,payload.revision)
+
 
 
 @router.get('/technicians/{technician_id}/skills')
 def read_skills(technician_id: str, request: Request):
     _admin(request)
     row = _technician(request, technician_id)
-    return {'technician_id': technician_id, 'profile': row.get('scheduling_profile') or
-            {'ratings': {}, 'preferences': [], 'can_lead_crew': False},
+    from app.services import pds_crew_profiles
+    people=[p for p in _people(request,include_unlinked=True) if p['role'] in FIELD_ROLES]
+    profile=pds_crew_profiles.profiles(people,[row]).get(technician_id,{})
+    return {'revision':pds_crew_profiles.journal(row)[-1]['revision'],'technician_id':technician_id,'profile':{'ratings':{},'preferences':[],'can_lead_crew':False,**profile},
+            'partners':[{'id':p['id'],'name':p['name']} for p in people if p['id']!=technician_id],
             'rating_categories': list(EXPERIENCE_RATINGS + DOOR_TYPES), 'unrated_means_unknown': True}
 
 
@@ -447,7 +463,8 @@ def office_week(request: Request, start: str):
     except ValueError as exc:
         raise HTTPException(422, 'Week start must be a Monday in YYYY-MM-DD format') from exc
     end = monday + timedelta(days=7)
-    staff = _people(request)
+    staff = _people(request,include_unlinked=True)
+    linked={key for p in staff for key in (p['id'],p.get('login_user_id')) if p.get('login_user_id') or getattr(request.app.state,'users_store',None) is None}
     names = {key: person['name'] for person in staff for key in (person['id'], person.get('login_user_id')) if key}
     jobs = request.app.state.calendar_store.list_jobs()
     if not isinstance(jobs, list):
@@ -472,7 +489,7 @@ def office_week(request: Request, start: str):
             'planned_employee_id':str(job.get('planned_employee_id') or ''),
             'planned_employee_ids':job.get('planned_employee_ids') or [],
             'assigned_employee_ids':[str(v) for v in ids],
-            'assigned_names':[names[str(i)] for i in ids if str(i) in names],
+            'assigned_names':[names[str(i)] for i in ids if str(i) in names and (i in linked or i in (job.get('planned_employee_ids') or []))],
         })
     output.sort(key=lambda row:(row['date'],row['visit_sort'],row['job_number']))
     return {'ok':True,'week_start':start,'jobs':output,'count':len(output),'read_only':True}
@@ -560,18 +577,20 @@ class WeekChoice(BaseModel):
 
 
 class WeekApproval(BaseModel):
+    flex_count:int=Field(default=2,ge=0,le=2)
     revision: str
     rows: list[WeekChoice] = Field(min_length=1,max_length=500)
 
 
 @router.get('/week-proposal')
-def week_proposal(request: Request, next_week: bool = True):
+def week_proposal(request: Request, next_week: bool = True, flex_count:int|None=None):
     from datetime import timedelta
     from app.services import pds_week_planner as planner
     _dispatcher(request)
     today=planner.office_today()
     monday=today+timedelta(days=(7 if next_week else 0)-today.weekday())
-    return {**planner.build(request,monday,request.app.state.calendar_store.list_jobs()),'start':monday}
+    if flex_count not in (None,0,1,2):raise HTTPException(422,'Choose zero, one or two flexible stops.')
+    return {**planner.build(request,monday,request.app.state.calendar_store.list_jobs(),flex_count),'start':monday}
 
 
 @router.post('/week-proposal/{start}')
@@ -579,4 +598,104 @@ def save_week_proposal(request: Request,start: date,payload: WeekApproval):
     from app.services import pds_week_planner as planner
     _dispatcher(request)
     return request.app.state.calendar_store.approve_week(
-        lambda jobs:planner.build(request,start,jobs),payload,editor_fields(request))
+        lambda jobs:planner.build(request,start,jobs,payload.flex_count),payload,editor_fields(request))
+
+
+from app.services import pds_operations_settings as operations
+
+
+class OperationsUpdate(BaseModel):
+    revision: int = Field(ge=0)
+    rules: operations.Rules
+
+
+@router.get('/operations-settings')
+def operations_settings(request: Request):
+    _admin(request)
+    return operations.read(request)
+
+
+@router.put('/operations-settings')
+def update_operations_settings(request: Request, payload: OperationsUpdate):
+    _admin(request)
+    return operations.save(request,payload.revision,payload.rules)
+
+
+class Revert(BaseModel):
+    revision:int=Field(ge=0)
+    restore:int=Field(ge=0)
+
+
+@router.get('/operations-settings/history')
+def operations_history(request: Request):
+    _admin(request)
+    return {"items":operations.revisions.history(request,"operations")}
+
+
+@router.post('/operations-settings/revert')
+def revert_operations(request: Request,payload: Revert):
+    _admin(request)
+    version,data=operations.revisions.store(request,"operations",payload.revision,None,operations.Rules().model_dump(),payload.restore)
+    return {"revision":version,"rules":data}
+
+
+@router.get('/operations-settings/history/{number}')
+def preview_operations_revision(request:Request,number:int):
+    _admin(request)
+    return {"data":operations.revisions.at(request,"operations",number,operations.Rules().model_dump())}
+
+
+from uuid import UUID
+
+
+class EmployeeIntake(BaseModel):
+    request_id:UUID
+    username:str=Field(min_length=1,max_length=160)
+    name:str=Field(min_length=1,max_length=160)
+    role:Literal["tech","hybrid","lead","office","office_admin"]
+    password:str=Field(min_length=1,max_length=500)
+    pin:str=Field(min_length=4,max_length=4)
+    email:str=Field(default="",max_length=320)
+    phone:str=Field(default="",max_length=80)
+    address:str=Field(default="",max_length=400)
+
+
+@router.post('/employee-intake')
+def provision_employee(request:Request,payload:EmployeeIntake):
+    from app.services.pds_staff_intake import provision
+    _admin(request)
+    return provision(request,payload)
+
+@router.get('/technicians/{person}/skills/history')
+def crew_history(person:str,request:Request):
+    from app.services.pds_crew_profiles import journal
+    _admin(request)
+    return {"items":[{k:v for k,v in row.items() if k!="profile"} for row in reversed(journal(_technician(request,person)))]}
+
+
+@router.get('/technicians/{person}/skills/history/{number}')
+def crew_version(person:str,number:int,request:Request):
+    from app.services.pds_crew_profiles import revision
+    _admin(request)
+    return {"data":revision(_technician(request,person),number)}
+
+
+@router.post('/technicians/{person}/skills/revert')
+def revert_crew(person:str,request:Request,payload:Revert):
+    from app.services import pds_crew_profiles
+    _admin(request)
+    _technician(request,person)
+    return pds_crew_profiles.write(request,person,None,payload.revision,payload.restore)
+
+
+@router.get('/approved-weeks')
+def scheduled_history(request:Request):
+    _dispatcher(request)
+    return {"items":request.app.state.calendar_store.week_approvals()}
+
+
+@router.post('/approved-weeks/{ident}/restore')
+def undo_week(request:Request,ident:str):
+    from app.services.pds_week_planner import office_today
+    _dispatcher(request)
+    return request.app.state.calendar_store.undo_week(ident,editor_fields(request),office_today())

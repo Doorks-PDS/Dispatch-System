@@ -1,0 +1,54 @@
+"""Link exact supplier paperwork and allocate the paid amount once for audit."""
+import hashlib
+import json
+from app.services import pds_receipt_lines as expenses
+
+
+def fingerprint(record, data):
+    fields = {k:v for k,v in record.items() if k not in {"id","stored_file","created_at"}}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode() + b"\0" + data).hexdigest()
+
+
+def link_order(request, item):
+    from app.routers import pds_purchase_orders as orders
+    from app.services import pds_operations_settings, pds_quickbooks_purchase_orders
+    ref = (item.get("po_number") or "").strip().casefold()
+    if not ref or getattr(request,"session",{}).get("active_platform") != "pds":
+        return
+    if not pds_operations_settings.read(request)["rules"]["link_receipt_po"]:
+        return
+    path, _ = orders._paths(request, create=False)
+    matches = [po for po in orders._read(path, []) if str(po.get("po_number","")).strip().casefold()==ref
+               and str(po.get("status","")).casefold() not in {"archived","cancelled","canceled","rejected"}]
+    if len(matches)!=1:
+        return
+    order=matches[0]
+    calendar=getattr(request.app.state,"calendar_store",None)
+    job=pds_quickbooks_purchase_orders._job(order,calendar.list_jobs()) if calendar else None
+    if job and any(item.get(k) and str(item[k]).strip().casefold()!=str(job.get(k,"")).strip().casefold() for k in ("job_number","customer")):
+        return
+    if (order.get("job_id") or order.get("work_order") or order.get("work_order_number")) and not job:
+        return
+    item.update(po_id=order["id"],po_number=order["po_number"])
+    if job:
+        item["job_id"]=job["id"]
+        if request.state.auth_role in ("office","office_admin") or item.get("job_number"):
+            item.update(job_number=job.get("job_number",""),customer=job.get("customer",""))
+
+
+def allocations(item):
+    if item.get("deleted_at") or item.get("document_type","Receipt")!="Receipt":
+        return
+    total=expenses.cents(item.get("amount") or 0)
+    lines=item.get("expense_lines") or []
+    for line in lines:
+        cents=expenses.cents(line["amount"])
+        total-=cents
+        yield line["description"],line.get("category") or item.get("category","Other"),cents
+    if total or not lines:
+        yield ("Unallocated balance" if lines else "Receipt total"),item.get("category") or "Other",total
+
+
+def csv_text(value):
+    text=str(value or "")
+    return "'"+text if text.lstrip().startswith(("=","+","-","@")) or text.startswith(("\r","\n","\t")) else text

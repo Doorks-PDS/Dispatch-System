@@ -50,6 +50,24 @@ class TimeOffStore:
             self._save(data)
         return results
 
+    @transactional
+    def set_sick_pto(self, item_id, hours, revision, actor):
+        from datetime import date
+        from fastapi import HTTPException
+        data=self._load()
+        row=next((r for r in data['items'] if r.get('id')==item_id and r.get('reason')=='sick' and (r.get('platform') or 'pds')=='pds'),None)
+        if not row:raise HTTPException(404,'Sick request unavailable.')
+        if row.get('updated_at','')!=revision or row.get('status') not in ('approved','pending'):
+            raise HTTPException(409,'The absence changed. Reopen payroll before saving.')
+        span=(date.fromisoformat(row.get('end_date') or row['start_date'])-date.fromisoformat(row['start_date'])).days+1
+        if hours<0 or hours>24*span:raise HTTPException(422,'PTO hours exceed the duration of this absence.')
+        old=row.get('pto_hours',0) if row.get('use_pto') else 0
+        if old!=hours:
+            row.update(pto_hours=hours,use_pto=bool(hours),updated_at=_now_iso())
+            row.setdefault('pto_history',[]).append(dict(previous=old,hours=hours,actor=actor,at=row['updated_at']))
+            self._save(data)
+        return {'ok':True}
+
     def _sick_entry(self, data, employee_id, name, start, end, actor, approved):
         status = "approved" if approved else "pending"
         for row in data["items"]:

@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime, timezone, timedelta
@@ -19,7 +20,7 @@ FACTORS = {"regular": Decimal(1), "ot": Decimal("1.5"), "dt": Decimal(2),
            "pto": Decimal(1), "holiday": Decimal(1)}
 LABELS = {"regular": "Regular", "ot": "OT", "dt": "Double time", "pto": "PTO", "holiday": "Holiday"}
 COUNTS = ("worked", *FACTORS, *(k + "_pay" for k in FACTORS), "gross", "accrued", "used",
-          "balance", "pto_shortfall", "salary_pay", "rollup", "approved", "pending", "unpriced", "review", "week_review", "meal_review")
+          "balance", "pto_shortfall", "salary_pay", "rollup", "approved", "pending", "unpriced", "review", "week_review", "meal_review", "sick_days", "reported_timecards")
 
 
 def number(value):
@@ -185,6 +186,14 @@ def person_report(name, cards, leave, rolls, data, start, end, today, *, office=
     for row in sorted(leave, key=lambda r: r.get("start_date", "")):
         first = str(row.get("start_date") or "")
         last = str(row.get("end_date") or first)
+        if row.get("reason")=="sick" and row.get("status") in {"approved","pending"} and first and last:
+            day=max(date.fromisoformat(start), date.fromisoformat(first))
+            through=min(date.fromisoformat(end),date.fromisoformat(last))
+            while day<=through:
+                days[day.isoformat()].setdefault("sick",[]).append({
+                    "id":row.get("id"),"revision":row.get("updated_at",""),"status":row["status"],"start":first,"end":last,
+                    "requested_pto":number(row.get("pto_hours")) if row.get("use_pto") else ZERO})
+                day+=timedelta(days=1)
         if not first or first > end or row.get("status") != "approved" or not row.get("use_pto"):
             continue
         hours = number(row.get("pto_hours") or row.get("hours"))
@@ -219,6 +228,7 @@ def person_report(name, cards, leave, rolls, data, start, end, today, *, office=
         if salaried_day:
             rate = None
         prior_hours = dict.fromkeys(FACTORS, ZERO)
+        premium = ZERO
         for card in row["cards"]:
             duration, invalid = work_hours(card)
             recorded_dt = number(card.get("double_time_hours") or card.get("dt_hours"))
@@ -230,6 +240,12 @@ def person_report(name, cards, leave, rolls, data, start, end, today, *, office=
             base_so_far = max(ZERO, rounded(worked) - dt)
             cumulative = dict(regular=min(Decimal(8), base_so_far), ot=max(ZERO, base_so_far - 8),
                               dt=dt, pto=pto, holiday=holiday)
+            daily_regular = cumulative["regular"]
+            newly_regular = max(ZERO,daily_regular - (prior_hours["regular"] + premium))
+            if card.get("pay_basis")=="overtime":
+                premium += newly_regular
+            cumulative["regular"] -= premium
+            cumulative["ot"] += premium
             lines = {}
             for k, factor in FACTORS.items():
                 hours = cumulative[k] - prior_hours[k]
@@ -245,8 +261,18 @@ def person_report(name, cards, leave, rolls, data, start, end, today, *, office=
         worked = rounded(worked)
         base = max(ZERO, worked - dt)
         pto += sum((x["hours"] for x in row["leave"]), ZERO)
-        row.update(date=day, rate=rate, salaried=salaried_day, jobs=list((jobs or {}).get(day, {}).values()), worked=worked, regular=min(Decimal(8), base),
-                   ot=max(ZERO, base - 8) + row.get("ot_adjustment", ZERO), dt=dt, pto=pto, holiday=holiday)
+        row.update(date=day, rate=rate, salaried=salaried_day, jobs=list((jobs or {}).get(day, {}).values()), worked=worked, regular=min(Decimal(8), base)-premium,
+                   ot=max(ZERO, base - 8) + premium + row.get("ot_adjustment", ZERO), dt=dt, pto=pto, holiday=holiday)
+        if not row.get("sick"):
+            for c in row["cards"]:
+                if c.get("start_time") or c.get("end_time"):
+                    continue
+                if c.get("is_sick") or re.fullmatch(r"(?:i(?:['’]m| am) )?(?:out sick|sick day)[.!]?", str(c.get("notes") or "").strip(),re.I):
+                    row["sick"]=[dict(id=c.get("id"),source="timecard",status="approved" if c.get("supervisor_approved") else "pending",
+                                      start=day,end=day,requested_pto=number(c.get("pto_hours")) if c.get("use_pto") else ZERO)]
+                    break
+        row["sick_days"]=int(bool(row.get("sick")))
+        row["reported_timecards"] = len(row["cards"]) or row["sick_days"]
         row["meal_note"] = next((c["meal_note"] for c in row["cards"] if c.get("meal_note")), "")
         row["meal_review"] = int(any(c.get("meal_review") for c in row["cards"]))
         row["unpriced"] = int(not salaried_day and rate is None and any(row[k] for k in FACTORS))
@@ -335,7 +361,11 @@ def report(request, start, end):
             cards[name].append(card)
     for row in state.timeoff_store.list_items(status="approved", calendar_range=("1900-01-01", end)):
         name = owner(row)
-        if name and row.get("use_pto") and (row.get("platform") or "pds") == "pds":
+        if name and (row.get("use_pto") or row.get("reason")=="sick") and (row.get("platform") or "pds") == "pds":
+            leave[name].append(row)
+    for row in state.timeoff_store.list_items(status="pending",calendar_range=(start,end)):
+        name=owner(row)
+        if name and row.get("status")=="pending" and row.get("reason")=="sick" and (row.get("platform") or "pds")=="pds":
             leave[name].append(row)
     for job in state.calendar_store.report_jobs():
         if (job.get("platform") or "pds") != "pds":
@@ -397,11 +427,18 @@ def export(result, employee=None):
                                                         "second_meal_start","second_meal_end","meal_note","id","approval","notes")),
                          person["opening"] if person else "", person["accrual"] if person else ""])
     for p in people:
+        for day in p["days"]:
+            for sick in day.get("sick",[]):
+                write("Out sick",p["name"],{},day["date"],source={"id":sick["id"],"approval":sick["status"],
+                      "notes":f'{sick["requested_pto"]} PTO hours requested for {sick["start"]} through {sick["end"]}'})
         if employee is not None:
             for day in p["days"]:
                 write("Day", p["name"], day, day["date"], day["rate"])
                 for card in day["cards"]:
-                    write("Timecard", p["name"], {}, day["date"], source={**card, "approval":
+                    notes=card.get("notes") or ""
+                    if card.get("pay_basis")=="overtime":
+                        notes=" · ".join(filter(None,(notes,"Shift rate: time and a half")))
+                    write("Timecard", p["name"], {}, day["date"], source={**card, "notes":notes, "approval":
                           "Approved" if card.get("supervisor_approved") else "Pending"})
             for period in p.get("salary_periods", []):
                 write("Salary", p["name"], {"salary_pay": period["pay"], "gross": period["pay"]}, period["start"],

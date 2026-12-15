@@ -165,6 +165,8 @@ def normalized(row, source, kind, index, known_people):
         issue('invalid_amount', 'Amount is missing or invalid; excluded from totals.')
     if not when:
         issue('undated', 'Transaction date is missing or invalid; no upload date is substituted.')
+    if row.get('atlas_ticket_id') and text(row.get('category')) in ('', 'Uncategorized'):
+        issue('missing_category', 'Choose an expense category.')
     identifier = text(row.get('person_id'), 200) or 'unassigned'
     if identifier == 'unassigned':
         issue('unassigned', 'Person is unassigned.')

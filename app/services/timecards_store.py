@@ -58,6 +58,29 @@ class TimeCardsStore:
         items = _read_json(self.path, {"items": []})["items"]
         return next((row for row in items if row.get("id") == item_id), None)
 
+    @transactional
+    def set_pay_basis(self, item_id, basis, expected, actor, approved=None):
+        from fastapi import HTTPException
+        data=_read_json(self.path, {"items":[]})
+        card=next((c for c in data["items"] if c.get("id")==item_id and (c.get("platform") or "pds")=="pds"),None)
+        if not card:raise HTTPException(404,"Timecard unavailable")
+        if expected != str(card.get("pay_basis_version",""))+"|"+str(card.get("updated_at","")):
+            raise HTTPException(409,"Timecard changed. Reopen the payroll detail.")
+        old=card.get("pay_basis","standard")
+        approval_changed=approved is not None and bool(card.get("supervisor_approved"))!=approved
+        if approval_changed:
+            from app.routers.timecards import validate_second_meal
+            validate_second_meal(card)
+        if old!=basis or approval_changed:
+            at=_now_iso()
+            card.update(pay_basis=basis,pay_basis_version=uuid.uuid4().hex,updated_at=at)
+            if old!=basis:
+                card.setdefault("pay_basis_history",[]).append(dict(previous=old,value=basis,at=at,actor=actor["id"]))
+            if approval_changed:
+                card.update(supervisor_approved=approved,supervisor_approved_at=at if approved else "")
+            _write_json(self.path,data)
+        return {"ok":True}
+
     def payroll_items(self):
         self._ensure()
         return json.loads(self.path.read_text(encoding="utf-8"))["items"]

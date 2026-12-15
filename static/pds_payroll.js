@@ -4,11 +4,11 @@
   const money = value => Number(value).toLocaleString('en-US', {style:'currency', currency:'USD'});
   const hours = value => Number(value || 0).toLocaleString('en-US', {maximumFractionDigits:2}) + ' h';
   const factors = {regular:1, ot:1.5, dt:2, pto:1, holiday:1};
-  const labels = {timecards:'Timecards', gross:'Est. gross pay', worked:'Hours worked', regular:'Regular', ot:'Overtime', dt:'Double time', holiday:'Holiday',
+  const labels = {sick_days:'Sick days',timecards:'Timecards', gross:'Est. gross pay', worked:'Hours worked', regular:'Regular', ot:'Overtime', dt:'Double time', holiday:'Holiday',
     pto:'Paid PTO', accrued:'PTO earned', used:'PTO used', balance:'Available PTO', rollup:'Roll Up', pending:'Awaiting approval', approved:'Approved cards', review:'Timecard hours to check', meal_review:'Meal reviews'};
   const isBank = key => ['balance','accrued','used'].includes(key);
-  const format = (key,t) => key === 'timecards' ? String(Number(t.approved)+Number(t.pending)) : key === 'gross' ? (Number(t.unpriced) ? 'Wage needed' : money(t.gross)) :
-    (['approved','pending','review','meal_review'].includes(key) ? String(t[key]) : hours(t[key]));
+  const format = (key,t) => key === 'timecards' ? String(t.reported_timecards ?? (Number(t.approved)+Number(t.pending))) : key === 'gross' ? (Number(t.unpriced) ? 'Wage needed' : money(t.gross)) :
+    (['approved','pending','review','meal_review','sick_days'].includes(key) ? String(t[key]) : hours(t[key]));
   const shortDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
   const elem = (tag, text, cls) => {
     const el = document.createElement(tag);
@@ -169,6 +169,7 @@
           if(isBank(key) || key==='pto')tabs.append(button('Set opening balance',()=>editSetting(person,'opening_balance',render)),button('Edit accrual',()=>editSetting(person,'accrual',render)),
             button('Adjust PTO',()=>editSetting(person,'pto_adjustment',render)));
           if(key==='ot')tabs.append(button('Adjust OT',()=>editSetting(person,'ot_adjustment',render)));
+          if(Number(person.totals.sick_days) && key!=='sick_days')tabs.append(button('Sick days · '+person.totals.sick_days,()=>personal(person,'sick_days')));
           panel.append(tabs);
           if(isBank(key)) {
             const bank=person.pto_bank_detail;
@@ -212,13 +213,26 @@
           if(key==='ot' && Number(person.legacy_ot))panel.append(line('Undated OT adjustment · excluded from gross',hours(person.legacy_ot)));
           let shown=0;
           for(const day of [...person.days].reverse()){
-            if(key==='gross' && day.salaried)continue;
-            if(key==='timecards' ? !day.cards.length : key!=='gross' && !Number(day[key]) && !(key==='worked' && day.review))continue;
+            const showAbsence=day.sick?.length && ['gross','timecards','sick_days'].includes(key);
+            if(!showAbsence && (key==='gross' && day.salaried || (key==='timecards' ? !day.cards.length : key!=='gross' && !Number(day[key]) && !(key==='worked' && day.review))))continue;
             shown++;
             const section=elem('section',null,'pay-day'), head=elem('div',null,'pay-day-head');
             head.append(elem('h4',shortDate(day.date)));
             if(key==='gross')head.append(elem('strong',day.unpriced?'Wage needed':money(day.gross)));
             section.append(head);
+            for(const s of day.sick||[]){section.append(line('Out sick · '+s.status,s.requested_pto?hours(s.requested_pto)+' PTO requested for '+shortDate(s.start)+(s.end!==s.start?' – '+shortDate(s.end):''):'No PTO'));
+              if(s.source!=='timecard' && ['timecards','sick_days'].includes(key)){
+                const edit=elem('details');edit.append(elem('summary','Edit PTO for this absence'));
+                const {wrap,input}=inputField('Total PTO hours for this absence','number',Number(s.requested_pto));input.min='0';input.step='0.25';
+                edit.append(wrap,button('Save PTO',async()=>{
+                  if(!input.reportValidity() || input.value==='')return;
+                  edit.inert=true;
+                  try{await api(base+'/sick/'+encodeURIComponent(s.id)+'/pto',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({hours:Number(input.value),revision:s.revision})});await refresh();render();}
+                  catch(error){alert(error.message);}finally{edit.inert=false;}
+                }));section.append(edit);
+              }
+            }
+
             for(const [category,mult] of Object.entries(factors)){
               if(key!=='gross' || !Number(day[category]))continue;
               const rate=day.rate==null?'Wage needed':money(day.rate)+(mult!==1?' × '+mult:'')+' = '+money(day[category+'_pay']);
@@ -251,10 +265,22 @@
               if(c.hours_issue)row.append(elem('span',c.hours_issue,'pay-warning'));
               if(c.notes)row.append(elem('span',c.notes));
               const controls=elem('div',null,'pay-actions');controls.append(button('Open timecard',()=>editCard(c,async()=>{await refresh();render();})));
-              const approve=button(c.supervisor_approved?'Reopen':'Approve',async()=>{
-                approve.disabled=true;
-                try{await saveCard(c);await refresh();render();}catch(e){approve.disabled=false;alert(e.message);}
-              });
+              const pay=elem('select'),weekend=[0,6].includes(new Date(day.date+'T12:00:00').getDay());
+              pay.setAttribute('aria-label','Shift pay basis');
+              pay.add(new Option('Standard daily calculation','standard'));
+              pay.add(new Option('Time and a half','overtime'));
+              pay.value=c.pay_basis||'standard';
+              const saveRate=async approved=>{
+                controls.inert=true;
+                try{
+                  await api(base+'/timecards/'+encodeURIComponent(c.id)+'/pay-basis',{method:'PUT',headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({basis:pay.value,revision:(c.pay_basis_version||'')+'|'+(c.updated_at||''),approved})});
+                  await refresh();render();
+                }catch(error){alert(error.message);}finally{controls.inert=false;}
+              };
+              const approve=button(c.supervisor_approved?'Reopen':'Approve',()=>saveRate(!c.supervisor_approved));
+              const payLabel=elem('label',weekend?'Weekend rate review ':'Shift rate ');payLabel.append(pay);
+              controls.append(payLabel,button('Save rate',()=>saveRate()));
               controls.append(approve);row.append(controls);section.append(row);
             }
             if(key!=='gross' && day.jobs?.length){
@@ -316,7 +342,10 @@
           card.onclick=event=>{if(!event.target.closest('button,a,input,select'))name.click();};
           const salary=p.pay_basis==='salary';
           const rate=salary?'Salary · '+money(p.salary_rate)+'/half-month':p.rate==null?'Set wage':money(p.rate)+'/h';
-          heading.append(name,button(rate,()=>editSetting(p,salary?'salary':'wage',()=>{}),'pay-rate'));
+          const weekendCards=p.days.reduce((count,day)=>count+([0,6].includes(new Date(day.date+'T12:00:00').getDay())?day.cards.filter(c=>!c.supervisor_approved && Number(c.pay_detail?.worked_minutes)).length:0),0);
+          heading.append(name);
+          if(weekendCards)heading.append(button('Review weekend rate · '+weekendCards,()=>personal(p,'pending'),'pay-rate'));
+          heading.append(button(rate,()=>editSetting(p,salary?'salary':'wage',()=>{}),'pay-rate'));
           card.append(heading,button('Opening PTO · '+(p.pto_bank_detail.opening_recorded?hours(p.opening):'unset')+' · '+(p.pto_bank_detail.opening_date?shortDate(p.pto_bank_detail.opening_date):'date needed'),()=>personal(p,'balance'),'pay-rate'));const blocks=elem('div',null,'pay-tiles');
           const keys=salary?['gross','accrued','used','balance']:['gross','regular','ot','dt','holiday','pto','accrued','used','balance','rollup','approved','pending'];
           if(salary && (p.totals.approved || p.totals.pending))keys.push('approved','pending');

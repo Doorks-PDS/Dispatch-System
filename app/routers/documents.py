@@ -487,7 +487,9 @@ def _proposal_paragraph(sentences):
 def proposal_from_intake(scope):
     """Separate a customer's requested work from greetings, scheduling and signatures."""
     result = []
-    for line in scope.splitlines():
+    from app.services.pds_inquiry_reading import email_request_text
+    from app.services.pds_dispatch_scope import concise_scope
+    for line in concise_scope(email_request_text(scope)).splitlines():
         line = line.strip()
         if re.match(r'(?i)^(?:thank(?:s| you)|best regards|sent from|from:|confidentiality)\s*[,!.:]?\s*$',line):
             break
@@ -506,6 +508,15 @@ def proposal_from_intake(scope):
             if fault:
                 opening=fault[1][:1].lower()+fault[1][1:]
                 sentence=f'Inspect the {opening} to determine why it is {fault[2]}{fault[3]}' if fault[2].lower().startswith('not ') else f'Inspect the {opening}, which the customer reports {fault[2]}{fault[3]}'
+            if re.search(r'https?://', sentence, re.I) or re.match(
+                r"(?i)^(?:good (?:morning|afternoon)|hope you|i hope|following up|just checking|"
+                r"can (?:we|you) (?:schedule|come)|please (?:schedule|confirm receipt)|"
+                r"(?:we|i) (?:are|am) available|(?:nte|priority|completion date|service location)\s*:)", sentence
+            ):
+                continue
+            sentence = re.sub(r'(?i)^(?:we(?:\x27re| are) looking (?:for (?:a quote|an estimate) )?to|we would like (?:you )?to)\s+', '', sentence)
+            if result and sentence.rstrip(".?!").casefold() == result[-1].rstrip(".").casefold():
+                continue
             if sentence:
                 result.append(sentence[:1].upper()+sentence[1:].rstrip('.?!')+'.')
     return '\n'.join(result)

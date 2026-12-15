@@ -209,9 +209,11 @@ def _public(row):
             'transport':row.get('transport'),'delivery_status':row.get('delivery_status'),
             'provider_message_id':row.get('provider_message_id')}
 
-def propose(request, platform, record_id, selected=(), *, resend_of=""):
+def propose(request, platform, record_id, selected=(), *, resend_of="", expected_fingerprint=""):
     snap = _snapshot(request, platform, record_id, selected)
     fp = _fingerprint(snap)
+    if expected_fingerprint and expected_fingerprint!=fp:
+        raise HTTPException(409,"Supplier order changed. Review the current order before sending.")
     path = _path(request, platform)
     with _LOCK, file_transaction(path):
         rows = _read(path)

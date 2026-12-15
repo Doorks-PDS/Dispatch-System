@@ -37,7 +37,7 @@ def check(base, chrome, _):
             expect(case.get_by_role('button', name='Review suggested reply')).to_be_visible()
             assert case.evaluate('el => el.scrollWidth <= el.clientWidth+1')
             page.once('dialog', lambda dialog: dialog.accept())
-            case.get_by_role('button', name='Retract filing').click()
+            case.get_by_role('button', name='Revoke filing').click()
             expect(case).to_contain_text('Returned to review')
             case.locator('summary', has_text='Original email').click()
             expect(case.locator('pre')).to_contain_text(ref)

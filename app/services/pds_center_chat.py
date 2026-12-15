@@ -15,6 +15,7 @@ from app.services.moses_workspaces import inbox_question
 CENTER = re.compile(r"\b(?:moses cent(?:er|re)|moses inbox|inquir(?:y|ies)|inbox)\b", re.I)
 RESUME = re.compile(r"^(?:go back to|resume|return to|back to) (?:the |that |my )?(?:moses |last |previous )?(?:inquiry|inbox conversation|inbox ticket)[.!?]*$",re.I)
 ACTIONS = {
+    "reviewed": (r"(?:mark (?:this|that|it)(?: one| message| email)? (?:as )?reviewed|archive (?:this|that)(?: one| message| email)?)", "Resolve"),
     "assign": (r"assign (?:this|that|the selected)(?: inquiry| message| one)? to me", "Save review"),
     "route": (r"approve (?:the |its |this )?(?:suggested )?routing", "Approve routing"),
     "reply": (r"(?:(?:prepare|draft) (?:a |the )?(?:quick )?reply|quick reply)(?: (?:for|to) (?:this|that|the selected)(?: inquiry| message| one)?)?", "Draft reply"),
@@ -241,11 +242,13 @@ def handle(request,payload):
         if follow and not options:
             return {"workspace":"pds","answer":"Which inquiry? Ask me to search Moses Center for its subject, customer or PO.","read_only":True}
         with center.database(request) as db:
-            center.prepare_existing_inquiries(db)
+            center.prepare_existing_inquiries(db,request)
             if follow:
                 index=state.get("selected")
                 if choice:
                     index=office_conversation.selection(choice[1],index,len(options))
+                if index is None and len(options)==1:
+                    index=0
                 if index is None or not 0 <= index < len(options):
                     return {"workspace":"pds","read_only":True,"answer":"Choose an inquiry from the results first. For example, say “open the first inquiry”."}
                 ref=options[index]
@@ -327,7 +330,7 @@ def handle(request,payload):
                         row=center.review(request,row["id"],center.Decision(**{**row,**fields,"action":decision}))
                         row=center.read_case(request,row)
                         result=detail(row)
-                        result["answer"]={"Save review":"Inquiry updated.","Approve routing":"Routing approved.",
+                        result["answer"]={"Resolve":"Moved to Reviewed.","Save review":"Inquiry updated.","Approve routing":"Routing approved.",
                                           "Draft reply":"Reply draft ready in My replies. Review it before sending."}[decision]+"\n"+result["answer"]
                         changed=True
                     except HTTPException as exc:

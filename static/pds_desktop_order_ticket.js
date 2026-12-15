@@ -13,6 +13,10 @@ window.pdsDesktopOrderTicket=function(card,order,info,money,review,expanded=fals
     if(order.id!==qb.id)box.append(node('p','Doorks PO '+order.po_number+' · '+order.status+' · '+money(order.total)));
     for(const update of order.shipping_updates||[]){
       box.append(node('strong',update.subject),node('p',[update.carrier,update.tracking||'Tracking not provided'].filter(Boolean).join(' · ')));
+      if(update.packing_slip_id){
+        const link=node('a','View packing slip');link.href='/receipts/'+encodeURIComponent(update.packing_slip_id)+'/file';
+        link.target='_blank';link.rel='noopener';box.append(link);
+      }
     }
     box.append(node('h3','Order lines'));
     for(const [index,line] of (qb.lines||[]).entries()){

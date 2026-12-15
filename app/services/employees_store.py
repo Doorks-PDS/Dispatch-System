@@ -117,6 +117,8 @@ class EmployeesStore:
             "password": str(payload.get("password") or "").strip(),
         }
 
+        if payload.get("staff_intake_id"):
+            item.update({k:payload[k] for k in ("staff_intake_id","login_user_id","intake_owner","username")})
         items.append(item)
         data["items"] = items
         self._save(data)
@@ -149,6 +151,10 @@ class EmployeesStore:
         if "password" in payload:
             item["password"] = str(payload.get("password") or "").strip()
 
+        if "intake_complete" in payload:
+            item["intake_complete"]=bool(payload["intake_complete"])
+        if "crew_revisions" in payload:
+            item["crew_revisions"]=payload["crew_revisions"]
         if "scheduling_profile" in payload:
             profile = payload["scheduling_profile"]
             if not isinstance(profile, dict):

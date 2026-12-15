@@ -1,0 +1,54 @@
+diff --git a/static/app.js b/static/app.js
+index 0000000..0000001 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -21890,10 +21890,10 @@
+         delete tr.dataset.priceSupplier;
+       }
+     }
+-    supplierSearch.oninput=()=>{
++    const syncSupplier=(selected=null)=>{
+       const name=supplierSearch.value.trim();
+       const previous=suppliers.find(x=>x.id===supplierSelect.value);
+-      const supplier=suppliers.find(x=>String(x.name||'').toLowerCase()===name.toLowerCase());
++      const supplier=selected||suppliers.find(x=>String(x.name||'').toLowerCase()===name.toLowerCase());
+       supplierSelect.value=supplier?.id||'';
+       if(supplier){
+         form.elements.vendor.value=supplier.name;form.elements.vendor_address.value=supplierAddress(supplier);
+@@ -21903,6 +21903,27 @@
+       }
+       if(isPds){for(const line of q('upoLines').children)checkLineSupplier(line);total();}
+     };
++    let supplierPicker;
++    if(isPds){
++      supplierSearch.removeAttribute('list');
++      supplierSearch.setAttribute('aria-label','Supplier');
++      supplierSearch.autocomplete='off';
++      const picker=document.createElement('div'),list=document.createElement('div');
++      picker.className='upo-supplier-picker';
++      supplierSearch.before(picker);picker.append(supplierSearch,list);
++      supplierPicker=window.PdsBusinessMail.searchableList(supplierSearch,list,{
++        choices:()=>suppliers.filter(s=>s.name && !s.deactivated_at).map(s=>({
++          label:s.name,search:supplierAddress(s),record:s
++        })),
++        query:()=>supplierSearch.value,
++        choose:choice=>{supplierSearch.value=choice.record.name;syncSupplier(choice.record);},
++        edit:()=>syncSupplier(),
++        hasSelection:()=>Boolean(supplierSelect.value)
++      });
++      supplierSearch.addEventListener('input',()=>{
++        if(document.activeElement!==supplierSearch)supplierPicker.close();
++      });
++    }else supplierSearch.oninput=()=>syncSupplier();
+     form.elements.vendor.addEventListener('input',()=>{supplierSelect.value='';const supplier=suppliers.find(x=>String(x.name||'').toLowerCase()===form.elements.vendor.value.trim().toLowerCase());if(supplier)form.elements.vendor_address.value=supplier.address||supplier.business_address||supplier.mailing_address||supplier.street_address||[supplier.address_line1,supplier.address_line2,[supplier.city,supplier.state,supplier.zip||supplier.postal_code].filter(Boolean).join(', ')].filter(Boolean).join('\n')||'';});
+     const customerSearch=document.createElement('input');customerSearch.type='search';customerSearch.className='input';customerSearch.placeholder='Type to find a saved customer…';customerSearch.setAttribute('list','upoCustomerOptions');
+     const customerOptions=document.createElement('datalist');customerOptions.id='upoCustomerOptions';
+@@ -22336,7 +22357,7 @@
+       if(ticket){ticket.refresh();if(!purchaseOrderBelongsToJob(saved,ticket.job)){ticket.close();return;}}
+       await reload();if(platform==='sdc'&&sdcTicket?.reopen){await sdcTicket.reopen();return;}const found=orders.find(x=>x.id===saved.id)||saved;show(found);if(isPds)offerSavedHandoff('supplier_po',saved.po_number);
+     }catch(e){msg.textContent=mosesSaveSubmitted?'Save outcome needs review: '+(e.message||e)+'. Check Saved Purchase Orders or Moses Saved work before retrying; this draft cannot issue a second PO.':'Could not save PO: '+(e.message||e);}finally{button.disabled=false;}};
+-    try{const result=await mosesPOFetch(supplierEndpoint);suppliers=(result.items||[]).filter(x=>platform!=='doorks'||!String(x.vendor_type||x.type||x.category||'').trim()||/supplier|distributor|material|manufacturer/i.test(String(x.vendor_type||x.type||x.category||'')));for(const supplier of suppliers){const option=document.createElement('option');option.value=supplier.id;option.textContent=supplier.name||'Unnamed';supplierSelect.append(option);const suggestion=document.createElement('option');suggestion.value=supplier.name||'';supplierOptions.append(suggestion);}}catch(e){console.warn('Supplier lookup unavailable',e);}
++    try{const result=await mosesPOFetch(supplierEndpoint);suppliers=(result.items||[]).filter(x=>platform!=='doorks'||!String(x.vendor_type||x.type||x.category||'').trim()||/supplier|distributor|material|manufacturer/i.test(String(x.vendor_type||x.type||x.category||'')));for(const supplier of suppliers){const option=document.createElement('option');option.value=supplier.id;option.textContent=supplier.name||'Unnamed';supplierSelect.append(option);const suggestion=document.createElement('option');suggestion.value=supplier.name||'';supplierOptions.append(suggestion);}supplierPicker?.refresh();}catch(e){console.warn('Supplier lookup unavailable',e);}
+     if(!mosesPOScopeValid())return;
+     if(!ticket || openNew){
+       if(canManagePO && ((isPds&&window.__pdsJobPODraft)||openNew))edit(null);

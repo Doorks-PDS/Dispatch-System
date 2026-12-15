@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from app.services import pds_receipt_register as register
 import mimetypes
 import re
 import uuid
@@ -85,6 +86,8 @@ async def create_receipt(
     x_api_key: Optional[str] = Header(default=None),
 ):
     _require(request, x_api_key)
+    if getattr(request.state,"auth_user",None) and getattr(request,"session",{}).get("active_platform","pds")!="pds":
+        raise HTTPException(403,"Select the PDS workspace to file a field receipt.")
     if document_type not in {"Receipt", "Packing Slip"}:
         raise HTTPException(400, "Choose Receipt or Packing Slip")
     if not date.strip() or not vendor.strip() or not employee.strip() or amount < 0:
@@ -95,6 +98,8 @@ async def create_receipt(
     user = getattr(request.state, "auth_user", None) or {}
     if role in {"tech", "lead", "hybrid"}:
         employee = str(user.get("name") or user.get("username") or "")
+    if document_type == "Packing Slip":
+        amount = 0
     expenses.cents(amount)
     details = expenses.lines(expense_lines, amount) if document_type == "Receipt" else []
     original = Path(file.filename or "receipt").name
@@ -119,12 +124,25 @@ async def create_receipt(
         "uploaded_by_id": str(user.get('id') or ''),
         "authorization_status": "Pending Authorization",
     }
+    request_id = getattr(request,"headers",{}).get("X-Receipt-Request","")
+    if request_id:
+        try:
+            request_id=str(uuid.UUID(request_id))
+        except ValueError:
+            raise HTTPException(422,"Invalid upload request ID.")
+        record.update(upload_fingerprint=register.fingerprint(record,data),upload_request_id=request_id)
     with write_guard(request), _lock:
+        items = _load(index)
+        prior = next((r for r in items if request_id and r.get("upload_request_id")==request_id and r.get("uploaded_by_id")==record["uploaded_by_id"]),None)
+        if prior:
+            if prior.get("deleted_at") or prior.get("upload_fingerprint")!=record["upload_fingerprint"]:
+                raise HTTPException(409,"This upload request has different details. Reopen the document.")
+            return {"ok":True,"item":prior}
+        register.link_order(request,record)
         validate_references(request,record)
         target = base / filename
         target.write_bytes(data)
         try:
-            items = _load(index)
             items.append(record)
             tmp = index.with_suffix(".tmp")
             tmp.write_text(json.dumps(items, indent=2), encoding="utf-8")
@@ -153,20 +171,81 @@ def _categories_path(request: Request):
     return base / "categories.json"
 
 
+def _category_versions(request):
+    path = _categories_path(request)
+    raw = json.loads(path.read_text()) if path.exists() else DEFAULT_CATEGORIES
+    if isinstance(raw, dict) and raw.get("versions"):
+        return raw["versions"]
+    if not isinstance(raw, list):
+        raise ValueError("Unreadable receipt category settings")
+    return [dict(revision=0, actor="Original categories", saved_at="", items=raw)]
+
+
+def save_categories(request, items, expected=None, restore=None):
+    from app.services.file_transaction import file_transaction, atomic_write_text
+    path = _categories_path(request)
+    with file_transaction(path):
+        history = _category_versions(request)
+        current = history[-1]
+        if expected is not None and expected != current["revision"]:
+            raise HTTPException(409, "Expense categories changed. Reopen the current list.")
+        if restore is not None:
+            items = _category_version(request,restore)["items"]
+        if items != current["items"] or restore is not None:
+            actor = request.state.auth_user
+            current = dict(revision=current["revision"] + 1, items=items, actor=actor.get("name") or actor["id"],
+                           saved_at=datetime.now(timezone.utc).isoformat(), restored_from=restore)
+            atomic_write_text(path, json.dumps({"versions":[*history,current]}))
+    return {"ok":True,"items":current["items"],"revision":current["revision"]}
+
+
+def _category_version(request, number):
+    for row in _category_versions(request):
+        if row["revision"]==number:
+            return row
+    raise HTTPException(404,"Category version unavailable.")
+
+
+def _category_admin(request):
+    from app.routers.pds_scheduling import _admin
+    from app.routers.accounting import require_office
+    _admin(request)
+    require_office(request,None)
+
+
 @router.get("/categories")
 def get_categories(request: Request, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
-    path = _categories_path(request)
-    if not path.exists():
-        return {"ok": True, "items": DEFAULT_CATEGORIES}
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return {"ok": True, "items": data if isinstance(data, list) else DEFAULT_CATEGORIES}
+    current = _category_versions(request)[-1]
+    return {"ok":True,"items":current["items"],"revision":current["revision"]}
+
+
+@router.get("/categories/history")
+def category_history(request:Request):
+    _category_admin(request)
+    return {"items":[{k:v for k,v in row.items() if k!="items"} for row in reversed(_category_versions(request))]}
+
+
+@router.get("/categories/history/{number}")
+def past_categories(request:Request,number:int):
+    _category_admin(request)
+    return {"data":{"categories":_category_version(request,number)["items"]}}
+
+
+from app.routers.pds_scheduling import Revert as SettingsRevert
+
+
+@router.post("/categories/revert")
+def revert_categories(request:Request,payload:SettingsRevert):
+    _category_admin(request)
+    return save_categories(request,None,payload.revision,payload.restore)
 
 
 @router.put("/categories")
 async def update_categories(request: Request, x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
-    _office_only(request)
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
     from app.routers.accounting import require_office
     require_office(request, x_api_key)
     body = await request.json()
@@ -176,11 +255,7 @@ async def update_categories(request: Request, x_api_key: Optional[str] = Header(
     items = list(dict.fromkeys(str(x).strip()[:100] for x in values if str(x).strip()))
     if not items:
         raise HTTPException(400, "At least one category is required")
-    path = _categories_path(request)
-    from app.services.file_transaction import file_transaction, atomic_write_text
-    with file_transaction(path):
-        atomic_write_text(path, json.dumps(items, indent=2))
-    return {"ok": True, "items": items}
+    return save_categories(request,items,body.get("revision"))
 
 
 @router.post("/{receipt_id}/authorize")
@@ -274,6 +349,14 @@ async def edit_receipt(request: Request, receipt_id: str, x_api_key: Optional[st
             if key in {"date", "employee", "vendor"} and not value:
                 raise HTTPException(400, f"{key} is required")
             item[key] = value
+        if item.get("document_type","Receipt") not in {"Receipt","Packing Slip"}:
+            raise HTTPException(422,"Choose Receipt or Packing Slip.")
+        if item.get("document_type")=="Packing Slip":
+            item["amount"]=0
+        if any(item.get(k)!=original.get(k) for k in ("po_number","job_number","customer")):
+            item.pop("po_id",None)
+            item.pop("job_id",None)
+            register.link_order(request,item)
         expenses.cents(item["amount"])
         details = expenses.lines(details, item["amount"]) if item.get("document_type","Receipt") == "Receipt" else []
         changed_lines = details != item.get("expense_lines", [])
@@ -299,7 +382,7 @@ def export_receipts(request: Request, x_api_key: Optional[str] = Header(default=
     from app.routers.accounting import require_office
     require_office(request, x_api_key)
     _, index = _paths(request)
-    fields = ["document_type", "job_number", "customer", "date", "employee", "vendor", "category", "amount", "card_last4", "receipt_number", "notes", "created_at", "updated_at", "authorization_status", "authorized_by", "authorized_at", "id"]
+    fields = ["document_type", "job_number", "customer", "date", "employee", "vendor", "category", "amount", "card_last4", "receipt_number", "notes", "created_at", "updated_at", "authorization_status", "authorized_by", "authorized_at", "id", "po_number","po_id","job_id","filename","stock_reference"]
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
     writer.writeheader()
@@ -308,6 +391,22 @@ def export_receipts(request: Request, x_api_key: Optional[str] = Header(default=
             continue
         writer.writerow({k: ("'" + str(item.get(k, "")) if str(item.get(k, "")).startswith(("=", "+", "-", "@")) and k != "amount" else item.get(k, "")) for k in fields})
     return Response(content=output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=doorks_receipts.csv"})
+
+
+@router.get("/expense-lines.csv")
+def export_expense_lines(request: Request, x_api_key: Optional[str] = Header(default=None)):
+    from app.routers.accounting import require_office
+    _require(request,x_api_key)
+    require_office(request,x_api_key)
+    _,index=_paths(request)
+    fields=["id","date","vendor","employee","receipt_number","po_number","job_id","job_number","customer","filename","authorization_status"]
+    output=io.StringIO()
+    writer=csv.writer(output)
+    writer.writerow([*fields,"description","category","allocated_amount"])
+    for item in _load(index):
+        for description,category,amount in register.allocations(item):
+            writer.writerow([*(register.csv_text(item.get(k)) for k in fields),register.csv_text(description),register.csv_text(category),f"{amount/100:.2f}"])
+    return Response(output.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=pds_expense_lines.csv","Cache-Control":"private, no-store"})
 
 
 @router.delete("/{receipt_id}")
@@ -501,6 +600,8 @@ def save_moses_receipt(request, details, original):
         items=_load(index)
         prior=next((r for r in items if r.get('moses_case')==details['moses_case']),None)
         if prior:
+            if details.get('document_type')=='Packing Slip' and any(prior.get(k)!=details.get(k) for k in ('source_file_id','linked_order_id','document_type')):
+                raise HTTPException(409,'Another packing slip or order was already filed for this message.')
             if prior.get('deleted_at'):
                 raise HTTPException(409,'This inquiry’s original receipt was removed. Check Accounting before filing again.')
             return prior
@@ -514,8 +615,9 @@ def save_moses_receipt(request, details, original):
             ref=norm(details['receipt_number'])
             if ref and norm(r.get('receipt_number')):return ref==norm(r['receipt_number'])
             return r.get('date')==details['date'] and (not r.get('card_last4') or not details['card_last4'] or r['card_last4']==details['card_last4'])
-        if any(same_purchase(r) for r in items):
+        if details.get('document_type','Receipt')=='Receipt' and any(same_purchase(r) for r in items):
             raise HTTPException(409,'A matching expense is already in Accounting. Review the existing receipt before filing.')
+        register.link_order(request,details)
         validate_references(request,details)
         rid=uuid.uuid4().hex
         name=Path(original[0]).name
@@ -529,6 +631,8 @@ def save_moses_receipt(request, details, original):
         except Exception:
             target.unlink(missing_ok=True)
             raise
+    if record.get('document_type')=='Packing Slip':
+        return record
     from app.routers.accounting import reconcile_saved_receipts
     try:
         with write_guard(request):

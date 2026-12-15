@@ -66,6 +66,27 @@ def topic(subject):
     return re.sub(r'^\s*(?:(?:re|fw|fwd)\s*:\s*)+', '', subject, flags=re.I).strip().casefold()
 
 
+def numbered_thread(db, row):
+    """Recover numbered, site-specific PO threads when a mail client strips references."""
+    from app.services.pds_intake_evidence import signed_copy, topic_fields
+    address,scope=topic_fields(row['subject'])
+    number=row.get('po_number')
+    if not (number and address and scope):return None
+    sender=parseaddr(row.get('original_sender') or row['sender'])[1].casefold()
+    if not sender:return None
+    office_copy=signed_copy(row['subject'],row.get('body',''),row['sender'])
+    candidates=db.execute("SELECT data FROM cases WHERE json_extract(data,'$.po_number')=? AND id!=?",(number,row['id']))
+    matches=set()
+    for raw, in candidates:
+        other=json.loads(raw)
+        if topic(other['subject'])!=topic(row['subject']) or other.get('state') in ('Trash','Denied'):continue
+        participant=parseaddr(other.get('original_sender') or other.get('sender',''))[1].casefold()
+        if not participant or participant.endswith('@prioritydoors.com'):continue
+        if office_copy or participant==sender:
+            matches.add((participant,other.get('thread_key') or other['id']))
+    return next(iter(matches))[1] if len(matches)==1 else None
+
+
 def assign(db, row):
     sender = parseaddr(row['sender'])[1].casefold()
     refs = row.get('mail_refs', [])
@@ -80,7 +101,10 @@ def assign(db, row):
             break
     else:
         # Sibling replies may both point to the same original outgoing email.
-        if refs:
+        recovered=numbered_thread(db,row)
+        if recovered:
+            thread=recovered
+        elif refs:
             thread = hashlib.sha256((sender+'\n'+refs[0]).encode()).hexdigest()
     for ref in [*refs, row.get('mail_id')]:
         if ref:
@@ -113,7 +137,7 @@ def timeline(req, db, selected):
         source=case_view(row)
         messages.append(dict(original_sender=source.get('original_sender',''), forwarded_by=source.get('forwarded_by',''),
                              pds_forward=source.get('pds_forward',False), moses_cc=row.get('moses_cc',False),
-                             direction='Received', sender=row['sender'], to=row.get('mail_to', []), subject=row['subject'],
+                             direction='Sent' if sender.endswith('@prioritydoors.com') and not source.get('forwarded_by') else 'Received', sender=row['sender'], to=row.get('mail_to', []), subject=row['subject'],
                              date=row.get('received_at') or row['created'], body=row['body'], files=row['files'], case_id=row['id']))
         owner, ident = str(row.get('reply_owner') or ''), row.get('reply_id') or ''
         if owner and re.fullmatch('[a-f0-9]{32}', ident):

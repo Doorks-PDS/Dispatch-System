@@ -196,8 +196,10 @@ def quickbooks_paid(request: Request, x_api_key: Optional[str] = Header(None)):
 
 @router.post('/expense-category')
 def add_expense_category(request: Request, payload: dict, x_api_key: Optional[str] = Header(None)):
-    from app.routers.receipts import _categories_path, get_categories
-    from app.services.file_transaction import file_transaction, atomic_write_text
+    from app.routers.receipts import _categories_path, get_categories, save_categories
+    from app.services.file_transaction import file_transaction
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
     require_office(request, x_api_key)
     value = payload.get('name')
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= 100:
@@ -213,13 +215,11 @@ def add_expense_category(request: Request, payload: dict, x_api_key: Optional[st
             if any(item != previous and item.casefold()==name.casefold() for item in items):
                 raise HTTPException(409, 'That category already exists.')
             items = [name if item==previous else item for item in items]
-            atomic_write_text(path, json.dumps(items, indent=2))
         elif name.casefold() not in {item.casefold() for item in items}:
             if len(items) >= 100:
                 raise HTTPException(422, 'The category list is full.')
             items = [*items, name]
-            atomic_write_text(path, json.dumps(items, indent=2))
-    return {'items': items}
+        return save_categories(request,items,payload.get('revision'))
 
 
 @router.get('/{kind}')

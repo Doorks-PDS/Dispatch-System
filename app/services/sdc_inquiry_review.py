@@ -57,7 +57,12 @@ def preview(request, row, omit_tracking=False):
     source = subject+'\n'+text
     matched = None
     evidence = ''
-    if row['kind'] in ('Supplier bill','Expense receipt','Statement'):
+    if (row['fields'].get('auto_filing') or {}).get('collection')=='receivables':
+        intent = 'Invoice correspondence'
+        reference = row['fields'].get('reference') or ''
+        wording = 'Thanks for the update on invoice '+reference+'. We’ve attached your message to the invoice.'
+        evidence = 'Matched SDC receivable · '+reference
+    elif row['kind'] in ('Supplier bill','Expense receipt','Statement'):
         intent = row['kind']
         doc = {'Supplier bill':'invoice','Expense receipt':'receipt','Statement':'statement'}[intent]
         reference = row['fields'].get('reference') or ''

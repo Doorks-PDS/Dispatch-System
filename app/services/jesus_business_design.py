@@ -11,6 +11,11 @@ PLAN = re.compile(r"\b(?:design|plan|map out|scope|structure|sketch|build|start|
                   r"\b(?:business software|software (?:for|to run)|(?:app|platform|system) (?:for|to run)|"
                   r"business (?:plan|setup|workflow)|(?:software|product|project|business|build) brief|"
                   r"(?:business|company) from scratch)\b", re.I|re.S)
+REPLICATE=re.compile(r"\b(?:replicate|copy|clone|adapt|base|model|recreate)\b.{0,110}\b(?:doorks|atlas business software|pds (?:platform|system|software|workflow))\b",re.I|re.S)
+REFERENCE=("Field service template. Intake links a customer and site to one job. Dispatch assigns crew and visit. "
+           "A recommendation creates quote work. Customer approval starts reviewed supplier ordering. Receiving tracks quantities before installation. "
+           "Completion feeds invoicing. Receipts and statements reconcile by source. Include admin-owned settings, preview, approvals and revision history. "
+           "Use independent customer records, staff, permissions, pricing, numbering and integration credentials for the new business.")
 EDIT = re.compile(r"^(?:(?:okay|yeah|and|also|please|let.s)[, ]+)*(?:add|include|remove|drop|replace|"
                   r"change|focus on|start with|actually|instead|make (?:it|the)|it (?:should|needs)|"
                   r"we (?:need|want)|our (?:team|staff|customers)|the first|first[, ]|skip|use)\b", re.I)
@@ -50,6 +55,8 @@ SUGGESTIONS = [
 def compose(brief):
     """Only the owner's project requirements enter the provider prompt."""
     inputs = "\n".join(f"{i}. {line}" for i,line in enumerate(brief["requirements"],1))
+    if brief.get("template"):
+        inputs+="\n"+REFERENCE
     checks = [check for pattern, check in BUILD_CHECKS if re.search(pattern, inputs, re.I)][:2]
     key = os.getenv("OPENAI_API_KEY","").strip()
     if key:
@@ -78,6 +85,8 @@ def compose(brief):
     operator = ""
     if any(re.search(r"\b(?:operator|assistant|butler|run the business|moses)\b",s,re.I) for s in brief["requirements"]):
         operator = "\n\n**Business assistant**\nGive it the selected workflow’s live queue and linked records. It should explain the next step, prepare it for the right employee, and recognize the saved receipt on a retry."
+    if brief.get("template"):
+        suggestion=REFERENCE
     return ("**Suggested first workflow**\n"+suggestion+"\n\n**Acceptance test**\nHave one person start the work "
             "and another finish it. "+(" ".join(checks) if checks else "Reopen it, correct a detail and retry the last step. Check the saved record for duplicates.")+operator)
 
@@ -139,7 +148,8 @@ def handle(request, payload):
             request.state.business_design = dict(brief,choosing=False)
             return result
     # Capture design requests; keep existing direct code-change commands and operational actions intact.
-    new = bool(PLAN.search(text)) and not re.match(r"^(?:how (?:do|can) i|what is|why)\b",text,re.I)
+    replica=bool(REPLICATE.search(text))
+    new = bool(PLAN.search(text) or replica) and not re.match(r"^(?:how (?:do|can) i|what is|why)\b",text,re.I)
     edit = bool(brief and (restated or EDIT.search(text))) and not re.match(r"^use project\b",text,re.I)
     if not new and not edit and brief.get("awaiting_workflow"):
         # A process description answers the last design question. Ordinary chat and tool commands still route normally.
@@ -162,6 +172,8 @@ def handle(request, payload):
     if edit:
         reversals.append(replaced)
     updated = {"requirements":reqs,"choosing":False,"reversals":reversals[-12:]}
+    if replica or (edit and brief.get("template")):
+        updated["template"]="Field service"
     updated["design"] = compose(updated)
     request.state.business_design = updated
     prefix = "I added your revision to the brief." if edit else "I started a business software brief."

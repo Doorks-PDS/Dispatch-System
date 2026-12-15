@@ -1770,7 +1770,7 @@ def assistant_release():
 
 
 @router.post('/pds/image-reading')
-def pds_image_reading(request: Request, question: str=Form(...,min_length=1,max_length=1200), photo: UploadFile=File(...)):
+def pds_image_reading(request: Request, question: str=Form(...,min_length=1,max_length=1200), photo: UploadFile=File(...), job_id: str=Form(default="", max_length=80)):
     from app.services import pds_technical_library as library
     from app.services.assistant_routes import controller
     from app.services.jesus_vision import read_image
@@ -1782,6 +1782,10 @@ def pds_image_reading(request: Request, question: str=Form(...,min_length=1,max_
                              "and 'Model: ...' for clearly visible values. Preserve the complete suffix. "
                              "Omit missing fields. If multiple variants or unclear model characters are visible, say uncertain.")
         return pds_part_chat.label(request, reading)
+    from app.services import pds_field_review as field
+    if re.search(r"\b(?:diagnos\w*|troubleshoot\w*|symptom|compare|broken|binding|problem|leak\w*|field notes|what.{0,15}wrong)\b",question,re.I):
+        forms=field.field_forms(field.ticket(request,job_id)) if isinstance(job_id,str) and job_id else []
+        return field.read(request,raw,question,forms[0] if len(forms)==1 else None)
     answer=read_image(raw, "Transcribe visible labels, receipt fields or display characters relevant to this question. "
                            "Mark uncertain readings. Do not diagnose, infer a part number or recommend repairs. Question: "+question)
     linked=[]
@@ -1849,6 +1853,9 @@ def _reviewed_chat(payload,request):
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
+    from app.services import workspace_editor_chat
+    if result := workspace_editor_chat.handle(request,payload):
+        return result
     if workspace == 'sdc' and getattr(request.app.state,'data_dir',None):
         from app.services.sdc_mail_intake import chat as atlas_mail
         if result := atlas_mail(request,payload):
@@ -1858,6 +1865,10 @@ def _reviewed_chat(payload,request):
         return dict(workspace=workspace,read_only=True,matches=[],answer="Choose the saved Doorks estimate to preview the revision.",navigation=[
             dict(target='revise_estimate',label='Review estimate changes',instruction=payload.message[:1200],
                  job_id=getattr(payload.job_context,'job_id','') or getattr(payload.task_context,'job_id',''))])
+    if workspace=="pds":
+        from app.services import pds_field_review, pds_operations_chat
+        result=pds_operations_chat.handle(request,payload) or pds_field_review.chat(request,payload)
+        if result:return result
     from app.services.field_manual_help import answer as field_help
     if response := field_help(request, workspace, payload):
         return {"workspace":workspace,"answer":response,"matches":[],"navigation":[],"read_only":True}

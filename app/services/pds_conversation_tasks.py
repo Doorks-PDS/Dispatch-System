@@ -176,7 +176,7 @@ def intent(message):
             and (re.search(r"\b(?:catalog|part|model|sku|manufacturer)\b",s)
                  or re.search(r"\b[a-z]+[- ]?\d+",s))):
         return "catalog"
-    if re.search(r"\b(?:sick|ill|called out|calling out)\b", s) and not re.search(
+    if re.search(r"\b(?:sick|ill|called out|calling out|(?:is|are) out (?:today|tomorrow|yesterday))\b", s) and not re.search(
         r"\b(?:isn't|not|wasn't|if|were|who|why)\b", s
     ):
         if not re.match(r"^(?:was|is|are|did|has)\b", s):
@@ -380,7 +380,65 @@ def date_range(text, initial=True):
         return None, None
 
 
+def callout_people(request, task, message, commit):
+    """Resolve all named staff before offering one batch confirmation."""
+    state=task["fields"]
+    if request.state.auth_role not in OFFICE:
+        if state.get("callout"):raise HTTPException(403,"Office access required for crew absences.")
+        return None
+    subjects=re.match(r"^(?:(?:hey )?moses[, ]+)?(?P<names>.+?)\s+(?:(?:are|is|were|was) (?:out(?: sick)?|sick|ill)|called out|are calling out)\b",message,re.I)
+    if subjects and subjects["names"].casefold() in {"i","we","they","you","who"}:subjects=None
+    if not state.get("callout") and (not subjects or (not re.search(r",|\band\b|&",subjects["names"],re.I) and subjects["names"].casefold() not in {"steve","steven","stephen"})):
+        return None
+    roster=directory(request)
+    if not commit:
+        if subjects:
+            names=re.split(r"\s*(?:,\s*(?:and\s+)?|\band\b|&)\s*",subjects["names"],flags=re.I)
+            state["callout"]={"people":[],"missing":[]}
+        elif task.get("wait")=="who" and state["callout"]["missing"]:
+            names=[message.strip()]
+            state["callout"]["missing"].pop(0)
+        else:
+            names=[]
+        group=state["callout"]
+        for raw in filter(None,names):
+            words=re.findall(r"[\w'-]+",raw.casefold())
+            if not words:continue
+            def matches(person):
+                parts=re.findall(r"[\w'-]+",person["name"].casefold())
+                aliases={"steve","steven","stephen"}
+                if len(words)>1 and words[1:]!=parts[1:]:return False
+                if words[0]==parts[0] or words[0] in aliases and parts[0] in aliases:return True
+                # A missing letter in a dictated first name requires an exact surname.
+                if len(words)==1 or min(len(words[0]),len(parts[0]))<4:return False
+                long,short=sorted((words[0],parts[0]),key=len,reverse=True)
+                return len(long)==len(short)+1 and any(long[:i]+long[i+1:]==short for i in range(len(long)))
+            hits=[person for person in roster if matches(person)]
+            if len(hits)==1:
+                if hits[0] not in group["people"]:group["people"].append(hits[0])
+            else:
+                group["missing"].append({"name":raw,"choices":[person["name"] for person in hits]})
+        if subjects or task.get("wait")=="dates" or not state.get("dates") or re.search(r"\b(today|tomorrow|yesterday)\b|\d{4}-\d{2}-\d{2}",message,re.I):
+            a,b=date_range(message, bool(subjects))
+            state["dates"]=[a,b] if a else None
+        if group["missing"]:
+            issue=group["missing"][0]
+            return ask(task,"who",f'Which employee did you mean by “{issue["name"]}”? '+(", ".join(issue["choices"]) or "Please give their full name."))
+        if not state["dates"]:
+            return ask(task,"dates","Which date or range should I record for this crew?")
+    group=state["callout"]
+    if group["missing"] or not group["people"] or not all(p in roster for p in group["people"]):
+        raise HTTPException(409,"The employee list changed. Review the crew before recording sick time.")
+    a,b=state["dates"]
+    label=", ".join(p["name"] for p in group["people"])+" · "+a+(" through "+b if b!=a else "")
+    if not commit:return review(task,"Record sick time for "+label+"?")
+    results=request.app.state.timeoff_store.record_sick_batch(group["people"],a,b,request.state.auth_user["id"],approved=True)
+    return f'Sick time recorded for {label}. {sum(1 for _,created in results if created)} new or updated.'
+
+
 def sick(request, t, m, commit):
+    batch=callout_people(request,t,m,commit)
+    if batch is not None:return batch
     d = t["fields"]
     office = request.state.auth_role in OFFICE
     if not commit:

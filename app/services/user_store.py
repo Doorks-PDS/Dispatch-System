@@ -225,6 +225,7 @@ class UsersStore:
         password: str,
         pin: str,
         active: bool = True,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         username = (username or "").strip()
         if not username:
@@ -239,7 +240,7 @@ class UsersStore:
 
         now = _now_iso()
         item = {
-            "id": uuid.uuid4().hex,
+            "id": user_id or uuid.uuid4().hex,
             "created_at": now,
             "updated_at": now,
             "username": username,

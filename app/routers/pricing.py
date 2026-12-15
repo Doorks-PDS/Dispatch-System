@@ -5,11 +5,12 @@ from pydantic import BaseModel, Field, StrictBool
 router = APIRouter()
 
 class PricingUpdate(BaseModel):
-    trip: float = 190
-    fuel: float = 20
-    labor: float = 190
-    crew_labor: float = 250
-    tax: float = 7.75
+    revision:int|None=Field(default=None,ge=0)
+    trip: float = Field(default=190,ge=0,allow_inf_nan=False)
+    fuel: float = Field(default=20,ge=0,allow_inf_nan=False)
+    labor: float = Field(default=190,ge=0,allow_inf_nan=False)
+    crew_labor: float = Field(default=250,ge=0,allow_inf_nan=False)
+    tax: float = Field(default=7.75,ge=0,le=100,allow_inf_nan=False)
     default_terms: str = "Due on Receipt"
     billing_terms: list[str] = []
     tax_cities: list[Dict[str, Any]] = []
@@ -18,18 +19,24 @@ class PricingUpdate(BaseModel):
 def get_pricing(request: Request):
     if not getattr(request.state, "auth_user", None):
         request.app.state.require_key(None)
-    return {k:v for k,v in request.app.state.pricing_store.load().items() if k != "reviewed_jobsite_cities"}
+    store=request.app.state.pricing_store
+    from app.services.file_transaction import file_transaction
+    with file_transaction(store.path):
+        result={k:v for k,v in store.load().items() if k != "reviewed_jobsite_cities"}
+        if getattr(request.state,"auth_role","")=="office_admin":
+            result["settings_revision"]=store.versions()[-1]["revision"]
+    return result
 
 @router.put("/pricing")
 def update_pricing(data: PricingUpdate, request: Request):
-    if not getattr(request.state, "auth_user", None):
-        request.app.state.require_key(None)
-    elif request.state.auth_role not in {"office", "office_admin"}:
-        raise HTTPException(403, "Office access required to change company pricing.")
-    request.app.state.pricing_store.save(data.dict())
-    return {"ok": True}
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
+    user=request.state.auth_user
+    version=request.app.state.pricing_store.save(data.model_dump(exclude={"revision"}),actor=user.get("name") or user["id"],expected=data.revision)
+    return {"ok":True,"revision":version}
 
 class DocumentFlags(BaseModel):
+    revision:int|None=Field(default=None,ge=0)
     freight_standard: float = Field(default=35, gt=0, le=999999, allow_inf_nan=False)
     freight_oversize: float = Field(default=50, gt=0, le=999999, allow_inf_nan=False)
     freight: StrictBool
@@ -38,10 +45,11 @@ class DocumentFlags(BaseModel):
 
 @router.put("/pricing/document-flags")
 def update_document_flags(data: DocumentFlags, request: Request):
-    from app.routers.pds_scheduling import _dispatcher
-    _dispatcher(request)
-    request.app.state.pricing_store.save({"document_flags": data.model_dump(exclude_unset=True)})
-    return data
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
+    user=request.state.auth_user
+    revision=request.app.state.pricing_store.save({"document_flags":data.model_dump(exclude_unset=True,exclude={"revision"})},actor=user.get("name") or user["id"],expected=data.revision)
+    return {**data.model_dump(),"revision":revision}
 
 class JobsiteTaxReview(BaseModel):
     record: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -80,3 +88,30 @@ def resolve_jobsite_tax(data: JobsiteTaxReview, request: Request):
         assigned[data.record] = city
         store.save({"tax_cities": cities, "reviewed_jobsite_cities": assigned})
     return {"ok": True, "city": city}
+
+from app.routers.pds_scheduling import Revert
+
+
+@router.get("/pricing/settings/history")
+def pricing_history(request:Request):
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
+    return {"items":[{k:v for k,v in r.items() if k!="values"} for r in reversed(request.app.state.pricing_store.versions())]}
+
+
+@router.get("/pricing/settings/history/{number}")
+def past_pricing(request:Request,number:int):
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
+    row=next((r for r in request.app.state.pricing_store.versions() if r["revision"]==number),None)
+    if not row:raise HTTPException(404,"Pricing version unavailable.")
+    return {"data":row["values"]}
+
+
+@router.post("/pricing/settings/revert")
+def restore_pricing(request:Request,payload:Revert):
+    from app.routers.pds_scheduling import _admin
+    _admin(request)
+    user=request.state.auth_user
+    version=request.app.state.pricing_store.save({},expected=payload.revision,restore=payload.restore,actor=user.get("name") or user["id"])
+    return {"revision":version}

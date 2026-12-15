@@ -130,6 +130,7 @@ class PricingStore:
         data = json.loads(self.path.read_text())
         if not isinstance(data, dict):
             data = {}
+        data.pop("_setting_versions",None)
         for key, value in DEFAULTS.items():
             data.setdefault(key, value)
         old_cities = ["No Sales Tax", "Default / San Diego", "San Diego", "Escondido"]
@@ -148,11 +149,35 @@ class PricingStore:
                               if row["city"] in report_cities and row["city"].casefold() not in existing)]
         return data
 
+    def versions(self):
+        raw=json.loads(self.path.read_text()) if self.path.exists() else {}
+        if raw.get("_setting_versions"):
+            return raw["_setting_versions"]
+        snapshot=self.load() if self.path.exists() else dict(DEFAULTS)
+        return [dict(revision=0,actor="Original pricing",saved_at="",values={k:snapshot[k] for k in DEFAULTS})]
+
     @transactional
-    def save(self, data):
+    def save(self, data, *, actor="", expected=None, restore=None):
+        from datetime import datetime,timezone
+        from fastapi import HTTPException
         current = self.load() if self.path.exists() else dict(DEFAULTS)
-        if isinstance(data, dict):
+        history=self.versions()
+        revision=history[-1]["revision"]
+        if expected is not None and expected!=revision:
+            raise HTTPException(409,"Another admin changed billing settings. Reopen the current version.")
+        if restore is not None:
+            selected=next((v for v in history if v["revision"]==restore),None)
+            if not selected:raise HTTPException(404,"Pricing version unavailable.")
+            current.update(selected["values"])
+        elif isinstance(data, dict):
             if "document_flags" in data:
                 data = dict(data, document_flags={**current["document_flags"], **data["document_flags"]})
             current.update(data)
+        values={k:current[k] for k in DEFAULTS}
+        if values!=history[-1]["values"] or restore is not None:
+            revision+=1
+            history.append(dict(revision=revision,actor=actor or "System",saved_at=datetime.now(timezone.utc).isoformat(),values=values,restored_from=restore))
+        if revision:
+            current["_setting_versions"]=history
         atomic_write_text(self.path, json.dumps(current, indent=2))
+        return revision

@@ -13,6 +13,15 @@ from app.services.file_transaction import file_transaction
 from app.services.pds_visit_slot import open_work_bucket
 
 
+def scheduling_request(answer):
+    return re.search(
+        r"(?:^|[.!?]\s+|\n)\s*(?:(?:can|could) (?:we|you) |please )?"
+        r"(?:get (?:this|it) on the schedule|schedule (?:this|it|the work)|"
+        r"(?:come|stop) (?:by|out)|put (?:us|this|it) on the schedule|book (?:us|it|this)) (?:for |on )?"
+        r"((?:next |this )?(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday))"
+        r"(?: please)?[.?!\s]*$",answer,re.I)
+
+
 def reference(subject, body):
     # A quoted approval invitation is never a customer's answer.
     newest = re.split(
@@ -28,6 +37,10 @@ def reference(subject, body):
         newest, maxsplit=1,
     )[0].strip()
     answer = re.sub(r'^(?:hi|hello|good morning|good afternoon)(?: [\w -]{1,40})?[,!.]?\s*\n', '', answer, count=1, flags=re.I)
+    # A separate scheduling request can accompany explicit, unconditional approval.
+    scheduling = scheduling_request(answer)
+    if scheduling:
+        answer=answer[:scheduling.start()].strip()
     affirmative = re.fullmatch(
         r'(?:approved|i approve|we approve|please proceed|you have (?:our|my) approval)'
         + r'(?:[ ,:-]+(?:estimate\s*#?\s*)?' + number + r')?(?:[,.! ]+please proceed)?[.!\s]*',

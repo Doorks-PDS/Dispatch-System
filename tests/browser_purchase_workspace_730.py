@@ -83,6 +83,7 @@ def check(base, chrome, screenshots):
         expect(form.locator('#upoUseEstimate')).to_be_enabled()
         expect(form.locator('#upoLines [data-key=item]')).to_have_value('')
         expect(catalog).to_be_visible()
+        page.get_by_role('dialog',name='Order parts from an estimate?').get_by_role('button',name='No, start blank').click()
         page.set_viewport_size({'width':390,'height':844})
         catalog.get_by_role('button',name='Collapse parts catalog').click()
         editor.get_by_role('button',name='Parts catalog',exact=True).click()

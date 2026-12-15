@@ -303,11 +303,11 @@ def test_legacy_physical_pds_stores_keep_reference_guard_across_ui_workspaces(ac
     with pytest.raises(HTTPException,match='Switch to the PDS workspace') as denied:
         asyncio.run(accounting.create('receiving',request))
     assert denied.value.status_code==403
-    for operation in (
-        lambda:receipt(request,supplier['name']),
-        lambda:data.create_part(request,data.PartPayload(manufacturer='Maker',part_number='P1',description='Test part',supplier=supplier['name'])),
-    ):
-        with pytest.raises(HTTPException,match='Restore the upload'):operation()
+    with pytest.raises(HTTPException,match='Select the PDS workspace') as denied:
+        receipt(request,supplier['name'])
+    assert denied.value.status_code==403
+    with pytest.raises(HTTPException,match='Restore the upload'):
+        data.create_part(request,data.PartPayload(manufacturer='Maker',part_number='P1',description='Test part',supplier=supplier['name']))
     assert accounting.read(accounting.paths(request),'receiving')==[]
     assert receipts._load(receipts._paths(request)[1])==[]
     assert json.loads(data._parts_path(request).read_text())['items']==[]

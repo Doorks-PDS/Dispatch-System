@@ -1,0 +1,216 @@
+window.PDSOperations = (() => {
+  const el=(tag,text='')=>Object.assign(document.createElement(tag),{textContent:text});
+  const button=(label,fn)=>Object.assign(el('button',label),{type:'button',className:'btn',onclick:fn});
+  const api=async(path,method='GET',data)=>{
+    const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
+    const result=await response.json();if(!response.ok)throw Error(Array.isArray(result.detail)?result.detail.map(e=>e.msg).join(' · '):result.detail||'Could not save changes.');return result;
+  };
+  function panel(title){
+    const dlg=el('dialog');dlg.className='ops-editor';dlg.setAttribute('aria-label',title);
+    const head=el('header');head.append(el('h2',title),button('Close',()=>dlg.close()));
+    const body=el('section'),info=el('p');info.setAttribute('role','status');dlg.append(head,body,info);
+    document.body.append(dlg);dlg.onclose=()=>dlg.remove();dlg.showModal();return {body,info,dlg};
+  }
+  const scope=()=>document.body.dataset.platform;
+  // Reorder only the controls already rendered for the signed-in user.
+  const loads=new Map();
+  function load(platform){if(!loads.has(platform))loads.set(platform,api('/platform-layout/'+platform).catch(e=>{loads.delete(platform);throw e}));return loads.get(platform)}
+  function apply(host,group,platform,entries){
+    if(!['pds','sdc'].includes(platform))return;
+    const controls=[...host.children];
+    const items=entries.map((entry,i)=>({key:entry.label,node:controls[i],title:controls[i]?.querySelector(':scope > span:first-child > span:last-child')}));
+    const boards=el("div");boards.className="ops-boards";
+    async function update(){
+      const data=await load(platform);if(scope()!==platform)return;
+      const layout=data.layout[group]||{};host.classList.toggle('ops-compact',layout.density==='compact');
+      const saved=new Map((layout.cards||[]).map((c,i)=>[c.key,{...c,index:i}]));
+      const ordered=[...items].sort((a,b)=>(saved.get(a.key)?.index??100)-(saved.get(b.key)?.index??100));
+      for(const {key,node,title} of ordered){if(!node)continue;const card=saved.get(key);node.hidden=!!card?.hidden;
+        if(title)title.textContent=card?.label||key;else if(!node.children.length)node.textContent=card?.label||key;
+        host.append(node);}
+      boards.replaceChildren();
+      for(const board of layout.boards||[]){
+        const modules=board.cards.filter(c=>!c.hidden&&items.some(i=>i.key===c.key&&i.node));
+        if(!modules.length)continue;
+        const open=button(board.name,()=>{
+          const sheet=panel(board.name),grid=el('div');grid.className='ops-preview';
+          for(const c of modules){const item=items.find(i=>i.key===c.key);grid.append(button(c.label||c.key,()=>{sheet.dlg.close();if(scope()===platform && host.isConnected)item.node.click()}));}
+          sheet.body.append(grid);
+        });boards.append(open);
+      }
+      if(boards.childElementCount)host.after(boards);else boards.remove();
+
+    }
+    host.classList.add('ops-layout-host');host._layoutUpdate=()=>update().catch(()=>{});
+    host._layoutUpdate();
+  }
+  function describe(snapshot,base){
+    if(base==='/receipts/categories'){const list=el('ul');for(const name of snapshot.categories)list.append(el('li',name));return list}
+    if(base==='/pricing/settings'){
+      const list=el('ul');
+      for(const [key,label] of Object.entries({trip:'Trip charge',fuel:'Fuel surcharge',labor:'Single technician labor',crew_labor:'Crew labor',tax:'Sales tax',default_terms:'Default terms',billing_terms:'Billing terms',tax_cities:'City rates',document_flags:'Estimate reminders'})){
+        const value=snapshot[key];let text=value;
+        if(key==='tax_cities')text=(value||[]).map(r=>r.city+' '+r.rate+'%').join(', ');
+        if(key==='billing_terms')text=(value||[]).join(', ');
+        if(key==='document_flags')text=Object.entries(value||{}).map(([k,v])=>k.replaceAll('_',' ')+' '+(v??'Off')).join(', ');
+        list.append(el('li',label+' · '+text));
+      }return list;
+    }
+    if(base.includes('/technicians/')){
+      const lines=el('ul');for(const [k,v] of Object.entries(snapshot)){
+        const text=k==='ratings'?Object.entries(v).map(([skill,n])=>skill+' '+n+'/10').join(', '):Array.isArray(v)?v.join(', '):v;
+        if(text!=='')lines.append(el('li',k.replaceAll('_',' ')+' · '+text));
+      }if(!lines.childElementCount)lines.append(el('li','Use company crew defaults'));return lines;
+    }
+    const list=el('ul');
+    if(!Object.keys(snapshot).length)list.append(el('li','Original hub layouts'));
+    for(const [key,v] of Object.entries(snapshot)){
+      if(v&&typeof v==='object'){
+        list.append(el('li',key+' · '+(v.density||'standard')+' · '+(v.cards||[]).filter(c=>!c.hidden).map(c=>c.label||c.key).join(', ')));
+        for(const board of v.boards||[])list.append(el('li',board.name+' · '+board.cards.filter(c=>!c.hidden).map(c=>c.label||c.key).join(', ')));
+      }else{
+        const field=Object.values(fields).flat().find(f=>f[0]===key);list.append(el('li',(field?.[1]||key)+' · '+(typeof v==='boolean'?(v?'On':'Off'):v)));
+      }
+    }return list;
+  }
+  async function revisions(body,base,revision,reload,info,requested){
+    const details=el('details');details.append(el('summary','Version history & restore'));body.append(details);
+    details.ontoggle=async()=>{
+      if(!details.open||details.children.length>1)return;
+      try{
+        const data=await api(base+'/history');const pick=el('select');pick.setAttribute('aria-label','Revision to restore');
+        for(const r of data.items.filter(r=>r.revision!==revision))pick.append(new Option(r.revision===0?'Original defaults':'Version '+r.revision+' · '+r.actor+' · '+new Date(r.saved_at).toLocaleString(),r.revision));
+        if(!pick.length){details.append(el('p','No earlier version.'));return}
+        if(requested!==undefined)pick.value=String(requested);
+        const preview=el('div'),restore=button('Restore selected version',async()=>{
+          restore.disabled=true;try{await api(base+'/revert','POST',{revision,restore:Number(pick.value)});await reload();info.textContent='Restored as a new version.'}
+          catch(e){info.textContent=e.message}finally{restore.disabled=false}
+        });
+        const previewVersion=async()=>{const id=pick.value;restore.disabled=true;preview.replaceChildren();
+          try{const result=await api(base+'/history/'+id);if(id!==pick.value)return;preview.append(describe(result.data,base));restore.disabled=false}catch(e){info.textContent=e.message}};
+        pick.onchange=previewVersion;
+        details.append(el('p',base.includes('platform-layout')?'Restore every hub section and custom page to this version.':base.includes('/technicians/')?'Restore this employee’s crew profile.':base==='/receipts/categories'?'Restore category choices for future receipts.':base==='/pricing/settings'?'Restore billing rates, terms, sales tax and reminders to this version.':'Restore scheduling and purchasing rules to this version.'),pick,preview,restore);
+        await previewVersion();
+      }catch(e){info.textContent=e.message}
+    };
+    if(requested!==undefined)details.open=true;
+  }
+  async function editor(platform=scope(),instruction={}){
+    const {body,info}=panel('Platform Editor'),base='/platform-layout/'+platform;
+    let group=instruction.group,phone=false,boardIndex=-1,draft,data;
+    const clone=obj=>JSON.parse(JSON.stringify(obj));
+    const defaults=()=>({density:'standard',cards:data.pages[group].map(key=>({key,label:'',hidden:false})),boards:[]});
+    const normal=page=>{
+      const allowed=data.pages[group];
+      const normalized=arr=>(arr||[]).filter(c=>allowed.includes(c.key)).map(c=>({key:c.key,label:String(c.label||'').slice(0,60),hidden:!!c.hidden}));
+      const cards=normalized(page?.cards);
+      for(const key of allowed)if(!cards.some(c=>c.key===key))cards.push({key,label:'',hidden:false});
+      return {cards,density:page?.density==='compact'?'compact':'standard',boards:(page?.boards||[]).map(b=>({name:b.name,cards:normalized(b.cards)}))};
+    };
+    function draw(){
+      body.replaceChildren();const tools=el('div');tools.className='ops-toolbar';
+      const select=el('select');select.setAttribute('aria-label','Hub section');
+      for(const name of Object.keys(data.pages))select.append(new Option(name,name));select.value=group;
+      select.onchange=()=>{group=select.value;draft=normal(data.layout[group]);boardIndex=-1;draw()};
+      const page=el('select');page.setAttribute('aria-label','Page to edit');page.append(new Option('Hub cards',-1));
+      draft.boards.forEach((b,i)=>page.append(new Option(b.name,i)));page.value=boardIndex;page.onchange=()=>{boardIndex=Number(page.value);draw()};
+      tools.append(select,page);body.append(tools);
+      const bar=el('div');bar.className='ops-toolbar';
+      const copy=button('Copy as new page',()=>{if(draft.boards.length>=12){info.textContent='Each section supports twelve custom pages.';return}
+        const source=boardIndex>=0?draft.boards[boardIndex]:{name:group,cards:draft.cards};
+        let name=source.name.slice(0,48)+' copy',idx=2;while(draft.boards.some(b=>b.name===name))name=source.name.slice(0,48)+' copy '+idx++;
+        draft.boards.push({name,cards:clone(source.cards)});boardIndex=draft.boards.length-1;draw();});
+      bar.append(copy);
+      if(boardIndex>=0){
+        const name=el('input');name.maxLength=60;name.setAttribute('aria-label','Custom page name');name.value=draft.boards[boardIndex].name;
+        name.oninput=()=>{draft.boards[boardIndex].name=name.value;page.selectedOptions[0].textContent=name.value};
+        bar.append(name,button('Remove page from draft',()=>{draft.boards.splice(boardIndex,1);boardIndex=-1;draw()}));
+      }else{
+        const density=el('select');density.setAttribute('aria-label','Card density');for(const d of ['Standard','Compact'])density.append(new Option(d,d.toLowerCase()));
+        density.value=draft.density;density.onchange=()=>{draft.density=density.value;draw()};bar.append(density);
+      }
+      body.append(bar);
+      const selected=boardIndex<0?draft.cards:draft.boards[boardIndex].cards;
+      const edit=el('div');edit.className='ops-card-list';
+      const preview=el('section');preview.className='ops-preview'+(phone?' ops-phone':'')+(draft.density==='compact'?' ops-compact':'');preview.setAttribute('aria-label','Layout preview');
+      function paint(){preview.replaceChildren();for(const c of selected)if(!c.hidden)preview.append(el('span',c.label||c.key));}
+      selected.forEach((c,i)=>{
+        const line=el('div'),name=el('input');name.value=c.label||c.key;name.setAttribute('aria-label','Label for '+c.key);name.maxLength=60;name.oninput=()=>{c.label=name.value.trim();paint()};
+        const visible=el('input');visible.type='checkbox';visible.checked=!c.hidden;visible.setAttribute('aria-label','Show '+c.key);visible.onchange=()=>{c.hidden=!visible.checked;paint()};
+        const move=step=>{[selected[i],selected[i+step]]=[selected[i+step],selected[i]];draw()};
+        const up=button('↑',()=>move(-1)),down=button('↓',()=>move(1));up.setAttribute('aria-label','Move '+c.key+' up');down.setAttribute('aria-label','Move '+c.key+' down');up.disabled=!i;down.disabled=i===selected.length-1;
+        line.append(visible,name,up,down);edit.append(line);
+      });
+      if(boardIndex>=0){
+        const missing=data.pages[group].filter(k=>!selected.some(c=>c.key===k));
+        if(missing.length){const mod=el('select');mod.setAttribute('aria-label','Module to add');for(const k of missing)mod.append(new Option(k,k));
+          edit.append(mod,button('Add module',()=>{selected.push({key:mod.value,label:'',hidden:false});draw()}));}
+      }
+      const header=el('div');header.className='ops-toolbar';header.append(el('h3','Preview'),button(phone?'Desktop view':'Phone view',()=>{phone=!phone;draw()}));
+      body.append(edit,header,preview);paint();
+      const publish=button('Publish layout',async()=>{publish.disabled=true;try{await api(base,'PUT',{page:group,revision:data.revision,layout:draft});instruction={};await reload();info.textContent='Layout published.'}catch(e){info.textContent=e.message}finally{publish.disabled=false}});
+      publish.classList.add('btn-orange');body.append(publish,button('Reset draft',()=>{draft=defaults();boardIndex=-1;draw()}));
+      const transfer=el('details');transfer.append(el('summary','Reusable layout template'));body.append(transfer);
+      const port=button('Download template',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({format:'doorks-layout-1',section:group,layout:draft},null,2)],{type:'application/json'}));
+        const a=el('a');a.href=url;a.download='hub-layout.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)});
+      const pick=el('input');pick.type='file';pick.accept='.json';pick.setAttribute('aria-label','Import layout template');
+      pick.onchange=async()=>{try{const file=pick.files[0];if(!file||file.size>100000)throw Error('Choose a layout template under 100 KB.');
+        const t=JSON.parse(await file.text());if(t.format!=='doorks-layout-1'||!Array.isArray(t.layout?.cards))throw Error('Choose a Doorks layout template.');
+        const compatible=t.layout.cards.filter(c=>data.pages[group].includes(c.key)).length;if(!compatible)throw Error('This section has no matching modules.');
+        draft=normal(t.layout);draft.boards=draft.boards.filter(b=>b.cards.length);boardIndex=-1;draw();info.textContent=compatible+' matching modules imported into the draft.';
+      }catch(e){info.textContent=e.message}};
+      transfer.append(port,pick);revisions(body,base,data.revision,async()=>{instruction={};await reload()},info,instruction.restore);
+    }
+    async function reload(){
+      data=await api(base);if(platform!==scope())return;
+      loads.delete(platform);for(const host of document.querySelectorAll('.ops-layout-host'))host._layoutUpdate?.();
+      group=Object.hasOwn(data.pages,group)?group:Object.keys(data.pages)[0];if(!group)throw Error('Office Admin access required.');
+      const current=instruction.revision===data.revision;
+      draft=normal(current && instruction.proposal?instruction.proposal:data.layout[group]);boardIndex=current&&instruction.proposal&&draft.boards.length>(data.layout[group]?.boards||[]).length?draft.boards.length-1:-1;
+      if(instruction.revision!==undefined&&!current){info.textContent='The saved layout changed. Review the current version.';instruction={}}
+      draw();
+    }
+    try{await reload()}catch(e){info.textContent=e.message}
+  }
+  const fields={
+    scheduling:[['buffer_minutes','Travel and overrun per stop (minutes)',0,180],['regular_stops','Regular stops per day',1,8],['short_stops','Maximum with short stops',1,10],['flex_count','Unscheduled flexible stops',0,2],['large_first','Plan larger jobs first'],['group_locations','Group stops by city or ZIP']],
+    accounting:[['link_receipt_po','Link paperwork to the job on a matching supplier PO'],['release_received_jobs','Return jobs to Dispatch after all required orders arrive'],['offer_po_send','Offer supplier PO delivery with estimate approval']]
+  };
+  async function rules(kind,proposal){
+    const {body,info}=panel(kind==='accounting'?'Purchasing & receipts':'Scheduling rules'),base='/pds-scheduling/operations-settings';
+    async function reload(){
+      const data=await api(base);body.replaceChildren();const f=el('form');f.className='ops-rule-form';const values={...data.rules};
+      if(proposal&&fields[kind].some(f=>f[0]===proposal.key)){
+        if(proposal.revision===data.revision){values[proposal.key]=proposal.value;info.textContent='Review the proposed change before saving.'}else info.textContent='The rules changed. Review the current settings.';
+        proposal=null;
+      }
+      for(const [key,title,min,max] of fields[kind]){
+        const label=el('label',title),input=el('input');
+        if(min===undefined){input.type='checkbox';input.checked=values[key];input.onchange=()=>values[key]=input.checked;}
+        else{Object.assign(input,{type:'number',min,max,required:true,value:values[key]});input.oninput=()=>values[key]=input.valueAsNumber}
+        label.append(input);f.append(label);
+      }
+      const save=button('Save rules',()=>{});save.type='submit';save.classList.add('btn-orange');f.append(save);body.append(f);
+      f.onsubmit=async e=>{e.preventDefault();save.disabled=true;try{await api(base,'PUT',{revision:data.revision,rules:values});await reload();info.textContent='Rules saved.'}catch(err){info.textContent=err.message}finally{save.disabled=false}};
+      revisions(body,base,data.revision,reload,info,proposal?.revision===data.revision?proposal.restore:undefined);proposal=null;
+    }try{await reload()}catch(e){info.textContent=e.message}
+  }
+  async function approvalOrders(key){
+    const result=await api('/document-approvals/'+encodeURIComponent(key)+'/purchase-plan');
+    if(!result.orders.length)return {};
+    const {dlg,body}=panel('Approve estimate and supplier orders');
+    return new Promise((resolve,reject)=>{
+      let done=false;dlg.addEventListener('close',()=>{if(!done)reject(Error('Approval cancelled.'))});
+      const choices=result.orders.map(o=>{
+        const label=el('label'),check=el('input');check.type='checkbox';check.checked=true;
+        label.append(check,el('strong',o.number+' · '+o.vendor+' · $'+o.total));body.append(label,el('p',[o.to,o.cc,o.ship_to].filter(Boolean).join(' · ')));
+        for(const [description,qty,price] of o.lines)body.append(el('p',qty+' × '+description+' · $'+price));
+        return [o,check];
+      });
+      body.append(button('Approve estimate and send selected orders',()=>{
+        done=true;resolve(Object.fromEntries(choices.filter(([,c])=>c.checked).map(([o])=>[o.record_id,o.fingerprint])));dlg.close();
+      }));
+    });
+  }
+  return {apply,editor,rules,approvalOrders,revisions};
+})();

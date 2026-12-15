@@ -147,6 +147,27 @@ def payroll_csv(request: Request, start: date, end: date, employee: Optional[str
                              "Content-Disposition": f'attachment; filename="PDS-payroll-{start}-{end}.csv"'})
 
 
+class AbsencePTO(BaseModel):
+    hours: float=Field(ge=0,allow_inf_nan=False)
+    revision: str
+
+
+@router.put("/payroll/sick/{absence_id}/pto")
+def sick_pto(request:Request,absence_id:str,payload:AbsencePTO):
+    require_rollup_pin(request)
+    return request.app.state.timeoff_store.set_sick_pto(absence_id,payload.hours,payload.revision,request.state.auth_user["id"])
+
+
+class ShiftPayBasis(BaseModel):
+    basis: Literal["standard","overtime"]
+    approved: Optional[bool]=None
+    revision: str
+
+@router.put("/payroll/timecards/{card_id}/pay-basis")
+def shift_pay_basis(request: Request,card_id:str,payload:ShiftPayBasis):
+    require_rollup_pin(request)
+    return request.app.state.timecards_store.set_pay_basis(card_id,payload.basis,payload.revision,request.state.auth_user,payload.approved)
+
 @router.put("/payroll/settings")
 def payroll_setting(request: Request, payload: PayrollSetting):
     require_rollup_pin(request)

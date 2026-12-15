@@ -37,7 +37,9 @@ def sick_timecards(requests, month=""):
             day = (first + timedelta(days=delta)).isoformat()
             if month and not day.startswith(month):
                 continue
+            requested=row.get("pto_hours") if row.get("use_pto") else 0
+            note=(f"Out sick · {requested:g} PTO hours for this absence" if isinstance(requested,(int,float)) and requested else "Out sick")
             yield dict(id=f"sick-{row['id']}-{day}", linked_timeoff_id=row["id"], date=day,
                        is_sick=True, technician_name=row["employee_name"], employee_id=row.get("employee_id", ""),
-                       notes="Out sick", status=row["status"], created_at=row.get("created_at", ""),
+                       notes=note, sick_requested_pto=requested or 0, status=row["status"], created_at=row.get("created_at", ""),
                        start_time="", end_time="", use_pto=False, pto_hours=0)

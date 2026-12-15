@@ -91,7 +91,7 @@ def respond(request,payload,run):
         if prior:
             if prior["question"]!=payload.message:
                 raise HTTPException(409,"This message changed. Start a new turn.")
-            return {"workspace":"sdc","answer":prior["answer"],"navigation":prior.get("navigation",prior.get("atlas_mail_links",[])),"assistant_review":prior.get("assistant_review"),"clarification":prior.get("clarification"),"studio_image_url":prior.get("studio_image_url"),"studio_form":prior.get("studio_form"),"form_turn":prior["id"],"conversation_bins":prior.get("conversation_bins"),"public_topic":prior.get("public_topic"),"research_sources":prior.get("research_sources",[])}
+            return {"workspace":"sdc","answer":prior["answer"],"editor_preview":prior.get("editor_preview",[]),"navigation":prior.get("navigation",prior.get("atlas_mail_links",[])),"assistant_review":prior.get("assistant_review"),"clarification":prior.get("clarification"),"studio_image_url":prior.get("studio_image_url"),"studio_form":prior.get("studio_form"),"form_turn":prior["id"],"conversation_bins":prior.get("conversation_bins"),"public_topic":prior.get("public_topic"),"research_sources":prior.get("research_sources",[])}
         from app.services.jesus_pds import legacy_handoff
         context=[]
         for turn in data["turns"][-5:]:
@@ -112,6 +112,9 @@ def respond(request,payload,run):
         request.state.jesus_previous_question = last.get("project_request",last.get("question","")) if last.get("choose_project") else ""
         request.state.business_design = data.get("business_design")
         result=run(payload.model_copy(update={"history":context}),request)
+        if request.state.business_design and request.state.business_design.get("template") and request.state.business_design!=data.get("business_design") and not result.get("assistant_review"):
+            result={**result,"editor_preview":["Field service template","Intake → dispatch","Estimate → purchase order","Receiving → installation","Completion → invoicing"],
+                    "navigation":[*result.get("navigation",[]),dict(target="platform_editor",label="Preview workspace modules",group="Business Hub")]}
         if request.state.business_design:
             data["business_design"] = request.state.business_design
         image_url=getattr(request.state,"studio_image_url",None)
@@ -124,7 +127,7 @@ def respond(request,payload,run):
         data["turns"].append({"at":data["updated"],"id":payload.saved_turn,"question":payload.message,"display_question":getattr(request.state,"clarified_answer",payload.message),"answer":str(result.get("answer") or ""),"choose_project":bool(result.get("choose_project")),"assistant_review":result.get("assistant_review"),"clarification":result.get("clarification"),"studio_image_url":image_url,"studio_form":form,"conversation_bins":result.get("conversation_bins")})
         if "atlas_browser_links" in result:
             data["turns"][-1]["atlas_browser_links"] = result["atlas_browser_links"]
-        for key in ("research_sources","public_topic"):
+        for key in ("research_sources","public_topic","editor_preview"):
             if result.get(key):
                 data["turns"][-1][key]=result[key]
         if result.get("atlas_finance_active"):

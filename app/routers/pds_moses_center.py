@@ -99,12 +99,16 @@ def supplier_evidence(text):
     return re.search(r"\b(?:(?:vendor|supplier)\s+(?:bill|invoice)|invoice\s*(?:no\.|number|#|total)|balance due|bill from|attached (?:supplier |vendor )?(?:bill|invoice))\b|\binvoice\s*#\s*\w", text, re.I)
 
 
+from app.services import pds_intake_evidence as intake_evidence
+
+
 def destination(kind):
     if kind=="Signed agreement":return "Agreements"
     if kind=="Large-scale bid":return "Large-scale bids"
     if kind in ('Estimate request','Estimate approval','Estimate correspondence'):return 'Estimates'
     if kind in ('Invoice correspondence','Invoice receipt confirmation'):return 'Invoices'
-    if kind in ('Purchase order correspondence','Customer purchase order'):return 'Purchase orders'
+    if kind=='Purchase order correspondence':return 'Purchase orders'
+    if kind=='Customer purchase order':return 'Purchase orders'
     if kind in ('Shipment','Order confirmation','Will-call pickup'):
         return 'Parts & shipping'
     if kind in ('Financial statement','Expense receipt','Supplier bill', 'Payment inquiry'):
@@ -114,6 +118,26 @@ def destination(kind):
 
 def email_domain_is_office(value):
     return reading.mailbox(value)[1].casefold().endswith('@prioritydoors.com')
+
+
+def inbox_reply_action(row):
+    """Suggest the action requested in the newest reply, including on saved tickets."""
+    subject = row.get('subject', '')
+    if not re.match(r'^\s*(?:(?:fw|fwd):\s*)*re:', subject, re.I):
+        return ''
+    source, original, _ = reading.forward(subject, row.get('body', ''), row.get('sender', ''))
+    message = original if re.match(r'^\s*(?:fw|fwd):', subject, re.I) else row.get('body', '')
+    newest = re.split(r'(?im)^\s*(?:>|from:|on .+ wrote:|-----original message-----)', message or '', 1)[0].strip()
+    newest = email_request_text(newest)
+    if (re.search(r'\bPDS schedule\b', subject, re.I)
+        and email_domain_is_office(source.get('original_sender') or row.get('sender', ''))
+        and re.fullmatch(r'(?:10[/-]4|got it|understood|confirmed|thanks)[.! ]*', newest, re.I)):
+        return 'Schedule acknowledged'
+    if row.get('kind') == 'Estimate correspondence' and re.search(
+        r'\b(?:can|could) (?:we|you) (?:schedule|book) (?:the |this |our )?(?:install(?:ation)?|work|visit)\b', newest, re.I
+    ):
+        return 'Review requested installation dates'
+    return ''
 
 
 def signature_contact(body):
@@ -347,6 +371,8 @@ def classify(data,extracted,files=()):
     statement_title=re.sub(r'[_-]+',' ',data.subject+' '+' '.join(files))
     if portal(source.get('original_sender') or data.sender,data.subject,clean) or (files and re.search(r'\b(?:(?:credit )?card|bank|auto loan|monthly|billing|account|honda|amex|american express) statement\b',statement_title,re.I)):
         kind='Financial statement'
+    if intake_evidence.signed_copy(data.subject,data.body,data.sender):
+        kind='Customer purchase order'
     suggested_work = ''
     if kind=='Estimate request':
         suggested_work='Sales lead'
@@ -367,6 +393,12 @@ def classify(data,extracted,files=()):
         phone=phone or first(r'\b(?:reach me at|call me at|cell:?)\s*(\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4})',newest)
         work=email_request_text(re.sub(r'(?im)^\s*thank you[.!]?\s*$', '',newest)) or newest.strip()
     signature=signature_contact(original)
+    office_author=email_domain_is_office(source.get('original_sender') if source else data.sender)
+    if office_author and kind in ('Service request','Estimate request','Customer purchase order'):
+        # A forwarded dispatch can include the office sender's own signature.
+        signature={}
+        name=''
+        email=''
     if not site and kind!='Customer purchase order':
         site=first(r'\b(?:at|located at)\s+(\d{1,7}\s+(?:[\w.-]+[ \t]+){0,7}(?:avenue of [\w-]+|street|st|avenue|ave|road|rd|boulevard|blvd|way|drive|dr|lane|ln|court|ct)\b(?:[ ,]+(?:suite|ste|unit|#)\s*#?\s*[\w-]+)?)',clean)
     if kind=='Schedule inquiry' and not site:
@@ -537,7 +569,12 @@ def prepare_estimate(row):
     from app.routers.documents import generate_description_from_data, proposal_from_intake
     scope = proposal_from_intake(row.get("scope") or "")
     proposal = generate_description_from_data({"doc_type":"estimate","completion_forms":[{"recommendations":scope}]}) if scope else ""
-    return {"proposal":proposal, "trip_qty":1, "fuel_qty":1}
+    question = ""
+    if not re.search(r"\b(?:replace|install|repair|adjust|inspect|furnish|provide|remove|supply|service|rekey|align|retrofit)\b",scope,re.I):
+        question = "What work should PDS include in this estimate?"
+    elif re.search(r"\b(?:new hardware|new parts|replacement hardware|replacement parts)\b",scope,re.I) and not re.search(r"\b(?:supplied by|will supply|customer.supplied|owner.furnished)\b",scope,re.I):
+        question = "Which hardware and quantities should PDS include?"
+    return {"proposal":proposal, "trip_qty":1, "fuel_qty":1, "scope_question":question, "reading_version":2}
 
 
 def prepared_step(row):
@@ -624,15 +661,86 @@ def read_case(req,row):
         for key,value in evidence.items():
             if value and not view.get(key):
                 view[key]=value
-    if view.get('kind')=='Estimate request' and not view.get('routing_pending') and view['state']=='Review' and 'prepared_estimate' not in view:
+    if view.get('kind')=='Estimate request' and not view.get('routing_pending') and view['state']=='Review' and (view.get('prepared_estimate') or {}).get('reading_version') != 2:
         view['prepared_estimate']=prepare_estimate(view)
     if view.get('office_priority'):
         evidence=(view.get('triage') or {}).get('reason')
         view['triage']={'level':view['office_priority'],'reason':'Reviewed by office'+(' · '+evidence if evidence else '')}
+    if (intake_evidence.signed_copy(row['subject'],row.get('body',''),row['sender'])
+            and email_domain_is_office(view.get('contact','')) and not row.get('intake_reviewed')):
+        view['contact']=''
     if view.get('channel')=='Phone':
         view['request_excerpt']=view['scope'][:170]
     view['next_step']=('Review the linked job and follow up with the caller' if view.get('phone_job_created') and view['state']=='Review' else prepared_step(view))
+    if view.get('state') == 'Review':
+        action = inbox_reply_action(row)
+        if action:
+            view['reply_action'] = action
+            view['next_step'] = action
     return view
+
+
+def refine_work_intake(db,row,req=None):
+    """Apply source-backed corrections before the office sees the new inquiry."""
+    order=row.get('work_order_review') or {}
+    subject,body=row['subject'],row.get('body','')
+    if intake_evidence.provider_dispatch(subject,body,order):
+        row.update(kind='Service request',suggested_work='Dispatch',lane='Reception',routing_pending=False,
+                   customer=order.get('account') or row.get('customer',''),scope=intake_evidence.dispatch_scope(body,order))
+        if order.get('address'):row['address']=order['address']
+        _,original,_=reading.forward(subject,body,row.get('sender',''))
+        text='\n'.join([original or body,*[f.get('excerpt','') for f in row.get('files',[])]])
+        row['site_contact']=pds_work_order_review.value(text,'site contact(?: name)?|on[- ]site contact(?: name)?')
+        row['phone']=pds_work_order_review.value(text,'site phone|site contact phone|contact phone')
+
+        # Keep the cap and service instructions visible on the created ticket.
+        facts=[(label,order.get(key)) for label,key in (('Service location','site'),('Priority','priority'),('NTE','nte'),('Site instructions','instructions'))]
+        row['note']='\n'.join(f'{label}: {value}' for label,value in facts if value)
+        return True
+    if row.get('kind')=='Estimate approval' and not email_domain_is_office(row.get('original_sender') or row.get('sender','')):
+        row.update(lane='Estimates',routing_pending=False)
+        return True
+    signed=intake_evidence.signed_copy(subject,body,row.get('sender',''))
+    if row.get('kind')!='Customer purchase order' and not signed:return False
+    if not row.get('po_number'):return False
+    if signed:
+        address,scope=intake_evidence.topic_fields(subject)
+        row.update(customer='',contact='',site_contact='',phone='',scope=scope,address=address)
+        key=row.get('thread_key')
+        siblings=db.execute("SELECT data FROM cases WHERE json_extract(data,'$.thread_key')=? AND id!=? ORDER BY rowid DESC",(key,row['id']))
+        for raw, in siblings:
+            previous=json.loads(raw)
+            author=previous.get('original_sender') or previous['sender']
+            if (previous.get('po_number')!=row['po_number'] or not reading.mailbox(author)[1] or email_domain_is_office(author)
+                    or previous.get('state') in ('Trash','Denied')):continue
+            row['contact']=reading.mailbox(author)[1]
+            if not row['customer']:
+                row['customer']=first(r'^(?:customer(?: name)?|billing customer|issued by|company)\s*:\s*([^\r\n]+)',previous.get('body','')) or (previous.get('work_order_review') or {}).get('account','')
+            if not row['address']:row['address']=previous.get('address','')
+            break
+        if req is not None:
+            crm=getattr(req.app.state,'crm_store',None)
+            if crm and row['contact'] and not row['customer']:
+                ids={c.get('customer_id') for c in crm.list_contacts() if c.get('customer_id') and (c.get('email') or '').casefold()==row['contact'].casefold()}
+                if len(ids)==1:
+                    row['customer']=next((company.get('company_name','') for company in crm.list_customers() if company.get('id') in ids),'')
+            calendar=getattr(req.app.state,'calendar_store',None)
+            address_key=lambda s: re.sub(r'[^a-z0-9 ]','',s.casefold()).strip()
+            if calendar and address and not row['customer']:
+                names={j['customer'].strip() for j in calendar.list_jobs() if (j.get('platform') or 'pds')=='pds'
+                       and j.get('customer') and address_key(j.get('address') or '').split(' ')[:len(address_key(address).split())]==address_key(address).split()}
+                if len(names)==1:row['customer']=names.pop()
+    elif not reading.customer_po(subject,email_request_text(body),'',' '.join(f.get('excerpt','') for f in row.get('files',[])),[f['name'] for f in row.get('files',[])]):
+        return False
+    elif not (row.get('address') or intake_evidence.topic_fields(subject)[0] or row.get('work_order_review',{}).get('address')):
+        return False
+    if not signed:
+        topic_address,topic_scope=intake_evidence.topic_fields(subject)
+        if topic_address and not row.get('address'):row['address']=topic_address
+        if topic_scope and (not row.get('scope') or re.search(r'\b(?:attach(?:ed|ment)|please (?:see|find)|get outlook)\b',row['scope'],re.I)):
+            row['scope']=topic_scope
+    row.update(kind='Customer purchase order',suggested_work='Dispatch',lane=destination('Customer purchase order'),routing_pending=False)
+    return True
 
 
 def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,mail=None):
@@ -724,8 +832,12 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             row['original_headers'] = pds_mail_threads.forwarded_headers(original)
         row.update(mail or {})
         row.setdefault('channel','Email')
-        row['directory_links']=intake_reading.directory_links(intake_reading.directory_index(req),row)
         row['thread_key']=pds_mail_threads.assign(db,row)
+        refine_work_intake(db,row,req)
+        if row['kind'] in ('Service request','Customer purchase order'):
+            from app.services.pds_dispatch_scope import concise_scope
+            row['scope']=concise_scope(row.get('scope',''))
+        row['directory_links']=intake_reading.directory_links(intake_reading.directory_index(req),row)
         row.setdefault('routing_pending',False)
         if not row['routing_pending'] and row['kind']=='Estimate request':
             row['prepared_estimate']=prepare_estimate(row)
@@ -801,7 +913,6 @@ def receive(req,event):
         with database(req) as db:
             prior=db.execute('SELECT id FROM cases WHERE source=?',(ident,)).fetchone()
         if prior:
-            mail_finance.process(req,'pds',ident)
             return {'tracked':True}
     else:
         with atlas.database(req) as db:
@@ -839,7 +950,7 @@ def receive(req,event):
     item=Input(lane='Accounting' if 'Accounting' in lanes else 'Reception',sender=(email.get('from') or '')[:320],
                subject=(email.get('subject') or '(No subject)')[:500],body=body[:100000])
     if atlas_delivery:
-        atlas_id = atlas.ingest(req,ident,item,files,warnings,automatic=mail_finance.office_forward(req,email,'sdc'))
+        atlas_id = atlas.ingest(req,ident,item,files,warnings,automatic=mail_finance.atlas_automatic(req,email))
         mail_finance.process(req,'sdc',ident)
         probe = os.getenv('SDC_ATLAS_MAIL_CHECK')
         if probe and item.subject == 'Atlas mailbox check '+probe:
@@ -851,9 +962,7 @@ def receive(req,event):
     mail['portal_anchors']=parser.anchors
     cc=reading.addresses(email.get('cc') or meta.get('cc'))
     mail['moses_cc']=bool(unified and unified in cc and unified not in reading.addresses(email.get('to') or meta.get('to')))
-    if mail_finance.office_forward(req,email,'pds'):mail['auto_intake']='pending'
     case_id=store(req,item,ident,files,warnings,auto_route=True,mail=mail)
-    mail_finance.process(req,'pds',ident)
     return {'tracked':True,'id':case_id}
 
 
@@ -874,7 +983,7 @@ def manual(req:Request,payload:Input):
     return {'id':store(req,payload,'manual-'+uuid4().hex,auto_route=True)}
 
 
-def prepare_existing_inquiries(db):
+def prepare_existing_inquiries(db,req=None):
     db.execute("CREATE TABLE IF NOT EXISTS intake_updates (name TEXT PRIMARY KEY)")
     if not db.execute("SELECT 1 FROM intake_updates WHERE name='invoice-confirmations-v1'").fetchone():
         entries=db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review'
@@ -1009,6 +1118,23 @@ def prepare_existing_inquiries(db):
                 row.update(updates,version=row['version']+1)
                 db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('expenses-v771')")
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='work-intake-778'").fetchone():
+        for ident,raw in db.execute("SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review' ORDER BY rowid").fetchall():
+            row=json.loads(raw)
+            if row.get('history') or row.get('reply_id') or row.get('job_id') or row.get('intake_reviewed'):continue
+            from app.services.pds_estimate_replies import reference
+            if row.get('kind')=='Estimate correspondence' and reference(row['subject'],row.get('body',''))[1]:
+                row['kind']='Estimate approval'
+            if not row.get('work_order_review') and re.search('work order|dispatch',row.get('subject',''),re.I):
+                row['work_order_review']=pds_work_order_review.inspect(row['subject'],row.get('body',''),row.get('files',[]),row.get('portal_anchors',[]))
+            prior=row.get('thread_key')
+            if intake_evidence.signed_copy(row['subject'],row.get('body',''),row.get('sender','')):
+                row['thread_key']=pds_mail_threads.numbered_thread(db,row) or prior
+            if refine_work_intake(db,row,req):
+                row['version']+=1
+                db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('work-intake-778')")
+
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
     if not os.getenv('PDS_INBOUND_MOSES') or any(os.getenv('PDS_INBOUND_'+k) for k in ('ACCOUNTING','RECEPTION')):
@@ -1033,11 +1159,12 @@ def prepare_existing_inquiries(db):
         db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
 
 
+
 @router.get('/cases')
 def index(req:Request):
     actor=admin(req)
     with database(req) as db:
-        prepare_existing_inquiries(db)
+        prepare_existing_inquiries(db,req)
         rows=[read_case(req,json.loads(r[0])) for r in db.execute('SELECT data FROM cases ORDER BY rowid DESC')]
     for row in rows:
         summary = case_reply_summary(req,row)
@@ -1053,7 +1180,7 @@ def index(req:Request):
 def open_inquiries(req:Request):
     access.office(req)
     with database(req) as db:
-        prepare_existing_inquiries(db)
+        prepare_existing_inquiries(db,req)
         results=db.execute("""SELECT id,json_extract(data,'$.subject'),COUNT(*) OVER()
                               FROM cases WHERE json_extract(data,'$.state')='Review'
                               AND json_extract(data,'$.routing_pending')=1
@@ -1065,7 +1192,7 @@ def open_inquiries(req:Request):
 def inbox_brief(req):
     admin(req)
     with database(req) as db:
-        prepare_existing_inquiries(db)
+        prepare_existing_inquiries(db,req)
         pending = "json_extract(data,'$.state')='Review' AND json_extract(data,'$.routing_pending')=1"
         count = db.execute("SELECT count(*) FROM cases WHERE "+pending).fetchone()[0]
         entries = db.execute("SELECT data FROM cases WHERE "+pending+" ORDER BY rowid LIMIT 3").fetchall()
@@ -1160,8 +1287,17 @@ def suggested_reply(row, req=None):
     }.get(kind,'Thanks for reaching out. Let me check on this and get back to you.')
     if row.get('job_number'):
         message=f"Thank you for your request. We have recorded it under job {row['job_number']}. Our office will follow up with the next steps."
+    if inbox_reply_action(row) == 'Review requested installation dates':
+        message='Thanks for the update. I’ll check the requested installation dates with dispatch and follow up to confirm availability.'
     if kind=='Estimate approval' and row.get('job_number'):
         message=f"Thank you for approving the estimate. We have recorded your approval on job {row['job_number']}. Our office will be in touch about the next steps."
+    if kind=='Estimate approval':
+        from app.services.pds_estimate_replies import reference, scheduling_request
+        number,approved=reference(row.get('subject',''),row.get('body',''))
+        latest=re.split(r'(?im)^\s*(?:from:|>|on .+ wrote:|--+original message--+)',row.get('body',''),1)[0]
+        requested=scheduling_request(email_request_text(latest))
+        if approved and requested:
+            message=f'Thank you for approving estimate {number}. I’ll check availability for {requested[1]} and follow up to confirm.'
     if kind=='Customer purchase order' and row.get('job_number') and row.get('po_number'):
         message=f"Thank you for sending purchase order {row['po_number']}. We have linked it to job {row['job_number']}."
     if kind == 'Service request':
@@ -1198,7 +1334,7 @@ def morning_review(req:Request):
         seen=db.execute('SELECT day FROM morning_reviews WHERE actor=?',(actor['id'],)).fetchone()
         day=today.date().isoformat()
         if seen and seen[0]==day:return {'show':False}
-        prepare_existing_inquiries(db)
+        prepare_existing_inquiries(db,req)
         queues={name:0 for name in ('Inquiries','Reception','Accounting','Parts & shipping','Spam')}
         details={}
         tickets=[]
@@ -1318,6 +1454,8 @@ def trash(req:Request,ident:str,payload:TrashReview):
 
 
 class Decision(BaseModel):
+    link_work_job_id:str=Field(default='',max_length=150)
+    accepted_by_office:bool=False
     office_priority:Literal['Routine','Clarify urgency','Priority callback','Immediate review']|None=None
     reply_job_id:str|None=Field(default=None,max_length=120)
     estimate_digest: str | None = Field(default=None,pattern=r'^[a-f0-9]{64}$')
@@ -1358,7 +1496,8 @@ def review(req:Request,ident:str,payload:Decision):
         if row['state']=='Trash':raise HTTPException(409,'Restore the inquiry before editing it.')
         action=payload.action
         if row['state']!='Review' and action!='Reopen' and not (action=='Draft reply' and row['state'] in ('Approved','Resolved')):raise HTTPException(409,'Reopen this case first.')
-        direct_reply=action=='Draft reply' and row['kind'] in ('Job status inquiry','Schedule inquiry','Question','Document request')
+        schedule_reply = inbox_reply_action(row) == 'Review requested installation dates'
+        direct_reply=action=='Draft reply' and (schedule_reply or row['kind'] in ('Job status inquiry','Schedule inquiry','Question','Document request'))
         if payload.reply_job_id:
             candidates=pds_inquiry_jobs.matches(req,row)
             if not direct_reply or payload.reply_job_id not in {j['id'] for j in candidates}:
@@ -1379,9 +1518,15 @@ def review(req:Request,ident:str,payload:Decision):
             row['job_reference']=read_case(req,row).get('job_reference','')
         if payload.kind!=row['kind']:
             row['suggested_work']={'Estimate request':'Sales lead','Service request':'Dispatch'}.get(payload.kind,'')
-        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day','assign_to_me','job_description','estimate_digest','reply_job_id'}))
+        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day','assign_to_me','job_description','estimate_digest','reply_job_id','link_work_job_id','accepted_by_office'}))
         if action in ('Save review','Approve routing'):
             row['directory_links']=intake_reading.directory_links(intake_reading.directory_index(req),row)
+        if payload.accepted_by_office:
+            if action!='Save review' or row['kind']!='Service request' or not (row.get('work_order_review') or {}).get('acceptance_required'):
+                raise HTTPException(422,'This intake does not require provider acceptance.')
+            row.update(office_accepted_at=now(),office_accepted_by=actor['id'],acceptance=False)
+        if payload.link_work_job_id and (action!='Approve job' or row['kind']!='Service request' or row.get('job_id')):
+            raise HTTPException(422,'Review the open work order before linking a job.')
         if payload.assign_to_me:
             row['owner']=actor.get('name') or actor.get('username') or str(actor['id'])
         if action=='Approve routing' and row['kind']=='Expense receipt' and not row.get('expense_review'):
@@ -1401,7 +1546,7 @@ def review(req:Request,ident:str,payload:Decision):
             job_scope = row['scope']
             if estimate:
                 job_scope = payload.job_description if payload.estimate_digest and payload.job_description is not None else estimate['description']
-            if row['kind'] not in ('Service request','Estimate request') or not all(x.strip() for x in (row['customer'],row['address'],job_scope)):
+            if row['kind'] not in ('Service request','Estimate request') or (not payload.link_work_job_id and not all(x.strip() for x in (row['customer'],row['address'],job_scope))):
                 raise HTTPException(422,'Review the request type, customer, address and scope first.')
             if action=='Approve schedule' and not payload.schedule_day:
                 raise HTTPException(422,'Choose the calendar date first.')
@@ -1416,7 +1561,12 @@ def review(req:Request,ident:str,payload:Decision):
                 fields["site_contact_email"]=""
                 fields["_intake_directory"]=getattr(req.app.state,"crm_store",None)
                 try:
-                    job=req.app.state.calendar_store.create_job(fields,intake_id='center-'+ident,intake_digest=ident)
+                    if payload.link_work_job_id:
+                        if payload.link_work_job_id not in {j['id'] for j in pds_inquiry_jobs.matches(req,row)}:
+                            raise HTTPException(409,'Reopen the possible matches and choose a current job.')
+                        job=req.app.state.calendar_store.link_work_order(payload.link_work_job_id,row,actor)
+                    else:
+                        job=req.app.state.calendar_store.create_job(fields,intake_id='center-'+ident,intake_digest=ident)
                 except ValueError as exc:
                     raise HTTPException(422,str(exc)) from exc
                 existing={a.get('filename') for a in job.get('attachments',[])}
@@ -1438,7 +1588,7 @@ def review(req:Request,ident:str,payload:Decision):
                 defaults=pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req))
                 draft=pds_business_mail.Draft(**{**defaults,'cc':';'.join(defaults['cc'])},body=suggested_reply({**row,'reply_job_id':payload.reply_job_id},req))
                 if direct_reply:
-                    row.update(routing_pending=False,lane='Reception',reply_job_id=payload.reply_job_id or '')
+                    row.update(routing_pending=False,lane=destination(row['kind']) if schedule_reply else 'Reception',reply_job_id=payload.reply_job_id or '')
                 row['reply_owner']=actor['id']
                 row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft,case_id=ident)['id']
         elif action in ('Reopen','Resolve','Deny'):
@@ -1471,7 +1621,12 @@ def original_recipients(req:Request,ident:str):
     if not row.get('reply_id') or row.get('reply_owner')!=str(admin(req)['id']):
         raise HTTPException(403,'Open your own reply to review its recipients.')
     draft=pds_business_mail.load(req,row['reply_id'])
-    return pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req),estimate=bool(draft.get('estimate_file')))
+    defaults=pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req),estimate=bool(draft.get('estimate_file')))
+    from app.services.pds_estimate_replies import reference
+    if (row['kind'] in ('Estimate correspondence','Estimate approval') and not email_domain_is_office(row['sender'])
+            and reference(row['subject'],row.get('body',''))[1]):
+        defaults['approval_reply']=suggested_reply({**row,'kind':'Estimate approval'},req)
+    return defaults
 
 
 @router.get('/cases/{ident}/estimates')
@@ -1495,6 +1650,37 @@ def bill_preview(req:Request,ident:str):
             evidence.append(read_attachment(name,raw,[])[0])
         fields,conflicts=pds_bill_reading.fields('\n'.join(evidence))
         return {'fields':{k:v for k,v in fields.items() if not row.get(k)},'conflicts':conflicts}
+
+
+@router.post('/cases/{ident}/estimate-draft')
+def intake_estimate_draft(req: Request, ident: str, version: int):
+    from app.routers.documents import proposal_from_intake
+    from app.services import pds_estimate_intake
+    admin(req)
+    with database(req) as db:
+        stored=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not stored:raise HTTPException(404,'Request unavailable.')
+        row=json.loads(stored[0])
+    if row['version']!=version or row['state']!='Review' or row['kind']!='Estimate request' or row.get('routing_pending'):
+        raise HTTPException(409,'Refresh this request before opening the estimate.')
+    scope=proposal_from_intake(row.get('scope') or '')
+    if not scope or not row.get('customer','').strip():
+        raise HTTPException(422,'Enter the customer and proposed work.')
+    details=pds_estimate_intake.review_details(req,{'scope':scope,'customer':row['customer'],'address':row.get('address','')})
+    # A customer can promise to supply hardware in a separate sentence.
+    if re.search(r"\b(?:(?:customer|owner|client)[ -](?:supplied|provided|furnished)|(?:will|shall) (?:supply|provide)|(?:supplied|provided|furnished) by)\b",scope,re.I):
+        details['parts']=[]
+    else:
+        # Only auto-add unique exact models explicitly being supplied. A
+        # numeric reference or a part mentioned for adjustment requires review.
+        for group in details['parts']:
+            group['auto']=False
+            clauses=re.split(r'(?<=[.!?])\s+|[;\n]',scope)
+            supplying=[line for line in clauses if re.search(r'\b(?:furnish|supply|install|provide)\b',line,re.I) and
+                       not re.search(r'\b(?:if|existing|unless|only if|do not|customer|owner)\b',line,re.I) and
+                       re.search(r'(?<![\w-])'+re.escape(group['term'])+r'(?![\w-])',line,re.I)]
+            group['exact']=bool(group['exact'] and len(supplying)==1)
+    return details
 
 
 @router.get('/cases/{ident}/related-jobs')
@@ -1537,6 +1723,7 @@ def search_po_jobs(req:Request,q:str=''):
 
 
 class ApprovalReview(BaseModel):
+    send_orders:list[str]=Field(default_factory=list,max_length=50)
     description: str | None = Field(default=None, max_length=20000)
     version:int
     fingerprint:str=Field(pattern=r'^[a-f0-9]{64}$')
@@ -1552,6 +1739,8 @@ def estimate_review(req,db,ident):
     doc,digest=replies.match(req,row)
     plan=replies.work(req,doc,admin(req))
     fields=dict(**plan,number=doc['number'],customer=doc['customer'],address=doc.get('service_address') or doc.get('address') or '',pdf_sha256=digest)
+    from app.services import pds_approval_orders
+    fields['purchase_orders']=pds_approval_orders.preview(req,plan['job_id'],doc['number'])
     fields['fingerprint']=hashlib.sha256(json.dumps(fields,sort_keys=True).encode()).hexdigest()
     return row,doc,fields
 
@@ -1573,13 +1762,45 @@ def record_estimate_approval(req:Request,ident:str,payload:ApprovalReview):
             row,doc,plan=estimate_review(req,db,ident)
             if row['version']!=payload.version or plan['fingerprint']!=payload.fingerprint:
                 raise HTTPException(409,'The ticket or estimate changed. Review the current version.')
+            selected={o["record_id"]:o for o in plan["purchase_orders"] if o["record_id"] in payload.send_orders}
+            if set(selected)!=set(payload.send_orders):
+                raise HTTPException(409,"Refresh the prepared supplier orders before approval.")
             job=replies.work(req,doc,actor,apply=True,description=payload.description)
             req.app.state.document_approvals_store.set_approval('estimate:'+doc['number'],dict(approved=True,
                 approved_at=job.get('approved_at'),estimate_number=doc['number'],filename=doc['filename'],customer=doc['customer']))
-            row.update(state='Approved',job_id=job['id'],job_number=job['job_number'],version=row['version']+1)
+            row.update(state='Approved',job_id=job['id'],job_number=job['job_number'],version=row['version']+1,approved_order_sends=list(selected.values()))
             row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action='Recorded approval of '+doc['number']+' on '+job['job_number']))
             db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
-            return row
+    if selected:
+        return send_approved_orders(req,ident)
+    return row
+
+
+@router.post('/cases/{ident}/send-approved-orders')
+def send_approved_orders(req:Request,ident:str):
+    from app.services import pds_approval_orders
+    admin(req)
+    with database(req) as db:
+        hit=db.execute("SELECT data FROM cases WHERE id=?",(ident,)).fetchone()
+        row=json.loads(hit[0]) if hit else {}
+    if row.get("kind")!="Estimate approval" or row.get("state")!="Approved":
+        raise HTTPException(409,"Review the customer approval first.")
+    for entry in row.get("approved_order_sends",[]):
+        if entry.get("delivery")=="Sent":
+            continue
+        try:
+            state=pds_approval_orders.deliver(req,entry)
+        except HTTPException as exc:
+            state=str(exc.detail)[:250]
+        with database(req) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=json.loads(db.execute("SELECT data FROM cases WHERE id=?",(ident,)).fetchone()[0])
+            match=next((o for o in row.get("approved_order_sends",[]) if o["fingerprint"]==entry["fingerprint"]),None)
+            if match and match.get("delivery")!="Sent":
+                match["delivery"]=state
+                row["version"]+=1
+                db.execute("UPDATE cases SET data=? WHERE id=?",(json.dumps(row),ident))
+    return row
 
 
 class CustomerPO(BaseModel):
@@ -1608,10 +1829,25 @@ def approve_customer_po(req:Request,ident:str,payload:CustomerPO):
         if row['version']!=payload.version or row['state']!='Review' or row.get('routing_pending') or row.get('job_id') or row['kind']!='Customer purchase order':
             raise HTTPException(409,'Review the current customer PO ticket before linking.')
         row.update(payload.model_dump(include={'customer','address','scope','contact','site_contact','phone','note'},exclude_none=True))
-        if not payload.job_id and not all(row[k].strip() for k in ('customer','address','scope')):
-            raise HTTPException(422,'Save the customer, jobsite and scope before creating a job.')
+        linked={json.loads(raw).get('job_id') for (raw,) in db.execute("SELECT data FROM cases WHERE json_extract(data,'$.thread_key')=? AND json_extract(data,'$.po_number')=? AND id!=?",(row.get('thread_key') or ident,number,ident))}
+        linked.discard('');linked.discard(None)
+        if linked and (len(linked)!=1 or payload.job_id and payload.job_id not in linked):
+            raise HTTPException(409,'This thread is already linked to another job. Open the linked ticket.')
+        target=payload.job_id or next(iter(linked),'')
+        if not target:
+            if not all(row.get(k,'').strip() for k in ('customer','address','scope')):
+                raise HTTPException(422,'Enter the customer, jobsite and requested work to create a job.')
+            same=lambda a,b: bool(a and b and ' '.join(a.casefold().split())==' '.join(b.casefold().split()))
+            prior=[j.get('job_number') for j in req.app.state.calendar_store.list_jobs() if (j.get('platform') or 'pds')=='pds'
+                   and j.get('job_number') and same(j.get('po_number'),number) and same(j.get('customer'),row.get('customer'))
+                   and j.get('reception_intake_id')!='center-'+ident]
+            if prior:raise HTTPException(409,'This customer PO is already on job '+', '.join(prior)+'. Choose the existing ticket to attach the paperwork.')
         files=[]
-        for key,name,raw in db.execute('SELECT id,name,content FROM files WHERE case_id=?',(ident,)):
+        documents=db.execute("""SELECT f.id,f.name,f.content FROM files f JOIN cases c ON c.id=f.case_id
+            WHERE c.id=? OR (json_extract(c.data,'$.thread_key')=? AND json_extract(c.data,'$.po_number')=?
+            AND json_extract(c.data,'$.kind')='Customer purchase order' AND json_extract(c.data,'$.state') NOT IN ('Trash','Denied'))""",
+            (ident,row.get('thread_key') or ident,number))
+        for key,name,raw in documents:
             ext='pdf' if raw.startswith(b'%PDF') else 'png' if raw.startswith(b'\x89PNG') else 'jpg' if raw.startswith(b'\xff\xd8') else ''
             if ext:
                 files.append(('intake-'+key+'.'+ext,raw))
@@ -1621,7 +1857,7 @@ def approve_customer_po(req:Request,ident:str,payload:CustomerPO):
                     label=re.sub(r'[^A-Za-z0-9_-]+','-',number)[:60]
                     files.append((f'Customer-PO-{label}-{key}.txt',text.encode('utf-8')))
         try:
-            job=req.app.state.calendar_store.apply_customer_po(row,payload.job_id,number,actor,files,
+            job=req.app.state.calendar_store.apply_customer_po(row,target,number,actor,files,
                 directory=getattr(req.app.state,"crm_store",None))
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from exc
@@ -1775,6 +2011,7 @@ async def upload_manual(req:Request):
 
 
 class TrackingReview(BaseModel):
+    slip_file_id:str=Field(default='',max_length=150)
     version:int
     order_id:str=Field(min_length=1,max_length=150)
     tracking:str=Field(default='',max_length=160)
@@ -1797,9 +2034,26 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
         row=json.loads(found[0])
         if row.get('routing_pending') or row['state']!='Review' or row['version']!=payload.version or row['kind'] not in ('Shipment','Order confirmation','Will-call pickup'):
             raise HTTPException(409,'Refresh and review the shipment first.')
+        original=None
+        if payload.slip_file_id:
+            from app.routers import receipts
+            original=db.execute("SELECT name,content FROM files WHERE id=? AND case_id=?",(payload.slip_file_id,ident)).fetchone()
+            if not original or Path(original[0]).suffix.lower() not in receipts.ALLOWED or len(original[1])>receipts.MAX_SIZE:
+                raise HTTPException(422,"Choose an original packing slip from this message.")
+        def file_original(order):
+            if not original:
+                return
+            details=dict(document_type="Packing Slip",moses_case=ident,po_number=order["po_number"],linked_order_id=order["id"],
+                         source_file_id=payload.slip_file_id,amount=0,expense_lines=[],employee=actor.get("name") or actor["id"],
+                         date=now()[:10],vendor=order.get("vendor") or order.get("supplier",""),uploaded_by_id=actor["id"],
+                         authorization_status="Pending Authorization",notes="",category="Other",receipt_number="",card_last4="")
+            slip=receipts.save_moses_receipt(req,details,original)
+            row.update(packing_slip_id=slip["id"],job_id=slip.get("job_id",""),job_number=slip.get("job_number",""))
+
         if payload.order_id.startswith('qbpo-'):
             order=imported
             if not order:raise HTTPException(404,'Choose a current QuickBooks purchase order.')
+            file_original(order)
         else:
             with po_write_lock(req,'pds'), orders._lock:
                 path,_=orders._paths(req,create=False)
@@ -1808,6 +2062,7 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
                 if not order:raise HTTPException(404,'Choose a Doorks purchase order.')
                 if tracking and order.get('tracking_number') and order['tracking_number']!=tracking:
                     raise HTTPException(409,'This order already has different tracking. Review it in Purchase Orders.')
+                file_original(order)
                 if tracking:order.update(tracking_number=tracking,updated_at=now(),updated_by=actor.get('name') or actor['id'],updated_by_id=actor['id'])
                 if tracking:orders._write(path,items)
         row.update(state='Approved',order_id=order['id'],po_number=order['po_number'],tracking=tracking,version=row['version']+1)

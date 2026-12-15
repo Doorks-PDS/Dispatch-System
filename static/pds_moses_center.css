@@ -148,7 +148,7 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 @media(max-width:560px){.moses-field-group{grid-template-columns:minmax(0,1fr)}}
 .pds-part-identifiers{grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),max-content));justify-content:start;gap:.75rem}
 @media(min-width:1025px){
-  html:not(.pds-secondary) body[data-platform=pds]:not(.second-active)>.overlay[data-workspace-drawer]:not(:has(.document-editor-expanded,.billing-editor)){left:var(--pds-sidebar-right,0px)}
+  html:not(.pds-secondary) body[data-platform=pds]:not(.second-active)>.overlay[data-workspace-drawer]:not(:has(.document-editor-expanded)){left:var(--pds-sidebar-right,0px)}
 }
 
 .moses-routing-picker {position:relative;max-width:23rem;min-width:0}
@@ -182,3 +182,19 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .moses-expense-line label{min-width:0}
 .moses-ticket-tags strong.moses-limit-review{padding:.22rem .55rem;border-radius:.5rem;background:#fff1d3;color:#70410d}
 @media(max-width:520px){.moses-expense-line{grid-template-columns:minmax(0,1fr) 6rem}.moses-expense-line button{justify-self:start}}
+
+@media(min-width:1025px){
+  body[data-platform=pds]:has(>.overlay[data-workspace-drawer]) #pdsSidebar{
+    max-height:calc(100dvh - var(--pds-nav-top,4rem));
+    overflow-y:auto;
+    overscroll-behavior:contain;
+  }
+}
+.moses-inbox-filters summary{cursor:pointer;padding:.5rem}
+.moses-inbox-filters .moses-queue-tile{margin:.2rem}
+
+.upo-supplier-picker{position:relative;min-width:0}
+.upo-supplier-picker .mail-options:not([hidden]){position:absolute;inset:100% 0 auto;z-index:15;max-height:min(15rem,40vh);overflow-y:auto;overscroll-behavior:contain;background:white;color:#233c34;border:1px solid #bccac1;border-radius:.5rem;box-shadow:0 .35rem 1rem #182e2726}
+.upo-supplier-picker .mail-choice{display:block;width:100%;min-height:42px;text-align:left;padding:.5rem .75rem;border:0;background:transparent;color:inherit;cursor:pointer}
+.upo-supplier-picker .mail-choice:is(:hover,[aria-selected=true]){background:#e8f2ed}
+body:has(#upoEditor:not([hidden])) #pdsMorningReview{display:none}

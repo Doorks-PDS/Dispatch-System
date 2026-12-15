@@ -253,7 +253,7 @@ def _row(request, doc, jobs, issued, *, reporting=False):
         not issued_exact and valid_pdf and valid_job and not error
         and str(doc.get('customer') or '').strip() and doc.get('tax_rate') not in (None, '')
         and all(line.get('rate') not in (None, '') for line in lines))
-    payload['desktop_references'] = desktop_references(matches[0] if valid_job else {}, doc, invoice=True)
+    payload['desktop_references'] = desktop_references(matches[0] if valid_job else {}, doc, invoice=True, request=request)
     payload['filename'] = doc.get('filename', '')
     payload['displayed_at'] = doc.get('updated_at') or doc.get('created_at') or ''
     return payload
@@ -333,11 +333,26 @@ def prepared_entry(request, fingerprint):
             'prepared_at': datetime.now(timezone.utc).isoformat(), 'prepared_by': str(actor.get('id') or '')[:120]}
 
 
-def desktop_references(job, source, *, invoice):
+def desktop_references(job, source, *, invoice, request=None):
     job = job or {}
-    customer_po = str(job.get('po_number') or job.get('po_no') or (source.get('po_number') if invoice and not job else '') or '').strip()
+    customer_po = str(job.get('po_number') or job.get('po_no') or (source.get('po_number') if invoice and 'po_number' not in job and 'po_no' not in job else '') or '').strip()
     if re.fullmatch(r'PO-\d{5,}', customer_po, re.I) and customer_po != job.get('customer_po_confirmed'):
-        customer_po = ''
+        verified = False
+        if request and job.get('customer_po_confirmed') is True and job.get('customer_po_cases'):
+            # Older approved tickets stored a boolean. Verify the exact number against their original approval.
+            import sqlite3
+            from contextlib import closing
+            path = Path(request.app.state.data_dir) / 'moses_intake.sqlite3'
+            if path.is_file():
+                with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db:
+                    for case in job['customer_po_cases']:
+                        row = db.execute("SELECT data FROM cases WHERE id=?", (case,)).fetchone()
+                        record = json.loads(row[0]) if row else {}
+                        if record.get('state')=='Approved' and record.get('job_id')==job.get('id') and record.get('po_number')==customer_po:
+                            verified = True
+                            break
+        if not verified:
+            customer_po = ''
     return {'job': str(job.get('job_number') or ''), 'customer_po': customer_po,
             'customer_work_order': str(job.get('customer_work_order') or ''),
             'service_customer': str(job.get('customer') or ''),

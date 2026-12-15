@@ -138,8 +138,9 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
       if(row.state==='Review')controls.append(button('Save draft',()=>save('save')),file);
       if(finance){
         if(finance.collection==='statements')controls.append(button('Review statement charges',()=>statementReview(finance.record),true));
+        if(finance.collection==='receivables')controls.append(button('Open Accounting Hub',()=>{closeAll();openAccounting();}));
         if(finance.collection==='payments')controls.append(button('Open Accounting Hub',()=>{closeAll();openAccounting();}));
-        const undo=button(finance.created?'Retract filing':'Remove ticket link',async()=>{
+        const undo=button(finance.created?'Revoke filing':'Remove ticket link',async()=>{
           if(!confirm(finance.created?'Return this filing to review and remove its unmodified accounting entry?':'Remove the link and return this ticket to review?'))return;
           undo.disabled=true;
           try{await fetchJSON(api+'/'+id+'/retract',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:row.version})});await load(await fetchJSON(api+'/'+id));await refresh();}
@@ -203,26 +204,27 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     const {d,body,status}=sheet('Atlas Center');
     const actions=el('div','','atlas-mail-actions'),address=el('p'),nav=el('div','','atlas-mail-actions'),search=el('input'),list=el('div','','atlas-mail-list');
     search.type='search';search.placeholder='Search vendor, sender, or subject';search.setAttribute('aria-label',search.placeholder);
-    let selected=kinds.includes(filter)?filter:'Needs review',items=[];
+    let selected=[...kinds,'Filed by Atlas','History'].includes(filter)?filter:'Needs review',items=[];
     actions.append(button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
     nav.classList.add("atlas-queues");
     body.append(address,actions,nav,search,list);
     function inQueue(row,label){
+      if(label==='Filed by Atlas')return Boolean(row.filed_in);
       if(label==='History')return row.state!=='Review';
       if(label==='Needs review')return row.state==='Review'||['Draft','Check delivery'].includes(row.reply_status);
       return row.kind===label&&row.state!=='Supporting copy';
     }
     function draw(){
       list.replaceChildren();nav.replaceChildren();const term=search.value.trim().toLowerCase();
-      for(const label of ['Needs review',...kinds,'History']){
+      for(const label of ['Needs review','Filed by Atlas',...kinds,'History']){
         const b=button(label,()=>{selected=label;draw();});const count=items.filter(row=>inQueue(row,label)).length;
-        b.append(el('span',String(count),'atlas-queue-count'));b.setAttribute('aria-pressed',String(label===selected));nav.append(b);
+        b.append(el('span',String(count),'atlas-queue-count'));b.setAttribute('aria-label',label);b.setAttribute('aria-description',count+' items');b.setAttribute('aria-pressed',String(label===selected));nav.append(b);
       }
       const rows=items.filter(r=>inQueue(r,selected)&&
-        [r.vendor,r.subject,r.original_sender,r.payment_method].join(' ').toLowerCase().includes(term));
+        [r.vendor,r.reference,r.subject,r.original_sender,r.payment_method].join(' ').toLowerCase().includes(term));
       for(const row of rows){
         const b=button('',()=>detail(row.id,load));b.className='atlas-mail-ticket';b.dataset.kind=row.kind;
-        b.append(el('strong',row.subject),el('small',[row.kind,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.payment_method,row.reply_status==='Draft'?'Review saved reply':row.state==='Review'?(row.kind==='Inquiry'?'Review reply':'Review filing'):row.state].filter(Boolean).join(' · ')));list.append(b);
+        b.append(el('strong',row.subject),el('small',[row.filed_in?'Filed · '+row.filed_in:row.kind,row.reference,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.payment_method,row.reply_status==='Draft'?'Review saved reply':row.state==='Review'?(row.kind==='Inquiry'?'Review reply':'Review filing'):row.state].filter(Boolean).join(' · ')));list.append(b);
       }
       status.textContent=rows.length===1?'1 ticket':rows.length+' tickets';if(!rows.length)list.append(el('p','No matching tickets.'));
     }
