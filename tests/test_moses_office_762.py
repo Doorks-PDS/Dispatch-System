@@ -1,4 +1,3 @@
-import secrets
 from io import BytesIO
 
 import pytest
@@ -10,27 +9,22 @@ from app.services import pds_center_access as access
 from test_pds_conversation_615 import ctx
 
 
-@pytest.mark.parametrize("role", ["office", "office_admin"])
-def test_center_uses_separate_masked_office_grant(ctx, monkeypatch, role):
-    req, _ = ctx
-    req.state.auth_role=role
+@pytest.mark.parametrize("role", ["office_admin","office","tech","lead","hybrid","admin",None])
+def test_center_requires_signed_in_pds_admin_without_additional_pin(ctx,monkeypatch,role):
+    req,_=ctx
+    monkeypatch.delenv("PDS_MOSES_CENTER_PIN",raising=False)
     req.session.pop(access.SESSION_KEY,None)
-    req.session["pds_office_report_user"]=req.state.auth_user["id"]
-    req.session["accounting_pin_user"]=req.state.auth_user["id"]
-    pin=str(1000+secrets.randbelow(9000))
-    monkeypatch.setenv("PDS_MOSES_CENTER_PIN",pin)
-    with pytest.raises(HTTPException):
-        center.index(req)
-    with pytest.raises(HTTPException):
-        access.unlock(req,"incorrect")
-    access.unlock(req,pin)
-    assert center.index(req)["items"] == []
-    req.state.auth_role="tech"
-    with pytest.raises(HTTPException):
-        access.unlock(req,pin)
     req.state.auth_role=role
-    center.lock_center(req)
+    if role=="office_admin":
+        assert center.index(req)["items"]==[]
+        assert center.center_access(req)["unlocked"]
+    else:
+        req.session[access.SESSION_KEY]=[req.state.auth_user["id"],role]
+        with pytest.raises(HTTPException) as err:center.index(req)
+        assert err.value.status_code==403
+    req.session["active_platform"]="sdc"
     assert not access.unlocked(req)
+    with pytest.raises(HTTPException):center.index(req)
 
 
 def test_work_order_layout_and_review(ctx):

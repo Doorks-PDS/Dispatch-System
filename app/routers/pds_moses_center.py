@@ -53,7 +53,7 @@ def unlock_center(req: Request, payload: PinInput):
 def lock_center(req: Request):
     access.office(req)
     req.session.pop(access.SESSION_KEY, None)
-    return {"unlocked": False}
+    return {"unlocked": access.unlocked(req)}
 
 
 def now():
@@ -133,7 +133,7 @@ def inbox_reply_action(row):
         and email_domain_is_office(source.get('original_sender') or row.get('sender', ''))
         and re.fullmatch(r'(?:10[/-]4|got it|understood|confirmed|thanks)[.! ]*', newest, re.I)):
         return 'Schedule acknowledged'
-    if row.get('kind') == 'Estimate correspondence' and re.search(
+    if row.get('kind') in ('Estimate correspondence','Work order correspondence') and re.search(
         r'\b(?:can|could) (?:we|you) (?:schedule|book) (?:the |this |our )?(?:install(?:ation)?|work|visit)\b', newest, re.I
     ):
         return 'Review requested installation dates'
@@ -222,7 +222,7 @@ def classify(data,extracted,files=()):
             quote_request=True
     wants_payment = bool(re.search(r"\b(?:how (?:can|do|should) (?:i|we) (?:pay|send payment)|(?:pay|paying) (?:by|with) (?:a |an? )?(?:card|credit card|check|ach)|payment link|where (?:can|do|should) (?:i|we) (?:pay|send (?:a |the )?check))\b", current,re.I))
     visit_status = bool(re.search(r"\b(?:(?:update|status|eta|timing) (?:on|for|of) (?:our |the |my |this )?(?:visit|service call|appointment|repair|job|dispatch)|when (?:is|are|will|can|should) (?:our |the |my |your )?(?:technician|tech|visit|crew|appointment|you (?:arrive|be (?:here|out)))|(?:confirm|check) (?:our |the |my )?(?:appointment|visit) (?:date|time))\b",current,re.I))
-    newest=re.split(r'(?im)^\s*(?:from:\s|on .{3,250} wrote:|[- ]*(?:original message|forwarded message)[- ]*)',original or data.body,1)[0]
+    newest=re.split(r'(?im)^\s*(?:>|from:\s|on .{3,250} wrote:|[- ]*(?:original message|forwarded message)[- ]*)',original or data.body,1)[0]
     newest=re.sub(r'(?im)^\s*(?:sent|subject|to|cc|date):[^\n]*','',newest)
     site_reply=bool(re.search(r"\b(?:i(?:[’']ll| will) be|i(?:[’']m| am)|you can list me as) (?:the |your )?(?:on[- ]?site )?(?:point of contact|contact)\b",newest,re.I))
     confirms_visit=bool(re.search(r"\b(?:let me know|please confirm|confirm with me)\b.{0,110}\b(?:date and time|visit time|visit date|when .*scheduled)\b",newest,re.I|re.S))
@@ -270,6 +270,12 @@ def classify(data,extracted,files=()):
                         or re.search(r"\b(?:we['’]ve|we have) received your order\s*(?:number|no\.?|#)\s*[\w-]*\d",current,re.I))
     shipment_notice=bool(re.match(r'^(?:(?:fw|fwd)\s*:\s*)*(?:shipment notification|shipping confirmation|shipment confirmation)\b',data.subject,re.I)
                          and re.search(r'\b(?:ship(?:ped| date)|tracking|sold to|packing slip)\b',current+' '+extracted,re.I))
+    # Read the customer's current decision separately from carrier links and quoted notices.
+    work_order_update = bool(
+        re.search(r'(?:^|[.!?]\s+|\n)\s*(?:this |the |your |our )?(?:quote|estimate|proposal) (?:has been|was|is) approved\b',newest,re.I)
+        and re.search(r'\b(?:work order|WO)\s*(?:number|no\.?|#|:)\s*[:#]?\s*[\w-]*\d',newest,re.I)
+        or re.search(r'\b(?:attached|enclosed|please see|here is|sending)\s+(?:(?:the|an?|is|our)\s+)*(?:updated|revised|amended) work order\b',newest,re.I)
+    )
     receipt=intake_reading.expense(data.subject,current,extracted,source.get('original_sender') or data.sender)
     if re.search(r'guaranteed.*(?:seo|rankings)|buy followers|crypto giveaway',content,re.I):
         kind='Spam'
@@ -282,6 +288,8 @@ def classify(data,extracted,files=()):
         kind='Signed agreement'
     elif material_pricing:
         kind='Estimate correspondence'
+    elif work_order_update:
+        kind='Work order correspondence'
     elif shipment_notice:
         kind='Shipment'
     elif billing_concern:
@@ -580,13 +588,16 @@ def read_supplier_bill(fields,content,text,warnings):
 def prepare_estimate(row):
     from app.routers.documents import generate_description_from_data, proposal_from_intake
     scope = proposal_from_intake(row.get("scope") or "")
-    proposal = generate_description_from_data({"doc_type":"estimate","completion_forms":[{"recommendations":scope}]}) if scope else ""
+    from app.services import pds_proposal_scope as wording
+    proposal = generate_description_from_data({"doc_type":"estimate","door_location":wording.heading(scope),"completion_forms":[{"recommendations":scope}]}) if scope else ""
+    plan = wording.service_plan(scope)
+    if plan:proposal = wording.proposal(plan)
     question = ""
     if not re.search(r"\b(?:replace|install|repair|adjust|inspect|furnish|provide|remove|supply|service|rekey|align|retrofit)\b",scope,re.I):
         question = "What work should PDS include in this estimate?"
     elif re.search(r"\b(?:new hardware|new parts|replacement hardware|replacement parts)\b",scope,re.I) and not re.search(r"\b(?:supplied by|will supply|customer.supplied|owner.furnished)\b",scope,re.I):
         question = "Which hardware and quantities should PDS include?"
-    return {"proposal":proposal, "trip_qty":1, "fuel_qty":1, "scope_question":question, "reading_version":2}
+    return {"proposal":proposal, "trip_qty":1, "fuel_qty":1, "scope_question":question, "reading_version":3, "labor_hours":plan[2] if plan else None}
 
 
 def prepared_step(row):
@@ -685,7 +696,7 @@ def read_case(req,row):
         for key,value in evidence.items():
             if value and not view.get(key):
                 view[key]=value
-    if view.get('kind')=='Estimate request' and not view.get('routing_pending') and view['state']=='Review' and (view.get('prepared_estimate') or {}).get('reading_version') != 2:
+    if view.get('kind')=='Estimate request' and not view.get('routing_pending') and view['state']=='Review' and (view.get('prepared_estimate') or {}).get('reading_version') != 3:
         view['prepared_estimate']=prepare_estimate(view)
     if view.get('office_priority'):
         evidence=(view.get('triage') or {}).get('reason')
@@ -708,6 +719,8 @@ def refine_work_intake(db,row,req=None):
     """Apply source-backed corrections before the office sees the new inquiry."""
     order=row.get('work_order_review') or {}
     subject,body=row['subject'],row.get('body','')
+    if row.get('kind')=='Work order correspondence':
+        return False
     if intake_evidence.provider_dispatch(subject,body,order):
         row.update(kind='Service request',suggested_work='Dispatch',lane='Reception',routing_pending=False,
                    customer=order.get('account') or row.get('customer',''),scope=intake_evidence.dispatch_scope(body,order))
@@ -1178,6 +1191,21 @@ def prepare_existing_inquiries(db,req=None):
                 db.execute("UPDATE cases SET data=? WHERE id=?",(json.dumps(row),ident))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('assessment-782')")
 
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='work-order-updates-783'").fetchone():
+        pending=db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review'
+            AND json_extract(data,'$.routing_pending')=1 AND json_extract(data,'$.kind') IN ('Shipment','Estimate correspondence','Service request','Question')
+            AND COALESCE(json_array_length(data,'$.history'),0)=0""").fetchall()
+        for ident,raw in pending:
+            row=json.loads(raw)
+            if any(row.get(key) for key in ('owner','reply_id','job_id','intake_reviewed')):continue
+            files=row.get('files',[])
+            fresh=classify(Input(subject=row['subject'],body=row['body'],sender=row['sender']),'\n'.join(f.get('excerpt','') for f in files),[f['name'] for f in files])
+            if fresh['kind']=='Work order correspondence':
+                row.update(kind=fresh['kind'],lane=destination(fresh['kind']),suggested_work='',version=row['version']+1)
+                if fresh['work_order_reference']:row['work_order_reference']=fresh['work_order_reference']
+                db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('work-order-updates-783')")
+
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
     if not os.getenv('PDS_INBOUND_MOSES') or any(os.getenv('PDS_INBOUND_'+k) for k in ('ACCOUNTING','RECEPTION')):
@@ -1607,7 +1635,7 @@ def review(req:Request,ident:str,payload:Decision):
             if action!='Save review' or row['kind']!='Service request' or not (row.get('work_order_review') or {}).get('acceptance_required'):
                 raise HTTPException(422,'This intake does not require provider acceptance.')
             row.update(office_accepted_at=now(),office_accepted_by=actor['id'],acceptance=False)
-        if payload.link_work_job_id and (action!='Approve job' or row['kind']!='Service request' or row.get('job_id')):
+        if payload.link_work_job_id and (action!='Approve job' or row['kind'] not in ('Service request','Work order correspondence') or row.get('job_id')):
             raise HTTPException(422,'Review the open work order before linking a job.')
         if payload.assign_to_me:
             row['owner']=actor.get('name') or actor.get('username') or str(actor['id'])
@@ -1628,7 +1656,8 @@ def review(req:Request,ident:str,payload:Decision):
             job_scope = row['scope']
             if estimate:
                 job_scope = payload.job_description if payload.estimate_digest and payload.job_description is not None else estimate['description']
-            if row['kind'] not in ('Service request','Estimate request') or (not payload.link_work_job_id and not all(x.strip() for x in (row['customer'],row['address'],job_scope))):
+            linking_update = bool(payload.link_work_job_id and row['kind']=='Work order correspondence')
+            if (row['kind'] not in ('Service request','Estimate request') and not linking_update) or (not payload.link_work_job_id and not all(x.strip() for x in (row['customer'],row['address'],job_scope))):
                 raise HTTPException(422,'Review the request type, customer, address and scope first.')
             if action=='Approve schedule' and not payload.schedule_day:
                 raise HTTPException(422,'Choose the calendar date first.')
@@ -1644,7 +1673,7 @@ def review(req:Request,ident:str,payload:Decision):
                 fields["_intake_directory"]=getattr(req.app.state,"crm_store",None)
                 try:
                     if payload.link_work_job_id:
-                        if payload.link_work_job_id not in {j['id'] for j in pds_inquiry_jobs.matches(req,row)}:
+                        if payload.link_work_job_id not in {j['id'] for j in pds_inquiry_jobs.matches(req,row) if not linking_update or j['reason'] in ('Customer work order','Job number','Purchase order','Document number','Jobsite address')}:
                             raise HTTPException(409,'Reopen the possible matches and choose a current job.')
                         job=req.app.state.calendar_store.link_work_order(payload.link_work_job_id,row,actor)
                     else:

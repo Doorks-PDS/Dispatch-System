@@ -11,6 +11,7 @@ RULES={
  "group_locations":("scheduling","Group nearby stops",r"group (?:nearby|locations?|stops)|grouping by (?:location|city)|location grouping"),
  "large_first":("scheduling","Larger jobs first",r"(?:large|big|bigger|larger) jobs? first"),
  "release_received_jobs":("accounting","Return received jobs to Dispatch",r"dispatch after receiving|release received jobs"),
+ "link_slip_tracking":("receipts","Match packing slips by tracking number",r"packing slips?.{1,30}tracking"),
  "link_receipt_po":("accounting","Link receipts to purchase orders",r"(?:link|match) (?:receipts?|paperwork) to (?:purchase orders?|pos?)"),
  "offer_po_send":("accounting","Offer PO delivery on approval",r"(?:purchase order|po) (?:delivery|send\w*) (?:on|with) approval"),
 }
@@ -79,12 +80,12 @@ def handle(req,payload):
                 nums=re.findall(r"(?<![\w.-])-?\d+(?![\w.-])",lower)
                 if len(nums)!=1:continue
                 new=int(nums[0])
-            return answer(platform,dict(target="accounting_rules" if kind=="accounting" else "crew_rules",label="Review scheduling rules" if kind=="scheduling" else "Review accounting rules",
+            return answer(platform,dict(target="receipt_rules" if kind=="receipts" else "accounting_rules" if kind=="accounting" else "crew_rules",label="Review scheduling rules" if kind=="scheduling" else "Review accounting rules",
                 proposal={"revision":current["revision"],"key":key,"value":new}),"Review the proposed setting.",[f"{label} · {old} → {new}"])
     if re.search(r"\b(?:open|show|edit|change|review|find)\b",lower) and re.search(r"\b(?:business|accounting) settings\b",lower) and not re.search(r"\b(?:layout|platform editor|hide|rename|move)\b",lower):
         area="accounting" if "accounting settings" in lower else "business"
         return answer(platform,dict(target="settings_home",area=area,label="Open "+area+" settings"),"Choose the setting to review.",["Scheduling rules","Document assignments","Platform Editor"] if platform=="pds" and area=="business" else ["Purchasing & receipts","Expense categories","Platform Editor"] if platform=="pds" else ["Accounting Hub","Platform Editor"] if area=="accounting" else ["Assistant settings","Platform Editor","Accounting Hub"])
-    layout_word=re.search(r"\b(layout|platform editor|hub|dashboard|workspace page|business page|page|board)\b",lower)
+    layout_word=re.search(r"\b(layout|platform editor|hub|dashboard|workspace page|business page|sidebar|navigation|office flow|field flow|job flow|business development|page|board)\b",lower)
     if re.search(r"\b(?:business software|software for|business brief|development brief)\b",lower):
         return
     if re.search(r"\b(?:draft board|dispatch board|personal board|technical hub|quickbooks hub|billing board)\b",lower) and not re.search(r"\b(?:layout|rename|rearrange|platform editor)\b",lower):
@@ -100,6 +101,10 @@ def handle(req,payload):
     pages=PAGES[platform]
     version,layout=versions.current(req,"hub-layout",{})
     explicit=next((g for g in pages if g.casefold() in lower),None)
+    if "workspace navigation" not in lower and (group_name:=next((g for g in ("Office Flow","Job Flow","Field Flow","Business Development") if g.casefold() in lower),None)):
+        explicit=group_name if group_name in pages else explicit
+    if re.search(r"\b(?:office flow|job flow|field flow|business development)\b.*\b(?:before|after|above|below)\b.*\b(?:office flow|job flow|field flow|business development)\b",lower):
+        explicit="Workspace navigation"
     def mentions(k):
         return re.search(r"(?<!\w)"+re.escape(k.casefold())+r"(?!\w)",lower)
     def score(g):
@@ -139,9 +144,9 @@ def handle(req,payload):
             entries.remove(card)
             entries.insert(len(entries) if re.search(r"\b(last|bottom)\b",lower) else 0,card)
             change_text="Change card order"
-        elif len(selected)>=2 and re.search(r"\b(?:before|after)\b",lower) and re.search(r"\b(?:move|put)\b",lower):
+        elif len(selected)>=2 and re.search(r"\b(?:before|after|above|below)\b",lower) and re.search(r"\b(?:move|put)\b",lower):
             entries.remove(card)
-            entries.insert(entries.index(selected[1])+(1 if " after " in lower else 0),card)
+            entries.insert(entries.index(selected[1])+(1 if re.search(r"\b(?:after|below)\b",lower) else 0),card)
             change_text="Change card order"
         elif re.search(r"\b(hide|show)\b",lower):
             for card in selected:card["hidden"]=bool(re.search(r"\bhide\b",lower))

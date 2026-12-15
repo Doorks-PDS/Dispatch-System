@@ -137,6 +137,8 @@ def test_pds_pending_receipt_requires_center_access_and_unique_charge(req):
     assert review.pending_pds_receipts(req,[*statements,dict(id='second',transactions=[tx])])==[]
     assert review.pending_pds_receipts(req,[dict(id='st',transactions=[{**tx,'po_number':'PO-123'}])])==[]
     del req.session[pds_center_access.SESSION_KEY]
+    assert review.pending_pds_receipts(req,statements)==[dict(statement_id='st',index=0,case_id='mail')]
+    req.state.auth_role='office'
     assert review.pending_pds_receipts(req,statements)==[]
 
 

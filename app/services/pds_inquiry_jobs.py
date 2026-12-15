@@ -53,7 +53,7 @@ def matches(request, row):
                 d.get('job_id') == job['id'] or not d.get('job_id') and d.get('job_number') == job['job_number'] for d in matched_docs):
             score, reason = 4, 'Document number'
         elif work_reference and (external in {norm(job.get('work_order_reference')),norm(job.get('work_order_number'))} or
-                work_reference.search(str(job.get('description') or '')+' '+str(job.get('job_notes') or ''))):
+                work_reference.search(' '.join(str(job.get(field) or '') for field in ('description','job_notes','office_notes')))):
             score, reason = 3.5, 'Customer work order'
         elif site_number and not re.match(re.escape(site_number[1]) + r"\b", norm(job.get("address"))):
             continue

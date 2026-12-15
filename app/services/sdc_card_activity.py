@@ -1,6 +1,7 @@
 """Include saved Amex activity in SDC spending and preserve office corrections."""
 from collections import Counter, defaultdict
 from hashlib import sha256
+import re
 
 from app.services import sdc_spending as spending, statement_review as review
 
@@ -78,7 +79,8 @@ def annotate(rows, documents, people):
         categories={r['category'] for r in history if r['category']!='Uncategorized'}
         category=next(iter(categories)) if len(categories)==1 else tx.get('category') or 'Uncategorized'
         scope=next(iter(classifications)) if len(classifications)==1 else 'unclassified'
-        if not classifications and str(tx.get('category') or '').casefold()=='business services-advertising services':
+        if not classifications and (str(tx.get('category') or '').casefold()=='business services-advertising services' or
+                                    re.match(r'^openai(?:\W|$)',str(tx.get('vendor') or ''),re.I)):
             scope='business'
         raw=dict(id=token,date=tx['date'],amount=tx['amount'],vendor=tx['vendor'],category=category,
                  description=tx['vendor'],payment_method='Amex'+(' ending '+last if last else ''),

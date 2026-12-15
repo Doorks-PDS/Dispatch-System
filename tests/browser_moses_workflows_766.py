@@ -34,13 +34,13 @@ def check(base,chrome,_):
         p.wait_for_function("document.querySelector('#pdsSidebar').scrollTop>0")
         menu.evaluate('m=>m.scrollTop=m.scrollHeight')
         swipe(cdp,125,590,200)
-        swipe(cdp,375,590,200)
+        swipe(cdp,387,590,200)
         p.wait_for_timeout(350)
         assert p.evaluate('window.scrollY')==base_y
-        assert p.evaluate("document.elementFromPoint(375,340).id==='pdsMenuShade'")
+        assert p.evaluate("document.elementFromPoint(387,340).id==='pdsMenuShade'")
         for control in ('#pdsMenuToggle','#headerCalendarBtn'):
             assert p.locator(control).bounding_box()['y']<70
-        p.locator('#pdsMenuShade').tap(position={'x':375,'y':215})
+        p.locator('#pdsMenuShade').tap(position={'x':387,'y':215})
         expect(p.locator('#pdsMenuToggle')).to_have_attribute('aria-expanded','false')
         p.evaluate('window.scrollTo(0,220)')
         original=p.evaluate('window.scrollY')
@@ -58,9 +58,7 @@ def check(base,chrome,_):
         assert api.post(base+'/pds-moses-center/cases',data=item).ok
         p.set_viewport_size({'width':1280,'height':850})
         p.locator('#navReceptionist').click()
-        p.get_by_role('button',name='Approve to Estimates').click()
-        p.locator('.moses-queue-tile[data-queue="Office"]').click()
-        p.get_by_role('button',name='Open prepared estimate',exact=True).click()
+        p.locator('.moses-inquiry-ticket').filter(has_text='Quote request').get_by_role('button',name='Draft estimate',exact=True).click()
         body=p.locator('#doc_work')
         expect(body).to_have_value(re.compile('Proposal Includes -.*brush sweep',re.S|re.I))
         row=api.get(base+'/pds-moses-center/cases').json()['items'][0]

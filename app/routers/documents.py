@@ -489,6 +489,7 @@ def proposal_from_intake(scope):
     result = []
     from app.services.pds_inquiry_reading import email_request_text
     from app.services.pds_dispatch_scope import concise_scope
+    scope = re.sub(r"\b(overhead[- ]concealed(?: door)?) clos(?:et|ure)\b", r"\1 closer",scope,flags=re.I)
     for line in concise_scope(email_request_text(scope)).splitlines():
         line = line.strip()
         if re.match(r'(?i)^(?:thank(?:s| you)|best regards|sent from|from:|confidentiality)\s*[,!.:]?\s*$',line):
@@ -497,6 +498,9 @@ def proposal_from_intake(scope):
             continue
         for sentence in re.split(r'(?<=[.!?])\s+',line):
             sentence = re.sub(r'(?i)^(?:hello|hi|hey)(?:\s+[\w -]{1,24})?[,!]\s*','',sentence).strip()
+            sentence = re.split(r"(?i)\b(?:please )?let (?:me|us) know (?:when|what time)\b",sentence)[0].strip(" ,;.")
+            sentence = re.sub(r"(?i)^(?:(?:we(?:'re| are)|i(?:'m| am)) (?:looking for|seeking)|(?:we|i) need) (?:someone|somebody|a (?:vendor|company|technician)) (?:to|(?:who|that) (?:can|could))\s+", "", sentence)
+            sentence = re.sub(r"(?i)^(?:i|we) (?:need|would like)(?: you)? to\s+", "",sentence)
             if not sentence or re.match(r'(?i)^(?:let (?:me|us) know|please (?:see|find) (?:the )?attached|thanks\b|thank you\b|when (?:can|could) you|please (?:call|email) me)',sentence):
                 continue
             sentence = re.sub(r'(?i)^(?:(?:can|could|would) you(?: please)?|please|we (?:need|would like))\s+', '', sentence)
@@ -1274,6 +1278,11 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
         _document_permission(request, x_api_key, 'estimate')
         from app.services.pds_document_brief import proposed_lines
         additions['proposed_lines'] = proposed_lines(request, _collect_forms(data))
+    if payload.get('intake_scope'):
+        from app.services import pds_proposal_scope
+        data["door_location"]=pds_proposal_scope.heading(description_scope) or data.get("door_location")
+        plan=pds_proposal_scope.service_plan(description_scope)
+        if plan:return {"ok":True, **additions, "description":pds_proposal_scope.proposal(plan),"ai_used":False}
     draft = generate_description_from_data(data)
     if not draft:
         forms = _collect_forms(data)

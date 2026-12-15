@@ -1019,6 +1019,10 @@ class CalendarStore:
         if not previous:
             job.setdefault('work_order_cases',[]).append(case['id'])
             lines=[job.get('office_notes',''), 'Customer work order '+(case.get('work_order_reference') or case['subject']),case.get('note','')]
+            if case.get('kind')=='Work order correspondence':
+                update=str(case.get('scope') or '').strip()
+                if update and update not in (job.get('office_notes') or ''):
+                    lines.append('Work order update: '+update)
             job['office_notes']='\n'.join(filter(None,lines))
             _touch_job(job,{'last_modified_by':actor['id'],'last_modified_by_name':actor.get('name') or actor['id']})
             self._save(data)

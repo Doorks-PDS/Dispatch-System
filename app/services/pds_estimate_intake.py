@@ -85,7 +85,10 @@ def catalog_selections(scope, rows):
 def review_details(request, card):
     scope = re.sub(r"\bfurniture (?:and )?install\b", "furnish and install", card["scope"], flags=re.I)
     scope = re.sub(r"\b(?:door|concealed|overhead) closure\b", lambda m: m[0][:-7] + "closer", scope, flags=re.I)
-    scope = normalize_hardware(scope)
+    from app.services import pds_proposal_scope
+    from app.routers.documents import proposal_from_intake
+    scope = normalize_hardware(proposal_from_intake(scope) or scope).rstrip('.')
+    plan = pds_proposal_scope.service_plan(scope)
     scope = re.sub(r"^(?:we['’]re|we are)\s+(?:gonna|going to)\s+","",scope,flags=re.I)
     if re.search(r"\bLCN 4040XP\b",scope,re.I):
         scope = re.sub(r"\bfinish and install(?=\s+(?:(?:\d+|one|two|three|four|five|a|new)\s+)*LCN 4040XP\b)", "furnish and install",scope,flags=re.I)
@@ -113,15 +116,15 @@ def review_details(request, card):
     scope = re.sub(r"^(furnish and install) (?:a|one) (?:new )?", r"\1 (1x) ", scope, flags=re.I)
     wording = scope[:1].upper() + scope[1:].rstrip(" .") + "."
     title = re.search(r"\b(?:exit device|overhead concealed (?:door )?closer|surface[- ]mount(?:ed|ing)? (?:door )?closer|door closer|closer)\b",scope,re.I)
-    source = {"project":title[0].title() if title else "Proposed door work", "doc_type":"estimate","customer":card["customer"],"address":card.get("address",""),
+    source = {"door_location":pds_proposal_scope.heading(scope),"project":title[0].title() if title else "Proposed door work", "doc_type":"estimate","customer":card["customer"],"address":card.get("address",""),
               "completion_forms":[{"recommendations":wording}],"custom_parts_text":wording}
     try:
-        proposal = _ai_document_description(source) if os.getenv("OPENAI_API_KEY") else ""
+        proposal = pds_proposal_scope.proposal(plan) if plan else _ai_document_description(source) if os.getenv("OPENAI_API_KEY") else ""
     except Exception:
         proposal = ""
     if proposal and re.search(r"<[^>]+>|\b(?:mosesson|nosy|moses) send message\b",proposal,re.I):
         proposal = ""
-    return {"proposal":proposal or generate_description_from_data(source),
+    return {"proposal":proposal or generate_description_from_data(source), "labor_hours":plan[2] if plan else None,
             "customer_id":exact[0]["id"] if len(exact)==1 else "", "customers":candidates,
             "parts":parts,"catalog_unavailable":catalog_unavailable,"terms":card.get("terms") or (exact[0].get("payment_terms","") if len(exact)==1 else "")}
 

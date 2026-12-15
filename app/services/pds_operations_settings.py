@@ -14,6 +14,7 @@ class Rules(BaseModel):
     large_first: bool = True
     release_received_jobs: bool = True
     link_receipt_po: bool = True
+    link_slip_tracking: bool = True
     offer_po_send: bool = True
 
 

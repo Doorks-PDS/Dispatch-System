@@ -106,12 +106,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     utilities.append(button('Refresh inbox',async event=>{
       const control=event.currentTarget;control.disabled=true;
       try{await reload();}catch(error){msg.textContent=error.message;}finally{control.disabled=false;}
-    }),button('Enter email manually',manual),button('Log phone call',logCall),button('Lock Moses Center',async()=>{
-      try{
-        await post(base+'/lock',{});
-        rows=[];host.replaceChildren(button('Unlock Moses Center',()=>document.getElementById('navReceptionist')?.click()));
-      }catch(error){msg.textContent=error.message;}
-    }));
+    }),button('Enter email manually',manual),button('Log phone call',logCall));
     list.append(el('h3',officeName(tab),'moses-queue-title'));
     if(tab==='Office'||officeLanes.includes(tab)){
       const filters=el('div','','moses-invoice-filters');filters.setAttribute('aria-label','Office queues');
@@ -291,7 +286,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         box.append(open,status);
       });
     }
-    if(!row.prepared_estimate?.proposal || !row.customer?.trim() || /\bcloset\b/i.test(row.scope) && /\bdoor\b/i.test(row.scope))return review(row);
+    if(!row.prepared_estimate?.proposal || !row.customer?.trim())return review(row);
     return openEstimateDraft(row);
   }
   async function quickReply(row){
@@ -783,7 +778,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           related.append(el('h4',items.length===1?'Related ticket':'Matching tickets'));
           for(const job of items){
             const btn=button([job.job_number,job.customer].filter(Boolean).join(' · '),()=>tools.job(job.id));
-            if(r.state==='Review' && !r.routing_pending && r.kind==='Service request'){
+            if(r.state==='Review' && !r.routing_pending && (r.kind==='Service request' || r.kind==='Work order correspondence' && ['Customer work order','Job number','Purchase order','Document number','Jobsite address'].includes(job.reason))){
               related.append(button('Link work order to '+job.job_number,async event=>{
                 const control=event.currentTarget;control.disabled=true;
                 try{await save('Approve job',{link_work_job_id:job.id,intake_reviewed:true});}

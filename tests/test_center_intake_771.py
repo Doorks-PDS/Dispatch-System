@@ -94,7 +94,7 @@ def test_phone_retries_and_correct_contact(ctx):
     assert len(center.directory_activity(req,'contact','sam')['items'])==1
     people.append(dict(id='another',customer_id='hotel',phone_number='5555550199'))
     assert 'contact_id' not in intake.directory_links(intake.directory_index(req),phone)
-    req.session.pop('pds_center_pin_user')
+    req.state.auth_role='office'
     with pytest.raises(HTTPException):center.directory_activity(req,'contact','sam')
 
 

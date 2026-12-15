@@ -13,16 +13,27 @@ def link_order(request, item):
     from app.routers import pds_purchase_orders as orders
     from app.services import pds_operations_settings, pds_quickbooks_purchase_orders
     ref = (item.get("po_number") or "").strip().casefold()
-    if not ref or getattr(request,"session",{}).get("active_platform") != "pds":
+    tracking=str(item.get("tracking_number") or "").strip().upper() if item.get("document_type")=="Packing Slip" else ""
+    if not (ref or tracking) or getattr(request,"session",{}).get("active_platform") != "pds":
         return
-    if not pds_operations_settings.read(request)["rules"]["link_receipt_po"]:
+    rules = pds_operations_settings.read(request)["rules"]
+    match_po = bool(ref and rules["link_receipt_po"])
+    match_tracking = bool(tracking and rules["link_slip_tracking"])
+    if not (match_po or match_tracking):
         return
     path, _ = orders._paths(request, create=False)
-    matches = [po for po in orders._read(path, []) if str(po.get("po_number","")).strip().casefold()==ref
-               and str(po.get("status","")).casefold() not in {"archived","cancelled","canceled","rejected"}]
+    available = [po for po in orders._read(path, []) if str(po.get("status","")).casefold()
+                 not in {"archived","cancelled","canceled","rejected"}]
+    parcel_orders = [po for po in available if tracking and tracking in {
+        str(n).strip().upper() for n in [po.get("tracking_number") or "",*(po.get("shipment_notices") or {})]}]
+    matches = [po for po in available if str(po.get("po_number","")).strip().casefold()==ref] if match_po else parcel_orders
+    if ref and parcel_orders and not any(po in matches for po in parcel_orders):
+        return
     if len(matches)!=1:
         return
     order=matches[0]
+    if ref and str(order.get("po_number") or "").strip().casefold()!=ref:
+        return
     calendar=getattr(request.app.state,"calendar_store",None)
     job=pds_quickbooks_purchase_orders._job(order,calendar.list_jobs()) if calendar else None
     if job and any(item.get(k) and str(item[k]).strip().casefold()!=str(job.get(k,"")).strip().casefold() for k in ("job_number","customer")):

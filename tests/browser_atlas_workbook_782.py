@@ -32,6 +32,9 @@ def check(base,chrome,_):
         charge=report.locator('article').filter(has_text='Ad purchase')
         expect(charge).to_contain_text('A Example')
         expect(charge).to_contain_text('business')
+        baseline=context.request.get(base+'/sdc/accounting/spending?period=all').json()
+        scopes={group['id']:float(group['net']) for group in baseline['breakdowns']['by_scope']}
+        total=float(baseline['summary']['net'])
         charge.get_by_role('button',name='Open expense').click()
         form=page.get_by_role('dialog',name='Review expense')
         expect(form).to_be_visible()
@@ -39,9 +42,23 @@ def check(base,chrome,_):
         form.get_by_role('checkbox',name='I checked the date',exact=False).check()
         form.locator('[type=submit]').click()
         expect(form).to_be_hidden()
+        page.get_by_role('button',name='All time',exact=True).click()
+        metrics=page.locator('#sdcSpendMetrics')
+        def amount(label):
+            return metrics.locator('.sdc-spend-metric').filter(has=page.get_by_text(label,exact=True)).locator('strong')
+        for label,value in [('Net spending',total),('Personal spending',scopes.get('personal',0)+80),
+                            ('Business spending',scopes['business']-80),('Awaiting classification',scopes['unclassified'])]:
+            expect(amount(label)).to_have_text(f'${value:,.2f}')
+        page.locator('#sdcSpendRows tr').filter(has_text='Ad purchase').get_by_role('button',name='Review / edit').click()
+        form.locator('[name=expense_scope]').select_option('business')
+        form.get_by_role('checkbox',name='I checked the date',exact=False).check()
+        form.locator('[type=submit]').click()
+        expect(form).to_be_hidden()
+        expect(amount('Business spending')).to_have_text(f"${scopes['business']:,.2f}")
+        expect(amount('Net spending')).to_have_text(f'${total:,.2f}')
         rows=context.request.get(base+'/sdc/accounting/spending?period=all').json()['items']
         matched=[r for r in rows if r['vendor']=='Ad purchase']
-        assert len(matched)==1 and matched[0]['expense_scope']=='personal'
+        assert len(matched)==1 and matched[0]['expense_scope']=='business'
         print('Passed retained workbook, automatic filing, statement review and editing the same expense.')
         browser.close()
 

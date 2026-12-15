@@ -44,6 +44,82 @@ window.PDSOperations = (() => {
     host.classList.add('ops-layout-host');host._layoutUpdate=()=>update().catch(()=>{});
     host._layoutUpdate();
   }
+  function navigation(host,group,platform){
+    if(!host)return;
+    const nodes=[...host.children].filter(node=>node.dataset.layoutKey);
+    nodes.forEach((node,i)=>{node.dataset.layoutOrder??=String(i)});
+    nodes.sort((a,b)=>Number(a.dataset.layoutOrder)-Number(b.dataset.layoutOrder));
+    const slots=nodes.map(node=>{
+      if(!node._opsSlot){node._opsSlot=document.createComment('Navigation item');node.before(node._opsSlot);}
+      return node._opsSlot;
+    });
+    let boards=host.nextElementSibling;
+    if(!boards?.classList.contains('ops-nav-pages')){boards=el('div');boards.className='ops-nav-pages';host.after(boards);}
+    async function update(){
+      const data=await load(platform);
+      if(scope()!==platform || !host.isConnected)return;
+      const page=data.layout[group]||{}, saved=new Map((page.cards||[]).map((card,i)=>[card.key,{...card,i}]));
+      host.classList.toggle('ops-compact',page.density==='compact');
+      const ordered=[...nodes].sort((a,b)=>(saved.get(a.dataset.layoutKey)?.i??100)-(saved.get(b.dataset.layoutKey)?.i??100));
+      for(const [index,node] of ordered.entries()){
+        const key=node.dataset.layoutKey,card=saved.get(key);
+        if(slots[index].nextSibling!==node)slots[index].after(node);
+        node.classList.toggle('ops-nav-hidden',!!card?.hidden);
+
+        const label=node.querySelector(':scope > span:first-child')||node;
+        label.textContent=card?.label||key;
+      }
+      boards.replaceChildren();
+      for(const board of page.boards||[]){
+        const allowed=board.cards.filter(card=>!card.hidden && nodes.some(node=>node.dataset.layoutKey===card.key && !node.hidden && node.style.display!=='none'));
+        if(!allowed.length)continue;
+        boards.append(button(board.name,()=>{
+          const sheet=panel(board.name);
+          for(const card of allowed)sheet.body.append(button(card.label||card.key,()=>{
+            sheet.dlg.close();
+            const node=nodes.find(n=>n.dataset.layoutKey===card.key);
+            if(scope()===platform && node.isConnected && !node.hidden && node.style.display!=='none')node.click();
+          }));
+        }));
+      }
+    }
+    host.classList.add('ops-layout-host');host._layoutUpdate=()=>update().catch(()=>{});host._layoutUpdate();
+  }
+  function sections(host,platform,group,items){
+    const parts=items.filter(item=>item.node && item.title);
+    if(!host || !parts.length)return;
+    const pages=host._opsPages||el('div');pages.className='ops-nav-pages';host._opsPages=pages;
+    async function update(){
+      const data=await load(platform);
+      if(scope()!==platform || !host.isConnected)return;
+      const layout=data.layout[group]||{}, cards=new Map((layout.cards||[]).map((c,i)=>[c.key,{...c,i}]));
+      const anchor=[...host.children].find(node=>node!==pages && !parts.some(p=>p.node===node))||null;
+      const ordered=[...parts].sort((a,b)=>(cards.get(a.key)?.i??100)-(cards.get(b.key)?.i??100));
+      host.classList.toggle('ops-compact',layout.density==='compact');
+      for(const part of ordered){
+        const card=cards.get(part.key);
+        part.node.classList.toggle('ops-nav-hidden',!!card?.hidden);
+        part.title.textContent=card?.label||part.original;
+        host.insertBefore(part.node,anchor);
+      }
+      pages.replaceChildren();
+      for(const board of layout.boards||[]){
+        const entries=board.cards.filter(c=>!c.hidden && parts.some(p=>p.key===c.key && !p.node.hidden && p.node.style.display!=='none'));
+        if(entries.length)pages.append(button(board.name,()=>{
+          const sheet=panel(board.name);
+          for(const c of entries)sheet.body.append(button(c.label||c.key,()=>{
+            const part=parts.find(p=>p.key===c.key);
+            sheet.dlg.close();
+            if(!part.node.isConnected || scope()!==platform || part.node.classList.contains('ops-nav-hidden'))return;
+            part.node.scrollIntoView({block:'start'});part.title.tabIndex=-1;part.title.focus({preventScroll:true});
+          }));
+        }));
+      }
+      if(pages.childElementCount)host.insertBefore(pages,anchor);else pages.remove();
+    }
+    for(const item of parts){item.title.dataset.layoutOriginal??=item.title.textContent;item.original=item.title.dataset.layoutOriginal;}
+    host.classList.add('ops-layout-host');host._layoutUpdate=()=>update().catch(()=>{});host._layoutUpdate();
+  }
   function describe(snapshot,base){
     if(base==='/receipts/categories'){const list=el('ul');for(const name of snapshot.categories)list.append(el('li',name));return list}
     if(base==='/pricing/settings'){
@@ -89,7 +165,7 @@ window.PDSOperations = (() => {
         const previewVersion=async()=>{const id=pick.value;restore.disabled=true;preview.replaceChildren();
           try{const result=await api(base+'/history/'+id);if(id!==pick.value)return;preview.append(describe(result.data,base));restore.disabled=false}catch(e){info.textContent=e.message}};
         pick.onchange=previewVersion;
-        details.append(el('p',base.includes('platform-layout')?'Restore every hub section and custom page to this version.':base.includes('/technicians/')?'Restore this employee’s crew profile.':base==='/receipts/categories'?'Restore category choices for future receipts.':base==='/pricing/settings'?'Restore billing rates, terms, sales tax and reminders to this version.':'Restore scheduling and purchasing rules to this version.'),pick,preview,restore);
+        details.append(el('p',base.includes('platform-layout')?'Restore navigation, workspace sections and custom pages to this version.':base.includes('/technicians/')?'Restore this employee’s crew profile.':base==='/receipts/categories'?'Restore category choices for future receipts.':base==='/pricing/settings'?'Restore billing rates, terms, sales tax and reminders to this version.':'Restore scheduling and purchasing rules to this version.'),pick,preview,restore);
         await previewVersion();
       }catch(e){info.textContent=e.message}
     };
@@ -97,7 +173,7 @@ window.PDSOperations = (() => {
   }
   async function editor(platform=scope(),instruction={}){
     const {body,info}=panel('Platform Editor'),base='/platform-layout/'+platform;
-    let group=instruction.group,phone=false,boardIndex=-1,draft,data;
+    let group=instruction.group||"Office Flow",phone=false,boardIndex=-1,draft,data;
     const clone=obj=>JSON.parse(JSON.stringify(obj));
     const defaults=()=>({density:'standard',cards:data.pages[group].map(key=>({key,label:'',hidden:false})),boards:[]});
     const normal=page=>{
@@ -109,10 +185,10 @@ window.PDSOperations = (() => {
     };
     function draw(){
       body.replaceChildren();const tools=el('div');tools.className='ops-toolbar';
-      const select=el('select');select.setAttribute('aria-label','Hub section');
+      const select=el('select');select.setAttribute('aria-label','Workspace section');
       for(const name of Object.keys(data.pages))select.append(new Option(name,name));select.value=group;
       select.onchange=()=>{group=select.value;draft=normal(data.layout[group]);boardIndex=-1;draw()};
-      const page=el('select');page.setAttribute('aria-label','Page to edit');page.append(new Option('Hub cards',-1));
+      const page=el('select');page.setAttribute('aria-label','Page to edit');page.append(new Option('Section layout',-1));
       draft.boards.forEach((b,i)=>page.append(new Option(b.name,i)));page.value=boardIndex;page.onchange=()=>{boardIndex=Number(page.value);draw()};
       tools.append(select,page);body.append(tools);
       const bar=el('div');bar.className='ops-toolbar';
@@ -174,10 +250,11 @@ window.PDSOperations = (() => {
   }
   const fields={
     scheduling:[['buffer_minutes','Travel and overrun per stop (minutes)',0,180],['regular_stops','Regular stops per day',1,8],['short_stops','Maximum with short stops',1,10],['flex_count','Unscheduled flexible stops',0,2],['large_first','Plan larger jobs first'],['group_locations','Group stops by city or ZIP']],
+    receipts:[['link_receipt_po','Match receipts and packing slips to the job by supplier PO'],['link_slip_tracking','Match packing slips by exact tracking number']],
     accounting:[['link_receipt_po','Link paperwork to the job on a matching supplier PO'],['release_received_jobs','Return jobs to Dispatch after all required orders arrive'],['offer_po_send','Offer supplier PO delivery with estimate approval']]
   };
   async function rules(kind,proposal){
-    const {body,info}=panel(kind==='accounting'?'Purchasing & receipts':'Scheduling rules'),base='/pds-scheduling/operations-settings';
+    const {body,info}=panel(kind==='accounting'?'Purchasing & receipts':kind==='receipts'?'Receipt Controls':'Scheduling rules'),base='/pds-scheduling/operations-settings';
     async function reload(){
       const data=await api(base);body.replaceChildren();const f=el('form');f.className='ops-rule-form';const values={...data.rules};
       if(proposal&&fields[kind].some(f=>f[0]===proposal.key)){
@@ -212,5 +289,5 @@ window.PDSOperations = (() => {
       }));
     });
   }
-  return {apply,editor,rules,approvalOrders,revisions};
+  return {apply,navigation,sections,editor,rules,approvalOrders,revisions};
 })();

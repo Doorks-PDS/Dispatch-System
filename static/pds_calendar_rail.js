@@ -105,8 +105,7 @@ window.PdsCalendarRail = (() => {
       const box=el('div','','pds-work-read');box.hidden=true;
       box.id='queue-read-'+crypto.randomUUID();box.setAttribute('role','status');
       let loaded=false,pending=false;
-      const compactParts=row.bucket==='parts_on_order' && !expanded;
-      const toggle=button(compactParts?'Moses':'Moses Quick Read',async()=>{
+      const toggle=button('Moses Quick Read',async()=>{
         box.hidden=!box.hidden;toggle.setAttribute('aria-expanded',String(!box.hidden));
         if(box.hidden || pending || loaded)return;
         pending=true;box.textContent='Reading ticket…';
@@ -126,7 +125,6 @@ window.PdsCalendarRail = (() => {
         }catch(err){box.textContent=err.message||'Quick Read unavailable. Close and reopen to try again.';}
         finally{pending=false;}
       },'pds-rail-action pds-work-read-button');
-      if(compactParts){toggle.title='Moses Quick Read';toggle.setAttribute('aria-label',toggle.title);}
       toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',box.id);
       return {toggle,box};
     }
@@ -198,8 +196,7 @@ window.PdsCalendarRail = (() => {
       const footer=el('div','','pds-work-footer');footer.append(age);
       if(row.kind!=='task'){
         const read=quickRead(item,row);
-        if(moveButton && !expanded)footer.append(moveButton);
-        footer.append(read.toggle);if(actions.childElementCount)item.append(actions);item.append(footer,read.box);
+        if(moveButton && !expanded){actions.append(read.toggle);footer.classList.add('pds-parts-footer');footer.append(moveButton);}else footer.append(read.toggle);if(actions.childElementCount)item.append(actions);item.append(footer,read.box);
       }else item.append(actions,footer);
       if(item.draggable){
         item.ondragstart=e=>{if(saving){e.preventDefault();return;}dragging=row;e.dataTransfer.setData('text/plain',row.id);e.dataTransfer.effectAllowed='move';};

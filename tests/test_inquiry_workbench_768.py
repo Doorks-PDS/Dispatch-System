@@ -55,7 +55,7 @@ def test_original_images_and_chat_attachment_evidence(ctx):
     for wording in ("What's in the attachments?",'Walk me through this request','Why did this go there?'):
         answer=say(c,wording)
         assert answer['read_only'] and 'Rear door brush' in answer['answer'] and 'logo.png' not in answer['answer']
-    req.session.pop('pds_center_pin_user')
+    req.state.auth_role='office'
     with pytest.raises(HTTPException) as error:say(c,"What's in the attachments?")
     assert error.value.status_code==403
 

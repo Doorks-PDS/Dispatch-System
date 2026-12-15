@@ -25,7 +25,11 @@ def check(base, chrome, _):
         expect(rail).to_contain_text("Expected Dec 18, 2026")
         expect(rail.get_by_role('link')).to_have_attribute('href','https://www.fedex.com/fedextrack/?trknbr=123456789012')
         footer=rail.locator('..').locator('.pds-work-footer')
-        assert footer.locator(':scope > *').all_text_contents()[1:] == ['Move to Dispatch','Moses']
+        expect(footer.get_by_role('button',name='Move to Dispatch')).to_be_visible()
+        quick=rail.locator('..').get_by_role('button',name='Moses Quick Read')
+        expect(quick).to_be_visible()
+        assert quick.bounding_box()['y'] < footer.bounding_box()['y']
+        expect(footer.locator('button')).to_have_count(1)
         page.locator('#navAllJobs').click()
         page.locator('.jobrow').filter(has_text='Shipment fixture').first.click()
         ticket=page.locator('.pds-job-shipment').last

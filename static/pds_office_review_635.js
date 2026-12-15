@@ -56,9 +56,11 @@
     box.oninput=()=>{edited=true;sync();};
     form.elements.amount?.addEventListener('input',sync);
     const type=form.elements.document_type||form.elements.display_type;
-    function toggle(){box.hidden=type?.value==='Packing Slip';box.querySelectorAll('input,select').forEach(n=>n.disabled=box.hidden);}
+    const parcel=el('label','Carrier tracking number'), tracking=el('input');tracking.className='input';tracking.name='tracking_number';tracking.maxLength=160;tracking.value=original.tracking_number||'';parcel.append(tracking);box.before(parcel);
+    function toggle(){box.hidden=type?.value==='Packing Slip';parcel.hidden=!box.hidden;tracking.disabled=parcel.hidden;box.querySelectorAll('input,select').forEach(n=>n.disabled=box.hidden);}
     type?.addEventListener('change',toggle);
     form.reviewExpenses=fields=>{
+      if(fields.tracking_number&&!tracking.value)tracking.value=fields.tracking_number;
       if(fields.category&&!manuallyCategorized){
         if(![...category.options].some(opt=>opt.value===fields.category))category.add(new Option(fields.category,fields.category));
         category.value=fields.category;
@@ -66,7 +68,7 @@
       if(Array.isArray(fields.expense_lines)&&!edited)display(fields.expense_lines);
       toggle();sync();
     };
-    function reset(){edited=false;manuallyCategorized=false;display([]);}
+    function reset(){edited=false;manuallyCategorized=false;tracking.value='';display([]);}
     let previousFile;
     form.elements.file?.addEventListener('change',()=>{
       if(previousFile && previousFile!==form.elements.file.files[0]){reset();category.value='Other';}

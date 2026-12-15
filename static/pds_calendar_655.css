@@ -135,3 +135,11 @@ dialog.pds-charge-flags {box-sizing:border-box;margin:auto;width:min(26rem,calc(
 .pds-week-proposal::backdrop{background:#14243370}
 .pds-week-proposal fieldset{margin:.6rem 0;border:1px solid #d3dce4;border-radius:8px;min-width:0}
 .pds-week-proposal small{display:block}.pds-week-proposal select{max-width:100%;font-size:16px;padding:.35rem;margin:.2rem}.pds-week-proposal .btn{margin:.3rem}
+
+@media(max-width:767px){
+ body[data-platform=pds].pds-nav-open:not(.doorks-logged-out) #pdsSidebar,
+ body[data-platform=sdc].pds-nav-open:not(.doorks-logged-out) #doorksBusinessSidebar{
+   inset:var(--pds-nav-top) auto auto .5rem;width:min(24rem,calc(100vw - 1rem));max-height:calc(100dvh - var(--pds-nav-top) - .5rem);
+   height:auto;border-radius:0 0 .8rem .8rem;box-shadow:0 .5rem 1.5rem #0002
+ }
+}

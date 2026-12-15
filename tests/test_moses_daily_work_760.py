@@ -91,10 +91,7 @@ def test_center_thread_search_update_route_replay_and_roles(ctx,monkeypatch):
         req.state.auth_role=role
         with pytest.raises(HTTPException) as ex:say(c,"Show my Moses inbox")
         assert ex.value.status_code==403
-        if role=='office':
-            assert center.morning_review(req)=={'show':False}
-        else:
-            with pytest.raises(HTTPException):center.morning_review(req)
+        with pytest.raises(HTTPException):center.morning_review(req)
 
 
 def test_legacy_disclosure_is_replaced_in_both_formats():

@@ -1,0 +1,178 @@
+diff --git a/static/app.js b/static/app.js
+index base..release 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -1075,3 +1075,3 @@
+             crew_rules:()=>workspace==='pds'&&currentUser?.role==='office_admin'&&window.PDSOperations.rules('scheduling',n.proposal),
+-            accounting_rules:()=>workspace==='pds'&&currentUser?.role==='office_admin'&&window.PDSOperations.rules('accounting',n.proposal),
++            receipt_rules:()=>workspace==='pds'&&currentUser?.role==='office_admin'&&window.PDSOperations.rules('receipts',n.proposal),accounting_rules:()=>workspace==='pds'&&currentUser?.role==='office_admin'&&window.PDSOperations.rules('accounting',n.proposal),
+             crew_profile:()=>workspace==='pds'&&currentUser?.role==='office_admin'&&renderEmployeesView(false,n),
+@@ -1092,3 +1092,3 @@
+             });
+-          },personal_draft_board:()=>openPdsJobFlowWorkQueue({drafts:true,personal:true,kind:n.kind}),billing_board:()=>document.dispatchEvent(new CustomEvent('moses-billing-board',{detail:n.kind})),sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")window.location.assign("/sdc/sales-reports");},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},moses_case:()=>renderPdsReceptionist(n.lane,n.case_id),receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
++          },personal_draft_board:()=>openPdsJobFlowWorkQueue({drafts:true,personal:true,kind:n.kind}),billing_board:()=>document.dispatchEvent(new CustomEvent('moses-billing-board',{detail:n.kind})),sdc_orders:()=>{if(workspace==="sdc")return renderBusinessCollection('sdc','orders');},sdc_sales_report:()=>{if(workspace==="sdc")openSdcSalesReport();},job_invoice:async()=>{const job=await apiGetJob(n.job_id);openEstimateInvoiceHelper(job,'invoice',null,{spokenInvoice:n.fields});},moses_case:()=>renderPdsReceptionist(n.lane,n.case_id),receptionist:()=>renderPdsReceptionist(),quickbooks_queue:()=>renderJobFlowView('__QB__'),quickbooks:()=>renderQuickBooksHub(),new_part:()=>renderPartsListView({id:'',...(n.part||{})}),history_estimate:()=>window.open('/documents/download/'+encodeURIComponent(n.filename)+'?inline=1','_blank','noopener'),door_records:()=>renderDoorLogsView(n.query||"",!!n.intake,n.source||"",fileChoice?.raw),receipt_upload:()=>renderReceiptsView(),accounts_receivable:()=>renderAccountingView('receivables'),statements:()=>renderAccountingView("statements"),job:()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job',{detail:{job_id:n.job_id,fromChat:true,historyTicket:!!n.history_ticket,trigger:button,scope:requestScope}})),purchase_editor:()=>openMosesPurchaseEditor(n.editor),supplier_bills:()=>renderManualAccountingLedger('pds','bills'),time_card:()=>renderTimeCardView(),time_off:()=>renderTimeOffView(),all_jobs:()=>renderAllJobsView(n.query||"",n.record_id||""),calendar:()=>renderCalendarView(),payroll:()=>renderPayrollView(),customers:()=>renderCustomersView(),estimates:()=>renderEstimatePage(),invoices:()=>renderInvoicePage(),supplier_quotes:()=>renderJobFlowView("__SUPPLIER__"),sales_tax:()=>renderDataCenterView("tax",n.period||{}),employee_activity:()=>renderDataCenterView("estimator",n.period||{}),accounting:()=>navAccounting?.click()};try{Promise.resolve(actions[n.target]?.()).catch(e=>showDoorksToast(e.message))}catch(e){console.error('Navigation failed',e)}};history.append(button)}
+         history.scrollTop+=reply.getBoundingClientRect().top-history.getBoundingClientRect().top-8;
+@@ -2562,2 +2562,13 @@
+     const host=workspaceBody.querySelector('#sdcSpending604'),q=id=>host.querySelector('#'+id);
++    const spendingSections=[
++      ['Spending & Receipts','sdcSpendMetrics','h2'],
++      ['Spending breakdown','sdcSpendPeople','h3'],
++      ['Expenses','sdcSpendRows','h3'],
++      ['Receipts & statements','sdcSpendDocRows','h3'],
++      ['Historical records','sdcSpendSources','summary']
++    ].map(([key,id,selector])=>{
++      const node=[...host.children].find(part=>part.contains(q(id)));
++      return {key,node,title:node?.querySelector(selector)};
++    });
++    window.PDSOperations.sections(host,'sdc','Spending & receipts',spendingSections);
+     let data=null,loading=false,requestSerial=0;
+@@ -2584,2 +2595,8 @@
+       const entries=[['Net spending',noKnown?'—':sdcMoney604(summary.net),noKnown?'No usable amount recorded':sdcMoney604(summary.outflows)+' in expenses before refunds'],['Refunds',noKnown?'—':sdcMoney604(summary.refunds),'Already deducted from net spending'],['Expense records',String(n('transaction_count')),n('included_count')+' included in the total']];
++      const scopeGroups=new Map((data.breakdowns.by_scope||[]).map(group=>[group.id,group]));
++      for(const [key,name] of [['business','Business spending'],['personal','Personal spending'],['unclassified','Awaiting classification']]){
++        if(state.scope!=='all' && state.scope!==key)continue;
++        const group=scopeGroups.get(key);
++        entries.push([name,sdcMoney604(group?.net||0),(group?.count||0)+' expenses in this selection']);
++      }
+       for(const [name,value,note]of entries){const card=label('div','','sdc-spend-metric');card.append(label('span',name,'hint'),label('strong',value),label('small',note));cards.append(card);}
+@@ -2941,3 +2958,3 @@
+       {icon:'📍',label:'Customer Addresses',description:'Addresses grouped under each customer.',open:addresses},
+-      {icon:'📬',label:'Customer Inquiries',description:'New customer requests and inquiries awaiting review.',open:()=>platform==='doorks'?renderDoorksInquiryOperations():window.location.assign('/sdc/sales-reports')}
++      {icon:'📬',label:'Customer Inquiries',description:'New customer requests and inquiries awaiting review.',open:()=>platform==='doorks'?renderDoorksInquiryOperations():openSdcSalesReport()}
+     ]:[
+@@ -4438,2 +4455,18 @@
+   }
++  function arrangeNavigationSections(side,platform,groups){
++    if(!side)return;
++    const items=groups.map(([control,key])=>{
++      const node=control?.closest('section.panel'),header=node?.querySelector(':scope > .panel-hd');
++      return {key,node,title:header?.querySelector('span')||header};
++    });
++    window.PDSOperations.sections(side,platform,'Workspace navigation',items);
++  }
++  function openSdcSalesReport(){
++    if(activePlatform!=='sdc'||currentUser?.role!=='office_admin')return;
++    setWorkspace('Sales & Inquiry Report');clearWorkspaceActions();
++    const frame=document.createElement('iframe');
++    frame.title='Sales & Inquiry Report';frame.src='/sdc/sales-reports?embedded=1';
++    frame.style.cssText='width:100%;min-height:72vh;border:0;display:block';
++    workspaceBody.replaceChildren(frame);
++  }
+   function showPlatformShell(platform,initialView='overview') {
+@@ -4441,3 +4474,3 @@
+     activePlatform=platform;
+-    window.pdsMorningReview?.(platform==='pds'&&['office','office_admin'].includes(currentUser?.role)&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist);
++    window.pdsMorningReview?.(platform==='pds'&&currentUser?.role==='office_admin'&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist);
+     const brand=document.querySelector('.topbar .brand');if(brand)brand.textContent=platform==='pds'?'Priority Door Systems':platform==='sdc'?'Saddleback Design Co.':'Doorks';
+@@ -4447,2 +4480,3 @@
+     document.body.dataset.platform=platform;
++    if(inPds && currentUser)applyRoleAccess(currentUser.role);
+     let businessSide=document.getElementById('doorksBusinessSidebar');
+@@ -4452,3 +4486,3 @@
+       businessSide.innerHTML=`<section class="panel"><div class="panel-hd static">Job Flow</div><div class="panel-bd" id="sdcJobNav"></div></section><section class="panel"><div class="panel-hd static">Office Flow</div><div class="panel-bd" id="sdcOfficeNav"></div></section><section class="panel"><div class="panel-hd static">Business Development</div><div class="panel-bd" id="sdcDevelopmentNav"></div></section>`;
+-      const addSdc=(host,label,action)=>{const b=document.createElement('button');b.className='doorks-side-link';b.type='button';b.textContent=label;b.onclick=action;document.getElementById(host).append(b);};
++      const addSdc=(host,label,action)=>{const b=document.createElement('button');b.className='doorks-side-link';b.type='button';b.dataset.layoutKey=label;b.textContent=label;b.onclick=action;document.getElementById(host).append(b);};
+       function renderAtlasSales(view='overview'){
+@@ -4479,8 +4513,8 @@
+       addSdc('sdcJobNav','Products',()=>renderBusinessCollection('sdc','products'));
++      addSdc('sdcOfficeNav','Atlas Center',()=>window.atlasInbox.open());
+       addSdc('sdcOfficeNav','Business Hub',()=>renderBusinessHub('sdc'));
+-      addSdc('sdcOfficeNav','Atlas Center',()=>window.atlasInbox.open());
+       addSdc('sdcOfficeNav','Accounting Hub',()=>renderSdcAccounting());
+       addSdc('sdcOfficeNav','Data Import',()=>renderAIDataImportCenter('sdc'));
+-      addSdc('sdcDevelopmentNav','Sales & Inquiry Report',()=>window.location.assign('/sdc/sales-reports'));
+-      addSdc('sdcDevelopmentNav','Atlas Software Inquiries',()=>renderAtlasSales('inquiries'));
++      if(currentUser?.role==='office_admin')addSdc('sdcOfficeNav','Platform Editor',()=>window.PDSOperations.editor('sdc'));
++      addSdc('sdcDevelopmentNav','Sales & Inquiry Report',()=>openSdcSalesReport());
+       addSdc('sdcDevelopmentNav','Atlas Storefront',()=>{window.open('/software','_blank','noopener');});
+@@ -4488,4 +4522,8 @@
+       addSdc('sdcDevelopmentNav','PDS Parts Storefront',()=>{window.open('/pds-parts','_blank','noopener');});
+-    }
+-    if(platform==='doorks'){businessSide.innerHTML=`<section class="panel"><div class="panel-hd static">Job Flow</div><div class="panel-bd" id="dbJobNav"></div></section><section class="panel"><div class="panel-hd static">Office Flow</div><div class="panel-bd" id="dbOfficeNav"></div></section><section class="panel"><div class="panel-hd static">Portals & Inquiries</div><div class="panel-bd" id="dbPortalNav"></div></section>`;const add=(host,label,action)=>{const b=document.createElement('button');b.className='doorks-side-link';b.type='button';b.textContent=label;b.onclick=action;document.getElementById(host).append(b);};add('dbJobNav','Dashboard',()=>showPlatformShell('doorks'));add('dbJobNav','+ New Dispatch',()=>renderBusinessCollection('doorks','work_orders',true));add('dbJobNav','All Work Orders',()=>renderBusinessCollection('doorks','work_orders'));add('dbJobNav','Job Flow',renderDoorksJobFlow);add('dbOfficeNav','Business Hub',()=>renderBusinessHub('doorks'));add('dbOfficeNav','Accounting Hub',()=>renderDoorksAccountingHub());add('dbOfficeNav','Payroll',()=>renderDoorksStaff('payroll'));add('dbOfficeNav','Employees',()=>renderDoorksStaff('employees'));add('dbOfficeNav','Data Import',()=>renderAIDataImportCenter('doorks'));add('dbPortalNav','Customer & Vendor Portals',renderDoorksPortalAdmin);add('dbPortalNav','Customer Hub',()=>renderDoorksRelationshipHub('customers'));add('dbPortalNav','Vendor Hub',()=>renderDoorksRelationshipHub('vendors'));}
++      arrangeNavigationSections(businessSide,'sdc',[[document.getElementById('sdcJobNav'),'Job Flow'],[document.getElementById('sdcOfficeNav'),'Office Flow'],[document.getElementById('sdcDevelopmentNav'),'Business Development']]);
++      for(const [host,group] of [['sdcJobNav','Job Flow'],['sdcOfficeNav','Office Flow'],['sdcDevelopmentNav','Business Development']]){
++        window.PDSOperations.navigation(document.getElementById(host),group,'sdc');
++      }
++    }
++    if(platform==='doorks'){businessSide.innerHTML=`<section class="panel"><div class="panel-hd static">Job Flow</div><div class="panel-bd" id="dbJobNav"></div></section><section class="panel"><div class="panel-hd static">Office Flow</div><div class="panel-bd" id="dbOfficeNav"></div></section><section class="panel"><div class="panel-hd static">Portals & Inquiries</div><div class="panel-bd" id="dbPortalNav"></div></section>`;const add=(host,label,action)=>{const b=document.createElement('button');b.className='doorks-side-link';b.type='button';b.dataset.layoutKey=label;b.textContent=label;b.onclick=action;document.getElementById(host).append(b);};add('dbJobNav','Dashboard',()=>showPlatformShell('doorks'));add('dbJobNav','+ New Dispatch',()=>renderBusinessCollection('doorks','work_orders',true));add('dbJobNav','All Work Orders',()=>renderBusinessCollection('doorks','work_orders'));add('dbJobNav','Job Flow',renderDoorksJobFlow);add('dbOfficeNav','Business Hub',()=>renderBusinessHub('doorks'));add('dbOfficeNav','Accounting Hub',()=>renderDoorksAccountingHub());add('dbOfficeNav','Payroll',()=>renderDoorksStaff('payroll'));add('dbOfficeNav','Employees',()=>renderDoorksStaff('employees'));add('dbOfficeNav','Data Import',()=>renderAIDataImportCenter('doorks'));add('dbPortalNav','Customer & Vendor Portals',renderDoorksPortalAdmin);add('dbPortalNav','Customer Hub',()=>renderDoorksRelationshipHub('customers'));add('dbPortalNav','Vendor Hub',()=>renderDoorksRelationshipHub('vendors'));}
+     if(loginPanel){
+@@ -6056,3 +6094,3 @@
+     setVisible(navQuickBooks, role === "office_admin" && activePlatform === "pds");
+-    setVisible(navReceptionist, activePlatform==="pds" && ['office','office_admin'].includes(role));
++    setVisible(navReceptionist, activePlatform==="pds" && role==="office_admin");
+     setVisible(navPayroll, false);
+@@ -6072,2 +6110,17 @@
+     setVisible(navPricingSettings, !!role && perms.estimates);
++    const editorLink=document.getElementById('pdsPlatformEditor');
++    setVisible(editorLink,activePlatform==='pds' && role==='office_admin');
++    editorLink.onclick=()=>window.PDSOperations.editor('pds');
++    if(activePlatform==='pds' && role){
++      arrangeNavigationSections(platformSidebar,'pds',[[pdsJobCol,'Job Flow'],[pdsOfficeCol,'Office Flow'],[pdsFormsCol,'Field Flow']]);
++      for(const [host,group,controls] of [
++        [pdsJobCol,'Job Flow',[[navJobFlow,'Job Flow'],[navMyAssignments,'To-Do List'],[navAllJobs,'All Jobs'],[navTechnicalLibrary,'Technical Library'],[navDoorLogs,'Door Records']]],
++        [pdsOfficeCol,'Office Flow',[[navDataCenter,'Data Center'],[navEstimateInvoice,'Business Hub'],[navAccounting,'Accounting Hub'],[navQuickBooks,'QuickBooks Hub'],[navReceptionist,'Moses Center'],[navDataUpload,'Data Import'],[editorLink,'Platform Editor']]],
++        [pdsFormsCol,'Field Flow',[[navFormsTimeCard,'Time Card'],[navFormsReceipts,'Receipt Upload'],[navFormsTimeOff,'Time Off'],[navFormsSignOff,'Sign Off'],[navTakeoffs,'Takeoffs']]]
++      ]){
++        if(!host)continue;
++        for(const [node,key] of controls)if(node?.parentNode===host)node.dataset.layoutKey=key;
++        window.PDSOperations.navigation(host,group,'pds');
++      }
++    }
+   }
+@@ -10964,3 +11017,3 @@
+     let revision=0;
+-    const expanded=window.PdsCalendarRail.mount({host:body,office:true,expanded:true,filters,openInquiries:["office","office_admin"].includes(currentUser?.role)?openMosesInquiries:null,
++    const expanded=window.PdsCalendarRail.mount({host:body,office:true,expanded:true,filters,openInquiries:currentUser?.role==="office_admin"?openMosesInquiries:null,
+       fetchJSON,statusPill,scope:()=>window.MosesOffice613.scopeToken(),refresh:refreshAll,
+@@ -11122,3 +11175,3 @@
+       layout.append(grid);root.append(layout);
+-      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,openInquiries:["office","office_admin"].includes(currentUser?.role)?openMosesInquiries:null,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
++      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,openInquiries:currentUser?.role==="office_admin"?openMosesInquiries:null,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
+         scope:()=>window.MosesOffice613.scopeToken(),
+@@ -11596,3 +11649,3 @@
+     mountTeamTodos(filters);
+-    if(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role)){
++    if(activePlatform==='pds' && currentUser?.role==='office_admin'){
+       const assigned=document.createElement('section');assigned.className='card';assigned.hidden=true;root.append(assigned);
+@@ -19007,2 +19060,5 @@
+     }
++    if(initialType==='estimate' && ctx.standaloneEstimate && !ctx.helperPrefill && ctx.estimateReview?.labor_hours>0){
++      ctx.helperPrefill={hours:ctx.estimateReview.labor_hours,laborType:'tech',tripQty:1,fuelQty:1};
++    }
+     const mosesDocumentScope=ctx.mosesOfficeDraft?(ctx.mosesOfficeScope??window.MosesOffice613?.scopeToken()):null;
+@@ -20992,11 +21048,3 @@
+   async function renderPdsReceptionist(filter,caseId){
+-    if(activePlatform!=='pds'||!['office','office_admin'].includes(currentUser?.role))return;
+-    try{
+-      const access=await fetchJSON('/pds-moses-center/access');
+-      if(!access.unlocked){
+-        const pin=await requestMaskedOfficePin('Moses Center');
+-        if(pin===null)return;
+-        await fetchJSON('/pds-moses-center/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})});
+-      }
+-    }catch(err){showDoorksToast(err.message||'Unable to unlock Moses Center.');return;}
++    if(activePlatform!=='pds'||currentUser?.role!=='office_admin')return;
+     setNavActive(navReceptionist);setWorkspace('Moses Center');clearWorkspaceActions();
+@@ -21028,3 +21076,3 @@
+           intakeId:row.id,onIntakeEstimateSaved,estimateReview:!job ? row.prepared_estimate : undefined,...(!job?{standaloneEstimate:{customer:row.customer,address:row.address,scope}}:{}),
+-          helperPrefill:{...(job?{scopeText:scope}:{}),tripQty:1,fuelQty:1,reference:row.po_number||row.work_order_reference||''}});
++          helperPrefill:{...(job?{scopeText:scope}:{}),...(row.prepared_estimate?.labor_hours?{hours:row.prepared_estimate.labor_hours,laborType:'tech'}:{}),tripQty:1,fuelQty:1,reference:row.po_number||row.work_order_reference||''}});
+       }});
+@@ -21130,3 +21178,3 @@
+       ...(currentUser?.role==='office_admin'?[
+-        {icon:'▦',label:'Platform Editor',description:'Arrange hub cards and restore past layouts.',open:()=>window.PDSOperations.editor('pds')},
++        {icon:'▦',label:'Platform Editor',description:'Arrange navigation, hub cards and custom pages.',open:()=>window.PDSOperations.editor('pds')},
+         {icon:'◷',label:'Scheduling rules',description:'Crew capacity, travel and flexible stops.',open:()=>window.PDSOperations.rules('scheduling')},
+@@ -21166,4 +21214,5 @@
+         {icon:'⇄',label:'Purchasing & receipts',description:'Supplier order delivery, receipt links and dispatch after receiving.',open:()=>window.PDSOperations.rules('accounting')},
+-        {icon:'▦',label:'Platform Editor',description:'Arrange hub cards and restore past layouts.',open:()=>window.PDSOperations.editor('pds')}]:[]),
+-      {icon:'🧾',label:'Receipt Controls',description:'Review office authorization and saved receipts.',open:()=>renderAccountingView('receipts')}
++        {icon:'▦',label:'Platform Editor',description:'Arrange navigation, hub cards and custom pages.',open:()=>window.PDSOperations.editor('pds')}]:[]),
++      ...(currentUser?.role==='office_admin'?[{icon:'🧾',label:'Receipt Controls',description:'Set how receipts and packing slips link to jobs and shipments.',open:()=>window.PDSOperations.rules('receipts')}]:[]),
++      {icon:'▤',label:'Receipt register',description:'Review saved receipts and office authorization.',open:()=>renderAccountingView('receipts')}
+     ]);
+@@ -21291,3 +21340,3 @@
+       ...businessEmailCard(), ...customerPortalCard(),
+-      ...(activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? [{
++      ...(activePlatform==='pds' && currentUser?.role==='office_admin' ? [{
+         icon:'☎',label:'Moses Center',description:'Review reception and accounting intake.',open:renderPdsReceptionist
