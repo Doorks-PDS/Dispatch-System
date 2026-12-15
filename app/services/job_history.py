@@ -19,6 +19,8 @@ def display_jobs(request, jobs):
         jobs = [{**{k:v for k,v in job.items() if k != "paperwork_visits"},
                  "pending_documents":pending_documents(job),
                  "calendar_visit_date":job.get("date") if primary_on_calendar(job) else ""} for job in jobs]
+        from app.services.pds_shipment_tracking import attach_to_jobs
+        attach_to_jobs(request, jobs)
     if getattr(getattr(request, "state", None), "auth_role", None) not in {"office", "office_admin"}:
         # The personal schedule returns each technician's own instructions.
         def shared_view(record):

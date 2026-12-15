@@ -1,0 +1,133 @@
+"""Supplier shipment facts for job tickets and the open-work queue."""
+import logging
+import re
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+from email.utils import parsedate_to_datetime
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+DATE = (r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?|"
+        r"[A-Za-z]{3,9}\.?[ \t]+\d{1,2}(?:,[ \t]*\d{4}|[ \t]+\d{4})?|"
+        r"today|tomorrow|in[ \t]+\d{1,2}[ \t]+days?)")
+ETA = re.compile(r"\b(?:estimated delivery|expected delivery|scheduled delivery|delivery date|"
+                 r"expected arrival|estimated arrival|arriving|arrives|delivery expected|ETA)"
+                 r"(?:\s+date)?[ \t:]*(?:(?:is|on|by)[ \t]+)?\s*"
+                 r"(?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?"
+                 r"(" + DATE + r")\b", re.I)
+
+
+def message_time(row):
+    raw = row.get("received_at") or row.get("created", "")
+    match = re.search(r"(?im)^\s*(?:Sent|Date):[ \t]*(.+)$", row.get("body", ""))
+    if match and re.match(r"(?i)^\s*(?:fw|fwd):", row.get("subject", "")):
+        local = match[1].strip()
+        for fmt in ("%A, %B %d, %Y %I:%M %p", "%B %d, %Y %I:%M %p"):
+            try:
+                return datetime.strptime(local, fmt).replace(tzinfo=PACIFIC)
+            except ValueError:
+                pass
+        try:
+            stamp = parsedate_to_datetime(local)
+            return stamp if stamp.tzinfo else stamp.replace(tzinfo=PACIFIC)
+        except (ValueError, TypeError, OverflowError):
+            return None
+    try:
+        stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def expected_date(text, stamp):
+    match = ETA.search(text or "")
+    if not match:
+        return ""
+    token = " ".join(match[1].lower().replace(",", "").replace(".", "").split())
+    day = stamp.astimezone(PACIFIC).date() if stamp else None
+    if token in ("today", "tomorrow") or token.startswith("in "):
+        offset = int(token.split()[1]) if token.startswith("in ") else int(token == "tomorrow")
+        return (day + timedelta(days=offset)).isoformat() if day else ""
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%B %d %Y", "%b %d %Y",
+                "%m/%d", "%B %d", "%b %d"):
+        try:
+            explicit = "%Y" in fmt or "%y" in fmt
+            if explicit:
+                return datetime.strptime(token, fmt).date().isoformat()
+            if day:
+                result = datetime.strptime(f"{token} {day.year}", fmt + " %Y").date()
+                if day.month == 12 and result.month == 1:
+                    result = result.replace(year=day.year + 1)
+                return result.isoformat()
+        except ValueError:
+            continue
+    return ""
+
+
+def notice_text(row):
+    from app.services import pds_inquiry_reading as reading
+    _, original, _ = reading.forward(row.get("subject", ""), row.get("body", ""), row.get("sender", ""))
+    text = original or row.get("body", "")
+    text = re.split(r"(?im)^\s*(?:-----Original Message-----|On .+ wrote:)", text, maxsplit=1)[0]
+    excerpts = [f.get("excerpt") or "" for f in row.get("files", []) if not f.get("signature_image")]
+    return "\n".join([row.get("subject", ""), text, *excerpts])
+
+
+def notice_date(row):
+    return expected_date(notice_text(row), message_time(row))
+
+
+def delivery_pending(row):
+    return bool(re.search(r"\b(?:delivery date|scheduled delivery|estimated delivery|eta)\s*[:–-]?\s*(?:is )?(?:pending|unavailable|to be determined|unknown)\b", notice_text(row), re.I))
+
+
+def record_notice(order, row, tracking):
+    primary = order.get("tracking_number") or tracking
+    parcels = order.setdefault("shipment_notices", {})
+    previous = parcels.get(tracking, {})
+    stamp = message_time(row)
+    stamp = stamp.astimezone(timezone.utc).isoformat() if stamp else ""
+    if stamp < previous.get("at", ""):
+        return
+    eta = notice_date(row)
+    updated_eta = bool(eta or delivery_pending(row))
+    parcels[tracking] = dict(at=stamp, carrier=row.get("carrier") or previous.get("carrier", ""),
+                             eta=eta if updated_eta else previous.get("eta", ""))
+    order["tracking_number"] = primary
+    if primary == tracking and updated_eta:
+        order.update(arrival_date=eta, expected_arrival_date=eta)
+
+
+def attach(rows, orders):
+    by_job = {row.get("id"): row for row in rows if row.get("id") and row.get("kind") != "task"}
+    for order in orders:
+        if not isinstance(order, dict):
+            continue
+        row = by_job.get(order.get("job_id"))
+        primary = str(order.get("tracking_number") or "").strip()
+        if row is None or not primary:
+            continue
+        notices = order.get("shipment_notices") or {}
+        for tracking in dict.fromkeys([primary, *notices]):
+            notice = notices.get(tracking, {})
+            eta = notice.get("eta", "")
+            if tracking == primary:
+                eta = order.get("arrival_date") or order.get("expected_arrival_date") or ""
+            label = " · ".join(filter(None, (order.get("po_number"), notice.get("carrier"), "Tracking " + tracking)))
+            if eta:
+                try:
+                    arrival = date.fromisoformat(eta)
+                    label += " · Expected " + arrival.strftime("%b %d, %Y").replace(" 0", " ")
+                except ValueError:
+                    pass
+            row.setdefault("shipment_labels", []).append(label)
+
+
+def attach_to_jobs(request, rows):
+    from app.routers import pds_purchase_orders as orders
+    if not rows or not getattr(request.app.state, "data_dir", None):
+        return
+    path, _ = orders._paths(request, create=False)
+    try:
+        attach(rows, orders._read(path, []))
+    except (ValueError, OSError):
+        logging.getLogger(__name__).warning("Shipment references unavailable for job tickets")

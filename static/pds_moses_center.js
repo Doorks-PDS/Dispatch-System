@@ -541,7 +541,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     section.append(el('h4',names[kind]));
     reviewFacts(section,[['Supplier',row.customer],['Purchase order',row.po_number],['Supplier order',row.vendor_order_number],
       ['Invoice',bill&&row.bill_number],['Bill total',bill&&row.amount&&'$'+row.amount],['Due',bill&&row.due_date],
-      ['Carrier',shipment&&row.carrier],['Tracking',shipment&&row.tracking]]);
+      ['Carrier',shipment&&row.carrier],['Tracking',shipment&&row.tracking],['Expected delivery',shipment&&row.tracking&&row.shipment_eta]]);
     if(row.state==='Review'){
       const steps={'Supplier bill':'Confirm the invoice and total before recording the bill.','Shipment':'Check the tracking against the purchase order.',
         'Order confirmation':'Match the supplier’s acknowledgment to the purchase order.','Will-call pickup':'Match the notice to the purchase order and coordinate collection.'};
@@ -979,7 +979,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             panel(pickup?'Review will-call pickup':confirmation?'Review order confirmation':'Review tracking',area=>{
               area.classList.add('moses-intake');const select=field(area,'Purchase order','','',['Choose a purchase order']);
               for(const o of orders)select.append(new Option([o.po_number,o.vendor||o.supplier].filter(Boolean).join(' · '),o.id));
-              const matches=matchOrders(orders,r.po_number);
+              const matches=r.po_number ? matchOrders(orders,r.po_number) : orders.filter(o=>r.tracking && (o.tracking_number===r.tracking || Object.hasOwn(o.shipment_notices||{},r.tracking) || o.shipping_updates?.some(update=>update.tracking===r.tracking)));
               if(matches.length===1)select.value=matches[0].id;
               const track=field(area,'Tracking number (optional)',r.tracking),feedback=el('p');
               const slip=field(area,'File as packing slip','','',['No packing slip']);

@@ -593,6 +593,9 @@ def prepared_step(row):
 
 def read_case(req,row):
     view=reading.case_view(row)
+    if row.get("kind") == "Shipment" and row.get("tracking"):
+        from app.services.pds_shipment_tracking import notice_date
+        view["shipment_eta"] = notice_date(row)
     from app.services.statement_review import portal
     source, original, _ = reading.forward(row['subject'],row.get('body',''),row.get('sender',''))
     view['statement_portal']=portal(source.get('original_sender') or row.get('sender',''),row['subject'],original or row.get('body',''))
@@ -2060,11 +2063,17 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
                 items=orders._read(path,[])
                 order=next((p for p in items if p.get('id')==payload.order_id),None)
                 if not order:raise HTTPException(404,'Choose a Doorks purchase order.')
-                if tracking and order.get('tracking_number') and order['tracking_number']!=tracking:
-                    raise HTTPException(409,'This order already has different tracking. Review it in Purchase Orders.')
+                if tracking and order.get("tracking_number") not in (None, "", tracking):
+                    known = tracking in (order.get("shipment_notices") or {})
+                    same_po = str(row.get("po_number") or "").strip().casefold() == order["po_number"].casefold()
+                    if not known and not same_po:
+                        raise HTTPException(409, "Different tracking is already linked. Verify the PO number before adding another package.")
                 file_original(order)
-                if tracking:order.update(tracking_number=tracking,updated_at=now(),updated_by=actor.get('name') or actor['id'],updated_by_id=actor['id'])
-                if tracking:orders._write(path,items)
+                if tracking:
+                    from app.services.pds_shipment_tracking import record_notice
+                    record_notice(order, row, tracking)
+                    order.update(updated_at=now(), updated_by=actor.get("name") or actor["id"], updated_by_id=actor["id"])
+                    orders._write(path,items)
         row.update(state='Approved',order_id=order['id'],po_number=order['po_number'],tracking=tracking,version=row['version']+1)
         row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=('Updated tracking on ' if tracking else 'Linked purchase order ')+order['po_number']))
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))

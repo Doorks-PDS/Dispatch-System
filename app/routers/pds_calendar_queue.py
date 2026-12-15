@@ -81,6 +81,8 @@ def listing(request: Request, q: str = Query("", max_length=150),
         records_path, _ = purchase_orders._paths(request, create=False)
         try:
             records = purchase_orders._read(records_path, [])
+            from app.services.pds_shipment_tracking import attach
+            attach(candidates, records)
             for order in records if isinstance(records, list) else []:
                 if not isinstance(order, dict):
                     continue

@@ -175,6 +175,7 @@ window.PdsCalendarRail = (() => {
         value.title='View linked estimate';value.setAttribute('aria-label','View estimate · '+money);meta.insertBefore(value,meta.lastElementChild);
       }
       if(row.bucket==='parts_on_order'){
+        for(const label of row.shipment_labels||[])item.append(el('p',label,'pds-rail-shipment'));
         if(!expanded)actions.classList.add('pds-parts-actions');
         const label=row.kind==='sales_lead'?'Move to Sales Lead':'Move to Dispatch';
         actions.append(button(label,async event=>{

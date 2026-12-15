@@ -116,6 +116,7 @@
    }
  }
  async function jobReceipts(container,job){
+   for(const label of job?.shipment_labels||[])container.append(el('p','pds-job-shipment',label));
    const number=String(job?.job_number||'').trim();if(!number)return;
    const host=el('section','card pds-job-linked-receipts');host.append(el('h3','','Receipts & packing slips'));
    container.append(host);
