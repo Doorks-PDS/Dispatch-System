@@ -139,7 +139,7 @@ def auto_expense(req,platform,ident,f,original):
 
 
 def auto_statement(req,platform,ident,files,vendor):
-    candidates=[(n,b) for n,b in files if Path(n).suffix.lower() in ('.pdf','.csv','.txt')]
+    candidates=[(n,b) for n,b in files if Path(n).suffix.lower() in statement_review.STATEMENT_FILES]
     if len(candidates)!=1:raise HTTPException(422,'Choose the original statement attachment.')
     name,raw=candidates[0]
     tx=statement_review.extract(name,raw)
@@ -359,6 +359,7 @@ def process(req,platform,source):
                     result=None;fields['auto_reason']=str(exc.detail)
                 fields['auto_intake']='checked'
                 if result:
+                    fields.pop('auto_reason',None)
                     snapshot(req,platform,result)
                     fields.update(result.get('fields',{}),auto_filing=result)
                     state='Linked expense' if result['collection']=='expenses' and not result['created'] else 'Filed'

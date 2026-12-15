@@ -123,6 +123,11 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
             effective, kind, fields, issues = draft(subject if len(packets)==1 else '',body,sender if len(packets)>1 else item.sender,text)
             if attachments and kind=='Inquiry' and re.search(r'\b(?:card|bank|loan|billing|account|honda|amex|american express) statement\b',re.sub('[_-]+',' ',subject+' '+' '.join(n for n,_ in attachments)),re.I):
                 kind='Statement'
+            if (any(n.lower().endswith(('.xlsx','.ods','.tsv')) for n,_ in attachments) and
+                    re.search(r'appears on your statement as',text,re.I)):
+                kind='Statement'
+            if any(n.lower().endswith('.csv') and re.search(rb'(?i)appears on your statement as|card member[^\r\n]{0,100}account #',b[:2000]) for n,b in attachments):
+                kind='Statement'
             if automatic:
                 fields["auto_intake"]="pending"
                 if automatic == "direct":fields["direct_delivery"]=True
@@ -161,8 +166,28 @@ def ticket(db, ident):
     return data
 
 
+def retry_statement_workbooks(req):
+    """Retry previously authorized automatic filings once after enabling Excel activity."""
+    from app.services.mail_finance import process
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        todo=db.execute("""SELECT t.id,t.source,t.fields FROM tickets t
+            WHERE t.state='Review' AND t.kind='Statement' AND COALESCE(t.reviewed_by,'')=''
+              AND json_extract(t.fields,'$.auto_reason')='Choose the original statement attachment.'
+              AND (json_extract(t.fields,'$.auto_intake')='pending' OR
+                   (json_extract(t.fields,'$.auto_intake')='checked' AND json_extract(t.fields,'$.workbook_retry') IS NULL))
+              AND EXISTS (SELECT 1 FROM originals o WHERE o.ticket=t.id AND lower(o.name) LIKE '%.xlsx')""").fetchall()
+        for row in todo:
+            fields=json.loads(row['fields'])
+            fields.update(auto_intake='pending',workbook_retry=True)
+            db.execute('UPDATE tickets SET fields=? WHERE id=?',(json.dumps(fields),row['id']))
+    for row in todo:
+        process(req,'sdc',row['source'])
+
+
 def listing(req):
     sdc_spending.guard(req)
+    retry_statement_workbooks(req)
     with database(req) as db:
         sdc_paid_receipts.refresh_pending(req,db)
         rows = [dict(r) for r in db.execute("""SELECT id,subject,kind,state,received,original_sender,

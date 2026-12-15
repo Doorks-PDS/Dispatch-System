@@ -314,6 +314,8 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
         current, legacy, raw_documents = read_sources(request)
         known = people(request, [*current, *legacy.get('expenses', []), *legacy.get('purchases', [])])
         all_rows, issues, deduplicated = canonical_rows(current, legacy, known)
+        from app.services.sdc_card_activity import annotate
+        annotate(all_rows,raw_documents,known)
         documents, document_issues = document_rows(raw_documents, all_rows)
         issues.extend(document_issues)
     if person == 'self':
@@ -484,7 +486,7 @@ def _write_expense(request,payload,record_id,atlas_ticket_id,actor):
         raise HTTPException(422, 'Expense values must be finite') from exc
     requested_legacy = text(incoming.pop('legacy_key', ''), 300)
     with ws._lock, vault._lock:
-        rows, legacy, _ = read_sources(request)
+        rows, legacy, docs = read_sources(request)
         if any(not isinstance(row, dict) for row in rows):
             raise HTTPException(409, 'An existing SDC expense is invalid; review it before writing')
         if token and record_id is None:
@@ -496,6 +498,17 @@ def _write_expense(request,payload,record_id,atlas_ticket_id,actor):
         current = None
         if record_id is not None:
             matches = [row for row in rows if row.get('id') == record_id]
+            if not matches and record_id.startswith('amex-'):
+                from app.services.sdc_card_activity import annotate
+                known=people(request,rows)
+                entries=canonical_rows(rows,legacy,known)[0]
+                annotate(entries,docs,known)
+                derived=next((r for r in entries if r.get('statement_charge') and r['record_id']==record_id),None)
+                if not derived:raise HTTPException(409,'This charge changed. Reopen it in Spending.')
+                current={k:derived[k] for k in ('date','amount','vendor','category','description','person_id','person_name','expense_scope',
+                                                 'payment_method','notes','document_id','document_line_id','document_links')}
+                current.update(id=record_id,created_by_name='Atlas',created_at=datetime.now(timezone.utc).isoformat())
+                rows.append(current);matches=[current]
             if len(matches) != 1:
                 raise HTTPException(404 if not matches else 409, 'Expense identity was not found or is duplicated')
             current = matches[0]

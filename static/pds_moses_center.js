@@ -177,7 +177,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.work_order_reference)b.append(el('small','Customer work order '+r.work_order_reference));
       if(r.work_order_review?.nte)b.append(el('small','Source NTE · $'+r.work_order_review.nte));
       if(r.work_order_review?.nte && r.visit_review?.needs_review)b.append(el('small',r.visit_review.comparison,'moses-next-step'));
-      if(r.requested_documents?.length)b.append(el('small','Requested · '+r.requested_documents.join(' and '),'moses-next-step'));
+      if(r.vendor_onboarding?.items?.length)b.append(el('small','Vendor paperwork · '+r.vendor_onboarding.items.length+' items'+(r.vendor_onboarding.due?' · Due '+r.vendor_onboarding.due:''),'moses-next-step'));
+      else if(r.requested_documents?.length)b.append(el('small','Requested · '+r.requested_documents.join(' and '),'moses-next-step'));
       if(r.acceptance)b.append(el('strong','Check work order acceptance','moses-acceptance-flag'));
       const key=r.thread_key||r.id,thread=threads.get(key);
       if(tab==='Inbox' && thread.length>1 && thread[0]!==r)continue;
@@ -218,7 +219,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           'Purchase order correspondence':'PO correspondence'
         })[kind];
         if(r.routing_pending && next && !r.reply_action){
-          quick(kind==='Estimate request' && next==='estimate'?'Draft estimate':'Review '+next,'➜',async()=>{
+          quick(kind==='Estimate request' && next==='estimate'?'Draft estimate':next==='estimating visit'?'Review sales lead':'Review '+next,'➜',async()=>{
             const routed=await post(base+'/cases/'+r.id,{...r,kind,action:'Approve routing'});
             await reload();tools.onChange?.();
             const current=rows.find(item=>item.id===r.id)||routed;
@@ -231,8 +232,14 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         },true);
         if(r.reply_action==='Review requested installation dates' && !r.reply_id)
           quick('Draft scheduling reply','✉',()=>quickReply(r),true);
-        if(!r.reply_action && r.channel!=='Phone' && ['Question','Document request','Job status inquiry','Schedule inquiry'].includes(identifiedKind(r)) && !r.reply_id)
+        if(!r.reply_action && r.channel!=='Phone' && (r.estimate_review==='site_visit' || ['Question','Document request','Job status inquiry','Schedule inquiry'].includes(identifiedKind(r))) && !r.reply_id)
           quick('Quick reply','✉',()=>quickReply(r),true);
+        if(kind==='Question' && !r.job_id){
+          quick('Review as sales lead','➜',async()=>{
+            const routed=await post(base+'/cases/'+r.id,{...r,kind:'Estimate request',action:'Approve routing'});
+            await reload();tools.onChange?.();review(rows.find(item=>item.id===r.id)||routed);
+          });
+        }
         if(r.routing_pending && tab!=='Inbox')quick('Approve to '+destination(r),'✓',async()=>{
           await post(base+'/cases/'+r.id,{...r,kind:identifiedKind(r),action:'Approve routing'});
           await reload();tools.onChange?.();
@@ -292,7 +299,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const result=await post(base+'/cases/'+row.id,{...row,action:'Draft reply',reply_job_id:job?.id||''});
       await reload();compose(result);
     }
-    if(row.kind==='Document request')return draft(null);
+    if(row.kind==='Document request' || row.estimate_review==='site_visit')return draft(null);
     const {items}=await fetchJSON(base+'/cases/'+encodeURIComponent(row.id)+'/related-jobs');
     if(!items.length)return draft(null);
     if(items.length===1 && items[0].specific_match)return draft(items[0]);
@@ -303,11 +310,11 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         box.inert=true;
         try{await draft(job);}catch(error){feedback.textContent=error.message;}finally{box.inert=false;}
       };
+      box.append(button('Reply without ticket details',choose(null)),feedback);
       for(const job of items){
         box.append(button(job.job_number+' · '+job.customer,choose(job)),
           el('p',[job.reason,job.address,job.status,job.scheduled_date,job.description].filter(Boolean).join(' · '),'hint'));
       }
-      box.append(button('Reply without ticket details',choose(null)),feedback);
     });
   }
   function editRouting(row){panel('Edit inquiry routing',box=>{
@@ -606,7 +613,44 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.routing_pending && identifiedKind(r)==='Customer purchase order' && !r.job_reference)info.append(el('p','After routing, select the existing job to link this PO.'));
       box.append(info);
       if(supply)box.append(supplyReview(r,summaryKind));
-      if(r.requested_documents?.length)info.append(el('p','Requested paperwork · '+r.requested_documents.join(' and ')));
+      if(r.vendor_onboarding?.items?.length){
+        const packet=r.vendor_onboarding,reminder=r.vendor_reminder;
+        const section=el('section','','moses-order-review');
+        section.append(el('h4','Vendor paperwork'));
+        reviewFacts(section,[['Customer',r.customer],['Application',packet.initial && 'Initial registration'],
+          ['Previous expiry',packet.previous_expiry],['Application due',packet.due || (packet.deadline_days && 'Within '+packet.deadline_days+' days of original notice')],
+          ['Stated term',packet.term],['Registration fee',packet.fee]]);
+        const list=el('div','','moses-paperwork-items'),status=el('small');
+        status.setAttribute('role','status');
+        for(const item of packet.items){
+          const label=el('label'),check=el('input');check.type='checkbox';
+          check.checked=(r.paperwork_complete||[]).includes(item);
+          check.disabled=!['Review','Approved'].includes(r.state);
+          check.onchange=async()=>{
+            list.inert=true;
+            try{
+              r=await post(base+'/cases/'+r.id+'/paperwork',{version:r.version,item,complete:check.checked});
+              await reload();paint();
+            }catch(error){check.checked=!check.checked;status.textContent=error.message;}
+            finally{list.inert=false;}
+          };
+          label.append(check,document.createTextNode(item));list.append(label);
+        }
+        section.append(list,status);
+        if(reminder?.task?.done || reminder?.deleted){
+          section.append(el('small',reminder.deleted?'Follow-up removed from calendar':'Calendar follow-up completed'));
+        }else if(reminder && window.PDSCalendarTasks){
+          section.append(button(reminder.task?.id?'Edit calendar follow-up':'Set calendar follow-up',()=>{
+            const draft={id:reminder.id,title:('Vendor paperwork · '+(r.customer||r.subject)).slice(0,160),date:packet.due,
+              notes:[r.subject,...packet.items,packet.due && 'Application due '+packet.due].filter(Boolean).join('\n')};
+            PDSCalendarTasks.edit(reminder.task?.id?reminder.task:null,true,async()=>{
+              await reload();r=rows.find(item=>item.id===r.id)||r;paint();
+            },draft);
+          }));
+        }
+        info.append(section);
+      }
+      if(!r.vendor_onboarding?.items?.length && r.requested_documents?.length)info.append(el('p','Requested paperwork · '+r.requested_documents.join(' and ')));
       const order=r.work_order_review||{},visit=r.visit_review;
       if(r.work_order_review||visit?.minimum){
         const decision=el('section','','moses-order-review');
@@ -726,7 +770,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         portal.href=r.statement_portal.url;portal.target='_blank';portal.rel='noopener noreferrer';portal.style.textDecoration='none';
         actions.append(portal,button('Review statements',()=>tools.statements()));
       }
-      if(r.routing_pending && !r.reply_id && ['Question','Document request','Job status inquiry','Schedule inquiry'].includes(identifiedKind(r))){
+      if(r.routing_pending && !r.reply_id && (r.estimate_review==='site_visit' || ['Question','Document request','Job status inquiry','Schedule inquiry'].includes(identifiedKind(r)))){
         actions.append(button('Quick reply',async event=>{
           const trigger=event.currentTarget;trigger.disabled=true;
           try{await quickReply(r);}catch(error){status.textContent=error.message;}finally{trigger.disabled=false;}

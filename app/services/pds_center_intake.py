@@ -142,6 +142,9 @@ def directory_links(index,row):
     else:
         address=parseaddr(row.get('original_sender') or row.get('sender') or '')[1].casefold()
         matches=emails.get(address,set()) if not address.endswith('@prioritydoors.com') else set()
+    if (row.get("vendor_onboarding") or {}).get("account") and len(companies)!=1:
+        # A registration authority can represent an unrelated customer.
+        return {}
     if len(companies)==1 and matches:
         matches={m for m in matches if m[0] in companies}
     if len(matches)==1:

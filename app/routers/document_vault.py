@@ -13,7 +13,7 @@ from pydantic import BaseModel
 router=APIRouter(prefix='/document-vault',tags=['document-vault'])
 _lock=RLock()
 TYPES={'receipt','packing_slip','vendor_bill','statement','other','estimate','invoice','purchase_order','part_reference','supplier_document','customer_document'}
-MIME={'.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.doc':'application/msword','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.xls':'application/vnd.ms-excel','.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','.csv':'text/csv','.txt':'text/plain','.rtf':'application/rtf','.ppt':'application/vnd.ms-powerpoint','.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation','.odt':'application/vnd.oasis.opendocument.text','.ods':'application/vnd.oasis.opendocument.spreadsheet'}
+MIME={'.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.doc':'application/msword','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.xls':'application/vnd.ms-excel','.xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','.tsv':'text/tab-separated-values','.csv':'text/csv','.txt':'text/plain','.rtf':'application/rtf','.ppt':'application/vnd.ms-powerpoint','.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation','.odt':'application/vnd.oasis.opendocument.text','.ods':'application/vnd.oasis.opendocument.spreadsheet'}
 MAX=12*1024*1024
 class TextPreview(BaseModel):
     document_type:str
@@ -209,7 +209,7 @@ async def preview_file(platform:str,request:Request,document_type:str=Form(...),
         if txs:
             return {'fields':{'transactions':txs},'source':'Statement transactions','message':f'{len(txs)} rows read. Compare the rows with the original.'}
         if suffix not in ('.pdf','.png','.jpg','.jpeg','.webp'):
-            raise HTTPException(422,'Use a CSV with date, description and amount or debit/credit columns, or upload the original PDF.')
+            raise HTTPException(422,'No transaction table was found. Check the original worksheet or PDF.')
     key=os.getenv('OPENAI_API_KEY','').strip()
     printed = {}
     if suffix=='.pdf' and platform=='pds' and document_type in alternate.KINDS:

@@ -200,3 +200,12 @@
 .pds-work-footer {display:flex;align-items:center;justify-content:space-between;gap:.45rem;margin-top:auto}
 .pds-work-footer button {margin-inline-start:auto}
 .pds-rail-controls:empty {display:none}
+
+.pds-shipment{display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .65rem;border-left:3px solid #477766;padding:.5rem .65rem;background:#eff6f2;border-radius:5px;color:#234639;font-size:.85rem}
+.pds-job-shipment{margin:.65rem 0}
+.pds-shipment small{margin-left:auto}
+.pds-shipment-date,.pds-shipment-track{flex-basis:100%;overflow-wrap:anywhere}
+.pds-shipment-track{color:#24584c;text-underline-offset:2px}
+.pds-work-footer{flex-wrap:wrap}
+.pds-work-footer:has(>button:nth-child(3)) button{margin:0}
+.pds-work-footer:has(>button:nth-child(3)) .pds-rail-action{padding:3px 6px;font-size:.73rem}

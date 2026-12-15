@@ -53,7 +53,7 @@ def apply(request, receipt):
     return ""
 
 
-def advance_dispatch(request, po):
+def advance_dispatch(request, po, *, eligible=OPEN_DISPATCH):
     from app.services import pds_quickbooks_purchase_orders as qb
     from app.services.job_history import editor_fields
     calendar = getattr(request.app.state, "calendar_store", None)
@@ -63,5 +63,5 @@ def advance_dispatch(request, po):
         # Imported status labels can be normalized to Dispatch by list_jobs().
         # Check the saved status before advancing a ticket.
         job = qb._job(po, json.loads(calendar.path.read_text())["jobs"])
-        if job and job.get("kind") == "dispatch" and str(job.get("status") or "").casefold() in OPEN_DISPATCH:
+        if job and job.get("kind") == "dispatch" and str(job.get("status") or "").casefold() in eligible:
             calendar.update_job(job["id"], {"status":"Parts on Order", **editor_fields(request)})

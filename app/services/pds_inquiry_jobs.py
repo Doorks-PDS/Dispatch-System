@@ -32,10 +32,14 @@ def matches(request, row):
     company=norm(row.get('customer'))
     company_words=set(re.findall(r'[a-z0-9]+',company))-{'llc','inc','the','company','hotel','resort','properties','management','and','group'}
     terms=set(re.findall(r'[a-z]{4,}',norm(row.get('subject'))+' '+norm(row.get('scope'))))-set(
-        'door doors work completed complete been were have they with would their that this about checking confirmed different thread thank please thanks team looking repair repairs status schedule scheduled recently update wanted know could from regards visit service upgrades'.split())
+        'door doors work completed complete been were have they with would their that this about checking confirmed different thread thank please thanks team looking repair repairs status schedule scheduled recently update wanted know could from regards visit service upgrades need priority replace'.split())
     today=datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat()
     address=norm(row.get('address'))
     street_prefix=re.compile(re.escape(address)+r'(?:,|\s)') if re.fullmatch(r'\d+\s+[\w .-]{4,90}',address) else None
+    # Building numbers are often the whole address in facilities email subjects.
+    subject_site = re.match(r"^(?:(?:re|fw|fwd):\s*)*(\d{2,6})\s*[-–—,: ]+\s*(?=\d+(?:st|nd|rd|th)\b|(?:patio|lobby|entrance|suite|floor|building|door)\b)", norm(row.get("subject")))
+    address_site = re.match(r"^(\d+)\b", address)
+    site_number = (subject_site or address_site)
     external=norm(row.get('work_order_reference'))
     work_reference=re.compile(r'\b(?:work order|WO)\s*(?:number|no\.?|#|:)?\s*'+re.escape(external)+r'(?![\w-])',re.I) if external and len(external)>=4 else None
     scored = []
@@ -51,6 +55,8 @@ def matches(request, row):
         elif work_reference and (external in {norm(job.get('work_order_reference')),norm(job.get('work_order_number'))} or
                 work_reference.search(str(job.get('description') or '')+' '+str(job.get('job_notes') or ''))):
             score, reason = 3.5, 'Customer work order'
+        elif site_number and not re.match(re.escape(site_number[1]) + r"\b", norm(job.get("address"))):
+            continue
         elif row.get('po_number') and norm(row['po_number']) == norm(job.get('po_number')):
             score, reason = 3, 'Purchase order'
         elif address and (address==norm(job.get('address')) or

@@ -93,6 +93,7 @@ def csv_rows(text, convention=''):
         amount=col('amount','transaction amount');debit=col('debit','debits','withdrawal','charge','charges')
         credit=col('credit','credits','deposit','deposits')
         if not when or not vendor or not (amount or debit or credit):return []
+        is_amex='appears on your statement as' in names or {'card member','account #','category'} <= names.keys()
         result=[]
         for r in reader:
             if not any(str(x or '').strip() for x in r.values()):
@@ -118,12 +119,16 @@ def csv_rows(text, convention=''):
                     v = -abs(v)
                 elif convention == 'negative_purchases':
                     v = -v
-                elif convention != 'positive_purchases' and 'appears on your statement as' not in names:
+                elif convention != 'positive_purchases' and not is_amex:
                     unknown = True
-            result.append(dict(date=day(r.get(when)),vendor=description,amount=None if v is None else format(Decimal(v)/100,'.2f'),
+            amex = dict(issuer='American Express', cardholder=str(r.get(col('card member','cardholder','card member name')) or '').strip()[:120],
+                        category=str(r.get(col('category','expense category')) or '').strip()[:160],
+                        transaction_ref=str(r.get(col('reference','transaction id')) or '').strip().lstrip("'")[:100],
+                        refund=trx_type in ('refund','return') or bool(re.search(r'\b(?:refund|returned merchandise)\b',description,re.I))) if is_amex else {}
+            result.append(dict(**amex,date=day(r.get(when)),vendor=description,amount=None if v is None else format(Decimal(v)/100,'.2f'),
                                direction_unknown=unknown, currency=str(r.get(col('currency','currency code')) or '').strip().upper()[:6],
                                exclude_from_expenses=trx_type in ('payment','transfer'),
-                               receipt_number=str(r.get(col('receipt number','receipt #','receipt')) or '')[:100],
+                               receipt_number=str(r.get(col('receipt number','receipt #') if is_amex else col('receipt number','receipt #','receipt')) or '')[:100],
                                card_last4=card(r.get(col('card last4','card last 4','card last four','last 4','card','account #','card ending','account ending'))),
                                po_number=str(r.get(col('purchase order','po','po number')) or '')[:100]))
         return result
@@ -141,6 +146,8 @@ def printed_rows(text):
     period=re.search(r'(?im)(?:statement period|billing period|opening/closing date)\s*[: ]*('+FULL_DATE+r')\s*(?:-|–|to|through)\s*('+FULL_DATE+r')',text)
     span=[day(x) for x in period.groups()] if period else []
     credit_card=bool(re.search(r'\b(?:credit card statement|credit limit|minimum payment due)\b',text,re.I))
+    is_amex=bool(re.search(r'\bamerican express\b',text,re.I) and credit_card)
+    holder=last=''
     direction=''
     rows=[]
     for line in text.splitlines():
@@ -151,6 +158,15 @@ def printed_rows(text):
             direction='debit'
         elif normalized in ('account activity','transaction details','transactions','transaction activity'):
             direction=''
+        if is_amex:
+            member=re.match(r'^\s*(?:card member|cardholder)\s*:\s*([^\d|:]{2,80}?)(?:\s{2,}|$)',line,re.I)
+            account=re.search(r'\b(?:account|card) ending(?: in)?\s*[:*x -]*(\d{4,5})\b',line,re.I)
+            if member:
+                holder=member[1].strip()
+                last=account[1][-4:] if account else ''
+            elif account and account[1][-4:]!=last:
+                last=account[1][-4:]
+                holder=''
         match=PRINTED_ROW.fullmatch(line)
         if not match:
             continue
@@ -171,7 +187,9 @@ def printed_rows(text):
         elif direction:
             amount=abs(amount) if direction=='debit' else -abs(amount)
         po=re.search(r'\b(?:PO|purchase order)\s*#?[: -]*([A-Z0-9-]*\d[A-Z0-9-]*)\b',vendor,re.I)
-        rows.append(dict(date=when,vendor=vendor,amount=format(Decimal(amount)/100,'.2f'),
+        amex=dict(issuer='American Express',cardholder=holder,card_last4=last,
+                  refund=bool(re.search(r'\b(?:refund|returned merchandise)\b',vendor,re.I))) if is_amex else {}
+        rows.append(dict(**amex,date=when,vendor=vendor,amount=format(Decimal(amount)/100,'.2f'),
                          direction_unknown=not (direction or marker or credit_card),po_number=po[1] if po else ''))
         if len(rows)>1500:
             from fastapi import HTTPException
@@ -179,17 +197,90 @@ def printed_rows(text):
     return rows
 
 
+TABLE_FILES = {'.xlsx','.ods','.tsv','.csv'}
+STATEMENT_FILES = TABLE_FILES | {'.pdf','.txt','.docx','.odt'}
+
+
+def table_activity(records, convention=''):
+    """Find transaction tables below a cover heading, excluding summary sheets."""
+    rows=[]
+    buf=StringIO()
+    writer=csv.writer(buf)
+    in_table=False
+    for record in records:
+        values=[x.date().isoformat() if isinstance(x,datetime) else x.isoformat() if isinstance(x,date) else str(x or '') if x!=0 else '0' for x in record]
+        names={s.strip().casefold() for s in values}
+        header=bool(names & {'date','transaction date','posted date','posting date','trans date'} and names & {'merchant','vendor','description','payee','transaction description'} and names & {'amount','transaction amount','debits','debit','charges','charge','withdrawal','credit','credits'})
+        if header:
+            if in_table:
+                rows.extend(csv_rows(buf.getvalue(),convention))
+                buf=StringIO();writer=csv.writer(buf)
+            in_table=True
+        if in_table and any(x.strip() for x in values):
+            writer.writerow(values)
+    if in_table:rows.extend(csv_rows(buf.getvalue(),convention))
+    return rows
+
+
+def workbook_rows(raw, convention):
+    from fastapi import HTTPException
+    from openpyxl import load_workbook
+    from zipfile import ZipFile, BadZipFile
+    try:
+        with ZipFile(BytesIO(raw)) as zipped:
+            if sum(x.file_size for x in zipped.infolist())>24*1024*1024:
+                raise HTTPException(413,'This workbook is too large to read.')
+        book=load_workbook(BytesIO(raw),read_only=True,data_only=True,keep_links=False)
+        try:
+            rows=[]
+            summary=None
+            for sheet in book:
+                if (sheet.max_row or 0)*(sheet.max_column or 0)>240000:
+                    raise HTTPException(413,'Split large worksheets before importing.')
+                if sheet.title.strip().casefold()=='transaction summary':
+                    for record in sheet.values:
+                        if len(record)>=4 and str(record[0]).strip().casefold()=='total':
+                            summary=(cents(record[1]),cents(record[2]))
+                else:
+                    rows.extend(table_activity(sheet.values,convention))
+                if len(rows)>1500:raise HTTPException(422,'Split statements over 1,500 transactions.')
+            if rows and summary and all(t.get('issuer')=='American Express' for t in rows):
+                amounts=[cents(t['amount']) for t in rows]
+                if None in amounts or (sum(min(0,n) for n in amounts),sum(max(0,n) for n in amounts))!=summary:
+                    raise HTTPException(422,'The activity does not balance to the workbook summary. Review the original before filing.')
+            return rows
+        finally:
+            book.close()
+    except HTTPException:
+        raise
+    except (BadZipFile, ValueError, TypeError, OSError, KeyError, IndexError, RuntimeError) as exc:
+        raise HTTPException(422,'This workbook could not be read. Check the original file.') from exc
+
+
 def extract(name,raw,convention=''):
     suffix=Path(name).suffix.lower()
-    if suffix in ('.csv','.txt'):
-        try:text=raw.decode('utf-8-sig')
-        except UnicodeDecodeError:text=raw.decode('cp1252',errors='replace')
-        rows=csv_rows(text,convention)
+    if suffix=='.xlsx':
+        return workbook_rows(raw,convention)
+    if suffix in ('.csv','.txt','.tsv','.ods','.docx','.odt'):
+        from app.services.dispatch_files import office_text
+        text=office_text(raw,suffix)
+        separator='\t' if suffix in ('.tsv','.ods') else ','
+        rows=table_activity(csv.reader(StringIO(text),delimiter=separator),convention)
         if rows:return rows
     elif suffix=='.pdf':
         from pypdf import PdfReader
-        try:text='\n'.join((p.extract_text(extraction_mode='layout') or '')[:64000] for p in PdfReader(BytesIO(raw)).pages[:60])
-        except Exception:return []
+        try:
+            pages=PdfReader(BytesIO(raw)).pages
+            if len(pages)>100:
+                from fastapi import HTTPException
+                raise HTTPException(422,'Split PDFs over 100 pages or upload the full transaction CSV.')
+            text='\n'.join(p.extract_text(extraction_mode='layout') or '' for p in pages)
+        except (ValueError, OSError, RuntimeError, KeyError, IndexError, NotImplementedError):
+            return []
+        except Exception as exc:
+            from fastapi import HTTPException
+            if isinstance(exc,HTTPException):raise
+            return []
     else:return []
     return printed_rows(text)
 
@@ -200,7 +291,12 @@ def compatible(tx, receipt):
     v=merchant(tx.get('vendor'))
     receipt_names={merchant(s) for s in re.split(r'\s+d\.?b\.?a\.?\s+',str(receipt.get('vendor') or ''),flags=re.I)}
     tx_names={merchant(s) for s in re.split(r'\s+d\.?b\.?a\.?\s+',str(tx.get('vendor') or ''),flags=re.I)}
-    if not v or not ((tx_names & receipt_names) - {''}):return False
+    if not v:return False
+    same=bool((tx_names & receipt_names)-{''})
+    if not same and tx.get('issuer')=='American Express':
+        # Amex often appends the store location to the receipt's trading name.
+        same=any(len(name)>=5 and v.startswith(name+' ') for name in receipt_names)
+    if not same:return False
     d1,d2=day(tx.get('date')),day(receipt.get('date'))
     if not d1 or not d2:return False
     a,b=card(tx.get('card_last4')),card(receipt.get('card_last4'))
@@ -268,7 +364,7 @@ def sdc_report(req, ident):
             if not isinstance(tx,dict):continue
             line_id=str(tx.get('line_id') or i+1)
             key=(st['id'],line_id)
-            opts=[] if excluded(tx) or saved.get(key) else [k for k,r in by_amount[cents(tx.get('amount'))] if compatible(tx,r)]
+            opts=[] if excluded(tx) else [k for k,r in by_amount[cents(tx.get('amount'))] if compatible(tx,r)]
             candidates[key]=opts;claims.update(set(opts))
             if st['id']==ident:shown.append((key,tx))
     result=[]
@@ -281,6 +377,9 @@ def sdc_report(req, ident):
                 has_receipt = 'expense:'+exp['id'] in receipts or any('doc:'+l['document_id'] in receipts for l in exp.get('document_links',[]))
                 status='Receipt matched' if has_receipt else 'Expense recorded · receipt missing'
                 match=dict(target='expense',id=exp['id'],label=exp['vendor'])
+                if not has_receipt and len(opts)==1 and claims[opts[0]]==1:
+                    match=receipts[opts[0]];status='Receipt matched'
+                elif not has_receipt and opts:status='Possible receipts · review'
             elif len(opts)==1 and claims[opts[0]]==1:
                 match=receipts[opts[0]];status='Receipt matched'
             elif opts:status='Possible receipts · review'
@@ -289,7 +388,9 @@ def sdc_report(req, ident):
                 known=[e for e in expenses if compatible(tx,dict(e,receipt_number=e.get('reference')))]
                 status='Expense recorded · receipt missing' if known else 'Missing receipt'
                 if len(known)==1:match=dict(target='expense',id=known[0]['id'],label=known[0]['vendor'])
-        result.append(dict(line=key[1],date=tx.get('date'),vendor=tx.get('vendor'),amount=tx.get('amount'),status=status,
+        exp=saved.get(key) or {}
+        result.append(dict(cardholder=tx.get('cardholder',''),card_last4=card(tx.get('card_last4')),category=exp.get('category') or tx.get('category',''),
+                           scope=exp.get('expense_scope',''),expense_id=exp.get('id',''),line=key[1],date=tx.get('date'),vendor=tx.get('vendor'),amount=tx.get('amount'),status=status,
                            source={k:match[k] for k in ('target','id','label')} if match else None))
     return dict(items=result,counts=dict(Counter(r['status'] for r in result)))
 

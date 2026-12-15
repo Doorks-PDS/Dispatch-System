@@ -27,11 +27,11 @@ def test_reviewed_updates_reach_only_linked_job_and_queue(desk):
     req.state.auth_role = "office_admin"
     req.session["accounting_pin_user"] = req.state.auth_user["id"]
     store = req.app.state.calendar_store
-    jobs = [store.create_job(dict(customer=name, date="2026-12-14", status="Parts on Order")) for name in ("One", "Two")]
+    jobs = [store.create_job(dict(customer=name, date="2026-12-14", status="Dispatch")) for name in ("One", "Two")]
     folder = req.app.state.data_dir / "pds_purchase_orders"
     folder.mkdir(exist_ok=True)
     path = folder / "records.json"
-    path.write_text(json.dumps([dict(id="po", po_number="PO-00900", job_id=jobs[0]["id"])]))
+    path.write_text(json.dumps([dict(id="po", status="Ordered", po_number="PO-00900", job_id=jobs[0]["id"])]))
 
     def approve(day, detail, tracking="999999991234"):
         data = center.Input(subject="Shipment update PO-00900", sender="ship@example.test",
@@ -48,6 +48,7 @@ def test_reviewed_updates_reach_only_linked_job_and_queue(desk):
         return ticket["shipment_labels"]
 
     approve(15, "Expected delivery December 18, 2026")
+    assert store.get_job(jobs[0]["id"])["status"] == "Parts on Order"
     approve(14, "Expected delivery December 16, 2026")
     assert len(labels()) == 1 and "Dec 18, 2026" in labels()[0]
     approve(16, "Estimated delivery pending")
@@ -55,3 +56,6 @@ def test_reviewed_updates_reach_only_linked_job_and_queue(desk):
     approve(17, "Expected delivery December 19, 2026", "999999991235")
     assert len(labels()) == 2 and "Dec 19, 2026" in labels()[1]
     assert "Expected" not in labels()[0]
+    queue.reopen(jobs[0]["id"], req)
+    approve(18, "Expected delivery tomorrow")
+    assert store.get_job(jobs[0]["id"])["status"] == "Dispatch"

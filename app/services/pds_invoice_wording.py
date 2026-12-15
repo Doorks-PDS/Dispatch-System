@@ -33,6 +33,8 @@ def shared_opening_labels(forms, labels):
 
 
 def opening_label(location,door_type):
+    if door_type.strip().casefold() == "other":
+        door_type = ""
     # Technicians often put the equipment name into the location as well as the type.
     auto = r"(?:auto(?:matic)?(?: sliding)? doors?|sliders?|sliding doors?)"
     if re.fullmatch(r"auto(?:matic)?(?: sliding)?(?: doors?)?", door_type, re.I) or re.search(r"\bauto(?:matic)? doors?\b",location,re.I) and not door_type:

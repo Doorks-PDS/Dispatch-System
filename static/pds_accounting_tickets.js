@@ -115,8 +115,24 @@
       }
    }
  }
+ function shipmentCard(shipment,cls){
+   const box=el('section',cls+' pds-shipment');
+   const carrier=String(shipment.carrier||'').toLowerCase();
+   const carriers={fedex:['FedEx','https://www.fedex.com/fedextrack/?trknbr='],ups:['UPS','https://www.ups.com/track?tracknum='],usps:['USPS','https://tools.usps.com/go/TrackConfirmAction?tLabels='],dhl:['DHL','https://www.dhl.com/global-en/home/tracking.html?tracking-id=']};
+   const info=Object.hasOwn(carriers,carrier)?carriers[carrier]:null;
+   const title=el('strong','','Parts shipment');
+   box.append(title,el('small','',shipment.po));
+   if(shipment.expected){
+     const date=new Date(shipment.expected+'T12:00:00');
+     if(Number.isFinite(date.getTime()))box.append(el('b','pds-shipment-date','Expected '+date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})));
+   }
+   const track=el(info?'a':'span','pds-shipment-track',(info?info[0]:'Tracking')+' '+shipment.tracking);
+   if(info){track.href=info[1]+encodeURIComponent(shipment.tracking);track.target='_blank';track.rel='noopener noreferrer';}
+   box.append(track);return box;
+ }
  async function jobReceipts(container,job){
-   for(const label of job?.shipment_labels||[])container.append(el('p','pds-job-shipment',label));
+   const header=container.firstElementChild;
+   header?.after(...(job?.shipments||[]).map(shipment=>shipmentCard(shipment,'pds-job-shipment')));
    const number=String(job?.job_number||'').trim();if(!number)return;
    const host=el('section','card pds-job-linked-receipts');host.append(el('h3','','Receipts & packing slips'));
    container.append(host);
@@ -126,5 +142,5 @@
      rows.forEach(r=>{const line=el('div','pds-job-linked-item');line.append(el('span','',`${r.document_type||'Receipt'} · ${r.vendor||''} · ${r.date||''}`));const b=el('button','btn','View');b.type='button';b.onclick=()=>show('receipt',r,rows);line.append(b);host.append(line)})
    }catch(_){host.append(el('p','hint','Linked receipts require the appropriate signed-in permissions and, for office users, an unlocked Accounting Hub.'))}
  }
- window.PDSOfficeTickets={show,jobReceipts};
+ window.PDSOfficeTickets={show,jobReceipts,shipmentCard};
 })();

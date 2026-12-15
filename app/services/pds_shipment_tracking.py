@@ -120,6 +120,8 @@ def attach(rows, orders):
                 except ValueError:
                     pass
             row.setdefault("shipment_labels", []).append(label)
+            row.setdefault("shipments", []).append(dict(po=order.get("po_number", ""), carrier=notice.get("carrier") or "",
+                                                         tracking=tracking, expected=eta))
 
 
 def attach_to_jobs(request, rows):

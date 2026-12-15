@@ -81,15 +81,15 @@ window.PDSCalendarTasks=(()=>{
     dlg.append(header(row.title,dlg),details,slips,status,actions);
     dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
   }
-  async function edit(row,office,refresh){
+  async function edit(row,office,refresh,draft={}){
     const dlg=el('dialog');dlg.className='pds635-review pds-calendar-task-dialog';dlg.setAttribute('aria-label',row?'Calendar task':'New task');
     const form=el('form'); const fields={};
     function field(name,caption,tag,value){const l=el('label',caption);const n=el(tag);n.className='input';
       l.dataset.field=name;n.value=value||'';n.disabled=!office;l.append(n);form.append(l);fields[name]=n;return n;}
     form.append(header(repeats(row) ? 'Edit recurring task' : row?'Edit task':'New task',dlg));
-    const title=field('title','Task','input',row?.title);title.required=true;title.maxLength=160;
+    const title=field('title','Task','input',row?.title||draft.title);title.required=true;title.maxLength=160;
     const day=field('date',repeats(row)?'Series start':'Date (optional)','input','');day.type='date';
-    day.value=row?.series_start || row?.date || '';
+    day.value=row?.series_start || row?.date || draft.date || '';
     const time=field('time','Time (optional)','input','');time.type='time';time.value=row?.time || '';
     const order=field('stop_order','Stop order (optional)','input',row?.stop_order);
     order.type='number';order.min='1';order.max='99';order.step='1';
@@ -115,7 +115,7 @@ window.PDSCalendarTasks=(()=>{
     field('job_number','Related job # (optional)','input',row?.job_number);
     field('po_number','Pickup purchase order # (optional)','input',row?.po_number);
     const staff=field('employee_id','Assigned to','select','');staff.append(new Option(row?.assignee||'Unassigned',row?.employee_id||''));
-    field('notes','Instructions','textarea',row?.notes).maxLength=1600;
+    field('notes','Instructions','textarea',row?.notes||draft.notes).maxLength=1600;
     const feedback=el('p');feedback.setAttribute('role','status');
     const save=el('button','Save task');save.type='submit';save.className='btn btn-orange';save.disabled=true;
     const close=btn(row?'Cancel':'Close',()=>dlg.close());const actions=el('div');actions.className='pds635-actions';actions.append(close);
@@ -136,7 +136,7 @@ window.PDSCalendarTasks=(()=>{
       });
       actions.append(remove);
     }
-    const id=row?.id||crypto.randomUUID();
+    const id=row?.id||draft.id||crypto.randomUUID();
     form.onsubmit=e=>{e.preventDefault();if(!office || save.disabled)return;
       const values=Object.fromEntries(Object.entries(fields).map(([k,n])=>[k,n.value]));
       values.date=day.value||null;

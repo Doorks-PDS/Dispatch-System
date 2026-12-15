@@ -174,15 +174,16 @@ window.PdsCalendarRail = (() => {
         }),'pds-estimate-value');
         value.title='View linked estimate';value.setAttribute('aria-label','View estimate · '+money);meta.insertBefore(value,meta.lastElementChild);
       }
+      for(const parcel of row.shipments||[])item.append(window.PDSOfficeTickets.shipmentCard(parcel,'pds-rail-shipment'));
+      let moveButton;
       if(row.bucket==='parts_on_order'){
-        for(const label of row.shipment_labels||[])item.append(el('p',label,'pds-rail-shipment'));
-        if(!expanded)actions.classList.add('pds-parts-actions');
         const label=row.kind==='sales_lead'?'Move to Sales Lead':'Move to Dispatch';
-        actions.append(button(label,async event=>{
+        moveButton=button(label,async event=>{
           event.currentTarget.disabled=true;
           try{await fetchJSON(base+'/'+encodeURIComponent(row.id)+'/reopen',{method:'POST'});await refresh();await load();}
           catch(err){await load();status.textContent=err.message;}
-        },'pds-rail-action'));
+        },'pds-rail-action');
+        if(expanded)actions.append(moveButton);
       }
       if(expanded || row.kind==='task'){
         if(expanded)actions.append(button(row.kind==='task'?'Open task':'Open ticket',()=>open.click(),'pds-rail-action'));
@@ -197,7 +198,8 @@ window.PdsCalendarRail = (() => {
       const footer=el('div','','pds-work-footer');footer.append(age);
       if(row.kind!=='task'){
         const read=quickRead(item,row);
-        footer.append(read.toggle);item.append(actions,footer,read.box);
+        if(moveButton && !expanded)footer.append(moveButton);
+        footer.append(read.toggle);if(actions.childElementCount)item.append(actions);item.append(footer,read.box);
       }else item.append(actions,footer);
       if(item.draggable){
         item.ondragstart=e=>{if(saving){e.preventDefault();return;}dragging=row;e.dataTransfer.setData('text/plain',row.id);e.dataTransfer.effectAllowed='move';};

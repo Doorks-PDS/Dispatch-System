@@ -185,10 +185,15 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 
 @media(min-width:1025px){
   body[data-platform=pds]:has(>.overlay[data-workspace-drawer]) #pdsSidebar{
-    max-height:calc(100dvh - var(--pds-nav-top,4rem));
+    position:sticky;
+    top:calc(var(--pds-header-height,4rem) + 8px);
+    align-self:start;
+    height:calc(100dvh - var(--pds-header-height,4rem) - 16px);
+    max-height:calc(100dvh - var(--pds-header-height,4rem) - 16px);
     overflow-y:auto;
     overscroll-behavior:contain;
   }
+  body[data-platform=pds]:has(>.overlay[data-workspace-drawer]) #pdsSidebar > *{flex:0 0 auto}
 }
 .moses-inbox-filters summary{cursor:pointer;padding:.5rem}
 .moses-inbox-filters .moses-queue-tile{margin:.2rem}
@@ -197,4 +202,10 @@ dialog[aria-label="Tablet session"] form .btn { margin: .5rem .5rem .5rem 0; }
 .upo-supplier-picker .mail-options:not([hidden]){position:absolute;inset:100% 0 auto;z-index:15;max-height:min(15rem,40vh);overflow-y:auto;overscroll-behavior:contain;background:white;color:#233c34;border:1px solid #bccac1;border-radius:.5rem;box-shadow:0 .35rem 1rem #182e2726}
 .upo-supplier-picker .mail-choice{display:block;width:100%;min-height:42px;text-align:left;padding:.5rem .75rem;border:0;background:transparent;color:inherit;cursor:pointer}
 .upo-supplier-picker .mail-choice:is(:hover,[aria-selected=true]){background:#e8f2ed}
-body:has(#upoEditor:not([hidden])) #pdsMorningReview{display:none}
+body:has(>.overlay>.drawer, #upoEditor:not([hidden])) #pdsMorningReview{display:none}
+
+body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{padding-bottom:max(5rem,env(safe-area-inset-bottom))}
+
+.moses-paperwork-items{display:grid;gap:.35rem;margin:.5rem 0}
+.moses-paperwork-items label{display:flex;gap:.5rem;align-items:center}
+.moses-paperwork-items input[type=checkbox]{width:1rem;height:1rem;flex:none;margin:0}

@@ -42,19 +42,21 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
       if(row.fields.auto_reason)body.append(el('p',row.fields.auto_reason,'atlas-mail-warning'));
       for(const line of row.warnings)body.append(el('p',line,'atlas-mail-warning'));
       const source=el('details');source.append(el('summary','Original email and attachments'),el('pre',row.body));
+      const canReadStatement=name=>/\.(?:pdf|xlsx|ods|tsv|csv|txt|docx|odt)$/i.test(name);
       if(row.kind==='Statement'){
+        const hasStatement=row.attachments.some(a=>canReadStatement(a.name));
         const actions=el('div','','atlas-mail-actions');
-        if(row.statement_portal?.url){
+        if(row.statement_portal?.url && !hasStatement){
           const link=el('a','Open '+row.statement_portal.name,'btn btn-orange');
           link.href=row.statement_portal.url;link.target='_blank';link.rel='noopener noreferrer';actions.append(link);
         }
-        actions.append(button('Upload downloaded statement',()=>{closeAll();openStatement();}));
+        if(!hasStatement)actions.append(button('Upload downloaded statement',()=>{closeAll();openStatement();}));
         if(!row.attachments.length)body.append(el('p','This is a statement notice. Download the statement to review its transactions.'));
         body.append(actions);
       }
       for(const a of row.attachments){
         const link=el('a',a.name,'btn');link.href=api+'/'+id+'/files/'+a.idx;link.download=a.name;source.append(link);
-        if(row.kind==='Statement' && /\.(?:pdf|csv|txt)$/i.test(a.name)){
+        if(row.kind==='Statement' && canReadStatement(a.name)){
           const review=button('Review charges in '+a.name,async()=>{
             review.disabled=true;
             try{
@@ -252,7 +254,10 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
         const card=el('article','','atlas-statement-line');
         card.append(el('strong',row.vendor||'Merchant needs review'),el('span',[row.date,row.amount==null?'Amount needs review':String(row.amount)].filter(Boolean).join(' · ')));
         card.append(el('small',row.status,row.status==='Receipt matched'?'atlas-statement-matched':'atlas-statement-status'));
+        const details=[row.cardholder,row.card_last4 && 'Card ending '+row.card_last4,row.category,row.scope].filter(Boolean);
+        if(details.length)card.append(el('small',details.join(' · ')));
         const source=row.source;
+        if(row.expense_id && source?.target!=='expense')card.append(button('Edit expense',()=>{closeAll();openExpenses(row.expense_id);}));
         if(source?.target==='atlas')card.append(button('Open receipt',()=>detail(source.id)));
         if(source?.target==='expense')card.append(button('Open expense',()=>{closeAll();openExpenses(source.id);}));
         if(source?.target==='document'){

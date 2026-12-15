@@ -64,3 +64,13 @@ def test_forwarded_staff_nte_is_a_change_request_and_carrier_tracking_is_separat
     assert row['kind']=='Work order correspondence' and row['contact']=='service@client.test' and not row['suggested_work']
     shipment=read('Order has shipped','Reference number: 00008\nTracking information: https://www.fedex.com/fedextrack/?trknbr=123456789012')
     assert shipment['kind']=='Shipment' and shipment['tracking']=='123456789012' and not shipment['po_number']
+
+
+def test_assessment_request_and_building_number_conflict():
+    subject = "Fw: 9171-5th floor patio door"
+    inquiry = read(subject, "I need to replace a concealed closer. Could we have someone look at it?")
+    assert (inquiry["kind"], inquiry["estimate_review"]) == ("Estimate request", "site_visit")
+    job = dict(id="sample", job_number="1226-1", customer="Example", email="rep@example.test",
+               address="9191 Example Road", description="Patio door concealed closer", status="Quote Sent")
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(calendar_store=SimpleNamespace(list_jobs=lambda:[job]))))
+    assert not jobs.matches(request, {**inquiry,"subject":subject,"contact":job["email"]})
