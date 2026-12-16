@@ -269,7 +269,7 @@ def classify(data,extracted,files=()):
     order_received=bool(re.search(r'\b(?:thank you for your order|your\b[^!?\n]{0,75}\border (?:has been|was) received|your order (?:has been|was) received|order acknowledg(?:e)?ment)\b',data.subject,re.I)
                         or re.search(r"\b(?:we['’]ve|we have) received your order\s*(?:number|no\.?|#)\s*[\w-]*\d",current,re.I))
     processing_receipt = bool(re.fullmatch(r'\s*(?:(?:fw|fwd)\s*:\s*)*(?:purchase )?order received[.!]?\s*',data.subject,re.I)
-                              and re.search(r'\byour (?:purchase )?order (?:has been|was|is) (?:submitted for processing|received|accepted)\b',current,re.I))
+                              and re.search(r'\byour (?:purchase )?order (?:has been|was|is) (?:submitted for processing|received|accepted)\b',' '.join(newest.split()),re.I))
     shipment_notice=bool(re.match(r'^(?:(?:fw|fwd)\s*:\s*)*(?:shipment notification|shipping confirmation|shipment confirmation)\b',data.subject,re.I)
                          and re.search(r'\b(?:ship(?:ped| date)|tracking|sold to|packing slip)\b',current+' '+extracted,re.I))
     # Read the customer's current decision separately from carrier links and quoted notices.
@@ -1228,7 +1228,7 @@ def prepare_existing_inquiries(db,req=None):
                 db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('onsite-assessment-785')")
 
-    if not db.execute("SELECT 1 FROM intake_updates WHERE name='purchasing-notices-7941'").fetchone():
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='purchasing-notices-7942'").fetchone():
         previous = {'Shipment': 'Customer purchase order', 'Job status inquiry': 'Order confirmation'}
         rows = db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state') IN ('Review','Resolved')
             AND json_extract(data,'$.routing_pending')=1
@@ -1253,7 +1253,7 @@ def prepare_existing_inquiries(db,req=None):
             if hint['po_number'] and not row.get('po_number'):
                 row['po_number'] = hint['po_number']
             db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
-        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('purchasing-notices-7941')")
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('purchasing-notices-7942')")
 
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.

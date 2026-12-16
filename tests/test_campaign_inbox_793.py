@@ -93,6 +93,7 @@ def test_scheduled_estimating_visit_is_a_lead_and_filing_keeps_job(ctx):
 @pytest.mark.parametrize('subject,body,kind,po',[
     ('Fw: Example sent a new Purchase Order PO16095','Process this order. UPS shipping terms and tracking information.','Customer purchase order','PO16095'),
     ('Order Received','In reference to: [EXT] Purchase Order PO-00020\nThank you for purchasing. Your purchase order has been submitted for processing.','Order confirmation','PO-00020'),
+    ('Order Received','In reference to: PO-00999\nThank you for purchasing. Your purchase order has been\nsubmitted for processing. Have you ordered accessories?','Order confirmation','PO-00999'),
     ('Order received?','Has my order been received?','Question',''),
     ('Shipment confirmation','Your parts have shipped. Tracking number 123456789012.','Shipment','')])
 def test_direction_of_purchase_notices(subject,body,kind,po):
@@ -107,7 +108,7 @@ def test_correction_keeps_folder_history_and_manual_decisions(ctx,state,action):
     req,_=ctx
     req.state.auth_role='office_admin'
     req.session['active_platform']='pds'
-    data=center.Input(subject='Order Received',body='Your purchase order has been submitted for processing. PO-00123',sender='Vendor <vendor@example.test>')
+    data=center.Input(subject='Order Received',body='In reference to: PO-00123\n\nThank you for purchasing. Your purchase order has been\nsubmitted for processing. Have you ordered additional hardware?',sender='Vendor <vendor@example.test>')
     ids=[center.store(req,data,uid,auto_route=True) for uid in ('saved','manual')]
     with center.database(req) as db:
         center.prepare_existing_inquiries(db,req)
@@ -116,7 +117,7 @@ def test_correction_keeps_folder_history_and_manual_decisions(ctx,state,action):
             record.update(kind='Job status inquiry',routing_pending=True,intake_reviewed=manual,
                           state=state,inbox_folder='Reviewed',history=[{'action':action}])
             db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(record),ident))
-        db.execute("DELETE FROM intake_updates WHERE name='purchasing-notices-7941'")
+        db.execute("DELETE FROM intake_updates WHERE name='purchasing-notices-7942'")
         center.prepare_existing_inquiries(db,req)
         for ident,kind in zip(ids,['Order confirmation','Job status inquiry']):
             record=json.loads(db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()[0])
