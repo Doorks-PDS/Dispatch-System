@@ -215,13 +215,17 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     }
     try{await load(await fetchJSON(api+'/'+id));}catch(error){if(d.open)status.textContent=error.message;}
   }
+  function advertising(view){
+    if(active())return window.SdcEmailCampaigns({sheet,button,el,fetchJSON,view});
+  }
   async function open(filter=''){
     if(!active())return;
+    if (filter==='campaigns' || filter==='research') return advertising(filter);
     const {d,body,status}=sheet('Atlas Center');
     const actions=el('div','','atlas-mail-actions'),address=el('p'),nav=el('div','','atlas-mail-actions'),search=el('input'),list=el('div','','atlas-mail-list');
     search.type='search';search.placeholder='Search vendor, sender, or subject';search.setAttribute('aria-label',search.placeholder);
     let selected=[...kinds,'Filed by Atlas','Reviewed','Trash','History'].includes(filter)?filter:'Needs review',items=[];
-    actions.append(button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
+    actions.append(button('Email campaigns',()=>advertising('campaigns')),button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
     nav.classList.add("atlas-queues");
     body.append(address,actions,nav,search,list);
     function inQueue(row,label){

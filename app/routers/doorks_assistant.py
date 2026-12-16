@@ -1865,6 +1865,9 @@ def _reviewed_chat(payload,request):
     if result := workspace_editor_chat.handle(request,payload):
         return result
     if workspace == 'sdc' and getattr(request.app.state,'data_dir',None):
+        from app.routers.atlas_campaigns import chat as campaign_chat
+        if result := campaign_chat(request,payload.message):
+            return result
         from app.services.sdc_mail_intake import chat as atlas_mail
         if result := atlas_mail(request,payload):
             return result

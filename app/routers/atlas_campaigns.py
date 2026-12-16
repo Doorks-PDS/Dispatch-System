@@ -1,0 +1,174 @@
+"""Private Atlas advertising workspace. Only an explicit reviewed send can deliver mail."""
+import re
+from typing import Literal
+from urllib.parse import quote
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from app.routers.doorks_storefront import _atlas_marketing_audit, _atlas_marketing_guard
+from app.services import atlas_campaign_research as research, atlas_campaigns as campaigns
+from app.services.sdc_mail_intake import receiving_address
+
+router = APIRouter(prefix='/sdc/advertising', dependencies=[Depends(_atlas_marketing_guard)])
+Cadence = Literal['Manual','Daily','Weekly']
+
+
+class Schedule(BaseModel):
+    cadence: Cadence = 'Manual'
+
+
+class Brief(Schedule):
+    query: str = Field(min_length=4,max_length=450)
+
+
+class Draft(BaseModel):
+    subject: str = Field(min_length=1,max_length=240)
+    body: str = Field(min_length=1,max_length=12000)
+    address: str = Field('',max_length=400)
+    segment: str = Field('',max_length=100)
+    version: int = Field(0,ge=0)
+
+
+class Approval(BaseModel):
+    token: str = Field(pattern='^[a-f0-9]{64}$')
+
+
+class Audience(BaseModel):
+    name: str = Field(min_length=1,max_length=75)
+
+
+class Subscriber(BaseModel):
+    email: str = Field(min_length=3,max_length=254)
+    permission: str = Field(min_length=5,max_length=300)
+
+
+@router.get('')
+def dashboard(request:Request):
+    return {**campaigns.summary(request.app.state.data_dir),'forward_to':receiving_address()}
+
+
+@router.get('/connection')
+def connection():
+    return campaigns.connection()
+
+
+@router.post('/sender/dns')
+def sender_dns(verify:bool=False):
+    return campaigns.domain_details(verify)
+
+
+@router.post('/audiences')
+def create_audience(data:Audience):
+    name = campaigns.PREFIX+' '.join(data.name.split())
+    if name == campaigns.PREFIX:
+        raise HTTPException(422,'Enter an audience name.')
+    current = campaigns.connection()['segments']
+    existing = next((s for s in current if s['name'].casefold()==name.casefold()),None)
+    if existing:
+        return existing
+    new = campaigns.provider('POST','/segments',data={'name':name})
+    return dict(name=name,id=new['id'])
+
+
+@router.post('/audiences/{segment}/subscribers')
+def add_subscriber(segment:UUID, data:Subscriber, request:Request):
+    segment = str(segment)
+    email = data.email.strip().lower()
+    if not research.EMAIL.fullmatch(email) or not data.permission.strip() or len(data.permission.strip())<5:
+        raise HTTPException(422,'Enter the email and where this person opted in to Atlas marketing.')
+    if segment not in {s['id'] for s in campaigns.connection()['segments']}:
+        raise HTTPException(404,'Atlas audience unavailable.')
+    # Global unsubscribes stay with Resend. Never set unsubscribed=false on an existing contact.
+    found = campaigns.provider('GET','/contacts/'+quote(email,safe=''),allow_missing=True)
+    if found and found.get('unsubscribed') is not False:
+        raise HTTPException(409,'This contact is unsubscribed in Resend.')
+    actor = _atlas_marketing_audit(request)
+    with research.database(request.app.state.data_dir) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS permissions(email TEXT,segment TEXT,evidence TEXT,actor TEXT,
+                   recorded INTEGER DEFAULT (unixepoch()),PRIMARY KEY(email,segment))""")
+        db.execute("INSERT OR REPLACE INTO permissions(email,segment,evidence,actor) VALUES (?,?,?,?)",
+                   (email,segment,data.permission.strip(),actor))
+    if found:
+        campaigns.provider('POST','/contacts/'+str(UUID(found['id']))+'/segments/'+segment,data={})
+    else:
+        campaigns.provider('POST','/contacts',data={'email':email,'segments':[{'id':segment}]})
+    return {'email':email}
+
+
+@router.post('/briefs')
+def create_brief(request:Request, data:Brief):
+    return dict(id=research.save_brief(request.app.state.data_dir,data.query,data.cadence))
+
+
+@router.put('/briefs/{ident}/schedule')
+def change_schedule(ident:str,request:Request,data:Schedule):
+    research.schedule(request.app.state.data_dir,ident,data.cadence)
+    return dict(cadence=data.cadence)
+
+
+@router.post('/briefs/{ident}/run')
+def run_brief(ident:str,request:Request):
+    return research.run(request.app.state.data_dir,ident)
+
+
+@router.post('/drafts')
+def new_draft(request:Request,data:Draft):
+    return campaigns.save_draft(request.app.state.data_dir,data,_atlas_marketing_audit(request))
+
+
+@router.put('/drafts/{ident}')
+def edit_draft(ident:str,request:Request,data:Draft):
+    return campaigns.save_draft(request.app.state.data_dir,data,_atlas_marketing_audit(request),ident)
+
+
+@router.post('/drafts/{ident}/preview')
+def preview(ident:str,request:Request):
+    return campaigns.preview(request.app.state.data_dir,ident)
+
+
+@router.post('/drafts/{ident}/send')
+def approve(ident:str,request:Request,data:Approval):
+    return campaigns.send(request.app.state.data_dir,ident,data.token,_atlas_marketing_audit(request))
+
+
+@router.post('/drafts/{ident}/status')
+def delivery(ident:str,request:Request):
+    return campaigns.reconcile(request.app.state.data_dir,ident)
+
+
+def chat(request,text):
+    text = text.strip(' .!?')
+    lead = r"(?:(?:atlas[, ]+)?(?:please |can you |could you )?)"
+    match = re.fullmatch(lead+r"(?:research|find|look for) (?:prospects|businesses|leads) for (?:an? |my |the )?(?:atlas |email )?campaign[: ,]+(.{4,450})",text,re.I)
+    report = re.fullmatch(lead+r"(?:run|create|set up|schedule|start) (?:me )?(?:an? )?(?:(daily|weekly) )?(?:prospect|campaign research|business prospecting) report (?:for|on) (.{4,450})",text,re.I)
+    write = re.fullmatch(lead+r"(?:start|draft|create|prepare) (?:an? |my |new )*email campaign (?:for|about|on) (.{3,160})",text,re.I)
+    if not (match or report or write or re.search(r'\b(?:advertising center|email campaigns?|campaign research reports?)\b',text,re.I)):
+        return None
+    _atlas_marketing_guard(request)
+    directory = request.app.state.data_dir
+    target = 'campaigns'
+    if match or report:
+        cadence = report[1].title() if report and report[1] else 'Manual'
+        query = report[2] if report else match[1]
+        ident = research.save_brief(directory,query,cadence)
+        result = research.run(directory,ident)
+        answer = result['detail'] or f"Found {len(result['results'])} businesses. Open the report for sources and published contact details."
+        if cadence != 'Manual':
+            answer += ' Future reports run '+('daily' if cadence=='Daily' else 'on Mondays')+' at 7 AM Pacific.'
+        target = 'research'
+    elif write:
+        topic = write[1].lower()
+        key = next((k for k,pattern in [('On-site training',r'on[- ]site|in[- ]person|workshop'),('Atlas Learning',r'learning|courses?|training'),('Custom software',r'software|automation')] if re.search(pattern,topic)),None)
+        if key:
+            subject,body = campaigns.TEMPLATES[key]
+            campaigns.save_draft(directory,Draft(subject=subject,body=body),_atlas_marketing_audit(request))
+            answer = f'I saved a {key} campaign draft. Open it to edit the message and choose the audience.'
+        else:
+            answer = 'Which offer should the draft feature: Atlas Learning, on-site training, or custom software?'
+    else:
+        board = campaigns.summary(directory)
+        answer = f"{sum(r['state']=='Draft' for r in board['drafts'])} campaign drafts and {len(board['reports'])} recent research reports. Open Email campaigns to review them."
+    return dict(workspace='sdc',answer=answer,read_only=not bool(match or report or write),matches=[],
+                navigation=[dict(target='atlas_inbox',kind=target,label='Open Email campaigns')])

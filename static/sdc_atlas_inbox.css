@@ -32,3 +32,12 @@
 .atlas-finance-summary small{color:#4d635b}.atlas-filed{margin:0;border-left:3px solid #44806a;padding:.5rem .75rem}
 .atlas-finance-editor{border:1px solid #d0dbd5;padding:.65rem .8rem;border-radius:8px}
 .atlas-finance-editor summary{cursor:pointer;font-weight:650}.atlas-finance-editor[open] summary{margin-bottom:.7rem}
+
+.atlas-campaign-desk .campaign-content,.atlas-campaign-desk .campaign-fields,.atlas-campaign-desk .campaign-card,.atlas-campaign-desk .campaign-result{display:grid;gap:.7rem}
+.atlas-campaign-desk .campaign-fields label,.atlas-campaign-desk .campaign-card label{display:grid;gap:.3rem;font-weight:600}
+.atlas-campaign-desk textarea{min-height:6rem}
+.atlas-campaign-desk .campaign-card{padding:.85rem;border:1px solid #d3e2df;border-radius:.65rem;background:#f7faf9;overflow-wrap:anywhere}
+.atlas-campaign-desk .campaign-card summary{cursor:pointer;font-weight:650}
+.atlas-campaign-desk .campaign-result{border-top:1px solid #d3e2df;padding-block:.6rem;gap:.3rem}
+.atlas-campaign-desk .campaign-message{white-space:pre-wrap;overflow-wrap:anywhere}
+.atlas-campaign-desk nav{border-bottom:1px solid #d3e2df;padding-bottom:.6rem}

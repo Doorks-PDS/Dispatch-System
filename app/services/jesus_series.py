@@ -152,6 +152,11 @@ class Publisher:
                     refresh(self.directory)
             except Exception:
                 logging.getLogger(__name__).exception("Weekly schedule check failed")
+            try:
+                from app.services.atlas_campaign_research import process_due
+                process_due(self.directory)
+            except Exception:
+                logging.getLogger(__name__).exception("Atlas campaign research schedule failed")
             self.stop_event.wait(60)
 
     def stop(self):

@@ -569,7 +569,7 @@ class AtlasMarketingDecision(BaseModel):
     confirm: bool = False
 
 
-def _atlas_marketing_guard(request):
+def _atlas_marketing_guard(request: Request):
     from app.routers import workspaces as ws
     ws.guard(request, 'sdc', 'software_leads')
 
@@ -593,7 +593,7 @@ def _atlas_marketing_validate(payload):
         raise HTTPException(422, 'Post title and caption required')
 
 
-def _atlas_marketing_audit(request, rows):
+def _atlas_marketing_audit(request, rows=None):
     # No secrets or identity assumptions: only the verified session's user ID.
     user = request.state.auth_user
     actor = user.get('id') or user.get('username') if isinstance(user, dict) else str(user)

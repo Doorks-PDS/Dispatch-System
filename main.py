@@ -313,6 +313,8 @@ from app.routers.sdc_order_documents import router as sdc_order_documents_router
 app.include_router(sdc_order_documents_router)
 from app.routers.sdc_accounting import router as sdc_accounting_router
 app.include_router(sdc_accounting_router)
+from app.routers.atlas_campaigns import router as atlas_campaigns_router
+app.include_router(atlas_campaigns_router)
 from app.services.sdc_atlas_delivery import verify_once as verify_atlas_mail
 app.router.add_event_handler("startup", lambda: verify_atlas_mail(app))
 from app.routers.pds_takeoffs import router as pds_takeoffs_router

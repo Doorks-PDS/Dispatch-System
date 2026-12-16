@@ -1,0 +1,207 @@
+"""Approved email broadcasts use the marketing provider's opted-in Atlas segments."""
+import hashlib
+from html import escape
+import json
+import os
+import re
+import time
+from uuid import UUID, uuid4
+
+import requests
+from fastapi import HTTPException
+from app.services.atlas_campaign_research import database
+from app.services.sdc_atlas_delivery import mailbox
+
+PREFIX = 'Atlas - '
+DEFAULT_SENDER = 'atlas@saddlebackdesigns.com'
+SITE = 'https://dispatch-system-pl8q.onrender.com/software'
+TEMPLATES = {
+    'Custom software': ('From the field notes to the invoice',
+        'When a technician closes a job, how many times does the office retype the same details? Atlas can turn field notes into an invoice draft your team can review. We build around the way you work and can bring your existing records with you.\n\nSee the workflow: '+SITE+'/custom'),
+    'Atlas Learning': ('Practical AI training for your office',
+        'Give your team a place to practice before they use AI on a customer job. Our self-paced courses cover writing clear prompts, checking an answer, and using AI responsibly with everyday office work.\n\nExplore the courses: '+SITE+'/learning'),
+    'On-site training': ('Hands-on AI training for your team',
+        'We travel to your office and work through real tasks with your team, from drafting a customer reply to checking the result. Tell us which tasks take the most time and how many people you want to train.\n\nReply to discuss a workshop for your office.')
+}
+
+
+def sender():
+    return mailbox(os.getenv('SDC_CAMPAIGN_FROM',DEFAULT_SENDER).strip().lower())
+
+
+def provider(method, route, *, params=None, data=None, allow_missing=False):
+    key = os.getenv('SDC_CAMPAIGN_RESEND_KEY') or os.getenv('RESEND_API_KEY')
+    if not key:
+        raise HTTPException(503,'Connect Resend to enable campaign delivery.')
+    for attempt in range(2):
+        try:
+            res = requests.request(method,'https://api.resend.com'+route,headers={'Authorization':'Bearer '+key},
+                                   params=params,json=data,timeout=12,allow_redirects=False)
+        except requests.RequestException as exc:
+            raise HTTPException(502,'Resend did not confirm the request.') from exc
+        if allow_missing and res.status_code == 404:
+            return None
+        if res.status_code == 429 and not attempt:
+            time.sleep(1.2)
+            continue
+        if not 200 <= res.status_code < 300:
+            raise HTTPException(502,f'Resend returned {res.status_code}. Check the marketing connection and account limits.')
+        try:
+            return res.json()
+        except ValueError as exc:
+            raise HTTPException(502,'Resend returned an unreadable response.') from exc
+
+
+def pages(route, **params):
+    after = ''
+    while True:
+        page = provider('GET',route,params={**params,'limit':100,**({'after':after} if after else {})})
+        rows = page['data']
+        yield from rows
+        if not page.get('has_more'):
+            return
+        if not rows or rows[-1]['id'] == after:
+            raise HTTPException(502,'Resend returned an incomplete list.')
+        after = rows[-1]['id']
+
+
+def domain_details(verify=False):
+    domain = sender().partition('@')[2]
+    if not domain:
+        raise HTTPException(422,'Configure a valid campaign sender.')
+    found = next((r for r in pages('/domains') if r.get('name','').lower()==domain),None)
+    if not found:
+        found = provider('POST','/domains',data={'name':domain,'capabilities':{'sending':'enabled','receiving':'disabled'}})
+    ident = str(UUID(found['id']))
+    if verify:
+        provider('POST','/domains/'+ident+'/verify',data={})
+    record = provider('GET','/domains/'+ident)
+    return dict(domain=domain,status=record.get('status','pending'),records=[
+        {k:r.get(k) for k in ('record','name','type','value','priority','status')} for r in record.get('records',[])
+        if r.get('record') in ('DKIM','SPF')])
+
+def connection():
+    address = sender()
+    domain = address.partition('@')[2]
+    verified = any(d.get('name','').lower()==domain and d.get('status')=='verified' and
+                   d.get('capabilities',{}).get('sending','enabled')=='enabled' for d in pages('/domains'))
+    segments = [dict(id=s['id'],name=s['name']) for s in pages('/segments') if s['name'].startswith(PREFIX)]
+    return dict(sender=address, verified=verified, segments=segments)
+
+
+def summary(directory):
+    with database(directory) as db:
+        briefs = [dict(r) for r in db.execute('SELECT id,query,cadence,next_run FROM briefs ORDER BY rowid DESC')]
+        reports = [{**dict(r),'results':json.loads(r['results'])} for r in db.execute('SELECT * FROM reports ORDER BY created DESC,rowid DESC LIMIT 40')]
+        drafts = [dict(r) for r in db.execute('SELECT * FROM drafts ORDER BY touched DESC,rowid DESC')]
+        address = db.execute("SELECT value FROM settings WHERE key='address'").fetchone()
+    return dict(briefs=briefs,reports=reports,drafts=drafts,sender=sender(),address=address[0] if address else '',templates=TEMPLATES)
+
+
+def save_draft(directory, payload, actor, ident=None):
+    subject,body,address = (v.strip() for v in (payload.subject,payload.body,payload.address))
+    if not subject or not body or re.search(r'[\r\n]',subject):
+        raise HTTPException(422,'Enter a subject on one line and a message.')
+    now = int(time.time())
+    with database(directory) as db:
+        if ident:
+            changed = db.execute("""UPDATE drafts SET subject=?,body=?,segment=?,address=?,actor=?,touched=?,version=version+1
+                WHERE id=? AND version=? AND state='Draft'""",(subject,body,payload.segment,address,actor,now,ident,payload.version))
+            if not changed.rowcount:
+                raise HTTPException(409,'Reload the campaign before editing.')
+        else:
+            ident = uuid4().hex
+            db.execute('INSERT INTO drafts(id,subject,body,segment,address,actor,touched) VALUES (?,?,?,?,?,?,?)',
+                       (ident,subject,body,payload.segment,address,actor,now))
+        if address:
+            db.execute("INSERT OR REPLACE INTO settings VALUES ('address',?)",(address,))
+        return dict(db.execute('SELECT * FROM drafts WHERE id=?',(ident,)).fetchone())
+
+
+def get(directory,ident):
+    with database(directory) as db:
+        row = db.execute('SELECT * FROM drafts WHERE id=?',(ident,)).fetchone()
+    if not row:
+        raise HTTPException(404,'Campaign unavailable.')
+    return dict(row)
+
+
+def message_html(row):
+    # Only the application may introduce provider merge tags.
+    def text(s):
+        return escape(s).replace('{','&#123;').replace('}','&#125;')
+    parts = []
+    for chunk in re.split(r'(https://[^\s<>]+)',row['body']):
+        value = text(chunk)
+        parts.append(f'<a href="{value}">{value}</a>' if chunk.startswith('https://') else value.replace('\n','<br>'))
+    return ('<p>'+''.join(parts)+'</p><hr><p>Advertisement from Saddleback Design Co., LLC. '
+            'You are receiving this because you signed up for Atlas marketing emails.<br>'+text(row['address'])+
+            '<br><a href="{{{RESEND_UNSUBSCRIBE_URL}}}">Unsubscribe</a></p>')
+
+
+def preview(directory,ident):
+    row = get(directory,ident)
+    if row['state']!='Draft':
+        raise HTTPException(409,'This campaign has already been submitted.')
+    if not row['address'] or not row['segment']:
+        raise HTTPException(422,'Save a mailing address and an opted-in audience before reviewing delivery.')
+    c = connection()
+    if not c['verified']:
+        raise HTTPException(409,'Verify the campaign sending domain in Resend before sending.')
+    segment = next((s for s in c['segments'] if s['id']==row['segment']),None)
+    if not segment:
+        raise HTTPException(409,'Choose an available Atlas marketing audience.')
+    emails = sorted({r['email'].lower() for r in pages('/contacts',segment_id=segment['id']) if r.get('unsubscribed') is False})
+    if not emails:
+        raise HTTPException(409,'This audience has no subscribed contacts.')
+    digest = hashlib.sha256(json.dumps([ident,row['version'],row['subject'],message_html(row),c['sender'],segment,emails],
+                                       sort_keys=True).encode()).hexdigest()
+    return dict(token=digest, count=len(emails), sample=emails[:10], segment=segment['name'], sender=c['sender'],
+                version=row['version'],subject=row['subject'],body=row['body'],address=row['address'])
+
+
+def send(directory,ident,token,actor):
+    p = preview(directory,ident)
+    if p['token']!=token:
+        raise HTTPException(409,'The draft, sender, or audience changed. Review the updated campaign.')
+    with database(directory) as db:
+        if not db.execute("""UPDATE drafts SET state='Preparing',actor=?,recipients=?,touched=?
+                WHERE id=? AND version=? AND state='Draft'""",(actor,p['count'],int(time.time()),ident,p['version'])).rowcount:
+            raise HTTPException(409,'This campaign changed or another submission is in progress.')
+    row = get(directory,ident)
+    # Creating the provider draft can never send mail. Persist its ID before submitting it.
+    try:
+        draft = provider('POST','/broadcasts',data={'name':'Atlas '+ident,'segment_id':row['segment'],
+            'from':f"Atlas | Saddleback Design Co. <{p['sender']}>",'reply_to':p['sender'],'subject':p['subject'],
+            'html':message_html(row),'send':False})
+        remote = str(UUID(draft['id']))
+    except Exception:
+        with database(directory) as db:
+            db.execute("UPDATE drafts SET state='Draft' WHERE id=? AND state='Preparing'",(ident,))
+        raise
+    with database(directory) as db:
+        if not db.execute("UPDATE drafts SET state='Check delivery',provider=?,touched=? WHERE id=? AND state='Preparing' AND version=?",
+                          (remote,int(time.time()),ident,p['version'])).rowcount:
+            raise HTTPException(409,'The campaign changed before submission.')
+    provider('POST',f'/broadcasts/{remote}/send',data={})
+    with database(directory) as db:
+        db.execute("UPDATE drafts SET state='Submitted' WHERE id=? AND provider=?",(ident,remote))
+    return get(directory,ident)
+
+
+def reconcile(directory,ident):
+    row = get(directory,ident)
+    if row['state']=='Preparing' and row['touched']<time.time()-300:
+        with database(directory) as db:
+            db.execute("UPDATE drafts SET state='Draft',version=version+1 WHERE id=? AND state='Preparing' AND version=?",(ident,row['version']))
+    elif row['provider']:
+        status = provider('GET','/broadcasts/'+row['provider']).get('status','')
+        state = {'sent':'Sent','queued':'Submitted','scheduled':'Scheduled','sending':'Sending',
+                 'failed':'Failed','canceled':'Canceled'}.get(status)
+        if status=='draft' and row['state']=='Check delivery' and row['touched'] < time.time()-300:
+            state = 'Draft'
+        if state:
+            with database(directory) as db:
+                db.execute("UPDATE drafts SET state=?,version=version+1,provider=? WHERE id=? AND version=?",
+                           (state,'' if state=='Draft' else row['provider'],ident,row['version']))
+    return get(directory,ident)
