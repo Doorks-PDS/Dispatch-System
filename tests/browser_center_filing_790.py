@@ -57,11 +57,16 @@ def check(base, chrome, _):
                                      ('Reviewed','Move to Trash','Trash'),
                                      ('Trash','Return to inbox','Needs review')]:
             listing.get_by_role('button',name=source,exact=True).click()
-            ticket.click()
-            if dest=='Trash':
-                page.once('dialog',lambda dialog:dialog.accept())
-            page.get_by_role('dialog',name='Atlas ticket').get_by_role('button',name=action,exact=True).click()
+            if dest=='Reviewed':
+                listing.locator('article').filter(has_text='Atlas filing example').get_by_role('button',name='Mark reviewed').click()
+            else:
+                ticket.click()
+                if dest=='Trash':
+                    page.once('dialog',lambda dialog:dialog.accept())
+                page.get_by_role('dialog',name='Atlas ticket').get_by_role('button',name=action,exact=True).click()
             expect(ticket).to_have_count(0)
+            if dest=='Trash':
+                listing.get_by_text('Filter by type or history',exact=True).click()
             listing.get_by_role('button',name=dest,exact=True).click()
             expect(ticket).to_be_visible()
         assert not errors,errors
