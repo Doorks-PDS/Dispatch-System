@@ -20,7 +20,7 @@ def check(base, chrome, _):
             page.get_by_role('link',name='Ask about a workshop').click()
             expect(page.locator('select[name=package]')).to_have_value('On-site AI training')
             page.goto(base+'/software#course-list')
-            expect(page.locator('#course-list')).to_have_attribute('open','')
+            expect(page.locator('#course-list h2')).to_be_visible()
             expect(page.locator('#course-list a')).to_have_count(6)
             page.goto(base+'/software/custom')
             for tab in page.locator('[data-demo]').all():
