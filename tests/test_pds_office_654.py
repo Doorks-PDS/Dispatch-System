@@ -36,17 +36,14 @@ def purchase(tmp_path, monkeypatch):
 def test_send_to_queue_and_linked_dispatch(tmp_path, monkeypatch):
     req,path,po,job=purchase(tmp_path,monkeypatch)
     contacts=mail.recipients(req,"pds","po1")
-    assert contacts["sender"] in contacts["required_cc"]
-    emails={r["email"] for r in contacts["choices"]}
-    assert {"shipping@vendor.example","office@example.test"} <= emails
-    assert "other@elsewhere.example" not in emails
-    with pytest.raises(HTTPException):
-        mail.propose(req,"pds","po1",["other@elsewhere.example"])
+    assert contacts["required_cc"] == ["sender@example.com"]
+    assert contacts["choices"] == []
+    with pytest.raises(HTTPException, match="copy only the sender"):
+        mail.propose(req,"pds","po1",["shipping@vendor.example"])
     submitted=[]
     monkeypatch.setattr(mail,"_transmit",lambda snap,pdf:submitted.append((snap,pdf)) or "test-receipt")
-    selected=["office@example.test","shipping@vendor.example"]
-    pending=mail.propose(req,"pds","po1",selected)["proposal"]
-    assert not submitted and set(pending["cc"].split(", ")) >= set(selected+["sender@example.com"])
+    pending=mail.propose(req,"pds","po1")["proposal"]
+    assert not submitted and pending["cc"] == "sender@example.com"
     result=mail.decide(req,"pds",pending["id"],True)
     assert result["sent"] and not result["followup"] and len(submitted)==1 and submitted[0][1].startswith(b"%PDF")
     assert json.loads(path.read_text())[0]["status"]=="Ordered"
@@ -73,13 +70,12 @@ def test_historical_receipt_requires_unchanged_order(tmp_path,monkeypatch):
 
 def test_stale_recipients_and_unsigned_sender(tmp_path,monkeypatch):
     req,path,po,_=purchase(tmp_path,monkeypatch)
-    pending=mail.propose(req,"pds","po1",["shipping@vendor.example"])["proposal"]
+    pending=mail.propose(req,"pds","po1")["proposal"]
     req.state.auth_user["id"]="other"
     with pytest.raises(HTTPException) as denied:mail.decide(req,"pds",pending["id"],True)
     assert denied.value.status_code==403
     req.state.auth_user["id"]="admin"
-    vendors=tmp_path/"pds_suppliers/records.json"
-    vendors.write_text(json.dumps([dict(id="vendor1",email="ap@vendor.example")]))
+    req.state.auth_user["email"]="updated@example.test"
     with pytest.raises(HTTPException) as stale:mail.decide(req,"pds",pending["id"],True)
     assert stale.value.status_code==409
     req.state.auth_user.pop("email")

@@ -16,7 +16,8 @@ window.PDSPOEmailReview = async function ({record, base, request, current}) {
   function detail(label, value) {
     const row=node('div'); row.append(node('strong',label),node('span',value||'—')); fields.append(row);
   }
-  detail('Vendor',contacts.to); detail('Sender copy',contacts.sender);
+  detail('Vendor',contacts.to);
+  detail('Sender copy',contacts.to.toLowerCase()===contacts.sender.toLowerCase()?'Already included in To':contacts.sender);
   const others = contacts.required_cc.filter(v=>v.toLowerCase()!==contacts.sender.toLowerCase());
   if (others.length) detail('Purchasing copies',others.join(', '));
   const select = node('fieldset'), legend=node('legend','Add recipients'); select.append(legend);

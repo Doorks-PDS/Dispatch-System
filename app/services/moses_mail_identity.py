@@ -15,7 +15,7 @@ def identity(platform: str, kind: str) -> dict:
         general = _email(os.getenv('MOSES_PDS_GENERAL_EMAIL', '').strip() or 'reception@prioritydoors.com')
         cc_key = {
             'estimate': 'MOSES_PDS_ESTIMATES_CC', 'invoice': 'MOSES_PDS_INVOICES_CC',
-            'purchase_order': 'MOSES_PDS_PURCHASING_CC', 'dispatch': 'MOSES_PDS_DISPATCH_CC',
+            'purchase_order': None, 'dispatch': 'MOSES_PDS_DISPATCH_CC',
         }[kind]
     else:
         key = {
@@ -28,7 +28,7 @@ def identity(platform: str, kind: str) -> dict:
             'estimate': 'MOSES_ESTIMATES_CC', 'invoice': 'MOSES_INVOICES_CC',
             'purchase_order': 'MOSES_PURCHASING_CC', 'dispatch': 'MOSES_DISPATCH_CC',
         }[kind]
-    raw_cc = os.getenv(cc_key, '').strip()
+    raw_cc = os.getenv(cc_key, '').strip() if cc_key else ''
     cc = _email(raw_cc) if raw_cc else ''
     issues = []
     if not sender: issues.append('Company sender address not configured')

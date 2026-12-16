@@ -5,35 +5,39 @@ from app.services.moses_pds_document_email import _mailboxes
 from app.services.pds_staff_email_613 import _valid_email
 
 
+def _individual_mailbox(value):
+    address = _valid_email(value)
+    return '' if address.casefold() in routing.OFFICE else address
+
+
+def pds_sender_copy(request, to):
+    sender = routing.staff_email(request, mailbox=_individual_mailbox)
+    return sender, routing.merged_cc([to], [sender])
+
+
 def envelope(request, platform, item, to, configured, selected=(), *, include_choices=False):
+    if platform == "pds":
+        sender, cc = pds_sender_copy(request, to)
+        if not sender:
+            raise HTTPException(409, "Add an individual email to your signed-in employee account before sending a purchase order.")
+        if selected:
+            raise HTTPException(409, "PDS purchase orders copy only the sender. Reopen the email review.")
+        return dict(to=to, sender=sender, required_cc=cc, choices=[], cc=cc)
+
     actor = request.state.auth_user if isinstance(request.state.auth_user, dict) else {}
     sender = _valid_email(actor.get("email"))
-    if platform == "pds":sender = routing.staff_email(request) or sender
-    if not sender and platform == "pds":
-        store = getattr(request.app.state, "employees_store", None)
-        linked = [r for r in store.list() if r.get("login_user_id") == actor.get("id")
-                  and r.get("active") is not False] if store and actor.get("id") else []
-        if len(linked) == 1:
-            sender = _valid_email(linked[0].get("email"))
     if not sender:
         raise HTTPException(409, "Add an email to your signed-in employee account before sending a purchase order.")
     defaults = _mailboxes(configured, field="Purchasing CC") + [sender]
-    if platform=='pds':defaults.extend(routing.OFFICE)
     choices = {}
     def add(name, email, group):
         if _valid_email(email):
             choices[email.casefold()] = dict(name=name or email, email=email, group=group)
     if selected or include_choices:
         supplier_id = item.get("supplier_id") or item.get("vendor_id")
-        if platform == "pds":
-            from app.services.pds_account_recipients import directory
-            from app.routers.pds_purchase_orders import _supplier_path, _read
-            staff = directory(request)["items"]
-            suppliers = _read(_supplier_path(request), []) if supplier_id else []
-        else:
-            from app.routers.workspaces import location, load
-            staff = load(location(request, platform, "employees")) if platform == "doorks" else []
-            suppliers = load(location(request, platform, "vendors")) if supplier_id else []
+        from app.routers.workspaces import location, load
+        staff = load(location(request, platform, "employees")) if platform == "doorks" else []
+        suppliers = load(location(request, platform, "vendors")) if supplier_id else []
         for row in staff:
             if row.get("active") is not False:
                 add(row.get("name"), row.get("email"), "Employee")

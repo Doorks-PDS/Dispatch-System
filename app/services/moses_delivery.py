@@ -120,6 +120,14 @@ def preview(request, platform: str, kind: str, record_id: str):
     # Portal/payment URLs must come from a separately verified, published document.
     # Do not reuse arbitrary URLs from user-editable records as payment links.
     issues = []
+    if platform == 'pds' and kind == 'purchase_order':
+        from app.services.moses_po_delivery import _supplier_email
+        from app.services.pds_po_recipients import pds_sender_copy
+        recipient = _supplier_email(request, platform, item)
+        actor_email, copies = pds_sender_copy(request, recipient)
+        cc = ', '.join(copies)
+        if not actor_email:
+            issues.append('Individual sender email missing; review the signed-in employee account')
     if not number: issues.append('Official document number missing')
     if not recipient: issues.append('Verified recipient email missing; review customer/vendor contact')
     issues.extend(mail['issues'])
