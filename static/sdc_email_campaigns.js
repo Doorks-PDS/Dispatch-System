@@ -5,7 +5,7 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
   const tabs=el('nav','','atlas-mail-actions'), content=el('section','','campaign-content');
   tabs.setAttribute('aria-label','Campaign tools');
   body.append(tabs,content);
-  let data, connection, tab=view==='research'?'Research':'Campaigns', epoch=0;
+  let data, writing, connection, tab=view==='research'?'Research':'Campaigns', epoch=0;
   const api='/sdc/advertising';
   const req=(path,method='GET',value)=>fetchJSON(api+path,{method,headers:{'Content-Type':'application/json'},
     ...(value===undefined?{}:{body:JSON.stringify(value)})});
@@ -29,21 +29,22 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
   }
   function render() {
     epoch++;content.replaceChildren();tabs.replaceChildren();status.textContent='';
-    for(const name of ['Campaigns','Research','Sender & audience']) {
+    for(const name of ['Campaigns','Research','Writing settings','Sender & audience']) {
       const b=act(name,()=>{tab=name;render();});
       b.setAttribute('aria-pressed',String(name===tab));tabs.append(b);
     }
     if(tab==='Research')researchView();
     else if(tab==='Sender & audience')setup();
+    else if(tab==='Writing settings')writingSettings();
     else campaignList();
   }
   async function refresh() {
-    data=await req('');
+    [data,writing]=await Promise.all([req(''),req('/writing-settings')]);
     if(d.open)render();
   }
   function campaignList() {
     content.append(row(el('h3','Email campaigns'),act('New campaign',()=>editor(),true)));
-    if(!data.drafts.length)content.append(el('p','Create your first email from an Atlas template or start with a blank draft.'));
+    if(!data.drafts.length)content.append(el('p','Choose an offer and draft an email for your audience.'));
     for(const item of data.drafts) {
       const card=el('article','','campaign-card');
       card.append(el('strong',item.subject),el('small',item.state+(item.recipients?' · '+item.recipients+' reviewed recipients':'')));
@@ -55,14 +56,33 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
   async function loadConnection() {
     connection=await req('/connection');return connection;
   }
-  function editor(item) {
+  function editor(item,reportId='') {
     const mine=++epoch;content.replaceChildren();status.textContent='';
     content.append(el('h3',item?'Edit campaign':'New campaign'));
     const form=el('div','','campaign-fields');content.append(form);
-    const template=field(form,'Email template','select');
+    const template=field(form,'Campaign offer','select');
     options(template,[['','Blank draft'],...Object.keys(data.templates).map(k=>[k,k])]);
+    template.value=writing.settings.offer;
+    if(reportId && /\bdoors?\b/i.test(data.reports.find(r=>r.id===reportId)?.query||''))template.value='Door service software';
+    const direction=field(form,'Audience and what to highlight','textarea');
+    direction.maxLength=600;direction.placeholder='Independent door shops. Show how completion notes become an invoice.';
+    const report=field(form,'Research to use','select');
+    options(report,[['','No report'],...data.reports.filter(r=>r.state==='Ready').map(r=>[r.id,r.query+' · '+when(r.created)])],reportId);
     const subject=field(form,'Subject','input',item?.subject||''), message=field(form,'Message','textarea',item?.body||'');
-    template.onchange=()=>{if(template.value)[subject.value,message.value]=data.templates[template.value];};
+    const generate=act('Draft with Atlas',async()=>{
+      if(!template.value){template.focus();status.textContent='Choose an offer first.';return;}
+      const before=[subject.value,message.value],offer=template.value,brief=direction.value,source=report.value;
+      if((before[0]||before[1])&&!confirm('Replace the subject and message in this editor?'))return;
+      status.textContent='Drafting…';
+      const copy=await req('/compose','POST',{offer,direction:brief,report_id:source});
+      if(!d.open||epoch!==mine)return;
+      if(subject.value!==before[0]||message.value!==before[1]||template.value!==offer||direction.value!==brief||report.value!==source){
+        status.textContent='Your edits were kept. Draft again to use the latest changes.';return;
+      }
+      subject.value=copy.subject;message.value=copy.body;
+      status.textContent=copy.generated?'Atlas draft ready to edit.':'AI drafting was unavailable. Starter copy is ready to edit.';
+    },true);
+    form.insertBefore(generate,subject.parentElement);
     const audience=field(form,'Opted-in audience','select');
     const postal=field(form,'Business mailing address in footer','input',item?.address||data.address);
     const drawSegments=()=>{const list=(connection?.segments||[]).map(s=>[s.id,s.name]);
@@ -75,6 +95,25 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
         {subject:subject.value,body:message.value,address:postal.value,segment:audience.value,version:item?.version||0});
       await refresh();status.textContent='Draft saved.';
     },true),act('Back',render)));
+  }
+  function writingSettings(){
+    const form=el('div','','campaign-fields');content.append(form);
+    const offer=field(form,'Default campaign offer','select');
+    options(offer,Object.keys(data.templates).map(k=>[k,k]),writing.settings.offer);
+    const voice=field(form,'How Atlas should write','textarea',writing.settings.voice);voice.maxLength=450;
+    form.append(act('Save writing settings',async()=>{
+      writing=await req('/writing-settings','PUT',{offer:offer.value,voice:voice.value,revision:writing.revision});
+      render();status.textContent='Writing settings saved.';
+    },true));
+    const versions=writing.history.filter(h=>h.revision<writing.revision);
+    if(versions.length){
+      const prior=field(form,'Earlier settings','select');
+      options(prior,versions.map(r=>[String(r.revision),r.revision?'Version '+r.revision+' · '+r.actor:'Original defaults']));
+      form.append(act('Restore earlier settings',async()=>{
+        writing=await req('/writing-settings/restore','POST',{revision:writing.revision,restore:Number(prior.value)});
+        render();status.textContent='Earlier settings restored.';
+      }));
+    }
   }
   async function review(item) {
     const mine=++epoch;
@@ -94,7 +133,11 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
     content.append(el('h3','Business research'));
     const fields=el('div','','campaign-fields');
     const brief=field(fields,'Describe the businesses to find','textarea');
-    brief.placeholder='Commercial property managers in Southern California with a public office email';
+    brief.placeholder='Company names or the trade and region to research';
+    const presets=row();
+    for(const [name,query] of Object.entries(data.research_presets||{}))
+      presets.append(act(name,()=>{brief.value=query;brief.focus();}));
+    fields.prepend(presets);
     const cadence=field(fields,'Report frequency','select');options(cadence,scheduleOptions);
     content.append(fields,row(act('Save research brief',async()=>{await req('/briefs','POST',{query:brief.value,cadence:cadence.value});await refresh();},true)));
     for(const brief of data.briefs){
@@ -116,7 +159,7 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
         entry.append(el('strong',lead.company),el('span',lead.fit),el('small',lead.email||'No published business email found'),link('View source',lead.source));
         box.append(entry);
       }
-      if(report.results.length)box.append(act('Export report CSV',()=>exportReport(report)));
+      if(report.results.length)box.append(row(act('Draft campaign from report',()=>editor(null,report.id),true),act('Export report CSV',()=>exportReport(report))));
       content.append(box);
     }
   }

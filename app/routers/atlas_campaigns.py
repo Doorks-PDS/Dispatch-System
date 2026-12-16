@@ -31,6 +31,55 @@ class Draft(BaseModel):
     version: int = Field(0,ge=0)
 
 
+class WritingBrief(BaseModel):
+    offer: str = Field(max_length=80)
+    direction: str = Field('', max_length=600)
+    report_id: str = Field('', max_length=64)
+
+
+WRITING_DEFAULTS = dict(offer='Door service software', voice='Use plain language. Show one real workflow and invite a reply or a short demo.')
+
+
+class WritingSettings(BaseModel):
+    revision: int = Field(ge=0)
+    offer: str = Field(max_length=80)
+    voice: str = Field(max_length=450)
+
+
+class RestoreSettings(BaseModel):
+    revision: int = Field(ge=0)
+    restore: int = Field(ge=0)
+
+
+@router.get('/writing-settings')
+def writing_settings(request: Request):
+    from app.services import workspace_revisions as revisions
+    version, settings = revisions.current(request,'campaign-writing',WRITING_DEFAULTS)
+    return dict(revision=version,settings=settings,history=revisions.history(request,'campaign-writing'))
+
+
+@router.put('/writing-settings')
+def update_writing(request: Request, data: WritingSettings):
+    from app.services import workspace_revisions as revisions
+    if data.offer not in campaigns.TEMPLATES:
+        raise HTTPException(422,'Choose a campaign offer.')
+    revisions.store(request,'campaign-writing',data.revision,dict(offer=data.offer,voice=data.voice.strip()),WRITING_DEFAULTS)
+    return writing_settings(request)
+
+
+@router.post('/writing-settings/restore')
+def restore_writing(request: Request, data: RestoreSettings):
+    from app.services import workspace_revisions as revisions
+    revisions.store(request,'campaign-writing',data.revision,None,WRITING_DEFAULTS,data.restore)
+    return writing_settings(request)
+
+
+@router.post('/compose')
+def compose(request: Request, data: WritingBrief):
+    settings=writing_settings(request)['settings']
+    return campaigns.compose(request.app.state.data_dir, data.offer, data.direction, data.report_id, voice=settings['voice'])
+
+
 class Approval(BaseModel):
     token: str = Field(pattern='^[a-f0-9]{64}$')
 
@@ -143,15 +192,20 @@ def chat(request,text):
     lead = r"(?:(?:atlas[, ]+)?(?:please |can you |could you )?)"
     match = re.fullmatch(lead+r"(?:research|find|look for) (?:prospects|businesses|leads) for (?:an? |my |the )?(?:atlas |email )?campaign[: ,]+(.{4,450})",text,re.I)
     report = re.fullmatch(lead+r"(?:run|create|set up|schedule|start) (?:me )?(?:an? )?(?:(daily|weekly) )?(?:prospect|campaign research|business prospecting) report (?:for|on) (.{4,450})",text,re.I)
-    write = re.fullmatch(lead+r"(?:start|draft|create|prepare) (?:an? |my |new )*email campaign (?:for|about|on) (.{3,160})",text,re.I)
-    if not (match or report or write or re.search(r'\b(?:advertising center|email campaigns?|campaign research reports?)\b',text,re.I)):
+    write = re.fullmatch(lead+r"(?:start|draft|write|create|prepare) (?:an? |my |new )*(?:email )?campaign (?:for|about|on) (.{3,160})",text,re.I)
+    named = re.fullmatch(lead+r"(?:research|find|look up|look for) (.{0,350}?(?:door (?:service )?(?:companies|contractors|installers|businesses)|door shops?)\b.{0,120})", text, re.I)
+    if not named:
+        named = re.fullmatch(lead+r"(?:research|look up|find info(?:rmation)? (?:on|about)) (.{3,300}?) for (?:our |an? |the )?(?:door service |software |integration |email )?(?:campaign|outreach)",text,re.I)
+    if not write:
+        write = re.fullmatch(lead+r"(?:help me |let[’']s )?(?:put together|draft|write|build|create) (?:an? |our |my )?(?:marketing |advertising )?(?:email|campaign) (?:to|targeting|promoting|for|about) (.{3,350})",text,re.I)
+    if not (match or report or named or write or re.search(r'\b(?:advertising center|email campaigns?|campaign research reports?)\b',text,re.I)):
         return None
     _atlas_marketing_guard(request)
     directory = request.app.state.data_dir
     target = 'campaigns'
-    if match or report:
+    if match or report or named:
         cadence = report[1].title() if report and report[1] else 'Manual'
-        query = report[2] if report else match[1]
+        query = report[2] if report else (match or named)[1]
         ident = research.save_brief(directory,query,cadence)
         result = research.run(directory,ident)
         answer = result['detail'] or f"Found {len(result['results'])} businesses. Open the report for sources and published contact details."
@@ -160,15 +214,18 @@ def chat(request,text):
         target = 'research'
     elif write:
         topic = write[1].lower()
-        key = next((k for k,pattern in [('On-site training',r'on[- ]site|in[- ]person|workshop'),('Atlas Learning',r'learning|courses?|training'),('Custom software',r'software|automation')] if re.search(pattern,topic)),None)
+        key = next((k for k,pattern in [('Door service software',r'\bdoors?\b'),('Business integrations',r'integrat|connect.*systems'),('On-site training',r'on[- ]site|in[- ]person|workshop'),('Atlas Learning',r'learning|courses?|training'),('Custom software',r'software|automation')] if re.search(pattern,topic)),None)
         if key:
-            subject,body = campaigns.TEMPLATES[key]
+            copy = campaigns.compose(directory,key,write[1],voice=writing_settings(request)['settings']['voice'])
+            subject,body = copy['subject'],copy['body']
             campaigns.save_draft(directory,Draft(subject=subject,body=body),_atlas_marketing_audit(request))
             answer = f'I saved a {key} campaign draft. Open it to edit the message and choose the audience.'
+            if not copy['generated']:
+                answer += ' I used the starter copy.'
         else:
-            answer = 'Which offer should the draft feature: Atlas Learning, on-site training, or custom software?'
+            answer = 'Which offer should I feature — door service software, business integrations, custom software, courses, or on-site training?'
     else:
         board = campaigns.summary(directory)
         answer = f"{sum(r['state']=='Draft' for r in board['drafts'])} campaign drafts and {len(board['reports'])} recent research reports. Open Email campaigns to review them."
-    return dict(workspace='sdc',answer=answer,read_only=not bool(match or report or write),matches=[],
+    return dict(workspace='sdc',answer=answer,read_only=not bool(match or report or named or write),matches=[],
                 navigation=[dict(target='atlas_inbox',kind=target,label='Open Email campaigns')])

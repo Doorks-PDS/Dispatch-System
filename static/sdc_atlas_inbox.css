@@ -41,3 +41,6 @@
 .atlas-campaign-desk .campaign-result{border-top:1px solid #d3e2df;padding-block:.6rem;gap:.3rem}
 .atlas-campaign-desk .campaign-message{white-space:pre-wrap;overflow-wrap:anywhere}
 .atlas-campaign-desk nav{border-bottom:1px solid #d3e2df;padding-bottom:.6rem}
+
+.atlas-type-filters{flex-basis:100%;margin:.2rem 0}.atlas-type-filters summary{cursor:pointer;width:fit-content}.atlas-type-filters[open] summary{margin-bottom:.5rem}
+.atlas-inbox-card{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.atlas-inbox-card .atlas-mail-ticket{flex:1 1 18rem;min-width:0}.atlas-inbox-card>.btn{margin:0}

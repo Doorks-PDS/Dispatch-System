@@ -33,6 +33,11 @@ LEARNING_PACKAGES = {
 }
 
 
+SOFTWARE_INQUIRIES = {
+    'Door service software': 'Door-service operations including field tickets, estimates, purchasing, and billing.',
+    'Business integrations': 'Scope an integration around the office tools and workflows already in use.',
+}
+
 TRAINING_INQUIRIES = {
     'On-site AI training': 'An instructor-led AI workshop at your office, built around the tasks your team wants to improve.',
     'Agency licensing': 'Responsible AI training under agency licensing.',
@@ -206,7 +211,7 @@ def submit_software_inquiry(payload: SoftwareInquiry, request: Request):
     if any(ord(ch) < 32 and ch not in '\t\n\r' for ch in payload.notes):
         raise HTTPException(400,'Invalid inquiry text')
     package = payload.package.strip()
-    if package and package not in TRAINING_INQUIRIES and package not in LEARNING_PACKAGES and package not in {p['name'] for p in PACKAGES}:
+    if package and package not in SOFTWARE_INQUIRIES and package not in TRAINING_INQUIRIES and package not in LEARNING_PACKAGES and package not in {p['name'] for p in PACKAGES}:
         raise HTTPException(400,'Unsupported inquiry option')
     if ('@' not in payload.email or '.' not in payload.email.rsplit('@',1)[-1]
             or any(ch.isspace() for ch in payload.email.strip())):
@@ -458,6 +463,7 @@ def printable_software_proposal(lead_id: str, request: Request):
         return safe(value).replace('\n', '<br>')
     package = str(lead.get('package') or 'Custom')
     description = next((p['description'] for p in PACKAGES if p['name'] == package), 'Custom software configuration, subject to agreed scope.')
+    description = SOFTWARE_INQUIRIES.get(package,description)
     learning = package in LEARNING_PACKAGES or package in TRAINING_INQUIRIES
     if package in TRAINING_INQUIRIES:
         description = TRAINING_INQUIRIES[package]

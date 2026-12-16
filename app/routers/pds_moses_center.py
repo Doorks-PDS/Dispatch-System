@@ -1517,6 +1517,22 @@ def document_source(req: Request, case_id: str = '', job_id: str = ''):
     return {'items': items}
 
 
+@router.post('/cases/{ident}/reply-wording')
+def reply_wording(req:Request, ident:str):
+    actor=admin(req)
+    with database(req) as db:
+        hit=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not hit:
+            raise HTTPException(404,'Inquiry unavailable.')
+        row=json.loads(hit[0])
+    if row.get('reply_owner') != actor['id'] or not row.get('reply_id'):
+        raise HTTPException(403,'Open your own reply draft to revise its wording.')
+    if pds_business_mail.load(req,row['reply_id'])['status']!='draft':
+        raise HTTPException(409,'Only an editable reply can be rewritten.')
+    from app.services.office_email_writing import reply_copy
+    return reply_copy('pds',row,suggested_reply(row,req))
+
+
 @router.get('/cases/{ident}/conversation')
 def conversation(req:Request,ident:str):
     admin(req)
@@ -1719,7 +1735,8 @@ def review(req:Request,ident:str,payload:Decision):
             if action=='Approve schedule' and not payload.schedule_day:
                 raise HTTPException(422,'Choose the calendar date first.')
             if not row['job_id']:
-                fields=dict(kind='sales_lead' if action=='Approve lead' else 'dispatch',
+                estimating_visit = action=='Approve schedule' and row['kind']=='Estimate request' and row.get('estimate_review')=='site_visit'
+                fields=dict(kind='sales_lead' if action=='Approve lead' or estimating_visit else 'dispatch',
                             status={'Approve lead':'Sales Lead','Approve schedule':'Scheduled','Approve parts order':'Parts on Order'}.get(action,'Dispatch'),
                             date=payload.schedule_day.isoformat() if action=='Approve schedule' else '',pds_register=True,
                             customer=row['customer'],address=row['address'],job_notes=job_scope,description=job_scope,

@@ -42,7 +42,7 @@ def check(base, chrome, _):
             page.goto(base+'/ui')
             page.locator('#navReceptionist').click()
             row=page.locator('.moses-inquiry-ticket').filter(has_text=subject)
-            row.get_by_role('button',name='Open prepared estimate').click()
+            row.get_by_role('button',name='Draft estimate',exact=True).click()
             editor=page.locator('#doc_work')
             expect(editor).to_have_value(re.compile(re.escape(wording),re.I))
             value=editor.input_value()

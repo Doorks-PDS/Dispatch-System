@@ -188,7 +188,7 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
           }catch(error){status.textContent=error.message;saveReply.disabled=false;dirty();}
         }
       }
-      body.append(reply);
+      body.append(reply);if(locked&&options.review_reply)reply.open=true;
       if (!locked) {
         const review = button(saved.body?'Review saved reply':'Review suggested reply', prepare, true);
         body.insertBefore(review,editor);
@@ -228,8 +228,9 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     actions.append(button('Email campaigns',()=>advertising('campaigns')),button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
     nav.classList.add("atlas-queues");
     body.append(address,actions,nav,search,list);
+    window.PDSOperations?.apply(actions,'Atlas Center tools','sdc',[...actions.children].map(b=>({label:b.textContent})));
     function inQueue(row,label){
-      if(label==='Filed by Atlas')return Boolean(row.filed_in);
+      if(label==='Filed by Atlas')return row.inbox_folder!=='Trash'&&Boolean(row.filed_in);
       if(label==='Trash')return row.inbox_folder==='Trash';
       if(label==='Reviewed')return row.inbox_folder==='Reviewed'||!row.inbox_folder&&row.state==='Reviewed';
       if(row.inbox_folder==='Trash')return false;
@@ -239,15 +240,35 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     }
     function draw(){
       list.replaceChildren();nav.replaceChildren();const term=search.value.trim().toLowerCase();
-      for(const label of ['Needs review','Filed by Atlas',...kinds,'Reviewed','History','Trash']){
+      const filters=el('details','','atlas-type-filters'),types=el('div','','atlas-mail-actions');filters.append(el('summary','Filter by type or history'),types);
+      for(const label of ['Needs review','Filed by Atlas','Reviewed',...kinds,'History','Trash']){
         const b=button(label,()=>{selected=label;draw();});const count=items.filter(row=>inQueue(row,label)).length;
-        b.append(el('span',String(count),'atlas-queue-count'));b.setAttribute('aria-label',label);b.setAttribute('aria-description',count+' items');b.setAttribute('aria-pressed',String(label===selected));nav.append(b);
+        b.append(el('span',String(count),'atlas-queue-count'));b.setAttribute('aria-label',label);b.setAttribute('aria-description',count+' items');b.setAttribute('aria-pressed',String(label===selected));
+        if(['Needs review','Filed by Atlas','Reviewed'].includes(label))nav.append(b);
+        else {types.append(b);if(selected===label)filters.open=true;}
       }
+      nav.append(filters);
       const rows=items.filter(r=>inQueue(r,selected)&&
         [r.vendor,r.reference,r.subject,r.original_sender,r.payment_method].join(' ').toLowerCase().includes(term));
       for(const row of rows){
         const b=button('',()=>detail(row.id,load));b.className='atlas-mail-ticket';b.dataset.kind=row.kind;
-        b.append(el('strong',row.subject),el('small',[row.filed_in?'Filed · '+row.filed_in:row.kind,row.reference,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.payment_method,row.reply_status==='Draft'?'Review saved reply':row.state==='Review'?(row.kind==='Inquiry'?'Review reply':'Review filing'):row.state].filter(Boolean).join(' · ')));list.append(b);
+        b.append(el('strong',row.subject),el('small',[row.filed_in?'Filed · '+row.filed_in:row.kind,row.reference,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.payment_method,row.reply_status==='Draft'?'Review saved reply':row.state==='Review'?(row.kind==='Inquiry'?'Review reply':'Review filing'):row.state].filter(Boolean).join(' · ')));
+        const card=el('article','','atlas-inbox-card');card.append(b);list.append(card);
+        if(selected==='Needs review'){
+          if(row.kind==='Inquiry')card.append(button(row.reply_status==='Accepted'?'View reply':'Draft reply',()=>detail(row.id,load,{review_reply:true}),true));
+          else {
+            const label={'Supplier bill':'Review supplier bill','Expense receipt':'Review expense','Statement':'Review statement'}[row.kind];
+            if(label)card.append(button(label,()=>detail(row.id,load),true));
+          }
+          card.append(button('Mark reviewed',async()=>{
+            card.inert=true;
+            try{
+              await fetchJSON(api+'/'+encodeURIComponent(row.id)+'/filing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:row.version,folder:'Reviewed'})});
+              await load();
+            }catch(error){status.textContent=error.message;}finally{card.inert=false;}
+          }));
+        }
+
       }
       status.textContent=rows.length===1?'1 ticket':rows.length+' tickets';if(!rows.length)list.append(el('p','No matching tickets.'));
     }

@@ -101,7 +101,10 @@ def file_ticket(request: Request, ident: str, payload: MailFolder):
 @router.get('/inbox/{ident}/reply-preview')
 def mail_reply_preview(ident: str, request: Request, omit_tracking: bool = False):
     from app.services.sdc_inquiry_review import preview
-    return preview(request, mail_ticket(request,ident), omit_tracking)
+    from app.services.office_email_writing import reply_copy
+    ticket = mail_ticket(request,ident)
+    facts = preview(request, ticket, omit_tracking)
+    return {**facts, **reply_copy('sdc',ticket,facts['body'])}
 
 
 @router.post('/inbox/{ident}')

@@ -18,11 +18,13 @@ PAGES={
 
 
 PAGES["pds"].update({
+    "Moses Center tools":["Refresh inbox","Enter email manually","Log phone call"],
     "Workspace navigation":["Job Flow","Office Flow","Field Flow"],
     "Job Flow":["Job Flow","To-Do List","All Jobs","Technical Library","Door Records"],
     "Office Flow":["Data Center","Business Hub","Accounting Hub","QuickBooks Hub","Moses Center","Data Import"],
     "Field Flow":["Time Card","Receipt Upload","Time Off","Sign Off","Takeoffs"]})
 PAGES["sdc"].update({
+    "Atlas Center tools":["Email campaigns","Accounting Hub","Knowledge bins"],
     "Workspace navigation":["Job Flow","Office Flow","Business Development"],
     "Spending & receipts":["Spending & Receipts","Spending breakdown","Expenses","Receipts & statements","Historical records"],
     "Job Flow":["Dashboard","Orders & Production","Products"],

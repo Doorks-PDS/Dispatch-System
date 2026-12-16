@@ -66,7 +66,7 @@ def check(base, chrome, _):
         expect(page.get_by_role('heading',name='Inbox',exact=True)).to_be_visible()
         expect(page.locator('.moses-case').filter(has_text='Facilities Example')).to_be_visible()
         quote=page.locator('.moses-inquiry-ticket').filter(has_text='Need an estimate for the rear door')
-        quote.get_by_role('button',name='Open prepared estimate').click()
+        quote.get_by_role('button',name='Draft estimate',exact=True).click()
         question=page.get_by_label('Which hardware and quantities should PDS include?')
         expect(question).to_be_visible()
         question.fill('Install two customer-supplied door closers.')

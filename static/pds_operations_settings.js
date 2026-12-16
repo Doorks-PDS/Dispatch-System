@@ -187,7 +187,9 @@ window.PDSOperations = (() => {
       body.replaceChildren();const tools=el('div');tools.className='ops-toolbar';
       const select=el('select');select.setAttribute('aria-label','Workspace section');
       for(const name of Object.keys(data.pages))select.append(new Option(name,name));select.value=group;
-      select.onchange=()=>{group=select.value;draft=normal(data.layout[group]);boardIndex=-1;draw()};
+      select.onchange=()=>{
+        if(JSON.stringify(draft)!==JSON.stringify(normal(data.layout[group]))&&!confirm('Discard unpublished changes to '+group+'?')){select.value=group;return;}
+        group=select.value;draft=normal(data.layout[group]);boardIndex=-1;draw()};
       const page=el('select');page.setAttribute('aria-label','Page to edit');page.append(new Option('Section layout',-1));
       draft.boards.forEach((b,i)=>page.append(new Option(b.name,i)));page.value=boardIndex;page.onchange=()=>{boardIndex=Number(page.value);draw()};
       const sectionLabel=el('label','Workspace section '),pageLabel=el('label','Page ');
@@ -222,7 +224,9 @@ window.PDSOperations = (() => {
         const visible=el('input');visible.type='checkbox';visible.checked=!c.hidden;visible.setAttribute('aria-label','Show '+c.key);visible.onchange=()=>{c.hidden=!visible.checked;paint()};
         const move=step=>{[selected[i],selected[i+step]]=[selected[i+step],selected[i]];draw()};
         const up=button('↑',()=>move(-1)),down=button('↓',()=>move(1));up.setAttribute('aria-label','Move '+c.key+' up');down.setAttribute('aria-label','Move '+c.key+' down');up.disabled=!i;down.disabled=i===selected.length-1;
-        line.append(visible,name,up,down);edit.append(line);
+        line.append(visible,name,up,down);
+        if(c.label && c.label!==c.key)line.append(el('small',c.key));
+        edit.append(line);
       });
       if(boardIndex>=0){
         const missing=data.pages[group].filter(k=>!selected.some(c=>c.key===k));
@@ -232,7 +236,10 @@ window.PDSOperations = (() => {
       const header=el('div');header.className='ops-toolbar';header.append(el('h3','Preview'),button(phone?'Desktop view':'Phone view',()=>{phone=!phone;draw()}));
       body.append(edit,header,preview);paint();
       const publish=button('Publish layout',async()=>{if(draft.boards.some(b=>!b.cards.length)){info.textContent='Add a module to each page before publishing.';return;}publish.disabled=true;try{await api(base,'PUT',{page:group,revision:data.revision,layout:draft});instruction={};await reload();info.textContent='Layout published.'}catch(e){info.textContent=e.message}finally{publish.disabled=false}});
-      publish.classList.add('btn-orange');body.append(publish,button('Reset draft',()=>{draft=defaults();boardIndex=-1;draw()}));
+      publish.classList.add('btn-orange');body.append(publish,button('Undo unpublished edits',()=>{draft=normal(data.layout[group]);boardIndex=-1;draw();info.textContent='Saved layout restored in the editor.';}),button('Use default layout',()=>{
+        if(!confirm('Replace this section draft with its default layout?'))return;
+        draft=defaults();boardIndex=-1;draw();
+      }));
       const transfer=el('details');transfer.append(el('summary','Reusable layout template'));body.append(transfer);
       const port=button('Download template',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({format:'doorks-layout-1',section:group,layout:draft},null,2)],{type:'application/json'}));
         const a=el('a');a.href=url;a.download='hub-layout.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)});

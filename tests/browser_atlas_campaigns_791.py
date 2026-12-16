@@ -6,6 +6,12 @@ from browser_moses_office_662 import run_fixture
 STUB="""
 from app.services import atlas_campaigns as service, atlas_campaign_research as research
 from uuid import UUID
+from app.services import office_email_writing as writing
+def write(workspace,instructions,facts,fields):
+    if facts.get('market_examples'):
+        assert facts['market_examples'][0]['fit']=='Runs field crews'
+    return dict(subject='Copy for '+facts['offer'],body='Start with a field service ticket.')
+writing.generate=write
 seg='12345678-1234-4123-8123-123456789012'
 def fake(method,path,params=None,data=None,allow_missing=False):
     if path=='/domains': return {'data':[dict(name='saddlebackdesigns.com',status='verified')]}
@@ -46,6 +52,20 @@ def check(base,chrome,_):
             card.get_by_role('button',name='Run report').click()
             report=panel.locator('details').filter(has_text=q);report.locator('summary').click()
             expect(report.get_by_role('link',name='View source')).to_have_attribute('href','https://example.test/contact')
+            report.get_by_role('button',name='Draft campaign from report').click()
+            expect(panel.get_by_label('Research to use')).not_to_have_value('')
+            panel.get_by_label('Campaign offer').select_option('Door service software')
+            panel.get_by_role('button',name='Draft with Atlas').click()
+            expect(panel.get_by_label('Subject',exact=True)).to_have_value('Copy for Door service software')
+            assert '/custom#door-service' in panel.get_by_label('Message',exact=True).input_value()
+            panel.get_by_role('button',name='Writing settings').click()
+            panel.get_by_label('Default campaign offer').select_option('Business integrations')
+            panel.get_by_role('button',name='Save writing settings',exact=True).click()
+            expect(panel.get_by_text('Writing settings saved.')).to_be_visible()
+            panel.get_by_label('Earlier settings').select_option('0')
+            panel.get_by_role('button',name='Restore earlier settings').click()
+            expect(panel.get_by_label('Default campaign offer')).to_have_value('Door service software')
+            panel.get_by_role('button',name='Research',exact=True).click()
             card.get_by_label('Frequency for '+q).select_option('Manual')
             card.get_by_role('button',name='Save frequency').click()
             expect(card.get_by_label('Frequency for '+q)).to_have_value('Manual')
@@ -53,7 +73,9 @@ def check(base,chrome,_):
             expect(panel.get_by_text('Sending domain verified.')).to_be_visible()
             panel.get_by_role('button',name='Campaigns',exact=True).click()
             panel.get_by_role('button',name='New campaign').click()
-            panel.get_by_label('Email template').select_option('On-site training')
+            panel.get_by_label('Campaign offer').select_option('On-site training')
+            panel.get_by_role('button',name='Draft with Atlas').click()
+            expect(panel.get_by_label('Message',exact=True)).not_to_have_value('')
             panel.get_by_label('Subject',exact=True).fill('Workshop '+str(width))
             panel.get_by_label('Opted-in audience').select_option('12345678-1234-4123-8123-123456789012')
             panel.get_by_label('Business mailing address in footer').fill('PO Box 100, Example, CA')

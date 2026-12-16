@@ -193,7 +193,7 @@ def listing(req):
     retry_statement_workbooks(req)
     with database(req) as db:
         sdc_paid_receipts.refresh_pending(req,db)
-        rows = [dict(r) for r in db.execute("""SELECT id,subject,kind,state,received,original_sender,
+        rows = [dict(r) for r in db.execute("""SELECT id,version,subject,kind,state,received,original_sender,
             COALESCE((SELECT folder FROM inbox_folders WHERE ticket=tickets.id),'') AS inbox_folder,
             json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.po_number') AS po_number,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
             json_extract(fields,'$.payment_method') AS payment_method,json_extract(fields,'$.auto_reason') AS auto_reason,

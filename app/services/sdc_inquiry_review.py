@@ -96,6 +96,10 @@ def preview(request, row, omit_tracking=False):
             evidence = 'SDC order '+(ref or '')+(' · '+status if status else '')
         else:
             evidence = 'No single order verified for the original sender'
+    elif re.search(r'\b(?:we processed your payment|thank you for your (?:card )?payment)\b',subject,re.I):
+        intent = 'Payment confirmation'
+        wording = 'Thanks for the payment confirmation. We’ll use this notice to check our card records.'
+        evidence = 'Card payment acknowledgment'
     elif QUOTE.search(source):
         intent = 'Quote request'
         missing = []
