@@ -104,10 +104,23 @@ class SoftwareInquiry(BaseModel):
     utm_campaign: str = Field(default='', max_length=100)
     landing_page: str = Field(default='', max_length=300)
 
+from starlette.templating import Jinja2Templates
+
+PUBLIC_TEMPLATES = Jinja2Templates(directory=Path(__file__).resolve().parents[2] / "templates")
+PUBLIC_PAGES = {'/software': ('home', 'AI training and custom business software'),
+                '/software/learning': ('learning', 'Learning Center'),
+                '/software/custom': ('custom', 'Custom Software'),
+                '/software/contact': ('contact', 'Contact')}
+
+
 @router.get('/software')
+@router.get('/software/learning')
+@router.get('/software/custom')
+@router.get('/software/contact')
 def software_storefront(request: Request):
-    path = Path(request.app.state.project_root if hasattr(request.app.state,'project_root') else Path(__file__).resolve().parents[2]) / 'static' / 'sdc_software.html'
-    return FileResponse(path, media_type='text/html')
+    page, title = PUBLIC_PAGES[request.url.path.rstrip('/')]
+    return PUBLIC_TEMPLATES.TemplateResponse(request=request, name='atlas_public.html',
+                                      context={'page': page, 'title': title})
 
 @router.get('/api/software/packages')
 def software_packages(request:Request):

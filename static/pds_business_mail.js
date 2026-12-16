@@ -35,7 +35,7 @@
       const fragment=document.createDocumentFragment();
       while (rendered<end) {
         const index=rendered++, row=matches[index];
-        const item=button(row.label,()=>pick(index),'mail-choice');
+        const item=button(row.label,event=>{event.preventDefault();pick(index);},'mail-choice');
         item.id=list.id+'-'+index; item.tabIndex=-1; item.setAttribute('role','option');
         item.setAttribute('aria-selected','false');
         item.onpointerdown=e=>{if(e.button===0)e.preventDefault();};

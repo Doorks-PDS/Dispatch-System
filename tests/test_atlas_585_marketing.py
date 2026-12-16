@@ -23,9 +23,9 @@ def draft(**overrides):
 
 
 def test_public_storefront_is_custom_first_and_keeps_real_screens_and_leads():
-    html=(ROOT/'static'/'sdc_software.html').read_text()
+    html=(ROOT/'templates'/'atlas_public.html').read_text()
     assert 'Software built' in html and 'Bring your existing records.' in html
-    assert 'Software Built Around Your Business' in html
+    assert '/software/learning' in html and '/software/custom' in html
     assert 'id="atlas-real-stage"' in html
     assert html.count('data-real-slide=')==5
     assert 'atlas_preview_1.webp' not in html and 'id="atlas-demo-video"' in html

@@ -2,7 +2,23 @@
 (() => {
   'use strict';
   const form = document.getElementById('lead');
-  if (!form) return;
+  if (location.pathname === '/software' && location.hash) {
+    const key = location.hash.slice(1);
+    const page = ['lead','inquire'].includes(key) ? 'contact' :
+      ['learning','paths','course-list','on-site-training'].includes(key) ? 'learning' :
+      ['software','features','screens','how-it-works','atlas-moses-workflows','quickbooks-desktop'].includes(key) ? 'custom' : '';
+    if (page) { location.replace('/software/' + page + location.search + location.hash); return; }
+  }
+  function revealSection() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (!target) return;
+    let detail = target.closest('details');
+    while (detail) { detail.open = true; detail = detail.parentElement.closest('details'); }
+    target.scrollIntoView();
+  }
+  if (location.hash) revealSection();
+  window.addEventListener('hashchange', revealSection);
+  if (form) {
   const status = document.getElementById('result');
   const fields = document.getElementById('inquiry-fields');
   const confirmation = document.getElementById('inquiry-success');
@@ -24,6 +40,8 @@
       : defaultNotesPrompt;
   }
   form.elements.package.addEventListener('change', updateNotesPrompt);
+  const topic = query.get("topic");
+  if ([...form.elements.package.options].some(o => o.value === topic)) form.elements.package.value = topic;
   updateNotesPrompt();
   for (const link of document.querySelectorAll('[data-learning]')) {
     link.addEventListener('click', event => {
@@ -89,13 +107,15 @@
     fields.hidden = false;
     form.elements.contact.focus();
   });
-  document.querySelector('[data-open-product-chat]').addEventListener('click', () => {
+  }
+  document.querySelector('[data-open-product-chat]')?.addEventListener('click', () => {
     const opener = document.querySelector('[data-moses-open]');
     if (opener && opener.getAttribute('aria-expanded') !== 'true') opener.click();
     const question = document.querySelector('[data-moses-panel] input');
     if (question) question.focus();
   });
   const gallery = document.getElementById('atlas-real-stage');
+  if (!gallery) return;
   const slides = Array.from(gallery.querySelectorAll('[data-real-slide]'));
   let slide = 0;
   function showSlide(index) {
@@ -111,20 +131,14 @@
       showSlide(slide + (event.key === 'ArrowRight' ? 1 : -1));
     }
   });
-  const demos = {
-    work_order_dispatch: {title: 'From a work order to a dispatch', description: 'Read a work order, review customer and address matches, then apply the details and save.', label: 'Work order intake'},
-    email_dispatch: {title: 'Turn an email into a dispatch', description: 'Paste a service email, review the extracted details, add the job number and attachment, then save.', label: 'Email intake'},
-    parts_import: {title: 'Bring a parts list into the workspace', description: 'Preview the rows, check matches, approve the selected import and see the updated parts list.', label: 'Parts import'},
-    supplier_import: {title: 'Review suppliers before importing', description: 'Check new and matching supplier records, then confirm the import.', label: 'Supplier import'}
-  };
   const video = document.getElementById('atlas-demo-video');
   const tabs = Array.from(document.querySelectorAll('[data-demo]'));
   const panel = document.getElementById('atlas-demo-panel');
   const videoError = document.getElementById('demo-error');
-  let currentDemo = 'work_order_dispatch';
+  let currentDemo = 'quote';
   function selectDemo(tab) {
     const key = tab.dataset.demo;
-    if (!demos[key]) return;
+
     tabs.forEach(item => {
       item.setAttribute('aria-selected', String(item === tab));
       item.tabIndex = item === tab ? 0 : -1;
@@ -134,14 +148,14 @@
     currentDemo = key;
     video.pause();
     videoError.hidden = true;
-    video.poster = '/static/atlas_media_612/' + key + '.webp';
-    video.src = '/static/atlas_media_612/' + key + '.mp4';
-    video.setAttribute('aria-label', demos[key].label + ' screen recording');
+    video.poster = '/static/atlas_workflows/' + key + '.webp';
+    video.src = '/static/atlas_workflows/' + key + '.mp4';
+    video.setAttribute('aria-label', tab.textContent + ' screen recording');
     video.querySelector('a').href = video.src;
-    video.querySelector('a').textContent = 'Open the ' + demos[key].label.toLowerCase() + ' recording';
+    video.querySelector('a').textContent = 'Open the ' + tab.textContent.toLowerCase() + ' recording';
     video.load();
-    document.getElementById('demo-title').textContent = demos[key].title;
-    document.getElementById('demo-description').textContent = demos[key].description;
+    document.getElementById('demo-title').textContent = tab.dataset.title;
+    document.getElementById('demo-description').textContent = tab.dataset.description;
   }
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectDemo(tab));

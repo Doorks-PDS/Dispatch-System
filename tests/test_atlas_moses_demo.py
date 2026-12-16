@@ -9,7 +9,7 @@ BASE = Path(__file__).resolve().parents[1]
 
 
 def test_floating_moses_replaces_inline_demo_without_removing_lead_form():
-    page = (BASE / "static/sdc_software.html").read_text(encoding="utf-8")
+    page = (BASE / "templates/atlas_public.html").read_text(encoding="utf-8")
     assert 'id="atlas-moses-chat-widget"' in page
     assert 'data-moses-open' in page and 'data-moses-panel' in page
     assert '/static/atlas_moses_public.js' in page

@@ -48,3 +48,179 @@
 @media (max-width: 730px) {
   .onsite-workshop { grid-template-columns: 1fr; }
 }
+
+.atlas-entry {
+  padding-block:clamp(36px,6vw,86px);
+}
+.entry-intro {
+  max-width:830px;
+}
+.entry-intro h1,.atlas-contact h1 {
+  font-size:clamp(42px,6vw,84px);
+  letter-spacing:-.06em;
+  line-height:1.02;
+}
+.entry-intro h1 em {
+  color:var(--accent);
+  font-style:normal;
+}
+.entry-intro>p {
+  font-size:clamp(17px,2vw,22px);
+  max-width:660px;
+  color:var(--muted);
+  margin-top:20px;
+}
+.entry-choices {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:24px;
+  margin-top:36px;
+}
+.entry-choices>a,.lesson-preview {
+  display:block;
+  border:1px solid var(--line);
+  background:white;
+  border-radius:15px;
+  overflow:hidden;
+  text-decoration:none;
+}
+.entry-choices img {
+  width:100%;
+  height:clamp(150px,17vw,250px);
+  object-fit:cover;
+  object-position:center;
+}
+.entry-choices>a>div {
+  padding:20px 24px 24px;
+}
+.entry-choices h2 {
+  font-size:clamp(24px,3vw,36px);
+  display:flex;
+  justify-content:space-between;
+}
+.entry-choices p {
+  margin-top:6px;
+  color:var(--muted);
+}
+.entry-choices a:hover,.lesson-preview:hover {
+  border-color:var(--accent);
+}
+.atlas-contact {
+  max-width:660px;
+  padding-block:38px;
+}
+.atlas-contact h1 {
+  margin-bottom:18px;
+}
+.software-shot {
+  width:100%;
+  height:auto;
+  border-radius:14px;
+}
+.atlas-more {
+  padding-block:24px;
+}
+.atlas-more>summary,.individual-courses>summary {
+  font-weight:700;
+  font-size:22px;
+  cursor:pointer;
+}
+.learning-intro {
+  display:grid;
+  grid-template-columns:1fr minmax(0,.85fr);
+  gap:28px;
+  align-items:center;
+}
+.lesson-preview img {
+  display:block;
+  width:100%;
+  height:auto;
+}
+.lesson-preview span {
+  display:block;
+  font-size:14px;
+  font-weight:650;
+  padding:10px 18px;
+}
+.individual-courses {
+  margin-top:28px;
+}
+.individual-courses .learning-options {
+  margin-top:16px;
+}
+#atlas-demo-panel {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(180px,.75fr);
+  align-items:center;
+  background:#ecf0e9;
+}
+#atlas-demo-video {
+  width:100%;
+  max-height:560px;
+  aspect-ratio:9/16;
+  object-fit:contain;
+  background:#172c23;
+}
+#atlas-demo-panel .demo-caption {
+  display:block;
+  padding:25px;
+}
+#atlas-demo-panel .video-hint {
+  display:block;
+  margin-top:16px;
+}
+@media(max-width:700px) {
+  .entry-choices,.learning-intro {
+    grid-template-columns:1fr;
+  }
+  .entry-choices {
+    gap:16px;
+  }
+  .nav-links {
+    display:flex!important;
+    gap:10px;
+    font-size:12px;
+  }
+  .nav .brand {
+    font-size:25px;
+  }
+  .nav .brand span {
+    font-size:7px;
+  }
+  .nav .button.nav-cta {
+    display:inline-flex;
+    padding:8px;
+    font-size:12px;
+  }
+  .nav.wrap {
+    width:calc(100% - 24px);
+    gap:8px;
+  }
+  .entry-choices img {
+    height:138px;
+  }
+  #atlas-demo-panel {
+    display:block;
+  }
+  #atlas-demo-video {
+    height:min(480px,68svh);
+  }
+  .atlas-entry {
+    padding-top:30px;
+  }
+  .learning-intro>.lesson-preview {
+    max-width:360px;
+  }
+}
+
+.lesson-preview span {color:var(--ink)}
+
+.entry-arrow {
+  align-self:center;
+  width:.45em;
+  height:.45em;
+  margin-right:.15em;
+  border:solid currentColor;
+  border-width:2px 2px 0 0;
+  transform:rotate(45deg);
+}

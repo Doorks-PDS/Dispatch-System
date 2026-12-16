@@ -1,0 +1,167 @@
+diff --git a/static/app.js b/static/app.js
+index base..release 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -2914 +2913,0 @@
+-        {icon:'▦',label:'Platform Editor',description:'Create pages and arrange business tools.',open:()=>window.PDSOperations.editor('sdc')},
+@@ -4518 +4516,0 @@
+-      if(currentUser?.role==='office_admin')addSdc('sdcOfficeNav','Platform Editor',()=>window.PDSOperations.editor('sdc'));
+@@ -6111,3 +6108,0 @@
+-    const editorLink=document.getElementById('pdsPlatformEditor');
+-    setVisible(editorLink,activePlatform==='pds' && role==='office_admin');
+-    editorLink.onclick=()=>window.PDSOperations.editor('pds');
+@@ -6118 +6113 @@
+-        [pdsOfficeCol,'Office Flow',[[navDataCenter,'Data Center'],[navEstimateInvoice,'Business Hub'],[navAccounting,'Accounting Hub'],[navQuickBooks,'QuickBooks Hub'],[navReceptionist,'Moses Center'],[navDataUpload,'Data Import'],[editorLink,'Platform Editor']]],
++        [pdsOfficeCol,'Office Flow',[[navDataCenter,'Data Center'],[navEstimateInvoice,'Business Hub'],[navAccounting,'Accounting Hub'],[navQuickBooks,'QuickBooks Hub'],[navReceptionist,'Moses Center'],[navDataUpload,'Data Import']]],
+@@ -8435 +8430 @@
+-          {description:(job.completion_forms||[]).map(f=>f.parts_required).filter(Boolean).join('\n')||job.parts_needed||job.recommendations||''});
++          {description:(job.completion_forms||[]).map(f=>f.parts_required).filter(Boolean).join('\n')||job.parts_needed||job.followup_recommendations?.join('\n')||job.recommendations||''});
+@@ -11629 +11624 @@
+-    root.classList.add('pds649-todo');
++    root.classList.add('pds649-todo','pds-todo-shell');
+@@ -11638 +11633 @@
+-    dateField.setAttribute('aria-label','Filter assigned jobs by date');
++    dateField.setAttribute('aria-label','Week containing date');
+@@ -11642 +11637 @@
+-    clear.textContent = 'All Dates';
++    clear.textContent = 'This week';
+@@ -11646 +11641,11 @@
+-    filters.append(dateField,clear);
++    let scheduledJobs=[];
++    const shiftWeek=step=>{
++      const d=new Date((dateField.value||yyyyMmDd(new Date()))+'T12:00:00');
++      d.setDate(d.getDate()+step*7);dateField.value=yyyyMmDd(d);renderPersonalSchedule(scheduledJobs);
++    };
++    const weekButton=(name,step)=>{const b=document.createElement('button');b.className='btn';b.textContent=name;b.onclick=()=>shiftWeek(step);return b;};
++    const weekends=document.createElement('input');weekends.type='checkbox';
++    const weekendLabel=document.createElement('label');weekendLabel.append(weekends,' Weekends');
++    weekends.onchange=()=>renderPersonalSchedule(scheduledJobs);
++    clear.onclick=()=>{dateField.value='';renderPersonalSchedule(scheduledJobs);};
++    filters.append(weekButton('← Week',-1),clear,weekButton('Week →',1),dateField,weekendLabel);
+@@ -11684 +11689 @@
+-    const scheduleScroll=document.createElement('div');scheduleScroll.style.cssText='overflow-x:auto;width:100%';scheduleScroll.append(scheduleGrid);
++    const scheduleScroll=document.createElement('div');scheduleScroll.className='pds-week-scroll';scheduleScroll.tabIndex=0;scheduleScroll.setAttribute('aria-label','My scheduled week');scheduleScroll.append(scheduleGrid);
+@@ -11703,0 +11709 @@
++      scheduledJobs=jobs;
+@@ -11708 +11714,5 @@
+-      for(let offset=0;offset<7;offset++){
++      base.setDate(base.getDate()-((base.getDay()+6)%7));
++      const days=weekends.checked?7:5;
++      scheduleGrid.style.gridTemplateColumns='repeat('+days+',minmax(150px,1fr))';
++      scheduleGrid.style.minWidth=(days*158-8)+'px';
++      for(let offset=weekends.checked?-1:0;offset<(weekends.checked?6:5);offset++){
+@@ -11712 +11722 @@
+-        const dayButton=document.createElement('button');dayButton.type='button';dayButton.className='btn pds-week-day';
++        const dayButton=document.createElement('strong');dayButton.className='pds-week-day';
+@@ -11714,2 +11724 @@
+-        dayButton.setAttribute('aria-label','Show assigned jobs for '+iso);
+-        dayButton.onclick=()=>{dateField.value=iso;refresh()};column.append(dayButton);
++        column.append(dayButton);
+@@ -11754 +11763 @@
+-      const officeHeader=document.createElement('h3');officeHeader.textContent=isOfficeUser()?'Office Quotes & Invoices':'My Quotes & Invoices';
++      const officeHeader=document.createElement('h3');officeHeader.textContent='My quotes & invoices';
+@@ -11767,8 +11775,0 @@
+-      const poList=document.createElement('div');officeTasks.append(poList);
+-      const loadPOs=async()=>{
+-        try{
+-          const orders=await draftPurchaseOrders(), title=document.createElement('h4');
+-          title.textContent='Purchase Orders To Review ('+orders.length+')';poList.replaceChildren(title);
+-          for(const order of orders)poList.append(purchaseOrderTask(order,id=>renderUnifiedPurchaseOrders('pds',false,renderMyAssignments,null,null,null,id)));
+-        }catch(error){poList.textContent='Purchase order review unavailable: '+error.message;}
+-      };
+@@ -11778 +11779 @@
+-        officeList.replaceChildren();if(isOfficeUser())loadPOs();
++        officeList.replaceChildren();
+@@ -11786 +11786,0 @@
+-          const invoiceQueue=officeInvoiceToDoJobs(jobs);
+@@ -11788 +11788 @@
+-          for(const [heading,items] of [['My Assigned Quotes',mine],['My Assigned Invoices',assignedInvoices],['Office Estimates To Review',jobs.filter(job=>job.review_documents?.includes('estimate') && !job.quote_owner_id)],['Office Invoices To Review',invoiceQueue.filter(job=>!job.invoice_owner_id)]]){
++          for(const [heading,items] of [['My Assigned Quotes',mine],['My Assigned Invoices',assignedInvoices]]){
+@@ -11812 +11812 @@
+-                      description:job.parts_needed||job.recommendations||''
++                      description:job.parts_needed||job.followup_recommendations?.join('\n')||job.recommendations||''
+@@ -11873 +11872,0 @@
+-        const visibleJobs=dateField.value?allJobs.filter(j=>String(j.scheduled_date||j.date||'')===dateField.value):allJobs;
+@@ -11875,36 +11874,8 @@
+-        if (!visibleJobs.length) {
+-          const empty = document.createElement('p');
+-          empty.className = 'card';
+-          empty.textContent = 'No jobs assigned for this selection. The shared PDS calendar is still available.';
+-          list.append(empty);
+-        }
+-        for (const job of visibleJobs) {
+-          const card = document.createElement('div');
+-          card.className = 'jobrow';
+-          card.style.borderLeft='4px solid '+pdsScheduleStatusColor(job.status);
+-          const top = document.createElement('div');
+-          top.className = 'jobrow-top';
+-          const name = document.createElement('strong');
+-          name.textContent = job.customer || 'Job';
+-          top.append(name,statusPill(job.status));
+-          const details = document.createElement('p');
+-          details.className = 'hint';
+-          details.textContent = [job.job_number && 'Job #'+job.job_number,job.scheduled_date||job.date,job.visit_label||job.scheduled_time||'Time open',job.address,job.tentative?'Tentative assignment':'Assigned'].filter(Boolean).join(' · ');
+-          const open = document.createElement('button');
+-          open.type = 'button';
+-          open.className = 'btn';
+-          open.textContent = 'View Job';
+-          open.onclick = async () => {
+-            try {
+-              const full = await apiGetJob(job.id);
+-              openDrawer('Job Details', drawerBody => {
+-                const local = document.createElement('div');
+-                drawerBody.append(local);
+-                renderJobDetails(local,full,{visitId:job.visit_id,afterSave:refresh,afterDelete:refresh});
+-              });
+-            } catch(e) { alert('Unable to open job: '+(e.message||e)); }
+-          };
+-          card.append(top,details);
+-          if(job.instructions?.length){
+-            const instructions=document.createElement('p');instructions.className='pds-visit-instruction-text';
+-            instructions.textContent=job.instructions.join('\n');card.append(instructions);
++        const undated=allJobs.filter(job=>!(job.scheduled_date||job.date));
++        if(undated.length){
++          const group=document.createElement('details'),summary=document.createElement('summary');
++          summary.textContent='Assigned without a date ('+undated.length+')';group.append(summary);
++          for(const job of undated){
++            const open=document.createElement('button');open.className='btn';open.textContent=[job.job_number,job.customer].filter(Boolean).join(' · ');
++            open.onclick=async()=>{try{const full=await apiGetJob(job.id);openDrawer('Job Details',body=>renderJobDetails(body,full,{afterSave:refresh}));}
++              catch(e){alert('Unable to open job: '+e.message);}};group.append(open);
+@@ -11912,2 +11883 @@
+-          card.append(open);
+-          list.append(card);
++          list.append(group);
+@@ -11924 +11894 @@
+-    dateField.onchange = refresh;
++    dateField.onchange=()=>renderPersonalSchedule(scheduledJobs);
+@@ -11935 +11905 @@
+-    const root=document.createElement('section');root.className='card';root.style.cssText='display:grid;gap:12px';
++    const root=document.createElement('section');root.className='card pds-week-shell';root.style.cssText='display:grid;gap:12px';
+@@ -12037 +12007 @@
+-        const scroll=document.createElement('div');scroll.style.cssText='overflow-x:auto;max-width:100%;padding-bottom:6px';
++        const scroll=document.createElement('div');scroll.className='pds-week-scroll';scroll.tabIndex=0;scroll.setAttribute('aria-label','Weekly dispatch days');
+@@ -12059 +12029 @@
+-          for(const job of jobs.filter(j=>j.date===day)){const card=document.createElement('article');card.draggable=!!job.id;card.style.cssText='padding:7px;border-radius:8px;background:white;border:1px solid #dce3e8;display:grid;gap:3px;cursor:grab;font-size:12px;min-width:0';
++          for(const job of jobs.filter(j=>j.date===day)){const card=document.createElement('article');card.draggable=!!job.id && matchMedia('(pointer:fine)').matches;card.style.cssText='padding:7px;border-radius:8px;background:white;border:1px solid #dce3e8;display:grid;gap:3px;cursor:grab;font-size:12px;min-width:0';
+@@ -12574,0 +12545,6 @@
++        if(active==='invoices' && job?.followup_recommendations?.length){
++          const flag=make('details'),label=make('summary','Field recommendation to review');
++          flag.className='pds-recommendation-note';flag.append(label);
++          for(const note of job.followup_recommendations)flag.append(make('p',note));
++          controls.append(flag);
++        }
+@@ -12578 +12554 @@
+-            const saved=await pdsQuickSupplierQuoteRequest(job.job_number||'',{description:job.parts_needed||job.recommendations||''});
++            const saved=await pdsQuickSupplierQuoteRequest(job.job_number||'',{description:job.parts_needed||job.followup_recommendations?.join('\n')||job.recommendations||''});
+@@ -13182 +13158 @@
+-            await pdsQuickSupplierQuoteRequest(job.job_number||'',{description:(job.completion_forms||[]).map(f=>f.parts_required).filter(Boolean).join('\n')||job.parts_needed||job.recommendations||''});
++            await pdsQuickSupplierQuoteRequest(job.job_number||'',{description:(job.completion_forms||[]).map(f=>f.parts_required).filter(Boolean).join('\n')||job.parts_needed||job.followup_recommendations?.join('\n')||job.recommendations||''});
+@@ -15529,3 +15504,0 @@
+-      if(currentUser?.role==='office_admin'){
+-        const open=document.createElement('button');open.className='btn';open.textContent='▦ Platform Editor';open.onclick=()=>window.PDSOperations.editor('pds');cards.before(open);
+-      }
+@@ -20926 +20899 @@
+-    const root=document.createElement('section');root.className='card';root.style.cssText='display:grid;gap:12px';
++    const root=document.createElement('section');root.className='card pds-week-shell';root.style.cssText='display:grid;gap:12px';
+@@ -21199 +21171,0 @@
+-        {icon:'▦',label:'Platform Editor',description:'Arrange navigation, hub cards and custom pages.',open:()=>window.PDSOperations.editor('pds')},

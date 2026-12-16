@@ -20,13 +20,13 @@ PAGES={
 PAGES["pds"].update({
     "Workspace navigation":["Job Flow","Office Flow","Field Flow"],
     "Job Flow":["Job Flow","To-Do List","All Jobs","Technical Library","Door Records"],
-    "Office Flow":["Data Center","Business Hub","Accounting Hub","QuickBooks Hub","Moses Center","Data Import","Platform Editor"],
+    "Office Flow":["Data Center","Business Hub","Accounting Hub","QuickBooks Hub","Moses Center","Data Import"],
     "Field Flow":["Time Card","Receipt Upload","Time Off","Sign Off","Takeoffs"]})
 PAGES["sdc"].update({
     "Workspace navigation":["Job Flow","Office Flow","Business Development"],
     "Spending & receipts":["Spending & Receipts","Spending breakdown","Expenses","Receipts & statements","Historical records"],
     "Job Flow":["Dashboard","Orders & Production","Products"],
-    "Office Flow":["Atlas Center","Business Hub","Accounting Hub","Data Import","Platform Editor"],
+    "Office Flow":["Atlas Center","Business Hub","Accounting Hub","Data Import"],
     "Business Development":["Sales & Inquiry Report","Atlas Storefront","SDC Storefront","PDS Parts Storefront"]})
 
 

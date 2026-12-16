@@ -44,7 +44,9 @@
     window.PDSOperations?.apply(nav,'Accounting Hub','sdc',[...nav.children].map(n=>({label:n.textContent})));
     if(options.editLayout){
       const edit=element('button','▦ Platform Editor','btn');edit.type='button';edit.onclick=options.editLayout;
-      shell.querySelector('.sdc-accounting-actions').append(edit);
+      const settings=element('details','','sdc-accounting-review');
+      settings.append(element('summary','Accounting settings'),edit);
+      q('sdcAccountTools').after(settings);
     }
     const alive = () => shell.isConnected && isActive();
     let data = null, serial = 0, allOrders = false, allPayments = false;
@@ -148,6 +150,9 @@
         ['Sales from orders','net_order_sales','Order totals less refunds · Order dates', () => q('sdcAccountOrders').scrollIntoView({behavior:'smooth'})],
         ['Recorded money received','recorded_receipts','Explicit payment dates · Before customer refunds', () => q('sdcAccountPayments').scrollIntoView({behavior:'smooth'})],
         ['Net expenses','net_expenses','All expense types · Expenses less refunds', () => go('onExpenses', expenseFilters())],
+        ['Order sales less business expenses','order_sales_less_business_expenses',
+          'Business expenses '+money(summary.business_expenses)+' · Personal '+money(summary.personal_expenses)+' · Unclassified '+money(summary.unclassified_expenses),
+          () => go('onExpenses',{...expenseFilters(),scope:'business'})],
         ['Outstanding balance','outstanding_balance','Current balances on selected orders/documents', () => go('onReceivables')]
       ]) {
         const card = element('button', '', 'sdc-accounting-metric');card.type = 'button';card.dataset.metric = key;card.append(element('span', title), element('strong', money(summary[key])), element('small', note));card.onclick = action;q('sdcAccountMetrics').append(card);

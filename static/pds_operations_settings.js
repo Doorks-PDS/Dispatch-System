@@ -190,13 +190,20 @@ window.PDSOperations = (() => {
       select.onchange=()=>{group=select.value;draft=normal(data.layout[group]);boardIndex=-1;draw()};
       const page=el('select');page.setAttribute('aria-label','Page to edit');page.append(new Option('Section layout',-1));
       draft.boards.forEach((b,i)=>page.append(new Option(b.name,i)));page.value=boardIndex;page.onchange=()=>{boardIndex=Number(page.value);draw()};
-      tools.append(select,page);body.append(tools);
+      const sectionLabel=el('label','Workspace section '),pageLabel=el('label','Page ');
+      sectionLabel.append(select);pageLabel.append(page);tools.append(sectionLabel,pageLabel);body.append(tools);
       const bar=el('div');bar.className='ops-toolbar';
       const copy=button('Copy as new page',()=>{if(draft.boards.length>=12){info.textContent='Each section supports twelve custom pages.';return}
         const source=boardIndex>=0?draft.boards[boardIndex]:{name:group,cards:draft.cards};
         let name=source.name.slice(0,48)+' copy',idx=2;while(draft.boards.some(b=>b.name===name))name=source.name.slice(0,48)+' copy '+idx++;
         draft.boards.push({name,cards:clone(source.cards)});boardIndex=draft.boards.length-1;draw();});
       bar.append(copy);
+      bar.append(button('New blank page',()=>{
+        if(draft.boards.length>=12){info.textContent='Each section supports twelve custom pages.';return;}
+        let name='New page',number=2;
+        while(draft.boards.some(b=>b.name===name))name='New page '+number++;
+        draft.boards.push({name,cards:[]});boardIndex=draft.boards.length-1;draw();
+      }));
       if(boardIndex>=0){
         const name=el('input');name.maxLength=60;name.setAttribute('aria-label','Custom page name');name.value=draft.boards[boardIndex].name;
         name.oninput=()=>{draft.boards[boardIndex].name=name.value;page.selectedOptions[0].textContent=name.value};
@@ -224,7 +231,7 @@ window.PDSOperations = (() => {
       }
       const header=el('div');header.className='ops-toolbar';header.append(el('h3','Preview'),button(phone?'Desktop view':'Phone view',()=>{phone=!phone;draw()}));
       body.append(edit,header,preview);paint();
-      const publish=button('Publish layout',async()=>{publish.disabled=true;try{await api(base,'PUT',{page:group,revision:data.revision,layout:draft});instruction={};await reload();info.textContent='Layout published.'}catch(e){info.textContent=e.message}finally{publish.disabled=false}});
+      const publish=button('Publish layout',async()=>{if(draft.boards.some(b=>!b.cards.length)){info.textContent='Add a module to each page before publishing.';return;}publish.disabled=true;try{await api(base,'PUT',{page:group,revision:data.revision,layout:draft});instruction={};await reload();info.textContent='Layout published.'}catch(e){info.textContent=e.message}finally{publish.disabled=false}});
       publish.classList.add('btn-orange');body.append(publish,button('Reset draft',()=>{draft=defaults();boardIndex=-1;draw()}));
       const transfer=el('details');transfer.append(el('summary','Reusable layout template'));body.append(transfer);
       const port=button('Download template',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({format:'doorks-layout-1',section:group,layout:draft},null,2)],{type:'application/json'}));

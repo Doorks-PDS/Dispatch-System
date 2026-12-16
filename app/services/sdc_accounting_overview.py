@@ -706,6 +706,8 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
     included_expenses = [row for row in expenses if row['included_in_expenses']]
     expense_out = sum((money(row['amount']) for row in included_expenses if money(row['amount']) >= ZERO), ZERO)
     expense_refunds = -sum((money(row['amount']) for row in included_expenses if money(row['amount']) < ZERO), ZERO)
+    by_use = {scope: money_sum([row for row in included_expenses if row['expense_scope'] == scope], 'amount')
+              for scope in spending.SCOPES}
     expense_groups = {}
     for row in expenses:
         name = row['category']
@@ -731,6 +733,10 @@ def overview(request, *, period='month', month='', year='', from_date='', to_dat
         'order_count': len(visible_orders), 'included_order_count': len(included_orders),
         'gross_order_sales': money_text(gross), 'order_refunds': money_text(order_refunds),
         'net_order_sales': money_text(net_sales) if net_sales is not None else None,
+        'business_expenses': money_text(by_use['business']),
+        'personal_expenses': money_text(by_use['personal']),
+        'unclassified_expenses': money_text(by_use['unclassified']),
+        'order_sales_less_business_expenses': money_text(net_sales - by_use['business']) if net_sales is not None else None,
         'cancelled_order_count': sum(row['cancelled'] for row in visible_orders),
         'recorded_receipts': money_text(receipts), 'recorded_customer_refunds': money_text(customer_refunds),
         'net_recorded_receipts': money_text(receipts - customer_refunds),

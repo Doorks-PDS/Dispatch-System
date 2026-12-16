@@ -81,6 +81,13 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     (r.pds_forward&&!r.office_forward?' · Priority Door Systems':'');
   const target=kind=>kind==='Customer purchase order'?'Purchase orders':suggestedBin(kind);
   const destination=r=>r.routing_pending?target(identifiedKind(r)):docBin(r.kind)||(shipping(r.kind)?'Parts & shipping':r.kind==='Spam'?'Spam':r.lane);
+  async function setReviewState(row, reviewed) {
+    await post(base+'/cases/'+row.id,{...row,action:reviewed?'Resolve':'Reopen'});
+    await reload();tools.onChange?.();
+    const queue=reviewed?'Reviewed':'Inbox';
+    msg.replaceChildren(document.createTextNode(row.subject+' · '+(reviewed?'Marked reviewed. ':'Reopened. ')),
+      button('Open '+queue,()=>{tab=queue;search.value='';channel='All sources';receiptsOnly=false;draw();}));
+  }
   function draw(){
     nav.replaceChildren();list.replaceChildren();
     const needsReply=r=>r.channel!=='Phone' && !r.routing_pending && !['Trash','Denied'].includes(r.state) && (
@@ -222,9 +229,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             review(current,kind);
           },true);
         }
-        if(kind==='Invoice receipt confirmation')quick('File in history','✓',async()=>{
-          await post(base+'/cases/'+r.id,{...r,action:'Resolve'});await reload();tools.onChange?.();
-        },true);
+        if(kind==='Invoice receipt confirmation')quick('Mark reviewed','✓',()=>setReviewState(r,true),true);
         if(r.reply_action==='Review requested installation dates' && !r.reply_id)
           quick('Draft scheduling reply','✉',()=>quickReply(r),true);
         if(!r.reply_action && r.channel!=='Phone' && (r.estimate_review==='site_visit' || ['Question','Document request','Job status inquiry','Schedule inquiry'].includes(identifiedKind(r))) && !r.reply_id)
@@ -250,15 +255,15 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           await post(base+'/cases/'+r.id,{...r,action:'Save review',assign_to_me:true});
           await reload();tools.onChange?.();
         }));
-        quick('Mark reviewed','✓',async()=>{
-          await post(base+'/cases/'+r.id,{...r,action:'Resolve'});await reload();tools.onChange?.();
-        },r.reply_action==='Schedule acknowledged');
+        if(kind!=='Invoice receipt confirmation')quick('Mark reviewed','✓',()=>setReviewState(r,true),r.reply_action==='Schedule acknowledged');
         if(!r.reply_id)more.append(quick('Trash','⌫',async()=>{
           if(confirm('Move this inquiry to Trash? You can restore it later.')){
             await post(base+'/cases/'+r.id+'/trash',{version:r.version});await reload();tools.onChange?.();
           }
         }));
         if(more.children.length===1)more.remove();
+      }else if(r.state==='Resolved'){
+        quick('Return to inbox','↶',()=>setReviewState(r,false));
       }else if(r.state==='Trash'){
         quick('Restore','↶',async()=>{await post(base+'/cases/'+r.id+'/trash',{version:r.version,restore:true});await reload();tools.onChange?.();});
       }

@@ -79,7 +79,7 @@ def test_only_sdc_office_admin_seeds_launch_drafts(tmp_path):
 
 
 def test_storefront_keeps_brand_share_art_and_real_workflow_examples():
-    html=(ROOT/'static'/'sdc_software.html').read_text()
+    html=(ROOT/'templates'/'atlas_public.html').read_text()
     assert 'property="og:image"' in html and '/static/atlas_hero_mountains.webp' in html
     assert 'id="atlas-demo-video"' in html
     assert '/static/atlas_real_extra_2.webp' not in html.split('</section>',1)[0]

@@ -16,6 +16,7 @@ window.PDSWeekPlanner = function(api, showWeek, nextWeek=true) {
     const flex=select('Flexible stops to hold',[[0,0],[1,1],[2,2]],2);
     const label=node('label','Hold for emergencies ');label.append(flex);
     const list=node('div'),message=node('p'),close=button('Close',()=>dialog.close());
+    list.className='pds-proposal-results';
     message.setAttribute('role','status');
     let current,choices=[],sequence=0,customHold=false;
     const save=button('Save reviewed schedule',async()=>{
@@ -36,8 +37,9 @@ window.PDSWeekPlanner = function(api, showWeek, nextWeek=true) {
         current=plan;flex.value=plan.flex_count;showWeek(plan.start);
         message.textContent=plan.rows.length?'Draft for '+dateLabel(plan.start)+' · travel and overrun allowance included.':'No additional visits fit this week.';
         const groups=new Map();
+        const calendar=node('div');calendar.className='pds-proposal-calendar';list.append(calendar);
         for(const d of plan.days){
-          const section=node('section');section.append(node('h4',dateLabel(d)));list.append(section);groups.set(d,section);
+          const section=node('section');section.append(node('h4',dateLabel(d)));calendar.append(section);groups.set(d,section);
           const busy=plan.staff.filter(p=>plan.reserved[d][p.id][1]);
           if(busy.length)section.append(node('small','Already booked · '+busy.map(p=>p.name+' ('+plan.reserved[d][p.id][1]+')').join(', ')));
         }
@@ -45,7 +47,7 @@ window.PDSWeekPlanner = function(api, showWeek, nextWeek=true) {
           const line=node('fieldset'),heading=node('legend'),include=node('input');
           include.type='checkbox';include.checked=true;include.setAttribute('aria-label','Include '+row.label);
           heading.append(include,' '+row.label);line.append(heading,node('small',[row.reason,row.hours+' hr on site','Proposed stop '+row.stop,row.area].filter(Boolean).join(' · ')));
-          if(row.scope)line.append(node('p',row.scope));
+          if(row.scope){const details=node('details');details.append(node('summary','Job scope'),node('p',row.scope));line.append(details);}
           const day=select('Visit date',plan.days.filter(d=>!row.other_dates.includes(d)).map(d=>[dateLabel(d),d]),row.day);
           const picker=node('div');line.append(day,picker);
           const selection={include,day,members:[],job:row.job};
@@ -66,6 +68,9 @@ window.PDSWeekPlanner = function(api, showWeek, nextWeek=true) {
           }
           crew(row.staff);day.onchange=()=>{groups.get(day.value).append(line);crew(selection.members.map(s=>s.value));};
           groups.get(row.day).append(line);choices.push(selection);
+        }
+        for (const section of groups.values()) {
+          if (!section.querySelector('fieldset')) section.append(node('small','No proposed visits'));
         }
         for(const [name,items] of [['Held on Dispatch / Sales Leads',plan.held],['Needs scheduling review',plan.unplaced]]){
           if(!items.length)continue;

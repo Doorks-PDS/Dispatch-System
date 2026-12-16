@@ -448,6 +448,57 @@ def save_atomic(path, rows):
             temporary.unlink(missing_ok=True)
 
 
+def classify_historical_spending(app):
+    """Apply the owner's December 2026 instruction once, preserving the historical source."""
+    import logging
+    from types import SimpleNamespace
+    from app.routers import workspaces
+    request = SimpleNamespace(app=app)
+    path, legacy_path, _ = paths(request)
+    marker = path.with_name('legacy-expense-classification-788.json')
+    with workspaces._lock:
+        if marker.exists() or not legacy_path.is_file():
+            return
+        current, legacy, _ = read_sources(request)
+        rows, _, _ = canonical_rows(current, legacy, sdc_payers.roster({}))
+        origins = {legacy_key(kind, row): row for kind in ('expenses', 'purchases')
+                   for row in legacy.get(kind, []) if isinstance(row, dict)}
+        if not origins and not any(row.get('legacy_key') for row in rows):
+            return
+        indexed = {row.get('id'): row for row in current if isinstance(row, dict)}
+        changed = 0
+        for row in rows:
+            key = row.get('legacy_key')
+            if (not key or row['conflict'] or row['duplicate_record_ids'] or not row['editable']
+                    or not row['date'] or row['date'] > '2026-12-15' or row['amount'] is None):
+                continue
+            if row['person_id'] not in ('unassigned', 'sdc:jason-brewster') or row['expense_scope'] == 'personal':
+                continue
+            if row['person_id'] == 'sdc:jason-brewster' and row['expense_scope'] == 'business':
+                continue
+            record = indexed.get(row['record_id']) if row['source'] == 'workspace' else origins.get(key)
+            if (not record or record.get('atlas_ticket_id') or record.get('document_line_id')
+                    or record.get('category_reviewed_at') or record.get('classification_reviewed_at')
+                    or record.get('person_name') and row['person_id'] == 'unassigned'
+                    or record.get('person_id') not in (None, '', 'unassigned', 'sdc:jason-brewster')):
+                continue
+            now = datetime.now(timezone.utc).isoformat()
+            if row['source'] == 'legacy':
+                record = dict(record, id=uuid.uuid4().hex, legacy_saddleback_key=key,
+                              legacy_saddleback_id=text(record.get('id')), legacy_record_type=row['source_collection'],
+                              source='historical_saddleback', migrated_at=now)
+                current.append(record)
+            record['legacy_classification_788'] = {k: record.get(k) for k in ('person_id','person_name','expense_scope')}
+            record.update(person_id='sdc:jason-brewster', person_name='Jason Brewster',
+                          expense_scope='business', classification_reviewed_at=now)
+            changed += 1
+        if changed:
+            save_atomic(path, current)
+        total_classified = sum(isinstance(r, dict) and 'legacy_classification_788' in r for r in current)
+        save_atomic(marker, {'classified': total_classified, 'completed_at': datetime.now(timezone.utc).isoformat()})
+        logging.getLogger('uvicorn.error').info('SDC historical expense classification completed: %d records', total_classified)
+
+
 def save_expense(request, payload, record_id=None, *, atlas_ticket_id=None):
     guard(request)
     return _write_expense(request,payload,record_id,atlas_ticket_id,request.state.auth_user)

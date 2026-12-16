@@ -16,3 +16,80 @@
 
 .ops-layout-host>.ops-nav-hidden,.ops-nav-pages:empty{display:none!important}
 .ops-nav-pages:not(:empty){display:grid;gap:.35rem;margin-top:.35rem}
+
+.pds-week-proposal[open] {
+  width:min(1420px,96vw);
+  max-width:96vw;
+  max-height:92dvh;
+  overflow:auto;
+  box-sizing:border-box;
+}
+.pds-proposal-calendar {
+  display:grid;
+  grid-auto-columns:minmax(206px,1fr);
+  grid-auto-flow:column;
+  gap:10px;
+  overflow-x:auto;
+  overscroll-behavior-x:contain;
+  padding-bottom:10px;
+  align-items:start;
+}
+.pds-proposal-calendar>section {
+  min-width:0;
+  background:#f4f7f5;
+  border-radius:12px;
+  padding:8px;
+}
+.pds-proposal-calendar fieldset {
+  min-width:0;
+  margin:10px 0;
+  background:white;
+  border:1px solid #d2dfd8;
+  border-radius:9px;
+}
+.pds-proposal-calendar select {
+  max-width:100%;
+}
+.pds-week-scroll {
+  overflow-x:auto;
+  overscroll-behavior-x:contain;
+  max-width:100%;
+  min-width:0;
+  padding-bottom:8px;
+}
+.pds-week-shell,.pds-week-shell>div,.pds-personal-schedule,.pds-todo-shell {
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+}
+.pds-week-shell,.pds-todo-shell {
+  grid-template-columns:minmax(0,1fr);
+}
+.pds-draft-toolbar {
+  gap:20px;
+  flex-wrap:wrap;
+  margin-bottom:18px;
+}
+.pds-todo-shell .pds-draft-toolbar .btn,.pds-todo-shell .pds-day-reminders .btn,#workspaceActions .btn.pds-work-shortcut {
+  background:#e4f2e9;
+  border:1px solid #a5c9af;
+  color:#235638;
+}
+.pds-week-scroll:focus-visible {
+  outline:2px solid #47745d;
+}
+#pdsWorkShortcuts [data-work-shortcut] {
+  background:#e3f0e8;
+  border:1px solid #b0d0bd;
+  color:#245339;
+}
+.pds-recommendation-note {
+  background:#fff2d6;
+  color:#65460f;
+  padding:.4rem .65rem;
+  border-radius:7px;
+  max-width:32rem;
+}
+.pds-recommendation-note summary {
+  cursor:pointer;
+}

@@ -5,6 +5,7 @@ from functools import lru_cache
 from heapq import merge
 
 from app.services import pds_service_history as history
+from app.services.pds_document_brief import recommendation_text
 from app.services.pds_visit_slot import scheduled_visits
 from app.services.pds_quote_followup import invoice_owner, pending_documents, review_documents
 
@@ -117,8 +118,14 @@ def review_jobs(request, groups):
                     settled = settled - {"estimate"}
                 kinds = tuple(k for k in kinds if k not in settled)
             if kinds:
+                notes = [job.get("recommendations")]
+                for form in job.get("completion_forms") or []:
+                    if isinstance(form, dict):
+                        notes.extend([form.get("recommendations"), form.get("additional_recommendations")])
+                findings = list(dict.fromkeys(note.strip() for note in notes if isinstance(note, str)
+                                              and recommendation_text(note.strip()) not in ("", "None")))
                 rows.append({**{k:job[k] for k in keys if k in job}, "invoice_assigned_to":invoice_owner(job),
-                             "review_documents":kinds, "pending_documents":tuple(k for k in pending_documents(job) if k in kinds)})
+                             "followup_recommendations":findings, "review_documents":kinds, "pending_documents":tuple(k for k in pending_documents(job) if k in kinds)})
     return rows
 
 

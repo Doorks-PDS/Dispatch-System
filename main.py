@@ -225,6 +225,8 @@ app.state.timeoff_store = TimeOffStore(PROJECT_ROOT)
 app.state.users_store = UsersStore(PROJECT_ROOT)
 app.state.address_store = AddressStore(PROJECT_ROOT)
 app.state.saddleback_store = SaddlebackStore(PROJECT_ROOT)
+from app.services.sdc_spending import classify_historical_spending
+app.router.add_event_handler("startup", lambda: classify_historical_spending(app))
 app.state.shared_settings_store = SharedSettingsStore(PROJECT_ROOT)
 app.state.document_approvals_store = DocumentApprovalsStore(PROJECT_ROOT)
 app.state.door_logs_store = DoorLogsStore(PROJECT_ROOT)

@@ -12,7 +12,9 @@ def test_atlas_redesign_video_and_inquiry_are_connected(tmp_path):
     main.app.state.data_dir = tmp_path
     try:
         with TestClient(main.app) as client:
-            page = client.get('/software')
+            home = client.get('/software')
+            assert '/software/custom' in home.text and '/software/learning' in home.text
+            page = client.get('/software/custom')
             assert page.status_code == 200
             assert 'Software built' in page.text and 'Bring the records you already have.' in page.text
             assert 'id="atlas-real-stage"' in page.text
@@ -22,7 +24,7 @@ def test_atlas_redesign_video_and_inquiry_are_connected(tmp_path):
             assert '/static/atlas_real_team.webp' in page.text
             assert 'id="atlas-moses-workflows"' in page.text
             assert 'id="atlas-butler-briefing"' in page.text
-            assert 'data-endpoint="/api/software/inquiries"' in page.text
+            assert 'data-endpoint="/api/software/inquiries"' in client.get('/software/contact').text
             script = client.get('/static/atlas_storefront_612.js')
             assert script.status_code == 200
             assert 'fetch(form.dataset.endpoint' in script.text

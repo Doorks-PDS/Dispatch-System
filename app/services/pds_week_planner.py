@@ -25,6 +25,10 @@ def requirements(job, pref):
     size = max(1, int(pref['crew_size']))
     if re.search(r'\b(?:two techs?|2 techs?|two technicians|crew|roll[ -]?up|grill(?:e)? gate)\b',scope+' '+labor,re.I):
         size = max(2,size)
+    headcount = re.search(r'\b([2-9]|two|three|four)\s*[- ]?\s*(?:person|tech(?:nician)?s?|people|man)\b',scope+' '+labor,re.I)
+    if headcount:
+        count=headcount[1].lower()
+        size=max(size,int(count) if count.isdigit() else {'two':2,'three':3,'four':4}[count])
     source = hint if hint else scope
     match = re.search(r'(?<![\d.])(\d+(?:\.\d+)?)\s*(?:[-–]\s*(\d+(?:\.\d+)?))?\s*(hours?|hrs?|h|min(?:ute)?s?)\b',source,re.I)
     full_day = re.search(r'full[ -]day|all day',scope+' '+labor,re.I)
@@ -33,11 +37,22 @@ def requirements(job, pref):
     elif re.fullmatch(r'\d+(?:\.\d+)?',hint.strip()):
         duration=float(hint)
     else:
-        duration=8 if full_day else 4 if size>1 else 1 if job.get('kind')=='sales_lead' else 2
-    headcount = re.search(r'\b([2-9]|two|three|four)\s*[- ]?\s*(?:person|tech(?:nician)?s?|people|man)\b',scope+' '+labor,re.I)
-    if headcount:
-        count=headcount[1].lower()
-        size=max(size,int(count) if count.isdigit() else {'two':2,'three':3,'four':4}[count])
+        if full_day:
+            duration = 8
+        elif re.search(r'\bhalf[ -]day\b', scope, re.I):
+            duration = 4
+        elif job.get('kind') == 'sales_lead':
+            duration = 1
+        elif re.search(r'\b(?:replace|install)\b', scope, re.I) and re.search(r'\b(?:door and frame|pair of doors|double doors|roll[ -]?up)\b', scope, re.I):
+            duration = 5
+        elif size > 1:
+            duration = 4
+        elif re.search(r'\b(?:inspect(?:ion)?|troubleshoot(?:ing)?|diagnos(?:e|tic)|site survey|adjust(?:ment)?)\b', scope, re.I):
+            duration = 1
+        elif re.search(r'\b(?:closer|hinges?|panic device)\b', scope, re.I):
+            duration = 1.5
+        else:
+            duration = 2
     if job.get('_quoted_labor'):
         quote_size,quote_hours=job['_quoted_labor']
         return max(size,quote_size),max(.5,quote_hours),'Linked estimate labor',scope
@@ -121,6 +136,7 @@ def propose(jobs, people, prefs, profiles, days, away, flex_count=2, rules=None)
     hold={v[0]['id'] for v in flexible[:min(flex_count,max(0,len(pending)-2))]}
     held=[]
     totals={p['id']:sum(baseline[d][p['id']][0] for d in days) for p in people}
+    lead_visits = {uid: int(hours > 0) for uid, hours in totals.items()}
     for job,pref,size,hours,reason,scope in sorted(pending,key=lambda v:(not urgent(v[0]),-v[2] if rules['large_first'] else 0,-v[3] if rules['large_first'] else 0,str(v[0].get('created_at') or ''),v[0]['id'])):
         label=' · '.join(filter(None,[job.get('job_number'),job.get('customer')])) or 'Open ticket'
         if job['id'] in hold:
@@ -152,12 +168,17 @@ def propose(jobs, people, prefs, profiles, days, away, flex_count=2, rules=None)
             leads=[uid for uid in available if (crew.may_lead(profile(uid)) if size>1 else profile(uid).get('crew_preference')!='partner_required')]
             if not leads:continue
             def lead_rank(uid):
-                return (size>1 and profile(uid).get('can_lead_crew') is not True, *merit(uid)[:3],
-                        size>1 and profile(uid).get('crew_preference')=='solo_preferred', *merit(uid)[3:])
+                priority, skill, *remaining = merit(uid)
+                return (priority, size > 1 and uid not in mentors, skill,
+                        lead_visits[uid] > 0, totals[uid],
+                        size > 1 and profile(uid).get('crew_preference') == 'solo_preferred',
+                        *remaining)
             lead=min(leads,key=lead_rank)
             def partner_rank(uid):
-                return (profile(lead).get('partner_id')!=uid and profile(uid).get('partner_id')!=lead,
-                        profile(uid).get('crew_preference')!='partner_required',*merit(uid))
+                priority, skill, *remaining = merit(uid)
+                return (priority, totals[uid] > 0, skill,
+                        profile(lead).get('partner_id') != uid and profile(uid).get('partner_id') != lead,
+                        totals[uid], profile(uid).get('crew_preference') != 'partner_required', *remaining)
             if size>1 and lead not in mentors and sum(profile(uid).get('crew_preference')!='partner_required' for uid in available)<size:
                 qualified=[uid for uid in leads if uid in mentors]
                 if not qualified:continue
@@ -170,6 +191,7 @@ def propose(jobs, people, prefs, profiles, days, away, flex_count=2, rules=None)
                 if trainee:ids.append(trainee)
             order=max(last_stop[day,uid] for uid in ids)+1
             reserve(day,ids,hours,area,order)
+            lead_visits[lead] += 1
             for uid in ids:totals[uid]+=occupied(hours,rules)
             rows.append(dict(job=job['id'],scope=scope[:300],updated=job.get('updated_at',''),label=label,
                              day=day,staff=ids,hours=hours,area=area,stop=order,minimum_staff=size,other_dates=sorted(d for d in days if d in other_dates or (weekdays and date.fromisoformat(d).strftime('%A').lower() not in weekdays)),reason=reason))

@@ -14,7 +14,7 @@ def req(tmp, role='office_admin'):
 
 
 def test_compact_tour_and_accessibility():
-    html=(ROOT/'static/sdc_software.html').read_text()
+    html=(ROOT/'templates/atlas_public.html').read_text()
     assert 'id="atlas-real-stage"' in html
     assert html.count('data-real-slide=')==5
     assert html.count('id="atlas-real-prev"')==1
