@@ -11,8 +11,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.routers.workspaces import guard
-from app.services.atlas_training_host import REG, WORKBOOK, actor_from_session, create_member, host, install, issue_session, token_hash
+from app.services.atlas_training_host import REG, WORKBOOK, actor_from_session, create_member, host, import_payload, install, installed_edition, issue_session, token_hash
 from app.services.atlas_training_policy import LearningError, learner_payload, need
+from app.services.atlas_training_i18n import allowed_locale, localized_catalog, localized_course
 
 router = APIRouter()
 API = '/api/atlas-learning'
@@ -105,10 +106,15 @@ def learning():
     return FileResponse(STATIC/'index.html',headers={'Cache-Control':'no-cache','Referrer-Policy':'no-referrer'})
 
 
+@router.get('/learning/course/{course_id}')
+def localized_player(course_id:str):
+    need(any(c['id']==course_id for c in REG['courses']),'not_found','Unknown course')
+    return FileResponse(STATIC/'course.i18n.html',headers={'Cache-Control':'no-cache','Referrer-Policy':'no-referrer'})
+
+
 @router.get(API+'/catalog')
-def catalog():
-    return {'mode':mode(),'courses':[{k:c[k] for k in ('id','title','shortDescription','durationLabel','level')}
-                                    for c in REG['courses']],
+def catalog(r:Request,locale:str='en'):
+    return {'mode':mode(),'contentEdition':installed_edition(getattr(r.app.state,'data_dir',None)),'locale':allowed_locale(REG,locale),'locales':REG['locales'],'courses':localized_catalog(REG,locale),
             'products':[{k:p[k] for k in ('id','name','courseIds','priceCents')} for p in REG['products']
                         if p.get('salesChannel')!='inquiry']}
 
@@ -217,12 +223,13 @@ def invite(r:Request,order_id:str):
 
 
 @router.get(API+'/courses/{course_id}')
-def course(r:Request,course_id:str):
-    svc,courses,*_=ctx(r)
+def course(r:Request,course_id:str,locale:str='en'):
+    svc,courses,_,edition=ctx(r)
     actor=ident(r,svc)
     svc.access(actor,course_id)
-    c=courses[course_id]
-    return private({'course':learner_payload(c),'progress':svc.progress(actor,course_id,c['version'])})
+    selected=allowed_locale(REG,locale)
+    c=localized_course(REG,edition,courses[course_id],selected)
+    return private({'locale':selected,'course':learner_payload(c),'progress':svc.progress(actor,course_id,c['version'])})
 
 
 @router.post(API+'/courses/{course_id}/modules/{module_id}')
@@ -256,9 +263,9 @@ def workbook(r:Request,course_id:str):
 async def admin_import(r:Request, archive:UploadFile):
     guard(r,'sdc','software_leads')
     local_write(r)
-    data=await archive.read(8_000_001)
-    need(len(data)<=8_000_000,'input','Course package exceeds the upload limit')
-    install(Path(r.app.state.data_dir)/'atlas_training',data)
+    data=await archive.read(16_000_001)
+    need(len(data)<=16_000_000,'input','Choose the smaller private import ZIP inside the course handoff')
+    install(Path(r.app.state.data_dir)/'atlas_training',import_payload(data))
     host.cache_clear()
     service,courses,_,_=ctx(r)
     return private({'installed':len(courses),'version':service.catalog['version']})

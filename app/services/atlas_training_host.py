@@ -20,6 +20,22 @@ def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def import_payload(upload):
+    """Accept the protected import ZIP or the complete Learning handoff from the course author."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(upload)) as archive:
+            inner = [info for info in archive.infolist()
+                     if info.filename.split('/')[-1] == 'Atlas_Multilingual_Private_Import.zip']
+            if inner:
+                need(len(inner) == 1 and inner[0].file_size <= 8_000_000,
+                     'input', 'Choose the verified Atlas private import ZIP')
+                return archive.read(inner[0])
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+        raise LearningError('input', 'Choose an Atlas Learning release ZIP') from exc
+    need(len(upload) <= 8_000_000, 'input', 'Choose the private import inside the course handoff')
+    return upload
+
+
 def install(root, data):
     """Write a verified release into a versioned private directory on the persistent disk."""
     import tempfile
@@ -51,15 +67,34 @@ def install(root, data):
     return target
 
 
+def installed_edition(data_dir):
+    if not data_dir:
+        return None
+    editions = Path(data_dir) / 'atlas_training' / 'editions'
+    # Import verifies every file before atomically publishing the edition directory.
+    for version in (REG['version'], '1.0.0-rc2'):
+        if (editions / version).is_dir():
+            return version
+    return None
+
+
 @lru_cache(maxsize=8)
 def host(data_dir, mode):
     need(mode in ('test','live'), 'configuration', 'Unknown checkout environment')
     root = Path(data_dir) / 'atlas_training'
     edition = root / 'editions' / REG['version']
-    need(edition.is_dir(),'configuration','The course edition is awaiting installation')
+    if not edition.is_dir():
+        # The prior English edition remains available during a rolling content installation.
+        previous = root / 'editions' / '1.0.0-rc2'
+        english = ['content/' + c['id'].lower() + '.json' for c in REG['courses']] + [WORKBOOK]
+        need(all((previous/name).is_file() and hashlib.sha256((previous/name).read_bytes()).hexdigest()
+                 == REG['privateFiles'].get(name) for name in english),
+             'configuration', 'The course edition is awaiting installation')
+        edition = previous
     courses = {c['id']: json.loads((edition / 'content' / (c['id'].lower()+'.json')).read_bytes())
                for c in REG['courses']}
     catalog = json.loads(REGISTRY.read_text())
+    catalog['version'] = edition.name
     catalog['checkoutEnabled'] = True
     for row in catalog['courses'] + catalog['products']:
         row['status'] = 'published'

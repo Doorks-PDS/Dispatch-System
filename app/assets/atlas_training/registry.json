@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-rc2",
+  "version": "1.1.0-i18n1",
   "currency": "USD",
   "licenseMonths": 12,
   "checkoutEnabled": false,
@@ -13,7 +13,7 @@
       "shortDescription": "Start with a clear task, build a useful prompt and check the result.",
       "category": "Foundations",
       "level": "Beginner",
-      "durationLabel": "About 60\u201385 minutes",
+      "durationLabel": "About 60–85 minutes",
       "status": "review_ready",
       "moduleIds": [
         "a1",
@@ -100,7 +100,7 @@
       "shortDescription": "Make sound decisions about evidence, privacy, fairness and human oversight.",
       "category": "Foundations",
       "level": "Beginner",
-      "durationLabel": "About 55\u201370 minutes",
+      "durationLabel": "About 55–70 minutes",
       "status": "review_ready",
       "moduleIds": [
         "ra1",
@@ -170,7 +170,7 @@
       "shortDescription": "Turn everyday records into useful emails, drafts, handoffs and templates.",
       "category": "Business practice",
       "level": "Applied",
-      "durationLabel": "About 50\u201370 minutes",
+      "durationLabel": "About 50–70 minutes",
       "status": "review_ready",
       "moduleIds": [
         "b1",
@@ -240,7 +240,7 @@
       "shortDescription": "Evaluate research, files, numbers and recommendations before relying on them.",
       "category": "Business practice",
       "level": "Applied",
-      "durationLabel": "About 50\u201365 minutes",
+      "durationLabel": "About 50–65 minutes",
       "status": "review_ready",
       "moduleIds": [
         "d1",
@@ -310,7 +310,7 @@
       "shortDescription": "Recognize data exposure, untrusted instructions and convincing impersonation.",
       "category": "Safe operations",
       "level": "Applied",
-      "durationLabel": "About 50\u201370 minutes",
+      "durationLabel": "About 50–70 minutes",
       "status": "review_ready",
       "moduleIds": [
         "s1",
@@ -350,7 +350,7 @@
         },
         {
           "title": "Recognize instructions hidden in outside content",
-          "summary": "Keep a document\u2019s contents from becoming authority to change the task or take an action.",
+          "summary": "Keep a document’s contents from becoming authority to change the task or take an action.",
           "minutesPlanned": 8
         },
         {
@@ -380,7 +380,7 @@
       "shortDescription": "Design a bounded workflow with approvals, tests, exceptions and monitoring.",
       "category": "Safe operations",
       "level": "Applied",
-      "durationLabel": "About 50\u201375 minutes",
+      "durationLabel": "About 50–75 minutes",
       "status": "review_ready",
       "moduleIds": [
         "w1",
@@ -450,7 +450,7 @@
       "shortDescription": "Apply responsible AI principles to defense and logistics work.",
       "category": "Government edition",
       "level": "Foundational",
-      "durationLabel": "About 55\u201380 minutes",
+      "durationLabel": "About 55–80 minutes",
       "status": "review_ready",
       "moduleIds": [
         "r1",
@@ -660,6 +660,1259 @@
     "content/ai203.json": "0d2c9d9e3241aeaf27f90933298a9b3a42c1621697da6b256d7f855fcf0f8fc9",
     "content/ai301.json": "3c1331b1769756f9c2e5a92d0a19962d6146722b2c54f439465d01bfb16f75af",
     "content/rsi.json": "3c04690e2e553abd661699d4baeb8d8e1fc08c657945152b82f3e2cdc4dd4697",
+    "locales/es/ai101.json": "d5fe82a78364c2ac5bf2a42caaa36b38d77aa40c92a71e7ac558c8a5cdca76fe",
+    "locales/es/rai101.json": "1da8b1ae6cc3aa5ac2b7bf84e3c40eae49aa5147575f1d006c7e64a85375ad23",
+    "locales/es/ai201.json": "e627ff2613722d8d926bed9b4cb0d0a264453d2bb6403e4150a7eea9c993cea6",
+    "locales/es/ai202.json": "0444d652167cc4b12c989ad2fa00d0cddb7a37c8d8ac85b99184bc7040b87a1a",
+    "locales/es/ai203.json": "ecb2f58002e015ac2ce21c0ab512c91d743bea046bec6fb7a0269e999355f600",
+    "locales/es/ai301.json": "4232e09beadb1c1b2738aff3fdb461d521a5d21a0220117913b58d6d9ce1b94a",
+    "locales/es/rsi.json": "604eb787160428d8adfeeacbd589935d46f8a1b3880112707a443c8183457a3c",
+    "locales/fr/ai101.json": "f21f47220bbd2f8ce8ddd617188404f1f4c2f5dd70910440e4253b7c6036d669",
+    "locales/fr/rai101.json": "64b32a6b2f8502261188612a2ad44d4aa69428cf2c5527ea3f1689bdabdd1a11",
+    "locales/fr/ai201.json": "164d695b2051696345b32a849e25c677a72f33203d7baf29b2b110d62aa0dc38",
+    "locales/fr/ai202.json": "3bfddfbec362d3c30ad5a2ed5f9d5460f4b61ce9dc0abfdd80ad0e3ee424d489",
+    "locales/fr/ai203.json": "9f49a3eca8b4780bafce8222cc758285507db5f68a60878aa54dfb35a9fc9708",
+    "locales/fr/ai301.json": "afc6fc9d366e2aa54d6b1515b851e0c99a54c4f8144ea70b88dff5d6730f05b1",
+    "locales/fr/rsi.json": "b9014b7743d36bd5706c9ad97c2cb3925ea88545d5c571c1767cf650b0e17e7a",
+    "locales/pt-BR/ai101.json": "d54e1061fe9d824017fb7b079b66c7ca2059f74046d0b3d0b82f6be6ef9d6971",
+    "locales/pt-BR/rai101.json": "780ae9d92ba0922d298055960b66e90bc9f4d7dd8634a50edba82d36b5babad5",
+    "locales/pt-BR/ai201.json": "ef584e2ef85ef57e0edda6da0d2c7d6aa060a96f8ec9e260021de6ebd6ecc949",
+    "locales/pt-BR/ai202.json": "32ae853e193c238a9e966379aa4a39ce5f12e74be2f3189e05d7df55f260ef7a",
+    "locales/pt-BR/ai203.json": "ec5618897f26c807c5d6f065697498addb2eb711c1e9927acd725fcd8a36a242",
+    "locales/pt-BR/ai301.json": "7fe494e2a172d55b5c50e1c46fc24a7bc75ce4e100c7bc8f58a774eb723a781f",
+    "locales/pt-BR/rsi.json": "9b483c7d3cface2f5732ece56eb27da83ecd5503979807459aa1daacdd25324b",
+    "locales/zh-Hans/ai101.json": "26c5993ff148e990ddfb310d5853ffcae3918ba98399ed770970cfa66c9cbe31",
+    "locales/zh-Hans/rai101.json": "55a7da7790f378b04c20a496ec8a279438a393eea01a0f96fa7d7b3dbf2a908a",
+    "locales/zh-Hans/ai201.json": "6ecc7e4075c6517cc1eda35a6fe73fe1e9199ea9739eb3bfb3e57675a208b521",
+    "locales/zh-Hans/ai202.json": "0b67f17fc5a3bd4672559cc09b3990b1682b5283cf6c59298575c1ac7066efbd",
+    "locales/zh-Hans/ai203.json": "3ce59dfb44123c6117ec3bdc265b9bf47eafa603c3dcfdac5909985b82816acd",
+    "locales/zh-Hans/ai301.json": "082ad9a8e8b676d36ffe670638f514ea2f8f284863d83754c438575bbca2fe89",
+    "locales/zh-Hans/rsi.json": "cdd744778e867bf18d949c4afd54ea09c1963805ffac9e001bdf83564327d731",
+    "locales/zh-Hant/ai101.json": "7cc63f7a57e12f6de06f24c3a69d46e51567c7f174b9d465f41f2f14d7c5d63e",
+    "locales/zh-Hant/rai101.json": "1aa4a9fc829bc8d7c5d7dd57f99608948feb49d1c4daa269b139220e4abcc36e",
+    "locales/zh-Hant/ai201.json": "23e36fd339ed965cafa999a3a4c6c1c1a710adba22f8983e4d1442458e870d0e",
+    "locales/zh-Hant/ai202.json": "fa59915555557a0d148e08195f309f5b8d466f3dab3a1037d1b16a41ca327c20",
+    "locales/zh-Hant/ai203.json": "49b0eaed1c4f618dc2505c0d11e7e7e5b1d58bc409686e011609584a3d306902",
+    "locales/zh-Hant/ai301.json": "5ae99c95a5896d0123f44704b498ca761b6b5a26edefce92b4e84177aa999fa4",
+    "locales/zh-Hant/rsi.json": "59b049b73bf8ac4ff294d3c7df71009555797f0feec808231a0ac13048566c59",
+    "locales/ja/ai101.json": "040e0b46f508243afc28ddee826f14d7a3f6ec4617d2787b8c7e20ba674786b2",
+    "locales/ja/rai101.json": "ace4730f179b4a2eb3ab2e7974357e2082f04e7bd923dd306076f6916fb69f7a",
+    "locales/ja/ai201.json": "9a39cf8a9df7238392584dea2033f1f6bc327e04949282944f99058f34893be0",
+    "locales/ja/ai202.json": "ba4e9b7e312c00208d1b33366ad964d7f8fcb0f5171e39a402812d7c956d9e4f",
+    "locales/ja/ai203.json": "b23e18833977a73c9d1c9b8a48a88c75a7e4d0aded64b44f7be57c0a695b8cfc",
+    "locales/ja/ai301.json": "1e0cc883498df7f5bd9bb7e6e50ab07cd542081f5fdbcbe0a0beb35952010a98",
+    "locales/ja/rsi.json": "53dad1903b6a7933baa6735e050b8216c753deee796d5f18f94ce6560f2d3196",
+    "locales/ko/ai101.json": "6947821d5be75b0a13d470269101f685a83342f2e1ad6871f458ea6caf37c08b",
+    "locales/ko/rai101.json": "6ed95f8d8aa22f984eafa8cd32e9c39b7d0abdf91e1f8bb86a17b03d2cca2b32",
+    "locales/ko/ai201.json": "54915b90519765a7b1dc1e496535266822c8224af155ba40d45ff6884cab5c69",
+    "locales/ko/ai202.json": "e788eca8d952e8c13d7f255ca27dbc6bd39bb51430d5f4b6fa0c10a14c379965",
+    "locales/ko/ai203.json": "d3a63b7a1c7055ce6169167aed7aeaf6927b5850622ca92dd517823831febba6",
+    "locales/ko/ai301.json": "ee9633476e0abd43af24e8f85bb6526180aefee5afbf79b7442d37ec4f12cd42",
+    "locales/ko/rsi.json": "abcfe226f32bb6d392a7af6ee6af8bdd5dba2cae60c46f220e8d993e093ac199",
+    "locales/hi/ai101.json": "9dfefd18c3aa86557fabfea41334ac1e7df989def0ce056faf7f21c50e046a9c",
+    "locales/hi/rai101.json": "48f6e61f1d8dbcd8234feb431565fcae508ce424e38222e78693945a05183068",
+    "locales/hi/ai201.json": "af93aafa7bba8010c7f1241ac057f87b589d9a8b1f9570151a0376d56220e331",
+    "locales/hi/ai202.json": "5e88022e1bd927c65763d22e3a6231b01f291f14d7b4c9a0a27881b7deebf432",
+    "locales/hi/ai203.json": "ea1f6a44f4764d64e6b4f20f9cfa6bce58f38b1c2b210a1759a71f78a55ed0e1",
+    "locales/hi/ai301.json": "f4e3f957cd94101ba6d0cb31da85991c14162a8c28a38259ac0efbbe578feb26",
+    "locales/hi/rsi.json": "0a653fb25559ea8e1f4d0a8a47c0e8744e96e73a530bf73b12c86d269d28df84",
+    "locales/id/ai101.json": "7abdf07c8887d75b791a3ee93ed5c370d9c0ecc4c6e6bb07f8e41775f1c3c727",
+    "locales/id/rai101.json": "69606e3eedfeb175109f218fa57918e620c7c3502573275719a4516dc9f3cd4f",
+    "locales/id/ai201.json": "b75e9803f008d2dc06911f83fda8f4b8dc504cef81e5867306f420be0d9855e1",
+    "locales/id/ai202.json": "b475122b367354f471fe0c1fdc1d273a47d5d785c71d6a1c3fe5aba4e4af202c",
+    "locales/id/ai203.json": "300761fe1c93117589047474ae4ebd1c65dd2e261f09a29d128cfe01243a5efa",
+    "locales/id/ai301.json": "53a171b19b44af7c6de2a4bcd7215d4ae22b084cf667d450da933a926e2be7c8",
+    "locales/id/rsi.json": "e05bd85b1ac3a62958bd5c18631271e3d5a183a8bad11ed6eb7a660197169820",
+    "locales/ar/ai101.json": "588a8790b7ef4ad8f77c69875192fe5d4fb89d9b9ee29532af2ae66ba17fbc35",
+    "locales/ar/rai101.json": "0dda41bfb5043524014755235bcad86dffb893d08489156057ea2f30fb0f1193",
+    "locales/ar/ai201.json": "c9cd78f6f96a113068602dc171fbe5e556b153b5eae61ce3978c022cdb643815",
+    "locales/ar/ai202.json": "9b17ee59a65c47552c89158e47f1e273bf4f2202db84c42dd4690e35147097a2",
+    "locales/ar/ai203.json": "13dfe0cd13b999af4f7e27980a41066cf37c5dde44ff5fb05da5b7ac21a87f40",
+    "locales/ar/ai301.json": "f87a86e00adf7d71c698f9bc52e93424f5cc3951498d5178fe06a0792b8ff0d7",
+    "locales/ar/rsi.json": "c66198d215e47efba3e592baf356f39c29a8d505df7f421a51b1fb9cce350458",
     "output/Atlas_Learning_Learner_Workbook_v1.pdf": "053c1744565a21a1f04bc5a0bb964443006b098f445357245baa02593b7100c5"
+  },
+  "locales": [
+    {
+      "id": "en",
+      "native": "English",
+      "direction": "ltr"
+    },
+    {
+      "id": "es",
+      "native": "Español",
+      "direction": "ltr"
+    },
+    {
+      "id": "fr",
+      "native": "Français",
+      "direction": "ltr"
+    },
+    {
+      "id": "pt-BR",
+      "native": "Português (Brasil)",
+      "direction": "ltr"
+    },
+    {
+      "id": "zh-Hans",
+      "native": "简体中文",
+      "direction": "ltr"
+    },
+    {
+      "id": "zh-Hant",
+      "native": "繁體中文",
+      "direction": "ltr"
+    },
+    {
+      "id": "ja",
+      "native": "日本語",
+      "direction": "ltr"
+    },
+    {
+      "id": "ko",
+      "native": "한국어",
+      "direction": "ltr"
+    },
+    {
+      "id": "hi",
+      "native": "हिन्दी",
+      "direction": "ltr"
+    },
+    {
+      "id": "id",
+      "native": "Bahasa Indonesia",
+      "direction": "ltr"
+    },
+    {
+      "id": "ar",
+      "native": "العربية",
+      "direction": "rtl"
+    }
+  ],
+  "localeFiles": {
+    "en": {
+      "AI101": "content/ai101.json",
+      "RAI101": "content/rai101.json",
+      "AI201": "content/ai201.json",
+      "AI202": "content/ai202.json",
+      "AI203": "content/ai203.json",
+      "AI301": "content/ai301.json",
+      "RSI": "content/rsi.json"
+    },
+    "es": {
+      "AI101": "locales/es/ai101.json",
+      "RAI101": "locales/es/rai101.json",
+      "AI201": "locales/es/ai201.json",
+      "AI202": "locales/es/ai202.json",
+      "AI203": "locales/es/ai203.json",
+      "AI301": "locales/es/ai301.json",
+      "RSI": "locales/es/rsi.json"
+    },
+    "fr": {
+      "AI101": "locales/fr/ai101.json",
+      "RAI101": "locales/fr/rai101.json",
+      "AI201": "locales/fr/ai201.json",
+      "AI202": "locales/fr/ai202.json",
+      "AI203": "locales/fr/ai203.json",
+      "AI301": "locales/fr/ai301.json",
+      "RSI": "locales/fr/rsi.json"
+    },
+    "pt-BR": {
+      "AI101": "locales/pt-BR/ai101.json",
+      "RAI101": "locales/pt-BR/rai101.json",
+      "AI201": "locales/pt-BR/ai201.json",
+      "AI202": "locales/pt-BR/ai202.json",
+      "AI203": "locales/pt-BR/ai203.json",
+      "AI301": "locales/pt-BR/ai301.json",
+      "RSI": "locales/pt-BR/rsi.json"
+    },
+    "zh-Hans": {
+      "AI101": "locales/zh-Hans/ai101.json",
+      "RAI101": "locales/zh-Hans/rai101.json",
+      "AI201": "locales/zh-Hans/ai201.json",
+      "AI202": "locales/zh-Hans/ai202.json",
+      "AI203": "locales/zh-Hans/ai203.json",
+      "AI301": "locales/zh-Hans/ai301.json",
+      "RSI": "locales/zh-Hans/rsi.json"
+    },
+    "zh-Hant": {
+      "AI101": "locales/zh-Hant/ai101.json",
+      "RAI101": "locales/zh-Hant/rai101.json",
+      "AI201": "locales/zh-Hant/ai201.json",
+      "AI202": "locales/zh-Hant/ai202.json",
+      "AI203": "locales/zh-Hant/ai203.json",
+      "AI301": "locales/zh-Hant/ai301.json",
+      "RSI": "locales/zh-Hant/rsi.json"
+    },
+    "ja": {
+      "AI101": "locales/ja/ai101.json",
+      "RAI101": "locales/ja/rai101.json",
+      "AI201": "locales/ja/ai201.json",
+      "AI202": "locales/ja/ai202.json",
+      "AI203": "locales/ja/ai203.json",
+      "AI301": "locales/ja/ai301.json",
+      "RSI": "locales/ja/rsi.json"
+    },
+    "ko": {
+      "AI101": "locales/ko/ai101.json",
+      "RAI101": "locales/ko/rai101.json",
+      "AI201": "locales/ko/ai201.json",
+      "AI202": "locales/ko/ai202.json",
+      "AI203": "locales/ko/ai203.json",
+      "AI301": "locales/ko/ai301.json",
+      "RSI": "locales/ko/rsi.json"
+    },
+    "hi": {
+      "AI101": "locales/hi/ai101.json",
+      "RAI101": "locales/hi/rai101.json",
+      "AI201": "locales/hi/ai201.json",
+      "AI202": "locales/hi/ai202.json",
+      "AI203": "locales/hi/ai203.json",
+      "AI301": "locales/hi/ai301.json",
+      "RSI": "locales/hi/rsi.json"
+    },
+    "id": {
+      "AI101": "locales/id/ai101.json",
+      "RAI101": "locales/id/rai101.json",
+      "AI201": "locales/id/ai201.json",
+      "AI202": "locales/id/ai202.json",
+      "AI203": "locales/id/ai203.json",
+      "AI301": "locales/id/ai301.json",
+      "RSI": "locales/id/rsi.json"
+    },
+    "ar": {
+      "AI101": "locales/ar/ai101.json",
+      "RAI101": "locales/ar/rai101.json",
+      "AI201": "locales/ar/ai201.json",
+      "AI202": "locales/ar/ai202.json",
+      "AI203": "locales/ar/ai203.json",
+      "AI301": "locales/ar/ai301.json",
+      "RSI": "locales/ar/rsi.json"
+    }
+  },
+  "localeCatalog": {
+    "en": {
+      "AI101": {
+        "title": "Practical AI: Prompts, Tools & Everyday Work",
+        "subtitle": "Turn an everyday request into useful work you can verify.",
+        "description": "An independent, self-paced course in practical AI. Build a clear prompt, choose an appropriate tool, check evidence and calculations, and design a workflow with a human approval step. Every work sample is fictional. No external AI account or subscription is needed to complete the course.",
+        "outcomes": [
+          "Choose an appropriate AI task and name the person who will review its result.",
+          "Write a concise prompt with a task, context, source material, constraints and output format.",
+          "Improve a draft without adding unsupported facts or commitments.",
+          "Select among drafting, search, file analysis, image creation and connected actions.",
+          "Check important claims, quantities, dates and sources before using an output.",
+          "Build a repeatable workflow that protects data and keeps consequential actions under human control."
+        ]
+      },
+      "RAI101": {
+        "title": "Responsible AI at Work",
+        "subtitle": "Good judgment, clear evidence and accountable decisions",
+        "description": "Learn how to choose appropriate AI tasks, protect information, verify claims, recognize uneven outcomes and keep meaningful human control. Work through a fictional service business’s decisions and finish with a practical pilot plan. No external AI account is required.",
+        "outcomes": [
+          "Define a permitted AI task and name the accountable owner.",
+          "Choose appropriate inputs and an authorized environment.",
+          "Distinguish supported claims from assumptions and proposals.",
+          "Recognize uneven errors and provide human correction.",
+          "Design meaningful review and tested stop controls.",
+          "Evaluate a small pilot using value, quality and risk evidence."
+        ]
+      },
+      "AI201": {
+        "title": "Everyday AI for Business",
+        "subtitle": "Turn everyday records into clear, useful work.",
+        "description": "Practice the office work that takes up a real day: writing customer updates, preparing document drafts, extracting action items, checking a small spreadsheet and building a reusable template. Each exercise starts with fictional source records and ends with a reviewable work product. No paid AI account or external software is needed.",
+        "outcomes": [
+          "Draft a clear business message that preserves facts, uncertainty and approved commitments.",
+          "Keep proposed work, completed work, internal notes and billing details distinct.",
+          "Turn meeting notes into an action register without inventing agreement or ownership.",
+          "Answer a customer question from a supplied policy and recognize an exception that needs a decision.",
+          "Check a small business table for duplicate rows, units and calculation errors.",
+          "Create a reusable work template with review criteria and a small set of test cases."
+        ]
+      },
+      "AI202": {
+        "title": "Research, Data & Decision Quality",
+        "subtitle": "Build answers that can be checked and decisions that can be explained.",
+        "description": "Learn a practical evidence workflow: define the question, find applicable sources, inspect files, verify calculations, compare options and write a decision brief. Work through fictional records with deliberate gaps and conflicts. No live AI account, spreadsheet subscription or real business data is required.",
+        "outcomes": [
+          "Turn an open-ended research request into a defined question and evidence plan.",
+          "Verify important claims against applicable sources, dates and supporting passages.",
+          "Recognize the limits of file extraction and retrieved document passages.",
+          "Check units, missing values, averages and percentages in a small dataset.",
+          "Compare options using common assumptions and visible unresolved requirements.",
+          "Prepare a concise decision brief that distinguishes facts, calculations, inferences and recommendations."
+        ]
+      },
+      "AI203": {
+        "title": "AI Security & Privacy at Work",
+        "subtitle": "Protect information, recognize manipulation and respond with a clear plan.",
+        "description": "Learn how to choose appropriate data, control access, recognize hostile instructions and impersonation, and respond when an AI-assisted task goes wrong. Work through fictional office cases that connect security decisions to everyday actions. No external AI account, confidential records or technical security background is required.",
+        "outcomes": [
+          "Choose the minimum authorized information needed for a task and explain the limits of redaction.",
+          "Check account, sharing and connector permissions before using an AI workspace.",
+          "Treat instructions inside outside content as untrusted and keep actions within approved boundaries.",
+          "Verify unusual requests through an independently established channel, including convincing voice or video requests.",
+          "Report a suspected exposure or unauthorized action with useful facts and appropriate containment.",
+          "Create a repeatable team routine for approved use, periodic review and incident practice."
+        ]
+      },
+      "AI301": {
+        "title": "Building Reliable AI Workflows",
+        "subtitle": "Turn a useful prompt into a repeatable process with evidence, review and recovery.",
+        "description": "Design a bounded workflow from intake to a reviewed result. Learn which steps should use AI, how to preserve source evidence, where permissions and approvals belong, how to test difficult cases, and how to handle failures. Build a complete pilot plan for a fictional service-request workflow without connecting live systems.",
+        "outcomes": [
+          "Map a business process and assign each step to a person, a deterministic rule or an AI task.",
+          "Define required inputs, output fields, source references and explicit handling for missing or conflicting information.",
+          "Design approvals that apply to the exact action, recipient and version being reviewed.",
+          "Create representative test cases and distinguish quality, safety and efficiency measures.",
+          "Specify exception handling, monitoring, retry limits and a practical fallback.",
+          "Assemble a bounded pilot with an accountable owner, clear acceptance criteria and a controlled change process."
+        ]
+      },
+      "RSI": {
+        "title": "Responsible AI / Super Intelligence Ethics",
+        "subtitle": "Evidence, accountability and control in defense work",
+        "description": "A self-paced course using fictional logistics, acquisition and administrative cases. Learn to connect the five responsible AI principles to decisions, evidence and safeguards across the system lifecycle. RSI follows the terminology in the DLA draft requirement. No live AI account or agency records are needed.",
+        "outcomes": [
+          "Distinguish a useful AI draft from an authorized mission decision.",
+          "Apply Responsible, Equitable, Traceable, Reliable and Governable to realistic work.",
+          "Identify the controls needed from requirements and data preparation through retirement.",
+          "Evaluate sources, error patterns and evidence before relying on an output.",
+          "Recognize sensitive-data exposure, hostile instructions and AI-assisted impersonation.",
+          "Choose when to review, limit, suspend or escalate an AI-supported activity."
+        ]
+      }
+    },
+    "es": {
+      "AI101": {
+        "title": "IA práctica: prompts, herramientas y trabajo cotidiano",
+        "subtitle": "Convierta una solicitud cotidiana en trabajo útil que pueda verificar.",
+        "description": "Un curso independiente de IA práctica que puede realizar a su ritmo. Aprenda a redactar un prompt claro, elegir la herramienta adecuada, comprobar pruebas y cálculos y diseñar un proceso con aprobación humana. Todos los ejemplos de trabajo son ficticios. No necesita una cuenta ni una suscripción externa de IA para completar el curso.",
+        "outcomes": [
+          "Elegir una tarea adecuada para la IA e identificar a la persona que revisará el resultado.",
+          "Redactar un prompt conciso con tarea, contexto, material de origen, restricciones y formato de salida.",
+          "Mejorar un borrador sin añadir hechos ni compromisos sin respaldo.",
+          "Elegir entre redacción, búsqueda, análisis de archivos, creación de imágenes y acciones conectadas.",
+          "Comprobar afirmaciones importantes, cantidades, fechas y fuentes antes de utilizar un resultado.",
+          "Crear un proceso repetible que proteja los datos y mantenga las acciones con consecuencias bajo control humano."
+        ]
+      },
+      "RAI101": {
+        "title": "IA responsable en el trabajo",
+        "subtitle": "Buen criterio, pruebas claras y decisiones con responsables definidos",
+        "description": "Aprenda a elegir tareas apropiadas para la IA, proteger la información, verificar afirmaciones, detectar resultados desiguales y mantener un control humano efectivo. Analice las decisiones de una empresa de servicios ficticia y termine con un plan práctico de prueba piloto. No necesita una cuenta externa de IA.",
+        "outcomes": [
+          "Definir una tarea permitida para la IA e identificar a la persona responsable.",
+          "Elegir datos de entrada adecuados y un entorno autorizado.",
+          "Distinguir las afirmaciones respaldadas de las suposiciones y las propuestas.",
+          "Reconocer errores desiguales y ofrecer una vía de corrección humana.",
+          "Diseñar una revisión efectiva y controles de detención comprobados.",
+          "Evaluar una prueba piloto pequeña con evidencias de valor, calidad y riesgo."
+        ]
+      },
+      "AI201": {
+        "title": "IA cotidiana para empresas",
+        "subtitle": "Convierta los registros cotidianos en trabajo claro y útil.",
+        "description": "Practique el trabajo de oficina que ocupa una jornada real: redactar actualizaciones para clientes, preparar borradores de documentos, extraer acciones, comprobar una hoja de cálculo pequeña y crear una plantilla reutilizable. Cada ejercicio empieza con registros ficticios de origen y termina con un trabajo que puede revisarse. No necesita una cuenta de IA de pago ni software externo.",
+        "outcomes": [
+          "Redactar un mensaje empresarial claro que conserve hechos, incertidumbre y compromisos aprobados.",
+          "Mantener separados el trabajo propuesto, el completado, las notas internas y los datos de facturación.",
+          "Convertir notas de reuniones en un registro de acciones sin inventar acuerdos ni responsables.",
+          "Responder a una pregunta de un cliente a partir de una política proporcionada y reconocer una excepción que requiere una decisión.",
+          "Comprobar duplicados, unidades y errores de cálculo en una tabla empresarial pequeña.",
+          "Crear una plantilla de trabajo reutilizable con criterios de revisión y un pequeño conjunto de casos de prueba."
+        ]
+      },
+      "AI202": {
+        "title": "Investigación, datos y calidad de las decisiones",
+        "subtitle": "Construya respuestas que puedan comprobarse y decisiones que puedan explicarse.",
+        "description": "Aprenda un proceso práctico basado en pruebas: definir la pregunta, encontrar fuentes aplicables, inspeccionar archivos, verificar cálculos, comparar opciones y redactar una nota de decisión. Trabaje con registros ficticios que contienen carencias y conflictos deliberados. No necesita una cuenta activa de IA, una suscripción a hojas de cálculo ni datos empresariales reales.",
+        "outcomes": [
+          "Convertir una solicitud abierta de investigación en una pregunta definida y un plan de pruebas.",
+          "Verificar las afirmaciones importantes frente a fuentes aplicables, fechas y pasajes de respaldo.",
+          "Reconocer los límites de la extracción de archivos y de los pasajes recuperados de documentos.",
+          "Comprobar unidades, valores ausentes, medias y porcentajes en un conjunto pequeño de datos.",
+          "Comparar opciones con supuestos comunes y requisitos pendientes visibles.",
+          "Preparar una nota de decisión concisa que distinga hechos, cálculos, inferencias y recomendaciones."
+        ]
+      },
+      "AI203": {
+        "title": "Seguridad y privacidad de la IA en el trabajo",
+        "subtitle": "Proteja la información, reconozca la manipulación y responda con un plan claro.",
+        "description": "Aprenda a elegir datos apropiados, controlar accesos, reconocer instrucciones hostiles y suplantaciones y responder cuando una tarea asistida por IA sale mal. Analice casos ficticios de oficina que conectan decisiones de seguridad con acciones cotidianas. No necesita una cuenta externa de IA, registros confidenciales ni formación técnica previa en seguridad.",
+        "outcomes": [
+          "Elegir la mínima información autorizada necesaria para una tarea y explicar los límites de ocultar datos.",
+          "Comprobar permisos de cuenta, uso compartido y conectores antes de usar un espacio de IA.",
+          "Tratar las instrucciones dentro de contenido externo como no confiables y mantener las acciones dentro de límites aprobados.",
+          "Verificar solicitudes inusuales mediante un canal establecido de forma independiente, incluidas solicitudes convincentes por voz o video.",
+          "Informar de una posible exposición o acción no autorizada aportando hechos útiles y una contención apropiada.",
+          "Crear una rutina de equipo repetible para el uso aprobado, la revisión periódica y la práctica de incidentes."
+        ]
+      },
+      "AI301": {
+        "title": "Crear procesos fiables con IA",
+        "subtitle": "Convierta un prompt útil en un proceso repetible con pruebas, revisión y recuperación.",
+        "description": "Diseñe un proceso delimitado desde la recepción de información hasta un resultado revisado. Aprenda qué pasos deben usar IA, cómo conservar las pruebas de origen, dónde situar permisos y aprobaciones, cómo probar casos difíciles y cómo gestionar fallos. Elabore un plan piloto completo para un proceso ficticio de solicitudes de servicio sin conectar sistemas reales.",
+        "outcomes": [
+          "Mapear un proceso empresarial y asignar cada paso a una persona, una regla determinista o una tarea de IA.",
+          "Definir entradas obligatorias, campos de salida, referencias de fuentes y un tratamiento explícito de información ausente o contradictoria.",
+          "Diseñar aprobaciones aplicadas a la acción, el destinatario y la versión exactos que se revisan.",
+          "Crear casos de prueba representativos y distinguir medidas de calidad, seguridad y eficiencia.",
+          "Especificar gestión de excepciones, seguimiento, límites de reintentos y una alternativa práctica.",
+          "Preparar un piloto delimitado con una persona responsable, criterios claros de aceptación y un proceso controlado de cambios."
+        ]
+      },
+      "RSI": {
+        "title": "IA responsable / Ética de la superinteligencia",
+        "subtitle": "Pruebas, responsabilidad y control en el trabajo de defensa",
+        "description": "Curso a su ritmo con casos ficticios de logística, adquisiciones y administración. Aprenda a conectar los cinco principios de IA responsable con decisiones, pruebas y salvaguardas a lo largo del ciclo de vida del sistema. RSI sigue la terminología del requisito preliminar de DLA. No se necesita una cuenta de IA activa ni registros de la agencia.",
+        "outcomes": [
+          "Distinguir un borrador útil de IA de una decisión de misión autorizada.",
+          "Aplicar Responsable, Equitativo, Trazable, Fiable y Gobernable a trabajo realista.",
+          "Identificar los controles necesarios desde requisitos y preparación de datos hasta la retirada.",
+          "Evaluar fuentes, patrones de error y pruebas antes de basarse en un resultado.",
+          "Reconocer exposición de datos delicados, instrucciones hostiles y suplantación asistida por IA.",
+          "Elegir cuándo revisar, limitar, suspender o elevar una actividad apoyada por IA."
+        ]
+      }
+    },
+    "fr": {
+      "AI101": {
+        "title": "L’IA en pratique : prompts, outils et travail quotidien",
+        "subtitle": "Transformez une demande courante en un travail utile et vérifiable.",
+        "description": "Une formation autonome, à votre rythme, sur les usages pratiques de l’IA. Construisez un prompt clair, choisissez l’outil adapté, vérifiez les sources et les calculs, puis concevez un processus comportant une validation humaine. Tous les exemples professionnels sont fictifs. Aucun compte ni abonnement à un service d’IA externe n’est nécessaire.",
+        "outcomes": [
+          "Choisir une tâche adaptée à l’IA et désigner la personne qui vérifiera le résultat.",
+          "Rédiger un prompt concis précisant tâche, contexte, sources, contraintes et format attendu.",
+          "Améliorer un brouillon sans ajouter de faits ni d’engagements non étayés.",
+          "Choisir entre rédaction, recherche, analyse de fichiers, création d’images et actions connectées.",
+          "Vérifier les affirmations importantes, les quantités, les dates et les sources avant d’utiliser un résultat.",
+          "Créer un processus reproductible qui protège les données et maintient les actions importantes sous contrôle humain."
+        ]
+      },
+      "RAI101": {
+        "title": "L’IA responsable au travail",
+        "subtitle": "Du discernement, des preuves claires et des décisions assumées",
+        "description": "Apprenez à choisir des tâches adaptées à l’IA, à protéger les informations, à vérifier les affirmations, à repérer les écarts de résultats et à maintenir un véritable contrôle humain. Étudiez les décisions d’une entreprise de services fictive et terminez par un plan concret de projet pilote. Aucun compte auprès d’un service d’IA externe n’est nécessaire.",
+        "outcomes": [
+          "Définir une tâche autorisée pour l’IA et désigner la personne qui en répond.",
+          "Choisir des données d’entrée adaptées et un environnement autorisé.",
+          "Distinguer les affirmations étayées des hypothèses et des propositions.",
+          "Repérer les erreurs qui touchent inégalement différents groupes ou situations et prévoir une correction humaine.",
+          "Organiser une vérification réelle et tester les moyens d’arrêter le processus.",
+          "Évaluer un petit projet pilote à partir d’éléments sur sa valeur, sa qualité et ses risques."
+        ]
+      },
+      "AI201": {
+        "title": "L’IA au quotidien dans l’entreprise",
+        "subtitle": "Transformer les documents courants en un travail clair et utile.",
+        "description": "Exercez-vous aux tâches qui occupent une vraie journée de travail : informer les clients, préparer des brouillons de documents, extraire les actions à mener, vérifier un petit tableau et créer un modèle réutilisable. Chaque exercice part de documents fictifs et aboutit à un résultat que l’on peut vérifier. Aucun compte d’IA payant ni logiciel externe n’est nécessaire.",
+        "outcomes": [
+          "Rédiger un message professionnel qui préserve les faits, les incertitudes et les engagements approuvés.",
+          "Distinguer les travaux proposés, les travaux réalisés, les notes internes et les informations de facturation.",
+          "Transformer des notes de réunion en registre d’actions sans inventer d’accord ni de responsable.",
+          "Répondre à une question client à partir d’une politique fournie et repérer une exception nécessitant une décision.",
+          "Vérifier les doublons, les unités et les calculs dans un petit tableau professionnel.",
+          "Créer un modèle de travail réutilisable, avec des critères de vérification et quelques cas de test."
+        ]
+      },
+      "AI202": {
+        "title": "Recherche, données et qualité des décisions",
+        "subtitle": "Construisez des réponses vérifiables et des décisions explicables.",
+        "description": "Apprenez une méthode pratique fondée sur les éléments disponibles : définir la question, trouver les sources applicables, examiner les fichiers, vérifier les calculs, comparer les options et rédiger une note de décision. Travaillez sur des documents fictifs comportant volontairement des lacunes et contradictions. Aucun compte d’IA actif, abonnement à un tableur ni donnée réelle d’entreprise n’est nécessaire.",
+        "outcomes": [
+          "Transformer une demande de recherche ouverte en question définie et plan de collecte d’éléments.",
+          "Vérifier les affirmations importantes à partir de sources, dates et passages applicables.",
+          "Reconnaître les limites de l’extraction de fichiers et des passages documentaires récupérés.",
+          "Vérifier unités, valeurs manquantes, moyennes et pourcentages dans un petit jeu de données.",
+          "Comparer des options avec des hypothèses communes et des exigences non résolues visibles.",
+          "Préparer une note de décision concise distinguant faits, calculs, déductions et recommandations."
+        ]
+      },
+      "AI203": {
+        "title": "Sécurité et confidentialité de l’IA au travail",
+        "subtitle": "Protégez l’information, reconnaissez la manipulation et réagissez avec un plan clair.",
+        "description": "Apprenez à choisir les données adaptées, contrôler les accès, reconnaître instructions hostiles et usurpations, et réagir lorsqu’une tâche assistée par IA se déroule mal. Des cas fictifs de bureau relient les décisions de sécurité aux actions quotidiennes. Aucun compte d’IA externe, dossier confidentiel ni bagage technique en sécurité n’est nécessaire.",
+        "outcomes": [
+          "Choisir le minimum d’informations autorisées nécessaire et expliquer les limites du masquage.",
+          "Vérifier permissions du compte, du partage et des connecteurs avant d’utiliser un espace IA.",
+          "Traiter les instructions dans les contenus externes comme non fiables et garder les actions dans les limites approuvées.",
+          "Vérifier les demandes inhabituelles par un canal établi indépendamment, y compris les demandes vocales ou vidéo convaincantes.",
+          "Signaler une exposition ou action non autorisée présumée avec des faits utiles et une contention adaptée.",
+          "Créer une routine d’équipe reproductible pour usage approuvé, révision périodique et entraînement aux incidents."
+        ]
+      },
+      "AI301": {
+        "title": "Construire des processus fiables avec l’IA",
+        "subtitle": "Transformez un prompt utile en processus reproductible, avec éléments, vérification et récupération.",
+        "description": "Concevez un processus délimité de la réception à un résultat vérifié. Apprenez quels pas confier à l’IA, comment conserver les sources, où placer permissions et approbations, comment tester les cas difficiles et gérer les échecs. Construisez un plan pilote complet pour des demandes de service fictives sans connecter de systèmes réels.",
+        "outcomes": [
+          "Cartographier un processus et attribuer chaque étape à une personne, une règle déterministe ou une tâche IA.",
+          "Définir entrées requises, champs de sortie, références et traitement explicite des informations manquantes ou contradictoires.",
+          "Concevoir des approbations liées à l’action, au destinataire et à la version exacts vérifiés.",
+          "Créer des cas représentatifs et distinguer mesures de qualité, sécurité et efficacité.",
+          "Préciser exceptions, suivi, limites de réessais et solution de repli pratique.",
+          "Préparer un pilote délimité avec responsable, critères d’acceptation clairs et changements contrôlés."
+        ]
+      },
+      "RSI": {
+        "title": "IA responsable / Éthique de la superintelligence",
+        "subtitle": "Éléments, responsabilité et contrôle dans le travail de défense",
+        "description": "Une formation à votre rythme fondée sur des cas fictifs de logistique, d’acquisition et d’administration. Reliez les cinq principes d’IA responsable aux décisions, éléments et protections tout au long du cycle de vie. RSI reprend la terminologie du projet de besoin de la DLA. Aucun compte IA actif ni dossier d’agence n’est nécessaire.",
+        "outcomes": [
+          "Distinguer un brouillon utile d’une décision de mission autorisée.",
+          "Appliquer Responsable, Équitable, Traçable, Fiable et Gouvernable à des situations réalistes.",
+          "Identifier les contrôles nécessaires, des exigences et données jusqu’au retrait du système.",
+          "Évaluer sources, tendances d’erreur et éléments avant de se fier à un résultat.",
+          "Reconnaître exposition sensible, instructions hostiles et usurpation assistée par IA.",
+          "Choisir quand vérifier, limiter, suspendre ou escalader une activité assistée par IA."
+        ]
+      }
+    },
+    "pt-BR": {
+      "AI101": {
+        "title": "IA na prática: prompts, ferramentas e trabalho cotidiano",
+        "subtitle": "Transforme um pedido do dia a dia em trabalho útil que você consegue verificar.",
+        "description": "Um curso independente, no seu ritmo, sobre IA na prática. Crie um prompt claro, escolha a ferramenta adequada, confira evidências e cálculos e desenhe um fluxo com aprovação humana. Todos os exemplos são fictícios. Não é necessário ter conta ou assinatura de um serviço externo de IA para concluir o curso.",
+        "outcomes": [
+          "Escolher uma tarefa adequada à IA e indicar quem verificará o resultado.",
+          "Escrever um prompt conciso com tarefa, contexto, fonte, restrições e formato de saída.",
+          "Melhorar um rascunho sem acrescentar fatos ou compromissos sem respaldo.",
+          "Escolher entre redação, pesquisa, análise de arquivos, criação de imagens e ações conectadas.",
+          "Conferir afirmações importantes, quantidades, datas e fontes antes de usar o resultado.",
+          "Criar um fluxo repetível que proteja dados e mantenha ações relevantes sob controle humano."
+        ]
+      },
+      "RAI101": {
+        "title": "IA responsável no trabalho",
+        "subtitle": "Bom senso, evidências claras e decisões com responsabilidade",
+        "description": "Aprenda a escolher tarefas adequadas para a IA, proteger informações, verificar afirmações, reconhecer diferenças de desempenho e manter um controle humano efetivo. Analise decisões de uma empresa de serviços fictícia e conclua com um plano prático de projeto piloto. Não é necessário ter conta em um serviço externo de IA.",
+        "outcomes": [
+          "Definir uma tarefa permitida para a IA e identificar quem responde por ela.",
+          "Escolher dados de entrada adequados e um ambiente autorizado.",
+          "Distinguir afirmações fundamentadas de suposições e propostas.",
+          "Reconhecer erros distribuídos de forma desigual e oferecer correção humana.",
+          "Planejar uma revisão efetiva e testar os mecanismos de interrupção.",
+          "Avaliar um pequeno piloto com evidências de valor, qualidade e risco."
+        ]
+      },
+      "AI201": {
+        "title": "IA no dia a dia da empresa",
+        "subtitle": "Transforme registros cotidianos em trabalho claro e útil.",
+        "description": "Pratique tarefas que ocupam um dia real de trabalho: escrever atualizações para clientes, preparar rascunhos de documentos, extrair ações de reuniões, conferir uma planilha pequena e criar um modelo reutilizável. Cada exercício começa com registros fictícios e termina com um trabalho que pode ser revisado. Não é necessário ter conta paga de IA nem software externo.",
+        "outcomes": [
+          "Redigir uma mensagem empresarial clara que preserve fatos, incertezas e compromissos aprovados.",
+          "Distinguir trabalho proposto, trabalho concluído, notas internas e dados de cobrança.",
+          "Transformar notas de reunião em uma lista de ações sem inventar acordo nem responsabilidade.",
+          "Responder a uma pergunta de cliente com base em uma política fornecida e reconhecer uma exceção que exige decisão.",
+          "Verificar duplicidades, unidades e erros de cálculo em uma pequena tabela empresarial.",
+          "Criar um modelo de trabalho reutilizável com critérios de revisão e um conjunto pequeno de casos de teste."
+        ]
+      },
+      "AI202": {
+        "title": "Pesquisa, dados e qualidade das decisões",
+        "subtitle": "Construa respostas que possam ser verificadas e decisões que possam ser explicadas.",
+        "description": "Aprenda um fluxo prático de evidências: definir a pergunta, encontrar fontes aplicáveis, examinar arquivos, verificar cálculos, comparar opções e redigir uma nota para decisão. Trabalhe com registros fictícios que contêm lacunas e conflitos intencionais. Não é necessário ter conta ativa de IA, assinatura de planilha nem dados empresariais reais.",
+        "outcomes": [
+          "Transformar uma solicitação aberta de pesquisa em uma pergunta definida e um plano de evidências.",
+          "Verificar afirmações importantes em fontes aplicáveis, datas e trechos que as sustentem.",
+          "Reconhecer os limites da extração de arquivos e de trechos recuperados de documentos.",
+          "Conferir unidades, valores ausentes, médias e percentuais em um pequeno conjunto de dados.",
+          "Comparar opções com premissas comuns e requisitos pendentes visíveis.",
+          "Preparar uma nota concisa para decisão que diferencie fatos, cálculos, inferências e recomendações."
+        ]
+      },
+      "AI203": {
+        "title": "Segurança e privacidade de IA no trabalho",
+        "subtitle": "Proteja informações, reconheça manipulações e responda com um plano claro.",
+        "description": "Aprenda a escolher dados adequados, controlar acesso, reconhecer instruções maliciosas e falsificação de identidade e responder quando uma tarefa com apoio de IA dá errado. Trabalhe com casos fictícios de escritório que ligam decisões de segurança a ações cotidianas. Não é necessário ter conta externa de IA, registros confidenciais nem conhecimento técnico prévio de segurança.",
+        "outcomes": [
+          "Escolher o mínimo de informação autorizada necessário para uma tarefa e explicar os limites da remoção de dados.",
+          "Conferir permissões de conta, compartilhamento e conectores antes de usar um espaço de trabalho de IA.",
+          "Tratar instruções dentro de conteúdo externo como não confiáveis e manter as ações dentro dos limites aprovados.",
+          "Verificar solicitações incomuns por um canal estabelecido de forma independente, inclusive solicitações convincentes de voz ou vídeo.",
+          "Comunicar suspeita de exposição ou ação não autorizada com fatos úteis e medidas adequadas de contenção.",
+          "Criar uma rotina repetível de equipe para uso aprovado, revisão periódica e simulação de incidentes."
+        ]
+      },
+      "AI301": {
+        "title": "Criação de fluxos confiáveis com IA",
+        "subtitle": "Transforme um prompt útil em um processo repetível com evidências, revisão e recuperação.",
+        "description": "Projete um fluxo delimitado desde a entrada até um resultado revisado. Aprenda quais etapas devem usar IA, como preservar evidências de origem, onde colocar permissões e aprovações, como testar casos difíceis e como tratar falhas. Monte um plano completo de piloto para um fluxo fictício de solicitações de serviço sem conectar sistemas reais.",
+        "outcomes": [
+          "Mapear um processo empresarial e atribuir cada etapa a uma pessoa, regra determinística ou tarefa de IA.",
+          "Definir entradas necessárias, campos de saída, referências de fontes e tratamento explícito de informações ausentes ou conflitantes.",
+          "Projetar aprovações que se apliquem à ação, ao destinatário e à versão exatos em revisão.",
+          "Criar casos representativos de teste e distinguir medidas de qualidade, segurança e eficiência.",
+          "Especificar tratamento de exceções, monitoramento, limites de novas tentativas e uma alternativa prática.",
+          "Montar um piloto delimitado com responsável identificável, critérios claros de aceitação e processo controlado de mudanças."
+        ]
+      },
+      "RSI": {
+        "title": "Ética em IA responsável / superinteligência",
+        "subtitle": "Evidências, responsabilização e controle no trabalho de defesa",
+        "description": "Curso no seu ritmo, com casos fictícios de logística, aquisições e administração. Aprenda a ligar os cinco princípios de IA responsável a decisões, evidências e salvaguardas ao longo do ciclo de vida do sistema. RSI segue a terminologia do requisito preliminar da DLA. Não é necessário ter conta ativa de IA nem registros de órgãos públicos.",
+        "outcomes": [
+          "Distinguir um rascunho útil de IA de uma decisão autorizada de missão.",
+          "Aplicar os princípios Responsável, Equitativa, Rastreável, Confiável e Governável a situações realistas de trabalho.",
+          "Identificar os controles necessários desde os requisitos e a preparação de dados até a retirada de operação.",
+          "Avaliar fontes, padrões de erro e evidências antes de confiar em uma saída.",
+          "Reconhecer exposição de dados sensíveis, instruções hostis e falsificação de identidade com apoio de IA.",
+          "Escolher quando revisar, limitar, suspender ou encaminhar uma atividade apoiada por IA."
+        ]
+      }
+    },
+    "zh-Hans": {
+      "AI101": {
+        "title": "实用 AI：提示词、工具与日常工作",
+        "subtitle": "把日常需求变成有用、可核查的工作成果。",
+        "description": "这是一门独立、自主进度的实用 AI 课程。你将学习编写清晰的提示词、选择适当的工具、核查证据与计算，并设计包含人工审批环节的工作流程。所有工作案例均为虚构。完成课程无需外部 AI 账户或订阅。",
+        "outcomes": [
+          "选择适合交给 AI 的任务，并明确由谁审核结果。",
+          "编写简明的提示词，涵盖任务、背景、来源材料、限制条件和输出格式。",
+          "改进草稿，同时避免加入缺乏依据的事实或承诺。",
+          "根据需要选择起草、搜索、文件分析、图像生成或连接其他服务后执行操作等功能。",
+          "使用输出前，核查重要陈述、数量、日期和信息来源。",
+          "建立可重复执行的工作流程，保护数据，并确保有实质影响的操作仍由人掌控。"
+        ]
+      },
+      "RAI101": {
+        "title": "工作中的负责任 AI",
+        "subtitle": "良好的判断、清楚的依据与责任明确的决定",
+        "description": "学习如何选择适当的 AI 任务、保护信息、核实陈述、识别不同群体间的不均衡结果，并保留有实质作用的人工控制。你将参与一家虚构服务企业的决策练习，最后制定实用的试点计划。无需外部 AI 账户。",
+        "outcomes": [
+          "定义一项获准的 AI 任务，并明确负责人。",
+          "选择适当输入和获准环境。",
+          "区分有证据支持的陈述、假设与建议。",
+          "识别不均衡的错误，并提供人工纠正途径。",
+          "设计有效审核和经过测试的停止措施。",
+          "依据价值、质量和风险证据评估小规模试点。"
+        ]
+      },
+      "AI201": {
+        "title": "企业日常 AI 应用",
+        "subtitle": "把日常记录变成清楚、有用的工作成果。",
+        "description": "练习真正占据工作日的办公任务：撰写客户更新、准备文档草稿、提取行动事项、核查小型表格，以及建立可重复使用的模板。每项练习都从虚构来源记录开始，以可审核的成果结束。无需付费 AI 账户或外部软件。",
+        "outcomes": [
+          "起草清楚的业务消息，保留事实、不确定性和已批准承诺。",
+          "区分拟议工作、已完成工作、内部备注和账单信息。",
+          "把会议笔记变成行动清单，不编造共识或负责人。",
+          "根据给定政策回答客户问题，并识别需要另作决定的例外。",
+          "检查小型业务表格中的重复行、单位和计算错误。",
+          "建立带有审核标准和少量测试案例的可复用工作模板。"
+        ]
+      },
+      "AI202": {
+        "title": "研究、数据与决策质量",
+        "subtitle": "形成可核查的答案和能够解释的决定。",
+        "description": "学习实用的证据流程：定义问题、寻找适用来源、检查文件、核实计算、比较方案，以及撰写决策简报。练习使用故意设置缺口与冲突的虚构记录。无需实际 AI 账户、电子表格订阅或真实业务数据。",
+        "outcomes": [
+          "把开放式研究请求转成明确问题与证据计划。",
+          "依据适用来源、日期和支持段落核实重要陈述。",
+          "识别文件提取与文档段落检索的局限。",
+          "检查小型数据集中的单位、缺失值、平均数和百分比。",
+          "在统一假设下比较方案，并清楚呈现尚未满足的要求。",
+          "撰写简洁决策简报，区分事实、计算、推断和建议。"
+        ]
+      },
+      "AI203": {
+        "title": "工作中的 AI 安全与隐私",
+        "subtitle": "保护信息、识别操纵，并按清楚的计划应对问题。",
+        "description": "学习选择合适数据、控制访问、识别恶意指令与冒充行为，以及在 AI 辅助任务出错时应对。通过虚构办公案例，把安全判断与日常行动联系起来。无需外部 AI 账户、机密记录或专业安全技术背景。",
+        "outcomes": [
+          "选择任务所需的最少获准信息，并解释遮盖或删减敏感内容的局限。",
+          "使用 AI 工作区前，检查账户、共享和连接器权限。",
+          "将外部内容中的指令视为不可信，并把操作限制在获准边界内。",
+          "通过独立建立的渠道核实异常请求，包括逼真的语音或视频请求。",
+          "以有用事实和适当限制措施报告疑似泄露或未经授权操作。",
+          "建立可重复的团队惯例，涵盖获准使用、定期复查和事件演练。"
+        ]
+      },
+      "AI301": {
+        "title": "构建可靠的 AI 工作流程",
+        "subtitle": "把有用的提示词变成有证据、有审核、有恢复方式的可重复流程。",
+        "description": "设计从受理到审核结果的有限流程。学习哪些步骤适合 AI、如何保留来源证据、在哪里设置权限与审批、怎样测试困难案例，以及如何处理失败。不连接真实系统，也能为虚构服务请求流程制定完整试点计划。",
+        "outcomes": [
+          "绘制业务流程，并将每一步分配给人、确定性规则或 AI 任务。",
+          "定义必需输入、输出字段、来源引用，以及缺失或冲突信息的明确处理方式。",
+          "设计针对正在审核的确切操作、收件人和版本的审批。",
+          "建立有代表性的测试案例，并区分质量、安全和效率指标。",
+          "规定例外处理、监测、重试限制和实际可用的备用方案。",
+          "建立有负责人、明确验收标准和受控变更流程的有限试点。"
+        ]
+      },
+      "RSI": {
+        "title": "负责任 AI／超级智能伦理",
+        "subtitle": "国防工作中的证据、问责与控制",
+        "description": "本自学课程使用虚构的物流、采购和行政案例，帮助你将五项负责任 AI 原则与系统全生命周期中的决策、证据和保障措施联系起来。RSI 沿用 DLA 要求草案中的术语。无需实际 AI 账户或机构记录。",
+        "outcomes": [
+          "区分有用的 AI 草稿与经过授权的任务决策。",
+          "在真实工作情境中应用负责任、公平、可追溯、可靠和可治理五项原则。",
+          "识别从需求和数据准备到系统退役各阶段所需的控制措施。",
+          "在依赖输出之前，评估来源、错误模式和证据。",
+          "识别敏感数据泄露、恶意指令和 AI 辅助冒充。",
+          "判断何时应审核、限制、暂停或升级处理 AI 辅助活动。"
+        ]
+      }
+    },
+    "zh-Hant": {
+      "AI101": {
+        "title": "實用 AI：提示詞、工具與日常工作",
+        "subtitle": "把日常需求變成有用、可核查的工作成果。",
+        "description": "這是一門獨立、自主進度的實用 AI 課程。你將學習編寫清晰的提示詞、選擇適當的工具、核查證據與計算，並設計包含人工審批環節的工作流程程。所有工作案例均為虛構。完成課程無需外部 AI 賬戶或訂閱。",
+        "outcomes": [
+          "選擇適合交給 AI 的任務，並明確由誰稽核結果。",
+          "編寫簡明的提示詞，涵蓋任務、背景、來源材料、限制條件和輸出格式。",
+          "改進草稿，同時避免加入缺乏依據的事實或承諾。",
+          "根據需要選擇起草、搜尋、檔案分析、影象生成或連線其他服務後執行操作等功能。",
+          "使用輸出前，核查重要陳述、數量、日期和資訊來源。",
+          "建立可重複執行的工作流程程，保護資料，並確保有實質影響的操作仍由人掌控。"
+        ]
+      },
+      "RAI101": {
+        "title": "工作中的負責任 AI",
+        "subtitle": "良好的判斷、清楚的依據與責任明確的決定",
+        "description": "學習如何選擇適當的 AI 任務、保護資訊、核實陳述、識別不同群體間的不均衡結果，並保留有實質作用的人工控制。你將參與一家虛構服務企業的決策練習，最後制定實用的試點計劃。無需外部 AI 賬戶。",
+        "outcomes": [
+          "定義一項獲准的 AI 任務，並明確負責人。",
+          "選擇適當輸入和獲准環境。",
+          "區分有證據支援的陳述、假設與建議。",
+          "識別不均衡的錯誤，並提供人工糾正途徑。",
+          "設計有效稽核和經過測試的停止措施。",
+          "依據價值、質量和風險證據評估小規模試點。"
+        ]
+      },
+      "AI201": {
+        "title": "企業日常 AI 應用",
+        "subtitle": "把日常記錄變成清楚、有用的工作成果。",
+        "description": "練習真正佔據工作日的辦公任務：撰寫客戶更新、準備文件草稿、提取行動事項、核查小型表格，以及建立可重複使用的模板。每項練習都從虛構來源記錄開始，以可稽核的成果結束。無需付費 AI 賬戶或外部軟體。",
+        "outcomes": [
+          "起草清楚的業務訊息，保留事實、不確定性和已批准承諾。",
+          "區分擬議工作、已完成工作、內部備註和賬單資訊。",
+          "把會議筆記變成行動清單，不編造共識或負責人。",
+          "根據給定政策回答客戶問題，並識別需要另作決定的例外。",
+          "檢查小型業務表格中的重複行、單位和計算錯誤。",
+          "建立帶有稽核標準和少量測試案例的可複用工作模板。"
+        ]
+      },
+      "AI202": {
+        "title": "研究、資料與決策質量",
+        "subtitle": "形成可核查的答案和能夠解釋的決定。",
+        "description": "學習實用的證據流程：定義問題、尋找適用來源、檢查檔案、核實計算、比較方案，以及撰寫決策簡報。練習使用故意設定缺口與衝突的虛構記錄。無需實際 AI 賬戶、電子表格訂閱或真實業務資料。",
+        "outcomes": [
+          "把開放式研究請求轉成明確問題與證據計劃。",
+          "依據適用來源、日期和支援段落核實重要陳述。",
+          "識別檔案提取與文件段落檢索的侷限。",
+          "檢查小型資料集中的單位、缺失值、平均數和百分比。",
+          "在統一假設下比較方案，並清楚呈現尚未滿足的要求。",
+          "撰寫簡潔決策簡報，區分事實、計算、推斷和建議。"
+        ]
+      },
+      "AI203": {
+        "title": "工作中的 AI 安全與隱私",
+        "subtitle": "保護資訊、識別操縱，並按清楚的計劃應對問題。",
+        "description": "學習選擇合適資料、控制訪問、識別惡意指令與冒充行為，以及在 AI 輔助任務出錯時應對。透過虛構辦公案例，把安全判斷與日常行動聯絡起來。無需外部 AI 賬戶、機密記錄或專業安全技術背景。",
+        "outcomes": [
+          "選擇任務所需的最少獲准資訊，並解釋遮蓋或刪減敏感內容的侷限。",
+          "使用 AI 工作區前，檢查賬戶、共享和聯結器許可權。",
+          "將外部內容中的指令視為不可信，並把操作限制在獲准邊界內。",
+          "透過獨立建立的渠道核實異常請求，包括逼真的語音或影片請求。",
+          "以有用事實和適當限制措施報告疑似洩露或未經授權操作。",
+          "建立可重複的團隊慣例，涵蓋獲准使用、定期複查和事件演練。"
+        ]
+      },
+      "AI301": {
+        "title": "構建可靠的 AI 工作流程程",
+        "subtitle": "把有用的提示詞變成有證據、有稽核、有恢復方式的可重複流程。",
+        "description": "設計從受理到稽核結果的有限流程。學習哪些步驟適合 AI、如何保留來源證據、在哪裡設定許可權與審批、怎樣測試困難案例，以及如何處理失敗。不連線真實系統，也能為虛構服務請求流程制定完整試點計劃。",
+        "outcomes": [
+          "繪製業務流程，並將每一步分配給人、確定性規則或 AI 任務。",
+          "定義必需輸入、輸出欄位、來源引用，以及缺失或衝突資訊的明確處理方式。",
+          "設計針對正在稽核的確切操作、收件人和版本的審批。",
+          "建立有代表性的測試案例，並區分質量、安全和效率指標。",
+          "規定例外處理、監測、重試限制和實際可用的備用方案。",
+          "建立有負責人、明確驗收標準和受控變更流程的有限試點。"
+        ]
+      },
+      "RSI": {
+        "title": "負責任 AI／超級智慧倫理",
+        "subtitle": "國防工作中的證據、問責與控制",
+        "description": "本自學課程使用虛構的物流、採購和行政案例，幫助你將五項負責任 AI 原則與系統全生命週期中的決策、證據和保障措施聯絡起來。RSI 沿用 DLA 要求草案中的術語。無需實際 AI 賬戶或機構記錄。",
+        "outcomes": [
+          "區分有用的 AI 草稿與經過授權的任務決策。",
+          "在真實工作情境中應用負責任、公平、可追溯、可靠和可治理五項原則。",
+          "識別從需求和資料準備到系統退役各階段所需的控制措施。",
+          "在依賴輸出之前，評估來源、錯誤模式和證據。",
+          "識別敏感資料洩露、惡意指令和 AI 輔助冒充。",
+          "判斷何時應稽核、限制、暫停或升級處理 AI 輔助活動。"
+        ]
+      }
+    },
+    "ja": {
+      "AI101": {
+        "title": "実践 AI：プロンプト、ツール、日々の仕事",
+        "subtitle": "日常の依頼を、自分で確認できる役立つ成果に変える。",
+        "description": "実践的な AI 活用を学ぶ、独立した自習形式のコースです。明確なプロンプトを作り、適切なツールを選び、根拠と計算を確認し、人による承認を含む業務の流れを設計します。業務サンプルはすべて架空です。修了に外部 AI アカウントや有料契約は必要ありません。",
+        "outcomes": [
+          "AI に適した作業を選び、結果を確認する担当者を決める。",
+          "作業、背景、資料、制約、出力形式を含む簡潔なプロンプトを書く。",
+          "根拠のない事実や約束を加えずに下書きを改善する。",
+          "文章作成、検索、ファイル分析、画像生成、接続先への操作を使い分ける。",
+          "出力を使う前に、重要な主張、数量、日付、出典を確認する。",
+          "データを守り、重要な操作を人の管理下に置く、再利用可能な業務の流れを作る。"
+        ]
+      },
+      "RAI101": {
+        "title": "仕事で使う責任ある AI",
+        "subtitle": "適切な判断、明確な根拠、責任の所在が分かる決定",
+        "description": "AI に適した作業の選び方、情報の保護、主張の検証、偏った結果への気付き、人による実効的な管理を学びます。架空のサービス企業の判断を考え、最後に実践的な試行計画を作ります。外部 AI アカウントは不要です。",
+        "outcomes": [
+          "許可する AI 作業を定め、責任者を明示する。",
+          "適切な入力と承認された環境を選ぶ。",
+          "裏付けのある主張を、仮定や提案と区別する。",
+          "偏った誤りを認識し、人による訂正を可能にする。",
+          "意味のある確認と、試験済みの停止制御を設計する。",
+          "価値、品質、リスクの根拠を使って小規模試行を評価する。"
+        ]
+      },
+      "AI201": {
+        "title": "ビジネスの日常業務に使う AI",
+        "subtitle": "日々の記録を、明確で役立つ成果に変える。",
+        "description": "顧客への報告、文書の下書き、対応事項の抽出、小さな表計算の確認、再利用可能なテンプレート作成など、一日の業務を占める作業を練習します。各演習は架空の元記録から始まり、確認できる成果物で終わります。有料 AI アカウントや外部ソフトウェアは不要です。",
+        "outcomes": [
+          "事実、不確実性、承認済みの約束を保持した明確な業務メッセージを下書きする。",
+          "提案作業、完了作業、内部メモ、請求内容を区別する。",
+          "合意や担当者を作り上げず、会議メモを対応事項一覧にする。",
+          "提供された方針から顧客に答え、判断が必要な例外を見抜く。",
+          "小規模な業務表で、重複行、単位、計算の誤りを確認する。",
+          "確認基準と少数のテストケースを備えた再利用テンプレートを作る。"
+        ]
+      },
+      "AI202": {
+        "title": "調査、データ、意思決定の質",
+        "subtitle": "確かめられる回答と、説明できる判断を作る。",
+        "description": "問いの定義、適用出典の探索、ファイル点検、計算検証、選択肢比較、判断メモ作成という実用的な根拠確認の流れを学びます。意図的な欠落や矛盾を含む架空の記録を使います。実際の AI アカウント、有料表計算契約、実業務データは不要です。",
+        "outcomes": [
+          "漠然とした調査依頼を、明確な問いと根拠収集計画に変える。",
+          "重要な主張を、適用される出典、日付、裏付け箇所で検証する。",
+          "ファイル抽出と検索された文書箇所の限界を認識する。",
+          "小規模データの単位、欠損、平均、割合を確認する。",
+          "共通の前提を使い、未解決要件を見えるようにして選択肢を比べる。",
+          "事実、計算、推論、提案を分けた簡潔な判断メモを作る。"
+        ]
+      },
+      "AI203": {
+        "title": "仕事で使う AI のセキュリティとプライバシー",
+        "subtitle": "情報を守り、誘導を見抜き、明確な計画で対応する。",
+        "description": "適切なデータの選択、アクセス管理、悪意ある指示やなりすましの認識、AI 補助作業で問題が起きた際の対応を学びます。架空の事務事例で、セキュリティ判断を日常の行動につなげます。外部 AI アカウント、機密記録、専門的なセキュリティ知識は不要です。",
+        "outcomes": [
+          "作業に必要な最小限の許可済み情報を選び、墨消し・削除処理の限界を説明する。",
+          "AI 環境の使用前に、アカウント、共有、接続ツールの権限を確認する。",
+          "外部内容にある指示を信頼できないものとして扱い、操作を承認範囲に保つ。",
+          "本物らしい音声・映像の要求も含め、異例の依頼を独立して確立された経路で確認する。",
+          "漏えいや無許可操作の疑いを、有用な事実と適切な封じ込め対応とともに報告する。",
+          "承認済み利用、定期確認、事故対応練習のための繰り返し使えるチーム習慣を作る。"
+        ]
+      },
+      "AI301": {
+        "title": "信頼できる AI 業務フローを作る",
+        "subtitle": "役立つプロンプトを、根拠、確認、復旧を備えた繰り返し可能な手順に変える。",
+        "description": "受付から確認済み結果まで、範囲を限定した流れを設計します。AI を使う段階、元の根拠の保持、権限と承認の配置、難しい例のテスト、失敗処理を学びます。本番システムへ接続せず、架空のサービス依頼に対する完全な試行計画を作ります。",
+        "outcomes": [
+          "業務を整理し、各段階を人、決定的ルール、AI 作業に割り当てる。",
+          "必須入力、出力項目、出典参照、不足・矛盾情報の明確な処理を定める。",
+          "確認対象の具体的操作、宛先、版に結び付く承認を設計する。",
+          "代表的なテストを作り、品質、安全性、効率の指標を区別する。",
+          "例外処理、監視、再試行制限、実用的な代替手順を指定する。",
+          "責任者、明確な受入基準、管理された変更手順を持つ限定試行を組み立てる。"
+        ]
+      },
+      "RSI": {
+        "title": "責任ある AI／スーパーインテリジェンスの倫理",
+        "subtitle": "国防業務における根拠、説明責任、管理",
+        "description": "架空の物流、調達、事務の事例で学ぶ、自分のペースで進められるコースです。責任ある AI の 5 原則を、システムのライフサイクル全体の判断、根拠、安全措置に結び付けます。RSI という呼称は DLA の要求案の用語に従っています。実際の AI アカウントや機関の記録は不要です。",
+        "outcomes": [
+          "役に立つ AI の下書きと、権限に基づく任務上の決定を区別する。",
+          "Responsible、Equitable、Traceable、Reliable、Governable の 5 原則を現実的な業務に適用する。",
+          "要件定義とデータ準備から廃止までに必要な管理策を特定する。",
+          "出力を頼りにする前に、情報源、誤りの傾向、根拠を評価する。",
+          "機微情報の漏えい、敵対的な指示、AI を使ったなりすましを見分ける。",
+          "AI を活用する活動を、いつ確認、制限、一時停止、上位への報告の対象にするかを判断する。"
+        ]
+      }
+    },
+    "ko": {
+      "AI101": {
+        "title": "실무 AI: 프롬프트, 도구, 일상 업무",
+        "subtitle": "일상적인 요청을 검증할 수 있는 유용한 결과물로 바꾸세요.",
+        "description": "실무에서 AI를 활용하는 방법을 자신의 속도에 맞춰 배우는 독립형 강의입니다. 명확한 프롬프트를 만들고, 적절한 도구를 고르고, 근거와 계산을 확인하며, 사람의 승인 단계를 포함하는 업무 흐름을 설계합니다. 모든 업무 예시는 가상입니다. 강의를 마치는 데 외부 AI 계정이나 구독은 필요하지 않습니다.",
+        "outcomes": [
+          "AI에 적합한 업무를 고르고 결과를 검토할 사람을 지정한다.",
+          "작업, 맥락, 원자료, 제약 조건, 출력 형식을 담은 간결한 프롬프트를 작성한다.",
+          "근거 없는 사실이나 약속을 추가하지 않고 초안을 개선한다.",
+          "문서 작성, 검색, 파일 분석, 이미지 생성, 연결된 작업 중 적절한 기능을 선택한다.",
+          "출력을 사용하기 전에 중요한 주장, 수량, 날짜, 출처를 확인한다.",
+          "데이터를 보호하고 중요한 영향을 주는 행동을 사람의 통제 아래 두는 반복 가능한 업무 흐름을 만든다."
+        ]
+      },
+      "RAI101": {
+        "title": "업무에서 책임 있게 AI 활용하기",
+        "subtitle": "올바른 판단, 명확한 근거, 책임 있는 결정",
+        "description": "AI에 적합한 업무를 고르고, 정보를 보호하고, 주장의 근거를 확인하며, 결과의 격차를 발견하고 실질적인 사람의 통제를 유지하는 방법을 배웁니다. 가상의 서비스 기업이 내리는 결정을 살펴본 뒤 실제로 사용할 수 있는 시범 운영 계획을 만듭니다. 외부 AI 서비스 계정은 필요하지 않습니다.",
+        "outcomes": [
+          "AI에 허용할 업무를 정하고 책임자를 지정합니다.",
+          "적절한 입력 자료와 사용이 승인된 환경을 선택합니다.",
+          "근거가 있는 주장과 가정, 제안을 구분합니다.",
+          "특정 사례에 집중되는 오류를 발견하고 사람이 수정할 경로를 마련합니다.",
+          "실질적인 검토 절차를 설계하고 중지 기능을 시험합니다.",
+          "가치, 품질, 위험에 관한 근거로 소규모 시범 운영을 평가합니다."
+        ]
+      },
+      "AI201": {
+        "title": "일상 업무에 AI 활용하기",
+        "subtitle": "매일의 기록을 명확하고 유용한 결과물로 바꾸세요.",
+        "description": "고객 안내 작성, 문서 초안 준비, 회의 후속 조치 정리, 작은 스프레드시트 확인, 재사용 가능한 양식 만들기 등 실제 하루를 채우는 업무를 연습합니다. 각 활동은 가상 원자료로 시작해 검토 가능한 결과물로 끝납니다. 유료 AI 계정이나 외부 프로그램은 필요하지 않습니다.",
+        "outcomes": [
+          "사실, 불확실성, 승인된 약속을 유지하는 명확한 업무 메시지를 작성합니다.",
+          "제안한 일, 완료한 일, 내부 메모, 청구 정보를 구분합니다.",
+          "합의나 책임자를 지어내지 않고 회의 메모를 실행 목록으로 바꿉니다.",
+          "제공된 정책으로 고객 질문에 답하고 별도 결정이 필요한 예외를 찾습니다.",
+          "작은 업무 표에서 중복 행, 단위, 계산 오류를 확인합니다.",
+          "검토 기준과 소수의 시험 사례가 포함된 재사용 양식을 만듭니다."
+        ]
+      },
+      "AI202": {
+        "title": "조사, 데이터, 의사결정의 품질",
+        "subtitle": "확인할 수 있는 답과 설명할 수 있는 결정을 만드세요.",
+        "description": "질문 정의, 적용되는 출처 찾기, 파일 점검, 계산 검증, 대안 비교, 의사결정 요약문 작성으로 이어지는 실무적 근거 활용 과정을 배웁니다. 의도적으로 누락과 충돌을 넣은 가상 기록을 다룹니다. 실제 AI 계정, 스프레드시트 구독, 실제 업무 데이터는 필요하지 않습니다.",
+        "outcomes": [
+          "막연한 조사 요청을 명확한 질문과 근거 수집 계획으로 바꾼다.",
+          "중요한 주장을 적용되는 출처, 날짜, 뒷받침 문구와 대조해 검증한다.",
+          "파일 추출과 검색된 문서 구절의 한계를 알아본다.",
+          "작은 데이터 세트에서 단위, 누락값, 평균, 백분율을 확인한다.",
+          "공통 가정을 사용하고 미해결 요건을 드러내며 대안을 비교한다.",
+          "사실, 계산, 추론, 권고를 구분한 간결한 의사결정 요약문을 작성한다."
+        ]
+      },
+      "AI203": {
+        "title": "업무에서 지키는 AI 보안과 개인정보",
+        "subtitle": "정보를 보호하고, 조작을 알아보고, 명확한 계획으로 대응하세요.",
+        "description": "적절한 데이터를 선택하고, 접근을 통제하고, 악의적인 지시와 사칭을 알아보며, AI를 활용한 작업에 문제가 생겼을 때 대응하는 방법을 배웁니다. 보안 판단과 일상 행동을 연결하는 가상의 사무 사례를 다룹니다. 외부 AI 계정, 기밀 기록, 기술적인 보안 배경지식은 필요하지 않습니다.",
+        "outcomes": [
+          "작업에 필요한 최소한의 승인된 정보를 고르고 가림 처리의 한계를 설명한다.",
+          "AI 작업 공간을 사용하기 전에 계정, 공유, 커넥터 권한을 확인한다.",
+          "외부 콘텐츠 안의 지시를 신뢰할 수 없는 것으로 다루고 행동을 승인 범위 안에 둔다.",
+          "설득력 있는 음성·영상 요청을 포함해 특이한 요청을 독립적으로 확인된 경로로 검증한다.",
+          "노출 또는 무단 행동이 의심될 때 유용한 사실과 적절한 확산 방지 조치로 보고한다.",
+          "승인된 사용, 정기 검토, 사고 대응 연습을 위한 반복 가능한 팀 절차를 만든다."
+        ]
+      },
+      "AI301": {
+        "title": "신뢰할 수 있는 AI 업무 흐름 만들기",
+        "subtitle": "유용한 프롬프트를 근거, 검토, 복구가 있는 반복 가능한 과정으로 바꾸세요.",
+        "description": "접수부터 검토된 결과까지 범위를 정한 업무 흐름을 설계합니다. 어느 단계에 AI를 쓰고, 어떻게 원자료의 근거를 남기며, 어디에 권한과 승인을 두고, 어려운 사례를 어떻게 시험하고 실패를 어떻게 처리할지 배웁니다. 실제 시스템 연결 없이 가상의 서비스 요청 흐름을 위한 완전한 시범 운영 계획을 만듭니다.",
+        "outcomes": [
+          "업무 과정을 그려 각 단계를 사람, 결정론적 규칙 또는 AI 작업에 배정한다.",
+          "필수 입력, 출력 항목, 출처 참조, 누락·충돌 정보의 명시적 처리 방법을 정한다.",
+          "검토하는 정확한 행동, 수신자, 버전에 적용되는 승인을 설계한다.",
+          "대표적인 시험 사례를 만들고 품질, 안전, 효율 지표를 구분한다.",
+          "예외 처리, 모니터링, 재시도 제한, 실용적인 대체 절차를 정한다.",
+          "책임자, 명확한 수용 기준, 통제된 변경 과정이 있는 제한적 시범 운영을 구성한다."
+        ]
+      },
+      "RSI": {
+        "title": "책임 있는 AI / 초지능 윤리",
+        "subtitle": "국방 업무의 근거, 책임, 통제",
+        "description": "가상의 물류, 조달, 행정 사례를 자신의 속도에 맞춰 학습하는 강의입니다. 책임 있는 AI의 다섯 원칙을 시스템 수명주기 전반의 결정, 근거, 보호 조치에 연결합니다. RSI는 DLA 요구 초안의 용어를 따릅니다. 실제 AI 계정이나 기관 기록은 필요하지 않습니다.",
+        "outcomes": [
+          "유용한 AI 초안과 권한에 따른 임무 결정을 구분한다.",
+          "Responsible, Equitable, Traceable, Reliable, Governable 원칙을 현실적인 업무에 적용한다.",
+          "요건과 데이터 준비부터 폐기까지 필요한 통제를 파악한다.",
+          "출력에 의존하기 전에 출처, 오류 패턴, 근거를 평가한다.",
+          "민감한 데이터 노출, 적대적 지시, AI를 이용한 사칭을 알아본다.",
+          "AI 지원 활동을 언제 검토, 제한, 중지, 상신할지 선택한다."
+        ]
+      }
+    },
+    "hi": {
+      "AI101": {
+        "title": "व्यावहारिक एआई: प्रॉम्प्ट, टूल और रोज़मर्रा का काम",
+        "subtitle": "रोज़मर्रा के अनुरोध को ऐसे उपयोगी काम में बदलें जिसकी आप जाँच कर सकें।",
+        "description": "व्यावहारिक एआई का एक स्वतंत्र पाठ्यक्रम, जिसे आप अपनी गति से पूरा कर सकते हैं। स्पष्ट प्रॉम्प्ट बनाना, सही टूल चुनना, प्रमाण और गणनाएँ जाँचना, तथा किसी व्यक्ति की मंज़ूरी वाला कार्यप्रवाह तैयार करना सीखें। काम के सभी उदाहरण काल्पनिक हैं। इस पाठ्यक्रम को पूरा करने के लिए किसी बाहरी एआई खाते या सदस्यता की आवश्यकता नहीं है।",
+        "outcomes": [
+          "एआई के लिए उपयुक्त काम चुनें और तय करें कि उसके परिणाम की समीक्षा कौन करेगा।",
+          "एक संक्षिप्त प्रॉम्प्ट लिखें जिसमें काम, संदर्भ, स्रोत सामग्री, सीमाएँ और परिणाम का प्रारूप स्पष्ट हों।",
+          "बिना प्रमाण वाले तथ्य या वादे जोड़े बिना मसौदे को सुधारें।",
+          "मसौदा लिखने, खोज करने, फ़ाइलों का विश्लेषण करने, चित्र बनाने और जुड़े हुए टूल से कार्रवाई करने में से सही क्षमता चुनें।",
+          "किसी परिणाम का उपयोग करने से पहले महत्वपूर्ण दावों, मात्राओं, तारीखों और स्रोतों की जाँच करें।",
+          "दोहराए जा सकने वाला ऐसा कार्यप्रवाह बनाएँ जो डेटा की रक्षा करे और महत्वपूर्ण कार्रवाइयों का नियंत्रण इंसानों के हाथ में रखे।"
+        ]
+      },
+      "RAI101": {
+        "title": "कार्यस्थल पर ज़िम्मेदार एआई",
+        "subtitle": "सही समझ, स्पष्ट प्रमाण और जवाबदेह निर्णय",
+        "description": "सीखें कि एआई के लिए उचित काम कैसे चुनें, जानकारी सुरक्षित कैसे रखें, दावों की पुष्टि कैसे करें, असमान परिणाम कैसे पहचानें और सार्थक इंसानी नियंत्रण कैसे बनाए रखें। एक काल्पनिक सेवा व्यवसाय के निर्णयों का अभ्यास करें और अंत में सीमित परीक्षण की व्यावहारिक योजना बनाएँ। किसी बाहरी एआई खाते की आवश्यकता नहीं है।",
+        "outcomes": [
+          "एआई का अनुमत काम तय करें और उसके जवाबदेह व्यक्ति का नाम बताएँ।",
+          "उपयुक्त इनपुट और अधिकृत वातावरण चुनें।",
+          "समर्थित दावों को धारणाओं और प्रस्तावों से अलग करें।",
+          "अलग समूहों में असमान गलतियाँ पहचानें और इंसानी सुधार का रास्ता दें।",
+          "सार्थक समीक्षा और परखे हुए रोकने के नियंत्रण तैयार करें।",
+          "लाभ, गुणवत्ता और जोखिम के प्रमाण से छोटे परीक्षण का मूल्यांकन करें।"
+        ]
+      },
+      "AI201": {
+        "title": "व्यवसाय के रोज़मर्रा के काम में एआई",
+        "subtitle": "रोज़मर्रा के रिकॉर्ड को स्पष्ट और उपयोगी काम में बदलें।",
+        "description": "एक असली कामकाजी दिन में समय लेने वाले कार्यालय कार्यों का अभ्यास करें: ग्राहक अपडेट लिखना, दस्तावेज़ों के मसौदे बनाना, कार्रवाई बिंदु निकालना, छोटी स्प्रेडशीट जाँचना और दोबारा इस्तेमाल होने वाला टेम्पलेट तैयार करना। हर अभ्यास काल्पनिक स्रोत रिकॉर्ड से शुरू होकर समीक्षा योग्य परिणाम पर समाप्त होता है। किसी सशुल्क एआई खाते या बाहरी सॉफ़्टवेयर की आवश्यकता नहीं है।",
+        "outcomes": [
+          "तथ्य, अनिश्चितता और मंज़ूर वादे सुरक्षित रखते हुए स्पष्ट व्यावसायिक संदेश लिखें।",
+          "प्रस्तावित काम, पूरा किया गया काम, आंतरिक नोट्स और बिलिंग विवरण अलग रखें।",
+          "सहमति या ज़िम्मेदारी गढ़े बिना बैठक नोट्स से कार्रवाई रजिस्टर बनाएँ।",
+          "दी गई नीति से ग्राहक के सवाल का उत्तर दें और निर्णय माँगने वाला अपवाद पहचानें।",
+          "छोटी व्यावसायिक तालिका में दोहराई गई पंक्तियाँ, इकाइयाँ और गणना की गलतियाँ जाँचें।",
+          "समीक्षा मानकों और छोटे परीक्षण सेट वाला दोबारा इस्तेमाल होने वाला कार्य टेम्पलेट बनाएँ।"
+        ]
+      },
+      "AI202": {
+        "title": "शोध, डेटा और निर्णय की गुणवत्ता",
+        "subtitle": "ऐसे उत्तर बनाएँ जिन्हें जाँचा जा सके और ऐसे निर्णय लें जिन्हें समझाया जा सके।",
+        "description": "प्रमाण पर काम करने की व्यावहारिक प्रक्रिया सीखें: सवाल तय करना, लागू स्रोत ढूँढ़ना, फ़ाइलें जाँचना, गणना की पुष्टि, विकल्पों की तुलना और निर्णय-सार लिखना। जानबूझकर कमियों तथा विरोधाभासों वाले काल्पनिक रिकॉर्ड पर अभ्यास करें। लाइव एआई खाता, स्प्रेडशीट सदस्यता या असली व्यावसायिक डेटा आवश्यक नहीं है।",
+        "outcomes": [
+          "खुले शोध अनुरोध को तय सवाल और प्रमाण योजना में बदलें।",
+          "महत्वपूर्ण दावे लागू स्रोत, तारीख और समर्थनकारी अंश से सत्यापित करें।",
+          "फ़ाइल से जानकारी निकालने और खोजकर लाए गए दस्तावेज़ अंशों की सीमाएँ पहचानें।",
+          "छोटे डेटासेट में इकाइयाँ, अनुपलब्ध मान, औसत और प्रतिशत जाँचें।",
+          "समान धारणाओं और स्पष्ट अनसुलझी आवश्यकताओं के साथ विकल्पों की तुलना करें।",
+          "तथ्य, गणना, अनुमानित निष्कर्ष और सिफ़ारिश अलग करने वाला छोटा निर्णय-सार तैयार करें।"
+        ]
+      },
+      "AI203": {
+        "title": "कार्यस्थल पर एआई सुरक्षा और गोपनीयता",
+        "subtitle": "जानकारी सुरक्षित रखें, बहकाने की कोशिश पहचानें और स्पष्ट योजना से प्रतिक्रिया दें।",
+        "description": "सीखें कि उचित डेटा कैसे चुनें, पहुँच कैसे नियंत्रित करें, नुकसान पहुँचाने वाले निर्देश और पहचान की नकल कैसे पहचानें तथा एआई की मदद वाला काम गलत हो जाए तो क्या करें। रोज़मर्रा की कार्रवाइयों से सुरक्षा निर्णय जोड़ने वाले काल्पनिक कार्यालय मामलों का अभ्यास करें। बाहरी एआई खाते, गोपनीय रिकॉर्ड या तकनीकी सुरक्षा पृष्ठभूमि की आवश्यकता नहीं है।",
+        "outcomes": [
+          "काम के लिए न्यूनतम अधिकृत जानकारी चुनें और विवरण छिपाने की सीमाएँ समझाएँ।",
+          "एआई वर्कस्पेस से पहले खाते, साझाकरण और कनेक्टर अनुमतियाँ जाँचें।",
+          "बाहरी सामग्री के भीतर निर्देश अविश्वसनीय मानें और कार्रवाइयाँ अनुमोदित सीमा में रखें।",
+          "विश्वसनीय आवाज़ या वीडियो सहित असामान्य अनुरोधों की स्वतंत्र रूप से स्थापित माध्यम से पुष्टि करें।",
+          "संभावित खुलासे या अनधिकृत कार्रवाई को उपयोगी तथ्यों और उचित रोकथाम के साथ रिपोर्ट करें।",
+          "अनुमोदित उपयोग, समय-समय पर समीक्षा और घटना अभ्यास के लिए दोहराई जा सकने वाली टीम प्रक्रिया बनाएँ।"
+        ]
+      },
+      "AI301": {
+        "title": "भरोसेमंद एआई कार्यप्रवाह बनाना",
+        "subtitle": "उपयोगी प्रॉम्प्ट को प्रमाण, समीक्षा और बहाली वाली दोहराई जा सकने वाली प्रक्रिया बनाएँ।",
+        "description": "इनपुट मिलने से लेकर समीक्षित परिणाम तक सीमित कार्यप्रवाह डिज़ाइन करें। जानें किन चरणों में एआई इस्तेमाल करना चाहिए, स्रोत प्रमाण कैसे सुरक्षित रखें, अनुमतियाँ और मंज़ूरियाँ कहाँ हों, कठिन मामलों का परीक्षण कैसे करें और विफलताओं से कैसे निपटें। वास्तविक सिस्टम जोड़े बिना काल्पनिक सेवा अनुरोध कार्यप्रवाह के लिए पूरी पायलट योजना बनाएँ।",
+        "outcomes": [
+          "व्यावसायिक प्रक्रिया का नक्शा बनाएँ और हर चरण किसी व्यक्ति, निश्चित नियम या एआई कार्य को सौंपें।",
+          "आवश्यक इनपुट, आउटपुट फ़ील्ड, स्रोत संदर्भ और गुम या विरोधाभासी जानकारी से निपटने का स्पष्ट तरीका तय करें।",
+          "ऐसी मंज़ूरियाँ डिज़ाइन करें जो समीक्षा की जा रही ठीक उसी कार्रवाई, प्राप्तकर्ता और संस्करण पर लागू हों।",
+          "प्रतिनिधि परीक्षण मामले बनाएँ और गुणवत्ता, सुरक्षा तथा दक्षता के माप अलग करें।",
+          "अपवाद प्रबंधन, निगरानी, दोबारा कोशिश की सीमा और व्यावहारिक वैकल्पिक प्रक्रिया तय करें।",
+          "जवाबदेह प्रभारी, स्पष्ट स्वीकृति मानदंड और नियंत्रित बदलाव प्रक्रिया वाला सीमित पायलट तैयार करें।"
+        ]
+      },
+      "RSI": {
+        "title": "ज़िम्मेदार एआई / सुपर इंटेलिजेंस नैतिकता",
+        "subtitle": "रक्षा कार्य में प्रमाण, जवाबदेही और नियंत्रण",
+        "description": "काल्पनिक लॉजिस्टिक्स, अधिग्रहण और प्रशासनिक मामलों वाला स्वगति पाठ्यक्रम। सिस्टम के पूरे जीवनचक्र में ज़िम्मेदार एआई के पाँच सिद्धांतों को निर्णय, प्रमाण और सुरक्षा उपायों से जोड़ना सीखें। RSI नाम DLA के मसौदा आवश्यकता दस्तावेज़ की शब्दावली के अनुरूप है। कोई चालू एआई खाता या एजेंसी रिकॉर्ड आवश्यक नहीं।",
+        "outcomes": [
+          "उपयोगी एआई मसौदे और अधिकृत मिशन निर्णय में अंतर करें।",
+          "ज़िम्मेदार, न्यायसंगत, पता लगाने योग्य, भरोसेमंद और नियंत्रित किए जा सकने योग्य सिद्धांत वास्तविक जैसी परिस्थितियों में लागू करें।",
+          "आवश्यकताओं और डेटा तैयारी से लेकर उपयोग समाप्त करने तक आवश्यक नियंत्रण पहचानें।",
+          "आउटपुट पर भरोसा करने से पहले स्रोत, गलती के पैटर्न और प्रमाण आँकें।",
+          "संवेदनशील डेटा उजागर होने, दुर्भावनापूर्ण निर्देशों और एआई की मदद से प्रतिरूपण को पहचानें।",
+          "तय करें एआई समर्थित गतिविधि की समीक्षा, सीमा, निलंबन या उच्च स्तर पर संदर्भ कब ज़रूरी है।"
+        ]
+      }
+    },
+    "id": {
+      "AI101": {
+        "title": "AI Praktis: Prompt, Alat, dan Pekerjaan Sehari-hari",
+        "subtitle": "Ubah permintaan sehari-hari menjadi hasil kerja berguna yang dapat Anda periksa.",
+        "description": "Kursus mandiri tentang penggunaan AI secara praktis. Susun prompt yang jelas, pilih alat yang sesuai, periksa bukti dan perhitungan, serta rancang alur kerja dengan tahap persetujuan manusia. Semua contoh pekerjaan bersifat fiktif. Tidak diperlukan akun atau langganan AI eksternal untuk menyelesaikan kursus ini.",
+        "outcomes": [
+          "Pilih tugas yang sesuai untuk AI dan tentukan siapa yang akan meninjau hasilnya.",
+          "Tulis prompt ringkas yang memuat tugas, konteks, bahan sumber, batasan, dan format keluaran.",
+          "Perbaiki draf tanpa menambahkan fakta atau komitmen yang tidak didukung sumber.",
+          "Pilih antara penyusunan draf, pencarian, analisis berkas, pembuatan gambar, dan tindakan melalui sistem terhubung.",
+          "Periksa klaim penting, jumlah, tanggal, dan sumber sebelum menggunakan keluaran.",
+          "Bangun alur kerja yang dapat diulang, melindungi data, dan menjaga tindakan berdampak penting di bawah kendali manusia."
+        ]
+      },
+      "RAI101": {
+        "title": "AI yang Bertanggung Jawab di Tempat Kerja",
+        "subtitle": "Penilaian yang baik, bukti yang jelas, dan keputusan yang dapat dipertanggungjawabkan",
+        "description": "Pelajari cara memilih tugas AI yang sesuai, melindungi informasi, memverifikasi klaim, mengenali hasil yang tidak merata, dan mempertahankan kendali manusia yang bermakna. Ikuti keputusan usaha jasa fiktif dan akhiri dengan rencana uji coba praktis. Tidak diperlukan akun AI eksternal.",
+        "outcomes": [
+          "Tentukan tugas AI yang diizinkan dan sebutkan penanggung jawabnya.",
+          "Pilih masukan yang sesuai dan lingkungan yang diizinkan.",
+          "Bedakan klaim yang didukung bukti dari asumsi dan usulan.",
+          "Kenali kesalahan yang tidak merata dan sediakan koreksi manusia.",
+          "Rancang peninjauan bermakna dan kontrol penghentian yang diuji.",
+          "Evaluasi uji coba kecil menggunakan bukti manfaat, mutu, dan risiko."
+        ]
+      },
+      "AI201": {
+        "title": "AI Sehari-hari untuk Bisnis",
+        "subtitle": "Ubah catatan sehari-hari menjadi hasil kerja yang jelas dan berguna.",
+        "description": "Latih pekerjaan kantor yang mengisi hari kerja nyata: menulis pembaruan pelanggan, menyiapkan draf dokumen, mengambil tindak lanjut, memeriksa lembar kerja kecil, dan membangun templat yang dapat digunakan kembali. Setiap latihan dimulai dengan catatan sumber fiktif dan berakhir dengan hasil kerja yang dapat ditinjau. Tidak diperlukan akun AI berbayar atau perangkat lunak eksternal.",
+        "outcomes": [
+          "Buat draf pesan bisnis jelas yang mempertahankan fakta, ketidakpastian, dan komitmen yang disetujui.",
+          "Pisahkan pekerjaan usulan, pekerjaan selesai, catatan internal, dan detail tagihan.",
+          "Ubah catatan rapat menjadi daftar tindak lanjut tanpa mengarang kesepakatan atau penanggung jawab.",
+          "Jawab pertanyaan pelanggan dari kebijakan yang diberikan dan kenali pengecualian yang memerlukan keputusan.",
+          "Periksa tabel bisnis kecil untuk baris duplikat, satuan, dan kesalahan perhitungan.",
+          "Buat templat kerja yang dapat digunakan kembali dengan kriteria peninjauan dan sedikit kasus uji."
+        ]
+      },
+      "AI202": {
+        "title": "Riset, Data, dan Mutu Keputusan",
+        "subtitle": "Bangun jawaban yang dapat diperiksa dan keputusan yang dapat dijelaskan.",
+        "description": "Pelajari alur bukti praktis: tentukan pertanyaan, temukan sumber berlaku, periksa berkas, verifikasi perhitungan, bandingkan pilihan, dan tulis ringkasan keputusan. Kerjakan catatan fiktif yang sengaja memiliki kekosongan dan pertentangan. Tidak diperlukan akun AI aktif, langganan lembar kerja, atau data bisnis nyata.",
+        "outcomes": [
+          "Ubah permintaan riset terbuka menjadi pertanyaan terdefinisi dan rencana bukti.",
+          "Verifikasi klaim penting terhadap sumber berlaku, tanggal, dan bagian pendukung.",
+          "Kenali keterbatasan ekstraksi berkas dan bagian dokumen hasil pencarian.",
+          "Periksa satuan, nilai hilang, rata-rata, dan persentase dalam dataset kecil.",
+          "Bandingkan pilihan dengan asumsi yang sama dan persyaratan belum terselesaikan yang terlihat.",
+          "Siapkan ringkasan keputusan singkat yang membedakan fakta, perhitungan, inferensi, dan rekomendasi."
+        ]
+      },
+      "AI203": {
+        "title": "Keamanan dan Privasi AI di Tempat Kerja",
+        "subtitle": "Lindungi informasi, kenali manipulasi, dan tanggapi masalah dengan rencana yang jelas.",
+        "description": "Pelajari cara memilih data yang sesuai, mengendalikan akses, mengenali instruksi berbahaya dan penyamaran identitas, serta merespons ketika tugas berbantuan AI bermasalah. Kerjakan kasus kantor fiktif yang menghubungkan keputusan keamanan dengan tindakan sehari-hari. Tidak diperlukan akun AI eksternal, catatan rahasia, atau latar belakang teknis keamanan.",
+        "outcomes": [
+          "Pilih informasi minimum yang diizinkan untuk suatu tugas dan jelaskan keterbatasan penyamaran data.",
+          "Periksa izin akun, berbagi, dan konektor sebelum menggunakan ruang kerja AI.",
+          "Perlakukan instruksi dalam konten dari luar sebagai tidak tepercaya dan batasi tindakan sesuai kewenangan yang disetujui.",
+          "Verifikasi permintaan yang tidak biasa melalui saluran yang ditetapkan secara independen, termasuk permintaan suara atau video yang tampak meyakinkan.",
+          "Laporkan dugaan paparan informasi atau tindakan tanpa izin dengan fakta yang berguna dan langkah pembatasan dampak yang sesuai.",
+          "Buat rutinitas tim yang dapat diulang untuk penggunaan yang disetujui, peninjauan berkala, dan latihan penanganan insiden."
+        ]
+      },
+      "AI301": {
+        "title": "Membangun Alur Kerja AI yang Andal",
+        "subtitle": "Ubah prompt yang berguna menjadi proses yang dapat diulang dengan bukti, peninjauan, dan pemulihan.",
+        "description": "Rancang alur kerja dengan batas yang jelas, dari penerimaan masukan hingga hasil yang ditinjau. Pelajari langkah mana yang sebaiknya menggunakan AI, cara mempertahankan bukti sumber, tempat izin dan persetujuan diperlukan, cara menguji kasus sulit, serta cara menangani kegagalan. Susun rencana uji coba lengkap untuk alur permintaan layanan fiktif tanpa menghubungkan sistem operasional.",
+        "outcomes": [
+          "Petakan proses bisnis dan tugaskan setiap langkah kepada manusia, aturan deterministik, atau tugas AI.",
+          "Tentukan masukan wajib, kolom keluaran, referensi sumber, serta penanganan yang jelas untuk informasi hilang atau bertentangan.",
+          "Rancang persetujuan yang berlaku untuk tindakan, penerima, dan versi tepat yang sedang ditinjau.",
+          "Buat kasus uji yang mewakili penggunaan dan bedakan ukuran mutu, keselamatan, serta efisiensi.",
+          "Tentukan penanganan pengecualian, pemantauan, batas percobaan ulang, dan proses cadangan yang praktis.",
+          "Susun uji coba terbatas dengan penanggung jawab yang akuntabel, kriteria penerimaan yang jelas, dan proses perubahan yang terkendali."
+        ]
+      },
+      "RSI": {
+        "title": "Etika AI / Superinteligensi yang Bertanggung Jawab",
+        "subtitle": "Bukti, akuntabilitas, dan kontrol dalam pekerjaan pertahanan",
+        "description": "Kursus belajar mandiri menggunakan kasus logistik, pengadaan, dan administrasi fiktif. Pelajari cara menghubungkan lima prinsip AI yang bertanggung jawab dengan keputusan, bukti, dan perlindungan sepanjang siklus hidup sistem. RSI mengikuti istilah dalam draf persyaratan DLA. Tidak diperlukan akun AI langsung atau catatan instansi.",
+        "outcomes": [
+          "Bedakan draf AI yang berguna dari keputusan misi yang berwenang.",
+          "Terapkan prinsip Bertanggung Jawab, Adil, Dapat Ditelusuri, Andal, dan Dapat Dikendalikan pada pekerjaan realistis.",
+          "Identifikasi kontrol yang dibutuhkan dari penetapan kebutuhan dan persiapan data hingga penghentian sistem.",
+          "Evaluasi sumber, pola kesalahan, dan bukti sebelum mengandalkan keluaran.",
+          "Kenali paparan data sensitif, instruksi berbahaya, dan penyamaran identitas berbantuan AI.",
+          "Pilih kapan harus meninjau, membatasi, menangguhkan, atau mengeskalasikan kegiatan yang didukung AI."
+        ]
+      }
+    },
+    "ar": {
+      "AI101": {
+        "title": "الذكاء الاصطناعي عمليًا: صياغة الطلبات والأدوات والعمل اليومي",
+        "subtitle": "حوّل طلبًا يوميًا إلى عمل مفيد يمكنك التحقق منه.",
+        "description": "دورة مستقلة للتعلّم الذاتي في الاستخدام العملي للذكاء الاصطناعي. صُغ طلبًا واضحًا، واختر الأداة المناسبة، وتحقق من الأدلة والحسابات، وصمّم مسار عمل يتضمن موافقة بشرية. جميع نماذج العمل افتراضية. لا تحتاج إلى حساب أو اشتراك خارجي في خدمة ذكاء اصطناعي لإكمال الدورة.",
+        "outcomes": [
+          "اختر مهمة مناسبة للذكاء الاصطناعي وحدّد الشخص الذي سيراجع نتيجتها.",
+          "اكتب طلبًا موجزًا يتضمن المهمة والسياق والمادة المصدرية والقيود وشكل المخرجات.",
+          "حسّن المسودة دون إضافة حقائق أو التزامات غير مدعومة.",
+          "اختر بين الصياغة والبحث وتحليل الملفات وإنشاء الصور والإجراءات المتصلة بأنظمة أخرى.",
+          "تحقق من الادعاءات والكميات والتواريخ والمصادر المهمة قبل استخدام المخرجات.",
+          "ابنِ مسار عمل قابلًا للتكرار يحمي البيانات ويُبقي الإجراءات ذات العواقب تحت سيطرة البشر."
+        ]
+      },
+      "RAI101": {
+        "title": "الاستخدام المسؤول للذكاء الاصطناعي في العمل",
+        "subtitle": "حكم سليم وأدلة واضحة وقرارات يتحمل أصحابها المسؤولية",
+        "description": "تعلّم اختيار المهام المناسبة للذكاء الاصطناعي، وحماية المعلومات، والتحقق من الادعاءات، ورصد تفاوت النتائج، والحفاظ على رقابة بشرية فعلية. حلّل قرارات شركة خدمات افتراضية، ثم أعدّ خطة عملية لتجربة محدودة. لا تحتاج إلى حساب في خدمة خارجية للذكاء الاصطناعي.",
+        "outcomes": [
+          "تحديد مهمة مسموح بها للذكاء الاصطناعي وتسمية المسؤول عنها.",
+          "اختيار مدخلات مناسبة وبيئة مصرح باستخدامها.",
+          "تمييز الادعاءات المدعومة بالأدلة من الافتراضات والمقترحات.",
+          "رصد تفاوت الأخطاء وإتاحة التصحيح البشري.",
+          "تصميم مراجعة فعلية واختبار وسائل إيقاف العملية.",
+          "تقييم تجربة محدودة باستخدام أدلة عن القيمة والجودة والمخاطر."
+        ]
+      },
+      "AI201": {
+        "title": "الذكاء الاصطناعي في أعمالك اليومية",
+        "subtitle": "حوّل السجلات اليومية إلى عمل واضح ومفيد.",
+        "description": "تدرّب على أعمال تشغل يوم العمل فعلًا: كتابة تحديثات للعملاء، وإعداد مسودات المستندات، واستخراج بنود العمل، وفحص جدول بيانات صغير، وبناء قالب قابل لإعادة الاستخدام. يبدأ كل تمرين بسجلات افتراضية وينتهي بنتيجة يمكن مراجعتها. لا تحتاج إلى حساب مدفوع للذكاء الاصطناعي أو برنامج خارجي.",
+        "outcomes": [
+          "صياغة رسالة عمل واضحة تحافظ على الحقائق وعدم اليقين والالتزامات المعتمدة.",
+          "الفصل بين العمل المقترح والمنجز والملاحظات الداخلية وتفاصيل الفوترة.",
+          "تحويل ملاحظات الاجتماع إلى سجل إجراءات دون اختلاق اتفاق أو مسؤولية.",
+          "الإجابة عن سؤال عميل انطلاقًا من سياسة مقدمة، والتعرف إلى استثناء يحتاج إلى قرار.",
+          "فحص جدول عمل صغير بحثًا عن التكرار وأخطاء الوحدات والحساب.",
+          "إنشاء قالب عمل قابل لإعادة الاستخدام بمعايير مراجعة ومجموعة صغيرة من حالات الاختبار."
+        ]
+      },
+      "AI202": {
+        "title": "البحث والبيانات وجودة القرار",
+        "subtitle": "ابنِ إجابات يمكن التحقق منها وقرارات يمكن تفسيرها.",
+        "description": "تعلّم مسارًا عمليًا للأدلة: حدّد السؤال، واعثر على المصادر المنطبقة، وافحص الملفات، وتحقق من الحسابات، وقارن الخيارات، واكتب موجز قرار. اعمل على سجلات افتراضية تتضمن نواقص وتعارضات مقصودة. لا تحتاج إلى حساب مباشر في خدمة ذكاء اصطناعي أو اشتراك في برنامج جداول بيانات أو بيانات أعمال حقيقية.",
+        "outcomes": [
+          "حوّل طلب بحث مفتوحًا إلى سؤال محدد وخطة للأدلة.",
+          "تحقق من الادعاءات المهمة بمقارنتها بالمصادر والتواريخ والمقاطع الداعمة المنطبقة.",
+          "تعرّف إلى حدود استخراج الملفات ومقاطع المستندات المسترجعة.",
+          "افحص الوحدات والقيم الناقصة والمتوسطات والنسب المئوية في مجموعة بيانات صغيرة.",
+          "قارن الخيارات باستخدام افتراضات مشتركة مع إظهار المتطلبات غير المحسومة.",
+          "أعد موجز قرار مختصرًا يميّز الحقائق والحسابات والاستنتاجات والتوصيات."
+        ]
+      },
+      "AI203": {
+        "title": "أمن الذكاء الاصطناعي والخصوصية في العمل",
+        "subtitle": "احمِ المعلومات، وتعرّف إلى التلاعب، واستجب بخطة واضحة.",
+        "description": "تعلّم اختيار البيانات المناسبة، وضبط الوصول، والتعرف إلى التعليمات العدائية وانتحال الهوية، والاستجابة عندما تسوء مهمة بمساعدة الذكاء الاصطناعي. اعمل على حالات مكتبية افتراضية تربط قرارات الأمن بالإجراءات اليومية. لا تحتاج إلى حساب خارجي للذكاء الاصطناعي أو سجلات سرية أو خلفية تقنية في الأمن.",
+        "outcomes": [
+          "اختر الحد الأدنى من المعلومات المصرح بها اللازمة للمهمة واشرح حدود تنقيح البيانات الحساسة.",
+          "افحص صلاحيات الحساب والمشاركة والموصلات قبل استخدام مساحة عمل للذكاء الاصطناعي.",
+          "تعامل مع التعليمات داخل المحتوى الخارجي بوصفها غير موثوقة وأبقِ الإجراءات ضمن الحدود المعتمدة.",
+          "تحقق من الطلبات غير المعتادة عبر قناة مثبتة بصورة مستقلة، بما فيها الطلبات الصوتية أو المرئية المقنعة.",
+          "أبلغ عن تعرض مشتبه به للمعلومات أو إجراء غير مصرح به مع حقائق مفيدة واحتواء مناسب.",
+          "أنشئ روتينًا جماعيًا قابلًا للتكرار للاستخدام المعتمد والمراجعة الدورية والتدرب على الحوادث."
+        ]
+      },
+      "AI301": {
+        "title": "بناء مسارات عمل موثوقة بالذكاء الاصطناعي",
+        "subtitle": "حوّل توجيهًا مفيدًا إلى عملية قابلة للتكرار، تدعمها الأدلة والمراجعة والتعافي.",
+        "description": "صمّم مسار عمل محدد الحدود، من استلام المدخلات إلى نتيجة خضعت للمراجعة. تعلّم أي الخطوات ينبغي أن تستخدم الذكاء الاصطناعي، وكيف تحافظ على أدلة المصدر، وأين توضع الصلاحيات والموافقات، وكيف تختبر الحالات الصعبة وتتعامل مع الإخفاقات. أعدّ خطة كاملة لتجربة مسار افتراضي لطلبات الخدمة دون ربط أنظمة فعلية.",
+        "outcomes": [
+          "رسم عملية عمل وإسناد كل خطوة إلى شخص أو قاعدة حتمية أو مهمة للذكاء الاصطناعي.",
+          "تحديد المدخلات المطلوبة وحقول المخرجات ومراجع المصادر، ووضع معالجة صريحة للمعلومات الناقصة أو المتعارضة.",
+          "تصميم موافقات تنطبق على الإجراء والمستلم والإصدار المحددة التي يجري استعراضها.",
+          "إنشاء حالات اختبار تمثيلية والتمييز بين مقاييس الجودة والسلامة والكفاءة.",
+          "تحديد معالجة الاستثناءات والمراقبة وحدود إعادة المحاولة ومسار بديل عملي.",
+          "تجميع تجربة محدودة لها مسؤول واضح ومعايير قبول محددة وعملية مضبوطة لإدارة التغييرات."
+        ]
+      },
+      "RSI": {
+        "title": "أخلاقيات الذكاء الاصطناعي المسؤول / الذكاء الفائق",
+        "subtitle": "الأدلة والمساءلة والضبط في أعمال الدفاع",
+        "description": "دورة ذاتية الوتيرة تستخدم حالات افتراضية في الخدمات اللوجستية والمشتريات والإدارة. تعلّم ربط مبادئ الذكاء الاصطناعي المسؤول الخمسة بالقرارات والأدلة والضمانات عبر دورة حياة النظام. يتبع اختصار RSI مصطلحات مسودة متطلبات DLA. لا تحتاج إلى حساب فعلي للذكاء الاصطناعي أو سجلات جهة حكومية.",
+        "outcomes": [
+          "التمييز بين مسودة مفيدة من الذكاء الاصطناعي وقرار مهمة مخوّل.",
+          "تطبيق المسؤولية والإنصاف وقابلية التتبع والموثوقية وقابلية الحوكمة على عمل واقعي.",
+          "تحديد الضوابط اللازمة من المتطلبات وإعداد البيانات حتى الإخراج من الخدمة.",
+          "تقييم المصادر وأنماط الأخطاء والأدلة قبل الاعتماد على مخرج.",
+          "التعرف إلى كشف البيانات الحساسة والتعليمات العدائية وانتحال الهوية بمساعدة الذكاء الاصطناعي.",
+          "اختيار متى ينبغي مراجعة نشاط مدعوم بالذكاء الاصطناعي أو تقييده أو تعليقه أو تصعيده."
+        ]
+      }
+    }
   }
 }

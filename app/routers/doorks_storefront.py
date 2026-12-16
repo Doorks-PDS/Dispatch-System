@@ -105,6 +105,8 @@ class SoftwareInquiry(BaseModel):
     landing_page: str = Field(default='', max_length=300)
 
 from starlette.templating import Jinja2Templates
+from app.services.atlas_training_host import REG as TRAINING, installed_edition
+from app.routers.atlas_training import mode as training_mode
 
 PUBLIC_TEMPLATES = Jinja2Templates(directory=Path(__file__).resolve().parents[2] / "templates")
 PUBLIC_PAGES = {'/software': ('home', 'AI training and custom business software'),
@@ -119,8 +121,18 @@ PUBLIC_PAGES = {'/software': ('home', 'AI training and custom business software'
 @router.get('/software/contact')
 def software_storefront(request: Request):
     page, title = PUBLIC_PAGES[request.url.path.rstrip('/')]
-    return PUBLIC_TEMPLATES.TemplateResponse(request=request, name='atlas_public.html',
-                                      context={'page': page, 'title': title})
+    context = {'page': page, 'title': title}
+    if page == 'learning':
+        selected = request.query_params.get('locale', 'en')
+        locale = selected if selected in TRAINING['localeCatalog'] else 'en'
+        courses = {course['id']: course for course in TRAINING['courses']}
+        published = [p for p in TRAINING['products'] if p.get('salesChannel') != 'inquiry']
+        context.update(locale=locale, locales=TRAINING['locales'], titles=TRAINING['localeCatalog'][locale],
+                       multipack_installed=installed_edition(getattr(request.app.state,'data_dir',None)) == TRAINING['version'],
+                       courses=courses, bundles=[p for p in published if len(p['courseIds']) > 1],
+                       singles=[p for p in published if len(p['courseIds']) == 1], checkout_mode=training_mode())
+    return PUBLIC_TEMPLATES.TemplateResponse(request=request, name='atlas_public.html', context=context)
+
 
 @router.get('/api/software/packages')
 def software_packages(request:Request):

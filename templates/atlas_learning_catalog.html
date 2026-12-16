@@ -1,0 +1,49 @@
+<section class="course-center wrap" id="learning" aria-labelledby="learning-title">
+  <div class="course-intro">
+    <div class="intro-text">
+      <p class="eyebrow">Atlas Learning</p>
+      <h1 id="learning-title">Practical AI for <em>everyday work.</em></h1>
+      <p>Draft a clearer reply, check a source, or turn a recurring task into a workflow. Practice with real office scenarios at your own pace.</p>
+      <div class="intro-actions"><a class="button" href="/static/atlas_courses/sample.html?locale={{ locale }}">Try a free lesson</a><a class="text-link" href="#paths">Explore learning paths</a></div>
+    </div>
+    <img class="intro-photo" src="/static/atlas_courses/workshop.webp" width="1152" height="768" alt="Two colleagues working through an example together at a laptop" fetchpriority="high">
+  </div>
+  <div class="course-tools">
+    <form method="get" action="/software/learning">
+      <label for="catalog-locale">Course language</label>
+      <select id="catalog-locale" name="locale">
+        {% for l in locales %}<option lang="{{ l.id }}" value="{{ l.id }}"{% if locale == l.id %} selected{% endif %}>{{ l.native }}</option>{% endfor %}
+      </select><button type="submit">Apply</button>
+    </form>
+    <nav aria-label="Learning Center"><a href="#course-list">Individual courses</a><a href="#on-site-training">On-site training</a><a href="/learning{% if locale != 'en' %}?locale={{ locale }}{% endif %}">My learning</a></nav>
+  </div>
+  <section class="paths-section" aria-labelledby="paths">
+    <h2 id="paths">Learning paths</h2>
+    <p>One payment per learner gives 12 months of access. All 11 language options are included, and learners can switch languages as they go.</p>
+    {% if not multipack_installed %}<p class="edition-status">The free lesson is available in all 11 language options. Full translated courses are awaiting installation.</p>{% endif %}
+    {% if checkout_mode == 'test' %}<p class="sandbox-note">Checkout is in test mode. <a href="/software/contact?topic=Atlas+Learning">Contact us to arrange training.</a></p>{% endif %}
+    <div class="learning-options path-cards">
+      {% set descriptions = {'foundation':'Start with prompting and responsible AI use. Practice checking the result before you use it.', 'everyday':'Apply AI to correspondence, research and everyday business decisions.', 'teams':'Take the full business series, including data privacy and repeatable team workflows.'} %}
+      {% for p in bundles %}
+      <article><img src="/static/atlas_courses/{{ p.id }}.webp" width="520" height="232" alt="" loading="lazy">
+        <div class="path-body"><div class="path-meta"><span>{{ p.courseIds|length }} courses</span><strong>US${{ p.priceCents // 100 }}</strong></div>
+          <h3>{{ p.name }}</h3><p>{{ descriptions[p.id] }}</p>
+          <details><summary>Courses in this path</summary><ul lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}">{% for id in p.courseIds %}<li>{{ titles[id].title }}</li>{% endfor %}</ul></details>
+          <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="Choose {{ p.name }}">Choose bundle</a>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  <section class="single-section" id="course-list"><h2>Individual courses</h2><p>Choose one skill to practice. Each course is US$5 per learner.</p>
+    <div class="learning-options course-rows">
+    {% for p in singles %}{% set id=p.courseIds[0] %}<article><div class="single-copy" lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}"><h3>{{ titles[id].title }}</h3><p>{{ titles[id].subtitle }}</p></div>
+      <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="Choose course · {{ titles[id].title }}">Choose course · $5</a></article>{% endfor %}
+    </div>
+  </section>
+  <section class="workshop-offer" id="on-site-training">
+    <div><p class="eyebrow">Instructor-led workshops</p><h2>Hands-on training at your office</h2><p>We travel to your team and build the session around the work on their desks, from drafting customer emails to reviewing AI-assisted reports.</p></div>
+    <a class="button" href="/software/contact?topic=On-site+AI+training">Ask about a workshop</a>
+  </section>
+  <p class="agency"><strong>Government and agency training</strong> · Responsible AI / Super Intelligence Ethics is available through agency licensing. <a href="/software/contact?topic=Agency+licensing">Request terms</a></p>
+</section>
