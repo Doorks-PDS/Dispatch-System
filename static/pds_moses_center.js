@@ -81,7 +81,19 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     (r.pds_forward&&!r.office_forward?' · Priority Door Systems':'');
   const target=kind=>kind==='Customer purchase order'?'Purchase orders':suggestedBin(kind);
   const destination=r=>r.routing_pending?target(identifiedKind(r)):docBin(r.kind)||(shipping(r.kind)?'Parts & shipping':r.kind==='Spam'?'Spam':r.lane);
+  async function fileMail(row, folder, messages=[row]) {
+    const related_versions=Object.fromEntries(messages.filter(item=>item.id!==row.id).map(item=>[item.id,item.version]));
+    const saved=await post(base+'/cases/'+encodeURIComponent(row.id)+'/filing',{version:row.version,folder,related_versions});
+    await reload();tools.onChange?.();
+    msg.replaceChildren(document.createTextNode('Moved to '+folder+'. '),button('Open '+folder,()=>{
+      tab=folder;channel='All sources';receiptsOnly=false;search.value='';draw();
+    }));
+    return rows.find(item=>item.id===row.id) || saved;
+  }
   async function setReviewState(row, reviewed) {
+    if(row.channel!=='Phone' && (row.inbox_folder || row.reply_id || row.job_id || !['Review','Resolved'].includes(row.state))){
+      return fileMail(row,reviewed?'Reviewed':'Inbox');
+    }
     await post(base+'/cases/'+row.id,{...row,action:reviewed?'Resolve':'Reopen'});
     await reload();tools.onChange?.();
     const queue=reviewed?'Reviewed':'Inbox';
@@ -93,8 +105,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     const needsReply=r=>r.channel!=='Phone' && !r.routing_pending && !['Trash','Denied'].includes(r.state) && (
       ['draft','needs_review'].includes(r.reply_status) ||
       r.state==='Approved' && !r.reply_id && ['Estimate request','Service request'].includes(r.kind));
-    const group=r=>r.state==='Trash'?'Trash':r.state==='Resolved'?'Reviewed':r.state!=='Review'&&!needsReply(r)?'History':r.routing_pending?'Inquiries':destination(r);
-    const pending=r=>r.my_reply&&['draft','needs_review'].includes(r.my_reply.status);
+    const group=r=>r.inbox_folder || (r.state==='Trash'?'Trash':r.state==='Resolved'?'Reviewed':r.state!=='Review'&&!needsReply(r)?'History':r.routing_pending?'Inquiries':destination(r));
+    const pending=r=>!['Reviewed','Trash'].includes(group(r)) && r.my_reply&&['draft','needs_review'].includes(r.my_reply.status);
     const replies=rows.filter(pending);
     const inBin=(r,name)=>name==='Inbox'?!['Reviewed','History','Spam','Trash'].includes(group(r)):name==='Office'?officeLanes.includes(group(r)):group(r)===name;
     const tiles=el('div','','moses-queue-tiles'),utilities=el('div','','moses-inbox-tools');
@@ -204,6 +216,12 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         const mark=el('span',icon,'moses-action-icon');mark.setAttribute('aria-hidden','true');
         btn.prepend(mark);actions.append(btn);return btn;
       }
+      const folder=group(r);
+      if(r.inbox_folder && ['Reviewed','Trash'].includes(folder)){
+        quick(folder==='Trash'?'Restore':'Return to inbox','↶',()=>fileMail(r,'Inbox'));
+        if(folder==='Reviewed')quick('Trash','⌫',()=>confirm('Move this email to Trash?') && fileMail(r,'Trash'));
+        continue;
+      }
       if(r.my_reply && r.state!=='Trash'){
         quick(r.my_reply.status==='submitted'?'View sent reply':'Resume reply','✉',()=>compose(r),pending(r));
       }else if(r.reply_status==='draft'){
@@ -256,16 +274,23 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           await reload();tools.onChange?.();
         }));
         if(kind!=='Invoice receipt confirmation')quick('Mark reviewed','✓',()=>setReviewState(r,true),r.reply_action==='Schedule acknowledged');
-        if(!r.reply_id)more.append(quick('Trash','⌫',async()=>{
+        more.append(quick('Trash','⌫',async()=>{
           if(confirm('Move this inquiry to Trash? You can restore it later.')){
+            if(r.channel!=='Phone')return fileMail(r,'Trash');
             await post(base+'/cases/'+r.id+'/trash',{version:r.version});await reload();tools.onChange?.();
           }
         }));
         if(more.children.length===1)more.remove();
+      }else if(!['Trash','Resolved'].includes(r.state) && r.channel!=='Phone'){
+        quick('Mark reviewed','✓',()=>fileMail(r,'Reviewed'));
+        quick('Trash','⌫',()=>confirm('Move this email to Trash?') && fileMail(r,'Trash'));
       }else if(r.state==='Resolved'){
         quick('Return to inbox','↶',()=>setReviewState(r,false));
       }else if(r.state==='Trash'){
         quick('Restore','↶',async()=>{await post(base+'/cases/'+r.id+'/trash',{version:r.version,restore:true});await reload();tools.onChange?.();});
+      }
+      if(tab==='Inbox' && thread.length>1 && thread.every(item=>item.channel!=='Phone')){
+        quick('Mark thread reviewed ('+thread.length+')','✓',()=>fileMail(r,'Reviewed',thread));
       }
     }
   }
@@ -997,9 +1022,10 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             if(q.length<2)return;
             timer=setTimeout(async()=>{
               try{
-                let data=await fetchJSON(base+'/po-jobs?q='+encodeURIComponent(q));
+                const findJobs=value=>fetchJSON(base+'/po-jobs?q='+encodeURIComponent(value)+'&case_id='+encodeURIComponent(r.id));
+                let data=await findJobs(q);
                 if(!data.items.length && q===r.job_reference && r.po_number && q!==r.po_number){
-                  data=await fetchJSON(base+'/po-jobs?q='+encodeURIComponent(r.po_number));
+                  data=await findJobs(r.po_number);
                   if(id===sequence && data.items.length)matches.append(el('small','Matched by customer PO '+r.po_number));
                 }
                 if(!data.items.length && (q===r.job_reference || q===r.po_number)){
@@ -1012,6 +1038,10 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
                 }
                 if(id!==sequence||!box.isConnected)return;
                 if(!data.items.length)matches.append(el('p','No matching jobs. Try the customer name, jobsite address or old job number. You can also review a new job.'));
+                if(data.direct_match_id){
+                  selected=data.items.find(item=>item.id===data.direct_match_id)||null;
+                  if(selected){matches.append(el('small','Exact customer and PO match'));update();}
+                }
                 for(const j of data.items)matches.append(button([j.job_number,j.customer,j.address,j.matched_estimate_number||j.estimate_number||j.sent_quote_number,j.status,j.reason].filter(Boolean).join(' · '),()=>{
                   selected=j;matches.replaceChildren();update();
                 }));
@@ -1078,10 +1108,16 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         }
 
         }
-        add('Mark reviewed',()=>save('Resolve'),editor);add('Deny',()=>save('Deny'),editor);
+        if(!r.inbox_folder && !r.reply_id && !r.job_id)add('Mark reviewed',()=>save('Resolve'),editor);add('Deny',()=>save('Deny'),editor);
       }else{
         form.querySelectorAll('input,textarea,select').forEach(n=>n.disabled=true);
         if(r.state!=='Trash')add('Reopen',()=>save('Reopen'));
+      }
+      if(r.channel!=='Phone' && !['Trash','Resolved'].includes(r.state)){
+        const move=async folder=>{r=await fileMail(r,folder);paint();};
+        if(['Reviewed','Trash'].includes(r.inbox_folder))add('Return to inbox',()=>move('Inbox'));
+        else if(r.reply_id || r.job_id || r.state!=='Review' || r.inbox_folder)add('Mark reviewed',()=>move('Reviewed'));
+        if(r.inbox_folder!=='Trash')add('Move to Trash',()=>confirm('Move this email to Trash?') && move('Trash'));
       }
       if(r.job_id){add('Open job '+r.job_number,()=>tools.job(r.job_id));if(['Estimate request','Service request'].includes(r.kind))add('Draft estimate',()=>tools.estimate(r.job_id,r,resumeReply));}
       if(r.state==='Approved'&&r.kind==='Estimate approval'&&r.job_id){

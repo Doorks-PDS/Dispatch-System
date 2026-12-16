@@ -88,6 +88,16 @@ def mail_ticket(request: Request, ident: str):
     return row
 
 
+class MailFolder(BaseModel):
+    folder: Literal['Inbox','Reviewed','Trash']
+    version: int = Field(ge=1)
+
+
+@router.post('/inbox/{ident}/filing')
+def file_ticket(request: Request, ident: str, payload: MailFolder):
+    return inbox.file_ticket(request, ident, payload.folder, payload.version)
+
+
 @router.get('/inbox/{ident}/reply-preview')
 def mail_reply_preview(ident: str, request: Request, omit_tracking: bool = False):
     from app.services.sdc_inquiry_review import preview

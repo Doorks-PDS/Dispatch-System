@@ -42,6 +42,7 @@ def database(req):
             db.execute("""CREATE TABLE IF NOT EXISTS originals (
                 ticket TEXT, idx INTEGER, name TEXT, content BLOB, PRIMARY KEY(ticket,idx))""")
             db.execute('CREATE TABLE IF NOT EXISTS replies (ticket TEXT PRIMARY KEY, data TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS inbox_folders (ticket TEXT PRIMARY KEY, folder TEXT NOT NULL)')
             yield db
     finally:
         db.close()
@@ -147,6 +148,8 @@ def ticket(db, ident):
         raise HTTPException(404,'Atlas ticket unavailable')
     data = dict(row)
     data.pop('source')
+    filing = db.execute('SELECT folder FROM inbox_folders WHERE ticket=?', (ident,)).fetchone()
+    data['inbox_folder'] = filing[0] if filing else ''
     reply = db.execute('SELECT data FROM replies WHERE ticket=?',(ident,)).fetchone()
     data['reply'] = json.loads(reply[0]) if reply else {}
     data['reply_recipient'] = parseaddr(data['original_sender'])[1]
@@ -191,12 +194,26 @@ def listing(req):
     with database(req) as db:
         sdc_paid_receipts.refresh_pending(req,db)
         rows = [dict(r) for r in db.execute("""SELECT id,subject,kind,state,received,original_sender,
-            json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
+            COALESCE((SELECT folder FROM inbox_folders WHERE ticket=tickets.id),'') AS inbox_folder,
+            json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.po_number') AS po_number,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
             json_extract(fields,'$.payment_method') AS payment_method,json_extract(fields,'$.auto_reason') AS auto_reason,
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
     address = receiving_address()
     return dict(items=rows, receiving_address=address if os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY') else '')
+
+
+def file_ticket(req, ident, folder, version):
+    sdc_spending.guard(req)
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = ticket(db, ident)
+        if row['version'] != version:
+            raise HTTPException(409, 'This ticket changed. Refresh before filing it.')
+        db.execute('INSERT INTO inbox_folders(ticket,folder) VALUES(?,?) ON CONFLICT(ticket) DO UPDATE SET folder=excluded.folder',
+                   (ident, folder))
+        db.execute('UPDATE tickets SET version=version+1 WHERE id=?', (ident,))
+        return ticket(db, ident)
 
 
 def review(req, ident, payload):
@@ -262,6 +279,8 @@ def review(req, ident, payload):
             if kind in KINDS[:2]:
                 raise HTTPException(422,'File the reviewed accounting document or save the draft.')
             state = 'Reviewed'
+        if state != 'Review':
+            db.execute("DELETE FROM inbox_folders WHERE ticket=? AND folder='Inbox'",(ident,))
         db.execute('UPDATE tickets SET kind=?,fields=?,state=?,record_id=?,reviewed_by=?,version=version+1 WHERE id=?',
                    (kind,json.dumps(fields),state,record_id,str(req.state.auth_user['id']),ident))
         return ticket(db,ident)
@@ -350,11 +369,13 @@ def chat(req, payload):
         else:
             bits.extend(label+value for label,value in [('Vendor · ',fields['vendor']),('Amount · $',fields['amount']),('Due · ',fields['due_date'])] if value)
         return dict(workspace='sdc',read_only=True,matches=[],atlas_mail_context=memory,atlas_mail_links=[link],navigation=[link],answer='\n'.join(bits))
+    review_pile = bool(re.search(r'\b(?:review pile|waiting (?:for|on) (?:me|us))\b',text))
+    reviewed = bool(re.search(r'\b(?:reviewed (?:mail|emails?|messages?|inquiries)|(?:reviewed|archive) (?:bin|folder))\b',text))
     filed = re.search(r"\b(?:what (?:did (?:atlas|you)|has atlas) (?:already |automatically )?file|(?:show|list|check) (?:me )?(?:the )?(?:auto[ -]?filed|automatically filed)|filed by atlas)\b",text)
     open_view = filed or re.search(r"\b(?:show|open|check|find|search|list|review|take me|where|how many|what|anything|any|which|do (?:i|we) have|catch me up|pull up|walk me through)\b",text)
     if not open_view:
         return None
-    if not filed and not re.search(r'\b(?:atlas cent(?:er|re)|inbox|forward(?:ed|ing)?|incoming mail|receipts?|supplier bills?|vendor bills?|accounts payable|accounting hub|unpaid bills?|bills? to (?:enter|input|review))\b',text):
+    if not (filed or reviewed or review_pile) and not re.search(r'\b(?:atlas cent(?:er|re)|inbox|forward(?:ed|ing)?|incoming mail|receipts?|supplier bills?|vendor bills?|accounts payable|accounting hub|unpaid bills?|bills? to (?:enter|input|review))\b',text):
         return None
     sdc_spending.guard(req)
     if not re.search(r'\b(?:inbox|atlas cent(?:er|re)|forward(?:ed|ing)?|incoming|to review|to enter|to input)\b',text) and re.search(r'\b(?:open|take me|pull up)\b',text):
@@ -366,18 +387,26 @@ def chat(req, payload):
         return dict(workspace='sdc',read_only=True,matches=[],navigation=[dict(target='atlas_inbox',label='Open Atlas Center')],answer=answer)
     kind='Supplier bill' if 'bill' in text else 'Expense receipt' if 'receipt' in text or 'expense' in text else 'Statement' if 'statement' in text else 'Inquiry' if re.search(r'\binquir(?:y|ies)\b',text) else ''
     query=re.search(r'\b(?:from|for) (?!review\b|me\b|approval\b|filing\b)(.{2,80}?)[.!?]*$',text)
-    items=[r for r in data['items'] if (r.get('filed_in') if filed else r['state']=='Review') and (not kind or r['kind']==kind)]
+    def in_queue(row):
+        folder = row.get('inbox_folder')
+        if reviewed:
+            return folder == 'Reviewed' or not folder and row['state'] == 'Reviewed'
+        if filed:
+            return bool(row.get('filed_in'))
+        return folder == 'Inbox' or not folder and (row['state']=='Review' or row.get('reply_status') in ('Draft','Check delivery'))
+    items=[r for r in data['items'] if in_queue(r) and (not kind or r['kind']==kind)]
     lookup = re.search(r'\b(?:search|find|look up) (?:the |my )?(?:atlas center|inbox)(?: for)? (.+)$',text)
     if lookup:
         query = lookup
     if query:
         needle=re.sub(r'\s+in (?:the |my |our )?(?:inbox|atlas center)$','',query[1]).strip()
-        items=[r for r in items if all(word in ' '.join(str(r[k] or '') for k in ('subject','vendor','original_sender')).casefold() for word in needle.split())]
+        items=[r for r in items if all(word in ' '.join(str(r.get(k) or '') for k in ('subject','vendor','original_sender','reference','po_number')).casefold() for word in needle.split())]
     links=[dict(target='atlas_ticket',label=r['subject'][:130],case_id=r['id']) for r in items[:5]]
     label=kind.lower() if kind else 'ticket'
     answer=f"{len(items)} {label}{'' if len(items)==1 else 's'} awaiting review."
+    if reviewed:answer=f"{len(items)} reviewed messages."
     if filed:answer=f"{len(items)} automatically filed {label}{'' if len(items)==1 else 's'}."
     if links:
         answer+='\n'+'\n'.join(str(i)+'. '+r['label'] for i,r in enumerate(links,1))
     return dict(workspace='sdc',read_only=True,matches=[],answer=answer,atlas_mail_links=links,atlas_mail_context=dict(options=links,selected=0 if len(links)==1 else None),
-                navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind='Filed by Atlas' if filed else kind)])
+                navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind='Reviewed' if reviewed else 'Filed by Atlas' if filed else kind)])

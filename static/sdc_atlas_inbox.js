@@ -30,6 +30,20 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
       if(!d.open || !active())return;
       body.replaceChildren(el('h3',row.subject),el('small',[row.original_sender || row.sender,row.state].filter(Boolean).join(' · ')));
       if(row.original_sender && row.sender!==row.original_sender)body.append(el('small','Forwarded by '+row.sender));
+      const filing=el('div','','atlas-mail-actions');
+      async function move(folder){
+        if(folder==='Trash' && !confirm('Move this email to Trash? You can restore it later.'))return;
+        filing.inert=true;
+        try{
+          await fetchJSON(api+'/'+encodeURIComponent(id)+'/filing',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({version:row.version,folder})});
+          await refresh();d.close();
+        }catch(error){status.textContent=error.message;filing.inert=false;}
+      }
+      if(['Reviewed','Trash'].includes(row.inbox_folder))filing.append(button('Return to inbox',()=>move('Inbox')));
+      else filing.append(button('Move to Reviewed',()=>move('Reviewed')));
+      if(row.inbox_folder!=='Trash')filing.append(button('Move to Trash',()=>move('Trash')));
+      body.append(filing);
       const finance=row.fields.auto_filing;
       const facts=el('section','','atlas-finance-summary');
       if(row.kind!=='Inquiry'){
@@ -206,19 +220,22 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     const {d,body,status}=sheet('Atlas Center');
     const actions=el('div','','atlas-mail-actions'),address=el('p'),nav=el('div','','atlas-mail-actions'),search=el('input'),list=el('div','','atlas-mail-list');
     search.type='search';search.placeholder='Search vendor, sender, or subject';search.setAttribute('aria-label',search.placeholder);
-    let selected=[...kinds,'Filed by Atlas','History'].includes(filter)?filter:'Needs review',items=[];
+    let selected=[...kinds,'Filed by Atlas','Reviewed','Trash','History'].includes(filter)?filter:'Needs review',items=[];
     actions.append(button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
     nav.classList.add("atlas-queues");
     body.append(address,actions,nav,search,list);
     function inQueue(row,label){
       if(label==='Filed by Atlas')return Boolean(row.filed_in);
+      if(label==='Trash')return row.inbox_folder==='Trash';
+      if(label==='Reviewed')return row.inbox_folder==='Reviewed'||!row.inbox_folder&&row.state==='Reviewed';
+      if(row.inbox_folder==='Trash')return false;
       if(label==='History')return row.state!=='Review';
-      if(label==='Needs review')return row.state==='Review'||['Draft','Check delivery'].includes(row.reply_status);
+      if(label==='Needs review')return row.inbox_folder?row.inbox_folder==='Inbox':row.state==='Review'||['Draft','Check delivery'].includes(row.reply_status);
       return row.kind===label&&row.state!=='Supporting copy';
     }
     function draw(){
       list.replaceChildren();nav.replaceChildren();const term=search.value.trim().toLowerCase();
-      for(const label of ['Needs review','Filed by Atlas',...kinds,'History']){
+      for(const label of ['Needs review','Filed by Atlas',...kinds,'Reviewed','History','Trash']){
         const b=button(label,()=>{selected=label;draw();});const count=items.filter(row=>inQueue(row,label)).length;
         b.append(el('span',String(count),'atlas-queue-count'));b.setAttribute('aria-label',label);b.setAttribute('aria-description',count+' items');b.setAttribute('aria-pressed',String(label===selected));nav.append(b);
       }

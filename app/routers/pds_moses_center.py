@@ -1262,7 +1262,7 @@ def index(req:Request):
     staff=getattr(req.app.state,'users_store',None)
     owners=sorted({u.get('name') or u.get('username') for u in staff.list_users() if u.get('active') and u.get('role') in ('office','office_admin') and (u.get('name') or u.get('username'))},key=str.casefold) if staff else []
     owner=actor.get('name') or actor.get('username') or str(actor['id'])
-    return {'items':rows,'assigned_ids':[r['id'] for r in rows if r['state']=='Review' and r.get('owner')==owner],'owners':owners,'receiving_address':os.getenv('PDS_INBOUND_MOSES','').strip(),'configured':bool((os.getenv('PDS_INBOUND_MOSES') or (os.getenv('PDS_INBOUND_ACCOUNTING') and os.getenv('PDS_INBOUND_RECEPTION'))) and os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY'))}
+    return {'items':rows,'assigned_ids':[r['id'] for r in rows if r['state']=='Review' and r.get('inbox_folder') not in ('Reviewed','Trash') and r.get('owner')==owner],'owners':owners,'receiving_address':os.getenv('PDS_INBOUND_MOSES','').strip(),'configured':bool((os.getenv('PDS_INBOUND_MOSES') or (os.getenv('PDS_INBOUND_ACCOUNTING') and os.getenv('PDS_INBOUND_RECEPTION'))) and os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY'))}
 
 
 @router.get('/inquiries')
@@ -1273,6 +1273,7 @@ def open_inquiries(req:Request):
         results=db.execute("""SELECT id,json_extract(data,'$.subject'),COUNT(*) OVER()
                               FROM cases WHERE json_extract(data,'$.state')='Review'
                               AND json_extract(data,'$.routing_pending')=1
+                              AND COALESCE(json_extract(data,'$.inbox_folder'),'') NOT IN ('Reviewed','Trash')
                               ORDER BY rowid DESC LIMIT 3""").fetchall()
     return {'total':results[0][2] if results else 0,
             'items':[{'id':key,'subject':subject} for key,subject,_ in results if access.unlocked(req)]}
@@ -1282,7 +1283,7 @@ def inbox_brief(req):
     admin(req)
     with database(req) as db:
         prepare_existing_inquiries(db,req)
-        pending = "json_extract(data,'$.state')='Review' AND json_extract(data,'$.routing_pending')=1"
+        pending = "json_extract(data,'$.state')='Review' AND json_extract(data,'$.routing_pending')=1 AND COALESCE(json_extract(data,'$.inbox_folder'),'') NOT IN ('Reviewed','Trash')"
         count = db.execute("SELECT count(*) FROM cases WHERE "+pending).fetchone()[0]
         entries = db.execute("SELECT data FROM cases WHERE "+pending+" ORDER BY rowid LIMIT 3").fetchall()
     lines = [f"{count} new {'inquiry needs' if count == 1 else 'inquiries need'} routing." if count else "Your inquiry queue is clear."]
@@ -1525,6 +1526,44 @@ def conversation(req:Request,ident:str):
         return {'messages':pds_mail_threads.timeline(req,db,json.loads(found[0]))}
 
 
+class InboxFiling(BaseModel):
+    version: int = Field(ge=1)
+    folder: Literal['Reviewed', 'Trash', 'Inbox']
+    related_versions: dict[str, int] = Field(default_factory=dict, max_length=500)
+
+
+@router.post('/cases/{ident}/filing')
+def file_inquiry(req: Request, ident: str, payload: InboxFiling):
+    actor = admin(req)
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        versions = {ident: payload.version, **payload.related_versions}
+        if ident in payload.related_versions:
+            raise HTTPException(422, 'The same inquiry was supplied twice.')
+        thread = None
+        updated = []
+        for case_id, version in versions.items():
+            hit = db.execute('SELECT data FROM cases WHERE id=?', (case_id,)).fetchone()
+            if not hit:
+                raise HTTPException(404, 'Inquiry unavailable.')
+            row = json.loads(hit[0])
+            if row['version'] != version:
+                raise HTTPException(409, 'This conversation changed. Refresh before filing it.')
+            key = row.get('thread_key') or case_id
+            if thread is not None and key != thread:
+                raise HTTPException(409, 'These messages belong to different conversations.')
+            thread = key
+            if row.get('channel') == 'Phone':
+                raise HTTPException(422, 'Use the phone review action for a call.')
+            row['inbox_folder'] = payload.folder
+            row['version'] += 1
+            row['history'].append(dict(at=now(), actor=actor.get('name') or actor['id'],
+                                       action='Moved to ' + payload.folder))
+            db.execute('UPDATE cases SET data=? WHERE id=?', (json.dumps(row), case_id))
+            updated.append(row)
+        return updated[0]
+
+
 class TrashReview(BaseModel):
     version:int
     restore:bool=False
@@ -1725,6 +1764,8 @@ def review(req:Request,ident:str,payload:Decision):
             if row.get('phone_message_id'):
                 from app.routers.pds_phone_intake import mark_message
                 mark_message(req,row['phone_message_id'],action!='Reopen')
+        if row.get('inbox_folder')=='Inbox' and row['state'] not in ('Review','Approved'):
+            row.pop('inbox_folder')
         row['version']+=1
         row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=('Routed to '+target if action=='Approve routing' else action),owner=row['owner']))
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
@@ -1823,7 +1864,7 @@ def related_jobs(req:Request,ident:str):
 
 
 @router.get('/po-jobs')
-def search_po_jobs(req:Request,q:str=''):
+def search_po_jobs(req:Request,q:str='',case_id:str=''):
     admin(req)
     query=q.strip().casefold()
     if len(query)<2:return {'items':[]}
@@ -1848,7 +1889,29 @@ def search_po_jobs(req:Request,q:str=''):
         if all(term in ' '.join(fields) for term in query.split()):
             matches.append((query not in fields,job))
     matches.sort(key=lambda pair:pair[0])
-    return {'items':[{k:job.get(k,'') for k in (*keys,'matched_estimate_number')} for _,job in matches[:30]]}
+    result = {'items':[{k:job.get(k,'') for k in (*keys,'matched_estimate_number')} for _,job in matches[:30]]}
+    if case_id:
+        with database(req) as db:
+            found = db.execute('SELECT data FROM cases WHERE id=?', (case_id,)).fetchone()
+            if not found:
+                raise HTTPException(404, 'Inquiry unavailable.')
+            case = read_case(req, json.loads(found[0]))
+        def clean(value):
+            return ' '.join(str(value or '').casefold().split())
+
+        reference = clean(case.get('po_number'))
+        customer = clean(case.get('customer'))
+        address = clean(case.get('address'))
+        job_ref = clean(case.get('job_reference'))
+        exact = [job for _, job in matches if reference and clean(job.get('po_number')) == reference]
+        if query == reference and len(exact) == 1:
+            job = exact[0]
+            refs = {clean(job.get(k)) for k in ('job_number','estimate_number','sent_quote_number','matched_estimate_number')}
+            if (customer and clean(job.get('customer')) == customer
+                    and (not address or clean(job.get('address')) == address)
+                    and (not job_ref or job_ref in refs)):
+                result['direct_match_id'] = job['id']
+    return result
 
 
 class ApprovalReview(BaseModel):

@@ -15,7 +15,7 @@ from app.services.moses_workspaces import inbox_question
 CENTER = re.compile(r"\b(?:moses cent(?:er|re)|moses inbox|inquir(?:y|ies)|inbox)\b", re.I)
 RESUME = re.compile(r"^(?:go back to|resume|return to|back to) (?:the |that |my )?(?:moses |last |previous )?(?:inquiry|inbox conversation|inbox ticket)[.!?]*$",re.I)
 ACTIONS = {
-    "reviewed": (r"(?:mark (?:this|that|it)(?: one| message| email)? (?:as )?reviewed|archive (?:this|that)(?: one| message| email)?)", "Resolve"),
+    "reviewed": (r"(?:mark (?:this|that|it)(?: one| message| email)? (?:as )?reviewed|(?:archive|file) (?:it|this|that)(?: one| message| email| inquiry| conversation)?(?: (?:as|under) reviewed)?|move (?:it|this|that)(?: one| email| inquiry)? to reviewed)", "Resolve"),
     "assign": (r"assign (?:this|that|the selected)(?: inquiry| message| one)? to me", "Save review"),
     "route": (r"approve (?:the |its |this )?(?:suggested )?routing", "Approve routing"),
     "reply": (r"(?:(?:prepare|draft) (?:a |the )?(?:quick )?reply|quick reply)(?: (?:for|to) (?:this|that|the selected)(?: inquiry| message| one)?)?", "Draft reply"),
@@ -188,6 +188,8 @@ def handle(request,payload):
     statement_group=statement_review.breakdown_question(text)
     if (statement_group or statement_review.REVIEW_QUESTION.fullmatch(text.strip(' .!?'))) and not getattr(payload.task_context,'attachment_id',None) and not getattr(payload.job_context,'job_id',''):
         return statement_review.chat_report(request,'pds',statement_group)
+    review_pile = re.fullmatch(r"(?:hey moses[, ]+)?(?:what(?:'s| is) (?:still )?(?:in (?:my |our |the )?review pile|waiting (?:for|on) (?:me|us))|(?:show|open|check)(?: me)? (?:my |our |the )?review pile)[?.! ]*", text, re.I)
+    reviewed_mail = re.fullmatch(r"(?:please )?(?:show|open|check|list)(?: me)? (?:my |our |the )?(?:reviewed (?:mail|emails?|messages?|inquiries)|reviewed (?:bin|folder))[?.! ]*", text, re.I)
     resume=RESUME.fullmatch(text)
     choice=office_conversation.PICK.fullmatch(text)
     edit=UPDATE.fullmatch(text)
@@ -206,7 +208,7 @@ def handle(request,payload):
     key=hashlib.sha256((str(actor.get("id",""))+"\0"+thread).encode()).hexdigest()
     path=Path(request.app.state.data_dir)/"moses_pds"/"inbox_chat"/(key+".json")
     explicit=not re.search(r"\b(?:sdc|atlas)\b",text,re.I) and (
-        inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
+        review_pile or reviewed_mail or inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
         re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
     prior=bool(thread and path.is_file())
     queue=QUEUE.fullmatch(text)
@@ -259,7 +261,7 @@ def handle(request,payload):
                 rows=[center.read_case(request,json.loads(r[0])) for r in db.execute("SELECT data FROM cases ORDER BY rowid DESC")]
         changed=False
         if follow:
-            if not row or row["state"]=="Trash":
+            if not row or row["state"]=="Trash" or row.get("inbox_folder")=="Trash":
                 return {"workspace":"pds","read_only":True,"answer":"That inquiry is no longer available. Search Moses Center again."}
             result=detail(row)
             if BRIEF.fullmatch(text):
@@ -328,7 +330,10 @@ def handle(request,payload):
                         fields["assign_to_me"]=True
                     decision=ACTIONS[action][1] if action else "Save review"
                     try:
-                        row=center.review(request,row["id"],center.Decision(**{**row,**fields,"action":decision}))
+                        if action == 'reviewed' and row.get('channel') != 'Phone' and (row.get('reply_id') or row.get('job_id') or row['state']!='Review' or row.get('inbox_folder')):
+                            row = center.file_inquiry(request, row['id'], center.InboxFiling(version=row['version'], folder='Reviewed'))
+                        else:
+                            row=center.review(request,row["id"],center.Decision(**{**row,**fields,"action":decision}))
                         row=center.read_case(request,row)
                         result=detail(row)
                         result["answer"]={"Resolve":"Moved to Reviewed.","Save review":"Inquiry updated.","Approve routing":"Routing approved.",
@@ -352,27 +357,41 @@ def handle(request,payload):
                     if row.get('channel')!='Phone' or '@' in row.get('contact',''):result["task_choices"].append({"label":"Draft reply","text":"Draft a reply for this inquiry"})
         else:
             query=LOOKUP.fullmatch(text.strip(" .?!"))
-            if queue:
+            open_rows = [r for r in rows if r.get('inbox_folder') not in ('Reviewed', 'Trash')]
+            if reviewed_mail:
+                items = [r for r in rows if r.get('inbox_folder')=='Reviewed' or not r.get('inbox_folder') and r['state']=='Resolved']
+                title = f'{len(items)} reviewed messages.'
+            elif review_pile:
+                items = []
+                for r in open_rows:
+                    if r.get('inbox_folder')=='Inbox' or (r['state']=='Review' and r['kind']!='Spam'):
+                        items.append(r)
+                    elif r['state']=='Approved':
+                        waiting = (center.case_reply_summary(request,r) or {}).get('status') in ('draft','needs_review')
+                        if waiting or not r.get('reply_id') and r['kind'] in ('Estimate request','Service request'):
+                            items.append(r)
+                title = f'{len(items)} messages in your review pile.'
+            elif queue:
                 name=queue[1].casefold()
                 kinds=QUEUE_KINDS[name]
-                items=[r for r in rows if r['state']=='Review']
+                items=[r for r in open_rows if r['state']=='Review']
                 if name in ('phone tickets','urgent calls'):items=[r for r in items if r.get('channel')=='Phone']
                 if name in ('urgent inquiries','urgent calls'):items=[r for r in items if (r.get('triage') or {}).get('level') in ('Immediate review','Priority callback','Clarify urgency')]
                 if kinds:items=[r for r in items if (r.get('suggested_kind') or r['kind']) in kinds]
                 title=f"{queue[1].capitalize()} awaiting review · {len(items)}"
             elif query:
                 words=query[1].strip(' "').casefold().split()
-                items=[r for r in rows if r["state"]!="Trash" and all(w in " ".join(str(r.get(k) or "") for k in
+                items=[r for r in rows if r["state"]!="Trash" and r.get("inbox_folder")!="Trash" and all(w in " ".join(str(r.get(k) or "") for k in
                        ("subject","sender","original_sender","customer","address","work_order_reference","job_reference","job_number","po_number","bill_number","vendor_order_number","contact","site_contact","phone","kind","suggested_kind","owner")).casefold() for w in words)]
                 title=f'{len(items)} matching {"inquiry" if len(items)==1 else "inquiries"}.'
             elif re.search(r"\b(?:overview|summary|going on|all queues|across|follow.?ups?)\b",text,re.I):
-                items=[r for r in rows if r["state"]=="Review"]
+                items=[r for r in open_rows if r["state"]=="Review"]
                 counts={}
                 for r in items:
                     dest=lane(r);counts[dest]=counts.get(dest,0)+1
                 title="Moses Center · "+(", ".join(f"{k} ({v})" for k,v in counts.items()) or "No open inquiries.")
             elif inbox_question(text) or re.search(r"\b(?:pending|mail|inquir|inbox|moses cent)",text,re.I):
-                items=[r for r in rows if r["state"]=="Review" and r.get("routing_pending")]
+                items=[r for r in open_rows if r["state"]=="Review" and r.get("routing_pending")]
                 title=f"{len(items)} new {'inquiry needs' if len(items)==1 else 'inquiries need'} routing." if items else "Your inquiry queue is clear."
             else:
                 return None
