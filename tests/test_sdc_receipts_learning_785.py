@@ -106,7 +106,8 @@ def test_learning_checkout_requires_approved_link_and_current_version(req):
     assert storefront.software_packages(req)['learning_packages'][0]['checkout_url']==''
     update=storefront.LearningLinks(revision=0,links=links)
     assert storefront.set_learning_links(update,req)['revision']==1
-    assert storefront.software_packages(req)['learning_packages'][0]['checkout_url']==links['AI101']
+    assert storefront.learning_settings_view(req)['packages'][0]['checkout_url']==links['AI101']
+    assert storefront.software_packages(req)['learning_packages'][0]['checkout_url']==''
     with pytest.raises(HTTPException) as e:storefront.set_learning_links(update,req)
     assert e.value.status_code==409
     req.session['active_platform']='pds'

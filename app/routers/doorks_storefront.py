@@ -107,8 +107,7 @@ def software_storefront(request: Request):
 def software_packages(request:Request):
     # Keep the legacy URL and response keys for older clients without publishing
     # obsolete tiers. Historical selections remain readable in the private queue.
-    _,revisions=learning_settings(request)
-    return {'packages': [], 'learning_packages':learning_catalog(revisions[-1]['links'] if revisions else {}), 'pricing': 'Scope and pricing are discussed after an inquiry',
+    return {'packages': [], 'learning_packages':learning_catalog(), 'course_catalog_url':'/api/atlas-learning/catalog', 'pricing': 'Scope and pricing are discussed after an inquiry',
             'inquiry_url': '/software#lead',
             'message': 'Tell us how your business works so we can discuss a tailored software setup.'}
 
@@ -176,7 +175,7 @@ def submit_software_inquiry(payload: SoftwareInquiry, request: Request):
     if any(ord(ch) < 32 and ch not in '\t\n\r' for ch in payload.notes):
         raise HTTPException(400,'Invalid inquiry text')
     package = payload.package.strip()
-    if package and package not in LEARNING_PACKAGES and package not in {p['name'] for p in PACKAGES}:
+    if package and package != "Agency licensing" and package not in LEARNING_PACKAGES and package not in {p['name'] for p in PACKAGES}:
         raise HTTPException(400,'Unsupported inquiry option')
     if ('@' not in payload.email or '.' not in payload.email.rsplit('@',1)[-1]
             or any(ch.isspace() for ch in payload.email.strip())):

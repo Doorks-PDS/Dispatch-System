@@ -336,27 +336,19 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
   async function learningSettings(){
     if(!active())return;
     const {d,body,status}=sheet('Atlas Learning checkout');
-    try{
-      let data=await fetchJSON('/api/software/learning-settings');
-      if(!active()||!d.open)return;
-      body.append(el('p','Add a live Stripe payment link when the course and delivery are ready. A blank field sends visitors to the inquiry form.'));
-      const inputs={};
-      for(const pkg of data.packages){
-        const label=el('label',pkg.name),field=el('input');field.type='url';field.className='input';
-        field.placeholder='https://buy.stripe.com/…';field.value=pkg.checkout_url;label.append(field);body.append(label);inputs[pkg.code]=field;
-      }
-      const save=button('Save storefront links',async()=>{
-        if(Object.values(inputs).some(f=>!f.reportValidity()))return;
-        save.disabled=true;
-        try{
-          data=await fetchJSON('/api/software/learning-settings',{method:'PUT',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({revision:data.revision,links:Object.fromEntries(Object.entries(inputs).map(([k,f])=>[k,f.value.trim()]))})});
-          undo.hidden=data.previous===null;status.textContent='Storefront links saved.';
-        }catch(e){status.textContent=e.message;}finally{save.disabled=false;}
-      },true);
-      const undo=button('Restore previous links',()=>{for(const [code,field] of Object.entries(inputs))field.value=data.previous?.[code]||'';status.textContent='Previous links loaded. Save to publish them.';});
-      undo.hidden=data.previous===null;body.append(save,undo);
-    }catch(e){status.textContent=e.message;}
+    const visit=el('a','Open My learning');visit.href='/learning';visit.target='_blank';visit.rel='noopener';
+    const label=el('label','Install the course handoff ZIP'),file=el('input');
+    file.type='file';file.accept='.zip';label.append(file);
+    const submit=button('Install verified courses',async()=>{
+      if(!file.files[0]){status.textContent='Choose the Atlas Learning handoff ZIP.';return;}
+      const form=new FormData();form.append('archive',file.files[0]);submit.disabled=true;
+      try{
+        const result=await fetch('/api/atlas-learning/admin/import',{method:'POST',headers:{'X-Atlas-Learning':'1'},body:form});
+        const data=await result.json();if(!result.ok)throw Error(data.detail||'Upload failed');
+        status.textContent=data.installed+' courses installed · '+data.version;
+      }catch(error){status.textContent=error.message;}finally{submit.disabled=false;}
+    },true);
+    body.append(visit,label,submit);
   }
   async function purchaseEvidence(id,host){
     try{const result=await fetchJSON('/document-vault/sdc/purchase-evidence/'+encodeURIComponent(id));if(!host.isConnected||!active()||!result.items.length)return;

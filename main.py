@@ -319,6 +319,10 @@ from app.routers.workspace_ai import router as workspace_ai_router
 app.include_router(workspace_ai_router)
 from app.routers.doorks_storefront import router as doorks_storefront_router
 app.include_router(doorks_storefront_router)
+from app.routers import atlas_training
+from app.services.atlas_training_policy import LearningError
+app.include_router(atlas_training.router)
+app.add_exception_handler(LearningError, atlas_training.training_error)
 from app.routers.sdc_door_quotes import router as sdc_door_quotes_router
 app.include_router(sdc_door_quotes_router)
 from app.routers.pds_parts_store import router as pds_parts_store_router

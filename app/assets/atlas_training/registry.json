@@ -1,0 +1,665 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0-rc2",
+  "currency": "USD",
+  "licenseMonths": 12,
+  "checkoutEnabled": false,
+  "supportEmail": "saddlebackdesignco@gmail.com",
+  "courses": [
+    {
+      "id": "AI101",
+      "version": "1.0.0-rc2",
+      "title": "Practical AI: Prompts, Tools & Everyday Work",
+      "shortDescription": "Start with a clear task, build a useful prompt and check the result.",
+      "category": "Foundations",
+      "level": "Beginner",
+      "durationLabel": "About 60\u201385 minutes",
+      "status": "review_ready",
+      "moduleIds": [
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8"
+      ],
+      "assessmentQuestionIds": [
+        "f01",
+        "f02",
+        "f03",
+        "f04",
+        "f05",
+        "f06",
+        "f07",
+        "f08",
+        "f09",
+        "f10",
+        "f11",
+        "f12",
+        "f13",
+        "f14",
+        "f15",
+        "f16",
+        "f17",
+        "f18",
+        "f19",
+        "f20"
+      ],
+      "modules": [
+        {
+          "title": "Start with a useful task",
+          "summary": "Give AI a manageable job and decide what a good result must preserve.",
+          "minutesPlanned": 5
+        },
+        {
+          "title": "Build a better prompt",
+          "summary": "Explain the outcome, supply the evidence and give the assistant useful boundaries.",
+          "minutesPlanned": 7
+        },
+        {
+          "title": "Refine the draft and verify the evidence",
+          "summary": "Correct a specific problem and check the source before accepting a polished answer.",
+          "minutesPlanned": 6
+        },
+        {
+          "title": "Choose the tool for the task",
+          "summary": "Use drafting, search, files and other capabilities deliberately across approved products.",
+          "minutesPlanned": 7
+        },
+        {
+          "title": "Work with files, numbers and sources",
+          "summary": "Make extraction and calculation visible enough to catch missing rows and unsupported claims.",
+          "minutesPlanned": 7
+        },
+        {
+          "title": "Build a repeatable workflow",
+          "summary": "Turn a useful prompt into a controlled process with an owner, test cases and a review step.",
+          "minutesPlanned": 6
+        },
+        {
+          "title": "Protect information and recognize manipulation",
+          "summary": "Apply the same verification habits to convincing messages, untrusted documents and connected tools.",
+          "minutesPlanned": 6
+        },
+        {
+          "title": "Bring it together: a verified work draft",
+          "summary": "Use the full process on a fictional service request and carry the habits into responsible AI.",
+          "minutesPlanned": 6
+        }
+      ],
+      "passingPercent": 80,
+      "priceCents": 500,
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "RAI101",
+      "version": "1.0.0-rc2",
+      "title": "Responsible AI at Work",
+      "shortDescription": "Make sound decisions about evidence, privacy, fairness and human oversight.",
+      "category": "Foundations",
+      "level": "Beginner",
+      "durationLabel": "About 55\u201370 minutes",
+      "status": "review_ready",
+      "moduleIds": [
+        "ra1",
+        "ra2",
+        "ra3",
+        "ra4",
+        "ra5",
+        "ra6"
+      ],
+      "assessmentQuestionIds": [
+        "ra-f01",
+        "ra-f02",
+        "ra-f03",
+        "ra-f04",
+        "ra-f05",
+        "ra-f06",
+        "ra-f07",
+        "ra-f08",
+        "ra-f09",
+        "ra-f10",
+        "ra-f11",
+        "ra-f12",
+        "ra-f13",
+        "ra-f14",
+        "ra-f15"
+      ],
+      "modules": [
+        {
+          "title": "Choose a useful task and own the decision",
+          "summary": "Judge the task by its consequences, then give the tool a clear job and a responsible reviewer.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Use information with purpose and permission",
+          "summary": "Choose the minimum useful information and check whether the environment is approved for it.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Make claims traceable and limits visible",
+          "summary": "Connect material claims to evidence and make the difference between facts, assumptions and recommendations clear.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Look for uneven outcomes",
+          "summary": "Inspect who receives errors or extra burdens instead of relying only on an overall score.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Make human review a real control",
+          "summary": "Give reviewers the right evidence and authority at the moment an action can still be changed.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Run a small, accountable pilot",
+          "summary": "Turn responsible-use principles into a short operating plan with evidence, monitoring and a way to improve.",
+          "minutesPlanned": 8
+        }
+      ],
+      "passingPercent": 80,
+      "priceCents": 500,
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "AI201",
+      "version": "1.0.0-rc2",
+      "title": "Everyday AI for Business",
+      "shortDescription": "Turn everyday records into useful emails, drafts, handoffs and templates.",
+      "category": "Business practice",
+      "level": "Applied",
+      "durationLabel": "About 50\u201370 minutes",
+      "status": "review_ready",
+      "moduleIds": [
+        "b1",
+        "b2",
+        "b3",
+        "b4",
+        "b5",
+        "b6"
+      ],
+      "assessmentQuestionIds": [
+        "f01",
+        "f02",
+        "f03",
+        "f04",
+        "f05",
+        "f06",
+        "f07",
+        "f08",
+        "f09",
+        "f10",
+        "f11",
+        "f12",
+        "f13",
+        "f14",
+        "f15"
+      ],
+      "modules": [
+        {
+          "title": "Write a customer update people can use",
+          "summary": "Make the status, uncertainty and next step clear without turning a draft into a promise.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Draft estimates and invoices from the record",
+          "summary": "Describe the actual work and preserve the boundary between a proposal, a completed job and a financial record.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Turn notes into actions and handoffs",
+          "summary": "Extract decisions, tasks and open questions without inventing agreement.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Answer customer questions from a policy",
+          "summary": "Use the applicable source, explain the answer and recognize when a human decision is needed.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Check a small business spreadsheet",
+          "summary": "Find the table's meaning before accepting a total or a trend.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Build a reusable template that survives real work",
+          "summary": "Turn a successful one-off draft into a repeatable office tool with clear review criteria.",
+          "minutesPlanned": 9
+        }
+      ],
+      "passingPercent": 80,
+      "priceCents": 500,
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "AI202",
+      "version": "1.0.0-rc2",
+      "title": "Research, Data & Decision Quality",
+      "shortDescription": "Evaluate research, files, numbers and recommendations before relying on them.",
+      "category": "Business practice",
+      "level": "Applied",
+      "durationLabel": "About 50\u201365 minutes",
+      "status": "review_ready",
+      "moduleIds": [
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d6"
+      ],
+      "assessmentQuestionIds": [
+        "f01",
+        "f02",
+        "f03",
+        "f04",
+        "f05",
+        "f06",
+        "f07",
+        "f08",
+        "f09",
+        "f10",
+        "f11",
+        "f12",
+        "f13",
+        "f14",
+        "f15"
+      ],
+      "modules": [
+        {
+          "title": "Define the decision before the search",
+          "summary": "Turn a broad question into a research task with clear evidence needs and stopping conditions.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Check sources, dates and claims",
+          "summary": "Move from a fluent answer to evidence you can actually inspect.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Work with files and retrieved passages",
+          "summary": "Check what the system could read and whether the answer uses the right document context.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Check numbers before drawing conclusions",
+          "summary": "Verify the calculation and the meaning of the quantity being calculated.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Compare options on the same basis",
+          "summary": "Normalize costs and conditions before scoring preferences or naming a recommendation.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Write a decision brief with an evidence trail",
+          "summary": "Turn the research into a clear recommendation that can be reviewed, challenged and updated.",
+          "minutesPlanned": 8
+        }
+      ],
+      "passingPercent": 80,
+      "priceCents": 500,
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "AI203",
+      "version": "1.0.0-rc2",
+      "title": "AI Security & Privacy at Work",
+      "shortDescription": "Recognize data exposure, untrusted instructions and convincing impersonation.",
+      "category": "Safe operations",
+      "level": "Applied",
+      "durationLabel": "About 50\u201370 minutes",
+      "status": "review_ready",
+      "moduleIds": [
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6"
+      ],
+      "assessmentQuestionIds": [
+        "f01",
+        "f02",
+        "f03",
+        "f04",
+        "f05",
+        "f06",
+        "f07",
+        "f08",
+        "f09",
+        "f10",
+        "f11",
+        "f12",
+        "f13",
+        "f14",
+        "f15"
+      ],
+      "modules": [
+        {
+          "title": "Choose data before you choose a prompt",
+          "summary": "Decide whether information belongs in the selected tool, then narrow it to the actual task.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Control accounts, sharing and connected tools",
+          "summary": "Give people and tools only the access they need, and know how that access ends.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Recognize instructions hidden in outside content",
+          "summary": "Keep a document\u2019s contents from becoming authority to change the task or take an action.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Verify convincing messages, voices and requests",
+          "summary": "Use independent confirmation for sensitive requests instead of judging how authentic a message sounds.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Respond when information or actions may be exposed",
+          "summary": "Stop the risky activity, report useful facts and let the right people direct recovery.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Make safe use a team routine",
+          "summary": "Turn individual checks into an operating routine with ownership, refresh points and a practiced response.",
+          "minutesPlanned": 8
+        }
+      ],
+      "passingPercent": 80,
+      "priceCents": 500,
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "AI301",
+      "version": "1.0.0-rc2",
+      "title": "Building Reliable AI Workflows",
+      "shortDescription": "Design a bounded workflow with approvals, tests, exceptions and monitoring.",
+      "category": "Safe operations",
+      "level": "Applied",
+      "durationLabel": "About 50\u201375 minutes",
+      "status": "review_ready",
+      "moduleIds": [
+        "w1",
+        "w2",
+        "w3",
+        "w4",
+        "w5",
+        "w6"
+      ],
+      "assessmentQuestionIds": [
+        "f01",
+        "f02",
+        "f03",
+        "f04",
+        "f05",
+        "f06",
+        "f07",
+        "f08",
+        "f09",
+        "f10",
+        "f11",
+        "f12",
+        "f13",
+        "f14",
+        "f15"
+      ],
+      "modules": [
+        {
+          "title": "Map the job before building the assistant",
+          "summary": "Choose one useful outcome and decide where AI belongs in the process.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Define inputs, outputs and source evidence",
+          "summary": "Make the result predictable enough to check without pretending that a neat format guarantees truth.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Put permissions and approvals around the exact action",
+          "summary": "Make approval meaningful by showing the action, recipient, source and version that will actually be used.",
+          "minutesPlanned": 8
+        },
+        {
+          "title": "Test difficult cases and measure what matters",
+          "summary": "Build evidence for a defined use instead of judging the workflow by a few attractive examples.",
+          "minutesPlanned": 9
+        },
+        {
+          "title": "Plan for exceptions, monitoring and recovery",
+          "summary": "Decide how the workflow behaves when evidence, tools or people are unavailable.",
+          "minutesPlanned": 9
+        },
+        {
+          "title": "Build and review a complete pilot",
+          "summary": "Combine the design, evidence and operating plan into a small release decision.",
+          "minutesPlanned": 8
+        }
+      ],
+      "passingPercent": 80,
+      "priceCents": 500,
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "RSI",
+      "version": "1.0.0-rc2",
+      "title": "Responsible AI / Super Intelligence Ethics",
+      "shortDescription": "Apply responsible AI principles to defense and logistics work.",
+      "category": "Government edition",
+      "level": "Foundational",
+      "durationLabel": "About 55\u201380 minutes",
+      "status": "review_ready",
+      "moduleIds": [
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "r5",
+        "r6",
+        "r7",
+        "r8"
+      ],
+      "assessmentQuestionIds": [
+        "f01",
+        "f02",
+        "f03",
+        "f04",
+        "f05",
+        "f06",
+        "f07",
+        "f08",
+        "f09",
+        "f10",
+        "f11",
+        "f12",
+        "f13",
+        "f14",
+        "f15",
+        "f16",
+        "f17",
+        "f18",
+        "f19",
+        "f20"
+      ],
+      "modules": [
+        {
+          "title": "From capability to accountable use",
+          "summary": "Decide what the tool may help with, what evidence it needs and who owns the decision.",
+          "minutesPlanned": 6
+        },
+        {
+          "title": "Turn the five principles into controls",
+          "summary": "Connect each principle to an observable practice rather than a slogan.",
+          "minutesPlanned": 7
+        },
+        {
+          "title": "Keep controls through the whole lifecycle",
+          "summary": "A responsible system needs more than a successful launch demonstration.",
+          "minutesPlanned": 7
+        },
+        {
+          "title": "Make human oversight effective",
+          "summary": "A review checkpoint needs evidence, authority, time and a working way to intervene.",
+          "minutesPlanned": 6
+        },
+        {
+          "title": "Find uneven errors and protect inputs",
+          "summary": "Inspect the records behind an overall score and keep data and instructions within their authority.",
+          "minutesPlanned": 7
+        },
+        {
+          "title": "Trace the claim to the record",
+          "summary": "Verify the precise claim and preserve enough evidence for another person to review the decision.",
+          "minutesPlanned": 6
+        },
+        {
+          "title": "Test reliability and respond to warning signs",
+          "summary": "Use meaningful tests, watch for change and keep an effective response ready.",
+          "minutesPlanned": 6
+        },
+        {
+          "title": "Capstone: review a mission-support assistant",
+          "summary": "Bring purpose, evidence, testing and human control together in one review.",
+          "minutesPlanned": 5
+        }
+      ],
+      "passingPercent": 80,
+      "priceCents": 500,
+      "salesChannel": "inquiry"
+    }
+  ],
+  "products": [
+    {
+      "id": "course-ai101",
+      "name": "Practical AI: Prompts, Tools & Everyday Work",
+      "courseIds": [
+        "AI101"
+      ],
+      "priceCents": 500,
+      "kind": "course",
+      "status": "review_ready",
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "course-rai101",
+      "name": "Responsible AI at Work",
+      "courseIds": [
+        "RAI101"
+      ],
+      "priceCents": 500,
+      "kind": "course",
+      "status": "review_ready",
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "course-ai201",
+      "name": "Everyday AI for Business",
+      "courseIds": [
+        "AI201"
+      ],
+      "priceCents": 500,
+      "kind": "course",
+      "status": "review_ready",
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "course-ai202",
+      "name": "Research, Data & Decision Quality",
+      "courseIds": [
+        "AI202"
+      ],
+      "priceCents": 500,
+      "kind": "course",
+      "status": "review_ready",
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "course-ai203",
+      "name": "AI Security & Privacy at Work",
+      "courseIds": [
+        "AI203"
+      ],
+      "priceCents": 500,
+      "kind": "course",
+      "status": "review_ready",
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "course-ai301",
+      "name": "Building Reliable AI Workflows",
+      "courseIds": [
+        "AI301"
+      ],
+      "priceCents": 500,
+      "kind": "course",
+      "status": "review_ready",
+      "salesChannel": "self_service"
+    },
+    {
+      "id": "course-rsi",
+      "name": "Responsible AI / Super Intelligence Ethics",
+      "courseIds": [
+        "RSI"
+      ],
+      "priceCents": 500,
+      "kind": "course",
+      "status": "review_ready",
+      "salesChannel": "inquiry"
+    },
+    {
+      "id": "foundation",
+      "name": "AI Foundations",
+      "courseIds": [
+        "AI101",
+        "RAI101"
+      ],
+      "priceCents": 1000,
+      "kind": "bundle",
+      "description": "A practical introduction to using AI and making responsible decisions.",
+      "status": "review_ready"
+    },
+    {
+      "id": "everyday",
+      "name": "AI for Everyday Business",
+      "courseIds": [
+        "AI101",
+        "RAI101",
+        "AI201",
+        "AI202"
+      ],
+      "priceCents": 2000,
+      "kind": "bundle",
+      "description": "Build the foundation, then apply it to office work, research and data.",
+      "status": "review_ready"
+    },
+    {
+      "id": "teams",
+      "name": "Complete Business AI",
+      "courseIds": [
+        "AI101",
+        "RAI101",
+        "AI201",
+        "AI202",
+        "AI203",
+        "AI301"
+      ],
+      "priceCents": 3000,
+      "kind": "bundle",
+      "description": "The complete six-course business path, including security and workflow design.",
+      "status": "review_ready"
+    }
+  ],
+  "privateFiles": {
+    "content/ai101.json": "ab67610326646c13e857f9c35ef34d5a2c35586e17197bdd0b4048b6ae2ce0f8",
+    "content/rai101.json": "0f516067a96041d7418aede6197ee73e75140705fa132eee48192c9d900dc360",
+    "content/ai201.json": "f3e7e73f923cb8dbd9d88b6538754f459d4e311cc792ea5b22a916117133cf5a",
+    "content/ai202.json": "b751a05c09f7aa795d6cd698b7f9049da741c1cb23ec8c633a7ad2961aaaa80f",
+    "content/ai203.json": "0d2c9d9e3241aeaf27f90933298a9b3a42c1621697da6b256d7f855fcf0f8fc9",
+    "content/ai301.json": "3c1331b1769756f9c2e5a92d0a19962d6146722b2c54f439465d01bfb16f75af",
+    "content/rsi.json": "3c04690e2e553abd661699d4baeb8d8e1fc08c657945152b82f3e2cdc4dd4697",
+    "output/Atlas_Learning_Learner_Workbook_v1.pdf": "053c1744565a21a1f04bc5a0bb964443006b098f445357245baa02593b7100c5"
+  }
+}
