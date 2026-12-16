@@ -117,3 +117,21 @@ def test_disabled_public_chat_stays_disabled(public_chat, monkeypatch):
     assert client.post('/doorks-assistant/public/atlas-chat',
                        json={'message': 'How much?'}).status_code == 503
     assert not provider['calls']
+
+
+@pytest.mark.parametrize('question', [
+    'Could you come to our office?', 'Do you train staff in person?', 'What would a workshop cost?',
+])
+def test_workshop_questions_lead_to_training_inquiry(public_chat, question):
+    client, provider = public_chat
+    response = client.post('/doorks-assistant/public/atlas-chat', json={'message': question})
+    assert response.status_code == 200
+    assert 'Ask about a workshop' in response.json()['answer']
+    assert not provider['calls']
+
+
+def test_onsite_work_is_still_a_software_question(public_chat):
+    client, provider = public_chat
+    response = client.post('/doorks-assistant/public/atlas-chat', json={'message': 'Can techs attach on-site photos?'})
+    assert response.status_code == 200
+    assert provider['calls']

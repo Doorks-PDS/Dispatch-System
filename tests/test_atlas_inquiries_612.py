@@ -214,3 +214,17 @@ def test_public_legacy_catalog_url_exposes_no_retired_tiers(intake):
     for old_offer in ('Basic', 'Platinum', 'Premium', '$3,000', '$5,000', '$7,500'):
         assert old_offer not in response.text
     assert not path.exists()
+
+
+def test_onsite_training_inquiry_reaches_sales_as_a_workshop(intake):
+    client, path = intake
+    notes = 'Sacramento office, 12 staff. We want to shorten customer follow-ups.'
+    submitted = client.post('/api/software/inquiries', json=inquiry(package='On-site AI training', notes=notes))
+    assert submitted.status_code == 201
+    lead = json.loads(path.read_text())[0]
+    assert lead['notes'] == notes and lead['package'] == 'On-site AI training'
+    admin = {'x-test-role': 'office_admin'}
+    proposal = client.get(f"/api/software/inquiries/{lead['id']}/proposal", headers=admin)
+    assert proposal.status_code == 200
+    assert 'Atlas Learning proposal' in proposal.text and 'location, travel' in proposal.text
+    assert 'To be confirmed' in proposal.text

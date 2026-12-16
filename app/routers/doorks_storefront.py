@@ -33,6 +33,12 @@ LEARNING_PACKAGES = {
 }
 
 
+TRAINING_INQUIRIES = {
+    'On-site AI training': 'An instructor-led AI workshop at your office, built around the tasks your team wants to improve.',
+    'Agency licensing': 'Responsible AI training under agency licensing.',
+}
+
+
 def valid_checkout(url):
     return bool(re.fullmatch(r'https://buy\.stripe\.com/(?!test_)[A-Za-z0-9_-]{4,160}',url))
 
@@ -175,7 +181,7 @@ def submit_software_inquiry(payload: SoftwareInquiry, request: Request):
     if any(ord(ch) < 32 and ch not in '\t\n\r' for ch in payload.notes):
         raise HTTPException(400,'Invalid inquiry text')
     package = payload.package.strip()
-    if package and package != "Agency licensing" and package not in LEARNING_PACKAGES and package not in {p['name'] for p in PACKAGES}:
+    if package and package not in TRAINING_INQUIRIES and package not in LEARNING_PACKAGES and package not in {p['name'] for p in PACKAGES}:
         raise HTTPException(400,'Unsupported inquiry option')
     if ('@' not in payload.email or '.' not in payload.email.rsplit('@',1)[-1]
             or any(ch.isspace() for ch in payload.email.strip())):
@@ -427,9 +433,11 @@ def printable_software_proposal(lead_id: str, request: Request):
         return safe(value).replace('\n', '<br>')
     package = str(lead.get('package') or 'Custom')
     description = next((p['description'] for p in PACKAGES if p['name'] == package), 'Custom software configuration, subject to agreed scope.')
-    learning=LEARNING_PACKAGES.get(package)
-    if learning:
-        description=learning[1]
+    learning = package in LEARNING_PACKAGES or package in TRAINING_INQUIRIES
+    if package in TRAINING_INQUIRIES:
+        description = TRAINING_INQUIRIES[package]
+    elif package in LEARNING_PACKAGES:
+        description = LEARNING_PACKAGES[package][1]
     amount = lead.get('proposal_amount')
     from decimal import Decimal, InvalidOperation
     try:
@@ -437,6 +445,8 @@ def printable_software_proposal(lead_id: str, request: Request):
     except (InvalidOperation, ValueError):
         formatted_amount = 'To be confirmed'
     terms = lead.get('proposal_terms') or 'Implementation scope, pricing, billing cadence, and delivery dates are subject to written agreement.'
+    if package == 'On-site AI training' and not lead.get('proposal_terms'):
+        terms = 'Workshop topics, group size, location, travel, pricing, and dates will be confirmed in the written proposal.'
     proposal_date = lead.get('proposal_date') or datetime.now(timezone.utc).date().isoformat()
     content = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SDC Proposal — {safe(lead.get('company'))}</title>
 <style>

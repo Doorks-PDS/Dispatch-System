@@ -114,8 +114,14 @@ async def atlas_public_chat(payload: AtlasPublicQuestion, request: Request):
         hits.append(now)
         _atlas_chat_hits[who] = hits
         _atlas_chat_global[day] = total + 1
+    asks_about_a_visit = re.search(
+        r'\b(?:workshops?|(?:do|can) you travel|travel to (?:our|my|us)|come to (?:our|my) office)\b', payload.message, re.I
+    ) or (re.search(r'\b(?:on[- ]?site|in[- ]person)\b', payload.message, re.I)
+          and re.search(r'\b(?:train(?:ing|ers?)?|teach|classes|sessions?)\b', payload.message, re.I))
+    if asks_about_a_visit:
+        return {'answer': 'Yes. Atlas travels to your workplace for hands-on AI training. We tailor the session to tasks such as customer replies, meeting follow-ups and reviewing AI output. Choose “Ask about a workshop” and share your city, team size and goals so we can discuss dates, travel and pricing.', 'scope': 'public_product_only'}
     if re.search(r'\b(?:courses?|training|atlas learning|AI101|SCORM)\b',payload.message,re.I):
-        return {'answer':'Atlas Learning has two courses for teams. Practical AI covers prompts, tools and workflows. Responsible AI covers oversight and accountability. Each has eight modules and a final assessment. Choose a course or team access in the Learning section for current availability.', 'scope':'public_product_only'}
+        return {'answer':'Atlas Learning offers six self-paced business AI courses, three bundles and a free sample lesson. Topics include prompting, privacy, research and workflow design. We also travel to offices for hands-on team workshops. See the Learning section for courses or choose “Ask about a workshop” to discuss a visit.', 'scope':'public_product_only'}
     if _atlas_public_pricing_question(payload.message):
         return {'answer': _ATLAS_CUSTOM_INQUIRY_GUIDANCE, 'scope': 'public_product_only'}
     # Never send business records, secrets, private user sessions or file contents.

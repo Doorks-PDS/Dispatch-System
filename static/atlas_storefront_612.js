@@ -16,13 +16,28 @@
     form.elements.landing_page.value = (location.pathname + location.search).slice(0, 300);
   };
   attribution();
-  const choices=Array.from(document.querySelectorAll('[data-learning]'));
-  for(const link of choices)link.addEventListener('click',()=>{
-    if(link.dataset.checkout)return;
-    confirmation.hidden=true;fields.hidden=false;
-    form.elements.package.value=link.dataset.learning;
-    form.elements.contact.focus();
-  });
+  const notes = form.elements.notes;
+  const defaultNotesPrompt = notes.placeholder;
+  function updateNotesPrompt() {
+    notes.placeholder = form.elements.package.value === 'On-site AI training'
+      ? 'City, team size, and an office task you’d like to practice.'
+      : defaultNotesPrompt;
+  }
+  form.elements.package.addEventListener('change', updateNotesPrompt);
+  updateNotesPrompt();
+  for (const link of document.querySelectorAll('[data-learning]')) {
+    link.addEventListener('click', event => {
+      if (link.dataset.checkout || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      confirmation.hidden = true;
+      fields.hidden = false;
+      form.elements.package.value = link.dataset.learning;
+      updateNotesPrompt();
+      if (location.hash !== link.hash) history.pushState(null, '', link.hash);
+      document.getElementById('inquire').scrollIntoView();
+      form.elements.contact.focus({preventScroll: true});
+    });
+  }
   const fieldNames = {company: 'Business name', contact: 'Your name', email: 'Email', phone: 'Phone', company_website: 'Website', notes: 'Project description'};
   function errorText(body, response) {
     if (typeof body.detail === 'string') return body.detail;
@@ -57,6 +72,7 @@
       confirmation.hidden = false;
       confirmation.focus();
       form.reset();
+      updateNotesPrompt();
       attribution();
     } catch (error) {
       status.dataset.state = 'error';

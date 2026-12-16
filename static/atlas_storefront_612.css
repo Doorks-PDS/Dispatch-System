@@ -30,3 +30,21 @@
 @media(max-width:730px){.learning-options{grid-template-columns:1fr;gap:16px}.atlas-learning{padding:24px 0}.learning-intro{padding:28px 22px}.nav-links{gap:10px}.nav-links>a{font-size:13px}.learning-intro p:last-child{font-size:16px}}
 @media(max-width:430px){.nav-links .nav-cta{display:none}}
 .atlas-actions{display:flex;align-items:center;flex-wrap:wrap;gap:1.25rem;margin:1.75rem 0 3rem}.atlas-learning .learning-options{margin:1.5rem 0 2.5rem}.atlas-learning h3{font-size:1.22rem;line-height:1.3;margin:.6rem 0}.atlas-learning .agency{line-height:1.6}.atlas-learning a:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+
+.onsite-workshop {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.25rem, 4vw, 4rem);
+  margin-block: 2rem;
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+}
+.onsite-workshop h2 { margin: 0; }
+.onsite-workshop p { margin: .75rem 0 0; line-height: 1.55; }
+.onsite-request p { color: var(--muted); font-size: .95rem; }
+@media (max-width: 730px) {
+  .onsite-workshop { grid-template-columns: 1fr; }
+}
