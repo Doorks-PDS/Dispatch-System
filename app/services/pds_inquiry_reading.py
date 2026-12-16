@@ -127,6 +127,8 @@ def job_reference(text):
 
 
 def portal_po(subject,request):
+    if re.search(r'\bsent (?:you )?a new purchase order\s+#?\s*(?:PO[- ]?)?\d[\w-]*[.]?\s*$',subject,re.I):
+        return True
     issued=re.search(r'\bpurchase order\b.{0,180}\b(?:has been |was |is )?(?:submitted|issued) to you\b',subject,re.I)
     return bool(issued and (re.search(r'\bprocess this order\b',subject,re.I) or
                             re.search(r'\bbuyer PO (?:number|no\.|#)',request,re.I)))

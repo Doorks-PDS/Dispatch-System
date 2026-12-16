@@ -7,8 +7,16 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
   body.append(tabs,content);
   let data, writing, connection, tab=view==='research'?'Research':'Campaigns', epoch=0;
   const api='/sdc/advertising';
-  const req=(path,method='GET',value)=>fetchJSON(api+path,{method,headers:{'Content-Type':'application/json'},
-    ...(value===undefined?{}:{body:JSON.stringify(value)})});
+  async function req(path,method='GET',value) {
+    try {
+      return await fetchJSON(api+path,{method,headers:{'Content-Type':'application/json'},
+        ...(value===undefined?{}:{body:JSON.stringify(value)})});
+    } catch(error) {
+      if(/<(?:!doctype|html)\b/i.test(error.message))
+        throw new Error('Atlas is temporarily unavailable. Your entries are still here. Try again in a moment.');
+      throw error;
+    }
+  }
   const row=(...nodes)=>{const wrap=el('div','','atlas-mail-actions');wrap.append(...nodes);return wrap;};
   function act(label,fn,primary=false) {
     const b=button(label,async()=>{
@@ -62,12 +70,15 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
     const form=el('div','','campaign-fields');content.append(form);
     const template=field(form,'Campaign offer','select');
     options(template,[['','Blank draft'],...Object.keys(data.templates).map(k=>[k,k])]);
-    template.value=writing.settings.offer;
+    template.value=item?.offer ?? writing.settings.offer;
     if(reportId && /\bdoors?\b/i.test(data.reports.find(r=>r.id===reportId)?.query||''))template.value='Door service software';
-    const direction=field(form,'Audience and what to highlight','textarea');
+    const direction=field(form,'Audience and what to highlight','textarea',item?.direction||'');
     direction.maxLength=600;direction.placeholder='Independent door shops. Show how completion notes become an invoice.';
     const report=field(form,'Research to use','select');
-    options(report,[['','No report'],...data.reports.filter(r=>r.state==='Ready').map(r=>[r.id,r.query+' · '+when(r.created)])],reportId);
+    const selectedReport=reportId||item?.report_id||'';
+    const reports=data.reports.filter(r=>r.state==='Ready').map(r=>[r.id,r.query+' · '+when(r.created)]);
+    if(selectedReport&&!reports.some(([id])=>id===selectedReport))reports.push([selectedReport,'Previously saved report']);
+    options(report,[['','No report'],...reports],selectedReport);
     const subject=field(form,'Subject','input',item?.subject||''), message=field(form,'Message','textarea',item?.body||'');
     const generate=act('Draft with Atlas',async()=>{
       if(!template.value){template.focus();status.textContent='Choose an offer first.';return;}
@@ -92,7 +103,8 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
     if(!connection)loadConnection().then(()=>{if(d.open&&epoch===mine)drawSegments();}).catch(e=>{if(d.open&&epoch===mine)status.textContent=e.message+' You can still save a draft.';});
     content.append(row(act('Save draft',async()=>{
       await req('/drafts'+(item?'/'+item.id:''),item?'PUT':'POST',
-        {subject:subject.value,body:message.value,address:postal.value,segment:audience.value,version:item?.version||0});
+        {subject:subject.value,body:message.value,address:postal.value,segment:audience.value,version:item?.version||0,
+          offer:template.value,direction:direction.value,report_id:report.value});
       await refresh();status.textContent='Draft saved.';
     },true),act('Back',render)));
   }

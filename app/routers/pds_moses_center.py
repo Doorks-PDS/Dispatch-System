@@ -268,6 +268,8 @@ def classify(data,extracted,files=()):
                      and re.search(r'\binvoice\s+(?:number|#|no\.?)\s*\|?\s*(?:invoice\s+)?amount\b',current,re.I))
     order_received=bool(re.search(r'\b(?:thank you for your order|your\b[^!?\n]{0,75}\border (?:has been|was) received|your order (?:has been|was) received|order acknowledg(?:e)?ment)\b',data.subject,re.I)
                         or re.search(r"\b(?:we['’]ve|we have) received your order\s*(?:number|no\.?|#)\s*[\w-]*\d",current,re.I))
+    processing_receipt = bool(re.fullmatch(r'\s*(?:(?:fw|fwd)\s*:\s*)*(?:purchase )?order received[.!]?\s*',data.subject,re.I)
+                              and re.search(r'\byour (?:purchase )?order (?:has been|was|is) (?:submitted for processing|received|accepted)\b',current,re.I))
     shipment_notice=bool(re.match(r'^(?:(?:fw|fwd)\s*:\s*)*(?:shipment notification|shipping confirmation|shipment confirmation)\b',data.subject,re.I)
                          and re.search(r'\b(?:ship(?:ped| date)|tracking|sold to|packing slip)\b',current+' '+extracted,re.I))
     # Read the customer's current decision separately from carrier links and quoted notices.
@@ -314,7 +316,9 @@ def classify(data,extracted,files=()):
         kind='Supplier bill'
     elif wants_payment:
         kind='Payment inquiry'
-    elif order_received:
+    elif link_po and reading.portal_po(data.subject,current):
+        kind='Customer purchase order'
+    elif order_received or processing_receipt:
         kind='Shipment' if reading.FULFILLMENT.search(data.subject+'\n'+current) else 'Order confirmation'
     elif (bid_invite and construction) or trade_bid:
         kind='Large-scale bid'
@@ -467,7 +471,7 @@ def classify(data,extracted,files=()):
                 bid_facts=intake_reading.bid_facts(bid_text) if kind=='Large-scale bid' else {},requested_documents=documents_requested,estimate_review=estimate_review,vendor_order_number=vendor_order,job_reference=reading.job_reference(reference_text),work_order_reference=reference,carrier=carrier,phone=phone or signature.get('phone',''),site_contact=person or signature.get('person',''),kind=kind,suggested_work=suggested_work,customer=onboarding.get('account') or first(r'^(?:customer(?: name)?|company|supplier|client(?: name)?|location name)\s*:\s*([^\r\n]+)',content) or property_name or signature.get('company') or name,address=packet.get('address') or site or fallback_address,
                 contact=reply_address,scope=(packet.get('scope') or work or clean or extracted or data.subject)[:4000],owner='',note='',
                 acceptance=bool(re.search(r'(?:must|required to|please)\s+accept|accept (?:this |the )?work order',content,re.I)),
-                po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
+                po_number=first(r'\b(?:P\.?O\.?|purchase order)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(PO-?\d+)\b',content) or first(r'\b(?:PO|purchase order)\s+(\d[\w-]*)',content),
                 bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),
                 due_date=first(r'\bdue(?:\s+date)?\s*[:#]?\s*(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}/\d{2,4})',content),
                 amount=first(r'\b(?:invoice total|total due|balance due|grand total)\s*:?\s*\$?\s*([\d,]+\.\d\d)\b',content).replace(',',''),
@@ -1223,6 +1227,33 @@ def prepare_existing_inquiries(db,req=None):
                            suggested_work=hint['suggested_work'],version=row['version']+1)
                 db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('onsite-assessment-785')")
+
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='purchasing-notices-794'").fetchone():
+        previous = {'Shipment': 'Customer purchase order', 'Job status inquiry': 'Order confirmation'}
+        rows = db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review'
+            AND json_extract(data,'$.routing_pending')=1
+            AND json_extract(data,'$.kind') IN ('Shipment','Job status inquiry')""").fetchall()
+        for ident, raw in rows:
+            row = json.loads(raw)
+            if any(row.get(key) for key in ('owner','reply_id','job_id','bill_id','expense_id','intake_reviewed','tracking')):
+                continue
+            if any(event.get('action') not in ('Moved to Reviewed','Moved to Inbox','Moved to Trash') for event in row.get('history',[])):
+                continue
+            files = row.get('files',[])
+            hint = classify(Input(subject=row['subject'], body=row['body'], sender=row['sender']),
+                            '\n'.join(f.get('excerpt','') for f in files),[f['name'] for f in files])
+            if row['kind']=='Shipment' and not reading.portal_po(row['subject'],row['body']):
+                continue
+            if row['kind']=='Job status inquiry' and not re.fullmatch(r'\s*(?:(?:fw|fwd)\s*:\s*)*(?:purchase )?order received[.!]?\s*',row['subject'],re.I):
+                continue
+            if hint['kind'] != previous[row['kind']]:
+                continue
+            row.update(kind=hint['kind'], lane=destination(hint['kind']), carrier='',
+                       suggested_work=hint['suggested_work'], version=row['version']+1)
+            if hint['po_number'] and not row.get('po_number'):
+                row['po_number'] = hint['po_number']
+            db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('purchasing-notices-794')")
 
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.

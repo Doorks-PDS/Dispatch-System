@@ -39,6 +39,8 @@ def database(directory):
             CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, subject TEXT, body TEXT, segment TEXT, address TEXT,
                 version INTEGER DEFAULT 1, state TEXT DEFAULT 'Draft', provider TEXT DEFAULT '', touched INTEGER,
                 actor TEXT DEFAULT '', recipients INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS draft_context(draft_id TEXT PRIMARY KEY REFERENCES drafts(id),
+                offer TEXT NOT NULL, direction TEXT NOT NULL, report_id TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
         """)
         with db:

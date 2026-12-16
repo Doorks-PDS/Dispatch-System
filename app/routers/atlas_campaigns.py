@@ -29,6 +29,9 @@ class Draft(BaseModel):
     address: str = Field('',max_length=400)
     segment: str = Field('',max_length=100)
     version: int = Field(0,ge=0)
+    offer: str | None = Field(None,max_length=80)
+    direction: str = Field('',max_length=600)
+    report_id: str = Field('',max_length=80)
 
 
 class WritingBrief(BaseModel):

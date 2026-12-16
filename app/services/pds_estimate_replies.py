@@ -37,6 +37,16 @@ def reference(subject, body):
         newest, maxsplit=1,
     )[0].strip()
     answer = re.sub(r'^(?:hi|hello|good morning|good afternoon)(?: [\w -]{1,40})?[,!.]?\s*\n', '', answer, count=1, flags=re.I)
+    # A signed approval may omit a sign-off. Only strip a recognizable contact
+    # block after an explicit numbered approval; a follow-up instruction stays.
+    lines = [line.strip() for line in answer.splitlines() if line.strip()]
+    if len(lines) >= 3 and re.fullmatch(r'approved\s+' + number + r'[.!]?',lines[0],re.I):
+        name = r"[A-ZÀ-ÖØ-Þ][\w'’.-]+(?:\s+[A-ZÀ-ÖØ-Þ][\w'’.-]+){1,3}"
+        title = r'(?:(?:senior|assistant|property|facilities|operations|project|service|building|regional)\s+)*(?:manager|director|engineer|supervisor|coordinator|officer|administrator)'
+        contact = r'(?:(?:e-?mail|e)\s*:\s*)?[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:(?:office|mobile|cell|phone|tel|[ocm])\s*[:.]?\s*)?[+\d(][\d ().-]{8,24}'
+        if (re.fullmatch(name,lines[1]) and any('@' in line for line in lines[2:])
+                and all(re.fullmatch(title+'|'+contact,line,re.I) for line in lines[2:])):
+            answer = lines[0]
     # A separate scheduling request can accompany explicit, unconditional approval.
     scheduling = scheduling_request(answer)
     if scheduling:

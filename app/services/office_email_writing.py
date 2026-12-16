@@ -9,7 +9,7 @@ from app.services.moses_agent import enabled
 SITE = 'https://dispatch-system-pl8q.onrender.com/software'
 OFFERS = {
     'Door service software': {
-        'facts': 'An existing door-service workflow connects dispatch tickets, technician completion notes, estimate approvals, parts orders, and invoice drafts. Adapt the forms and steps to each shop.',
+        'facts': 'In the existing door-service workflow, technician completion notes, parts used and labor can populate an invoice draft for office review. Ordering parts is a separate workflow based on an approved estimate and a supplier PO. A completion form does not trigger purchase orders. Adapt the forms and steps to each shop.',
         'brief': 'Independent commercial and automatic door installation and service companies with one or two locations in Southern California. Identify service or repair work on their own website and the published office contact.',
         'subject': 'From a door service ticket to an invoice draft',
         'body': 'When a technician finishes a closer replacement, how does the office get the labor and parts onto the invoice? Our door-service software carries the completion notes into an invoice draft. Your team can also follow a quoted repair through approval and parts ordering.\n\nReply if you’d like to see that workflow with an example from your shop.',

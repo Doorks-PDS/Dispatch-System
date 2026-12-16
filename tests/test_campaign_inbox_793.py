@@ -88,3 +88,62 @@ def test_scheduled_estimating_visit_is_a_lead_and_filing_keeps_job(ctx):
     for folder in ('Reviewed','Inbox'):
         scheduled=center.file_inquiry(req,scheduled['id'],center.InboxFiling(version=scheduled['version'],folder=folder))
         assert scheduled['job_id']==job['id'] and scheduled['state']=='Approved'
+
+
+@pytest.mark.parametrize('subject,body,kind,po',[
+    ('Fw: Example sent a new Purchase Order PO16095','Process this order. UPS shipping terms and tracking information.','Customer purchase order','PO16095'),
+    ('Order Received','In reference to: [EXT] Purchase Order PO-00020\nThank you for purchasing. Your purchase order has been submitted for processing.','Order confirmation','PO-00020'),
+    ('Order received?','Has my order been received?','Question',''),
+    ('Shipment confirmation','Your parts have shipped. Tracking number 123456789012.','Shipment','')])
+def test_direction_of_purchase_notices(subject,body,kind,po):
+    result=center.classify(center.Input(subject=subject,body=body,sender='Office <office@example.test>'),'')
+    assert result['kind']==kind
+    assert result['po_number']==po
+
+
+def test_correction_keeps_folder_history_and_manual_decisions(ctx):
+    import json
+    req,_=ctx
+    req.state.auth_role='office_admin'
+    req.session['active_platform']='pds'
+    data=center.Input(subject='Order Received',body='Your purchase order has been submitted for processing. PO-00123',sender='Vendor <vendor@example.test>')
+    ids=[center.store(req,data,uid,auto_route=True) for uid in ('saved','manual')]
+    with center.database(req) as db:
+        center.prepare_existing_inquiries(db,req)
+        for ident,manual in zip(ids,[False,True]):
+            record=json.loads(db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()[0])
+            record.update(kind='Job status inquiry',routing_pending=True,intake_reviewed=manual,
+                          inbox_folder='Reviewed',history=[{'action':'Moved to Reviewed'}])
+            db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(record),ident))
+        db.execute("DELETE FROM intake_updates WHERE name='purchasing-notices-794'")
+        center.prepare_existing_inquiries(db,req)
+        for ident,kind in zip(ids,['Order confirmation','Job status inquiry']):
+            record=json.loads(db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()[0])
+            assert (record['kind'],record['inbox_folder'],record['history'])==(kind,'Reviewed',[{'action':'Moved to Reviewed'}])
+
+
+def test_saved_campaign_context_and_older_client_edits(tmp_path,monkeypatch):
+    monkeypatch.setattr(research,'search',lambda *_:[])
+    report=research.run(tmp_path,research.save_brief(tmp_path,'Door service companies in California','Manual'))
+    payload=campaign.Draft(subject='Closer replacements',body='Example.',offer='Door service software',
+                           direction='For dispatchers',report_id=report['id'])
+    saved=desk.save_draft(tmp_path,payload,'Office')
+    legacy=campaign.Draft(subject='Edited subject',body='Example.',version=saved['version'])
+    desk.save_draft(tmp_path,legacy,'Office',saved['id'])
+    current,=desk.summary(tmp_path)['drafts']
+    assert (current['offer'],current['direction'],current['report_id'])==(payload.offer,payload.direction,report['id'])
+
+
+def test_ai_copy_cannot_claim_notes_order_parts(tmp_path,monkeypatch):
+    monkeypatch.setattr(writing,'generate',lambda *_:dict(subject='Shop software',body='When the technician completes a job, their notes automatically update the invoice draft and trigger any parts orders.'))
+    result=desk.compose(tmp_path,'Door service software')
+    assert not result['generated'] and 'trigger' not in result['body']
+
+
+@pytest.mark.parametrize('footer,approved',[
+    ('Casey Smith\nAssistant Property Manager\ncasey@example.test',True),
+    ('Casey Smith\nAssistant Property Manager\ncasey@example.test\nWait for the revised scope.',False),
+    ('Subject to new pricing\nCasey Smith\ncasey@example.test',False)])
+def test_numbered_estimate_reply_above_signature(footer,approved):
+    from app.services.pds_estimate_replies import reference
+    assert reference('Re: Estimate #RE00123','Approved RE00123\n\n'+footer)==('RE00123',approved)
