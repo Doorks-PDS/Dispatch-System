@@ -101,7 +101,8 @@ def test_direction_of_purchase_notices(subject,body,kind,po):
     assert result['po_number']==po
 
 
-def test_correction_keeps_folder_history_and_manual_decisions(ctx):
+@pytest.mark.parametrize('state,action',[('Review','Moved to Reviewed'),('Resolved','Resolve')])
+def test_correction_keeps_folder_history_and_manual_decisions(ctx,state,action):
     import json
     req,_=ctx
     req.state.auth_role='office_admin'
@@ -113,13 +114,13 @@ def test_correction_keeps_folder_history_and_manual_decisions(ctx):
         for ident,manual in zip(ids,[False,True]):
             record=json.loads(db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()[0])
             record.update(kind='Job status inquiry',routing_pending=True,intake_reviewed=manual,
-                          inbox_folder='Reviewed',history=[{'action':'Moved to Reviewed'}])
+                          state=state,inbox_folder='Reviewed',history=[{'action':action}])
             db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(record),ident))
-        db.execute("DELETE FROM intake_updates WHERE name='purchasing-notices-794'")
+        db.execute("DELETE FROM intake_updates WHERE name='purchasing-notices-7941'")
         center.prepare_existing_inquiries(db,req)
         for ident,kind in zip(ids,['Order confirmation','Job status inquiry']):
             record=json.loads(db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()[0])
-            assert (record['kind'],record['inbox_folder'],record['history'])==(kind,'Reviewed',[{'action':'Moved to Reviewed'}])
+            assert (record['kind'],record['state'],record['inbox_folder'],record['history'])==(kind,state,'Reviewed',[{'action':action}])
 
 
 def test_saved_campaign_context_and_older_client_edits(tmp_path,monkeypatch):

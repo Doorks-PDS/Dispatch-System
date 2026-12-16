@@ -12,6 +12,13 @@ import json
 req=SimpleNamespace(app=app,state=SimpleNamespace())
 atlas.ingest(req,'atlas-manual-example',center.Input(sender='buyer@example.test',subject='Atlas filing example',
                                                    body='Could we schedule a discussion?'),[],[])
+order=center.store(req,center.Input(sender='buyer@example.test',subject='Example sent a new Purchase Order PO16500',
+                                    body='A new order is ready. UPS shipping terms.'),'legacy-order',auto_route=True)
+with center.database(req) as db:
+    old=json.loads(db.execute('SELECT data FROM cases WHERE id=?',(order,)).fetchone()[0])
+    old.update(kind='Shipment',lane='Parts & shipping',carrier='UPS',state='Resolved',routing_pending=True,
+               history=[{'action':'Resolve','at':'2026-01-01','actor':'Office'}])
+    db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(old),order))
 for label in ('Desktop','Phone'):
     ident=center.store(req,center.Input(sender='office@example.test',subject=label+' accepted work',
                                         body='Please send a technician.'),label,auto_route=True)
@@ -41,6 +48,10 @@ def check(base, chrome, _):
             expect(card).to_have_count(0)
             page.get_by_role('button',name='Open Reviewed',exact=True).click()
             expect(card).to_be_visible()
+            resolved=page.locator('.moses-inquiry-ticket').filter(has_text='Example sent a new Purchase Order')
+            expect(resolved).to_contain_text('Customer purchase order')
+            expect(resolved).to_contain_text('Resolved')
+            expect(resolved).not_to_contain_text('Needs review')
             page.once('dialog',lambda dialog:dialog.accept())
             card.get_by_role('button',name='Trash',exact=True).click()
             page.get_by_role('button',name='Open Trash',exact=True).click()

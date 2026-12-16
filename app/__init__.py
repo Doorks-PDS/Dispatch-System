@@ -1,1 +1,1 @@
-PDS_RELEASE = "7.94"
+PDS_RELEASE = "7.94.1"

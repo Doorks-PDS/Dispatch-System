@@ -75,6 +75,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
   const shipping=kind=>['Shipment','Order confirmation','Will-call pickup'].includes(kind);
   const docBin=kind=>({'Signed agreement':'Agreements','Large-scale bid':'Large-scale bids','Estimate request':'Estimates','Estimate approval':'Estimates','Estimate correspondence':'Estimates','Invoice correspondence':'Invoices','Invoice receipt confirmation':'Invoices','Purchase order correspondence':'Purchase orders'})[kind];
   const suggestedBin=kind=>docBin(kind)||(shipping(kind)?'Parts & shipping':['Financial statement','Expense receipt','Supplier bill','Payment inquiry'].includes(kind)?'Accounting':kind==='Spam'?'Spam':'Reception');
+  const statusLabel=r=>r.inbox_folder==='Reviewed'&&r.state==='Review'?'Reviewed':r.routing_pending&&r.state==='Review'?'Needs review':r.state;
   const identifiedKind=r=>r.routing_pending && r.suggested_kind || r.kind;
   const from=r=>r.forwarded_by?(r.original_sender||'Original sender unavailable'):r.sender;
   const forwarded=r=>(r.office_forward?'Forwarded by office · ':'Forwarded by ')+r.forwarded_by+
@@ -179,7 +180,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     for(const r of visible){
       const b=button(r.subject,()=>tab==='My replies'?compose(r):review(r));b.className='moses-case';
       const tags=el('div','','moses-ticket-tags');
-      tags.append(el('span',identifiedKind(r),'moses-kind-tag'),el('span',r.routing_pending?'Needs review':r.state));
+      tags.append(el('span',identifiedKind(r),'moses-kind-tag'),el('span',statusLabel(r)));
       if(r.channel==='Phone')tags.append(el('span','☎ Phone','moses-kind-tag'));
       if(r.triage?.level && r.triage.level!=='Routine')tags.append(el('strong',r.triage.level,'moses-limit-review'));
       b.append(el('small',from(r)),tags);
@@ -648,7 +649,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     function paint(){
       box.replaceChildren();
       const info=el('section','','moses-review-summary');
-      info.append(el('small',r.routing_pending?'Inquiry · Suggested type':r.state),el('strong',identifiedKind(r)),el('h3',r.subject));
+      info.append(el('small',r.routing_pending && statusLabel(r)==='Needs review'?'Inquiry · Suggested type':statusLabel(r)),el('strong',identifiedKind(r)),el('h3',r.subject));
       info.append(el('p','From · '+(from(r)||'Sender unavailable')));
       if(r.channel==='Phone' && r.phone){
         const call=el('a','Call '+r.phone,'btn');call.href='tel:'+r.phone.replace(/[^0-9+]/g,'');info.append(call);
@@ -677,7 +678,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.estimate_review==='site_visit')info.append(el('p','The customer asked for an estimating visit. Review the sales lead and confirm a date with the customer.','hint'));
       if(r.estimate_review==='after_service')info.append(el('p','The customer requested service and pricing. Include the estimate follow-up in the technician’s visit notes.','hint'));
       if(r.kind==='Service concern')info.append(el('p','Check the previous visit and technician notes before responding.','hint'));
-      if(r.routing_pending && identifiedKind(r)==='Customer purchase order' && !r.job_reference)info.append(el('p','After routing, select the existing job to link this PO.'));
+      if(r.state==='Review' && r.routing_pending && identifiedKind(r)==='Customer purchase order' && !r.job_reference)info.append(el('p','Apply this purchase order to a new or existing job.'));
       box.append(info);
       if(supply)box.append(supplyReview(r,summaryKind));
       if(r.vendor_onboarding?.items?.length){

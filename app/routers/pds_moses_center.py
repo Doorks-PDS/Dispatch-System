@@ -1228,16 +1228,16 @@ def prepare_existing_inquiries(db,req=None):
                 db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('onsite-assessment-785')")
 
-    if not db.execute("SELECT 1 FROM intake_updates WHERE name='purchasing-notices-794'").fetchone():
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='purchasing-notices-7941'").fetchone():
         previous = {'Shipment': 'Customer purchase order', 'Job status inquiry': 'Order confirmation'}
-        rows = db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review'
+        rows = db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state') IN ('Review','Resolved')
             AND json_extract(data,'$.routing_pending')=1
             AND json_extract(data,'$.kind') IN ('Shipment','Job status inquiry')""").fetchall()
         for ident, raw in rows:
             row = json.loads(raw)
             if any(row.get(key) for key in ('owner','reply_id','job_id','bill_id','expense_id','intake_reviewed','tracking')):
                 continue
-            if any(event.get('action') not in ('Moved to Reviewed','Moved to Inbox','Moved to Trash') for event in row.get('history',[])):
+            if any(event.get('action') not in ('Resolve','Moved to Reviewed','Moved to Inbox','Moved to Trash') for event in row.get('history',[])):
                 continue
             files = row.get('files',[])
             hint = classify(Input(subject=row['subject'], body=row['body'], sender=row['sender']),
@@ -1253,7 +1253,7 @@ def prepare_existing_inquiries(db,req=None):
             if hint['po_number'] and not row.get('po_number'):
                 row['po_number'] = hint['po_number']
             db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
-        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('purchasing-notices-794')")
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('purchasing-notices-7941')")
 
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
