@@ -420,6 +420,8 @@ def classify(data,extracted,files=()):
         kind='Financial statement'
     if not followup and (intake_evidence.signed_copy(data.subject,data.body,data.sender) or intake_evidence.returned_customer_po(data.subject,data.body,data.sender,files)):
         kind='Customer purchase order'
+    if kind not in ('Spam','Financial statement') and reading.REMINDER_REPLY.match(data.subject):
+        kind='Invoice correspondence'
     suggested_work = ''
     if kind=='Estimate request':
         suggested_work='Sales lead'
@@ -757,6 +759,8 @@ def refine_work_intake(db,row,req=None):
     """Apply source-backed corrections before the office sees the new inquiry."""
     order=row.get('work_order_review') or {}
     subject,body=row['subject'],row.get('body','')
+    if row.get('kind')=='Invoice correspondence' and reading.REMINDER_REPLY.match(subject):
+        return False
     if row.get('inbox_followup') or row.get('kind')=='Work order correspondence':
         return False
     if intake_evidence.provider_dispatch(subject,body,order):
@@ -911,6 +915,7 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         row.update(mail or {})
         row.setdefault('channel','Email')
         row['thread_key']=pds_mail_threads.assign(db,row)
+        row=reading.reminder_case(row)
         refine_work_intake(db,row,req)
         if row.get('mail_trust') and (row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill') or
                 row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
@@ -1622,6 +1627,56 @@ def suggested_reply(row, req=None):
     return signed_text(message + '\n\nMoses\nPriority Door Systems', department)
 
 
+def _morning_queues(req,db):
+    queues={name:0 for name in ('Inquiries','Reception','Accounting','Parts & shipping','Spam')}
+    details={}
+    tickets=[]
+    rows=[]
+    for (raw,) in db.execute("""SELECT data FROM cases
+        WHERE COALESCE(json_extract(data,'$.inbox_folder'),'') NOT IN ('Reviewed','Trash')
+        AND (json_extract(data,'$.state') IN ('Review','Approved') OR json_extract(data,'$.reply_id')!=''
+             OR json_extract(data,'$.inbox_folder')='Inbox') ORDER BY rowid DESC"""):
+        row=reading.case_view(json.loads(raw))
+        row['reply_action']=inbox_reply_action(row)
+        rows.append(row)
+        if row['state']=='Review':
+            lane='Inquiries' if row.get('routing_pending') else destination(row['kind'])
+            queues[lane]=queues.get(lane,0)+1
+            if len(tickets)<3 and lane!='Spam':
+                tickets.append({'id':row['id'],'subject':row['subject'],'lane':lane})
+            by_kind=details.setdefault(lane,{})
+            by_kind[row['kind']]=by_kind.get(row['kind'],0)+1
+    brief=review_brief(req,rows)
+    replies=sum(a['count'] for a in brief['actions'] if a['name'] in ('Draft replies','Deliveries to verify'))
+    brief.pop('assignments')
+    return {'show':True,'inquiries':queues['Inquiries'],'awaiting_review':sum(queues.values())-queues['Inquiries'],
+            **({'review_brief':brief} if rows else {}),
+            'queues':queues,'details':details,'replies':replies,**({'tickets':tickets} if tickets and access.unlocked(req) else {})}
+
+
+@router.get('/morning-update')
+def morning_update(req: Request, days: int = 1):
+    """Read a consistent live snapshot without consuming the daily recap or replaying intake."""
+    from app.services.pds_morning_activity import completed, received
+    access.office(req)
+    if days not in (1,7):
+        raise HTTPException(422,'Choose the last 24 hours or 7 days.')
+    end=datetime.now(timezone.utc)
+    start=end-dates.timedelta(days=days)
+    root=getattr(req.app.state,'data_dir',None) or req.app.state.calendar_store.data_dir
+    path=Path(root)/'moses_intake.sqlite3'
+    result=dict(show=True,days=days,as_of=end.isoformat(),received=dict(count=0,items=[]),
+                completed=dict(since=start.isoformat(),groups=[]))
+    if not path.is_file():
+        return result
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=10)) as db:
+        db.execute('BEGIN')
+        result.update(_morning_queues(req,db))
+        result['completed']=completed(db,start,end)
+        result['received']=received(db,start,end,result['completed']['groups'])
+    return result
+
+
 @router.post('/morning-review')
 def morning_review(req:Request):
     from zoneinfo import ZoneInfo
@@ -1635,33 +1690,13 @@ def morning_review(req:Request):
         day=today.date().isoformat()
         if seen and seen[0]==day:return {'show':False}
         prepare_existing_inquiries(db,req)
-        queues={name:0 for name in ('Inquiries','Reception','Accounting','Parts & shipping','Spam')}
-        details={}
-        tickets=[]
-        rows=[]
-        for (raw,) in db.execute("""SELECT data FROM cases
-            WHERE COALESCE(json_extract(data,'$.inbox_folder'),'') NOT IN ('Reviewed','Trash')
-            AND (json_extract(data,'$.state') IN ('Review','Approved') OR json_extract(data,'$.reply_id')!=''
-                 OR json_extract(data,'$.inbox_folder')='Inbox') ORDER BY rowid DESC"""):
-            row=reading.case_view(json.loads(raw))
-            row['reply_action']=inbox_reply_action(row)
-            rows.append(row)
-            if row['state']=='Review':
-                lane='Inquiries' if row.get('routing_pending') else destination(row['kind'])
-                queues[lane]=queues.get(lane,0)+1
-                if len(tickets)<3 and lane!='Spam':
-                    tickets.append({'id':row['id'],'subject':row['subject'],'lane':lane})
-                by_kind=details.setdefault(lane,{})
-                by_kind[row['kind']]=by_kind.get(row['kind'],0)+1
-        brief=review_brief(req,rows)
-        replies=sum(a['count'] for a in brief['actions'] if a['name'] in ('Draft replies','Deliveries to verify'))
-        brief.pop('assignments')
+        result=_morning_queues(req,db)
         from app.services.pds_morning_activity import activity
         completed=activity(db,actor['id'],today)
         db.execute('INSERT OR REPLACE INTO morning_reviews VALUES(?,?)',(actor['id'],day))
-    return {'show':True,'inquiries':queues['Inquiries'],'awaiting_review':sum(queues.values())-queues['Inquiries'],
-            **({'review_brief':brief} if rows else {}), **({'completed':completed} if completed['groups'] else {}),
-            'queues':queues,'details':details,'replies':replies,**({'tickets':tickets} if tickets and access.unlocked(req) else {})}
+    if completed['groups']:
+        result['completed']=completed
+    return result
 
 
 @router.get('/files/{ident}')
@@ -1885,7 +1920,7 @@ def review(req:Request,ident:str,payload:Decision):
         db.execute('BEGIN IMMEDIATE')
         found=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
         if not found:raise HTTPException(404,'Case unavailable.')
-        row=json.loads(found[0])
+        row=reading.reminder_case(json.loads(found[0]))
         if row['version']!=payload.version:raise HTTPException(409,'This case changed. Reopen it before saving.')
         if row['state']=='Trash':raise HTTPException(409,'Restore the inquiry before editing it.')
         action=payload.action

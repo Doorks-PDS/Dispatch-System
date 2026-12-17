@@ -91,6 +91,30 @@ def forward(subject,body,sender):
             'original_sender':f'{name} <{addr}>' if name and addr else addr},original,cover
 
 
+# Match replies to the two PDS subjects issued by pds_invoice_tracker.reminder_copy.
+# An invoice number in our own reminder identifies a receivable, never a vendor bill.
+REMINDER_REPLY = re.compile(
+    r'^\s*(?:(?:fw|fwd)\s*:\s*)*(?:re\s*:\s*)+(?:payment reminder|past due|due today)'
+    r'\s*[·–—-]\s*(?:[\w.-]+\s*[·–—-]\s*)?quickbooks\s+(?:invoice\s*)?#\s*([\w.-]*\d[\w.-]*)\s*$',
+    re.I,
+)
+
+
+def reminder_case(row):
+    """Correct unreviewed legacy reminders in memory, preserving human choices and booked entries."""
+    if (row.get('state')!='Review' or row.get('kind') not in ('Supplier bill','Invoice correspondence')
+        or row.get('history') or row.get('intake_reviewed') or row.get('bill_id') or row.get('auto_filing')):
+        return row
+    match=REMINDER_REPLY.match(row.get('subject',''))
+    if not match:
+        return row
+    updated=dict(row,kind='Invoice correspondence',lane='Invoices',routing_pending=False,
+                 bill_number=match[1],suggested_work='')
+    for key in ('auto_reason','verified_order','suggested_kind','auto_intake'):
+        updated.pop(key,None)
+    return updated
+
+
 def invoice_confirmation(subject, body, sender, files=()):
     """Identify a customer's acknowledgment in the newest message, before quoted invoice text."""
     source, original, _ = forward(subject,body,sender)
@@ -184,6 +208,7 @@ def signature_image_names(body):
 
 def case_view(row):
     """Enrich old pending mail for review without writing a routing or job decision."""
+    row=reminder_case(row)
     source,original,cover=forward(row.get('subject',''),row.get('body',''),row.get('sender',''))
     result={**row,**source}
     logos=signature_image_names(row.get('body',''))

@@ -5,7 +5,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
   const kinds = {customers:'Customer', suppliers:'Purchasing supplier', vendors:'Service vendor', parts:'Part, service or supplier quote'};
   const labels = {
     available:'Available to add', new:'Available to add', missing:'Available to add', unlinked:'Available to add', ready:'Available to add',
-    queued:'Queued', created:'Created in QuickBooks', linked:'Linked', review:'Review match',
+    queued:'Saved in Doorks · Waiting for sync', created:'Created in QuickBooks', linked:'Linked to QuickBooks', review:'Review match',
     uncertain:'Check QuickBooks', blocked:'Needs review', issued:'Awaiting QuickBooks', rejected:'Rejected by QuickBooks'
   };
   const canQueue = new Set(['available','new','missing','unlinked','ready']);
@@ -24,15 +24,15 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
   payment.classList.add('qbd-records');
   master.innerHTML=`
     <h4>Send a new record to QuickBooks</h4>
-    <p>Find a Doorks customer, vendor, or item. Review its QuickBooks name before the next Web Connector update.</p>
+    <p>Choose a saved record. Web Connector checks for an existing match before creating it in QuickBooks.</p>
     <form data-search class="qbd-controls">
       <label>Record type<select class="input" data-kind></select></label>
       <label>Doorks name or part number<input class="input" type="search" data-term maxlength="160"></label>
       <button class="btn" type="submit">Find records</button>
     </form>
     <details data-auto class="qbd-auto">
-      <summary>Automatically add future records</summary>
-      <p>Records added to Doorks after you enable this setting become eligible. The connector handles up to 15 new automatic records per run. You can select older records individually.</p>
+      <summary>Automatically add future records <span data-auto-state></span></summary>
+      <p>Applies to new records of the selected type. Web Connector processes up to 15 per run. Select older records individually.</p>
       <form data-auto-form class="qbd-edit" hidden>
         <label class="qbd-check"><input type="checkbox" data-auto-enable><span data-auto-label></span></label>
         <div data-auto-parts hidden>
@@ -40,6 +40,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
             <option value="non_inventory">Non-inventory · Purchase and resale</option>
             <option value="inventory">Tracked inventory</option>
           </select></label>
+          <label data-auto-examples hidden>Accounts from QuickBooks<select class="input" data-auto-pairs></select></label>
           <div class="qbd-pair">
             <label>Default sales income account<input class="input" data-auto-income maxlength="159"></label>
             <label><span data-auto-expense-label>Default purchase expense account</span><input class="input" data-auto-expense maxlength="159"></label>
@@ -64,8 +65,9 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
       </div>
       <label data-inventory-choice hidden>QuickBooks part type<select class="input" data-part-type aria-label="QuickBooks part type">
         <option value="non_inventory">Non-inventory · Purchase and resale</option>
-        <option value="inventory" selected>Tracked inventory</option>
+        <option value="inventory">Tracked inventory</option>
       </select></label>
+      <label data-examples hidden>Accounts from QuickBooks<select class="input" data-pairs></select></label>
       <div data-part-fields class="qbd-pair" hidden>
         <label>Sales income account<input class="input" data-income maxlength="159"></label>
         <label><span data-expense-label>Purchase expense or cost of goods sold account</span><input class="input" data-expense maxlength="159"></label>
@@ -75,7 +77,11 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
       <div class="qbd-actions"><button class="btn btn-orange" data-approve type="submit">Approve for next sync</button>
         <button class="btn" type="button" data-cancel>Cancel</button></div>
     </form>
-    <section data-activity hidden><h5>Recent record syncs</h5><div data-recent class="qbd-list"></div></section>`;
+    <section data-activity hidden>
+      <div class="qbd-queue-head"><h5>Recent QuickBooks activity</h5><button type="button" data-refresh class="btn">Check status</button></div>
+      <p data-queue-status role="status" class="qbd-status"></p>
+      <div data-recent class="qbd-list"></div>
+    </section>`;
   payment.innerHTML=`
     <h4>Customer portal payments</h4>
     <p>Choose a PDS invoice with a confirmed QuickBooks number. Copy its Pay Now link from the QuickBooks invoice email. Leave the link blank for balance tracking only.</p>
@@ -98,7 +104,92 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
   const auto=$(master,'auto'), policyForm=$(master,'auto-form'), autoEnabled=$(master,'auto-enable');
   const autoType=$(master,'auto-type'), autoIncome=$(master,'auto-income'), autoExpense=$(master,'auto-expense'), autoAsset=$(master,'auto-asset');
   const autoMessage=$(master,'auto-status');
-  let policy=null, policyVersion=0;
+  let policy=null, policyVersion=0, defaults={}, examples=[], inventoryPolicy=false, company='';
+  const activity=$(master,'activity'), queueStatus=$(master,'queue-status');
+  let refreshTimer, historyVersion=0, trackingId=null, lastHistory='', pending=false;
+  function ensureCompany(data) {
+    if(company && data.scope && company!==data.scope)throw Error('The QuickBooks company changed. Reopen the hub.');
+    if(kind.value==='parts'){
+      defaults=data.account_defaults || {};
+      if(data.account_examples)examples=data.account_examples;
+      inventoryPolicy=Boolean(data.policy?.enabled && data.policy.inventory);
+    }
+    $(master,'auto-state').textContent=data.policy?.enabled?'On':'Off';
+  }
+  function fillAccounts(entity, autoForm=false) {
+    const [sales,purchase,stock]=autoForm?[autoIncome,autoExpense,autoAsset]:[income,expense,asset];
+    const prefix=autoForm?'auto-':'';
+    const source=$(master,prefix+'pairs');
+    // Pair indices belong to the open form even if a newer catalog arrives.
+    const choices=examples;
+    const allowed=entity==='ItemNonInventory' && choices.length;
+    $(master,prefix+'examples').hidden=!allowed;
+    source.replaceChildren(new Option('Enter accounts below',''));
+    if(allowed)choices.forEach((pair,index)=>{
+      source.add(new Option([pair.income,pair.expense,pair.count+' items'].join(' · '),String(index)));
+    });
+    const saved=defaults[entity] || {};
+    sales.value=saved.income || '';purchase.value=saved.expense || '';stock.value=saved.asset || '';
+    if(allowed)source.value=String(choices.findIndex(p=>p.income===sales.value && p.expense===purchase.value));
+    if(source.selectedIndex<0)source.value='';
+    source.onchange=()=>{
+      const pair=choices[source.value];
+      sales.value=pair?.income || '';purchase.value=pair?.expense || '';
+    };
+    sales.oninput=purchase.oninput=()=>{source.value='';};
+  }
+  function presentHistory(data) {
+    const rows=data.recent || [];
+    const key=JSON.stringify(rows);
+    if(key!==lastHistory){
+      recent.replaceChildren(...rows.map(item=>recordRow(item,true)));
+      lastHistory=key;
+    }
+    const receipt=trackingId && rows.find(r=>r.kind===kind.value && (r.queue_local||r.local)===trackingId);
+    if(receipt)message.textContent=[receipt.name,showState(receipt.state),receipt.detail].filter(Boolean).join(' · ');
+    const waiting=rows.filter(item=>['queued','issued'].includes(item.state)).length;
+    pending=waiting>0;
+    activity.hidden=false;
+    queueStatus.textContent=!rows.length?'No recent record requests for this company.':
+      waiting ? waiting+' waiting for Web Connector. This list refreshes automatically.' : 'Latest results from this company.';
+    // Update the badge in place. Keep any open search, item editor or policy draft intact.
+    for(const row of results.querySelectorAll('[data-pending-id]')){
+      const current=rows.find(item=>item.kind===kind.value && (item.queue_local||item.local)===row.dataset.pendingId);
+      if(!current)continue;
+      row.dataset.state=current.state;
+      row.querySelector('.qbd-badge').textContent=showState(current.state);
+      row.querySelector('small').textContent=current.detail || '';
+    }
+  }
+  function visible(){
+    return scope && master.isConnected && master.getClientRects().length;
+  }
+  function scheduleRefresh(){
+    clearTimeout(refreshTimer);
+    if(visible())refreshTimer=setTimeout(refreshHistory,pending?6000:30000);
+  }
+  async function refreshHistory(){
+    if(!visible())return;
+    if(document.hidden){scheduleRefresh();return;}
+    const id=++historyVersion;
+    try{
+      const data=await fetchJSON(base+'masters?'+new URLSearchParams({kind:kind.value,history_only:true}));
+      if(id!==historyVersion || !visible())return;
+      ensureCompany(data);presentHistory(data);
+    }catch(error){
+      if(id===historyVersion && visible()){
+        activity.hidden=false;queueStatus.textContent='Status unavailable. '+error.message;
+      }
+    }finally{if(id===historyVersion)scheduleRefresh();}
+  }
+  $(master,'refresh').onclick=refreshHistory;
+  let wasVisible=false;
+  const observer=new ResizeObserver(()=>{
+    const open=Boolean(visible());
+    if(open&&!wasVisible)refreshHistory();
+    wasVisible=open;
+  });
+  observer.observe(master);
   function applyPolicyFields() {
     const parts=autoEnabled.checked && kind.value==='parts';
     const inventory=parts && autoType.value==='inventory';
@@ -116,13 +207,14 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
     if (!auto.open || !scope) return;
     autoMessage.textContent='Loading automatic sync settings…';
     try {
-      const data=await fetchJSON(base+'masters?'+new URLSearchParams({kind:kind.value,term:''}));
+      const data=await fetchJSON(base+'masters?'+new URLSearchParams({kind:kind.value,history_only:true}));
       if (id!==policyVersion || !master.isConnected) return;
+      ensureCompany(data);
       policy=data.policy || {};
       policyForm.reset();
       autoEnabled.checked=policy.enabled===true;
-      autoType.value=policy.inventory ? 'inventory' : 'non_inventory';
-      autoIncome.value=policy.income_account || ''; autoExpense.value=policy.expense_account || ''; autoAsset.value=policy.asset_account || '';
+      autoType.value=inventoryPolicy ? 'inventory' : 'non_inventory';
+      if(kind.value==='parts')fillAccounts(inventoryPolicy?'ItemInventory':'ItemNonInventory',true);
       const plurals={customers:'customers',suppliers:'purchasing suppliers',vendors:'service vendors',parts:'parts and services'};
       $(master,'auto-label').textContent='Automatically add new '+plurals[kind.value];
       applyPolicyFields(); policyForm.hidden=false; autoMessage.textContent=notice;
@@ -130,7 +222,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
   }
   auto.ontoggle=()=>loadPolicy();
   autoEnabled.onchange=applyPolicyFields;
-  autoType.onchange=()=>{autoExpense.value='';autoAsset.value='';applyPolicyFields();};
+  autoType.onchange=()=>{fillAccounts(autoType.value==='inventory'?'ItemInventory':'ItemNonInventory',true);applyPolicyFields();};
   policyForm.onsubmit=async e=>{
     e.preventDefault();
     if (!policy || !scope) return;
@@ -152,14 +244,14 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
     selected=null; editor.reset(); editor.hidden=true;
   }
   function clear() {
-    ++version; resetEditor(); results.replaceChildren(); recent.replaceChildren();
-    $(master,'activity').hidden=true; message.textContent='';
+    ++version; trackingId=null; resetEditor(); results.replaceChildren(); message.textContent='';
   }
   const partType=$(master,'part-type'), asset=$(master,'asset');
   function setAccountFields() {
     const item=kind.value==='parts' && selected;
     const service=item?.item_type==='service';
     const inventory=Boolean(item && !service && item.item_type!=='quote' && partType.value==='inventory');
+    fillAccounts(!item?'':service?'ItemService':inventory?'ItemInventory':'ItemNonInventory');
     income.required=Boolean(item);
     expense.required=Boolean(item && !service);
     asset.disabled=!inventory; asset.required=inventory;
@@ -186,7 +278,17 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
     const state = history ? item.state : (item.status || item.state);
     const row=element('div','', 'qbd-row');
     const info=element('div');
-    info.append(element('strong',item.name),element('small',item.detail || (kinds[item.kind] || '')));
+    row.dataset.state=state;
+    if(!history && ['queued','issued'].includes(state))row.dataset.pendingId=item.id;
+    info.append(element('strong',item.name),element('small',item.detail || ''));
+    if(history){
+      const stamp=item.received_at || item.issued_at || item.queued_at;
+      const time=stamp && new Date(stamp);
+      const when=time && Number.isFinite(time.getTime())?time.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+      const timing=item.received_at?'Received':item.issued_at?'Sent':'Queued';
+      const ref=item.list_id && ['created','linked'].includes(state)?'QuickBooks ID '+item.list_id:'';
+      info.append(element('small',[kinds[item.kind],when && timing+' '+when,ref].filter(Boolean).join(' · ')));
+    }
     row.append(info,element('span',showState(state),'qbd-badge'));
     if (!history && canQueue.has(state) && /^[a-f0-9]{64}$/i.test(item.revision || '')) {
       const review = element('button','Review','btn'); review.type='button';
@@ -195,6 +297,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
         selected=item; editor.reset(); editor.hidden=false;
         const part=kind.value==='parts';
         name.maxLength=part?31:41; name.value=item.name;
+        partType.value=inventoryPolicy && item.item_type==='part'?'inventory':'non_inventory';
         $(master,'selected').textContent=kinds[kind.value]+' · '+item.name;
         $(master,'prior-detail').textContent=item.detail || '';
         setAccountFields();
@@ -242,20 +345,23 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
     }
     return row;
   }
-  async function search(done='') {
-    const n=++version;
+  async function search(done='', followId=null) {
+    const n=++version;trackingId=followId;
     resetEditor(); results.replaceChildren(); message.textContent='Finding records…';
     try {
       const response=await fetchJSON(base+'masters?'+new URLSearchParams({kind:kind.value,term:term.value.trim()}));
       if (n!==version || !master.isConnected) return;
-      const list=response.items || [], history=response.recent || [];
+      ensureCompany(response);
+      const list=response.items || [];
       results.replaceChildren(...list.map(item=>recordRow(item,false)));
-      recent.replaceChildren(...history.map(item=>recordRow(item,true)));
-      $(master,'activity').hidden=!history.length;
       message.textContent=done || (list.length ? '' : 'No matching Doorks records.');
+      ++historyVersion;presentHistory(response);scheduleRefresh();
     } catch (error) { if(n===version) message.textContent=done ? done+' '+error.message : error.message; }
   }
-  kind.onchange=()=>{ term.value=''; clear(); loadPolicy(); };
+  kind.onchange=()=>{
+    term.value='';clear();defaults={};inventoryPolicy=false;
+    ++historyVersion;$(master,'auto-state').textContent='';loadPolicy();refreshHistory();
+  };
   term.oninput=clear;
   $(master,'search').onsubmit=e=>{ e.preventDefault(); if(scope&&!approving) search(); };
   $(master,'cancel').onclick=()=>{ resetEditor(); term.focus(); };
@@ -275,7 +381,7 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
       if (token===version) {
         const status=saved?.state || saved?.status;
         const result=[title,status && showState(status),saved?.detail].filter(Boolean).join(' · ');
-        await search(status || saved?.detail ? result : 'Request saved for '+title+'. See recent record syncs for the result.');
+        await search(status || saved?.detail ? result : 'Request saved for '+title+'. See recent record syncs for the result.',selected.id);
       }
     } catch (error) { if(token===version) { $(master,'prior-detail').textContent=error.message; $(master,'prior-detail').scrollIntoView({block:'nearest'}); } }
     finally { approving=false; $(master,'approve').disabled=false; }
@@ -302,11 +408,17 @@ window.pdsDesktopRecords = function (master, payment, fetchJSON) {
   return {
     update(state) {
       const ready=Boolean(state?.verified_at && !state.setup_issue);
-      const next=ready ? JSON.stringify([state.company,state.file]) : '';
+      const next=ready ? JSON.stringify([state.company_scope,state.company,state.file]) : '';
+      company=ready?state.company_scope:'';
+      examples=ready?(state.item_catalog?.account_examples || []):[];
       if(next!==scope) {
+        ++historyVersion; clearTimeout(refreshTimer);
+        defaults={};inventoryPolicy=false;lastHistory='';recent.replaceChildren();activity.hidden=true;
+        $(master,'auto-state').textContent='';wasVisible=false;
         scope=next; clear(); auto.open=false; loadPolicy(); term.value=''; invoice.reset(); payMessage.textContent='';
       }
       master.hidden=payment.hidden=!ready;
+      if(visible()&&!wasVisible){wasVisible=true;refreshHistory();}
     }
   };
 };

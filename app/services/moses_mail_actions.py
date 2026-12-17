@@ -70,7 +70,9 @@ def process(req, source):
         raw = db.execute('SELECT data FROM cases WHERE source=?',(source,)).fetchone()
         if not raw:
             return
-        row = json.loads(raw[0])
+        # Never replay a legacy receivable reminder as a supplier invoice.
+        from app.services.pds_inquiry_reading import reminder_case
+        row = reminder_case(json.loads(raw[0]))
         if row.get('auto_intake')!='pending' or row['state']!='Review':
             return
         if row['kind'] in notices.ACK or row['kind']=='Supplier bill':

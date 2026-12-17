@@ -1,4 +1,4 @@
-"""Read-only Desktop name lists and office-reviewed local identity links."""
+"""Desktop directory and company-scoped exact and reviewed identity links."""
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
@@ -76,6 +76,12 @@ def connection(request):
         db.execute("""CREATE TABLE IF NOT EXISTS desktop_charge_matches (
             company TEXT, identity TEXT, remote TEXT, actor TEXT, approved TEXT,
             PRIMARY KEY(company,identity))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS desktop_unlinked (
+            company TEXT, kind TEXT, local TEXT, PRIMARY KEY(company,kind,local))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS desktop_item_types (
+            run TEXT, id TEXT, entity TEXT, PRIMARY KEY(run,id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS desktop_part_accounts (
+            run TEXT, id TEXT, income TEXT, expense TEXT, PRIMARY KEY(run,id))""")
         yield db
 
 
@@ -240,6 +246,116 @@ def link_row(db, scope, kind, local):
     return row['remote'] if row else ''
 
 
+def contacts_conflict(local, remote):
+    """Never silently merge conflicting billing evidence or substitute a service address."""
+    from email.utils import getaddresses
+
+    def emails(row):
+        values = [str(row.get(k) or '').replace(';', ',') for k in ('email', 'invoice_email', 'contact_emails')]
+        return {email.casefold() for _, email in getaddresses([v for v in values if v.strip()]) if email}
+
+    def phone(row):
+        num = re.sub(r'\D', '', str(row.get('phone_number') or row.get('phone') or ''))
+        return num[1:] if len(num) == 11 and num.startswith('1') else num
+
+    a, b = emails(local), emails(remote)
+    if a and b and a.isdisjoint(b):
+        return True
+    return any(x and y and x != y for x,y in (
+        (phone(local), phone(remote)),
+        (norm(local.get('billing_address')), norm(remote.get('address'))),
+    ))
+
+
+def is_auto_link_suppressed(db, scope, kind, local):
+    return db.execute("SELECT 1 FROM desktop_unlinked WHERE company=? AND kind=? AND local=?",
+                      (scope, kind, local)).fetchone() is not None
+
+
+def auto_link_exact(request, db, record, kind, rows=None):
+    """Called with the company lock held, only from PDS admin/verified connector flows."""
+    from collections import Counter, defaultdict
+    from app.services import pds_desktop_items as items, pds_desktop_masters as masters
+    if not record.get('verified_at') or kind not in masters.KINDS:
+        return {}
+    run = items.status(record).get('run') if kind == 'parts' else summary(record)['run']
+    if not run:
+        return {}
+    scope = company_scope(record)
+    sources = rows if rows is not None else masters.sources(request, kind)
+    def name(row):
+        return items.key(row.get('part_number') if kind == 'parts' else local_name(row, kind))
+
+    # A common name, an inactive prior target, and a shared payer all need an explicit choice.
+    local_names = Counter(name(row) for row in sources)
+    local_ids = Counter(row.get('id') for row in sources)
+    occupied = dict(db.execute("SELECT local,remote FROM links WHERE company=? AND kind=?", (scope,kind)))
+    busy = {entry.get('local') for entry in record.get('master_queue', {}).values()
+            if entry.get('scope') == scope and entry.get('kind') == kind
+            and entry.get('state') not in ('blocked','rejected')}
+    skipped = {x[0] for x in db.execute("SELECT local FROM desktop_unlinked WHERE company=? AND kind=?", (scope,kind))}
+    pending = [row for row in sources if row.get('id') and name(row) and local_ids[row['id']]==1
+               and local_names[name(row)]==1 and row['id'] not in occupied
+               and row['id'] not in busy and row['id'] not in skipped
+               and row.get('active') is not False and not row.get('archived_at') and not row.get('deleted_at')]
+    if not pending:
+        return {}
+    wanted = {name(row) for row in pending}
+    by_key = defaultdict(dict)
+    history = defaultdict(set)
+    if kind == 'parts':
+        for row in db.execute("""SELECT d.id,d.name,d.full_key,d.leaf_key,d.part_key,t.entity
+                FROM desktop_items d LEFT JOIN desktop_item_types t ON d.run=t.run AND d.id=t.id
+                WHERE d.run=? AND d.category='line'""", (run,)):
+            for alias in (row['full_key'],row['leaf_key'],row['part_key']):
+                if alias in wanted:
+                    by_key[alias][row['id']] = row
+        from app.services import pds_desktop_posting as posting
+        for post in qb._load(posting.journal(request))['items'].values():
+            if post.get('scope')!=scope or post.get('state') not in ('created','issued','queued'):
+                continue
+            values=post.get('values',{})
+            for line in values.get('lines',[]):
+                key='item:'+str(line.get('item',''))
+                if line.get('local_id'):
+                    history[line['local_id']].add(post.get('ids',{}).get(key) or values.get('expected_ids',{}).get(key))
+    else:
+        for row in db.execute("SELECT data FROM names WHERE run=? AND entity=?", (run,TYPES[kind])):
+            target = json.loads(row[0])
+            key = items.key(target['name'])
+            if key in wanted and target.get('active') is not False:
+                by_key[key][target['id']] = target
+    candidates = {}
+    for row in pending:
+        matches = by_key[name(row)]
+        if len(matches)!=1:
+            continue
+        remote, target = next(iter(matches.items()))
+        local = row['id']
+        if kind == 'parts':
+            if row.get('supplier_quote_id') or row.get('item_type')=='quote':
+                continue
+            valid = items.EXACT_TYPES.get(row.get('item_type') or 'part', ())
+            if target['entity'] not in valid or history[local] - {remote}:
+                continue
+            if name(row) not in (target['full_key'], target['leaf_key']):
+                continue  # A manufacturer number alone can describe multiple variants.
+        elif ':' in target['name'] or contacts_conflict(row, target):
+            continue
+        candidates[local] = remote
+    usage = Counter(occupied.values()) + Counter(candidates.values())
+    linked = {}
+    for local, remote in candidates.items():
+        if usage[remote] == 1:
+            changed = db.execute("""INSERT OR IGNORE INTO links (company,kind,local,remote,actor,approved)
+                SELECT ?,?,?,?,?,? WHERE NOT EXISTS
+                (SELECT 1 FROM links WHERE company=? AND kind=? AND remote=?)""",
+                (scope, kind, local, remote, 'automatic-exact', now(), scope, kind, remote))
+            if changed.rowcount:
+                linked[local] = remote
+    return linked
+
+
 def search_words(term):
     words = norm(term).split()
     if len(words) > 1 and words[0] in ('the', 'a', 'an'):
@@ -282,6 +398,7 @@ def browse(request, kind, local, term):
             return {'items':matches[:40], 'more':len(matches)>40}
         source = source_row(request,kind,local)
         name = local_name(source,kind)
+        # Directory searches remain read-only. Sync and document review save exact links.
         linked = link_row(db,company_scope(record),kind,local)
         matches = search_names(db, record, kind, term, linked=linked, suggestion=name)
         return {**matches, 'local_name':name, 'fields':{k:source.get(v,'') or '' for k,v in FIELDS[kind].items()},
@@ -340,6 +457,7 @@ def unlink_customer(request, local, remote, run):
                              (company_scope(record), local, remote)).rowcount
         if not changed:
             raise HTTPException(409, 'The billing link changed. Refresh the current customer.')
+        db.execute("INSERT OR IGNORE INTO desktop_unlinked VALUES (?,?,?)", (company_scope(record), 'customers', local))
         return {'unlinked': True}
 
 
@@ -417,14 +535,16 @@ def annotate_matches(request, rows, kind):
         run = summary(record)['run']
         if not run or record.get('origin') != desktop._origin():
             return
+        sources = local_rows(request,kind)
         with connection(request) as db:
+            auto_link_exact(request,db,record,kind,sources)
             linked = {row['local']: json.loads(row['data']) for row in db.execute(
                 'SELECT links.local,names.data FROM links JOIN names ON names.id=links.remote '
                 'WHERE links.company=? AND links.kind=? AND names.run=? AND names.entity=?',
                 (company_scope(record),kind,run,TYPES[kind]))}
         by_name = {}
         by_id = set()
-        for acct in local_rows(request,kind):
+        for acct in sources:
             by_name.setdefault(norm(local_name(acct,kind)),[]).append(acct['id'])
             by_id.add(acct['id'])
         for row in candidates:

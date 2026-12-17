@@ -38,6 +38,8 @@ def summary(request, record):
         if post["scope"] != scope:
             continue
         result = {k: post.get(k, "") for k in ("state", "message", "reference", "id")}
+        if post.get("waiting_items") and post["state"] == "queued":
+            result["waiting_items"] = [x["name"] for x in post["waiting_items"]]
         lookup = record.get("number_checks", {}).get(key, {})
         if post["kind"]=="invoice" and post["state"]=="blocked" and post.get("message","").startswith("Possible existing transaction"):
             result["duplicate_candidate"]=post.get("duplicate_candidate")
@@ -188,62 +190,37 @@ def review_token(check):
     return numbers.digest(json.dumps(check, sort_keys=True).encode())
 
 
-def saved_settings(db, record, ledger, kind, check, values):
+def learned_settings(db, record, ledger, kind, check, values):
+    if kind != 'invoice':
+        return {}, {}
+    from app.services.pds_desktop_learning import invoice_defaults
+    return invoice_defaults(db, record, ledger, check, values, preferred_sales_tax(db, record, kind, values))
+
+
+def saved_settings(db, record, ledger, kind, check, values, *, learned=None):
     run = items.status(record).get("run")
     if not run or any(not ((line.get("match") or {}).get("reason") in ("Previously used", "Approved catalog link", "Saved charge match")
                            or (line.get("match") or {}).get("verified_code")) for line in values["lines"]):
         return None
-    scope = directory.company_scope(record)
-    history = [
-        post for post in ledger["items"].values()
-        if post.get("state") == "created" and post.get("txn") and post.get("reference")
-        and post.get("scope") == scope and post.get("kind") == kind
-    ]
-    candidates = [post for post in history if post.get("check", {}).get("party") == check["party"]]
     if kind == "supplier_po":
-        return {} if candidates or all(line["match"].get("id") for line in values["lines"]) else None
-    payers = db.execute("SELECT COUNT(*) FROM links WHERE company=? AND kind='customers' AND remote=?",
-                        (scope, check["party"])).fetchone()[0]
-    if payers > 1:
-        local = check.get("document_refs", {}).get("local_customer")
-        candidates = [p for p in candidates if local and p["check"].get("document_refs", {}).get("local_customer") == local]
-
-    settings = set()
-    flags = {line["taxable"] for line in values["lines"]}
-    # These two verified Desktop names are company-wide. A non-taxable invoice
-    # can reuse them for another matched payer without inferring any tax rate.
-    if flags == {False} and not candidates and payers <= 1:
-        candidates = history
-    for prior in candidates:
-        old = prior["values"]
-        if old.get("source_terms", old.get("terms", "")) != values["terms"]:
-            continue
-        if not flags.issubset({line.get("taxable") for line in old["lines"]}):
-            continue
-        tax_name = tax_id = ""
-        if True in flags:
-            if (not values["site"] or items.key(old.get("site")) != items.key(values["site"])
-                    or old.get("tax_rate") != values["tax_rate"] or not old.get("taxable_code")):
-                continue
-            tax_id = prior.get("ids", {}).get("tax_item")
-            tax = db.execute(
-                "SELECT name,tax_rate FROM desktop_items WHERE run=? AND id=? AND category='tax'",
-                (run, tax_id),
-            ).fetchone()
-            if not tax:
-                continue
-            try:
-                if numbers.amount(tax["tax_rate"]) != numbers.amount(values["tax_rate"]):
-                    continue
-            except ValueError:
-                continue
-            tax_name = tax["name"]
-        if False in flags and not old.get("exempt_code"):
-            continue
-        settings.add((old.get("terms", ""), tax_name, tax_id, old.get("taxable_code", "") if True in flags else "", old.get("exempt_code", "") if False in flags else ""))
-    if len(settings) != 1:
+        if all(line["match"].get("id") for line in values["lines"]):
+            return {}
+        scope = directory.company_scope(record)
+        if any(post.get("state")=="created" and post.get("txn") and post.get("reference")
+               and post.get("scope")==scope and post.get("kind")==kind and post["check"]["party"]==check["party"]
+               for post in ledger["items"].values()):
+            return {}
         return None
-    return dict(zip(("terms", "tax_item", "tax_item_id", "taxable_code", "exempt_code"), settings.pop()))
+    if learned is None:
+        learned, _ = learned_settings(db, record, ledger, kind, check, values)
+    flags = {line["taxable"] for line in values["lines"]}
+    if values.get("terms") and not learned["terms"]:
+        return None
+    if True in flags and not (learned["taxable_code"] and learned["tax_item_id"] and learned["tax_item"]):
+        return None
+    if False in flags and not learned["exempt_code"]:
+        return None
+    return learned
 
 
 def preferred_sales_tax(db, record, kind, values):
@@ -273,6 +250,8 @@ def review(request, kind, number):
         values = document_layout(request, record, kind, source, check)
         with directory.connection(request) as db:
             ledger=qb._load(journal(request))
+            if any(line.get('local_id') for line in values['lines']):
+                directory.auto_link_exact(request,db,record,'parts')
             items.suggestions(db, record, ledger, kind, values["lines"])
             from app.services import pds_desktop_masters as masters
             for line in values["lines"]:
@@ -282,9 +261,12 @@ def review(request, kind, number):
                     key = masters.queue_key(directory.company_scope(record), "parts", local)
                     pending = record.get("master_queue", {}).get(key)
                     if pending:
+                        line["master_request"] = pending["id"]
+                        line["master_name"] = pending["name"]
                         line["master_status"] = pending["state"]
                         line["master_detail"] = pending["detail"]
-            saved=saved_settings(db,record,ledger,kind,check,values)
+            learned, _ = learned_settings(db,record,ledger,kind,check,values)
+            saved=saved_settings(db,record,ledger,kind,check,values,learned=learned)
             suggested_tax = preferred_sales_tax(db, record, kind, values)
             party = directory.reviewed_target(
                 db,
@@ -295,7 +277,10 @@ def review(request, kind, number):
             )
         return dict(
             values, preferred_tax=suggested_tax, item_catalog=items.status(record),
-            token=review_token(check), saved_settings=saved, document_version=check["version"],
+            account_defaults=masters.account_defaults(record),
+            inventory_default=bool(record.get("master_policies", {}).get(
+                masters.queue_key(directory.company_scope(record),"policy","parts"), {}).get("inventory")),
+            token=review_token(check), saved_settings=saved, learned_settings=learned, document_version=check["version"],
             total=check["total"],
             party_name=party["name"],
             company=record["company"], company_scope=directory.company_scope(record),
@@ -375,14 +360,20 @@ def create_line_item(request, kind, number, payload):
             if status == "queued":
                 prior = record["master_queue"][queue_id]
                 if prior["name"] == name and prior["accounts"] == accounts and prior["entity"] == entity:
-                    return {"status": status}
+                    return item_receipt(payload, prior)
             if status != "available":
                 raise HTTPException(409, detail)
         masters.queue_entry(request, record, "parts", local, raw, name, accounts, inventory)
         if not line.get("local_id"):
             record["master_queue"][queue_id].update(origin=origin, line_identity=identity, source_type=payload.item_type)
         desktop._store(path, record)
-        return {"status": "queued"}
+        return item_receipt(payload, record["master_queue"][queue_id])
+
+
+def item_receipt(payload, row):
+    if getattr(payload,"include_receipt",False):
+        return dict(status=row["state"], request_id=row["id"], name=row["name"], detail=row["detail"])
+    return {"status": row["state"]}
 
 
 def remember_line(request, kind, number, payload):
@@ -442,7 +433,8 @@ def enqueue(request, kind, number, payload):
         if getattr(payload, "use_saved_matches", False):
             with directory.connection(request) as db:
                 items.suggestions(db, record, ledger, kind, values["lines"])
-                saved = saved_settings(db, record, ledger, kind, check, values)
+                learned, expected_settings = learned_settings(db, record, ledger, kind, check, values)
+                saved = saved_settings(db, record, ledger, kind, check, values, learned=learned)
             if (saved is None or any(getattr(payload, field) != value for field, value in saved.items())
                     or payload.item_ids != [line["match"]["id"] for line in values["lines"]]
                     or payload.items != [line["match"]["name"] for line in values["lines"]]):
@@ -481,7 +473,11 @@ def enqueue(request, kind, number, payload):
                     if not tax:
                         raise HTTPException(409, "Reopen the review and select the sales tax item again.")
                     expected["tax_item"] = payload.tax_item_id
+        if getattr(payload, "use_saved_matches", False):
+            expected.update(expected_settings)
         values["expected_ids"] = expected
+        from app.services.pds_desktop_dependencies import dependencies
+        waiting = dependencies(record, values["lines"], payload)
         post = dict(
             id=uuid4().hex,
             kind=kind,
@@ -493,8 +489,11 @@ def enqueue(request, kind, number, payload):
             save_returned_number=getattr(payload,"save_returned_number",False),
             queued_at=directory.now(),
             state="queued",
-            message="Queued. Run Update Selected for Doorks on the server.",
+            message="Saved in Doorks. Waiting for Web Connector.",
         )
+        if waiting:
+            post["waiting_items"] = waiting
+            post["message"] = "Saved in Doorks. QuickBooks will verify these items first, then process this document automatically · " + ", ".join(w["name"] for w in waiting)
         if prior and prior.get("attempts"):
             post["attempts"] = [*prior["attempts"], {k: v for k, v in prior.items() if k != "attempts"}]
         ledger["items"][key] = post
@@ -613,8 +612,19 @@ def cancel(request, kind, number, post_id):
 
 
 def start(request, record, session):
-    for key, post in qb._load(journal(request))["items"].items():
+    from app.services.pds_desktop_dependencies import resolve
+    ledger = qb._load(journal(request))
+    for key, post in ledger["items"].items():
         if post["state"] == "queued" and post["scope"] == directory.company_scope(record):
+            if post.get("waiting_items"):
+                try:
+                    if not resolve(request, record, post):
+                        continue
+                except ValueError as exc:
+                    post.update(state="blocked",message=str(exc))
+                qb._save(journal(request), ledger)
+                if post["state"] != "queued":
+                    continue
             session.update(
                 stage="post_check_ready",
                 post_key=key,

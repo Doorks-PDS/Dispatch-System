@@ -191,7 +191,7 @@ def _raw_items(request):
         raise HTTPException(503, "Parts catalog needs review")
     return [r for r in stored["items"] if isinstance(r, dict)
             and r.get("item_type", "part") != "service"
-            and r.get('catalog_archived') is not True]
+            and not r.get('store_private') and r.get('catalog_archived') is not True]
 
 
 def _store_segment(row):

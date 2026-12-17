@@ -21,3 +21,11 @@
 .qbd-records [data-auto-parts]{display:grid;gap:10px}
 
 .qbh-saved-line {display:flex;justify-content:space-between;gap:.5rem;align-items:center}.qbh-post-review [hidden]{display:none!important}
+.qbd-records [hidden]{display:none!important}
+.qbd-records .qbd-queue-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid #d8e1da;padding-top:12px;margin-top:12px}
+.qbd-records .qbd-queue-head h5{margin:0}
+.qbd-records [data-auto-state]:not(:empty){margin-left:6px;padding:2px 7px;font-size:.8rem;border-radius:8px;background:#edf4ee}
+.qbd-records [data-state=queued] .qbd-badge,.qbd-records [data-state=issued] .qbd-badge{color:#174b80;background:#e4f0ff}
+.qbd-records :is([data-state=blocked],[data-state=rejected],[data-state=uncertain],[data-state=review]) .qbd-badge{color:#86370c;background:#fff0dd}
+.qbd-records [data-examples],.qbd-records [data-auto-examples]{min-width:0}
+.qbd-records [data-examples] select,.qbd-records [data-auto-examples] select{max-width:100%;text-overflow:ellipsis}

@@ -1,0 +1,52 @@
+diff --git a/static/app.js b/static/app.js
+index 799..800
+--- a/static/app.js
++++ b/static/app.js
+@@ -4478,3 +4478,3 @@
+     activePlatform=platform;
+-    window.pdsMorningReview?.(platform==='pds'&&currentUser?.role==='office_admin'&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist);
++    window.pdsMorningReview?.(platform==='pds'&&currentUser?.role==='office_admin'&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist,fetchJSON);
+     const brand=document.querySelector('.topbar .brand');if(brand)brand.textContent=platform==='pds'?'Priority Door Systems':platform==='sdc'?'Saddleback Design Co.':'Doorks';
+@@ -14500,2 +14500,3 @@
+           <div class="qbh-hero-actions"><span class="qbh-connection"><span class="qbh-status-dot"></span>Not connected</span>
++            <button type="button" class="btn" id="qbhSyncRecords" hidden>Items &amp; customers</button>
+             <button type="button" class="btn" data-qbh-setup>Setup</button>
+@@ -14755,2 +14756,3 @@
+       if(check?.state==='review')return {rank:0,label:'Review number match'};
++      if(receipt?.waiting_items?.length)return {rank:2,label:'Waiting for '+receipt.waiting_items.length+' item'+(receipt.waiting_items.length===1?'':'s')};
+       if(receipt?.state==='queued'||receipt?.state==='issued'||check?.state==='queued')
+@@ -14760,3 +14762,3 @@
+         if(state?.desktop?.verified_at && !row.matched_account)return {rank:0,label:kind==='supplier_po'?'Match supplier':'Match customer'};
+-        return {rank:1,label:row.matched_account?'Ready to queue':'Prepared for review'};
++        return {rank:1,label:row.matched_account?'Account matched':'Prepared for review'};
+       }
+@@ -15160,2 +15162,3 @@
+       desktopRecords.update(selected ? desktop : null);
++      $('qbhSyncRecords').hidden=!selected||!desktop?.verified_at;
+       $('qbhOnlineTools').hidden = selected;
+@@ -15180,3 +15183,3 @@
+         const summary = desktop?.error ? 'Verification needs attention' :
+-          verified ? 'Company name verified' : paired ? 'Waiting for office PC' : 'Ready for setup';
++          verified ? 'Last connection · '+new Date(desktop.verified_at).toLocaleString() : paired ? 'Waiting for office PC' : 'Ready for setup';
+         $('qbhSyncSummary').textContent = summary;
+@@ -15292,3 +15295,20 @@
+     };
++    $('qbhSyncRecords').onclick=()=>{setupView='records';tab('setup');showSetupView();};
+     $('qbhRefresh').onclick=()=>refresh();
++    // Refresh only when Desktop has returned new posting information and no editor is in use.
++    const hub=$('qbhRefresh');
++    async function watchReceipts(){
++      if(!hub.isConnected)return;
++      const idle=()=>hub.isConnected && !document.hidden && !workspaceBody.querySelector('.qbh-post-review, .qbh-inline-match:not([hidden]), [data-workbench]:not([hidden])') &&
++        ['invoices','purchase-orders','activity'].includes(hub.closest('.qbh-shell')?.dataset.currentTab);
++      if(idle() && Object.values(state?.desktop?.postings||{}).some(p=>['issued','queued'].includes(p.state))){
++        try{
++          const current=await fetchJSON('/pds-quickbooks/status');
++          if(idle() && current.desktop?.company_scope===state?.desktop?.company_scope &&
++             JSON.stringify(current.desktop.postings)!==JSON.stringify(state.desktop.postings))await refresh(false);
++        }catch{/* The normal refresh control remains available. */}
++      }
++      if(hub.isConnected)setTimeout(watchReceipts,20000);
++    }
++    setTimeout(watchReceipts,20000);
+     const activityKinds=workspaceBody.querySelectorAll('[data-activity-kind]');

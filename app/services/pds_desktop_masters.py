@@ -4,6 +4,7 @@ from collections import Counter
 import hashlib
 import json
 import re
+import sqlite3
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -111,6 +112,8 @@ def catalog_state(db, record, kind, local, name):
             )
         return "linked", "QuickBooks · " + found[0]
     queue = record.get("master_queue", {}).get(queue_key(scope, kind, local))
+    if queue and queue["state"] in ("linked", "created"):
+        return "review", "The previously confirmed Doorks link has been removed. Review the existing record."
     if queue and queue["state"] not in ("blocked", "rejected"):
         return queue["state"], queue["detail"]
     if kind == "parts":
@@ -140,14 +143,42 @@ def catalog_state(db, record, kind, local, name):
     return "available", queue["detail"] if queue else ""
 
 
-def browse(request, kind, term):
+def account_defaults(record):
+    """Offer proven accounts for the same company and item type. Desktop revalidates on every Add."""
+    scope = directory.company_scope(record)
+    choices = {}
+    for row in record.get("master_queue", {}).values():
+        if (row["scope"] != scope or row["kind"] != "parts" or row["state"] != "created"
+                or not row.get("list_id") or not row.get("account_ids") or not row.get("accounts")):
+            continue
+        choices.setdefault(row["entity"], set()).add(tuple(sorted(row["accounts"].items())))
+    defaults = {kind: dict(next(iter(options))) for kind, options in choices.items() if len(options) == 1}
+    examples = items.status(record).get("account_examples", [])
+    if "ItemNonInventory" not in choices and len(examples) == 1 and examples[0]["count"] >= 2:
+        defaults["ItemNonInventory"] = {role:examples[0][role] for role in ("income","expense")}
+    rule = record.get("master_policies", {}).get(queue_key(scope, "policy", "parts"), {})
+    if rule.get("enabled"):
+        entity = "ItemInventory" if rule["inventory"] else "ItemNonInventory"
+        defaults[entity] = dict(income=rule["income_account"], expense=rule["expense_account"])
+        if rule["inventory"]:
+            defaults[entity]["asset"] = rule["asset_account"]
+        defaults.setdefault("ItemService", dict(income=rule["income_account"]))
+    return defaults
+
+
+def browse(request, kind, term, history_only=False):
     with directory.profile(request, require_catalog=False) as (_, record), directory.connection(
         request
     ) as db:
         scope = directory.company_scope(record)
         matches = []
-        rows = sources(request, kind)
-        for row in (quoted_parts(request) + rows if kind == "parts" else rows):
+        rows = []
+        if not history_only:
+            rows = sources(request, kind)
+            directory.auto_link_exact(request, db, record, kind, rows)
+            if kind == "parts":
+                rows = quoted_parts(request) + rows
+        for row in rows:
             local, name = row.get("id"), fields(row, kind)["name"]
             if local and name and term.casefold() in name.casefold():
                 status, detail = catalog_state(db, record, kind, local, name)
@@ -166,14 +197,21 @@ def browse(request, kind, term):
                 if len(matches) == 60:
                     break
         recent = [
-            dict(name=r["name"], kind=r["kind"], state=r["state"], detail=r["detail"])
+            dict(name=r["name"], kind=r["kind"], state=r["state"], detail=r["detail"],
+                 local=r.get("catalog_id") or r["local"], queue_local=r["local"],
+                 list_id=r.get("list_id", ""), queued_at=r.get("queued_at", ""),
+                 issued_at=r.get("issued_at", ""), received_at=r.get("received_at", ""))
             for r in reversed(list(record.get("master_queue", {}).values()))
             if r["scope"] == scope
         ]
+        recent.sort(key=lambda r: (r["state"] in ("queued", "issued"),
+                                     r["received_at"] or r["issued_at"] or r["queued_at"]), reverse=True)
         rule = record.get("master_policies", {}).get(
             queue_key(scope, "policy", kind), {"enabled": False, "revision": ""}
         )
-        return dict(items=matches, recent=recent[:40], policy=policy_view(rule))
+        return dict(items=matches, scope=scope, recent=recent[:40], policy=policy_view(rule),
+                    account_defaults=account_defaults(record) if kind == "parts" else {},
+                    account_examples=items.status(record).get("account_examples", []) if kind == "parts" else [])
 
 
 def checked_fields(raw, kind, name, income_account, expense_account, asset_account, inventory):
@@ -326,6 +364,7 @@ def discover(request, record, session):
             if "" not in baseline:
                 continue  # A missing snapshot cannot authorize historical records.
             active = sources(request, kind)
+            directory.auto_link_exact(request, db, record, kind, active)
 
             def key_name(r):
                 label = directory.norm(fields(r, kind)["name"])
@@ -348,6 +387,7 @@ def discover(request, record, session):
                     source=raw,
                     actor=rule["actor"],
                     automatic=rule["revision"],
+                    queued_at=directory.now(),
                     id=uuid4().hex,
                 )
                 try:
@@ -365,7 +405,10 @@ def discover(request, record, session):
                         inventory,
                     )
                     status, detail = catalog_state(db, record, kind, local, name)
-                    if status != "available":
+                    if status == "linked":
+                        entry.update(state="linked", detail=detail,
+                                     list_id=directory.link_row(db, scope, kind, local), received_at=directory.now())
+                    elif status != "available":
                         entry.update(state="blocked", detail=detail)
                     else:
                         entry.update(
@@ -395,7 +438,8 @@ def queue_entry(request, record, kind, local, raw, name, accounts, inventory):
         actor=str(request.state.auth_user["id"]),
         id=uuid4().hex,
         state="queued",
-        detail="Waiting for Desktop name and account checks.",
+        queued_at=directory.now(),
+        detail="Saved in Doorks. Waiting for Web Connector to verify the name and accounts.",
     )
 
 
@@ -566,6 +610,24 @@ def probes(row):
         yield "Account", name, role
 
 
+def current_source(request, record, row):
+    if row.get("origin"):
+        line = posting.master_line(request, record, row["origin"])
+        current = line_fields(line, row["origin"]["kind"], row["source_type"])
+        with directory.connection(request) as db:
+            if db.execute("SELECT 1 FROM desktop_charge_matches WHERE company=? AND identity=?",
+                          (row["scope"], row["line_identity"])).fetchone():
+                raise ValueError("The office already linked this line. Review the saved match.")
+    else:
+        current = source(request, row["kind"], row["local"])
+    with directory.connection(request) as db:
+        if directory.link_row(db, row["scope"], row["kind"], row["local"]):
+            raise ValueError("The office already linked this record. Review the saved match.")
+    if current != row["source"]:
+        raise ValueError("The Doorks record changed. Review it again.")
+    return current
+
+
 def transmit(request, record, session):
     stage = session["stage"]
     key = session["master_key"]
@@ -602,22 +664,17 @@ def transmit(request, record, session):
                     else name
                 )
                 put(filt, "Name", search_name or name)
-                for tag in ("ListID", "Name", "FullName", "IsActive"):
+                tags = ["ListID", "Name", "IsActive"]
+                if typ in ("Customer", "Item"):
+                    tags.append("FullName")
+                if typ == "Customer":
+                    tags.extend(["ParentRef", "Sublevel", "Email", "Phone", "BillAddress"])
+                for tag in tags:
                     put(query, "IncludeRetElement", tag)
         session["stage"] = "master_check_requested"
     else:
         try:
-            if row.get("origin"):
-                line = posting.master_line(request, record, row["origin"])
-                current = line_fields(line, row["origin"]["kind"], row["source_type"])
-                with directory.connection(request) as db:
-                    if db.execute("SELECT 1 FROM desktop_charge_matches WHERE company=? AND identity=?",
-                                  (row["scope"], row["line_identity"])).fetchone():
-                        raise ValueError("The office already linked this line. Review the saved match.")
-            else:
-                current = source(request, row["kind"], row["local"])
-            if current != row["source"]:
-                raise ValueError("The Doorks record changed. Review it again.")
+            current = current_source(request, record, row)
         except (HTTPException, ValueError) as exc:
             row.update(state="blocked", detail=str(getattr(exc, "detail", exc)))
             session["stage"] = "verified"
@@ -666,6 +723,7 @@ def transmit(request, record, session):
                 put(add, "Email", current["email"])
         row.update(
             state="issued",
+            issued_at=directory.now(),
             detail="Sent to Desktop. If the receipt is missing, reconcile in Desktop before retrying.",
         )
         session["stage"] = "master_add_requested"
@@ -682,6 +740,224 @@ def money(value):
         raise ValueError("Invalid Desktop amount.") from None
 
 
+def po_catalog_target(request, db, row, lid):
+    """Persist a confirmed freeform PO item privately, without changing any saved prices."""
+    from app.routers import data
+    from app.services.pds_catalog_guard import catalog_lock, atomic_json
+
+    path = data._parts_path(request)
+    kind = row["source_type"]
+    raw = row["source"]
+    number = row["name"]
+    aliases = {items.key(number), items.key(raw["name"])} - {"", "part", "service", "other", "item", "misc"}
+    with catalog_lock(path):
+        catalog = data._read_parts_catalog(path)
+        matches = [item for item in catalog["items"] if items.key(item.get("part_number")) in aliases]
+        if len(matches) > 1 or not aliases:
+            return ""
+        if matches:
+            part = matches[0]
+            local = part.get("id")
+            if (not local or part.get("catalog_archived") or part.get("supplier_quote_id")
+                    or part.get("item_type", "part") != kind
+                    or directory.is_auto_link_suppressed(db, row["scope"], "parts", local)
+                    or directory.link_row(db, row["scope"], "parts", local) not in ("", lid)):
+                return ""
+            return local
+        local = uuid4().hex
+        part = dict(id=local, part_number=number, description=raw["description"] or number,
+                    item_type=kind, supplier_rate=raw["cost"], price="", manufacturer="",
+                    supplier="", supplier_id="", min_stock=None, store_private=True,
+                    store_inquiry_only=True, price_kind="supplier", price_source_date=date.today().isoformat())
+        catalog["items"].append(part)
+        atomic_json(path, catalog)
+        return local
+
+
+def bind_desktop_id(request, db, row, lid):
+    local = row["local"]
+    if row.get("origin", {}).get("kind") == "supplier_po" and row.get("source_type") in ("part","service"):
+        try:
+            if not db.execute("SELECT 1 FROM links WHERE company=? AND kind='parts' AND remote=?",
+                              (row["scope"], lid)).fetchone():
+                row["catalog_id"] = po_catalog_target(request, db, row, lid)
+        except (OSError, HTTPException, ValueError):
+            row["catalog_id"] = ""
+        local = row.get("catalog_id") or local
+    existing = directory.link_row(db, row["scope"], row["kind"], local)
+    if existing and existing != lid:
+        raise ValueError("The Doorks link changed while Desktop was processing.")
+    if row["kind"] == "customers" and db.execute(
+        "SELECT 1 FROM links WHERE company=? AND kind='customers' AND remote=? AND local!=?",
+        (row["scope"], lid, row["local"]),
+    ).fetchone():
+        raise ValueError("A different customer already uses this account. Review shared billing in Setup.")
+    db.execute(
+        "INSERT OR IGNORE INTO links VALUES (?,?,?,?,?,?)",
+        (row["scope"], row["kind"], local, lid, row["actor"], directory.now()),
+    )
+    if directory.link_row(db, row["scope"], row["kind"], local) != lid:
+        raise ValueError("The returned entry is linked elsewhere. Reconcile in Desktop.")
+    if row["kind"] == "parts":
+        if row.get("line_identity"):
+            saved = db.execute("SELECT remote FROM desktop_charge_matches WHERE company=? AND identity=?",
+                               (row["scope"], row["line_identity"])).fetchone()
+            if saved and saved["remote"] != lid:
+                raise ValueError("The line match changed. Reconcile the returned item in QuickBooks.")
+            db.execute("INSERT OR IGNORE INTO desktop_charge_matches VALUES (?,?,?,?,?)",
+                       (row["scope"], row["line_identity"], lid, row["actor"], directory.now()))
+
+
+def save_desktop_link(request, record, row, ret):
+    lid = ret.findtext("ListID")
+    if (
+        not lid
+        or len(lid) > 64 or items.key(ret.findtext("FullName") or ret.findtext("Name")) != items.key(row["name"])
+        or ret.findtext("IsActive", "true").lower() not in ("true", "1")
+    ):
+        raise ValueError("Desktop returned an unexpected list identity.")
+    with directory.connection(request) as db:
+        bind_desktop_id(request, db, row, lid)
+        if row["kind"] == "parts":
+            run = items.status(record).get("run")
+            actual = ret.findtext("FullName") or ret.findtext("Name")
+            canon = items.key(actual)
+            if run:
+                db.execute("INSERT OR REPLACE INTO desktop_item_types VALUES (?,?,?)", (run, lid, ret.tag))
+                db.execute(
+                    "INSERT OR REPLACE INTO desktop_items VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        run,
+                        lid,
+                        actual,
+                        canon,
+                        canon,
+                        row["source"]["name"],
+                        items.key(row["source"]["name"]),
+                        "line",
+                        "",
+                        row["source"]["description"],
+                        items.key(row["source"]["description"]),
+                    ),
+                )
+                record["item_catalog"]["count"] = db.execute(
+                    "SELECT COUNT(*) FROM desktop_items WHERE run=?", (run,)).fetchone()[0]
+        else:
+            data = directory._entry(ret, row["entity"])
+            if not data:
+                raise ValueError("Unexpected nested or inactive Desktop name.")
+            db.execute(
+                "INSERT OR REPLACE INTO names VALUES (?,?,?,?,?)",
+                (
+                    directory.summary(record)["run"],
+                    row["entity"],
+                    lid,
+                    directory.norm(row["name"]),
+                    json.dumps(data),
+                ),
+            )
+            record["directory"]["counts"][row["entity"]] = db.execute(
+                "SELECT COUNT(*) FROM names WHERE run=? AND entity=?",
+                (directory.summary(record)["run"], row["entity"])).fetchone()[0]
+    row["list_id"] = lid
+
+
+def existing_target(row, rs):
+    """The live query includes substrings. A longer SKU alone does not occupy the requested name."""
+    if len(rs) >= 15 or rs.get("iteratorRemainingCount", "0") != "0":
+        raise ValueError("Desktop returned too many similar names. Check the exact QuickBooks name.")
+    selected = None
+    for ret in rs:
+        name = ret.findtext("FullName") or ret.findtext("Name") or ""
+        label = items.key(name)
+        desired = items.key(row["name"])
+        if (row["kind"] == "parts" and ret.tag in items.PRICED_TYPES and ret.findtext("ListID")
+                and desired in label and label.rsplit(":", 1)[-1] != desired
+                and directory.norm(label.rsplit(":", 1)[-1]) != directory.norm(desired)):
+            continue
+        if (selected is not None or ret.tag != row["entity"] + "Ret" or label != desired
+                or row["kind"] not in ("parts", "customers") or items.key(row["source"]["name"]) != desired
+                or ret.findtext("IsActive", "true").lower() not in ("true", "1")):
+            raise ValueError("A similar or inactive Desktop name exists. Review the existing record.")
+        selected = ret
+    return selected
+
+
+def completed_link(row, state, detail):
+    if "catalog_id" in row:
+        detail += (" Saved in the Doorks catalog." if row["catalog_id"] else
+                   " PO match saved. Review the Doorks catalog before adding a part.")
+    row.update(state=state, detail=detail, received_at=directory.now())
+
+
+def check_local_owner(request, row):
+    if row["source"].get("quote_id") or row.get("source_type") == "quote":
+        raise ValueError("Review the supplier quote before linking an existing Desktop item.")
+    if not row.get("origin"):
+        matches = [item for item in sources(request, row["kind"])
+                   if items.key(fields(item, row["kind"])["name"]) == items.key(row["name"])]
+        if (len(matches) != 1 or matches[0].get("active") is False or matches[0].get("deactivated_at")
+                or matches[0].get("deleted_at") or matches[0].get("archived_at")):
+            raise ValueError("Check duplicate or inactive Doorks records before linking.")
+
+
+def recover_issued(request, record, run):
+    """Reconcile missing receipts only against a newly completed list. Never replay an Add."""
+    scope = directory.company_scope(record)
+    kind = ("parts" if run == items.status(record).get("run") else
+            "customers" if run == directory.summary(record)["run"] else "")
+    if not kind:
+        return
+    pending = [r for r in record.get("master_queue", {}).values()
+               if r["scope"] == scope and r["kind"] == kind and r["state"] == "issued"]
+    counts = Counter(items.key(r["name"]) for r in pending)
+    for row in pending:
+        name = items.key(row["name"])
+        if counts[name] != 1 or name != items.key(row["source"]["name"]) or row["source"].get("quote_id"):
+            continue
+        try:
+            with directory.connection(request) as db:
+                if directory.is_auto_link_suppressed(db, scope, kind, row["local"]):
+                    continue
+                if kind == "parts":
+                    hits = db.execute("""SELECT d.id,d.full_key,t.entity FROM desktop_items d
+                        LEFT JOIN desktop_item_types t ON d.run=t.run AND d.id=t.id
+                        WHERE d.run=? AND ? IN (d.full_key, d.leaf_key, d.part_key) LIMIT 2""", (run, name)).fetchall()
+                    if len(hits) != 1 or hits[0]["full_key"] != name or hits[0]["entity"] != row["entity"]+"Ret":
+                        continue
+                    lid = hits[0]["id"]
+                else:
+                    candidates = [json.loads(r[0]) for r in db.execute(
+                        "SELECT data FROM names WHERE run=? AND entity='Customer'", (run,))]
+                    hits = [r for r in candidates if items.key(r["name"]) == name]
+                    local = directory.source_row(request, kind, row["local"])
+                    if len(hits) != 1 or directory.contacts_conflict(local, hits[0]):
+                        continue
+                    lid = hits[0]["id"]
+                current_source(request, record, row)
+                check_local_owner(request, row)
+                bind_desktop_id(request, db, row, lid)
+            row["list_id"] = lid
+            completed_link(row, "linked", "Verified and linked during the QuickBooks list refresh.")
+        except (ValueError, HTTPException, sqlite3.DatabaseError, OSError):
+            continue  # Preserve the uncertain status until the office can reconcile it.
+
+
+def link_existing(request, record, row, ret):
+    current_source(request, record, row)
+    with directory.connection(request) as db:
+        if directory.is_auto_link_suppressed(db, row["scope"], row["kind"], row["local"]):
+            raise ValueError("This record was unlinked previously. Review the match in Doorks.")
+    if row["kind"] == "customers":
+        remote = directory._entry(ret, "Customer")
+        local = directory.source_row(request, "customers", row["local"])
+        if not remote or directory.contacts_conflict(local, remote):
+            raise ValueError("Review the contact information on the existing Desktop customer.")
+    check_local_owner(request, row)
+    save_desktop_link(request, record, row, ret)
+    completed_link(row, "linked", "Found the exact active record in QuickBooks and linked it in Doorks.")
+
+
 def consume(request, record, session, response, hresult):
     from app.services import pds_qbwc as desktop
 
@@ -694,13 +970,17 @@ def consume(request, record, session, response, hresult):
             raise ValueError("Desktop reported a connection or request error.")
         root = desktop._parse_xml(response)
         body = root.find("QBXMLMsgsRs")
-        if body is None:
+        if root.tag != "QBXML" or body is None:
             raise ValueError("Missing Desktop receipt.")
         if checking:
+            if row["state"] != "queued":
+                session["stage"] = "verified"
+                return "100"
             expected = list(probes(row))
             if len(body) != len(expected):
                 raise ValueError("Desktop did not finish checking names and accounts.")
             ids = {}
+            target = None
             for i, (rs, (typ, name, role)) in enumerate(zip(body, expected)):
                 no_match = (
                     not role
@@ -714,14 +994,20 @@ def consume(request, record, session, response, hresult):
                 if (
                     rs.tag != typ + "QueryRs"
                     or rs.get("requestID") != f"{row['id']}-{i}"
-                    or not (success or no_match)
                 ):
+                    raise ValueError("Desktop returned a different check. Review the name and accounts.")
+                if role and target is not None:
+                    continue  # A verified link does not create an item or assign its accounts.
+                if not (success or no_match):
+                    if role:
+                        raise ValueError(f"Verify the active {role} account number or exact full name.")
                     raise ValueError("Desktop could not verify the list. Review the name and accounts.")
                 if not role:
-                    if len(rs):
-                        raise ValueError(
-                            "A similar or inactive Desktop name exists. Review and link the existing record."
-                        )
+                    match = existing_target(row, rs)
+                    if match is not None:
+                        if target is not None:
+                            raise ValueError("Multiple matching Desktop names require review.")
+                        target = match
                 else:
                     candidates = rs.findall("AccountRet")
                     if name.isdigit():
@@ -737,12 +1023,19 @@ def consume(request, record, session, response, hresult):
                     if (
                         acc is None
                         or acc.findtext("AccountType") not in allowed
-                        or acc.findtext("IsActive", "true").lower() != "true"
+                        or acc.findtext("IsActive", "true").lower() not in ("true", "1")
                         or (not name.isdigit() and (acc.findtext("FullName") or acc.findtext("Name") or "").casefold() != name.casefold())
                         or not acc.findtext("ListID")
                     ):
                         raise ValueError(f"Verify the active {role} account number or exact full name.")
                     ids[role] = acc.findtext("ListID")
+            if target is not None:
+                try:
+                    link_existing(request, record, row, target)
+                except HTTPException as exc:
+                    raise ValueError(str(exc.detail)) from exc
+                session["stage"] = "verified"
+                return "100"
             row["account_ids"] = ids
             session["stage"] = "master_add_ready"
             return "80"
@@ -755,7 +1048,7 @@ def consume(request, record, session, response, hresult):
         if rs.get("statusCode") != "0" or rs.get("statusSeverity", "").lower() != "info":
             if not balance and rs.get("statusSeverity", "").lower() == "error" and not len(rs):
                 row.update(
-                    state="rejected",
+                    state="rejected", received_at=directory.now(),
                     detail="Desktop rejected the add. Review the name, accounts and Desktop error "
                     + str(rs.get("statusCode"))[:12]
                     + ".",
@@ -785,75 +1078,13 @@ def consume(request, record, session, response, hresult):
             from app.services.pds_materials_deposit import apply_payment
             apply_payment(request, record, row)
         else:
-            lid = ret.findtext("ListID")
-            if (
-                not lid
-                or (ret.findtext("FullName") or ret.findtext("Name")) != row["name"]
-                or ret.findtext("IsActive", "true").lower() != "true"
-            ):
-                raise ValueError("Desktop returned an unexpected list identity.")
-            with directory.connection(request) as db:
-                existing = directory.link_row(db, row["scope"], row["kind"], row["local"])
-                if existing and existing != lid:
-                    raise ValueError("The Doorks link changed while Desktop was processing.")
-                if row["kind"] == "customers" and db.execute(
-                    "SELECT 1 FROM links WHERE company=? AND kind='customers' AND remote=? AND local!=?",
-                    (row["scope"], lid, row["local"]),
-                ).fetchone():
-                    raise ValueError("A different customer already uses this account. Review shared billing in Setup.")
-                db.execute(
-                    "INSERT OR IGNORE INTO links VALUES (?,?,?,?,?,?)",
-                    (row["scope"], row["kind"], row["local"], lid, row["actor"], directory.now()),
-                )
-                if directory.link_row(db, row["scope"], row["kind"], row["local"]) != lid:
-                    raise ValueError("The returned entry is linked elsewhere. Reconcile in Desktop.")
-                if row["kind"] == "parts":
-                    if row.get("line_identity"):
-                        saved = db.execute("SELECT remote FROM desktop_charge_matches WHERE company=? AND identity=?",
-                                           (row["scope"], row["line_identity"])).fetchone()
-                        if saved and saved["remote"] != lid:
-                            raise ValueError("The line match changed. Reconcile the returned item in QuickBooks.")
-                        db.execute("INSERT OR IGNORE INTO desktop_charge_matches VALUES (?,?,?,?,?)",
-                                   (row["scope"], row["line_identity"], lid, row["actor"], directory.now()))
-                    run = items.status(record).get("run")
-                    canon = items.key(row["name"])
-                    if run:
-                        db.execute(
-                            "INSERT OR REPLACE INTO desktop_items VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                            (
-                                run,
-                                lid,
-                                row["name"],
-                                canon,
-                                canon,
-                                row["source"]["name"],
-                                items.key(row["source"]["name"]),
-                                "line",
-                                "",
-                                row["source"]["description"],
-                                items.key(row["source"]["description"]),
-                            ),
-                        )
-                else:
-                    data = directory._entry(ret, row["entity"])
-                    if not data:
-                        raise ValueError("Unexpected nested or inactive Desktop name.")
-                    db.execute(
-                        "INSERT OR REPLACE INTO names VALUES (?,?,?,?,?)",
-                        (
-                            directory.summary(record)["run"],
-                            row["entity"],
-                            lid,
-                            directory.norm(row["name"]),
-                            json.dumps(data),
-                        ),
-                    )
-            row.update(state="created", detail="Created and linked to Desktop.", list_id=lid)
-    except (ValueError, TypeError, InvalidOperation, ET.ParseError) as exc:
+            save_desktop_link(request, record, row, ret)
+            completed_link(row, "created", "Created in QuickBooks and linked in Doorks.")
+    except (ValueError, TypeError, InvalidOperation, ET.ParseError, sqlite3.DatabaseError) as exc:
         if balance:
             row.update(error=str(exc), balance=None, payments=[])
         elif checking:
-            row.update(state="blocked", detail=str(exc))
+            row.update(state="blocked", detail=str(exc), received_at=directory.now())
         elif row["state"] != "rejected":
             row.update(state="issued", detail="Result requires reconciliation in QuickBooks. " + str(exc))
     session["stage"] = "verified"

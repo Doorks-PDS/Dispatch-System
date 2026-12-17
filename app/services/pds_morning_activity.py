@@ -8,6 +8,13 @@ def activity(db, actor, now):
     prior=db.execute('SELECT cutoff FROM morning_activity WHERE actor=?',(actor,)).fetchone()
     end=now.astimezone(timezone.utc)
     start=datetime.fromisoformat(prior[0]) if prior else end-timedelta(days=1)
+    result=completed(db,start,end)
+    db.execute('INSERT OR REPLACE INTO morning_activity VALUES(?,?)',(actor,end.isoformat()))
+    return dict(first=not prior,**result)
+
+
+def completed(db,start,end):
+    """Only count actions supported by a surviving link and a matching history entry."""
     groups={}
     for (raw,) in db.execute("""SELECT data FROM cases WHERE
             (data LIKE '%"auto_notice"%' OR data LIKE '%"auto_shipment"%' OR data LIKE '%"auto_filing"%')
@@ -20,7 +27,7 @@ def activity(db, actor, now):
             label='PO shipment update'
         elif row.get('auto_notice'):
             label='Will-call notice' if row['kind']=='Will-call pickup' else 'Order confirmation'
-        elif filing:
+        elif filing and not filing.get('approved_by'):
             label=({'bills':'Supplier bill','expenses':'Receipt','statements':'Statement'}.get(filing.get('collection'),'Document')
                    if filing.get('created') else 'Existing record linked')
         else:
@@ -34,7 +41,43 @@ def activity(db, actor, now):
             continue
         title=' · '.join(filter(None,[row.get('po_number'),row.get('subject')])) or label
         groups.setdefault(label,[]).append(dict(id=row['id'],title=title[:125]))
-    db.execute('INSERT OR REPLACE INTO morning_activity VALUES(?,?)',(actor,end.isoformat()))
-    return dict(since=start.isoformat(),first=not prior,groups=[
+    return dict(since=start.isoformat(),groups=[
         dict(label=label if len(items)==1 else 'Existing records linked' if label=='Existing record linked' else label+'s',
              items=items) for label,items in groups.items()])
+
+
+def received(db,start,end,groups):
+    """Recent inbound mail, including messages awaiting action. Exclude manual and phone cases."""
+    from app.services.pds_inquiry_reading import reminder_case
+    actions={item['id']:group['label'] for group in groups for item in group['items']}
+    items=[]
+    count=0
+    # The delivery envelope is persisted only by the inbound mail handler.
+    for (raw,) in db.execute("""SELECT data FROM cases
+            WHERE json_type(data,'$.mail_to') IS NOT NULL
+            AND json_extract(data,'$.channel')='Email'
+            AND COALESCE(json_extract(data,'$.inbox_folder'),'')!='Trash'
+            AND json_extract(data,'$.state')!='Trash' ORDER BY rowid DESC"""):
+        row=reminder_case(json.loads(raw))
+        try:
+            if not start < datetime.fromisoformat(row['created']) <= end:
+                continue
+        except (KeyError,TypeError,ValueError):
+            continue
+        count+=1
+        if len(items)>=50:
+            continue
+        if row['id'] in actions:
+            status='Handled by Moses'
+        elif row.get('inbox_folder')=='Reviewed':
+            status='Reviewed'
+        elif row['state']=='Review':
+            status='Needs review'
+        else:
+            status=row['state']
+        item=dict(id=row['id'],title=row.get('subject','')[:125] or row['kind'],
+                  kind=row['kind'],status=status,at=row['created'])
+        if status=='Needs review' and row.get('auto_reason'):
+            item['reason']=str(row['auto_reason'])[:180]
+        items.append(item)
+    return dict(count=count,items=items)

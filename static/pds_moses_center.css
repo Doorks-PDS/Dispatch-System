@@ -213,3 +213,11 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
 .moses-paperwork-items{display:grid;gap:.35rem;margin:.5rem 0}
 .moses-paperwork-items label{display:flex;gap:.5rem;align-items:center}
 .moses-paperwork-items input[type=checkbox]{width:1rem;height:1rem;flex:none;margin:0}
+
+#pdsMorningReview .morning-period{display:flex;gap:4px;flex-wrap:wrap}
+#pdsMorningReview .morning-period button{flex:1 0 auto;background:#fff;border:1px solid #bdcdc4;color:#234537;padding:.5rem .35rem;font-size:.8rem;font-weight:650;border-radius:.5rem}
+#pdsMorningReview .morning-period [aria-pressed=true]{background:#234537;color:white;border-color:#234537}
+#pdsMorningReview .morning-records{min-width:0}
+#pdsMorningReview .morning-records summary{box-sizing:border-box}
+#pdsMorningReview .morning-records button small{display:block;margin-top:.2rem;color:#496458;font-size:.74rem}
+#pdsMorningReview .morning-queues>small{color:#485f54}

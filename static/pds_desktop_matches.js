@@ -76,6 +76,43 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
     if (id !== serial || !host.isConnected) return;
     selectedLabel.textContent='Doorks · '+data.local_name;
     message.textContent = data.items.length ? (data.more ? 'Narrow the QuickBooks search to see more results.' : '') : 'No matching QuickBooks names.';
+    if(!data.linked_id && kind.value==='customers' && !remote.value.trim()){
+      const customer=localId;
+      const holder=node('div',undefined,'qbh-account-add');
+      counterparts.append(holder);
+      const lookup=async()=>{
+        const records=await fetchJSON(base+'masters?'+new URLSearchParams({kind:'customers',term:data.local_name}));
+        if(id!==serial || !holder.isConnected || customer!==localId)return;
+        const row=records.items.find(r=>r.id===customer);
+        if(!row)return;
+        holder.replaceChildren();
+        if(row.status==='available'){
+          const edit=node('input',undefined,'input');
+          edit.setAttribute('aria-label','New QuickBooks customer name');
+          edit.maxLength=41;edit.value=row.name;
+          const queue=button('Create customer in QuickBooks',async()=>{
+            if(!edit.value.trim()||edit.value.trim().length>41){message.textContent='Use a customer name of 41 characters or fewer.';return;}
+            const result=await post('masters',{kind:'customers',local:customer,name:edit.value.trim(),revision:row.revision,confirm:true});
+            if(id!==serial)return;
+            holder.replaceChildren(node('strong','Customer saved in Doorks · Waiting for Web Connector'));
+            message.textContent='QuickBooks will check for duplicates and link the verified customer automatically.';
+            setTimeout(check,7000);
+          });
+          holder.append(edit,queue);
+        }else if(row.status==='linked'){
+          holder.append(node('strong','Linked · '+row.detail));
+          if(inline)await refresh(false);
+        }else{
+          holder.append(node('strong',row.detail||row.status));
+          if(['queued','issued'].includes(row.status))setTimeout(check,10000);
+        }
+      };
+      let attempts=0;
+      function check(){
+        if(id===serial && holder.isConnected && ++attempts<=60)lookup().catch(()=>{message.textContent='Refresh to see the latest customer status.';});
+      }
+      check();
+    }
     for (const item of data.items) {
       const card = node('div', undefined, 'qbh-invoice');
       const isLinked = data.linked_id === item.id;
@@ -254,6 +291,10 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
           if(prepare)await prepare();
           const data = await fetchJSON(base+url);
           const saved=data.saved_settings;
+          const defaults=saved || data.learned_settings;
+          const choices=data.item_catalog?.account_examples||[];
+          const accounts={...data.account_defaults};
+          if(!accounts.ItemNonInventory && choices.length===1 && choices[0].count>=2)accounts.ItemNonInventory=choices[0];
           const current=data.document_version===row.fingerprint && Number(data.total)===Number(row.total) && data.party_name===row.matched_account && data.party===row.matched_list_id;
           if(!area.isConnected)return;
           if(savedCompany && data.company_scope!==savedCompany){
@@ -286,8 +327,25 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
                 const latest=await fetchJSON(base+url);
                 if(latest.item_catalog?.run!==data.item_catalog?.run || latest.lines.some((line,i)=>
                   line.master_status!==data.lines[i]?.master_status || line.match?.id!==data.lines[i]?.match?.id)){
-                  info.textContent='QuickBooks returned updated item details. Reload matches from Doorks to review them.';
-                  watching=false;return;
+                  if(!form.isConnected)return;
+                  if(latest.token!==data.token||latest.company_scope!==data.company_scope||latest.item_catalog?.run!==data.item_catalog?.run){
+                    info.textContent='Document or catalog refreshed. Reload matches before queueing.';
+                    watching=false;return;
+                  }
+                  for(const [i,line] of latest.lines.entries()){
+                    if(!items[i].dataset.requestId || line.master_request!==items[i].dataset.requestId)continue;
+                    const state=items[i].parentElement.nextElementSibling;
+                    if(line.match?.id && ['linked','created'].includes(line.master_status)){
+                      items[i].value=line.match.name;items[i].dataset.itemId=line.match.id;
+                      delete items[i].dataset.requestId;
+                      state.textContent='Confirmed in QuickBooks · '+line.match.name+' · Saved in Doorks';
+                      data.lines[i]=line;
+                    }else if(line.master_status==='blocked'||line.master_status==='rejected'||line.master_status==='review'){
+                      state.textContent=line.master_detail+' Reload matches to review.';
+                      items[i].dataset.blocked='true';
+                    }else if(line.master_detail)state.textContent=line.master_detail;
+                  }
+                  if(!items.some(input=>input.dataset.requestId)){watching=false;return;}
                 }
               }catch{ /* Keep the open review available during a temporary disconnect. */ }
               setTimeout(check,5000);
@@ -325,6 +383,13 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
             'QuickBooks item for '+(line.description || line.code || line.suggested)+' ('+line.quantity+' × $'+line.rate+')',
             line.match || (!catalog.run && line.suggested ? {name:line.suggested} : null), 'line', 159, line.code || line.suggested || line.description, line.ambiguous));
           const pendingLinks=new Set();
+          const editors=[];
+          function updateQueueLabel(){
+            const adding=editors.filter(e=>e?.active()).length;
+            const pending=items.some(i=>i.dataset.requestId);
+            submit.textContent=adding?'Create '+adding+' item'+(adding===1?'':'s')+' & queue '+title:
+              pending?'Queue '+title+' after item sync':'Queue '+title+' for QuickBooks';
+          }
           const trusted=match=>Boolean(match && (match.verified_code || ['Previously used','Approved catalog link','Saved charge match'].includes(match.reason)));
           items.forEach((input,index)=>{
             const line=data.lines[index], group=input.parentElement;
@@ -338,36 +403,87 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
             }
             summary.append(name,edit);group.before(summary);summary.hidden=true;
             if(trusted(line.match))showMatch(line.match.name);
-            if(!line.match && line.can_remember){
+            if(!trusted(line.match) && line.can_remember){
               const state=node('small',line.master_detail||'','qbh-muted');
-              const creating=['queued','issued','created'].includes(line.master_status);
-              group.after(state);
-              if(!creating){
+              state.setAttribute('role','status');group.after(state);
+              function waiting(requestId,itemName){
+                input.value=itemName;input.dataset.itemId='';input.dataset.requestId=requestId;
+                input.disabled=true;input.required=false;
+                state.textContent='Saved in Doorks · Waiting for QuickBooks to confirm '+itemName;
+                watchConnector();
+              }
+              if(['queued','issued'].includes(line.master_status) && line.master_request){
+                waiting(line.master_request,line.master_name);
+              }else if(!['created','linked','uncertain'].includes(line.master_status)){
                 const setup=node('div',undefined,'qbd-edit');setup.hidden=true;
-                const choose=action('Create item in QuickBooks',async()=>{setup.hidden=!setup.hidden;if(!setup.hidden)qbName.focus();});
+                const choose=action('Create item in QuickBooks',async()=>{
+                  setup.hidden=!setup.hidden;
+                  input.required=setup.hidden;input.disabled=!setup.hidden;
+                  choose.textContent=setup.hidden?'Create item in QuickBooks':'Use an existing item';
+                  if(!setup.hidden){fillDefaults(false);qbName.focus();}
+                  updateQueueLabel();
+                });
                 function entry(label,control){const field=node('label',label);field.append(control);setup.append(field);return control;}
                 const type=entry('Doorks item type',node('select',undefined,'input'));
-                for(const [value,title] of [['part','Part'],['service','Service'],['quote','Quoted item']])type.add(new Option(title,value));
+                for(const [value,label] of [['part','Part'],['service','Service'],['quote','Quoted item']])type.add(new Option(label,value));
                 type.value=line.source_type||'part';type.disabled=Boolean(line.source_type);
-                const tracking=entry('QuickBooks item type',node('select',undefined,'input'));tracking.add(new Option('Inventory part','inventory'));tracking.add(new Option('Non-inventory part','non_inventory'));
+                const tracking=entry('QuickBooks item type',node('select',undefined,'input'));
+                tracking.add(new Option('Non-inventory part','non_inventory'));tracking.add(new Option('Inventory part','inventory'));
+                tracking.value=data.inventory_default?'inventory':'non_inventory';
                 const qbName=entry('QuickBooks item name',node('input',undefined,'input'));
-                qbName.value=(line.code||line.description||'').slice(0,31);qbName.maxLength=31;
+                qbName.value=line.code||line.description||'';qbName.maxLength=31;
+                const accountList=entry('Accounts from QuickBooks',node('select',undefined,'input'));
+                accountList.add(new Option('Choose a pair or enter below',''));
+                choices.forEach((v,i)=>accountList.add(new Option(v.income+' / '+v.expense,String(i))));
                 const income=entry('Sales income account',node('input',undefined,'input'));
                 const expense=entry('Purchase expense account',node('input',undefined,'input'));
                 const asset=entry('Inventory asset account',node('input',undefined,'input'));
-                income.placeholder='Account name or number';expense.placeholder='Account name or number';asset.placeholder='Account name or number';
+                for(const field of [income,expense,asset]){field.placeholder='Account name or number';field.maxLength=159;}
+                const hint=node('small');setup.append(hint);
                 function inventory(){return type.value==='part' && tracking.value==='inventory';}
-                type.onchange=tracking.onchange=()=>{tracking.parentElement.hidden=type.value!=='part';asset.parentElement.hidden=!inventory();};type.onchange();
-                const queue=action('Approve item for next sync',async()=>{
-                  if((inventory()&&!asset.value.trim()) || !qbName.value.trim() || !income.value.trim() || ((type.value!=='service'||kind==='supplier_po') && !expense.value.trim())){
-                    state.textContent='Enter the item name and the applicable QuickBooks accounts.';return;
+                function entity(){return type.value==='service'?'ItemService':inventory()?'ItemInventory':'ItemNonInventory';}
+                function fillDefaults(reset){
+                  tracking.parentElement.hidden=type.value!=='part';asset.parentElement.hidden=!inventory();
+                  accountList.parentElement.hidden=!choices.length||entity()!=='ItemNonInventory';
+                  const preset=accounts[entity()]||{};
+                  for(const [key,field] of [['income',income],['expense',expense],['asset',asset]]){
+                    if(reset || !field.value)field.value=preset[key]||'';
                   }
-                  await post(url+'/create-item',{confirm:true,token:data.token,item_run:catalog.run,index,item_type:type.value,inventory:inventory(),asset_account:inventory()?asset.value.trim():'',
-                    name:qbName.value.trim(),income_account:income.value.trim(),expense_account:expense.value.trim()});
-                  setup.hidden=true;choose.hidden=true;input.disabled=true;state.textContent='Item queued. Run Update Selected for Doorks in Web Connector.';watchConnector();
-                });
+                  hint.textContent=type.value==='quote'?'QuickBooks type · Non-inventory Part':
+                    preset.income?'Check these accounts before queueing.':'Enter the accounts once. Doorks remembers confirmed choices.';
+                }
+                accountList.onchange=()=>{
+                  const pair=choices[accountList.value];
+                  if(pair){income.value=pair.income;expense.value=pair.expense;}
+                };
+                type.onchange=tracking.onchange=()=>{accountList.value='';fillDefaults(true);};fillDefaults(true);
+                function validate(){
+                  if(!qbName.value.trim()||qbName.value.trim().length>31||qbName.value.includes(':')){
+                    qbName.focus();throw Error('Enter a QuickBooks item name of 1–31 characters without a colon.');
+                  }
+                  if((inventory()&&!asset.value.trim()) || !income.value.trim() || ((type.value!=='service'||kind==='supplier_po') && !expense.value.trim())){
+                    state.textContent='Enter the applicable QuickBooks accounts.';throw Error(state.textContent);
+                  }
+                }
+                async function create(){
+                  validate();
+                  const payload={confirm:true,include_receipt:true,token:data.token,item_run:catalog.run,index,item_type:type.value,inventory:inventory(),
+                    asset_account:inventory()?asset.value.trim():'',name:qbName.value.trim(),income_account:income.value.trim(),expense_account:expense.value.trim()};
+                  pendingLinks.add(index);queue.disabled=choose.disabled=true;
+                  try{
+                    const receipt=await post(url+'/create-item',payload);
+                    if(!receipt.request_id)throw Error('Reload matches to verify the item request.');
+                    accounts[entity()]={income:payload.income_account,expense:payload.expense_account,asset:payload.asset_account};
+                    setup.hidden=true;choose.hidden=true;waiting(receipt.request_id,receipt.name);
+                    updateQueueLabel();
+                  }catch(error){state.textContent=error.message;throw error;}
+                  finally{pendingLinks.delete(index);queue.disabled=choose.disabled=false;}
+                }
+                editors[index]={active:()=>!setup.hidden,validate,create};
+                const queue=action('Approve item for next sync',create);
+                queue.title='Save this item separately. The document will stay open for review.';
                 setup.append(queue);state.after(choose,setup);
-              }else {input.disabled=true;watchConnector();}
+              }
             }
             if(!line.can_remember)return;
             input.addEventListener('pds-item-selected',async e=>{
@@ -381,32 +497,29 @@ window.pdsDesktopMatches = function (host, fetchJSON, refresh, inline=false) {
               finally{input.disabled=false;pendingLinks.delete(index);}
             });
           });
-          if(catalog.run && data.lines.some(line=>line.local_id)){
-            const saveParts=action('Save part matches',async()=>{
-              const ids=items.map((input,index)=>data.lines[index].local_id ? input.dataset.itemId || '' : '');
-              const result=await post(url+'/part-matches',{confirm:true,token:data.token,item_run:catalog.run,item_ids:ids});
-              info.textContent=result.saved+' catalog part '+(result.saved===1?'match saved':'matches saved')+' for invoices and purchase orders.';
-            });
-            saveParts.title='Remember selected catalog items for this QuickBooks company.';
-            form.append(saveParts);
-          }
+          if(catalog.run)form.append(node('small','Selected matches save automatically. New items sync before the document.','qbh-muted'));
           const taxable = kind === 'invoice' && data.lines.some(line => line.taxable);
           const exempt = kind === 'invoice' && data.lines.some(line => !line.taxable);
-          const taxItem = taxable && picker('QuickBooks sales tax item at '+data.tax_rate+'%', saved?.tax_item?{name:saved.tax_item,id:saved.tax_item_id,reason:'Previously used'}:data.preferred_tax, 'tax', 31);
-          const taxCode = taxable && field('Taxable sales tax code', saved?.taxable_code || 'Tax', 3);
-          const exemptCode = exempt && field('Non-taxable sales tax code', saved?.exempt_code || 'Non', 3);
-          const terms = data.terms && field('QuickBooks terms matching '+data.terms, saved?.terms || data.terms, 31);
+          const taxItem = taxable && picker('QuickBooks sales tax item at '+data.tax_rate+'%', defaults?.tax_item?{name:defaults.tax_item,id:defaults.tax_item_id,reason:'Previously used'}:data.preferred_tax, 'tax', 31);
+          const taxCode = taxable && field('Taxable sales tax code', defaults?.taxable_code || 'Tax', 3);
+          const exemptCode = exempt && field('Non-taxable sales tax code', defaults?.exempt_code || 'Non', 3);
+          const terms = data.terms && field('QuickBooks terms matching '+data.terms, defaults?.terms || data.terms, 31);
           form.append(node('p','Use the item names from your QuickBooks Item List. The next Web Connector run creates this document and saves its assigned number in Doorks.'));
           const submit = node('button','Queue '+title+' for QuickBooks','btn btn-orange');
-          submit.type = 'submit';
+          submit.type = 'submit';updateQueueLabel();
           form.append(submit, action('Cancel',async () => {form.remove(); review.hidden=false;fast.hidden=Boolean(receipt);if(prepare)await afterAction();}));
           form.onsubmit = async event => {
             event.preventDefault();
             if(submit.disabled || pendingLinks.size) return;
-            if(items.some(input=>input.disabled && !input.dataset.itemId)){info.textContent='Wait for the item sync, then reopen this review.';return;}
+            if(items.some(input=>input.dataset.blocked)){info.textContent='An item needs review. Reload matches to correct it.';return;}
             submit.disabled = true;
             try {
+              const adding=editors.filter(e=>e?.active());
+              for(const editor of adding)editor.validate();
+              for(const editor of adding)await editor.create();
+              if(items.some(input=>input.disabled && !input.dataset.itemId && !input.dataset.requestId))throw Error('Check pending item links.');
               await post(url,{confirm:true,save_returned_number:true,token:data.token,items:items.map(input=>input.value.trim()),
+                master_requests:items.map(input=>input.dataset.requestId||''),
                 item_ids:items.map(input=>input.dataset.itemId),item_run:catalog.run || '',tax_item_id:taxItem?.dataset?.itemId || '',
                 terms:terms?.value || '',tax_item:taxItem?.value || '',taxable_code:taxCode?.value || '',exempt_code:exemptCode?.value || ''});
               await afterAction();

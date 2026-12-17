@@ -249,6 +249,10 @@ def _refresh_catalogs(request, record, session):
 
 
 def _next_work(request, record, session):
+    # Resolve any lost item receipts before checking documents that depend on them.
+    if session.get("run") and session["run"] != session.get("reconciled_run"):
+        masters.recover_issued(request, record, session["run"])
+        session["reconciled_run"] = session["run"]
     return (items.start_pending(request, record, session) or numbers.start(record, session)
             or posting.start(request, record, session) or masters.start(request, record, session)
             or _refresh_catalogs(request, record, session) or receivables.start(record, session))

@@ -12,6 +12,10 @@ PRICED_TYPES = {
 }
 OTHER_TYPES = {"ItemGroupRet", "ItemSalesTaxGroupRet", "ItemSubtotalRet", "ItemDiscountRet", "ItemPaymentRet"}
 TAX_TYPE = "ItemSalesTaxRet"
+EXACT_TYPES = {
+    "service": {"ItemServiceRet"},
+    "part": {"ItemNonInventoryRet", "ItemInventoryRet", "ItemInventoryAssemblyRet"},
+}
 READ_FIELDS = ["ListID", "Name", "FullName", "IsActive", "ManufacturerPartNumber", "TaxRate", "SalesDesc", "SalesOrPurchase", "SalesAndPurchase"]
 
 
@@ -40,6 +44,8 @@ def start_pending(request, record, session):
     if record.get("items_requested") != directory.company_scope(record):
         return False
     with directory.connection(request) as db:
+        db.execute("DELETE FROM desktop_part_accounts WHERE run != ?", (status(record).get("run", ""),))
+        db.execute("DELETE FROM desktop_item_types WHERE run != ?", (status(record).get("run", ""),))
         db.execute("DELETE FROM desktop_items WHERE run != ?", (status(record).get("run", ""),))
     session.update(stage="page_ready", entity="Item", run=uuid4().hex,
                    sequence=session.get("sequence", 1) + 1, cursor="", counts={})
@@ -47,13 +53,13 @@ def start_pending(request, record, session):
 
 
 def save_page(request, record, session, rows, remaining):
-    entries = []
+    entries, types, accounts = [], [], []
     for row in rows:
         if row.tag in OTHER_TYPES:
             continue
         if row.tag not in PRICED_TYPES and row.tag != TAX_TYPE:
             raise ValueError("Unexpected QuickBooks item type")
-        if (row.findtext("IsActive") or "true").lower() == "false":
+        if (row.findtext("IsActive") or "true").lower() not in ("true","1"):
             continue
         name = row.findtext("FullName") or row.findtext("Name")
         identifier = row.findtext("ListID")
@@ -62,13 +68,28 @@ def save_page(request, record, session, rows, remaining):
         part = row.findtext("ManufacturerPartNumber") or ""
         description = (row.findtext("SalesDesc") or row.findtext("SalesAndPurchase/SalesDesc")
                        or row.findtext("SalesOrPurchase/Desc") or "")
+        if row.tag == "ItemNonInventoryRet":
+            income = (row.findtext("SalesAndPurchase/IncomeAccountRef/FullName") or "").strip()
+            expense = (row.findtext("SalesAndPurchase/ExpenseAccountRef/FullName") or "").strip()
+            if income != expense and all(value and value.isprintable() and len(value) <= 159
+                                         for value in (income,expense)):
+                accounts.append((session["run"],identifier,income,expense))
+        types.append((session["run"], identifier, row.tag))
         entries.append((session["run"], identifier, name, key(name), key(name.rsplit(":", 1)[-1]),
                         part, key(part), "tax" if row.tag == TAX_TYPE else "line", row.findtext("TaxRate") or "", description[:600], key(description[:600])))
     with directory.connection(request) as db:
+        # Replayed pages replace a ListID rather than counting its accounts twice.
+        db.executemany("DELETE FROM desktop_part_accounts WHERE run=? AND id=?",
+                       [(run,identifier) for run,identifier,_ in types])
+        db.executemany("INSERT INTO desktop_part_accounts VALUES (?,?,?,?)",accounts)
+        db.executemany("INSERT OR REPLACE INTO desktop_item_types VALUES (?,?,?)", types)
         db.executemany("INSERT OR REPLACE INTO desktop_items VALUES (?,?,?,?,?,?,?,?,?,?,?)", entries)
         if not remaining:
             count = db.execute("SELECT COUNT(*) FROM desktop_items WHERE run=?", (session["run"],)).fetchone()[0]
-            record["item_catalog"] = dict(scope=directory.company_scope(record), run=session["run"],
+            examples = db.execute("""SELECT income,expense,count(*) AS count FROM desktop_part_accounts
+                WHERE run=? GROUP BY income,expense ORDER BY count DESC,income,expense LIMIT 40""",
+                (session["run"],))
+            record["item_catalog"] = dict(account_examples=[dict(row) for row in examples], scope=directory.company_scope(record), run=session["run"],
                                           updated_at=directory.now(), count=count)
             record.pop("items_requested", None)
 
@@ -212,6 +233,18 @@ def suggestions(db, record, ledger, kind, lines):
             line["ambiguous"] = True
         if len(found) == 1:
             identifier, name = next(iter(found.items()))
+            expected_type = EXACT_TYPES.get(line.get("source_type"))
+            if expected_type:
+                meta = db.execute("SELECT entity FROM desktop_item_types WHERE run=? AND id=?",
+                                  (run, identifier)).fetchone()
+                if meta and meta["entity"] not in expected_type:
+                    line["ambiguous"] = True
+                    continue
+            if line.get("local_id") and db.execute(
+                    "SELECT 1 FROM links WHERE company=? AND kind='parts' AND remote=? AND local!=?",
+                    (scope, identifier, str(line["local_id"]))).fetchone():
+                line["ambiguous"] = True
+                continue
             line["match"] = dict(id=identifier, name=name, reason="Exact match")
             code = key(line.get("code"))
             if code and code not in {"labor", "labour", "crew", "item", "part", "custom", "other", "service", "misc"}:

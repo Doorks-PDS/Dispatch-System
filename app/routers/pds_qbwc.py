@@ -168,6 +168,7 @@ def confirm_number(kind: DocumentKind, number: str, payload: NumberSelection, re
 
 
 class PostingRequest(BaseModel):
+    master_requests: list[str] = Field(default_factory=list, max_length=152)
     use_saved_matches: bool = False
     save_returned_number: bool = False
     confirm: bool
@@ -198,6 +199,7 @@ class LineMatch(BaseModel):
 
 
 class CreateLineItem(BaseModel):
+    include_receipt: StrictBool = False
     token: str = Field(min_length=64, max_length=64)
     item_run: str = Field(min_length=1, max_length=32)
     index: int = Field(ge=0, lt=152)
@@ -277,8 +279,8 @@ class MasterRequest(BaseModel):
 
 
 @router.get('/masters')
-def masters_index(request: Request, kind: MasterKind='customers', term: str=''):
-    return JSONResponse(masters.browse(request,kind,term[:160]), headers=PRIVATE)
+def masters_index(request: Request, kind: MasterKind='customers', term: str='', history_only: bool=False):
+    return JSONResponse(masters.browse(request,kind,term[:160],history_only=history_only), headers=PRIVATE)
 
 
 class PartMatch(SelectedEntry):
