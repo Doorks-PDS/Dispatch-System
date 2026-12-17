@@ -92,6 +92,7 @@ class CRMStore:
                         "state": str(row.get("State") or "").strip(),
                         "zip_code": str(row.get("ZIP") or row.get("Zip") or "").strip(),
                         "phone_number": str(row.get("Phone Number") or "").strip(),
+                        "cell_phone": str(row.get("Cell Phone") or "").strip(),
                         "email": str(row.get("Email") or "").strip(),
                         "notes": str(row.get("Notes") or "").strip(),
                     })
@@ -142,6 +143,10 @@ class CRMStore:
             if changed:
                 self._save_items(self.contacts_path, contacts)
 
+    def ticket_phone_directory(self):
+        # Display-only joins must not run list_customers' link backfill.
+        return self._load_items(self.customers_path), self._load_items(self.contacts_path)
+
     def list_customers(self) -> List[Dict[str, Any]]:
         self._ensure()
         self._backfill_contact_links()
@@ -163,6 +168,7 @@ class CRMStore:
                 "state": str(payload.get("state") or "").strip(),
                 "zip_code": str(payload.get("zip_code") or "").strip(),
                 "phone_number": str(payload.get("phone_number") or "").strip(),
+                "cell_phone": str(payload.get("cell_phone") or "").strip(),
                 "email": str(payload.get("email") or "").strip(),
                 "billing_address": str(payload.get("billing_address") or "").strip(),
                 "payment_terms": str(payload.get("payment_terms") or "").strip(),
@@ -218,7 +224,7 @@ class CRMStore:
                 _matching_contact(contacts, {"name": caller})
             if site:
                 person = self.intake_contact(customer, {
-                    "name": site, "phone_number": fields.get("phone"),
+                    "name": site, "phone_number": fields.get("phone"), "cell_phone": fields.get("cell_phone"),
                     "email": fields.get("site_contact_email", fields.get("email")),
                 })
                 fields.update(contact=person["name"], contact_id=person["id"])
@@ -249,7 +255,7 @@ class CRMStore:
                 if str(item.get("id")) == str(item_id):
                     if 'invoice_email' in payload and payload['invoice_email'] != item.get('invoice_email'):
                         item.pop('confirmed_invoice_email', None)
-                    for key in ["company_name", "address", "city", "state", "zip_code", "phone_number", "email", "invoice_email", "invoice_cc", "billing_address", "payment_terms", "notes"]:
+                    for key in ["company_name", "address", "city", "state", "zip_code", "phone_number", "cell_phone", "email", "invoice_email", "invoice_cc", "billing_address", "payment_terms", "notes"]:
                         if key in payload:
                             item[key] = str(payload.get(key) or "").strip()
                     self._save_items(self.customers_path, items)

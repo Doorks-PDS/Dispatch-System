@@ -14,7 +14,7 @@ KEYS = re.compile(
     r"\b(?:(?:duplicate|additional|extra|replacement|spare|copy of (?:a |the )?)\s*keys?|"
     r"(?:a|one|two|another|\d+) keys? (?:made|copied|duplicated|cut)|(?:copy|duplicate) (?:a|the|our) key)\b", re.I)
 PARTS = re.compile(r"\b(?:parts?|hardware|materials?|shipment|back[ -]?ordered|delivery|tracking)\b", re.I)
-SCHEDULE = re.compile(r"\b(?:schedul\w*|reschedul\w*|availab\w*|timing|visit|appointment|"
+SCHEDULE = re.compile(r"\b(?:schedul\w*|reschedul\w*|availab\w*|timing|visit|appointment|move (?:it|this|us) (?:up|to|from)|"
                       r"(?:would|will) (?:be (?:ideal|best|great|fine|perfect)|work)|works? for (?:us|me)|prefer)\b", re.I)
 UPDATE = re.compile(r"\b(?:update[ds]?|status|eta|arrival|arrive|timing|tracking|lead time|"
                     r"when (?:will|can|could|do|are|is)|checking (?:back|in)|follow(?:ing)? up)\b", re.I)
@@ -73,6 +73,13 @@ def preference(text):
     for sentence in re.split(r"[.!?]+", text):
         if not SCHEDULE.search(sentence) or re.search(r"\b(?:closed|reopen|except|avoid|unavailable|not)\b", sentence, re.I):
             continue
+        # Only the destination of a move is a candidate. Never re-offer the old visit.
+        if re.search(r"\b(?:move|moving|reschedule|change)\b", sentence, re.I):
+            destination = re.search(r"\b(?:to|instead on)\b(?=\s+(?:(?:next|this|early|late)\s+)*" + WEEKDAY + r"\b)", sentence, re.I)
+            if destination:
+                sentence = re.split(r"\b(?:from|instead of)\b", sentence[destination.end():], maxsplit=1, flags=re.I)[0]
+            elif re.search(r"\b(?:from|instead of)\b", sentence, re.I):
+                continue
         for match in PREFERENCE.finditer(sentence):
             # A parts delivery date isn't a requested appointment.
             before = sentence[:match.start()]
@@ -133,11 +140,37 @@ def contextual(row, req=None):
         return None, ""
     if kind in ("Payment inquiry", "Invoice correspondence") or (kind == "Question" and row.get("billing_review")):
         return billing_reply(row, newest(row))
-    if kind not in KINDS:
+    if kind not in KINDS and kind != "Estimate request":
         return None, ""
     text = newest(row)
+    if (kind in ("Estimate request", "Estimate correspondence", "Question")
+            and reading.QUOTE_FOLLOWUP.search(text)
+            and not HOLD.search(reading.QUOTE_FOLLOWUP.sub("", text))
+            and not re.search(r"\b(?:new|revised|change|additional|another|schedule|go ahead|proceed)\b", text, re.I)):
+        return response("status", "estimate status", "Look up the existing estimate before preparing another one.",
+                        "Thanks for following up. I’ll check with our estimator and get back to you with an update.")
+    if kind == "Estimate request":
+        return None, ""
     if not text or HOLD.search(text):
         return None, ""
+    # A standing vendor subject can span multiple jobs. Never infer scope or
+    # permission to visit from the subject, a previous message or paperwork.
+    if (kind in ("Service request", "Question") and not row.get("job_id")
+            and re.search(r"\b(?:vendor partnership|vendor setup|vendor onboarding|service provider)\b",
+                          row.get("subject", "") + " " + text, re.I)
+            and re.search(r"\b(?:do you|are you able to|can you)\b.{0,45}\b(?:service|repair|work on|handle)\b", text, re.I)
+            and not re.search(r"\b(?:dispatch|schedule|technician|send someone|come out|go ahead|proceed|broken|stuck)\b", text, re.I)):
+        equipment = [name for pattern,name in (
+            (r"\bautomatic(?: entrance)? doors?\b","automatic doors"),
+            (r"\bsliding doors?\b","sliding doors"),
+            (r"\bgates?\b","gates"),(r"\b(?:fences?|fencing)\b","fencing")) if re.search(pattern,text,re.I)]
+        if equipment:
+            topic = equipment[0] if len(equipment) == 1 else "the work you described"
+            ask = "Is this for a specific repair or for your vendor list?"
+            if not row.get("address"):
+                ask += " If there’s a repair, could you send the site address?"
+            return response("question", "vendor inquiry", "Clarify service scope separately from vendor setup.",
+                            f"Thanks for asking about {topic}. {ask}")
     if KEYS.search(text):
         both = re.search(r"\b(?:both doors?|other door|two doors?|2 doors?)\b", text, re.I)
         one = re.search(r"\b(?:one|1|a) (?:duplicate )?key\b", text, re.I)
@@ -150,7 +183,12 @@ def contextual(row, req=None):
     ticket = selected_ticket(req, row) if UPDATE.search(text) else {}
     parts = bool(PARTS.search(text)) or ticket.get("status") == "Parts on Order"
     slot = preference(text)
-    moving = re.search(r"\b(?:reschedule|move|moving)\b", text, re.I)
+    earlier = re.search(r"\b(?:sooner|earlier (?:time|date|opening|slot|appointment)|move (?:it|this|us) up)\b", text, re.I)
+    if (earlier and (SCHEDULE.search(text) or kind == "Schedule inquiry")
+            and not parts and not re.search(r"\b(?:later|delay|postpone)\b", text, re.I)):
+        return response("schedule", "earlier visit", "Check for an earlier opening before moving the visit.",
+                        "I’ll ask dispatch about an earlier opening and get back to you before we make any changes.")
+    moving = re.search(r"\b(?:reschedule|move|moving|change (?:our |the |my )?(?:visit|appointment))\b", text, re.I)
     if (SCHEDULE.search(text) and (slot or moving or kind == "Schedule inquiry" or
             re.search(r"\b(?:scheduling|schedule (?:the |our )?(?:install|installation|visit|work))\b", text, re.I))
             and kind != "Service request"):

@@ -45,7 +45,7 @@ def check(base,chrome,screenshots):
         expect(drawer).to_contain_text('1 contributing record')
         assert api.get(base+drawer.get_by_role('link',name='View document').get_attribute('href')).body().startswith(b'%PDF')
         drawer.locator('.drawer-close').click()
-        page.get_by_role('button',name='Tax billed on issued invoices',exact=False).click()
+        page.get_by_role('button',name='Tax on issued Doorks documents',exact=False).click()
         expect(drawer).to_contain_text('No amounts contributed')
         drawer.locator('.drawer-close').click()
         # The extractor is substituted with a deterministic transcription in this fixture.

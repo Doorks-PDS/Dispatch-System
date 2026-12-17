@@ -8,6 +8,9 @@ DIVIDER = re.compile(r'(?im)^[ \t>]*(?:-+[ \t]*(?:forwarded message|original mes
 PO = r'(?:purchase\s+order|P\.?O\.?)(?!\w)'
 JOB = re.compile(r'\b(?:PDS\s+)?(?:job|ticket|dispatch)\s*(?:number|no\.?|#|:)?\s*#?\s*(\d{4}-\d{1,5}|\d{6})\b',re.I)
 ESTIMATE = re.compile(r'\bRE\d{4,}\b',re.I)
+QUOTE_FOLLOWUP = re.compile(
+    r"\b(?:update on|status of|following up on|checking on|when (?:will|can|should) (?:we|i) (?:get|receive|expect))"
+    r"\s+(?:(?:the|our|my|that|a|an) )?(?:quote|estimate|proposal|pricing)\b", re.I)
 PO_FILE = re.compile(r'^(?:(?:customer|approved|signed)[ _-]+)?(?:purchase[ _-]*order|PO)(?=[ _#.\d-]|$)',re.I)
 PO_HEADING = re.compile(r'(?im)^\s*(?:customer\s+)?purchase order\b(?:\s*(?:#|no\.?|number|:|\d)|\s*$)')
 FULFILLMENT = re.compile(r'\b(?:shipping confirmation|shipment confirmation|shipment notification|packing (?:list|slip)|(?:order|goods|items|parts|package|shipment) (?:has |have |was |were )?(?:been )?(?:shipped|dispatched|delivered)|tracking\s*(?:number|no\.?|#|:)\s*[:#]?\s*[a-z0-9-]*\d[a-z0-9-]{5,})\b',re.I)
@@ -44,6 +47,19 @@ def email_request_text(body):
             lines.append(line)
         if lines:return '\n'.join(lines)[:4000]
     return ''
+
+
+def reply_request(subject, body, sender):
+    """Return only the newest author block, even when it's just an acknowledgment."""
+    source, original, _ = forward(subject, body, sender)
+    if source and (header := FROM.search(body)) and header[0].lstrip().startswith(">"):
+        original = re.sub(r"(?m)^[ \t]*> ?", "", original)
+    head = re.split(r"(?im)^\s*(?:>|from:|on .{3,250} wrote:|begin forwarded message:|"
+                    r"[- ]*(?:original message|forwarded message)[- ]*)", original, maxsplit=1)[0]
+    text = email_request_text(head)
+    if re.fullmatch(r"(?:(?:got it|thanks|thank you|received|understood|sounds good|ok(?:ay)?)[,!. \n]*)+", text, re.I):
+        return ""
+    return text
 
 
 def addresses(values):

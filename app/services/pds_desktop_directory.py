@@ -246,7 +246,7 @@ def link_row(db, scope, kind, local):
     return row['remote'] if row else ''
 
 
-def contacts_conflict(local, remote):
+def contacts_conflict(local, remote, kind="customers"):
     """Never silently merge conflicting billing evidence or substitute a service address."""
     from email.utils import getaddresses
 
@@ -261,9 +261,10 @@ def contacts_conflict(local, remote):
     a, b = emails(local), emails(remote)
     if a and b and a.isdisjoint(b):
         return True
+    address = local.get('billing_address') if kind == 'customers' else local.get('address')
     return any(x and y and x != y for x,y in (
         (phone(local), phone(remote)),
-        (norm(local.get('billing_address')), norm(remote.get('address'))),
+        (norm(address), norm(remote.get('address'))),
     ))
 
 
@@ -297,7 +298,8 @@ def auto_link_exact(request, db, record, kind, rows=None):
     pending = [row for row in sources if row.get('id') and name(row) and local_ids[row['id']]==1
                and local_names[name(row)]==1 and row['id'] not in occupied
                and row['id'] not in busy and row['id'] not in skipped
-               and row.get('active') is not False and not row.get('archived_at') and not row.get('deleted_at')]
+               and row.get('active') is not False and not row.get('archived_at') and not row.get('deleted_at')
+               and not row.get('deactivated_at')]
     if not pending:
         return {}
     wanted = {name(row) for row in pending}
@@ -311,14 +313,19 @@ def auto_link_exact(request, db, record, kind, rows=None):
                 if alias in wanted:
                     by_key[alias][row['id']] = row
         from app.services import pds_desktop_posting as posting
+        by_code = {'code:' + name(row): row['id'] for row in pending}
+        for identity, remote in db.execute("SELECT identity,remote FROM desktop_charge_matches WHERE company=?", (scope,)):
+            if identity in by_code:
+                history[by_code[identity]].add(remote)
         for post in qb._load(posting.journal(request))['items'].values():
             if post.get('scope')!=scope or post.get('state') not in ('created','issued','queued'):
                 continue
             values=post.get('values',{})
             for line in values.get('lines',[]):
                 key='item:'+str(line.get('item',''))
-                if line.get('local_id'):
-                    history[line['local_id']].add(post.get('ids',{}).get(key) or values.get('expected_ids',{}).get(key))
+                local = line.get('local_id') or by_code.get(items.reusable_key(line))
+                if local:
+                    history[local].add(post.get('ids',{}).get(key) or values.get('expected_ids',{}).get(key))
     else:
         for row in db.execute("SELECT data FROM names WHERE run=? AND entity=?", (run,TYPES[kind])):
             target = json.loads(row[0])
@@ -340,7 +347,7 @@ def auto_link_exact(request, db, record, kind, rows=None):
                 continue
             if name(row) not in (target['full_key'], target['leaf_key']):
                 continue  # A manufacturer number alone can describe multiple variants.
-        elif ':' in target['name'] or contacts_conflict(row, target):
+        elif ':' in target['name'] or contacts_conflict(row, target, kind):
             continue
         candidates[local] = remote
     usage = Counter(occupied.values()) + Counter(candidates.values())
@@ -508,13 +515,20 @@ def reference(request, kind, local, name):
         return reference_for(request, record, kind, local, name)
 
 
-def reference_for(request, record, kind, local, name):
-    choices = [r for r in local_rows(request,kind) if
+def reference_for(request, record, kind, local, name, *, auto_match=False):
+    sources = local_rows(request,kind)
+    choices = [r for r in sources if
                (r.get('id') == local if local else norm(local_name(r,kind)) == norm(name))]
     if len(choices) != 1 or not choices[0].get('id'):
         return None
     with connection(request) as db:
         remote = link_row(db, company_scope(record), kind, choices[0]['id'])
+        if auto_match and not remote:
+            # Inline document review can precede a visit to the hub. Apply the same
+            # one-to-one checks against the whole directory, including prior unlinks.
+            from app.services.pds_desktop_items import key
+            if local or (key(name) and key(name) == key(local_name(choices[0], kind))):
+                remote = auto_link_exact(request, db, record, kind, sources).get(choices[0]['id'])
         row = db.execute('SELECT data FROM names WHERE run=? AND entity=? AND id=?',
                          (summary(record)['run'], TYPES[kind], remote)).fetchone()
         if row:

@@ -24,6 +24,7 @@ class CustomerCreate(BaseModel):
     state: str = ""
     zip_code: str = ""
     phone_number: str = ""
+    cell_phone: str = ""
     email: str = ""
     invoice_email: str = ""
     invoice_cc: str = Field(default="", max_length=1023)

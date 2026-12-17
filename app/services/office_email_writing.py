@@ -50,8 +50,9 @@ def generate(workspace, instructions, facts, fields):
 
 def reply_copy(workspace, row, baseline):
     from app.services import pds_inquiry_reading as reading
-    _, original, _ = reading.forward(row.get('subject',''),row.get('body',''),row.get('sender',''))
-    excerpt = reading.email_request_text(original or row.get('body',''))[:1600]
+    excerpt = reading.reply_request(row.get('subject',''),row.get('body',''),row.get('sender',''))[:1600]
+    if not excerpt:
+        return dict(body=baseline, generated=False)
     body, separator, signature = baseline.rpartition('\n\n')
     if not separator:
         body, signature = baseline, ''
@@ -72,7 +73,9 @@ def reply_copy(workspace, row, baseline):
         r"\b(?:scheduled|booked|confirmed|dispatched|shipped|delivered|paid|refunded|approved|"
         r"guaranteed|attached|installed|ordered|cancelled|canceled|processed|filed|completed|"
         r"on the schedule|on the way|all set|ready for pickup|in transit|in production|"
-        r"will (?:arrive|visit|dispatch|deliver|ship|install|send a tech\w*)|"
+        r"(?:will |['’]ll )(?:arrive|visit|dispatch|deliver|ship|install|send a tech\w*)|"
+        r"(?:we|i)(?: can|['’]ll| will) (?:come (?:by|out)|be (?:there|out)|schedule|book|reschedule|move (?:the |your )?(?:order|appointment))|"
+        r"(?:accepted|agreed|reserved|rescheduled|waived|voided|credited|authorized)|"
         r"(?:appointment|visit|repair) is set|no charge|free of charge|"
         r"this (?:morning|afternoon|evening|week)|next (?:week|month)|tonight|"
         r"not|never|cannot|\w+n['’]t)\b",re.I)

@@ -84,7 +84,7 @@ def layout(kind, source, check):
             dict(
                 description=description,
                 suggested=str(name),
-                code=str(item.get("code") or item.get("sku") or name),
+                code=str(item.get("code") or item.get("sku") or item.get("part_number") or name),
                 local_id=str(item.get("catalog_part_id") or item.get("part_id") or ""),
                 quantity=format(qty, "f"),
                 rate=format(rate, "f"),
@@ -97,7 +97,8 @@ def layout(kind, source, check):
             line["supplier_quote_id"] = quote_id
             line["quote_key"] = "quote:" + numbers.digest(json.dumps([quote_id, line["code"], description]).encode())
         line["source_type"] = ("quote" if quote_id or item.get("supplier_quote_number") or item.get("item_type") in {"quote", "supplier_quote"}
-                               else "service" if (item.get("item_type") or item.get("kind")) == "service" else "")
+                               else "service" if (item.get("item_type") or item.get("kind")) == "service"
+                               else "part" if (item.get("item_type") or item.get("kind")) == "part" else "")
         if not items.reusable_key(line):
             # A generic one-off line can be linked on this reviewed document only.
             line["document_line_key"] = "document:" + numbers.digest(json.dumps([kind, check["version"], len(lines)-1]).encode())
@@ -140,6 +141,7 @@ def layout(kind, source, check):
         site=text_field(source.get("service_address") or source.get("address"), 205, "jobsite address")
         if invoice
         else "",
+        site_confirmed=invoice and bool(str(source.get("service_address") or "").strip()),
         expected=str(source.get("needed_by") or "") if not invoice else "",
         ship_to=text_field(source.get("ship_to"), 205, "ship/bill to address"),
     )
@@ -161,7 +163,7 @@ def document_layout(request, record, kind, source, check):
                 values["due_date"] = due_date(source.get("terms"), basis)
     lines = values["lines"]
     typed_quotes = [line for line in lines if not line.get("local_id") and " quote " in str(line.get("code") or "").casefold()]
-    if not typed_quotes and not any(line.get("local_id") or line.get("supplier_quote_id") for line in lines):
+    if not any(line.get("local_id") or line.get("supplier_quote_id") or line.get("code") for line in lines):
         return values
     quoted = masters.quoted_parts(request) if typed_quotes else []
     for line in typed_quotes:
@@ -169,7 +171,9 @@ def document_layout(request, record, kind, source, check):
         if len(same) == 1:
             line.update(supplier_quote_id=same[0]["supplier_quote_id"], source_type="quote")
             line["local_id"] = same[0]["id"]
-    catalog = {str(row["id"]): row for row in masters.sources(request, "parts")} if any(l.get("local_id") for l in lines) else {}
+    rows = masters.sources(request, "parts")
+    catalog = {str(row["id"]): row for row in rows}
+    items.catalog_aliases(lines, rows)
     quote_counts = Counter(p["supplier_quote_id"] for p in catalog.values() if p.get("supplier_quote_id"))
     scope = directory.company_scope(record)
     with directory.connection(request) as db:
@@ -197,10 +201,16 @@ def learned_settings(db, record, ledger, kind, check, values):
     return invoice_defaults(db, record, ledger, check, values, preferred_sales_tax(db, record, kind, values))
 
 
+def verified_match(line):
+    match = line.get("match") or {}
+    return not line.get("ambiguous") and (
+        match.get("reason") in ("Previously used", "Approved catalog link", "Saved charge match")
+        or match.get("verified_code"))
+
+
 def saved_settings(db, record, ledger, kind, check, values, *, learned=None):
     run = items.status(record).get("run")
-    if not run or any(not ((line.get("match") or {}).get("reason") in ("Previously used", "Approved catalog link", "Saved charge match")
-                           or (line.get("match") or {}).get("verified_code")) for line in values["lines"]):
+    if not run or not all(verified_match(line) for line in values["lines"]):
         return None
     if kind == "supplier_po":
         if all(line["match"].get("id") for line in values["lines"]):
@@ -240,31 +250,46 @@ def preferred_sales_tax(db, record, kind, values):
     return None
 
 
+def annotate_requests(record, lines):
+    from app.services.pds_desktop_dependencies import request_for
+    for line in lines:
+        if not line.get("can_remember"):
+            continue
+        try:
+            _, pending = request_for(record, line)
+        except ValueError as exc:
+            line.update(ambiguous=True, match=None, match_detail=str(exc))
+            continue
+        if pending:
+            if pending["state"] in ("queued", "issued") and (line.get("ambiguous") or line.get("match")):
+                line.update(ambiguous=True, match=None,
+                            match_detail="An item request overlaps a Desktop match. Review the pending item.")
+                continue
+            line.update(master_request=pending["id"], master_name=pending["name"],
+                        master_status=pending["state"], master_detail=pending["detail"])
+        elif line.get("ambiguous"):
+            line["match_detail"] = "Review the existing QuickBooks items before choosing a match."
+        elif not line.get("match"):
+            line.update(suggest_create=True,
+                        match_detail="No exact match. Search QuickBooks or create this item here.")
+
+
 def review(request, kind, number):
     with directory.profile(request) as (_, record):
         if numbering._policies(request)[0][kind] != "quickbooks_assigns_number":
             raise HTTPException(
                 409, "In Numbering, choose QuickBooks assigns the number for this document type."
             )
-        source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
+        source, check = numbers.source_and_check(request, record, kind, number, include_references=True,
+                                                 auto_match=True)
         values = document_layout(request, record, kind, source, check)
         with directory.connection(request) as db:
             ledger=qb._load(journal(request))
-            if any(line.get('local_id') for line in values['lines']):
+            if any(line.get('local_id') or line.get('catalog_alias') for line in values['lines']):
                 directory.auto_link_exact(request,db,record,'parts')
             items.suggestions(db, record, ledger, kind, values["lines"])
             from app.services import pds_desktop_masters as masters
-            for line in values["lines"]:
-                identity = items.reusable_key(line)
-                if identity:
-                    local = line.get("local_id") or "line-" + numbers.digest(identity.encode())
-                    key = masters.queue_key(directory.company_scope(record), "parts", local)
-                    pending = record.get("master_queue", {}).get(key)
-                    if pending:
-                        line["master_request"] = pending["id"]
-                        line["master_name"] = pending["name"]
-                        line["master_status"] = pending["state"]
-                        line["master_detail"] = pending["detail"]
+            annotate_requests(record, values["lines"])
             learned, _ = learned_settings(db,record,ledger,kind,check,values)
             saved=saved_settings(db,record,ledger,kind,check,values,learned=learned)
             suggested_tax = preferred_sales_tax(db, record, kind, values)
@@ -409,12 +434,28 @@ def remember_line(request, kind, number, payload):
         return {"id":target["id"],"name":target["name"]}
 
 
-def enqueue(request, kind, number, payload):
+def enqueue(request, kind, number, payload, *, automatic=None):
     key = kind + ":" + number
     with directory.profile(request) as (_, record):
         scope = directory.company_scope(record)
         ledger = qb._load(journal(request))
         prior = ledger["items"].get(key)
+        if automatic:
+            from app.services.pds_desktop_auto import choices, outcome, verify_source
+            if automatic["company_scope"] != scope:
+                raise HTTPException(409, "The QuickBooks company changed. Review the document.")
+            ref = numbering._references(request).get(key)
+            if ref and ref.get("quickbooks_company_id") == scope:
+                if any(k in automatic and ref.get(k) != automatic[k] for k in ("source_hash", "pdf_hash")):
+                    raise HTTPException(409, "This document changed after linking. Review QuickBooks Activity.")
+                return outcome(kind, number, "linked", "Linked to QuickBooks #" + ref["quickbooks_number"])
+            if prior and prior.get("scope") == scope and prior.get("state") in ("queued", "issued"):
+                if any(k in automatic and prior["check"].get(k) != automatic[k]
+                       for k in ("version", "source_hash", "pdf_hash")):
+                    raise HTTPException(409, "An earlier revision already has a QuickBooks request. Review Activity.")
+                return outcome(kind, number, prior["state"], prior["message"], prior.get("waiting_items", ()))
+            if prior or key in record.get("number_checks", {}):
+                raise HTTPException(409, "Review the existing QuickBooks activity for this document.")
         if key in numbering._references(request):
             raise HTTPException(409, "A QuickBooks transaction is already linked.")
         if prior and (getattr(payload, "use_saved_matches", False) or prior["state"] not in ("blocked", "cancelled") or prior["scope"] != scope):
@@ -426,10 +467,17 @@ def enqueue(request, kind, number, payload):
             raise HTTPException(
                 409, "In Numbering, choose QuickBooks assigns the number for this document type."
             )
-        source, check = numbers.source_and_check(request, record, kind, number, include_references=True)
+        source, check = numbers.source_and_check(request, record, kind, number, include_references=True,
+                                                 auto_match=bool(automatic))
+        if automatic and any(check.get(field) != value for field, value in automatic.items() if field != "trigger"):
+            raise HTTPException(409, "The document changed. Review it before queueing.")
+        values = document_layout(request, record, kind, source, check)
+        if automatic:
+            verify_source(request, kind, source, check)
+            with directory.connection(request) as db:
+                payload, expected_settings = choices(request, db, record, ledger, kind, check, values)
         if not payload.confirm or payload.token != review_token(check):
             raise HTTPException(409, "Reopen the posting review for the current document and account.")
-        values = document_layout(request, record, kind, source, check)
         if getattr(payload, "use_saved_matches", False):
             with directory.connection(request) as db:
                 items.suggestions(db, record, ledger, kind, values["lines"])
@@ -473,7 +521,7 @@ def enqueue(request, kind, number, payload):
                     if not tax:
                         raise HTTPException(409, "Reopen the review and select the sales tax item again.")
                     expected["tax_item"] = payload.tax_item_id
-        if getattr(payload, "use_saved_matches", False):
+        if automatic or getattr(payload, "use_saved_matches", False):
             expected.update(expected_settings)
         values["expected_ids"] = expected
         from app.services.pds_desktop_dependencies import dependencies
@@ -494,10 +542,16 @@ def enqueue(request, kind, number, payload):
         if waiting:
             post["waiting_items"] = waiting
             post["message"] = "Saved in Doorks. QuickBooks will verify these items first, then process this document automatically · " + ", ".join(w["name"] for w in waiting)
+        if automatic:
+            post["queue_trigger"] = automatic["trigger"]
+            if not waiting:
+                post["message"] = "Queued for the next QuickBooks Web Connector run."
         if prior and prior.get("attempts"):
             post["attempts"] = [*prior["attempts"], {k: v for k, v in prior.items() if k != "attempts"}]
         ledger["items"][key] = post
         qb._save(journal(request), ledger)
+        if automatic:
+            return outcome(kind, number, post["state"], post["message"], waiting)
         return {"state": post["state"]}
 
 
@@ -903,12 +957,15 @@ def transmit(request, record, session):
         session["stage"] = "verified"
         return ""
     try:
-        current_source(request, record, post)
+        source = current_source(request, record, post)
         if session["stage"] in ("post_check_ready", "post_check_requested"):
             session["stage"] = "post_check_requested"
             return check_xml(post, session["sequence"])
         if session["stage"] != "post_add_ready":
             return ""
+        if post.get("queue_trigger"):
+            from app.services.pds_desktop_auto import verify_selections
+            verify_selections(request, record, ledger, source, post)
         xml = add_xml(post, session["sequence"])
     except (HTTPException, ValueError) as exc:
         post.update(state="blocked", message=str(getattr(exc, "detail", exc)))

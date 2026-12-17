@@ -9,6 +9,11 @@ ORDER_REFERENCE = re.compile(
     r'\b(?:order|confirmation|reference|ref)\b(?:\s+(?:no|number|id)\b\.?)?(?:\s+is)?'
     r'\s*[:#-]?\s*#?\s*(?=[a-z0-9/-]*\d)([a-z0-9]+(?:[-/][a-z0-9]+)*)', re.I)
 QUOTE = re.compile(r'\b(?:estimate|quotes?|quotation|pricing|price|how much|cost)\b',re.I)
+CHANGE = re.compile(
+    r"\b(?:please |(?:can|could|would) (?:you|we|i) |need to |want to |would like to )"
+    r"(?:please )?(?:cancel|hold|pause|stop|change|correct|update(?= (?:the |my |our )?(?:shipping address|delivery address|finish|dimensions|size|hinge side))|switch|modify)\b"
+    r"[^.!?]{0,55}\b(?:order|shipment|shipping address|delivery address|finish|dimensions|size|hinge side)\b"
+    r"|\b(?:do not|don['’]t) (?:ship|send|start|build)\b|\b(?:refund|cancellation request)\b", re.I)
 STATUS = {
     'new': 'in our order queue', 'pending': 'pending', 'confirmed': 'confirmed',
     'in production': 'in production', 'in progress': 'in progress', 'in transit': 'in transit',
@@ -67,8 +72,7 @@ def matching_order(request, source, address):
 def preview(request, row, omit_tracking=False):
     if row['kind'] == 'Payment notice':
         raise HTTPException(409, 'This card payment notice is for review only.')
-    forward, original, _ = pds_inquiry_reading.forward(row['subject'],row['body'],row['sender'])
-    text = pds_inquiry_reading.email_request_text(original if forward else row['body'])
+    text = pds_inquiry_reading.reply_request(row['subject'],row['body'],row['sender'])
     subject = re.sub(r'^(?:(?:re|fw|fwd):\s*)+', '', row['subject'], flags=re.I)
     source = subject+'\n'+text
     matched = None
@@ -84,6 +88,17 @@ def preview(request, row, omit_tracking=False):
         reference = row['fields'].get('reference') or ''
         wording = f'Thanks for sending the {doc}'+(f' ({reference})' if reference else '')+'. We’ve received it.'
         evidence = 'Original '+doc
+    elif not text and re.match(r'^\s*(?:(?:fw|fwd):\s*)*re:',row['subject'],re.I):
+        intent = 'Review conversation'
+        wording = 'Thanks for getting back to us.'
+        evidence = 'Check the latest message before replying. Earlier requests may already be resolved.'
+    elif CHANGE.search(text):
+        intent = 'Order change request'
+        matched = matching_order(request,source,email(row['original_sender']))
+        wording = 'Thanks for letting us know. We’ll check what’s still possible and follow up before making any changes.'
+        if not matched and not ORDER_REFERENCE.search(source):
+            wording += ' Could you confirm your order number?'
+        evidence = 'Review the requested change with the order team. No order changes made.'
     elif re.search(r'\b(?:arrived damaged|shipping damage|cracked|split panel|wrong (?:size|finish)|damaged (?:door|panel|shipment))\b',source,re.I):
         intent = 'Order concern'
         matched = matching_order(request,source,email(row['original_sender']))
@@ -103,6 +118,10 @@ def preview(request, row, omit_tracking=False):
         intent = 'Invoice correspondence'
         wording = 'Thanks for the update. We’ll check our billing records.'
         evidence = 'Original invoice correspondence'
+    elif pds_inquiry_reading.QUOTE_FOLLOWUP.search(text) and not re.search(r'\b(?:revised|another|additional|new quote|order status)\b', text, re.I):
+        intent = 'Quote follow-up'
+        wording = 'Thanks for checking in. We’ll review the quote request with our team and get back to you with an update.'
+        evidence = 'Check the existing quote before asking for measurements again.'
     elif (re.search(r'\b(?:track(?:ing)?|delivery|ship(?:ped|ping|ment)?|status|update|progress|production|ready for pickup|'
                     r'when (?:will|can|should) (?:my|our|the) order)\b',source,re.I)
           and not QUOTE.search(source)

@@ -139,6 +139,10 @@ def timeline(req, db, selected):
                              pds_forward=source.get('pds_forward',False), moses_cc=row.get('moses_cc',False),
                              direction='Sent' if sender.endswith('@prioritydoors.com') and not source.get('forwarded_by') else 'Received', sender=row['sender'], to=row.get('mail_to', []), subject=row['subject'],
                              date=row.get('received_at') or row['created'], body=row['body'], files=row['files'], case_id=row['id']))
+        receipt = row.get('visit_delivery')
+        if row.get('auto_visit') and receipt and receipt.get('receipt'):
+            messages.append(dict(direction='Sent',sender=receipt['sender'],to=receipt['to'],subject=receipt['subject'],
+                                 date=receipt['date'],body=receipt['body'],files=[]))
         owner, ident = str(row.get('reply_owner') or ''), row.get('reply_id') or ''
         if owner and re.fullmatch('[a-f0-9]{32}', ident):
             path = Path(req.app.state.data_dir)/'pds_business_mail'/hashlib.sha256(owner.encode()).hexdigest()/(ident+'.json')

@@ -505,7 +505,7 @@ def correspondence(request, t, m, job, commit):
         None,
     )
     if d["channel"]=="sms":
-        phones=list(dict.fromkeys(job[k] for k in ("mobile","contact_phone","phone","customer_phone") if job.get(k)))
+        phones=list(dict.fromkeys(job[k] for k in ("mobile","cell_phone","contact_phone","phone","customer_phone") if job.get(k)))
         if not phones:
             raise HTTPException(409,"Save a contact phone number on the ticket first.")
         from app.services.pds_sms_consent import normalize_number

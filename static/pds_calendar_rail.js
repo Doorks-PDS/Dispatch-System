@@ -145,6 +145,11 @@ window.PdsCalendarRail = (() => {
         const street=el('small',expanded?row.address:row.address.split(',')[0]);street.title=row.address;street.className='pds-rail-street';item.append(street);
       }
       if(expanded && row.contact)item.append(el('small','Contact · '+row.contact));
+      if(expanded && row.kind!=='task'){
+        for(const [label,link] of window.PdsMosesCards?.phoneLinks?.(row)||[]){
+          const line=el('small',label+' · ');line.append(link);item.append(line);
+        }
+      }
       const description=row.kind==='task'?row.task.notes:row.description;
       if(expanded && description)item.append(el('p',description,'pds-work-description'));
       const refs=[['Estimate',row.estimate],['Sent estimate',row.sent_estimate!==row.estimate && row.sent_estimate],['Invoice',row.invoice],['Supplier PO',(row.supplier_pos||[]).join(', ')],['Customer PO',row.customer_po]].filter(([,v])=>v);

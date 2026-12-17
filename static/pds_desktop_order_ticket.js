@@ -2,15 +2,17 @@ window.pdsDesktopOrderTicket=function(card,order,info,money,review,expanded=fals
   const qb=order.desktop_order;
   const node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
   card.classList.add('pds-breakdown-ticket');
-  info.textContent=['QuickBooks PO '+(qb.po_number||'—'),qb.po_date,qb.status,money(qb.total)].join(' · ');
-  const title='QuickBooks PO '+(qb.po_number||order.po_number||'');
+  const local=order.id!==qb.id && order.po_number;
+  const qbLabel=local?'QuickBooks reference ':'QuickBooks PO ';
+  info.textContent=[qbLabel+(qb.po_number||'—'),qb.po_date,qb.status,money(qb.total)].join(' · ');
+  const title=local?'Doorks '+local:'QuickBooks PO '+(qb.po_number||order.po_number||'');
   function render(box){
     const supplier=qb.vendor||qb.supplier||order.vendor||order.supplier;
     box.append(node('h3',supplier||'Supplier unspecified'),node('p',info.textContent));
     for(const [label,value] of [['Expected',qb.expected_date],['Ship to',qb.ship_to],['Order notes',qb.memo]]){
       if(value)box.append(node('strong',label),node('p',value));
     }
-    if(order.id!==qb.id)box.append(node('p','Doorks PO '+order.po_number+' · '+order.status+' · '+money(order.total)));
+    if(local)box.append(node('p',title+' · '+order.status+' · '+money(order.total)));
     for(const update of order.shipping_updates||[]){
       box.append(node('strong',update.subject),node('p',[update.carrier,update.tracking||'Tracking not provided'].filter(Boolean).join(' · ')));
       if(update.packing_slip_id){

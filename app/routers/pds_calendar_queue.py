@@ -32,12 +32,13 @@ def queue_age(stamp, today):
 
 def queue_items(request):
     _dispatcher(request)
-    rows = []
+    rows, sources = [], []
     current_day = office_today()
     jobs = request.app.state.calendar_store.list_jobs()
     for job in jobs:
         bucket = open_work_bucket(job)
         if bucket:
+            sources.append(job)
             entered = job.get("open_work_since") or job.get("created_at")
             if not job.get("open_work_since"):
                 for change in job.get("status_history") or []:
@@ -49,6 +50,10 @@ def queue_items(request):
                              status=job.get("status"), estimate=job.get("estimate_number") or job.get("sent_quote_number") or "",
                              sent_estimate=job.get("sent_quote_number") or "", invoice=job.get("invoice_number") or "",
                              customer_po=job.get("po_number") or "", previous=job.get("date", ""), revision=0))
+    from app.services.pds_ticket_phones import card_phone_fields
+    callbacks = card_phone_fields(request, sources)
+    for row in rows:
+        row.update(callbacks.get(row["id"], {}))
     today = current_day.isoformat()
     for task in tasks.read(tasks.path_for(request)).values():
         if task.get("done") or task.get("deleted"):
@@ -65,7 +70,7 @@ def queue_items(request):
 
 def searchable_text(row):
     base = " ".join(str(row.get(key) or "") for key in
-                    ("title", "number", "address", "estimate", "sent_estimate", "invoice", "customer_po", "kind", "contact")).casefold().replace("_", " ")
+                    ("title", "number", "address", "estimate", "sent_estimate", "invoice", "customer_po", "kind", "contact", "phone", "cell_phone")).casefold().replace("_", " ")
     return " ".join([base, *[n.casefold() for n in row.get("supplier_pos", [])]])
 
 

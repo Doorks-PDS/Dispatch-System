@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.services import pds_center_intake as intake_reading, pds_ready_work, pds_billing_replies, pds_shipment_inbox
-from app.services import pds_reply_drafts
+from app.services import pds_reply_drafts, pds_visit_watch
 from app.services import pds_vendor_onboarding, pds_bill_reading, pds_inquiry_jobs, pds_work_order_review
 from app.services import pds_center_access as access
 from app.routers.pds_office_reports import PinInput
@@ -1122,6 +1122,12 @@ def receive(req,event):
     if not mail['moses_cc']:
         mail['mail_trust']=moses_mail_actions.trust(req,email)
     case_id=store(req,item,ident,files,warnings,auto_route=True,mail=mail)
+    try:
+        pds_visit_watch.consume(req,ident,email,''.join(parser.parts).strip() if email.get('html') else None)
+    except Exception:
+        # Keep the inbound case available even if the optional scheduling step failed.
+        import logging
+        logging.getLogger(__name__).exception("Review the inbound estimating visit")
     if re.match(r'^re:\s*estimate\b',item.subject,re.I):
         pds_ready_work.process(req,ident,email,''.join(parser.parts).strip() if email.get('html') else None)
     moses_mail_actions.process(req,ident)
@@ -1481,6 +1487,20 @@ def review_brief(req,rows):
     return summarize(rows)
 
 
+class VisitPermission(BaseModel):
+    version: int
+    enable: bool
+    confirm: bool = False
+    start: date | None = None
+    end: date | None = None
+    half_day: bool = False
+
+
+@router.post('/cases/{ident}/visit-watch')
+def configure_visit(req:Request, ident:str, payload:VisitPermission):
+    return pds_visit_watch.configure(req,ident,payload)
+
+
 @router.get('/cases')
 def index(req:Request):
     actor=admin(req)
@@ -1492,6 +1512,19 @@ def index(req:Request):
     for row in rows:
         if row['id'] in prepared:row['ready_work']=prepared[row['id']]
     brief=review_brief(req,rows)
+    for row in rows:
+        if row.get('visit_watch'):
+            plan=row['visit_watch']
+            if plan['state']=='watching' and (row['version']!=plan['version'] or
+                    plan['end']<str(pds_visit_watch.clock().astimezone(pds_visit_watch.PACIFIC).date())):
+                plan['state']='paused'
+        elif row.get('my_reply') and row.get('reply_status')=='submitted' and row.get('kind')=='Estimate request':
+            sent=_case_reply(req,row)
+            target=pds_visit_watch.offer(row,sent,actor['id'])
+            if target:
+                day=pds_visit_watch.clock().astimezone(pds_visit_watch.PACIFIC).date()
+                monday=day+dates.timedelta(days=7-day.weekday())
+                row['visit_option']=dict(target=target,cc=sent['cc'],start=str(monday),end=str(monday+dates.timedelta(days=3)))
     staff=getattr(req.app.state,'users_store',None)
     owners=sorted({u.get('name') or u.get('username') for u in staff.list_users() if u.get('active') and u.get('role') in ('office','office_admin') and (u.get('name') or u.get('username'))},key=str.casefold) if staff else []
     owner=actor.get('name') or actor.get('username') or str(actor['id'])

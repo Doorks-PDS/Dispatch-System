@@ -33,6 +33,14 @@ def ledger(request):
     return Path(request.app.state.data_dir) / 'pds_invoice_reminders.json'
 
 
+def _retired_numbers(request):
+    # The office archives the local PDF and atomically retires the JS number.
+    # A delivery receipt, previous balance or verified reference can outlive it.
+    # Read only the snapshot. Never acquire a document lock inside the reminder lock.
+    index = request.app.state.documents_store._load()
+    return {str(n).strip().upper() for n in index.get("retired_invoice_numbers", [])}
+
+
 def customer_policy(request, customer_id, enabled=None):
     if not customer_id or not any(c['id']==customer_id for c in request.app.state.crm_store.list_customers()):
         raise HTTPException(404,'Customer record unavailable.')
@@ -281,7 +289,9 @@ def status(request,record):
     for key in refs:
         if key.startswith('invoice:'):
             issued.setdefault(key.split(':',1)[1],[])
-    rows=[evaluate(request,record,n,actions,config,now,refs,balances,settings.get('customer_opt_ins',{}))[0] for n,actions in issued.items()]
+    retired = _retired_numbers(request)
+    rows=[evaluate(request,record,n,actions,config,now,refs,balances,settings.get('customer_opt_ins',{}))[0]
+          for n,actions in issued.items() if n.upper() not in retired]
     from app.services.pds_open_work_value import native_total
     from app.services.invoice_terms import due_date
     for row in rows:
@@ -383,7 +393,10 @@ def morning_batch(request):
     if not settings.get(scope, {}).get('enabled') or not any(settings.get('customer_opt_ins', {}).values()):
         return
     _, balances = references(request, record)
+    retired = _retired_numbers(request)
     for number in balances:
+        if number.upper() in retired:
+            continue
         try:
             _send_due_invoice(request, scope, number)
         except Exception:
@@ -484,6 +497,9 @@ def _send_due_invoice(request,scope,number):
     if not path.is_file():
         return
     with qb._lock(path):
+        # The invoice may have been retired after the clock selected this batch.
+        if number.upper() in _retired_numbers(request):
+            return
         data=qb._load(path)
         config=data['items'].get(scope,{})
         marks=data['items'].get('office_payments',{}).get(number,[])
@@ -543,6 +559,8 @@ def mark_paid(request,number,paid):
     who=(actor.get('username') or actor.get('id')) if isinstance(actor,dict) else str(actor)
     path=ledger(request)
     with qb._lock(path):
+        if not number.startswith('QB-') and number.upper() in _retired_numbers(request):
+            raise HTTPException(404,'Invoice unavailable.')
         data=qb._load(path)
         events=data['items'].setdefault('office_payments',{}).setdefault(number,[])
         if bool(events and events[-1]['paid'])!=paid:

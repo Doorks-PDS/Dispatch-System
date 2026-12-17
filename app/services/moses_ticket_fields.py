@@ -201,7 +201,7 @@ def account_contacts(request,job):
 
 def contact_values(contact):
     return dict(contact=contact["name"],email=contact.get("email") or "",
-                phone=contact.get("phone_number") or contact.get("cell_phone") or "")
+                phone=contact.get("phone_number") or "", cell_phone=contact.get("cell_phone") or "")
 
 
 def advance(request,task,text,commit,pointer):
@@ -391,9 +391,11 @@ def advance(request,task,text,commit,pointer):
             email,phone=EMAIL.search(text),PHONE.search(text)
             if not email and not phone and text.lower().strip(" .") not in {"name only","skip","skip details"}:
                 return ask(task,"details","What email or phone should I save? You can say “name only”.")
-            changes=dict(contact=value,email=email[0] if email else "",phone=phone[0] if phone else "")
+            changes=dict(contact=value,email=email[0] if email else "",phone=phone[0] if phone else "",cell_phone="")
             label="Create customer contact and update dispatch"
         description=f"{label}: {job.get('contact') or 'blank'} → {changes['contact']}\nEmail: {changes['email'] or 'blank'} · Phone: {changes['phone'] or 'blank'}"
+        if changes.get("cell_phone"):
+            description += " · Cell: " + changes["cell_phone"]
     d["changes"]=changes
     d["before"]={k:job.get(k) or "" for k in changes}
     return review(task,title+"\n"+description)

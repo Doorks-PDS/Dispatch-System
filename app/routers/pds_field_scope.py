@@ -85,7 +85,7 @@ def job_scope(job_id: str, request: Request, response: Response):
             lines = _lines([order])
             if lines:
                 description = ""
-        items.append({"type": "purchase_order", "number": scope_text(order.get("quickbooks_number") or order.get("po_number")),
+        items.append({"type": "purchase_order", "number": scope_text(order.get("po_number") or order.get("quickbooks_number")),
                       "scope": description, "items": lines})
     index = Path(state.data_dir) / "document_vault" / "pds" / "records.json"
     for doc in document_vault.read(index):

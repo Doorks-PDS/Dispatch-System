@@ -1,5 +1,5 @@
 // Select CCs, then review the exact server-generated envelope before approving it.
-window.PDSPOEmailReview = async function ({record, base, request, current}) {
+window.PDSPOEmailReview = async function ({record, base, request, current, accounting}) {
   const url = base + '/' + encodeURIComponent(record.id);
   const contacts = await request(url + '/email-recipients');
   if (!current()) return;
@@ -46,10 +46,14 @@ window.PDSPOEmailReview = async function ({record, base, request, current}) {
         proposal=result.proposal;
         heading.textContent='Review purchase order email';fields.replaceChildren();select.hidden=true;
         for(const [label,value] of [['To',proposal.to],['CC',proposal.cc],['Reply to',proposal.reply_to],['Subject',proposal.subject],['Attachment',proposal.attachment_filename],['Total',proposal.total]]) detail(label,String(value||''));
+        if(proposal.quickbooks_number && proposal.quickbooks_number!==proposal.number)
+          detail('QuickBooks reference',proposal.quickbooks_number);
+        if(accounting && !contacts.resend_of && !proposal.quickbooks_number)note.textContent=accounting.notice;
         go.textContent='Approve & Send';go.disabled=false;
       } else {
         const result=await post(base+'/email-proposal/'+encodeURIComponent(proposal.id)+'/decision',{approve:true});
         sent=result.sent===true;go.remove();note.textContent=result.sent?'Email provider accepted '+proposal.number+' for '+proposal.to+'. '+(result.followup||''):'Delivery status: '+result.state+'. Check email history before retrying.';
+        if(sent && current())accounting?.show(note,result,()=>dialog.close());
       }
     } catch(error){ note.textContent=error.message||String(error); if(!proposal)go.disabled=false; }
   };

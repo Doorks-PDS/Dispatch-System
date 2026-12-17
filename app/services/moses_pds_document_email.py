@@ -782,6 +782,11 @@ def decide(request, proposal_id, approve):
             return {'state': 'stale', 'sent': False, 'message': row['failure_message']}
         # Persist the send intent BEFORE contacting Resend. Unknown response
         # always remains an uncertain hold instead of an automatic retry.
+        from app.services import pds_desktop_auto
+        first_invoice = (snap['kind'] == 'invoice' and not row.get('resend_of') and not snap.get('service_note')
+                         and not any(r.get('state') == 'sent' and r.get('snapshot', {}).get('number') == snap['number']
+                                     for r in rows))
+        company = pds_desktop_auto.active_scope(request) if first_invoice else ''
         row.update(state='sending', decided_by=_actor(request), decided_at=_now())
         _save(path, rows)
         message = {'from': snap['from'],
@@ -841,6 +846,8 @@ def decide(request, proposal_id, approve):
     if snap['kind'] == 'invoice' and not row.get('resend_of'):
         from app.services.pds_sent_handoffs import after_send
         result['accounting_review'] = after_send(request, 'invoice', row)
+        if company and row['status_sync'] == 'verified':
+            result.update(pds_desktop_auto.after_action(request, 'invoice', snap['number'], company, receipt=row))
     return result
 
 

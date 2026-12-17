@@ -285,3 +285,8 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
 #pdsMorningReview .morning-example{padding:.45rem .55rem;background:#fff2d9;border-radius:7px;color:#694209;font-weight:600}
 #pdsMorningReview .morning-sample-link{background:none;border:0;padding:.5rem;color:#305c52;text-decoration:underline}
 @media(max-width:420px){#pdsMorningReview{right:.75rem;bottom:4.25rem}}
+.moses-intake .moses-visit-watch {overflow-wrap:anywhere}
+.moses-intake .moses-visit-watch summary {cursor:pointer;font-weight:650}
+.moses-intake .moses-visit-watch p {line-height:1.45;margin:.55rem 0}
+.moses-intake .moses-visit-watch input[type=checkbox] {width:auto;margin-right:.45rem}
+.moses-intake .moses-visit-watch .moses-field-group {display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));min-width:0}

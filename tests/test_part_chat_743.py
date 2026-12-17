@@ -49,6 +49,7 @@ def test_denied_page(request_context,monkeypatch):
 
 
 def test_negative_and_role(request_context):
+    assert parts.handle(request_context,chat.Message(message="Make me a PO for three bronze hinges.")) is None
     assert parts.handle(request_context,chat.Message(message="Add this part to an invoice https://supplier.example")) is None
     request_context.state.auth_role="tech"
     assert parts.handle(request_context,chat.Message(message="Create a part https://supplier.example")) is None

@@ -94,6 +94,7 @@ def pds_suggestions(request: Request, customer: str = Query(default="", max_leng
 
 class ServiceTaxLookup(BaseModel):
     address: str = Field(min_length=1, max_length=400)
+    customer_id: str = Field(default="", max_length=150)
 
 
 @router.post("/pds/service-tax")
@@ -101,5 +102,5 @@ def pds_service_tax(payload: ServiceTaxLookup, request: Request):
     if (not getattr(request.state, "auth_user", None) or request.session.get("active_platform") != "pds"
             or not can_view_prices(request)):
         raise HTTPException(403, "PDS office access required for jobsite tax.")
-    from app.services.pds_address_tax import lookup
-    return lookup(payload.address)
+    from app.services.pds_address_tax import editor_lookup
+    return editor_lookup(request, payload.address, payload.customer_id.strip())

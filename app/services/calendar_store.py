@@ -279,7 +279,9 @@ class CalendarStore:
             "status_history": [],
             "customer": str(legacy.get("customer") or legacy.get("customer_name") or "").strip(),
             "contact": str(legacy.get("contact") or legacy.get("contact_name") or "").strip(),
-            "phone": str(legacy.get("phone") or "").strip(),
+            "phone": str(legacy.get("phone") or legacy.get("phone_number") or legacy.get("contact_phone") or "").strip(),
+            **({"cell_phone": str(legacy.get("cell_phone") or legacy.get("mobile")).strip()}
+               if legacy.get("cell_phone") or legacy.get("mobile") else {}),
             "email": str(legacy.get("email") or "").strip(),
             "address": str(legacy.get("address") or csv_address or "").strip(),
             "estimate_number": str(legacy.get("estimate_number") or legacy.get("estimate_no") or "").strip(),
@@ -677,6 +679,7 @@ class CalendarStore:
             **{key: str(payload[key]).strip() for key in ("contact_id", "address_id") if payload.get(key)},
             "contact": str(payload.get("contact") or "").strip(),
             "phone": str(payload.get("phone") or "").strip(),
+            **({"cell_phone": str(payload["cell_phone"]).strip()} if payload.get("cell_phone") else {}),
             "email": str(payload.get("email") or "").strip(),
             **({"invoice_email": str(payload["invoice_email"]).strip()} if payload.get("invoice_email") else {}),
             "address": str(payload.get("address") or "").strip(),
@@ -1191,6 +1194,8 @@ class CalendarStore:
             payload["job_number"] = incoming_job_number
 
         identity_changed = (j.get("customer_id") and "customer_id" in payload and payload["customer_id"] != j["customer_id"]) or ("customer" in payload and payload["customer"] != j.get("customer"))
+        if identity_changed or ("contact" in payload and payload["contact"] != j.get("contact")):
+            j.pop("cell_phone", None)
         for field in ("contact","address"):
             if identity_changed or (field in payload and payload[field] != j.get(field)):
                 j.pop(field + "_id", None)
@@ -1210,7 +1215,7 @@ class CalendarStore:
             j["caller_name"] = str(payload.get("contact") or "").strip()
             j.pop("caller_contact_id", None)
         for k in [
-            "date", "status", "customer", "customer_id", "contact", "phone", "email", "invoice_email", "address",
+            "date", "status", "customer", "customer_id", "contact", "phone", "cell_phone", "email", "invoice_email", "address",
             "estimate_number", "invoice_number", "po_number", "customer_po_confirmed", "quote_assigned_to", "invoice_assigned_to", "sent_quote_number",
             "invoice_quote_followup", "invoice_quote_followup_at", "quoted_recommendation_key", "cq_estimate_sent", "cq_invoice_sent",
             "followup_job_id", "followup_job_number", "source_job_id", "source_job_number", "approved", "approved_at",
@@ -1901,6 +1906,7 @@ class CalendarStore:
                     str(j.get("po_number", "")),
                     str(j.get("contact", "")),
                     str(j.get("phone", "")),
+                    str(j.get("cell_phone", "")),
                     str(j.get("email", "")),
                     str(j.get("job_notes", "")),
                     str(j.get("office_notes", "")),

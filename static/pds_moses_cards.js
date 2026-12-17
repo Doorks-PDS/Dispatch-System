@@ -27,6 +27,30 @@
     date.setUTCDate(date.getUTCDate() + offset);
     return date;
   }
+  // Use the same click-to-call links in job drawers, paperwork and Moses.
+  // Keep extensions separate from the dialed number, and never combine two
+  // numbers from a legacy free-text field into a single dial string.
+  function phoneLinks(row) {
+    const first=(...values)=>values.map(v=>String(v??'').trim()).find(Boolean)||'';
+    const cell=first(row.cell_phone,row.mobile,row.mobile_phone,row.contact_cell_phone,row.cell);
+    const phone=first(row.phone,row.phone_number,row.contact_phone,row.site_contact_phone,row.customer_phone);
+    const normalize=value=>value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'') || value;
+    const links=[];
+    for(const [label,value] of [['Phone',phone],['Cell',cell]]){
+      if(!value || (label==='Phone' && normalize(value)===normalize(cell)))continue;
+      const match=/^(\+?[\d(). -]+?)(?:\s*(?:ext\.?|x|#)\s*(\d{1,8}))?$/i.exec(value);
+      const base=match?.[1].replace(/[^+\d]/g,'') || '';
+      const dialable=/^\+?\d{7,15}$/.test(base);
+      const link=el(dialable?'a':'span',value);
+      link.style.overflowWrap='anywhere';
+      if(dialable){
+        link.href='tel:'+base+(match[2]?';ext='+match[2]:'');
+        link.setAttribute('aria-label','Call '+label.toLowerCase()+' '+value);
+      }
+      links.push([label,link]);
+    }
+    return links;
+  }
   function ticket(row, onExpand, onSelect) {
     const details=el('details','','moses-dispatch-ticket');
     const summary=el('summary');
@@ -52,7 +76,10 @@
     field('Last completion',row.last_completion);
     field('Previous booking',row.previous_date || row.origin);
     field('Crew',Array.isArray(row.crew) && row.crew.join(', '));
-    field('Contact',[row.contact,row.phone].filter(Boolean).join(' · '));
+    field('Contact',row.contact);
+    for(const [label,link] of phoneLinks(row)){
+      const value=el('dd');value.append(link);facts.append(el('dt',label),value);
+    }
     field('Instructions',(row.instructions || []).join('\n'));
     if(row.tentative)field('Assignment','Tentative');
     if(facts.children.length)details.append(facts);
@@ -346,7 +373,7 @@
         return '';
       }
       return [snapshot.title,...rows.map(row=>[snapshot.mode==='week' && row.date,row.visit_label,row.customer,row.address,
-        row.job_number && 'Job number '+row.job_number,(row.crew||[]).join(', ') || 'Unassigned',row.contact,row.phone,...(row.instructions||[])].filter(Boolean).join('. ')),
+        row.job_number && 'Job number '+row.job_number,(row.crew||[]).join(', ') || 'Unassigned',row.contact,row.phone,row.cell_phone && 'Cell '+row.cell_phone,...(row.instructions||[])].filter(Boolean).join('. ')),
         !rows.length && 'No matching visits.'].filter(Boolean).join('. ');
     };
   }
@@ -486,5 +513,5 @@
     };
     reply.insertBefore(box,reply.querySelector('.moses-review-actions'));
   }
-  window.PdsMosesCards = {schedule, scheduleUrl, documents, draft, ticket, workspace, mountWorkspace, embedded};
+  window.PdsMosesCards = {phoneLinks, schedule, scheduleUrl, documents, draft, ticket, workspace, mountWorkspace, embedded};
 })();

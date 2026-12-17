@@ -105,7 +105,8 @@ def preview(request, platform: str, kind: str, record_id: str):
     if not (may_purchase(request, platform) if kind == 'purchase_order' else request.state.auth_role == 'office_admin'):
         raise HTTPException(403, 'Office authorization required for document delivery')
     item = _find_record(request, platform, kind, record_id)
-    number = str(item.get('document_number') or item.get('po_number') or '').strip()
+    local_po = item.get('po_number') if platform == 'pds' and kind == 'purchase_order' else None
+    number = str(local_po or item.get('document_number') or item.get('po_number') or '').strip()
     label = {'estimate': 'Estimate', 'invoice': 'Invoice', 'purchase_order': 'Purchase Order'}[kind]
     recipient, recipient_source = (_invoice_recipient(request, platform, item)
                                    if kind == 'invoice' else (_email_from_record(item, kind), 'document_contact'))

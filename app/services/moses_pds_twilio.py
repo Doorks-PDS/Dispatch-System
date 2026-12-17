@@ -74,7 +74,7 @@ def _verified_job_phone(job, phone):
     except ValueError as exc:
         raise HTTPException(422, 'US mobile number required') from exc
     saved = set()
-    for key in ('phone', 'contact_phone', 'customer_phone', 'mobile'):
+    for key in ('phone', 'contact_phone', 'customer_phone', 'mobile', 'cell_phone'):
         try:
             saved.add(normalize_number(str(job.get(key) or '')))
         except ValueError:

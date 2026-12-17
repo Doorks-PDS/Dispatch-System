@@ -42,7 +42,7 @@ def status(record):
             if check['scope'] == directory.company_scope(record)}
 
 
-def source_and_check(request, record, kind, number, *, include_references=False):
+def source_and_check(request, record, kind, number, *, include_references=False, auto_match=False, recovery=False):
     if kind == 'invoice':
         if not qb.INVOICE_RE.fullmatch(number):
             raise HTTPException(422, 'Choose a saved invoice.')
@@ -58,9 +58,14 @@ def source_and_check(request, record, kind, number, *, include_references=False)
         ledger = po._path(request)
         party_kind, local, name = 'suppliers', (row or {}).get('supplier_id'), (row or {}).get('vendor')
     handoff = qb._load(ledger)['items'].get(number) or {}
-    if not row or not source or not row['ready'] or handoff.get('state') != 'prepared_for_review' or handoff.get('fingerprint') != row['fingerprint']:
+    if recovery and kind == 'invoice':
+        if not source or not row or not (row['ready'] or row.get('can_prepare_without_email')):
+            raise HTTPException(409, 'Review the saved PDF, job, customer and amounts before checking a replacement.')
+        if row.get('can_prepare_without_email'):
+            row['fingerprint'] = row['document_version']
+    elif not row or not source or not row['ready'] or handoff.get('state') != 'prepared_for_review' or handoff.get('fingerprint') != row['fingerprint']:
         raise HTTPException(409, 'Prepare the current version of this document first.')
-    party = directory.reference_for(request, record, party_kind, local, name)
+    party = directory.reference_for(request, record, party_kind, local, name, auto_match=auto_match)
     if not party:
         raise HTTPException(409, 'Link this customer or supplier in Setup first.')
     try:
@@ -190,7 +195,9 @@ def consume(record, session, root):
         if not matches:
             check['message'] = 'Shared payer. Verify that the QuickBooks memo starts with Doorks ' + number + ' and run the check again.'
     else:
-        matches = [row for row in matches if memo_number(row) in ('', number)]
+        matches = [row for row in matches if memo_number(row) in ('', number)
+                   or (check.get('recovery') and memo_number(row) in check.get('retired_matches', {})
+                       and check['retired_matches'][memo_number(row)] == row.findtext('TxnID'))]
     if len(matches) == 1:
         row = matches[0]
         check['matched_guid'] = guid_matches(row)
@@ -272,19 +279,21 @@ def confirm(request, kind, number, check_id):
         if (check.get('id') != check_id or check.get('state') not in ('matched','confirmed')
                 or check.get('scope') != scope):
             raise HTTPException(409, 'Review the returned QuickBooks transaction first.')
+        if check.get('recovery'):
+            raise HTTPException(409, 'Use Fix QuickBooks link to review this correction.')
         result=save_checked_reference(request,record,kind,number,check,request.state.auth_user['id'],'office')
         desktop._store(path, record)
         return result
 
 
-def save_checked_reference(request, record, kind, number, check, actor, method):
+def save_checked_reference(request, record, kind, number, check, actor, method, *, replacing=None):
     key=kind+':'+number
     scope=directory.company_scope(record)
     old = numbering._references(request).get(key, {})
-    if old and old.get('quickbooks_record_id') == check['txn'] and old.get('quickbooks_company_id') == scope and old.get('quickbooks_number') == check['reference']:
+    if replacing is None and old and old.get('quickbooks_record_id') == check['txn'] and old.get('quickbooks_company_id') == scope and old.get('quickbooks_number') == check['reference']:
         check.update(state='confirmed', message='QuickBooks number confirmed.')
         return {'number':old['quickbooks_number']}
-    source, current = source_and_check(request, record, kind, number, include_references="document_refs" in check)
+    source, current = source_and_check(request, record, kind, number, include_references="document_refs" in check, recovery=replacing is not None)
     if any(check.get(k) != value for k,value in current.items()):
         raise HTTPException(409, 'The document or account match changed. Review it again.')
     if kind == 'invoice' and shared_customer(request, record, current['party']) and check.get('matched_memo_number') != number and not check.get('matched_guid'):
@@ -306,7 +315,7 @@ def save_checked_reference(request, record, kind, number, check, actor, method):
         details.update(pdf_hash=current['pdf_hash'], numbered_pdf_sha256=sha)
     result = numbering._store_verified_reference(request, kind=kind, doorks_number=number, company_id=scope,
                 quickbooks_id=check['txn'], quickbooks_number=check['reference'], checked_against_provider=True,
-                source_details=details)
+                source_details=details, replacing=replacing)
     check.update(state='confirmed', message='QuickBooks number confirmed.')
     return {'number':result['record']['quickbooks_number']}
 

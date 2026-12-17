@@ -134,7 +134,7 @@ def visits(request, day, scope, end=None, *, calendar_only=False):
         jobs = _read(path, 'jobs')
     if not isinstance(jobs, list):
         raise HTTPException(503, "The PDS schedule is unavailable.")
-    selected = []
+    selected, sources = [], []
     # Old records can omit the optional secondary-visit collection.
     for job in scheduled_visits(jobs, calendar_only=calendar_only):
         if not day <= str(job.get("date") or "") <= (end or day) or not job.get("id") or str(job.get("source","")).upper().startswith("LEGACY"):
@@ -145,6 +145,7 @@ def visits(request, day, scope, end=None, *, calendar_only=False):
         if scope.get("person") and scope["person"] not in crew:
             continue
         row = {key: str(job.get(key) or "") for key in ("id","visit_id","job_number","customer","address","date","status","kind","contact","phone")}
+        sources.append(job)
         row["description"]=str(job.get("description") or job.get("job_notes") or "")[:300]
         row.update(visit_slot(job), crew=[names[i] for i in crew if i in names],
                    tentative=bool(job.get("assignment_tentative")), assigned=bool(crew))
@@ -155,6 +156,10 @@ def visits(request, day, scope, end=None, *, calendar_only=False):
             row["instructions"] = instruction_lines(job, scope["person"])
         selected.append(row)
     from app.services.pds_job_visibility import visible_jobs
+    from app.services.pds_ticket_phones import card_phone_fields
+    callbacks = card_phone_fields(request, sources)
+    for row in selected:
+        row.update(callbacks.get(row["id"], {}))
     return sorted(visible_jobs(request,selected), key=lambda r: (r["date"], r["visit_sort"], r["customer"].casefold(), r["job_number"]))
 
 
@@ -341,7 +346,7 @@ def lookup(request, text, previous=None):
         if re.search(r"\b(?:who|crew|assigned)\b",text,re.I):
             details.append(", ".join(row["crew"]) or ("Crew name unavailable" if row["assigned"] else "No crew assigned"))
         if re.search(r"\b(?:phone|contact)\b",text,re.I):
-            details.append(" · ".join(filter(None,(row['contact'], row['phone']))) or "No contact listed")
+            details.append(" · ".join(filter(None,(row['contact'], row['phone'], "Cell " + row['cell_phone'] if row.get('cell_phone') else ''))) or "No contact listed")
     else:
         details = ["\n".join([f"{i}. {line(row)}", *row.get("instructions", [])]) for i, row in enumerate(chosen, 1)]
     if changed:

@@ -14,7 +14,7 @@ from app.routers import accounting_ledger
 from app.services.file_transaction import atomic_write_text, file_transaction
 
 
-def remove(request, filename, displayed_at=""):
+def remove(request, filename, displayed_at="", *, reconciled=False):
     if not re.fullmatch(r"JS[0-9]+\.pdf", filename, re.I):
         raise HTTPException(422, "Select the saved invoice by its exact filename.")
     store = request.app.state.documents_store
@@ -49,11 +49,11 @@ def remove(request, filename, displayed_at=""):
         record = qb._load(pds_qbwc._path(request))["items"]
         post = qb._load(posting.journal(request))["items"].get(key, {})
         check = record.get("number_checks", {}).get(key, {})
-        if key in numbering._references(request) or post.get("state") == "created":
+        if not reconciled and (key in numbering._references(request) or post.get("state") == "created"):
             raise HTTPException(409, "This invoice is linked to QuickBooks. Review the transaction in QuickBooks Desktop.")
-        if post and post.get("state") not in {"cancelled", "blocked"}:
+        if post and post.get("state") not in {"cancelled", "blocked"} and not (reconciled and post["state"] == "created"):
             raise HTTPException(409, "Review posting activity first. Cancel an unsent posting or reconcile its QuickBooks result.")
-        if check and not (check.get("state") == "review" and check.get("no_rows") is True):
+        if check and not reconciled and not (check.get("state") == "review" and check.get("no_rows") is True):
             raise HTTPException(409, "Finish or reconcile the QuickBooks number check before deleting this invoice.")
         handoff_path = qb._ledger_path(request)
         handoffs = qb._load(handoff_path)

@@ -165,7 +165,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
   const canDraft=r=>Boolean(replyTopic(r) && r.channel!=='Phone' && r.state==='Review' &&
     !r.reply_id && !r.my_reply && !r.reply_status && !['Trash','Reviewed'].includes(r.inbox_folder));
   const calendar=host.classList.contains('day-moses') && window.CalendarCenters.compact({
-    root,nav,list,msg,search,reload,openCenter:tools.openCenter,canDraft,quickReply,
+    root,nav,list,msg,search,reload,openCenter:tools.openCenter,canDraft,quickReply,setReviewState,
     setTab:value=>{tab=value;draw();},review,compose,job:tools.job,subject:pdsMailView.subject,from,kind:identifiedKind
   });
   function draw(){
@@ -283,7 +283,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const tags=el('div','','moses-ticket-tags');
       const waiting=r.shipment_review?.status==='waiting';
       const ready={dispatch:'Dispatch draft',sales_lead:'Sales lead draft',approvals:'Approval to review'}[r.ready_work?.bucket];
-      const badge=waiting?'Awaiting PO sync':r.auto_open_work?'Job prepared':ready||statusLabel(r);
+      const badge=visitStatus(r)||(waiting?'Awaiting PO sync':r.auto_open_work?'Job prepared':ready||statusLabel(r));
       tags.append(el('span',identifiedKind(r),'moses-kind-tag'),el('span',badge));
       if(ready||r.auto_open_work)tags.lastChild.className='moses-ready-tag';
       if(r.channel==='Phone')tags.append(el('span','☎ Phone','moses-kind-tag'));
@@ -294,7 +294,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.estimate_review==='supplier_reprice')b.append(el('small','Updated supplier pricing and written approval needed','moses-next-step'));
       if(r.estimate_review==='after_service' && r.routing_pending)b.append(el('small','Service visit with a follow-up estimate','moses-next-step'));
       if(r.estimate_review==='site_visit' && r.routing_pending)b.append(el('small','Estimating visit requested','moses-next-step'));
-      const nextStep=r.contextual_reply?.summary||r.next_step;
+      const nextStep=r.visit_note||r.visit_watch?.note||(!r.visit_watch&&(r.contextual_reply?.summary||r.next_step));
       if(nextStep)b.append(el('small',nextStep,'moses-next-step'));
       if(r.kind==='Invoice receipt confirmation' && r.bill_number)b.append(el('small','Invoice '+r.bill_number));
       if(r.owner)b.append(el('small','Assigned to '+r.owner));
@@ -332,7 +332,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         btn.prepend(mark);actions.append(btn);return btn;
       }
       const folder=group(r);
-      if(r.auto_open_work && r.job_id && folder!=='Trash')quick('Open job '+(r.job_number||''),'↗',()=>tools.job(r.job_id),true);
+      if((r.auto_open_work || r.auto_visit || r.visit_watch) && r.job_id && folder!=='Trash')quick('Open job '+(r.job_number||''),'↗',()=>tools.job(r.job_id),true);
       if(r.inbox_folder && ['Reviewed','Trash'].includes(folder)){
         quick(folder==='Trash'?'Restore':'Return to inbox','↶',()=>fileMail(r,'Inbox'));
         if(folder==='Reviewed'&&r.my_reply)quick(r.my_reply.status==='submitted'?'View sent reply':'Resume reply','✉',()=>compose(r));
@@ -517,12 +517,31 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     }
     lane.onchange=choices;kind.onchange=()=>{save.disabled=!kind.value;};choices();box.append(save,feedback);
   });}
-  function conversation(row){
+  function conversation(row,draftCue=null){
     const section=el('section','','moses-thread'),list=el('div');
     section.setAttribute('aria-label','Email conversation');
     section.append(el('h4','Conversation'),list);
     function render(messages){
       list.replaceChildren();
+      if(draftCue){
+        const current=messages.findIndex(m=>m.case_id===row.id);
+        const later=current<0?null:messages.slice(current+1).at(-1);
+        const sent=current>0?messages.slice(0,current).reverse().find(m=>m.direction==='Sent'):null;
+        draftCue.replaceChildren();
+        if(later){
+          const warning=el('p',later.direction==='Sent'?'A reply was already sent after this message.':'A newer email arrived in this conversation.','moses-date-flag');
+          warning.setAttribute('role','status');
+          draftCue.append(warning,button('Read latest message',()=>{
+            const wrapper=section.parentElement;
+            if(wrapper?.tagName==='DETAILS')wrapper.open=true;
+            const latest=list.lastElementChild;
+            if(latest){latest.open=true;latest.querySelector('summary')?.focus();}
+          }));
+        }else if(sent){
+          const excerpt=pdsMailView.excerpt(sent,pdsMailView.message(sent).text,190);
+          if(excerpt)draftCue.append(el('small','Last sent · '+excerpt,'hint'));
+        }
+      }
       for(const [index,m] of messages.entries()){
         const card=el('details','','moses-mail');
         card.open=index===messages.length-1;
@@ -582,7 +601,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     try{
       const url='/pds-business-mail/'+encodeURIComponent(row.reply_id);
       let draft=await fetchJSON(url);
-      let history=conversation(row);const heading=el('h4',draft.status==='submitted'?'Sent reply':'Reply draft');
+      const draftCue=draft.status==='draft'?el('div'):null;
+      let history=conversation(row,draftCue);const heading=el('h4',draft.status==='submitted'?'Sent reply':'Reply draft');
       if(replyTopic(row) && draft.status==='draft'){
         const context=el('section','','moses-reply-context');
         const title={billing:'Billing correction',schedule:'Scheduling request',parts:'Parts update',keys:'Key request',status:'Job update',question:'Customer question'}[replyTopic(row)];
@@ -590,6 +610,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         const thread=el('details');thread.append(el('summary','View email thread'),history);
         box.prepend(context,thread);
       }else box.prepend(history);
+      if(draftCue)box.prepend(draftCue);
       box.append(button('Open request',()=>review(rows.find(item=>item.id===row.id)||row)),heading,el('p','From '+(draft.from||'Sender setup required')+' · Replies to '+draft.reply_to));
       if(row.reply_job_id)box.append(button('Open matched job',()=>tools.job(row.reply_job_id)));
       const form=el('div','','moses-review-fields');box.append(form);
@@ -670,7 +691,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         if(fresh)writeReply(false).catch(()=>{});
       }
       const saveButton=act('Save for approval',async()=>{await save();await attachPending();cc.value=draft.cc.join('; ');body.value=draft.body;reviewed=true;feedback.textContent='Saved. Check the recipients, message and attachment before approving.';});
-      const send=act('Approve and send',async()=>{draft=await post(url+'/send',{version:draft.version,approve:true});feedback.textContent='Accepted by the email provider.';heading.textContent='Sent reply';document.dispatchEvent(new Event('pds-job-work-changed'));const refreshed=conversation(row);history.replaceWith(refreshed);history=refreshed;});
+      const send=act('Approve and send',async()=>{draft=await post(url+'/send',{version:draft.version,approve:true});draftCue?.remove();feedback.textContent='Accepted by the email provider.';heading.textContent='Sent reply';document.dispatchEvent(new Event('pds-job-work-changed'));const refreshed=conversation(row);history.replaceWith(refreshed);history=refreshed;});
       function update(){
         const editable=draft.status==='draft';
         if(acknowledgment)acknowledgment.hidden=!editable;
@@ -809,6 +830,45 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     }
     return actions;
   }
+  function visitStatus(r){
+    if(r.auto_visit)return r.confirmation==='accepted'?'Visit scheduled · Confirmation sent':'Visit scheduled · Check confirmation';
+    const plan=r.visit_watch;
+    if(!plan)return r.visit_note?'Visit needs review':'';
+    return {watching:'Waiting for visit approval',paused:'Visit watch paused',off:'Automatic scheduling off',review:'Visit needs review',
+      booked:'Visit scheduled · Check confirmation',confirmed:'Visit scheduled · Confirmation sent',check:'Visit scheduled · Check confirmation'}[plan.state]||'';
+  }
+  function visitPanel(r,changed){
+    const plan=r.visit_watch||r.visit_option;
+    const area=el('section','','moses-order-review moses-visit-watch');
+    area.append(el('h4',visitStatus(r)||'One estimating visit'));
+    const notice=el('p','','hint');notice.setAttribute('role','status');
+    async function setWatch(e,payload){
+      e.currentTarget.disabled=true;
+      try{
+        await post(base+'/cases/'+encodeURIComponent(r.id)+'/visit-watch',{version:r.version,...payload});
+        await reload();changed(rows.find(item=>item.id===r.id));
+      }catch(err){notice.textContent=err.message;area.querySelectorAll('button').forEach(b=>b.disabled=false);}
+    }
+    if(r.visit_option){
+      const options=el('details');options.append(el('summary','Set up one automatic confirmation'));
+      const dates=groupFields(options,'Allowed visit dates · Pacific time');
+      const start=field(dates,'From date',plan.start,'date'),end=field(dates,'Through date',plan.end,'date');
+      const last=el('label','Last day ends at noon'),half=el('input');
+      half.type='checkbox';half.checked=true;last.prepend(half);options.append(last);
+      options.append(el('p','Only a direct approval with a jobsite, named contact and exact time can book a free estimator. Weekdays, 8 AM–3 PM, at least 48 hours ahead. Last start on a half day is 11 AM.'),
+        el('p','Moses will confirm the assessment date, time, site and contact once with '+[plan.target,...plan.cc].join(', ')+'. Repairs and vendor terms stay with the office.'),
+        button('Enable one visit and reply',e=>setWatch(e,{enable:true,confirm:true,start:start.value,end:end.value,half_day:half.checked}),true));
+      area.append(options);
+    }else if(plan?.state==='watching'){
+      area.append(el('p',plan.start+' – '+plan.end+(plan.half_day?' · Last day ends at noon':'')+' · Pacific time'),
+        el('p','One confirmation to '+[plan.target,...plan.cc].join(', ')+'. '+(plan.parent?'Watching the exact sent email.':'Only an authenticated reply quoting the sent message qualifies.')),
+        button('Stop automatic scheduling',e=>setWatch(e,{enable:false})));
+    }else{
+      area.append(el('p',r.visit_note||plan?.note||'Review this visit manually.'));
+      if(plan?.state==='check'||r.confirmation==='check')area.append(el('p','Check delivery before resending. The visit is already on the calendar.'));
+    }
+    area.append(notice);return area;
+  }
   function review(initial,firstAction=''){panel(initial.channel==='Phone'?'Review phone call':'Review email',box=>{
     box.classList.add('moses-intake');let r=initial;
     function paint(){
@@ -845,11 +905,12 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         if(excerpt)info.append(el('blockquote',excerpt));
       }
       if(r.estimate_review==='supplier_reprice')info.append(el('p','The customer requested updated pricing before giving final approval. Confirm the revised amount and any spending limit.','hint'));
-      if(r.estimate_review==='site_visit')info.append(el('p','The customer asked for an estimating visit. Review the sales lead and confirm a date with the customer.','hint'));
+      if(r.estimate_review==='site_visit' && !r.visit_watch)info.append(el('p','The customer asked for an estimating visit. Review the sales lead and confirm a date with the customer.','hint'));
       if(r.estimate_review==='after_service')info.append(el('p','The customer requested service and pricing. Include the estimate follow-up in the technician’s visit notes.','hint'));
       if(r.kind==='Service concern')info.append(el('p','Check the previous visit and technician notes before responding.','hint'));
       if(r.state==='Review' && r.routing_pending && identifiedKind(r)==='Customer purchase order' && !r.job_reference)info.append(el('p','Apply this purchase order to a new or existing job.'));
       box.append(info);
+      if(r.visit_option||r.visit_watch||r.visit_note)box.append(visitPanel(r,updated=>{if(updated){r=updated;paint();}}));
       if(supply)box.append(supplyReview(r,summaryKind));
       if(r.billing_review)box.append(billingReview(r.billing_review));
       if(r.vendor_onboarding?.items?.length){

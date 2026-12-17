@@ -24,6 +24,8 @@ def display_jobs(request, jobs):
                  "calendar_visit_date":job.get("date") if primary_on_calendar(job) else ""} for job in jobs]
         from app.services.pds_shipment_tracking import attach_to_jobs
         attach_to_jobs(request, jobs)
+        from app.services.pds_ticket_phones import fill_ticket_phones
+        fill_ticket_phones(request, jobs)
     if not can_view_prices(request):
         # The personal schedule returns each technician's own instructions.
         def shared_view(record):

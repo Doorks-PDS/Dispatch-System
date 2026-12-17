@@ -197,6 +197,11 @@ class PartMatches(BaseModel):
     item_ids: list[str] = Field(min_length=1, max_length=152)
 
 
+class QueueReady(BaseModel):
+    company_scope: str = Field(pattern=r"^[a-f0-9]{64}$")
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class LineMatch(BaseModel):
     token: str = Field(min_length=64, max_length=64)
     item_run: str = Field(min_length=1, max_length=32)
@@ -242,6 +247,13 @@ def review_posting(kind: DocumentKind, number: str, request: Request):
 @router.post('/posting/{kind}/{number}')
 def queue_posting(kind: DocumentKind, number: str, payload: PostingRequest, request: Request):
     return JSONResponse(posting.enqueue(request,kind,number,payload), headers=PRIVATE)
+
+
+@router.post('/posting/{kind}/{number}/queue-ready')
+def queue_ready(kind: DocumentKind, number: str, payload: QueueReady, request: Request):
+    from app.services import pds_desktop_auto
+    result = pds_desktop_auto.queue_ready(request, kind, number, payload.company_scope, payload.fingerprint)
+    return JSONResponse(result, headers=PRIVATE)
 
 
 class OtherInvoiceReview(BaseModel):
@@ -675,3 +687,22 @@ def review_changed_handoff(kind: Literal['invoice','supplier_po'], number: str, 
         ledger['items'][number] = entry
         qb._save(ledger_path,ledger)
     return {'state':'prepared_for_review'}
+
+
+class InvoiceCorrection(BaseModel):
+    action: Literal['check', 'confirm', 'remove']
+    version: str = Field(min_length=64, max_length=64)
+    reference: str = Field(default='', max_length=11)
+    confirm: StrictBool
+
+
+@router.get('/invoices/{number}/recovery')
+def review_invoice_link(request: Request, number: str):
+    from app.services.pds_invoice_recovery import reconcile
+    return JSONResponse(reconcile(request, number), headers=PRIVATE)
+
+
+@router.post('/invoices/{number}/recovery')
+def correct_invoice_link(request: Request, number: str, payload: InvoiceCorrection):
+    from app.services.pds_invoice_recovery import reconcile
+    return JSONResponse(reconcile(request, number, payload), headers=PRIVATE)

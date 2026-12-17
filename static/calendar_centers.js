@@ -30,7 +30,7 @@
   }
   // The calendar keeps a single list of threads. Use the same review and reply
   // drawers as the full inbox so opening a card never routes or sends anything.
-  function compact({root,nav,list,msg,search,reload,openCenter,setTab,review,compose,job,subject,from,kind,canDraft,quickReply}) {
+  function compact({root,nav,list,msg,search,reload,openCenter,setTab,review,compose,job,subject,from,kind,canDraft,quickReply,setReviewState}) {
     root.className='day-mail';
     list.className='day-mail-results';
     list.setAttribute('aria-label','Calendar messages');
@@ -61,6 +61,7 @@
     const labels={dispatch:'Dispatch draft',sales_lead:'Sales lead draft',approvals:'Estimate approval'};
     function metadata(r,isDraft){
       if(isDraft)return r.my_reply.status==='needs_review'?'Check delivery':'Draft reply';
+      if(r.visit_watch?.state==='watching')return 'Waiting for visit approval';
       if(r.shipment_review?.status==='waiting')return 'Awaiting PO sync';
       if(r.contextual_reply?.topic==='billing')return 'Billing correction';
       if(r.billing_review?.bill_to)return 'Bill To details';
@@ -85,6 +86,36 @@
       if(detail)b.append(node('small',detail));
       b.title=[text,detail].filter(Boolean).join('\n');
       return b;
+    }
+    // File just the selected message. An earlier message in the same thread
+    // can still require its own answer, approval or accounting review.
+    function entry(r,isDraft){
+      const wrap=node('div','','day-mail-entry');
+      wrap.append(card(r,isDraft));
+      const reviewed=r.inbox_folder==='Reviewed'||(!r.inbox_folder&&r.state==='Resolved');
+      // Filing a watched request invalidates scheduling permission. Keep its
+      // stop control in the review panel instead of pausing it inadvertently.
+      if(!setReviewState || r.inbox_folder==='Trash' || r.state==='Trash' || r.visit_watch?.state==='watching' ||
+          (r.channel==='Phone'&&!['Review','Resolved'].includes(r.state)))return wrap;
+      const label=reviewed?'Return to inbox':'Mark reviewed';
+      const control=tool(label,reviewed?'↶':'✓',async()=>{
+        if(control.disabled||!wrap.isConnected)return;
+        control.disabled=true;msg.textContent='';
+        const restoreFocus=document.activeElement===control;
+        const index=Array.from(list.querySelectorAll('.day-mail-check')).indexOf(control);
+        try{
+          await setReviewState(r,!reviewed);
+          if(restoreFocus && document.activeElement===document.body){
+            const next=list.querySelectorAll('.day-mail-check');
+            (next[Math.min(index,next.length-1)]||picker).focus({preventScroll:true});
+          }
+        }catch(err){msg.textContent=err.message||'Refresh the inbox and try again.';}
+        finally{control.disabled=false;}
+      });
+      control.className='day-mail-check';
+      control.setAttribute('aria-description',subject(r));
+      wrap.append(control);
+      return wrap;
     }
     function draw({tab,threads,counts,pending}) {
       picker.replaceChildren();
@@ -115,7 +146,7 @@
         section.ontoggle=()=>{if(section.isConnected&&!filtering)folds.set(key,section.open);};
         for(const [r,...older] of entries){
           const row=node('article');
-          row.append(card(r,pending(r)));
+          row.append(entry(r,pending(r)));
           if(canDraft(r)){
             const draft=button('Draft reply',async()=>{
               draft.disabled=true;
@@ -131,7 +162,7 @@
           if(older.length){
             const history=node('details','','day-mail-earlier');
             history.append(node('summary',older.length+' earlier message'+(older.length===1?'':'s')));
-            for(const prior of older)history.append(card(prior,pending(prior)));
+            for(const prior of older)history.append(entry(prior,pending(prior)));
             row.append(history);
           }
           section.append(row);

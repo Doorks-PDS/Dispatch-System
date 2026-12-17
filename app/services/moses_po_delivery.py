@@ -139,9 +139,8 @@ def _snapshot(request, platform, record_id, selected=()):
         from app.services import pds_desktop_numbers as desktop
         ref = desktop.scoped_refs(request).get('supplier_po:'+number)
         if ref:
-            if ref['source_hash'] != desktop.source_hash('supplier_po', item):
+            if ref.get('source_hash') != desktop.source_hash('supplier_po', item):
                 raise HTTPException(409, 'The PO changed after QuickBooks verification. Reconcile it before emailing.')
-            data['subject'] = data['subject'].replace(number, ref['quickbooks_number'])
             qb_number = ref['quickbooks_number']
         else:
             pending_number = desktop.uses_desktop_numbers(request.app.state.data_dir)
@@ -178,13 +177,15 @@ def _snapshot(request, platform, record_id, selected=()):
     from app.services.moses_mail_identity import identity, general_inquiry_footer
     pds_footer = general_inquiry_footer(platform, identity(platform, 'purchase_order'))
     from app.services.pds_purchase_order_pdf import print_fields
+    # Keep the original subject, document number and filename across Desktop syncs.
+    reference = f'\nQuickBooks reference #{qb_number}' if qb_number and qb_number != number else ''
     return {**({'print_fields':print_fields(item)} if platform=='pds' else {}), **({'desktop_number_pending':True} if pending_number else {}),
             **({'quickbooks_number':qb_number} if qb_number else {}),
             **({'source_hash':desktop.source_hash('supplier_po', item)} if platform == 'pds' else {}),
             'platform':platform, 'record_id':record_id, 'number':number, 'vendor':vendor[:200],
             'business_name':{'pds':'Priority Door Systems','doorks':'Doorks','sdc':'Saddleback Design Co.'}[platform],
             'to':recipient, 'from':data['from'], 'reply_to':data['reply_to'], 'cc':', '.join(cc),
-            'subject':data['subject'], 'text': 'Please find attached purchase order '+(qb_number or number)+'.\n\nPlease reply if you have questions.' + pds_footer,
+            'subject':data['subject'], 'text': f'Please find attached purchase order {number}.{reference}\n\nPlease reply if you have questions.' + pds_footer,
             'date':str(item.get('date') or '')[:30], 'ship_to':str(item.get('ship_to') or '')[:300],
             'notes':str(item.get('notes') or '')[:1000], 'lines':rows, 'total':total}
 
@@ -193,6 +194,10 @@ def _fingerprint(snapshot):
 
 def same_document(a, b):
     skip = {'cc'} if a.get('source_hash') else {'cc','source_hash'}
+    if a.get('platform') == b.get('platform') == 'pds':
+        # An assigned number or an older mail template does not turn an accepted
+        # order into a new order. The exact proposal fingerprint still gates send.
+        skip.update({'quickbooks_number', 'desktop_number_pending', 'subject', 'text'})
     if 'print_fields' not in a:
         skip.add('print_fields')
     return {k:v for k,v in a.items() if k not in skip} == json.loads(json.dumps({k:v for k,v in b.items() if k not in skip}))
@@ -334,6 +339,8 @@ def decide(request, platform, proposal_id, approve):
         from app.services.moses_email_transport import ready
         ready(snap['from'])
         pdf=_pdf(snap)
+        from app.services import pds_desktop_auto
+        company = pds_desktop_auto.active_scope(request) if platform == 'pds' and not accepted else ''
         row.update(state='sending',decided_by=_actor(request),decided_at=_now())
         _write(path,rows)
         try:
@@ -356,6 +363,8 @@ def decide(request, platform, proposal_id, approve):
     if platform == 'pds' and not row.get('resend_of'):
         from app.services.pds_sent_handoffs import after_send
         result['accounting_review'] = after_send(request, 'supplier_po', row)
+        if company and not followup:
+            result.update(pds_desktop_auto.after_action(request, 'supplier_po', snap['number'], company, receipt=row))
     return result
 
 def history(request, platform, record_id):

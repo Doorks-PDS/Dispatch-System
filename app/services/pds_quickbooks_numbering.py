@@ -75,7 +75,7 @@ def get_plan(request):
         'changes_local_numbers': False, 'writes_external_transactions': False,
         'quickbooks_numbering_preferences_verified': False,
         'requires_collision_check': True,
-        'note': ('Desktop assigns invoice and purchase order numbers. Estimates use their Doorks RE number.'
+        'note': ('Desktop assigns invoice numbers and a separate PO reference. Supplier orders keep their Doorks PO number. Estimates use their Doorks RE number.'
                  if edition == 'desktop' else 'Keep PDS estimate, invoice and supplier PO numbers. QuickBooks Online '
                  'custom transaction numbering must be checked during connection before requesting '
                  'these numbers. Otherwise let QuickBooks assign its number and keep a verified mapping.'),
@@ -113,7 +113,7 @@ def verified_reference(request, *, kind, doorks_number, company_id, quickbooks_i
 
 
 def _store_verified_reference(request, *, kind, doorks_number, company_id, quickbooks_id, quickbooks_number,
-                              checked_against_provider, source_details):
+                              checked_against_provider, source_details, replacing=None):
     """Persist a checked office lookup or the verified receipt of an office-authorized Add."""
     doorks_number = str(doorks_number or '').strip().upper()
     company_id = str(company_id or '').strip()
@@ -135,7 +135,8 @@ def _store_verified_reference(request, *, kind, doorks_number, company_id, quick
         raise HTTPException(409, 'PDS source document must be uniquely verified before linking')
     key = kind + ':' + doorks_number
     path = _links_path(request)
-    with qb._lock(path):
+    from app.services.file_transaction import file_transaction
+    with file_transaction(path):
         ledger = qb._load(path)
         items = ledger['items']
         target = (company_id, kind, quickbooks_id)
@@ -146,6 +147,12 @@ def _store_verified_reference(request, *, kind, doorks_number, company_id, quick
         if source_details:
             record.update(source_details)
         old = items.get(key)
+        if replacing is not None:
+            if kind != 'invoice' or (old or {}) != replacing or (old and old.get('quickbooks_company_id') != company_id):
+                raise HTTPException(409, 'The invoice link changed. Review it again.')
+            # Remove only in memory. All uniqueness checks run before the single atomic write.
+            items.pop(key, None)
+            old = None
         if old:
             if (old.get('quickbooks_company_id'), old.get('kind'), old.get('quickbooks_record_id'),
                 old.get('quickbooks_number')) != (company_id, kind, quickbooks_id, quickbooks_number):

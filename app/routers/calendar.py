@@ -114,6 +114,7 @@ class JobCreate(BaseModel):
     customer_id: Optional[str] = ""
     contact: Optional[str] = ""
     phone: Optional[str] = ""
+    cell_phone: Optional[str] = None
     email: Optional[str] = ""
     invoice_email: Optional[str] = None
     address: Optional[str] = ""
@@ -153,6 +154,7 @@ class JobUpdate(BaseModel):
     caller_name: Optional[str] = None
     contact: Optional[str] = None
     phone: Optional[str] = None
+    cell_phone: Optional[str] = None
     email: Optional[str] = None
     invoice_email: Optional[str] = None
     address: Optional[str] = None
@@ -333,6 +335,8 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
         request_key = f"{user['id']}:{payload.intake_request_id}"
         original = payload.model_dump(mode="json", exclude={"created_by", "last_modified_by"})
         if prefs is None:original.pop('technician_preferences',None)
+        if not original.get("cell_phone"):
+            original.pop("cell_phone", None)
         if not original.get("caller_name"):
             original.pop("caller_name", None)
         digest = hashlib.sha256(json.dumps(original, sort_keys=True).encode()).hexdigest()

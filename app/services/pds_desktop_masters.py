@@ -116,6 +116,15 @@ def catalog_state(db, record, kind, local, name):
         return "review", "The previously confirmed Doorks link has been removed. Review the existing record."
     if queue and queue["state"] not in ("blocked", "rejected"):
         return queue["state"], queue["detail"]
+    # Different source IDs (e.g. a typed line and the catalog SKU) must not
+    # create two Desktop records before the connector has returned a ListID.
+    wanted = items.key(name)
+    if wanted and any(other.get("scope") == scope
+                      and (other.get("kind") == "parts") == (kind == "parts")
+                      and other.get("state") in ("queued", "issued", "uncertain")
+                      and wanted in {items.key(other.get("name")), items.key(other.get("source", {}).get("name"))}
+                      for other in record.get("master_queue", {}).values()):
+        return "review", "This name is already waiting for QuickBooks. Review the existing request."
     if kind == "parts":
         run = items.status(record).get("run")
         if not run:
@@ -669,6 +678,8 @@ def transmit(request, record, session):
                     tags.append("FullName")
                 if typ == "Customer":
                     tags.extend(["ParentRef", "Sublevel", "Email", "Phone", "BillAddress"])
+                elif typ == "Vendor":
+                    tags.extend(["Email", "Phone", "VendorAddress"])
                 for tag in tags:
                     put(query, "IncludeRetElement", tag)
         session["stage"] = "master_check_requested"
@@ -876,7 +887,7 @@ def existing_target(row, rs):
                 and directory.norm(label.rsplit(":", 1)[-1]) != directory.norm(desired)):
             continue
         if (selected is not None or ret.tag != row["entity"] + "Ret" or label != desired
-                or row["kind"] not in ("parts", "customers") or items.key(row["source"]["name"]) != desired
+                or row["kind"] not in KINDS or items.key(row["source"]["name"]) != desired
                 or ret.findtext("IsActive", "true").lower() not in ("true", "1")):
             raise ValueError("A similar or inactive Desktop name exists. Review the existing record.")
         selected = ret
@@ -948,11 +959,11 @@ def link_existing(request, record, row, ret):
     with directory.connection(request) as db:
         if directory.is_auto_link_suppressed(db, row["scope"], row["kind"], row["local"]):
             raise ValueError("This record was unlinked previously. Review the match in Doorks.")
-    if row["kind"] == "customers":
-        remote = directory._entry(ret, "Customer")
-        local = directory.source_row(request, "customers", row["local"])
-        if not remote or directory.contacts_conflict(local, remote):
-            raise ValueError("Review the contact information on the existing Desktop customer.")
+    if row["kind"] != "parts":
+        remote = directory._entry(ret, row["entity"])
+        local = directory.source_row(request, row["kind"], row["local"])
+        if not remote or directory.contacts_conflict(local, remote, row["kind"]):
+            raise ValueError("Review the contact information on the existing Desktop record.")
     check_local_owner(request, row)
     save_desktop_link(request, record, row, ret)
     completed_link(row, "linked", "Found the exact active record in QuickBooks and linked it in Doorks.")

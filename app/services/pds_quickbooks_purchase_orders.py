@@ -139,20 +139,31 @@ def _rows(request, *, handoffs=None):
         raise HTTPException(503, 'Saved PDS jobs unavailable')
     from app.services import pds_sent_orders as sent
     accepted = sent.receipt_index(request)
+    if handoffs is None:
+        handoffs = qb._load(_path(request))['items']
     rows = []
     for po in _source(request):
         # Previously sent POs may still be marked Draft by the old email workflow.
         if (str(po.get("status") or "draft").casefold() in sent.OPEN_PO and
                 any(sent.accepted(po, receipt) for receipt in accepted.get(po.get("id"), []))):
             po = dict(po, status="Ordered")
-        rows.append(_row(po, jobs))
+        row = _row(po, jobs)
+        if row and row['ready'] and row['order_status'] == 'Ordered':
+            entry = handoffs.get(row['number']) or {}
+            if (entry.get('basis') == 'office_confirmed_order'
+                    and any(sent.accepted(po, event) for event in accepted.get(po.get("id"), []))):
+                # An approved order can be queued before the supplier email.
+                # Preserve its version only when acceptance changed Draft to
+                # Ordered and every other source field is still identical.
+                approved = _row(dict(po, status="Draft"), jobs)
+                if approved['fingerprint'] == entry.get('fingerprint'):
+                    row.update(fingerprint=approved['fingerprint'], prepared_without_email=True)
+        rows.append(row)
     # Duplicate supplier PO number is always an exception, not an arbitrary pick.
     numbers = [r['number'] for r in rows if r]
     if len(numbers) != len(set(numbers)):
         raise HTTPException(409, 'Duplicate supplier PO numbers require office reconciliation')
     result = {r['number']: r for r in rows if r is not None}
-    if handoffs is None:
-        handoffs = qb._load(_path(request))['items']
     for number, row in result.items():
         entry = handoffs.get(number) or {}
         if (row['can_prepare_without_email'] and entry.get('basis') == 'office_confirmed_order'

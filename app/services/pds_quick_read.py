@@ -41,6 +41,7 @@ def field_details(job, *, photo_links=False):
             sections.append({"label": label, "text": "\n".join(values[:12]) + (f"\n+{len(values)-12} more on the ticket" if len(values)>12 else "")})
     add("Site contact", [" · ".join(str(v) for v in (
         job.get("contact") or job.get("contact_name"), job.get("phone") or job.get("contact_phone"),
+        ("Cell " + str(job["cell_phone"])) if job.get("cell_phone") else "",
         job.get("email") or job.get("contact_email")) if v)])
     forms = field_forms(job)
     visits = []

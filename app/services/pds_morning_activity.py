@@ -17,13 +17,15 @@ def completed(db,start,end):
     """Only count actions supported by a surviving link and a matching history entry."""
     groups={}
     for (raw,) in db.execute("""SELECT data FROM cases WHERE
-            (data LIKE '%"auto_open_work"%' OR data LIKE '%"auto_notice"%' OR data LIKE '%"auto_shipment"%' OR data LIKE '%"auto_filing"%')
+            (data LIKE '%"auto_visit"%' OR data LIKE '%"auto_open_work"%' OR data LIKE '%"auto_notice"%' OR data LIKE '%"auto_shipment"%' OR data LIKE '%"auto_filing"%')
             ORDER BY rowid DESC"""):
         row=json.loads(raw)
         if row.get('state') not in ('Approved','Resolved') or row.get('inbox_folder')=='Trash':
             continue
         filing=row.get('auto_filing') or {}
-        if row.get('auto_open_work') and row.get('job_id') and row.get('job_number'):
+        if row.get('auto_visit') and row.get('job_number') and row.get('job_id') and row.get('visit_delivery',{}).get('receipt'):
+            label='Estimating visit'
+        elif row.get('auto_open_work') and row.get('job_id') and row.get('job_number'):
             label='Job in Open Work'
         elif row.get('auto_shipment'):
             label='PO shipment update'
@@ -35,6 +37,7 @@ def completed(db,start,end):
         else:
             continue
         evidence = {
+            'Estimating visit': ('Scheduled estimating visit ' + str(row.get('job_number') or '') + ' ',),
             'Job in Open Work': ('Prepared Open Work ' + str(row.get('job_number') or '') + ' ',),
             'PO shipment update': ('Updated tracking on ',),
             'Order confirmation': ('Order confirmation linked to ',),
@@ -49,7 +52,7 @@ def completed(db,start,end):
             continue
         title=' · '.join(filter(None,[row.get('po_number'),row.get('subject')])) or label
         item = dict(id=row['id'],title=title[:125])
-        if label=='Job in Open Work':
+        if label in ('Job in Open Work','Estimating visit'):
             item.update(job_id=row['job_id'], title=f"Job {row['job_number']} · {row.get('customer') or row['subject']}"[:125])
         groups.setdefault(label,[]).append(item)
     plurals = {'Job in Open Work': 'Jobs in Open Work', 'Existing record linked': 'Existing records linked'}

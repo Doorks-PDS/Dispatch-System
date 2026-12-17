@@ -45,13 +45,14 @@ def render(snap):
         return f"${amount:,.2f}" if amount is not None else "—"
     extra = snap.get("print_fields") or {}
     company_address = "836 W. Washington Ave.\nEscondido, CA 92025"
-    po_number = snap.get("quickbooks_number") or snap["number"]
+    po_number = snap["number"]
+    qb_number = snap.get("quickbooks_number")
     story = [text("Priority Door Systems", bold=True, size=19),
              text(company_address+"\n760-233-5037  ·  www.prioritydoors.com"), Spacer(1,16),
              text("PURCHASE ORDER", bold=True, size=20, color=accent),
-             text(("Doorks ref. " if snap.get("desktop_number_pending") else "") + po_number, bold=True, size=14)]
+             text(po_number, bold=True, size=14)]
     for title, value in (("Order date",snap.get("date")),("Prepared by",extra.get("prepared_by")),
-                         ("Doorks reference",snap["number"] if snap.get("quickbooks_number") and po_number!=snap["number"] else None)):
+                         ("QuickBooks reference",qb_number if qb_number != po_number else None)):
         if value:
             story.append(text(f"{title}   {value}"))
     ship = snap.get("ship_to") or "Priority Door Systems\n"+company_address

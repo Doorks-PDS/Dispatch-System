@@ -70,6 +70,12 @@
 .day-mail .day-mail-earlier summary{font-size:12px;font-weight:500;color:#485f55}
 .day-mail .day-mail-earlier .day-mail-card{border-top:1px solid #e2eae6;padding:8px 2px}
 .day-mail button:hover{background:#edf5f0}
+.day-mail-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
+.day-mail .day-mail-check{display:grid;place-items:center;margin:5px 5px 0 0;padding:0;width:36px;height:36px;border:1px solid #bdd6c7;border-radius:50%;background:#edf7f0;color:#185e3e;font-size:19px;font-weight:700}
+.day-mail .day-mail-check:is(:hover,:focus-visible){color:white;background:#176148;border-color:#176148}
+.day-mail .day-mail-check:disabled{opacity:.55;cursor:progress}
+.day-mail-earlier .day-mail-check{margin-right:0}
+@media(max-width:767px){.day-mail .day-mail-check{width:44px;height:44px}}
 @media(min-width:768px) and (max-width:1099px){
  .pds-office-month:has(.reading-mail){grid-template-columns:minmax(0,1fr) clamp(208px,26vw,270px)}
 }

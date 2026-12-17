@@ -10,12 +10,13 @@ function setup() {
   }
   class Field extends EventTarget {
     constructor(value='') { super(); this.value=value; this.options=[]; this.style={}; this.isConnected=true; }
-    add(option) { this.options.push(option); }
+    add(option) { this.options.push(option); option.remove=()=>{this.options=this.options.filter(o=>o!==option);}; }
+    append(button) { this.button=button;button.remove=()=>{delete this.button;}; }
     enter(value,event='input') { this.value=value; this.dispatchEvent(new Event(event)); }
   }
   let next=0;
   const timers=new Map();
-  const ctx={Option,window:{},Intl,Date,setTimeout(fn){timers.set(++next,fn);return next;},clearTimeout(id){timers.delete(id);}};
+  const ctx={Option,window:{},document:{createElement:()=>new Field()},Event,Intl,Date,setTimeout(fn){timers.set(++next,fn);return next;},clearTimeout(id){timers.delete(id);}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/pds_estimate_defaults.js'),'utf8'),ctx);
   function tick() {
     const jobs=[...timers.values()];timers.clear();
@@ -130,4 +131,40 @@ test('an unconfirmed billing address never triggers lookup until a service site 
   await tick();
   assert.deepEqual(addresses,['450 N St, Sacramento, CA 95814']);
   assert.equal(dom.taxRateSelect.value,'__cdtfa__');
+});
+
+test('prior invoice rate requires a deliberate choice and cannot follow a different customer',async()=>{
+  const {fn,Field,tick}=setup();
+  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date());
+  const dom={address:new Field('450 N St, Sacramento, CA 95814'),date:new Field(day),customer:new Field('original'),
+    taxRateSelect:new Field(),taxRateCustom:new Field(),taxRateHint:new Field()};
+  const calls=[];
+  const api=async (url,params)=>{
+    calls.push(JSON.parse(params.body).customer_id);
+    return {previous:{date:'2026-01-02',percent:8.125}};
+  };
+  let changes=0;
+  dom.taxRateSelect.addEventListener('change',()=>{changes++;});
+  fn.addressTax(dom,api,value=>{dom.taxRateSelect.value=value;},()=>{},false,()=>true,()=>dom.customer.value);
+  await tick();
+  assert.equal(dom.taxRateSelect.value,'');
+  assert.equal(changes,0);
+  const previous=dom.taxRateHint.button;
+  assert.equal(previous.textContent,'Use 8.125%');
+  previous.onclick();
+  assert.equal(changes,1);
+  assert.equal(dom.taxRateSelect.value,'__prior_site__');
+  assert.equal(dom.taxRateSelect.options.at(-1).dataset.rate,'8.125');
+  assert.ok(!dom.taxRateHint.button);
+  dom.customer.enter('replacement');
+  previous.onclick();
+  assert.equal(dom.taxRateSelect.value,'');
+  assert.equal(dom.taxRateSelect.options.length,1);
+  await tick();
+  assert.deepEqual(calls,['original','replacement']);
+  const replacement=dom.taxRateHint.button;
+  dom.taxRateSelect.enter('7.75','change');
+  replacement.onclick();
+  assert.equal(dom.taxRateSelect.value,'7.75');
+  assert.ok(!dom.taxRateHint.button);
 });

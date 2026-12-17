@@ -1,0 +1,682 @@
+diff --git a/static/app.js b/static/app.js
+index 801..802
+--- a/static/app.js
++++ b/static/app.js
+@@ -477,4 +477,5 @@
+       const kind=String(proposal.document_kind||'');
+       const number=String(proposal.number||'');
++      const accounting=accountingFeedback(kind,number);
+       if(!['estimate','invoice'].includes(kind)||!/^(RE|JS)[0-9]{5,}$/.test(number))return;
+       const card=document.createElement('section');card.style.cssText='border:1px solid #cbd5e1;border-radius:10px;padding:12px;display:grid;gap:8px';
+@@ -498,5 +499,5 @@
+             if(approve&&!messageReady)return;
+             if(document.body.dataset.platform!=='pds'){status.textContent='Workspace changed; refresh approvals.';return;}
+-            if(approve&&!window.confirm('Send this reviewed PDS '+kind+' '+number+' email and saved PDF to '+(proposal.to_recipients||[proposal.to||'']).join('; ')+(proposal.cc_recipients?.length?'\nCC: '+proposal.cc_recipients.join('; '):'')+'?'))return;
++            if(approve&&!window.confirm('Send this reviewed PDS '+kind+' '+number+' email and saved PDF to '+(proposal.to_recipients||[proposal.to||'']).join('; ')+(proposal.cc_recipients?.length?'\nCC: '+proposal.cc_recipients.join('; '):'')+'?'+(accounting?'\n\n'+accounting.notice:'')))return;
+             for(const b of buttons.querySelectorAll('button'))b.disabled=true;
+             try{
+@@ -507,4 +508,5 @@
+                 'Rejected. No email sent.':'Send not confirmed ('+String(result.state||'unknown')+'). Check delivery history before retrying.';
+               add('Moses',status.textContent);
++              if(result.sent===true)accounting?.show(status,result);
+             }catch(e){status.textContent='No email confirmed: '+e.message+'. Inspect the saved approval before retrying.';}
+           };
+@@ -5139,5 +5141,5 @@
+     };
+     if(activePlatform==='pds'){
+-      if(kind==='customer')fields.customer.push(['billing_address','Billing address'],['invoice_email','Billing email'],['notes','Notes']);
++      if(kind==='customer')fields.customer.push(['cell_phone','Cell phone'],['billing_address','Billing address'],['invoice_email','Billing email'],['notes','Notes']);
+       if(kind==='contact')fields.contact.push(['title','Title'],['cell_phone','Cell phone'],['notes','Notes']);
+     }
+@@ -5727,10 +5729,31 @@
+   }
+ 
++  function invoiceRecovery(number,refresh){
++    const scope=window.MosesOffice613?.scopeToken();
++    const current=()=>activePlatform==='pds' && currentUser?.role==='office_admin' && scope===window.MosesOffice613?.scopeToken();
++    if(!current() || !/^JS\d+$/i.test(number) || !window.pdsInvoiceRecovery)return null;
++    return reason=>window.pdsInvoiceRecovery({number,request:fetchJSON,refresh,current,reason});
++  }
++
++  function addInvoiceRecovery(host,number,refresh){
++    const open=invoiceRecovery(number,refresh);
++    if(!open)return;
++    const button=document.createElement('button');
++    button.type='button';button.className='btn';button.textContent='Fix QuickBooks link';
++    button.onclick=()=>open();host.append(button);
++  }
++
+   async function deletePdsInvoice(filename,number,party,button,refresh,displayedAt){
+     if(!confirm('Delete '+number+(party?' for '+party:'')+' from Doorks and its QuickBooks queue? Any transaction already in QuickBooks Desktop must be handled there.'))return;
++    const recover=invoiceRecovery(number,refresh);
+     button.disabled=true;
+-    try{await apiDeleteDocument(filename,displayedAt);await refresh();}
+-    catch(error){alert(error.message || String(error));}
+-    finally{button.disabled=false;}
++    try{
++      await apiDeleteDocument(filename,displayedAt);
++      try{await refresh();}catch{alert('Invoice removed. Reopen the list to refresh it.');}
++    }catch(error){
++      const message=error.message || String(error);
++      if(recover && /QuickBooks|number check|posting activity/i.test(message))await recover(message);
++      else alert(message);
++    }finally{button.disabled=false;}
+   }
+ 
+@@ -6607,68 +6630,46 @@
+   }
+ 
+-  function pickContactPhone(contact) {
+-    return contact?.phone_number || contact?.cell_phone || "";
+-  }
+-
+-  function companyMatches(contactCompany, selectedCompany) {
+-    const a = normalizeText(contactCompany);
+-    const b = normalizeText(selectedCompany);
+-    if (!a || !b) return false;
+-    return a === b || a.includes(b) || b.includes(a);
+-  }
+-
+-  function findMatchingContact(contacts, name, companyName = "") {
+-    const n = normalizeText(name);
+-    if (!n) return null;
+-    const company = normalizeText(companyName);
+-    const byName = contacts.filter(c => {
+-      const cn = normalizeText(c.name);
+-      return cn === n || cn.includes(n) || n.includes(cn);
+-    });
+-    if (!byName.length) return null;
+-    return byName.find(c => company && companyMatches(c.company_name, company)) || byName[0] || null;
+-  }
+-
+-  function wireContactAutofill({ contacts, contactInput, phoneInput, emailInput, customerInput, contactListId }) {
+-    if (!contactInput) return;
+-    const source = Array.isArray(contacts) ? contacts : [];
+-    const dl = contactListId ? document.getElementById(contactListId) : null;
+-
+-    const filteredContacts = () => {
+-      const company = normalizeText(customerInput ? customerInput.value : "");
+-      return company ? source.filter(c => companyMatches(c.company_name, company)) : source;
+-    };
+-
+-    const renderOptions = () => {
+-      if (!dl) return;
+-      dl.innerHTML = "";
+-      filteredContacts().forEach(c => {
+-        const o = document.createElement("option");
+-        o.value = c.name || "";
+-        o.label = c.company_name ? `${c.name || ""}  -  ${c.company_name}` : (c.name || "");
+-        dl.appendChild(o);
+-      });
+-    };
+-
+-    const applyFromContact = (force = false) => {
+-      const match = findMatchingContact(filteredContacts(), contactInput.value, customerInput ? customerInput.value : "");
+-      if (!match) return;
+-      if (phoneInput && (force || !String(phoneInput.value || "").trim())) phoneInput.value = pickContactPhone(match) || "";
+-      if (emailInput && (force || !String(emailInput.value || "").trim())) emailInput.value = match.email || "";
+-      if (customerInput && !customerInput.value.trim() && match.company_name) customerInput.value = match.company_name;
+-    };
+-
+-    const onCustomerChange = () => {
+-      renderOptions();
+-      const match = findMatchingContact(filteredContacts(), contactInput.value, customerInput ? customerInput.value : "");
+-      if (match) {
+-        applyFromContact(true);
+-      }
+-      // Preserve manually entered contact/phone/email if this is not a saved CRM contact.
+-    };
+-
+-    renderOptions();
+-    ["change", "blur"].forEach(evt => contactInput.addEventListener(evt, () => applyFromContact(true)));
+-    if (customerInput) ["change", "blur", "input"].forEach(evt => customerInput.addEventListener(evt, onCustomerChange));
++  function dispatchDirectoryMatch(customers,contacts,customer,contact){
++    const company=normalizeText(customer), name=normalizeText(contact);
++    const accounts=customers.filter(c=>company && normalizeText(c.company_name)===company);
++    if(accounts.length>1)return null;
++    if(!name){
++      const customer=accounts[0];
++      return activePlatform==='pds' && customer ? {phone_number:customer.phone_number,cell_phone:customer.cell_phone} : null;
++    }
++    const matches=contacts.filter(c=>normalizeText(c.name)===name && (!company ||
++      (accounts[0]?.id && c.customer_id ? c.customer_id===accounts[0].id : normalizeText(c.company_name)===company)));
++    return matches.length===1?matches[0]:null;
++  }
++
++  function fillDispatchPhones(match,phone,cell,email,{force=false}={}){
++    const values=[[phone,match?.phone_number || match?.phone || (!cell && match?.cell_phone)],
++      [cell,match?.cell_phone],[email,match?.email]];
++    for(const [input,value] of values){
++      if(!input || (!force && (input===document.activeElement ||
++        (input.value && input.value!==input.dataset.directoryValue))))continue;
++      input.value=value || '';
++      input.dataset.directoryValue=input.value;
++    }
++  }
++
++  function renderDispatchPhones(fields,job){
++    if(activePlatform!=='pds' || !window.PdsMosesCards?.phoneLinks)return;
++    const host=[...fields.children].find(c=>c.dataset.dispatchPhones ||
++      c.querySelector('.label')?.textContent.trim()==='Phone');
++    if(!host)return;
++    host.dataset.dispatchPhones='true';
++    const links=window.PdsMosesCards.phoneLinks(job);
++    const box=host.querySelector('.field');
++    host.hidden=!links.length;
++    host.querySelector('.label').textContent=links.length===2?'Call':(links[0]?.[0] || 'Phone');
++    box.replaceChildren();
++    box.style.cssText='display:flex;gap:.5rem 1.2rem;flex-wrap:wrap;align-items:center';
++    for(const [label,link] of links){
++      const line=document.createElement('span');
++      if(links.length>1)line.append(label+' ');
++      line.append(link);
++      box.append(line);
++    }
+   }
+ 
+@@ -7854,7 +7855,9 @@
+     button.disabled = true;
+     try {
+-      const sent=await window.PDSPOEmailReview({record:po,base,request:fetchJSON,current:stillOpen});
++      const accounting=platform==='pds'?accountingFeedback('supplier_po',po.po_number):null;
++      const sent=await window.PDSPOEmailReview({record:po,base,request:fetchJSON,current:stillOpen,accounting});
+       if(sent && stillOpen() && platform==='pds' && po.job_id){
+-        await refreshOpenDocumentTickets(po.job_id);
++        try{await refreshOpenDocumentTickets(po.job_id);}
++        catch{showDoorksToast('Email accepted. Reopen the job to refresh the order.');}
+       }
+     } catch (error) {
+@@ -8957,4 +8960,5 @@
+     // Show editable reference values immediately, including before optional
+     // shared-ticket rendering resolves. No additional Edit button is needed.
++    renderDispatchPhones(fields,job);
+     attachInlineJobReferences(fields, job, ctx);
+     doorksLoadSharedTicket().then(shared => {
+@@ -8966,4 +8970,5 @@
+           'Sent Estimate #','Quote Assigned To','Invoice Assigned To','Invoice #'
+         ] });
++        renderDispatchPhones(fields,job);
+         attachInlineJobReferences(fields, job, ctx);
+       }
+@@ -9289,5 +9294,5 @@
+       if(!knownNotifyEmails.length)recipientEmail.add(new Option('Add an email to the saved job first',''));
+       else for(const address of knownNotifyEmails)recipientEmail.add(new Option(address,address));
+-      const recipientPhone=makeNotifyField('Customer phone',document.createElement('input'));recipientPhone.type='tel';recipientPhone.value=String(job.contact_phone||job.phone||job.customer_phone||'');
++      const recipientPhone=makeNotifyField('Customer phone',document.createElement('input'));recipientPhone.type='tel';recipientPhone.value=String(job.cell_phone||job.contact_phone||job.phone||job.customer_phone||'');
+       const subject=makeNotifyField('Subject',document.createElement('input'),true);subject.maxLength=140;
+       const message=makeNotifyField('Message',document.createElement('textarea'),true);message.rows=4;message.maxLength=1600;
+@@ -9471,4 +9476,5 @@
+         else value.textContent=changes[key];
+       }
++      if('phone' in changes || 'cell_phone' in changes || 'contact' in changes)renderDispatchPhones(fields,job);
+     });
+ 
+@@ -9547,9 +9553,11 @@
+       row2.className = "grid2";
+       row2.innerHTML = `
+-        <div><div class="label">Phone</div><input class="input" id="ej_phone" /></div>
++        <div><label class="label" for="ej_phone">Phone</label><input class="input" type="tel" id="ej_phone" /></div>
++        ${activePlatform==='pds'?'<div><label class="label" for="ej_cell_phone">Cell phone</label><input class="input" type="tel" id="ej_cell_phone" /></div>':''}
+         <div><div class="label">Site contact email</div><input class="input" id="ej_email" /></div>
+         ${activePlatform==='pds' && ['office','office_admin'].includes(currentUser?.role) ? '<label>Site invoice email (optional)<input class="input" id="ej_billing_email" placeholder="Defaults to customer billing"></label>' : ''}
+       `;
+-      row2.querySelector("#ej_phone").value = job.phone || "";
++      row2.querySelector("#ej_phone").value = job.phone || job.contact_phone || "";
++      if(row2.querySelector('#ej_cell_phone'))row2.querySelector('#ej_cell_phone').value=job.cell_phone || '';
+       row2.querySelector("#ej_email").value = job.email || "";
+       if(row2.querySelector("#ej_billing_email"))row2.querySelector("#ej_billing_email").value=job.invoice_email || "";
+@@ -9696,46 +9704,33 @@
+         editContactList.innerHTML = editLiveContacts.map(c => `<option value="${escapeHtml(c.name || "")}" label="${escapeHtml(c.company_name ? `${c.name || ""}  -  ${c.company_name}` : (c.name || ""))}"></option>`).join("");
+       };
+-      const refreshEditContacts = async (forceClear = false) => {
+-        const company = editCustomerInput.value.trim();
+-        const loaded = await apiListContacts(company ? { company_name: company } : {}).catch(() => contacts);
+-        editLiveContacts = Array.isArray(loaded) ? loaded.filter(c => {
+-          const cc = normalizeText(c.company_name || "");
+-          const selected = normalizeText(company);
+-          return selected ? (cc && cc === selected) : true;
+-        }) : [];
+-        renderEditContacts();
+-        const exact = editLiveContacts.find(c => normalizeText(c.name) === normalizeText(editContactInput.value));
+-        if (exact) {
+-          if (!String(editPhoneInput.value || "").trim()) editPhoneInput.value = pickContactPhone(exact) || "";
+-          if (!String(editEmailInput.value || "").trim()) editEmailInput.value = exact.email || "";
+-        }
+-        // Preserve manually entered contact/phone/email if this is not a saved CRM contact.
+-      };
+-      wireContactAutofill({
+-        contacts: editLiveContacts,
+-        customerInput: editCustomerInput,
+-        contactInput: editContactInput,
+-        phoneInput: editPhoneInput,
+-        emailInput: editEmailInput,
+-        contactListId,
+-      });
+-      ["change", "blur"].forEach(evt => editCustomerInput.addEventListener(evt, () => refreshEditContacts(true)));
+-      if(activePlatform==='pds'){
+-        let previousCompany=editCustomerInput.value.trim();
+-        editCustomerInput.addEventListener('change',()=>{
+-          if(normalizeText(previousCompany)===normalizeText(editCustomerInput.value))return;
+-          previousCompany=editCustomerInput.value.trim();
++      const editCellInput=row2.querySelector('#ej_cell_phone');
++      for(const input of [editPhoneInput,editCellInput,editEmailInput]){
++        if(input)input.dataset.directoryValue=input.value;
++      }
++      const identity=()=>[normalizeText(editCustomerInput.value),normalizeText(editContactInput.value)].join('\n');
++      let previousIdentity=identity(), previousCompany=normalizeText(editCustomerInput.value);
++      function refreshEditContacts(){
++        const company=normalizeText(editCustomerInput.value);
++        if(activePlatform==='pds' && company!==previousCompany){
++          previousCompany=company;
+           for(const [field,original] of [[editContactInput,job.contact],[callerInput,job.caller_name||job.contact],
+-            [editPhoneInput,job.phone],[editEmailInput,job.email],[row2.querySelector('#ej_billing_email'),job.invoice_email]]){
++            [row2.querySelector('#ej_billing_email'),job.invoice_email]]){
+             if(field && field.value.trim()===String(original||'').trim())field.value='';
+           }
+-        });
+-      }
+-      let editContactTimer = null;
+-      editCustomerInput.addEventListener("input", () => {
+-        clearTimeout(editContactTimer);
+-        editContactTimer = setTimeout(() => refreshEditContacts(false), 150);
+-      });
+-      refreshEditContacts(false);
++        }
++        editLiveContacts=contacts.filter(c=>!company || normalizeText(c.company_name)===company);
++        renderEditContacts();
++        if(previousIdentity===identity())return;
++        const match=dispatchDirectoryMatch(customers,contacts,company,editContactInput.value);
++        if(!company && match?.company_name)editCustomerInput.value=match.company_name;
++        previousIdentity=identity();
++        previousCompany=normalizeText(editCustomerInput.value);
++        fillDispatchPhones(match,editPhoneInput,editCellInput,editEmailInput);
++      }
++      for(const field of [editContactInput,editCustomerInput]){
++        field.addEventListener('change',refreshEditContacts);
++        field.addEventListener('blur',refreshEditContacts);
++      }
++      refreshEditContacts();
+       card.appendChild(row0);
+       card.appendChild(rowJob);
+@@ -9758,6 +9753,12 @@
+       });
+       addWrap.querySelector("#ej_add_contact").onclick=()=>ticketDirectoryAdd('contact',{
+-        company_name:editCustomerInput.value,phone_number:row2.querySelector('#ej_phone').value,email:row2.querySelector('#ej_email').value
+-      },item=>{contacts.push(item);editLiveContacts.push(item);renderEditContacts();editContactInput.value=item.name;editPhoneInput.value=pickContactPhone(item)||'';editEmailInput.value=item.email||'';});
++        company_name:editCustomerInput.value,phone_number:editPhoneInput.value,cell_phone:editCellInput?.value,email:editEmailInput.value
++      },item=>{
++        if(!contacts.some(c=>c.id===item.id))contacts.push(item);
++        editContactInput.value=item.name;
++        if(item.company_name)editCustomerInput.value=item.company_name;
++        refreshEditContacts();
++        fillDispatchPhones(item,editPhoneInput,editCellInput,editEmailInput,{force:true});
++      });
+ 
+       btnCancel.addEventListener("click", () => overlay.remove());
+@@ -9774,4 +9775,5 @@
+             contact: row1.querySelector("#ej_contact").value.trim(),
+             phone: row2.querySelector("#ej_phone").value.trim(),
++            ...(editCellInput?{cell_phone:editCellInput.value.trim()}:{}),
+             email: row2.querySelector("#ej_email").value.trim(),
+             ...(row2.querySelector("#ej_billing_email") ? {invoice_email:row2.querySelector("#ej_billing_email").value.trim()} : {}),
+@@ -10657,5 +10659,6 @@
+           ${activePlatform==='pds' && initialStatus!=='Sales Lead' ? `<label class="jl-different"><input type="checkbox" id="nj_different_caller" aria-controls="nj_caller_wrap" aria-expanded="false"> Different caller</label>
+             <div id="nj_caller_wrap" hidden><label class="label" for="nj_caller">Called in by</label><input class="input" id="nj_caller" maxlength="240" list="${contactListId}" placeholder="Caller name"></div>` : ''}</div>
+-          <div><div class="label">Phone</div><input class="input" id="nj_phone" placeholder="Phone" /></div>
++          <div><label class="label" for="nj_phone">Phone</label><input class="input" type="tel" id="nj_phone" placeholder="Phone" /></div>
++          ${activePlatform==='pds'?'<div><label class="label" for="nj_cell_phone">Cell phone</label><input class="input" type="tel" id="nj_cell_phone" placeholder="Cell phone" /></div>':''}
+         `;
+ 
+@@ -10736,4 +10739,5 @@
+         });
+         const newJobPhoneInput = row2.querySelector("#nj_phone");
++        const newJobCellInput = row2.querySelector("#nj_cell_phone");
+         const newJobEmailInput = row3.querySelector("#nj_email");
+         const newJobContactList = card.querySelector(`#${contactListId}`);
+@@ -10746,13 +10750,6 @@
+         function fillDispatchContact(){
+           const company=normalizeText(newJobCustomerInput.value),name=normalizeText(newJobContactInput.value);
+-          const matches=contacts.filter(c=>name && normalizeText(c.name)===name && (!company || normalizeText(c.company_name)===company));
+-          const match=matches.length===1?matches[0]:null;
+-          for(const [input,value] of [[newJobPhoneInput,match && pickContactPhone(match)],[newJobEmailInput,match?.email]]){
+-            if(input!==document.activeElement && (!input.value || input.value===input.dataset.directoryValue)){
+-              const next=value||'';
+-              if(input.value!==next)input.value=next;
+-              input.dataset.directoryValue=next;
+-            }
+-          }
++          const match=dispatchDirectoryMatch(customers,contacts,company,name);
++          fillDispatchPhones(match,newJobPhoneInput,newJobCellInput,newJobEmailInput);
+           if(!company && match?.company_name){
+             newJobCustomerInput.value=match.company_name;newJobCustomerInput.dispatchEvent(new Event('change',{bubbles:true}));
+@@ -10888,5 +10885,5 @@
+             if(po&&customerReference&&!po.value.trim()){po.value=customerReference;po.dispatchEvent(new Event('input',{bubbles:true}));}
+             const internalNumber=card.querySelector('#nj_job_number');
+-            const mapping={contact:'#nj_contact',phone:'#nj_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',...(activePlatform==='pds'?{}:{date:'#nj_date'})};
++            const mapping={contact:'#nj_contact',phone:'#nj_phone',cell_phone:'#nj_cell_phone',email:'#nj_email',estimate_number:'#nj_est',invoice_number:'#nj_inv',office_notes:'#nj_office_notes',...(activePlatform==='pds'?{}:{date:'#nj_date'})};
+             let filled=0;
+             const dateField=card.querySelector('#nj_date');
+@@ -10973,5 +10970,5 @@
+         if(addContactBtn)addContactBtn.onclick=()=>ticketDirectoryAdd('contact',{
+           name:newJobContactInput.value,company_name:newJobCustomerInput.value,
+-          phone_number:newJobPhoneInput.value,email:newJobEmailInput.value
++          phone_number:newJobPhoneInput.value,cell_phone:newJobCellInput?.value,email:newJobEmailInput.value
+         },item=>{
+           if(item.customer_record){
+@@ -10982,5 +10979,5 @@
+           if(!liveContacts.some(c=>c.id===item.id))liveContacts.push(item);
+           renderNewJobContacts();newJobContactInput.value=item.name;
+-          newJobPhoneInput.value=pickContactPhone(item)||'';newJobEmailInput.value=item.email||'';
++          fillDispatchPhones(item,newJobPhoneInput,newJobCellInput,newJobEmailInput,{force:true});
+         });
+ 
+@@ -11064,4 +11061,5 @@
+               contact: row2.querySelector("#nj_contact").value.trim(),
+               phone: row2.querySelector("#nj_phone").value.trim(),
++              ...(newJobCellInput?{cell_phone:newJobCellInput.value.trim()}:{}),
+               email: row3.querySelector("#nj_email").value.trim(),
+               ...(row3.querySelector("#nj_billing_email")?.value.trim() ? {invoice_email:row3.querySelector("#nj_billing_email").value.trim()} : {}),
+@@ -14439,57 +14437,88 @@
+     });
+   }
++  function accountingFeedback(kind,number){
++    const scope=window.MosesOffice613?.scopeToken();
++    return window.pdsQuickBooksFeedback?.({kind,number,review:offerSavedHandoff,
++      current:()=>activePlatform==='pds' && currentUser?.role==='office_admin' && scope===window.MosesOffice613?.scopeToken()});
++  }
+   function offerSavedHandoff(kind,number){
+-    if(activePlatform!=='pds' || currentUser?.role!=='office_admin' || !number || !['invoice','supplier_po'].includes(kind))return;
++    const active=()=>activePlatform==='pds' && currentUser?.role==='office_admin';
++    if(!active() || !number || !['invoice','supplier_po'].includes(kind))return;
+     openDrawer(number+' · QuickBooks',host=>{
++      const invoice=kind==='invoice',list=invoice?'invoices':'purchase-orders';
+       const title=document.createElement('p');
+-      title.textContent='Checking saved QuickBooks matches…';
+-      const start=document.createElement('button');start.type='button';start.className='btn';start.textContent='Review QuickBooks matches';
+-      host.append(title,start);
+-      const attempted=new Set();
+-      async function review(){
++      title.setAttribute('role','status');
++      const start=document.createElement('button');start.type='button';start.className='btn';start.textContent='Check QuickBooks status';
++      const post=(path,data)=>fetchJSON('/pds-quickbooks/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
++      function settled(status){
++        if(!['queued','issued','linked'].includes(status?.state))return false;
++        const waiting=status.waiting_items||[];
++        title.textContent=status.state==='queued'?'Queued for Web Connector.'+
++          (waiting.length?' Waiting for item confirmation · '+waiting.join(', '):' Doorks will save the confirmed QuickBooks number.'):
++          status.message || 'Awaiting the QuickBooks receipt.';
++        host.replaceChildren(title);
++        return true;
++      }
++      async function queueReady(company_scope,fingerprint){
++        if(!active() || !host.isConnected)return;
++        title.textContent='Checking QuickBooks items and saved settings…';
++        const status=await post('desktop/posting/'+kind+'/'+encodeURIComponent(number)+'/queue-ready',{company_scope,fingerprint});
++        if(!settled(status))await review(status.message);
++      }
++      async function review(reason=''){
+         start.disabled=true;
++        title.textContent='Checking saved QuickBooks matches…';host.replaceChildren(title);
+         try{
+-          const invoice=kind==='invoice',list=invoice?'invoices':'purchase-orders';
+           const [state,result]=await Promise.all([fetchJSON('/pds-quickbooks/status'),fetchJSON('/pds-quickbooks/'+list)]);
+-          if(!host.isConnected || currentUser?.role!=='office_admin' || activePlatform!=='pds')return;
++          if(!host.isConnected || !active())return;
+           const row=result[invoice?'invoices':'purchase_orders'].find(r=>r.number===number);
+           const desktop=state.desktop;
+-          if(!row || !desktop?.verified_at){title.textContent='Saved for office review. Connect QuickBooks Desktop to continue.';return;}
++          if(!row || !desktop?.verified_at || desktop.setup_issue){title.textContent='Saved for office review. Connect QuickBooks Desktop to continue.';return;}
+           const key=kind+':'+number,receipt=desktop.postings?.[key];
+-          if(row.quickbooks_revision_changed){title.textContent='The posted document changed. Review its QuickBooks reference in Activity.';return;}
+-          if(row.quickbooks_number || ['queued','issued'].includes(receipt?.state)){host.replaceChildren(document.createTextNode(row.quickbooks_number?'Linked to QuickBooks #'+row.quickbooks_number:receipt.state==='issued'?'Awaiting the QuickBooks receipt.':'Queued for Web Connector.'));return;}
+-          host.replaceChildren(title);
+-          const pickerHost=document.createElement('div');host.append(pickerHost);
+-          const tools=window.pdsDesktopMatches(pickerHost,fetchJSON,review,true);tools.update(desktop);pickerHost.hidden=true;
++          if(row.quickbooks_revision_changed || row.handoff_status==='changed_since_preparation'){
++            title.textContent='This document changed. Check its earlier QuickBooks activity before queueing.';return;
++          }
++          if(row.quickbooks_number){title.textContent='Linked to QuickBooks #'+row.quickbooks_number;return;}
++          if(settled(receipt))return;
++          if(!receipt && desktop.number_checks?.[key]){
++            title.textContent='Check the existing QuickBooks number request in Activity.';return;
++          }
+           if(row.handoff_status!=='prepared_for_review'){
+             if(!row.ready && !row.can_prepare_without_email){title.textContent=(row.needs_review||[]).join(' · ')||'Review this document in QuickBooks Activity.';return;}
+-            const prep=document.createElement('button');prep.className='btn';
+-            prep.textContent=row.ready?'Prepare saved document':invoice?'Confirm ready without email':'Confirm order placed with supplier';
++            const prep=document.createElement('button');prep.type='button';prep.className='btn btn-orange';
++            title.textContent='Saved in Doorks. Confirm to queue with verified matches. If anything is missing, you can resolve it here.';
++            prep.textContent=row.ready?'Queue with verified matches':invoice?'Confirm ready without email':'Confirm order placed with supplier';
+             prep.onclick=async()=>{
++              if(!active() || !host.isConnected || prep.disabled)return;
+               prep.disabled=true;
+               try{
+-                const manual=!row.ready;
+-                const response=await fetchJSON('/pds-quickbooks/prepare-batch',{method:'POST',headers:{'Content-Type':'application/json'},
+-                  body:JSON.stringify({confirm:true,company_scope:desktop.company_scope,documents:[{kind,number,without_email:manual,fingerprint:manual&&invoice?row.document_version:row.fingerprint}]})});
++                const manual=!row.ready,fingerprint=manual&&invoice?row.document_version:row.fingerprint;
++                const response=await post('prepare-batch',{confirm:true,company_scope:desktop.company_scope,documents:[{kind,number,without_email:manual,fingerprint}]});
+                 const outcome=response.documents[0].result;
+                 if(!['Prepared','Already prepared'].includes(outcome))throw Error(outcome);
+-                await review();
+-              }catch(e){title.textContent=e.message;prep.disabled=false;}
++                await queueReady(desktop.company_scope,fingerprint);
++              }catch(e){title.textContent='Saved in Doorks. '+e.message;host.replaceChildren(title,start);}
+             };
+             host.append(prep);
+-            if(row.ready && !attempted.has(row.fingerprint)){
+-              attempted.add(row.fingerprint);prep.click();
+-            }
+             return;
+           }
++          const pickerHost=document.createElement('div');host.append(pickerHost);
++          const linked=async()=>{
++            if(!pickerHost.isConnected || !active())return;
++            try{await queueReady(desktop.company_scope,row.fingerprint);}
++            catch(e){title.textContent='Account linked. Check queue status. '+e.message;host.replaceChildren(title,start);}
++          };
++          const tools=window.pdsDesktopMatches(pickerHost,fetchJSON,()=>review(),true,receipt?null:linked);
++          tools.update(desktop);pickerHost.hidden=true;
+           if(!row.matched_account){
+-            pickerHost.hidden=false;tools.open(invoice?'customers':'suppliers',invoice?row.customer:row.vendor,row.local_account_id);return;
++            title.textContent=(invoice?'Match customer':'Match supplier')+(receipt?'':' · Doorks will queue this document once every match is verified.');
++            pickerHost.hidden=false;await tools.open(invoice?'customers':'suppliers',invoice?row.customer:row.vendor,row.local_account_id);return;
+           }
+-          title.textContent='Matched to '+row.matched_account;
+-          tools.postingControls(host,row,kind,receipt,null,review,desktop.company_scope);
+-        }catch(e){title.textContent='Document saved. '+e.message;host.append(start);start.hidden=false;}
++          title.textContent='Account matched · '+row.matched_account+(reason?' · '+reason:'');
++          tools.postingControls(host,row,kind,receipt,null,()=>review(),desktop.company_scope);
++        }catch(e){title.textContent='Document saved. '+e.message;host.replaceChildren(title,start);}
+         finally{start.disabled=false;}
+       }
+-      start.onclick=review;start.hidden=true;review();
++      start.onclick=()=>review();review();
+     },{stack:true});
+   }
+@@ -14819,4 +14848,5 @@
+       const other=node('details','qbh-record-other'),more=node('summary','','More actions');
+       other.append(more);
++      if(kind==='invoice')addInvoiceRecovery(other,row.number,afterAction);
+       if(kind==='invoice' && !activity && !row.quickbooks_number){
+         const remove=node('button','btn','Delete from Doorks');
+@@ -14977,5 +15007,7 @@
+         heading.append(left,node('span','qbh-number-saved',info.verified_reference_count+' QB references verified'));
+         if(isDesktop){
+-          card.append(heading,node('span','',info.kind==='estimate'?'Doorks RE number':'QuickBooks assigns the number. Confirm it on the prepared handoff.'));
++          const note=info.kind==='supplier_po'?'Supplier emails and PDFs keep the Doorks PO number. QuickBooks adds a separate reference.':
++            info.kind==='estimate'?'Doorks RE number':'QuickBooks assigns the number. Confirm it on the prepared handoff.';
++          card.append(heading,node('span','',note));
+           host.append(card);return;
+         }
+@@ -17583,5 +17615,5 @@
+     function editCustomer(item,refresh=renderCustomersTab){
+       directoryEditor(item.id?'Edit customer · '+item.company_name:'Add customer',item,[
+-        ['company_name','Customer name'],['phone_number','Main phone'],['email','Main email'],
++        ['company_name','Customer name'],['phone_number','Main phone'],['cell_phone','Cell phone'],['email','Main email'],
+         ['address','Street address'],['city','City'],['state','State'],['zip_code','ZIP code'],
+         ['invoice_email','Invoice email (AP)'],['invoice_cc','Invoice CC (semicolon-separated)'],
+@@ -17634,5 +17666,5 @@
+         }
+         const account=document.createElement('div');host.append(account);
+-        const drawAccount=()=>{account.replaceChildren();profileFields(account,[['Main phone',customer.phone_number],['Main email',customer.email],['Invoice email (AP)',customer.invoice_email],
++        const drawAccount=()=>{account.replaceChildren();profileFields(account,[['Main phone',customer.phone_number],['Cell phone',customer.cell_phone],['Main email',customer.email],['Invoice email (AP)',customer.invoice_email],
+           ['Invoice CC',customer.invoice_cc],['Bill-to address',customer.billing_address],['Terms',customer.payment_terms],['Notes',customer.notes]]);};drawAccount();
+         const company=customer.company_name,owner={company_name:company,customer_id:customer.id};
+@@ -18485,6 +18517,6 @@
+       ['company_name','Company / Customer Name','text',true],['address','Street Address','text'],
+       ['city','City','text'],['state','State','text'],['zip_code','ZIP','text'],
+-      ['phone_number','Company Phone','text'],['email','Company Email','email'],['billing_address','Main billing address','text'],['payment_terms','Default payment terms (optional)','text'],
+-      ['contact_name','Primary Contact (optional)','text'],['contact_phone','Contact Phone','text'],
++      ['phone_number','Company Phone','text'],['cell_phone','Company Cell phone','tel'],['email','Company Email','email'],['billing_address','Main billing address','text'],['payment_terms','Default payment terms (optional)','text'],
++      ['contact_name','Primary Contact (optional)','text'],['contact_phone','Contact Phone','tel'],['contact_cell_phone','Contact Cell phone','tel'],
+       ['contact_email','Contact Email','email']
+     ],async data=>{
+@@ -18495,5 +18527,5 @@
+       const customer=await apiCreateCustomer(data);
+       if(data.contact_name){
+-        try{await apiCreateContact({name:data.contact_name,company_name:data.company_name,customer_id:customer.id||'',phone_number:data.contact_phone,email:data.contact_email});}
++        try{await apiCreateContact({name:data.contact_name,company_name:data.company_name,customer_id:customer.id||'',phone_number:data.contact_phone,cell_phone:data.contact_cell_phone,email:data.contact_email});}
+         catch(err){alert('Customer saved, but the contact was not saved: '+(err.message||err));}
+       }
+@@ -18791,5 +18823,7 @@
+     const close = document.createElement("button");
+     close.type = "button"; close.className = "btn"; close.textContent = "Close";
+-    close.onclick = () => {overlay.remove();options.afterClose?.();};
++    const accounting=accountingFeedback(kind,number);
++    let receiptShown=false;
++    close.onclick = () => {overlay.remove();if(!options.savedHandoff || !receiptShown)options.afterClose?.();};
+     const send = document.createElement("button");
+     send.type = "button"; send.className = "btn btn-orange";
+@@ -18804,5 +18838,7 @@
+     actions.className='mail-actions';
+     status.className='mail-status';
+-    actions.append(refreshHistory, printChoice, close, send);
++    const accountingNote=document.createElement('small');
++    accountingNote.style.flexBasis='100%';accountingNote.className='hint';accountingNote.hidden=true;
++    actions.append(accountingNote,refreshHistory,printChoice,close,send);
+     panel.append(heading, details, status, deliveryHistory, actions);
+     overlay.append(panel);
+@@ -18834,4 +18870,5 @@
+         lastAccepted = records.filter(item=>item.state==='sent').at(-1)?.id || '';
+         if(lastAccepted && maySend)send.textContent='Send again';
++        accountingNote.hidden=!accountingNote.textContent || !!lastAccepted;
+         held = records.some(item => ['sending','uncertain'].includes(item.state));
+         busy(uploading);
+@@ -18987,4 +19024,6 @@
+       printChoice.hidden=technicianReview;
+       const directAdminSend = !technicianReview && currentUser?.role === 'office_admin';
++      if(accounting && directAdminSend && preview.job_id && !options.poUpdate && !preview.quickbooks_number)
++        accountingNote.textContent=accounting.notice;
+       status.textContent = technicianReview
+         ? "Saved PDF verified. Submit for Office review; technicians cannot send customer documents."
+@@ -19057,4 +19096,5 @@
+             status.textContent = result.status_sync==='not_applicable' ? "Email accepted." : "Email accepted. " + (result.status_sync === "verified" ? "Job status: "+result.job_status+"." : "⚑ Check job status.");
+             await askDocumentFollowup(result,status);
++            if(accounting?.show(status,result,()=>overlay.remove()))receiptShown=true;
+             try{await refreshOpenDocumentTickets(doc.job_id||options.job?.id);}
+             catch{status.textContent+=' Reopen the job to refresh the ticket.';}
+@@ -19109,5 +19149,6 @@
+     const cards=document.createElement('div');cards.style.cssText='display:grid;gap:10px';
+     const refresh=document.createElement('button');refresh.className='btn';refresh.type='button';refresh.textContent='Refresh';
+-    sheet.append(top,hint,refresh,status,cards);shade.append(sheet);document.body.append(shade);
++    const lastDelivery=document.createElement('div');lastDelivery.hidden=true;
++    sheet.append(top,hint,refresh,status,lastDelivery,cards);shade.append(sheet);document.body.append(shade);
+     const buildButton=(label,fn,primary=false)=>{const b=document.createElement('button');b.type='button';b.className=primary?'btn btn-orange':'btn';b.textContent=label;b.onclick=fn;return b};
+     async function load(){
+@@ -19142,5 +19183,6 @@
+             const recipients=(item.to_recipients||[item.to]).join('; ');
+             const cc=(item.cc_recipients||[]).join('; ');
+-            if(!confirm('Send the saved PDF '+item.number+' via Resend to '+recipients+(cc?'\nCC: '+cc:'')+'?'))return;
++            const accounting=accountingFeedback(item.kind,item.number);
++            if(!confirm('Send the saved PDF '+item.number+' via Resend to '+recipients+(cc?'\nCC: '+cc:'')+'?'+(accounting?'\n\n'+accounting.notice:'')))return;
+             status.textContent='Submitting approved technician document to Resend…';
+             try{
+@@ -19150,5 +19192,11 @@
+                 ?'Resend accepted the email; inbox delivery is not yet confirmed.'
+                 :'Send outcome '+String(result.state||'unknown')+'. Review Resend before retrying.';
+-              if(result.state==='sent'){await askDocumentFollowup(result,status);await load();}
++              if(result.state==='sent'){
++                await askDocumentFollowup(result,status);
++                const accepted=document.createElement('p');accepted.textContent=item.number+' · '+status.textContent;
++                lastDelivery.replaceChildren(accepted);lastDelivery.hidden=false;
++                accounting?.show(accepted,result,()=>shade.remove());
++                await load();
++              }
+             }catch(e){status.textContent='Send not confirmed: '+(e.message||e)+' · Review Resend history before retrying.';}
+           },true);
+@@ -20123,5 +20171,5 @@
+       if(activePlatform==='pds') {
+         window.PdsEstimateDefaults.addressTax(dom,fetchJSON,setTaxRateValue,updateTotals,Boolean(getCurrentTaxRateValue()),
+-          ()=>!editDoc || !!editDoc.service_address || !!job?.address || siteConfirmed);
++          ()=>!editDoc || !!editDoc.service_address || !!job?.address || siteConfirmed,()=>account.id());
+       }
+       if(ctx.standaloneEstimate && !matchedCustomer && review.customers?.length){
+@@ -20491,5 +20539,5 @@
+       if(card.querySelector('#doc_print_saved').checked)savedDocumentPrint(saved)?.click();
+       const handoff=()=>offerSavedHandoff(docType,saved.number);
+-      if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:handoff,portalTab});
++      if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:handoff,savedHandoff:true,portalTab});
+       else handoff();
+       }
+@@ -21656,4 +21704,8 @@
+           else actions.append(open,emailBtn,edit);
+           const print=savedDocumentPrint(doc);if(print)actions.append(print);
++          if(type==='invoice'){
++            actions.style.flexWrap='wrap';
++            addInvoiceRecovery(actions,doc.number,()=>renderDocList(type));
++          }
+           if(doc.invoice_purpose==='materials_deposit')edit.remove();
+           addMaterialsInvoiceAction(actions,doc);
+@@ -22077,4 +22129,9 @@
+     let orders=[],suppliers=[],editing=null,viewing=null;
+     const form=q('upoForm');
++    const poAutomation=isPds?accountingFeedback('supplier_po'):null;
++    if(poAutomation){
++      const notice=document.createElement('p');notice.className='hint';notice.textContent=poAutomation.ordered;
++      q('upoSave').parentElement.before(notice);
++    }
+     let catalogPanel=null, estimatePicker=null, clearPartSearch=null, editorGeneration=0;
+     const grid=q('upoFields');
+@@ -22463,5 +22520,7 @@
+     const docHtml=item=>{const lines=parseLines(item),sub=lines.reduce((a,x)=>a+Number(x.quantity||0)*Number(x.rate||0),0),tax=Number(item.tax||0),shipping=Number(item.shipping||0),sum=sub+tax+shipping;
+       const vendorAddress=item.vendor_address||suppliers.find(x=>x.id===(item.supplier_id||item.vendor_id))?.address||'';
+-      const header=`<div style="display:flex;justify-content:space-between;gap:30px;align-items:flex-start"><div><h2 style="margin:0 0 8px">${esc(platform==='doorks'?(poDefaults.business_name||company):company)}</h2><div style="white-space:pre-line">${esc(address)}</div>${platform==='doorks'?`<div>${esc([poDefaults.business_phone,poDefaults.business_email,poDefaults.website].filter(Boolean).join(' · '))}</div>`:''}${isPds?'<div>760-233-5037 · www.prioritydoors.com</div>':''}</div><div style="text-align:right"><h1 style="margin:0 0 12px">Purchase Order</h1><b>Date:</b> ${esc(item.date||'')}<br><b>${item.desktop_number_pending?'Doorks ref.':'P.O. No.'}:</b> ${esc(item.quickbooks_number||item.po_number||'Draft')}<br><b>Created by:</b> ${esc(item.created_by||'Legacy / not recorded')}${isPds?'':'<br><b>Created:</b> '+esc(item.created_at||'—')}</div></div>`;
++      const qbReference=!isPds||!item.quickbooks_number||item.quickbooks_number===item.po_number?'':item.quickbooks_revision_changed?
++        '<br>Order changed. Review the QuickBooks link.':'<br><b>QuickBooks reference:</b> '+esc(item.quickbooks_number);
++      const header=`<div style="display:flex;justify-content:space-between;gap:30px;align-items:flex-start"><div><h2 style="margin:0 0 8px">${esc(platform==='doorks'?(poDefaults.business_name||company):company)}</h2><div style="white-space:pre-line">${esc(address)}</div>${platform==='doorks'?`<div>${esc([poDefaults.business_phone,poDefaults.business_email,poDefaults.website].filter(Boolean).join(' · '))}</div>`:''}${isPds?'<div>760-233-5037 · www.prioritydoors.com</div>':''}</div><div style="text-align:right"><h1 style="margin:0 0 12px">Purchase Order</h1><b>Date:</b> ${esc(item.date||'')}<br><b>P.O. No.:</b> ${esc(item.po_number||'Draft')}${qbReference}<br><b>Created by:</b> ${esc(item.created_by||'Legacy / not recorded')}${isPds?'':'<br><b>Created:</b> '+esc(item.created_at||'—')}</div></div>`;
+       const blocks=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:28px 0"><div style="border:1px solid #9ca3af;min-height:110px;padding:12px"><b>Vendor</b><hr>${esc(item.vendor||'')}<div style="white-space:pre-line">${esc(vendorAddress)}</div></div><div style="border:1px solid #9ca3af;min-height:110px;padding:12px"><b>Ship To</b><hr><div style="white-space:pre-line">${esc(item.ship_to||company+'\n'+address)}</div></div></div>`;
+       const refs=`<div style="display:flex;justify-content:flex-end;margin:10px 0 18px"><table style="border-collapse:collapse"><tr>${['Salesperson','Job Number','SRO #'].map(x=>'<th style="border:1px solid #9ca3af;padding:7px">'+x+'</th>').join('')}</tr><tr>${[item.salesperson,item.work_order_number||item.work_order,item.sro_number].map(x=>'<td style="border:1px solid #9ca3af;padding:7px">'+esc(x)+'</td>').join('')}</tr></table></div>`;
+@@ -22475,5 +22534,5 @@
+     const poEmailHistoryHost=document.createElement('div');
+     q('upoPreview').before(poEmailHistoryHost);
+-    const show=item=>{
++    const show=(item,receipt=null)=>{
+       catalogPanel?.close();viewing=item;q('upoEditor').hidden=true;q('upoDetails').hidden=false;
+       q('upoDetailsTitle').textContent=item.po_number||'Purchase Order';
+@@ -22507,5 +22566,5 @@
+             ticket?.refresh();
+             await reload();
+-            show(orders.find(x=>String(x.id)===String(item.id))||saved);
++            show(orders.find(x=>String(x.id)===String(item.id))||saved,response);
+           }catch(error){note.textContent='Not saved: '+(error.message||error);status.disabled=false;saveTracking.disabled=false;}
+         };
+@@ -22518,4 +22577,9 @@
+         const title=document.createElement('h4');title.textContent='Shipping & tracking';title.style.cssText='flex-basis:100%;margin:0';
+         poQuickStatus.append(title,field('Order Status',status),field('Tracking #',tracking),field('Expected Arrival',arrival),saveTracking,note,receiving);
++        if(poAutomation && ['Draft','Submitted'].includes(item.status)){
++          const notice=document.createElement('small');notice.className='hint';notice.textContent=poAutomation.ordered;
++          poQuickStatus.append(notice);
++        }
++        if(receipt?.quickbooks)accountingFeedback('supplier_po',item.po_number)?.show(title,receipt);
+       }
+       q('upoEdit').hidden=!canManagePO;
+@@ -22603,5 +22667,7 @@
+       if(mosesPurchaseDraft){try{await mosesPOFetch('/doorks-assistant/pds/document-drafts/'+encodeURIComponent(mosesPurchaseDraft.draft_id)+'/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:mosesPurchaseDraft.version,document_id:saved.id})});}catch(linkError){console.warn('PO saved; working draft linkage needs review',linkError);}mosesPurchaseDraft=null;}
+       if(ticket){ticket.refresh();if(!purchaseOrderBelongsToJob(saved,ticket.job)){ticket.close();return;}}
+-      await reload();if(platform==='sdc'&&sdcTicket?.reopen){await sdcTicket.reopen();return;}const found=orders.find(x=>x.id===saved.id)||saved;show(found);if(isPds)offerSavedHandoff('supplier_po',saved.po_number);
++      await reload();if(platform==='sdc'&&sdcTicket?.reopen){await sdcTicket.reopen();return;}const found=orders.find(x=>x.id===saved.id)||saved;
++      show(found,result);
++      if(isPds&&!result.quickbooks)offerSavedHandoff('supplier_po',saved.po_number);
+     }catch(e){msg.textContent=mosesSaveSubmitted?'Save outcome needs review: '+(e.message||e)+'. Check Saved Purchase Orders or Moses Saved work before retrying; this draft cannot issue a second PO.':'Could not save PO: '+(e.message||e);}finally{button.disabled=false;}};
+     try{const result=await mosesPOFetch(supplierEndpoint);suppliers=(result.items||[]).filter(x=>platform!=='doorks'||!String(x.vendor_type||x.type||x.category||'').trim()||/supplier|distributor|material|manufacturer/i.test(String(x.vendor_type||x.type||x.category||'')));for(const supplier of suppliers){const option=document.createElement('option');option.value=supplier.id;option.textContent=supplier.name||'Unnamed';supplierSelect.append(option);const suggestion=document.createElement('option');suggestion.value=supplier.name||'';supplierOptions.append(suggestion);}supplierPicker?.refresh();}catch(e){console.warn('Supplier lookup unavailable',e);}

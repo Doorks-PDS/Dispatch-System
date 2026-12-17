@@ -41,7 +41,12 @@
     const list = node('dl');
     const detail = (label, value) => {if (value) list.append(node('dt',label),node('dd',String(value)));};
     detail('Jobsite',job.address);
-    detail('Contact',[job.contact || job.contact_name || job.caller_name,job.phone || job.contact_phone,job.email || job.contact_email].filter(Boolean).join(' · '));
+    detail('Contact',[job.contact || job.contact_name || job.caller_name,job.email || job.contact_email].filter(Boolean).join(' · '));
+    if(window.PdsMosesCards?.phoneLinks){
+      for(const [label,link] of window.PdsMosesCards.phoneLinks(job)){
+        const value=node('dd');value.append(link);list.append(node('dt',label),value);
+      }
+    }else detail('Phone',job.phone || job.contact_phone || job.cell_phone);
     detail('Work requested',job.description || job.job_notes);
     const completed = [...(job.status_history || [])].reverse().find(change=>/^(complete(?:\s*\/\s*quote)?|done)$/i.test(change.to));
     detail('Completed',formatDate(job.completed_at || job.completion_date || completed?.changed_at));

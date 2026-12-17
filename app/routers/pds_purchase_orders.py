@@ -465,8 +465,7 @@ def order_pdf(record_id: str, request: Request):
               display(line,'unit_cost','rate','unit_price')) for line in raw or [order]]
     from app.services.pds_purchase_order_pdf import print_fields
     snapshot = dict(platform='pds', print_fields=print_fields(order), business_name='Priority Door Systems', number=number,
-                    quickbooks_number=order.get('quickbooks_number'),
-                    desktop_number_pending=not order.get('quickbooks_number') and desktop.uses_desktop_numbers(request.app.state.data_dir),
+                    quickbooks_number=None if order.get('quickbooks_revision_changed') else order.get('quickbooks_number'),
                     vendor=str(order.get('vendor') or ''), date=str(order.get('date') or ''),
                     ship_to=str(order.get('ship_to') or ''), notes=str(order.get('notes') or ''),
                     lines=lines, total=display(order,'total','amount'))
@@ -484,13 +483,28 @@ def _finish_order_transition(request, records, items, item):
         _write(records, items)
 
 
+def _order_response(request, record, company):
+    # Release the PO locks before acquiring the Desktop company lock.
+    visible = _visible_order(request, record)
+    if company and record.get("status") == "Ordered" and not record.get("moses_replayed"):
+        from app.services.pds_desktop_auto import after_action
+        # Moses reports replay status in the response only. Bind the approval
+        # to the exact persisted order, without that temporary response flag.
+        saved = {k: v for k, v in record.items() if k != "moses_replayed"}
+        status = after_action(request, "supplier_po", record["po_number"], company, order=saved)
+        return {**visible, **status}
+    return visible
+
+
 @router.post('')
 def create_order(payload: POInput, request: Request):
     _purchasing_guard(request)
     actor = _actor(request)  # fail before allocating a PO number or writing files
+    from app.services.pds_desktop_auto import active_scope
+    company = active_scope(request) if payload.data.get("status") == "Ordered" else ""
     if payload.moses_draft_id is not None or payload.moses_draft_version is not None:
         _office_guard(request)
-        return _create_moses_order(payload, request, actor)
+        return _order_response(request, _create_moses_order(payload, request, actor), company)
     from app.services.doorks_po_lock import po_write_lock
     with po_write_lock(request, 'pds'), _lock:
         records, sequence = _paths(request)
@@ -521,7 +535,7 @@ def create_order(payload: POInput, request: Request):
         # The job's po_number is the CUSTOMER purchase-order reference.
         # A supplier PO is linked through this record's verified job_id and
         # work_order, never by overwriting the customer's reference.
-        return _visible_order(request, record)
+    return _order_response(request, record, company)
 
 def link_new_intake(request, fields, request_key, save_ticket):
     """Claim exactly one existing order. Retrying finishes an interrupted ticket-to-PO link."""
@@ -570,6 +584,8 @@ def update_order(record_id: str, payload: POInput, request: Request):
     if payload.moses_draft_id is not None or payload.moses_draft_version is not None:
         raise HTTPException(422, 'Moses issuance identifiers belong on the new purchase-order submission only')
     from app.services.doorks_po_lock import po_write_lock
+    from app.services.pds_desktop_auto import active_scope
+    company = active_scope(request) if payload.data.get("status") == "Ordered" else ""
     with po_write_lock(request, 'pds'), _lock:
         records, _ = _paths(request)
         items = _read(records, [])
@@ -578,6 +594,8 @@ def update_order(record_id: str, payload: POInput, request: Request):
             raise HTTPException(400,"Select a valid supplier profile")
         for item in items:
             if item.get('id') == record_id:
+                if item.get("status") not in ("Draft", "Submitted"):
+                    company = ""
                 cleaned, verified_job = _order_data(request, payload.data, existing=item)
                 validate_supplier_references(request,cleaned)
                 if cleaned['status'] == 'Received':
@@ -602,8 +620,10 @@ def update_order(record_id: str, payload: POInput, request: Request):
                 # created_by / created_by_id / created_at are immutable, including for legacy POs.
                 _write(records, items)
                 _finish_order_transition(request, records, items, item)
-                return _visible_order(request, item)
-        raise HTTPException(404, 'Purchase order not found')
+                break
+        else:
+            raise HTTPException(404, 'Purchase order not found')
+    return _order_response(request, item, company)
 
 # Phase 2R-E: independent supplier profiles; existing PO records are never migrated.
 SUPPLIER_FIELDS=("name","contact","email","contact_emails","phone","address","payment_terms",

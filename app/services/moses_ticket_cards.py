@@ -7,6 +7,7 @@ BUCKETS = {"parts_on_order":"Parts on Order", "sales_lead":"Sales lead", "dispat
 def job_card(job, visit, names):
     bucket = open_work_bucket(job) if visit["id"]=="primary" else ""
     card = {k:str(job.get(k) or "") for k in ("id","customer","job_number","address","status")}
+    card.update({k:str(job[k]) for k in ("contact","phone","cell_phone") if job.get(k)})
     card.update(visit_id=visit["id"], source="Open Work" if bucket else "Scheduled",
                 status=BUCKETS.get(bucket) or card["status"],
                 date="" if bucket else visit["date"], crew=[] if bucket else [names.get(i,i) for i in visit["employee_ids"]],
@@ -23,7 +24,8 @@ def job_card(job, visit, names):
 def queue_card(row):
     return dict(id=row["id"],kind=row["kind"],customer=row["title"],job_number=row["number"],address=row["address"],
                 source="Open Work",status=BUCKETS.get(row.get("bucket")) or row.get("status"),
-                description=row.get("description",""))
+                description=row.get("description",""),
+                **{k:row[k] for k in ("contact","phone","cell_phone") if row.get(k)})
 
 
 def present(task, prompt, cards):

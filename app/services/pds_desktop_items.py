@@ -148,18 +148,106 @@ def reusable_key(line):
     return line.get("quote_key") or (identity if identity.startswith(("code:", "service:")) else line.get("document_line_key", ""))
 
 
+def catalog_aliases(lines, rows):
+    """A typed SKU and a picked catalog item may identify the same saved or pending link.
+
+    Keep the original document identity for edits, approvals and receipt validation.
+    Never infer a catalog ID from a description, quote, generic charge or duplicate.
+    """
+    from collections import Counter
+    counts = Counter(key(row.get("part_number")) for row in rows)
+    ids = Counter(str(row["id"]) for row in rows)
+    by_number = {key(row.get("part_number")): row for row in rows}
+    for line in lines:
+        code = key(line.get("code"))
+        if (not code or code in {"trip", "fuel"} or line.get("source_type") == "quote" or line.get("quote_key")
+                or reusable_key({"code": code}) != "code:" + code):
+            continue
+        row = by_number.get(code)
+        if not row:
+            continue
+        if counts[code] != 1 or ids[str(row["id"])] != 1:
+            if not line.get("local_id"):
+                line["catalog_conflict"] = True
+            continue
+        local = str(row["id"])
+        kind = row.get("item_type") or "part"
+        if (kind not in EXACT_TYPES or row.get("supplier_quote_id") or row.get("supplier_quote_number")
+                or row.get("active") is False or row.get("deleted_at") or row.get("archived_at")
+                or row.get("deactivated_at") or line.get("local_id") not in (None, "", local)
+                or line.get("source_type") not in (None, "", kind)):
+            continue
+        line["catalog_alias"] = local
+        line["catalog_type"] = kind
+
+
+def identities(line):
+    """Only a unique, exact catalog number can bridge a code to a part ID."""
+    identity = reusable_key(line)
+    if not identity:
+        return ()
+    alias = line.get("catalog_alias")
+    if not alias:
+        return (identity,)
+    return (identity, "code:" + key(line["code"]) if line.get("local_id") else "part:" + alias)
+
+
+def approved_alias(db, scope, run, line, history, different_choices):
+    """Use the same company-scoped match, guarding against conflicting prior selections."""
+    keys = identities(line)
+    if len(keys) != 2:
+        return False
+    local = line["catalog_alias"]
+    if directory.is_auto_link_suppressed(db, scope, "parts", local):
+        line["ambiguous"] = True
+        return True
+    approved = directory.link_row(db, scope, "parts", local)
+    saved = db.execute("SELECT remote FROM desktop_charge_matches WHERE company=? AND identity=?",
+                       (scope, "code:" + key(line["code"]))).fetchone()
+    line["stored_match_id"] = (approved if line.get("local_id") else saved[0] if saved else "") or ""
+    if line["stored_match_id"] and not (approved and saved):
+        return False  # Preserve the office selection for the line's original identity.
+    selections = {value for value in (approved, saved[0] if saved else None) if value}
+    if not selections and keys[1] not in history:
+        return False
+    if not selections:
+        for k in keys:
+            selections.update(different_choices.get(k, ()))
+    if len(selections) != 1:
+        line["ambiguous"] = True
+        return True
+    identifier, = selections
+    active = db.execute("""SELECT d.name,t.entity FROM desktop_items d
+        JOIN desktop_item_types t ON d.run=t.run AND d.id=t.id
+        WHERE d.run=? AND d.id=? AND d.category='line'""", (run, identifier)).fetchone()
+    from app.services import pds_desktop_numbers as numbers
+    charge_local = "line-" + numbers.digest(("code:" + key(line["code"])).encode())
+    if (not active or active["entity"] not in EXACT_TYPES[line["catalog_type"]]
+            or db.execute("SELECT 1 FROM links WHERE company=? AND kind='parts' AND remote=? AND local NOT IN (?,?)",
+                          (scope, identifier, local, charge_local)).fetchone()):
+        line["ambiguous"] = True
+        return True
+    reason = "Approved catalog link" if approved else "Saved charge match" if saved else "Previously used"
+    line["match"] = dict(id=identifier, name=active["name"], reason=reason)
+    return True
+
+
 def suggestions(db, record, ledger, kind, lines):
     run = status(record).get("run", "")
     scope = directory.company_scope(record)
     # Use the latest successful posting for each local item, including pre-upgrade receipts.
     history = {}
     different_choices = {}
+    alias_codes = {"code:" + key(line["code"]) for line in lines
+                   if line.get("catalog_alias") and line.get("local_id")}
+    # An unconfirmed automatic selection cannot teach another automatic selection.
     posts = sorted((p for p in ledger["items"].values() if p.get("state") in ("created", "queued", "issued")
+                    and (p.get("state") == "created" or not p.get("queue_trigger"))
                     and p.get("scope") == scope and p.get("kind") in ("invoice", "supplier_po")),
                    key=lambda p: p.get("received_at", ""))
     for post in posts:
         for line in post["values"]["lines"]:
-            if post["kind"] != kind and (not line.get("local_id") or not run):
+            if post["kind"] != kind and (not run or (not line.get("local_id") and line_identity(line) not in alias_codes)):
                 continue
             name = line["item"]
             if post.get("state") == "created":
@@ -176,6 +264,11 @@ def suggestions(db, record, ledger, kind, lines):
         previous = history.get(line_identity(line))
         line["match"] = None
         line["can_remember"] = bool(run and reusable_key(line))
+        if line.get("catalog_conflict"):
+            line["ambiguous"] = True
+            continue
+        if run and approved_alias(db, scope, run, line, history, different_choices):
+            continue
         if run and line.get("local_id"):
             linked = directory.link_row(db, scope, "parts", str(line["local_id"]))
             line["stored_match_id"] = linked or ""
@@ -203,6 +296,7 @@ def suggestions(db, record, ledger, kind, lines):
                 row = db.execute("SELECT name FROM desktop_items WHERE run=? AND category='line' AND id=?",
                                  (run, identifier)).fetchone()
                 if not row:
+                    line["ambiguous"] = True
                     continue
                 name = row["name"]
             if run and len(different_choices[line_identity(line)]) > 1:
@@ -233,7 +327,7 @@ def suggestions(db, record, ledger, kind, lines):
             line["ambiguous"] = True
         if len(found) == 1:
             identifier, name = next(iter(found.items()))
-            expected_type = EXACT_TYPES.get(line.get("source_type"))
+            expected_type = EXACT_TYPES.get(line.get("source_type") or line.get("catalog_type"))
             if expected_type:
                 meta = db.execute("SELECT entity FROM desktop_item_types WHERE run=? AND id=?",
                                   (run, identifier)).fetchone()
@@ -248,7 +342,7 @@ def suggestions(db, record, ledger, kind, lines):
             line["match"] = dict(id=identifier, name=name, reason="Exact match")
             code = key(line.get("code"))
             if code and code not in {"labor", "labour", "crew", "item", "part", "custom", "other", "service", "misc"}:
-                exact = db.execute("SELECT 1 FROM desktop_items WHERE run=? AND id=? AND ? IN (full_key,leaf_key,part_key)",
+                exact = db.execute("SELECT 1 FROM desktop_items WHERE run=? AND id=? AND ? IN (full_key,leaf_key)",
                                    (run, identifier, code)).fetchone()
                 if exact:
                     line["match"]["verified_code"] = True
