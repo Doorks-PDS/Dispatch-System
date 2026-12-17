@@ -55,7 +55,7 @@ def receipt_ready(f):
             and sdc_spending.expense_date(f.get('date')) and (statement_review.cents(f.get('amount')) or 0)>0)
 
 
-def auto_bill(req,platform,ident,fields):
+def auto_bill(req,platform,ident,fields,verified_order=None):
     from app.routers import accounting_ledger as ledger,pds_purchase_orders as orders
     vendor,ref=fields.get('vendor','').strip(),fields.get('reference','').strip()
     if not vendor or not ref or not sdc_spending.expense_date(fields.get('date')) or (statement_review.cents(fields.get('amount')) or 0)<=0:
@@ -70,6 +70,8 @@ def auto_bill(req,platform,ident,fields):
         existing=[r for r in rows if r.get('bill_number','').casefold()==ref.casefold() and
                   sdc_paid_receipts.merchant_key(r.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
         if existing:
+            if verified_order and any(r.get('po_id')!=verified_order for r in existing):
+                raise HTTPException(409,'Compare the PO on the existing bill.')
             if len(existing)==1 and existing[0].get('status')!='Voided' and all((
                 statement_review.cents(existing[0].get('amount'))==statement_review.cents(data['amount']),
                 existing[0].get('bill_date')==data['bill_date'])):
@@ -82,6 +84,8 @@ def auto_bill(req,platform,ident,fields):
                 desktop_bills=pds_native_supplier_bills.snapshot(req,profile)['items']
                 if any(str(b.get('bill_number','')).casefold()==ref.casefold() and sdc_paid_receipts.merchant_key(b.get('supplier'))==sdc_paid_receipts.merchant_key(vendor) for b in desktop_bills):
                     raise HTTPException(409,'This supplier invoice is already in QuickBooks. Review the linked accounting records.')
+        if verified_order and not data['po_number']:
+            raise HTTPException(422,'Confirm the purchase order printed on the bill.')
         if data['po_number']:
             if platform=='pds':
                 pos=orders._read(orders._paths(req,create=False)[0],[])
@@ -93,6 +97,10 @@ def auto_bill(req,platform,ident,fields):
             matches=[p for p in pos if data['po_number'] and str(p.get('po_number') or '').casefold()==data['po_number'].casefold() and
                      sdc_paid_receipts.merchant_key(p.get('vendor') or p.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
             if len(matches)!=1:raise HTTPException(409,'Confirm the supplier and matching purchase order.')
+            if verified_order:
+                from app.services.pds_supplier_notices import open_order
+                if matches[0]['id']!=verified_order or not open_order(matches[0]):
+                    raise HTTPException(409,'Review the order on the invoice.')
             data.update(po_id=matches[0]['id'],po_number=matches[0]['po_number'])
         if platform=='pds':data['moses_case']=ident
         record=ledger._store_record(platform,'bills',req,data,dict(name=actor,id=actor.lower()))['item']
@@ -298,7 +306,7 @@ def atlas_receivable(req, subject, body, sender, *, direct):
     return dict(record=collection+':'+str(rid),created=False,collection='receivables',fields={'reference':number})
 
 
-def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,direct=False):
+def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,direct=False,verified_order=None):
     from app.routers.pds_moses_center import read_attachment
     header=body.split('---------- Forwarded',1)[0].split('From:',1)[0]
     if re.search(r"\b(?:do not|don't|never) (?:file|record|post)|\b(?:hold (?:this|off)|disput(?:e|ing)|wrong (?:amount|charge|card)|charged (?:me |us )?twice|please (?:reply|respond|check)|can you (?:check|explain|refund|reply))\b",subject+' '+header,re.I):
@@ -324,7 +332,7 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
         from app.services.sdc_mail_intake import expense_category
         f['category'] = expense_category('\n'.join((subject, body, *readings)), f.get('category'))
     if kind=='Supplier bill':
-        rid,created=auto_bill(req,platform,ident,f);collection='bills'
+        rid,created=auto_bill(req,platform,ident,f,verified_order);collection='bills'
     else:
         if direct and (f.get("po_number") or f.get("bill_number") or re.search(r"\b(?:invoice|bill)\s*(?:#|no\.|number)",subject+" "+body,re.I)):
             raise HTTPException(422,"Review this receipt against the supplier bill.")
@@ -378,7 +386,7 @@ def process(req,platform,source):
             row=json.loads(raw[0])
             if row.get('auto_intake')!='pending' or row['state']!='Review':return
             files=db.execute('SELECT name,content FROM files WHERE case_id=?',(row['id'],)).fetchall()
-            try:result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'],direct=bool(row.get('evidence_only')))
+            try:result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'],direct=bool(row.get('evidence_only')),verified_order=row.get('verified_order'))
             except HTTPException as exc:
                 if exc.status_code>=500:raise
                 result=None;row['auto_reason']=str(exc.detail)
@@ -456,6 +464,7 @@ def retract(req,platform,ident,version,actor):
         if platform=='sdc':
             db.execute("UPDATE tickets SET fields=?,state='Review',record_id='',version=version+1,reviewed_by=? WHERE id=?",(json.dumps(fields),actor,ident))
         else:
+            row.pop('verified_order',None)
             for key in ('expense_id','bill_id','statement_id','payment_id'):row.pop(key,None)
             row.update(state='Review',routing_pending=False,version=version+1)
             row['history'].append(dict(at=timestamp(),actor=actor,action='Returned accounting filing to review'))

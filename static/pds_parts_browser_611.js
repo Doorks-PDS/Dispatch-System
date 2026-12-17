@@ -55,7 +55,7 @@
     (segment === 'unassigned' ? !['commercial','residential','both'].includes(row.segment) : row.segment === segment || row.segment === 'both');
   function matches(row, state) {
     return inSegment(row,state.segment) && (state.category === 'all' || row.category === state.category) &&
-      normalize(state.query).split(/ +/).filter(Boolean).every(word => row.search.includes(word) || row.sku.includes(word));
+      normalize(state.query).replace(/\b(?:bondues|vonduprin)\b/g,'von duprin').replace(/\badams? (?:wrights?|rites?)\b/g,'adams rite').replace(/\bl +(?=9\d)/g,'l').split(/ +/).filter(Boolean).every(word => row.search.includes(word) || row.sku.includes(word));
   }
   function safeImage(value) {
     const url = text(value);
@@ -94,7 +94,47 @@
     const notice=el('div','pds-parts-notice');notice.hidden=true;notice.setAttribute('role','status');
     const grid=el('div','pds-parts-grid');grid.setAttribute('aria-label','Saved parts');
     const more=button('Show more parts','btn pds-parts-more',()=>{const before=state.visible;state.visible+=PAGE_SIZE;renderCards();const next=grid.children[before]?.querySelector('button');if(next)next.focus();});
-    host.append(filterBar,status,notice,grid,more);
+    const reference=el('details','commercial-reference');
+    const models=[
+      ['Von Duprin','98 99','Rim exit device'],
+      ['Von Duprin','9827 9927','Surface vertical rod exit device'],
+      ['Von Duprin','9857 9957','Three-point latch exit device'],
+      ['Von Duprin','9875 9975','Mortise exit device'],
+      ['Von Duprin','9847 9947','Concealed vertical rod exit device'],
+      ['Adams Rite','4510','Standard deadlatch'],
+      ['Adams Rite','4900','Heavy duty deadlatch'],
+      ['Adams Rite','MS1850S','Deadlock'],
+      ['Adams Rite','4560','Deadlatch handle'],
+      ['Adams Rite','4590','Deadlatch paddle'],
+      ['Adams Rite','8600','Concealed vertical rod exit device'],
+      ['Adams Rite','P8800','Pullman rim exit device'],
+      ['Schlage','L9010','Passage mortise lockset'],
+      ['Schlage','L9050','Entrance / office mortise lockset'],
+      ['Schlage','L9070','Classroom mortise lockset'],
+      ['Schlage','L9080','Storeroom mortise lockset'],
+      ['Schlage','L9453','Entrance / office mortise lockset with deadbolt'],
+      ['Schlage','L9456','Corridor mortise lockset'],
+      ['Schlage','L9473','Dormitory / bedroom mortise lockset'],
+      ['Schlage','L9485','Faculty / hotel restroom mortise lockset']
+    ].flatMap(([Manufacturer,codes,Description])=>codes.split(' ').map(Item=>profile({
+      Manufacturer,Item,Description,id:'',store_segment:'commercial',
+      category:Description.includes('exit device')?'Exit Devices':'Locks & Latches'
+    })));
+    function references(){
+      const saved=new Set(rows.map(r=>r.sku));
+      const choices=models.filter(m=>!saved.has(m.sku)&&matches(m,state));
+      reference.hidden=loading||!!error||!choices.length;
+      reference.open=!!state.query.trim()&&choices.length<=12;
+      reference.replaceChildren(el('summary','','Commercial model guide · '+choices.length),
+        el('small','','Reference only. Verify function, size, handing and finish before ordering.'));
+      for(const {part} of choices){
+        const row=el('div');
+        row.append(el('span','',part.Manufacturer+' '+part.Item+' · '+part.Description));
+        if(!options.readOnly&&options.onEdit)row.append(button('Add part','btn',()=>options.onEdit({...part})));
+        reference.append(row);
+      }
+    }
+    host.append(filterBar,status,notice,reference,grid,more);
     searchInput.setAttribute('aria-label','Search saved parts');
     searchInput.placeholder=options.readOnly?'Search part #, description or manufacturer':'Search part #, QuickBooks item, manufacturer or supplier';
     searchInput.type='search';
@@ -148,6 +188,7 @@
     }
 
     function renderCards() {
+      references();
       const selected=rows.filter(row=>matches(row,state));
       const visible=selected.slice(0,state.visible);
       grid.replaceChildren(...visible.map(createCard));

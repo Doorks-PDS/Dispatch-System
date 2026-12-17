@@ -124,12 +124,34 @@ def attach(rows, orders):
                                                          tracking=tracking, expected=eta))
 
 
-def attach_to_jobs(request, rows):
+def attach_to_jobs(request, rows, current=None):
     from app.routers import pds_purchase_orders as orders
     if not rows or not getattr(request.app.state, "data_dir", None):
         return
+    import sqlite3
     path, _ = orders._paths(request, create=False)
     try:
-        attach(rows, orders._read(path, []))
-    except (ValueError, OSError):
+        if current is None:
+            current=orders._read(path, [])
+        attach(rows,current)
+        from pathlib import Path
+        import json
+        from contextlib import closing
+        from app.services import pds_supplier_notices as notices
+        inbox=Path(request.app.state.data_dir)/'moses_intake.sqlite3'
+        if not inbox.is_file():return
+        jobs={r['id']:r for r in rows if r.get('id') and r.get('kind')!='task'}
+        relevant=[o for o in current if o.get('job_id') in jobs and notices.open_order(o)]
+        if not relevant:return
+        with closing(sqlite3.connect(inbox.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+            saved=db.execute("""SELECT data FROM cases WHERE data LIKE '%"auto_notice"%'
+                                ORDER BY rowid DESC""")
+            links=notices.active_links((json.loads(raw) for raw, in saved),relevant)
+        for order in relevant:
+            notice=links.get(order.get('id'))
+            if notice:
+                status='Ready for pickup' if notice['kind']=='Will-call pickup' else 'Order confirmed'
+                jobs[order['job_id']].setdefault('shipment_labels',[]).append(order['po_number']+' · '+status)
+                jobs[order['job_id']].setdefault('shipments',[]).append(dict(po=order['po_number'],status=status))
+    except (ValueError, OSError, sqlite3.Error):
         logging.getLogger(__name__).warning("Shipment references unavailable for job tickets")

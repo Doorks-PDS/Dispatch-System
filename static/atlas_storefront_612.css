@@ -233,3 +233,13 @@
   #door-service .moses-band{display:block}
   #door-service .button{margin-top:1.2rem}
 }
+
+.site-header .nav-links a[aria-current=page]{text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:2px}
+.site-header a:focus-visible{outline:3px solid #a85b2b;outline-offset:4px}
+@media(max-width:720px){
+  .site-header .nav.wrap{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 12px;height:auto;padding-block:10px 3px}
+  .site-header .nav-links{display:contents!important}
+  .site-header .nav-links a{display:flex;align-items:center;min-height:44px;font-size:clamp(12px,3.5vw,15px);white-space:nowrap}
+  .site-header .nav-links .nav-cta{grid-column:2;grid-row:1;justify-self:end;min-height:40px;padding:8px 14px}
+  .site-header .nav-links a:nth-child(2){justify-self:end}
+}

@@ -8,6 +8,7 @@ import re
 import httpx
 from fastapi import HTTPException
 
+from app.services import pds_consumables as supplies
 from app.services import pds_field_parts as matching, pds_technical_library
 from app.services.pds_invoice_wording import opening_label
 from app.services.pds_quick_read import field_details
@@ -69,6 +70,7 @@ def form_parts(form,catalog):
     for line,from_notes in entries:
         line=re.sub(r"^other parts used:\s*","",line.strip(),flags=re.I)
         if not line or line.casefold() in seen or matching.NEGATIVE.search(line) or matching.FUTURE.search(line) or matching.uncertain_install(line):continue
+        if supplies.classify(line,True):continue
         seen.add(line.casefold())
         kind,rows=matching.options_for(line,list(catalog.values()),{})
         if len(rows)!=1 or kind not in {"model","selected"}:
@@ -243,6 +245,7 @@ def proposed_lines(request, forms):
             line=matching.replacement_material(clause,proposed=True)
             if not line.strip() or matching.NEGATIVE.search(line) or matching.uncertain_install(line) or re.search(r"\b(?:if|unless|might|possibly|alternat(?:e|ive)|or|pending|tbd)\b",line,re.I):
                 continue
+            if supplies.classify(line,False):continue
             kind,rows=matching.options_for(line,catalog,{})
             if kind not in ('selected','model') or len(rows)!=1:continue
             part=rows[0]

@@ -46,6 +46,25 @@
         if (current !== version || original !== read().trim()) return;
         let groups = 0;
         for (const group of result.groups) {
+          if(group.allowance){
+            groups++;
+            const part={code:'MISC',description:'Miscellaneous parts',price:group.allowance.rate,id:''};
+            const box=el('div',undefined,'field-part-group');
+            box.append(el('strong','Miscellaneous parts'),el('small',group.line,'field-part-evidence'));
+            if(has(part,group))box.append(el('small','Already on this draft. Check the amount before saving.'));
+            else if(group.allowance.large)box.append(el('small',group.allowance.reason));
+            else{
+              const label=el('label'),check=el('input'),add=el('button','Add $25','btn');
+              check.type='checkbox';add.type='button';add.disabled=true;
+              label.append(check,document.createTextNode(' One charge covers these supplies'));
+              check.onchange=()=>{add.disabled=!check.checked;};
+              add.onclick=()=>{if(check.checked&&version===current&&original===read().trim()&&!has(part,group)){
+                add.disabled=true;select(part,group);refresh();
+              }};
+              box.append(label,add);
+            }
+            output.append(box);continue;
+          }
           if (!group.options.length && !showUnmatched) continue;
           groups++;
           const box=el('div',undefined,'field-part-group');

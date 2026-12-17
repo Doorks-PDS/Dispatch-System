@@ -18,7 +18,7 @@ window.PdsCalendarRail = (() => {
     last.setDate(last.getDate()+(firstWeekday+6-last.getDay())%7);
     return [first,last];
   }
-  function mount({host,office,fetchJSON,openJob,openInbox,statusPill,paperworkCard,refresh,scope,expanded=false,openExpanded,openInquiries,filters={}}) {
+  function mount({host,office,fetchJSON,openJob,openInbox,statusPill,paperworkCard,refresh,scope,expanded=false,openExpanded,openInquiries,mountCenter,filters={}}) {
     const details=el(office?'section':'details','','pds-calendar-rail');
     const summary=el(office?'header':'summary','','pds-rail-heading'), count=el('span','','pds-rail-count');
     if(!office)details.open=!matchMedia('(max-width:767px)').matches;
@@ -45,7 +45,10 @@ window.PdsCalendarRail = (() => {
         menu.setAttribute('aria-label','Open workspace menu');menu.title='Workspace menu';summary.append(menu);
       }
       body.append(search,filter);
-      if(openInquiries){
+      if(mountCenter&&!expanded){
+        const identity=scope();
+        window.CalendarCenters.moses(details,summary,body,title,mountCenter,()=>details.isConnected&&scope()===identity);
+      }else if(openInquiries){
         const inboxButton=button('Moses Inquiries',()=>openInquiries(host),'pds-rail-action pds-inquiry-link');
         const badge=el('span','','pds-rail-count');
         inboxButton.append(badge);

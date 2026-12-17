@@ -188,7 +188,12 @@ def handle(request,payload):
     statement_group=statement_review.breakdown_question(text)
     if (statement_group or statement_review.REVIEW_QUESTION.fullmatch(text.strip(' .!?'))) and not getattr(payload.task_context,'attachment_id',None) and not getattr(payload.job_context,'job_id',''):
         return statement_review.chat_report(request,'pds',statement_group)
-    review_pile = re.fullmatch(r"(?:hey moses[, ]+)?(?:what(?:'s| is) (?:still )?(?:in (?:my |our |the )?review pile|waiting (?:for|on) (?:me|us))|(?:show|open|check)(?: me)? (?:my |our |the )?review pile)[?.! ]*", text, re.I)
+    question=re.sub(r"^(?:hey )?moses[, ]+","",text.casefold().strip(" .!?"))
+    pickup=re.fullmatch(r"(?:what(?:'s| is)|anything|which orders are) (?:ready|available) for (?:pick[ -]?up|will[ -]?call)",question)
+    filed=re.fullmatch(r"what (?:(?:was|got) (?:automatically filed|filed automatically)|did (?:you|moses) (?:automatically )?file)",question)
+    order_query=re.fullmatch(r"(?:where(?:'s| is)|what about|check|status of|any updates? (?:on|for)) po[ #-]*(\d+)",question)
+    attention=re.fullmatch(r"what (?:still )?needs (?:my|our) attention(?: today| this morning)?",question)
+    review_pile = attention or re.fullmatch(r"(?:hey moses[, ]+)?(?:what(?:'s| is) (?:still )?(?:in (?:my |our |the )?review pile|waiting (?:for|on) (?:me|us))|(?:show|open|check)(?: me)? (?:my |our |the )?review pile)[?.! ]*", text, re.I)
     overview = (CENTER.search(text) and re.search(
         r"\b(?:overview|summary|summarize|breakdown|break down|going on|all queues|across|follow.?ups?|what (?:do I|should I) (?:need to )?do|what needs review)\b",
         text, re.I)) or re.fullmatch(
@@ -212,7 +217,7 @@ def handle(request,payload):
     key=hashlib.sha256((str(actor.get("id",""))+"\0"+thread).encode()).hexdigest()
     path=Path(request.app.state.data_dir)/"moses_pds"/"inbox_chat"/(key+".json")
     explicit=not re.search(r"\b(?:sdc|atlas)\b",text,re.I) and (
-        overview or review_pile or reviewed_mail or inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
+        pickup or filed or order_query or overview or review_pile or reviewed_mail or inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
         re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
     prior=bool(thread and path.is_file())
     queue=QUEUE.fullmatch(text)
@@ -363,7 +368,26 @@ def handle(request,payload):
             query=LOOKUP.fullmatch(text.strip(" .?!"))
             spoken = ""
             open_rows = [r for r in rows if r.get('inbox_folder') not in ('Reviewed', 'Trash')]
-            if reviewed_mail:
+            if pickup or filed or order_query:
+                from app.services import pds_supplier_notices as notices
+                eligible=[r for r in rows if r['state']!='Trash' and r.get('inbox_folder')!='Trash' and r['kind']!='Spam']
+                if pickup:
+                    from app.routers import pds_purchase_orders as orders
+                    current=orders._read(orders._paths(request,create=False)[0],[])
+                    ready=notices.active_links(eligible,current)
+                    items=[r for r in ready.values() if r['kind']=='Will-call pickup']
+                    title=f"{len(items)} open orders with a verified pickup notice."
+                elif filed:
+                    items=[r for r in eligible if r['state'] in ('Approved','Resolved') and (r.get('auto_notice') or r.get('auto_shipment') or (r.get('auto_filing') and not r['auto_filing'].get('approved_by')))]
+                    title=f"I filed {len(items)} messages automatically."
+                else:
+                    items=[r for r in eligible if order_query[1] in notices.PO.findall(r['subject']+' '+r.get('body','')) or notices.reference(r.get('po_number'))==order_query[1]]
+                    title=f"PO-{order_query[1]} · {len(items)} messages, {sum(r['state']=='Review' for r in items)} awaiting review."
+                def description(r):
+                    status='Needs review' if r['state']=='Review' else 'Linked' if r.get('auto_notice') else 'Filed' if r.get('auto_filing') else r['state']
+                    eta=r.get('shipment_eta')
+                    return ' · '.join(filter(None,[r.get('po_number'),r['kind'],r.get('tracking'),'Expected '+eta if eta else '',status]))
+            elif reviewed_mail:
                 items = [r for r in rows if r.get('inbox_folder')=='Reviewed' or not r.get('inbox_folder') and r['state']=='Resolved']
                 title = f'{len(items)} reviewed messages.'
             elif review_pile:
@@ -402,6 +426,8 @@ def handle(request,payload):
             page=items[:5]
             result={"answer":"\n".join([title]+[f'{i}. {r["subject"]} → {center.destination(r.get("suggested_kind") or r["kind"])}' for i,r in enumerate(page,1)]),
                     "workspace_card":{"key":"receptionist","title":"Moses Center"},"navigation":[link(r) for r in page]}
+            if pickup or filed or order_query:
+                result['answer']='\n'.join([title]+[f"{i}. {description(r)} · {r['subject']}" for i,r in enumerate(page,1)])
             if spoken:
                 result["review_summary"] = spoken
             state={"options":[{"id":r["id"],"version":r["version"]} for r in page],"selected":0 if len(page)==1 else None}

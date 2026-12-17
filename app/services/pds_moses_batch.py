@@ -414,6 +414,8 @@ def build(request, job, kind):
     wording=documents.auto_description({**data,"job_id":job["id"]},request,None)
     work=wording.get("description","")
     issues, items=list(wording.get("office_review") or []), []
+    from app.services import pds_consumables as supplies
+    allowance=supplies.for_forms(forms,kind=="invoice")
     followups=[]
     if kind=="invoice":
         facts=brief.prepare(request,job)
@@ -452,6 +454,7 @@ def build(request, job, kind):
         for form in forms:
             for raw in re.split(r"[;\n]",str(form.get("parts_required") or "")):
                 if not has_scope(raw.strip()) or field_tool(raw):continue
+                if supplies.classify(raw,False):continue
                 match, found=pds_field_parts.options_for(raw,catalog,{})
                 if len(found)==1 and match in ("model","selected") and found[0].get("item_type")!="service" and (
                         match=="selected" or raw.strip().casefold()==found[0]["part_number"].casefold()
@@ -491,6 +494,10 @@ def build(request, job, kind):
         else:
             stated=" / ".join(dict.fromkeys(hours_reported))
             issues.append("Confirm proposed labor and pricing"+(" · "+stated[:400] if stated else "."))
+    if allowance and not any(supplies.CODE.fullmatch(str(i.get('code','')).strip()) for i in items):
+        if not allowance['large']:
+            items.append(line("MISC","Miscellaneous parts",1,allowance['rate'],"part",True))
+        issues.append(allowance['reason']+' · '+', '.join(allowance['evidence'])[:200])
     if not work:issues.append("Enter the customer description.")
     for item in items:
         if item["kind"]=="part" and not item.get("rate"):

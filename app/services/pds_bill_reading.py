@@ -7,7 +7,7 @@ SEP = r'[ \t]*(?:(?:number|num\.?|no\.?|ref(?:erence)?|#)[ \t]*)?[:#]?[ \t]*(?:\
 REFS = {
     'po_number': r'(?:purchase order|P\.?O\.?)(?![a-z])',
     'vendor_order_number': r'(?:(?:sales|supplier|vendor|confirmation|our)\s+order|order(?!\s+(?:date|total|confirmation\b(?!\s*(?:#|no\.|number)))))',
-    'bill_number': r'(?:invoice|bill)(?!\s+(?:date|total|amount|due))',
+    'bill_number': r'(?:invoice|bill)(?!\s+(?:date|total|amount|due|PO-))',
 }
 DATE = r'(\d{4}-\d\d-\d\d|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})'
 

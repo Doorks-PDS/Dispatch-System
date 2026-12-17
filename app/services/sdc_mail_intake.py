@@ -408,9 +408,10 @@ def chat(req, payload):
         else:
             bits.extend(label+value for label,value in [('Vendor · ',fields.get('vendor')),('Amount · $',fields.get('amount')),('Due · ',fields.get('due_date'))] if value)
         return dict(workspace='sdc',read_only=True,matches=[],atlas_mail_context=memory,atlas_mail_links=[link],navigation=[link],answer='\n'.join(bits))
-    review_pile = bool(re.search(r'\b(?:review pile|waiting (?:for|on) (?:me|us))\b',text))
+    attention=re.fullmatch(r"(?:hey )?(?:atlas[, ]+)?what (?:still )?needs (?:my|our) attention(?: today| this morning)?",text)
+    review_pile = attention or bool(re.search(r'\b(?:review pile|waiting (?:for|on) (?:me|us))\b',text))
     reviewed = bool(re.search(r'\b(?:reviewed (?:mail|emails?|messages?|inquiries)|(?:reviewed|archive) (?:bin|folder))\b',text))
-    filed = re.search(r"\b(?:what (?:did (?:atlas|you)|has atlas) (?:already |automatically )?file|(?:show|list|check) (?:me )?(?:the )?(?:auto[ -]?filed|automatically filed)|filed by atlas)\b",text)
+    filed = re.fullmatch(r"(?:atlas[, ]+)?what (?:was|got) (?:filed automatically|automatically filed)",text) or re.search(r"\b(?:what (?:did (?:atlas|you)|has atlas) (?:already |automatically )?file|(?:show|list|check) (?:me )?(?:the )?(?:auto[ -]?filed|automatically filed)|filed by atlas)\b",text)
     mail_scope = re.search(r'\b(?:atlas cent(?:er|re)|inbox|mail|emails?|messages?)\b', text)
     trash = bool(re.search(r'\btrash(?:ed)?\b', text) and (mail_scope or re.fullmatch(r'(?:open|show|check) (?:my |the )?trash(?: folder| bin)?', text)))
     history = bool(mail_scope and re.search(r'\bhistory\b', text))
@@ -460,6 +461,10 @@ def chat(req, payload):
         label='inquiries' if kind=='Inquiry' else label+'s'
     target='Trash' if trash else 'History' if history else 'Reviewed' if reviewed else 'Filed by Atlas' if filed else kind
     answer=f"{len(items)} {label} awaiting review."
+    if (review_pile or filed) and items:
+        from collections import Counter
+        counts=Counter('Draft reply' if review_pile and r.get('reply_status')=='Draft' else r['kind'] for r in items)
+        answer+='\n'+' · '.join(f'{k} × {v}' for k,v in counts.most_common())
     if target in ('Trash','History'):answer=f"{len(items)} {label} in {target}."
     if target=='Reviewed':answer=f"{len(items)} reviewed {label}."
     if target=='Filed by Atlas':answer=f"{len(items)} automatically filed {label}."

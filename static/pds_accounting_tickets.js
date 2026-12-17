@@ -117,6 +117,7 @@
  }
  function shipmentCard(shipment,cls){
    const box=el('section',cls+' pds-shipment');
+   if(shipment.status){box.append(el('strong','',shipment.status),el('small','',shipment.po));return box;}
    const carrier=String(shipment.carrier||'').toLowerCase();
    const carriers={fedex:['FedEx','https://www.fedex.com/fedextrack/?trknbr='],ups:['UPS','https://www.ups.com/track?tracknum='],usps:['USPS','https://tools.usps.com/go/TrackConfirmAction?tLabels='],dhl:['DHL','https://www.dhl.com/global-en/home/tracking.html?tracking-id=']};
    const info=Object.hasOwn(carriers,carrier)?carriers[carrier]:null;

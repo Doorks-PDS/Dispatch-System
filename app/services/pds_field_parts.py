@@ -129,12 +129,17 @@ def suggestions(request, notes, intent, refine=False):
     office = can_view_prices(request, role)
     aliases = pds_desktop_references.catalog_aliases(request,catalog) if office else {}
     groups = []
+    from app.services import pds_consumables as supplies
+    small=[]
     interpreted = False
     lines = [l.strip() for l in material_clauses(notes) if l.strip()]
     for line in lines[:40]:
         text = re.sub(r"^(?:Van stock used|Other parts used):\s*", "", line, flags=re.I)
         text = replacement_material(text, proposed=intent not in ("invoice", "used"))
         if not text or NEGATIVE.search(text) or (intent in ("invoice","used") and (FUTURE.search(text) or uncertain_install(text))):
+            continue
+        if office and intent in ('invoice','estimate') and supplies.classify(line,intent=='invoice'):
+            small.append(line)
             continue
         kind, matches = options_for(text, parts, aliases)
         if refine and kind == "unmatched" and os.getenv("OPENAI_API_KEY") and not interpreted:
@@ -161,6 +166,10 @@ def suggestions(request, notes, intent, refine=False):
             options.append(opt)
         groups.append(dict(line=line if office else scope_text(line),match=kind,quantity=quantity(text),options=options,total=len(matches)))
     refined = rank_options(groups) if refine else False
+    allowance=supplies.summary(small,intent=='invoice')
+    if allowance:
+        groups.append(dict(line=' · '.join(allowance['evidence']),match='Small supplies',quantity=1,
+                           allowance=allowance,options=[],total=0))
     return dict(groups=groups,refined=refined or any(g["match"]=="Moses description" for g in groups),truncated=len(lines)>40)
 
 

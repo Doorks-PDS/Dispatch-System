@@ -173,6 +173,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     const replies=rows.filter(pending);
     const inBin=(r,name)=>{
       const folder=group(r);
+      if(name==='Handled by Moses')return folder!=='Trash'&&['Approved','Resolved'].includes(r.state)&&
+        (r.auto_notice||r.auto_shipment||(r.auto_filing&&!r.auto_filing.approved_by));
       if(name==='Inbox')return !['Reviewed','History','Spam','Trash'].includes(folder);
       if(folder===name)return true;
       if(['Reviewed','History','Trash','Spam'].includes(folder))return false;
@@ -181,7 +183,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     };
     const tiles=el('div','','moses-queue-tiles'),utilities=el('div','','moses-inbox-tools');
     nav.setAttribute('aria-label','Moses Center queues');nav.append(tiles,utilities);
-    const icons={Inbox:'✉',Inquiries:'✉','My replies':'↩',Reception:'☎',Office:'💼',Accounting:'🧾',Spam:'⊘',Reviewed:'✓',History:'◷',Trash:'⌫'};
+    const icons={Inbox:'✉',Inquiries:'✉','My replies':'↩',Reception:'☎',Office:'💼',Accounting:'🧾',Spam:'⊘',Reviewed:'✓',History:'◷','Handled by Moses':'✓',Trash:'⌫'};
     const filters=el('details','','moses-inbox-filters');filters.append(el('summary','Filter by destination'));nav.append(filters);
     for(const [name,glyph] of Object.entries(icons)){
       const count=name==='My replies'?replies.length:name==='Inbox'?new Set(rows.filter(r=>inBin(r,name)).map(r=>r.thread_key||r.id)).size:rows.filter(r=>inBin(r,name)).length;
@@ -902,6 +904,13 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       acceptanceVisibility();kind.addEventListener('change',acceptanceVisibility);
       const actions=el('div','','moses-case-actions'),status=el('p');status.setAttribute('role','status');actions.classList.add('moses-review-actions');box.append(actions,status,editor,original);
       if(r.auto_reason)box.insertBefore(el('p',r.auto_reason,'hint'),actions);
+      if(r.auto_notice){
+        box.insertBefore(el('p','Linked by Moses · '+r.po_number+' · '+r.kind,'hint'),actions);
+        actions.append(button('Undo PO link',async()=>{
+          if(!confirm('Return this notice to the inbox?'))return;
+          try{await post(base+'/cases/'+r.id+'/undo-shipment',{version:r.version});await reload();r=rows.find(i=>i.id===r.id);paint();}catch(e){status.textContent=e.message}
+        }));
+      }
       if(r.auto_shipment){
         box.insertBefore(el('p','Moses updated '+r.po_number+' · '+r.tracking,'hint'),actions);
         actions.append(button('Undo tracking update',async()=>{
@@ -1428,14 +1437,15 @@ window.pdsMorningReview=(()=>{
         const result=await request();
         if(session!==identity)return;
         lastDay=day;
-        if(!result.show||document.querySelector('[data-moses-inbox]')?.getClientRects().length)return;
+        if(!result.show)return;
         const box=document.createElement('aside');box.id='pdsMorningReview';box.setAttribute('aria-label','Moses morning review');
         const make=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;};
         const head=make('header',''),titles=make('div','');
         const icon=make('span','✉','morning-icon');icon.setAttribute('aria-hidden','true');
         titles.append(make('small','Moses Center'),make('h3','Morning review'));
         const dismiss=make('button','×','morning-dismiss');dismiss.type='button';dismiss.setAttribute('aria-label','Dismiss');
-        const brief=result.review_brief;
+        const brief=result.review_brief||{actions:[],spoken:'No messages need review.'};
+        const done=result.completed?.groups||[];
         const synth=window.speechSynthesis;
         let reading=null;
         const stop=()=>{
@@ -1450,10 +1460,23 @@ window.pdsMorningReview=(()=>{
           const arrow=make('span','›','morning-arrow');arrow.setAttribute('aria-hidden','true');
           link.append(make('span',label),arrow);link.onclick=()=>{close();open(filter);};list.append(link);
         };
-        if(brief?.actions?.length){
-          if(brief.pending)queue('Inquiries',brief.pending===1?'New inquiry':'New inquiries',brief.pending,'Review · New inquiries');
+        if(done.length){
+          const since=result.completed.first?'Last 24 hours':'Since your last morning review';
+          list.append(make('strong','Handled by Moses','morning-done'),make('small',since));
+          for(const group of done){
+            const drop=make('details','','morning-records'),summary=make('summary','','morning-queue');
+            summary.append(make('strong',String(group.items.length),'morning-count'),make('span',group.label),make('span','⌄','morning-arrow'));
+            drop.append(summary);
+            for(const item of group.items){
+              const record=make('button',item.title);record.type='button';
+              record.onclick=()=>{close();open('History',item.id);};drop.append(record);
+            }
+            list.append(drop);
+          }
+        }
+        if(brief.actions.length||done.length){
           const bar=make('div','','morning-breakdown');
-          bar.append(make('strong','Open work by next step'));list.append(bar);
+          bar.append(make('strong','Needs your review'));list.append(bar);
           if(synth && window.SpeechSynthesisUtterance){
             const play=make('button','Read aloud','morning-play');play.type='button';bar.append(play);
             const status=make('small','','morning-status');status.setAttribute('role','status');bar.after(status);
@@ -1461,7 +1484,7 @@ window.pdsMorningReview=(()=>{
               if(reading){stop();play.textContent='Read aloud';return;}
               if(synth.speaking || synth.pending){status.textContent='Finish the current voice playback first.';return;}
               status.textContent='';
-              const speech=new window.SpeechSynthesisUtterance(brief.spoken);
+              const speech=new window.SpeechSynthesisUtterance((done.length?'I handled '+done.map(g=>g.items.length+' '+g.label.toLowerCase()).join(', ')+'. ':'')+brief.spoken);
               speech.lang='en-US';
               try{speech.rate=Number(localStorage.getItem('moses.voice.pace'))||1.15;}catch{}
               speech.onend=speech.onerror=event=>{
@@ -1473,6 +1496,8 @@ window.pdsMorningReview=(()=>{
               try{synth.resume();synth.speak(speech);}catch{speech.onerror({type:'error'});}
             };
           }
+          if(!brief.actions.length)list.append(make('small','No open items to review.'));
+          if(brief.pending)queue('Inquiries',brief.pending===1?'New inquiry':'New inquiries',brief.pending,'Review · New inquiries');
           for(const action of brief.actions)queue(action.name,action.label,action.count,'Review · '+action.name);
         }else{
           list.append(make('p','You’re all caught up.'));

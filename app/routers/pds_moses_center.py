@@ -909,12 +909,12 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             _, original, _ = reading.forward(content.subject,content.body,content.sender)
             row['original_headers'] = pds_mail_threads.forwarded_headers(original)
         row.update(mail or {})
-        if row.get('mail_trust') and (row['kind']=='Shipment' or
-                row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
-            row.update(auto_intake='pending',evidence_only=True)
         row.setdefault('channel','Email')
         row['thread_key']=pds_mail_threads.assign(db,row)
         refine_work_intake(db,row,req)
+        if row.get('mail_trust') and (row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill') or
+                row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
+            row.update(auto_intake='pending',evidence_only=True)
         if row['kind'] in ('Service request','Customer purchase order'):
             from app.services.pds_dispatch_scope import concise_scope
             row['scope']=concise_scope(row.get('scope',''))
@@ -1656,9 +1656,11 @@ def morning_review(req:Request):
         brief=review_brief(req,rows)
         replies=sum(a['count'] for a in brief['actions'] if a['name'] in ('Draft replies','Deliveries to verify'))
         brief.pop('assignments')
+        from app.services.pds_morning_activity import activity
+        completed=activity(db,actor['id'],today)
         db.execute('INSERT OR REPLACE INTO morning_reviews VALUES(?,?)',(actor['id'],day))
     return {'show':True,'inquiries':queues['Inquiries'],'awaiting_review':sum(queues.values())-queues['Inquiries'],
-            **({'review_brief':brief} if rows else {}),
+            **({'review_brief':brief} if rows else {}), **({'completed':completed} if completed['groups'] else {}),
             'queues':queues,'details':details,'replies':replies,**({'tickets':tickets} if tickets and access.unlocked(req) else {})}
 
 

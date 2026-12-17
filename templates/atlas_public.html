@@ -13,7 +13,7 @@
   <meta property="og:description" content="Self-paced AI courses, on-site workshops for office teams, and custom business software.">
   <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com{{ '/static/atlas_courses/workshop.webp' if page == 'learning' else '/static/atlas_hero_mountains.webp' }}">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/static/atlas_storefront_612.css?v=795">
+  <link rel="stylesheet" href="/static/atlas_storefront_612.css?v=799">
   {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=789">{% endif %}
   <link rel="stylesheet" href="/static/atlas_moses_public.css">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Atlas","applicationCategory":"BusinessApplication","operatingSystem":"Web","description":"Custom business software built around service workflows, existing records, scheduling, documents, inventory and reporting.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
@@ -26,9 +26,9 @@
     <div class="nav wrap">
       <a href="/software" class="brand" aria-label="Atlas by Saddleback Design Co.">atlas<span>BY SADDLEBACK DESIGN CO.</span></a>
       <nav class="nav-links" aria-label="Main navigation">
-        <a href="/software/learning">Learning Center</a>
-        <a href="/software/custom">Custom Software</a>
-        <a class="button nav-cta" href="/software/contact">Let’s talk</a>
+        <a href="/software/learning" {% if page == "learning" %}aria-current="page"{% endif %}>Learning Center</a>
+        <a href="/software/custom" {% if page == "custom" %}aria-current="page"{% endif %}>Custom Software</a>
+        <a class="button nav-cta" href="/software/contact" {% if page == "contact" %}aria-current="page"{% endif %}>Let’s talk</a>
       </nav>
     </div>
   </header>

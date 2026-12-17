@@ -1,0 +1,34 @@
+.day-tabs{display:flex;gap:3px;padding:3px;background:#e8edf2;border-radius:11px;margin:0 0 8px;flex-wrap:wrap}
+.day-tabs button,.day-inbox button{border:0;background:none;color:#365168;font:600 13px/1.35 system-ui;cursor:pointer;border-radius:8px;padding:9px 5px;flex:1 0 auto}
+.day-tabs [aria-pressed=true]{background:#fff;color:#152e45;box-shadow:0 1px 4px #1232}
+.day-tabs [aria-pressed=true]:last-child{color:#9b4100}
+.pds-calendar-rail.reading-mail>.pds-rail-heading,.pds-calendar-rail.reading-mail>.pds-rail-body,.day-moses[hidden]{display:none!important}
+.day-moses,.day-inbox{min-width:0;overflow-wrap:anywhere;container-type:inline-size}
+.day-moses{overflow:auto;max-height:74vh;overscroll-behavior:contain}
+.day-moses .moses-intake{border:0;padding:3px;box-shadow:none;margin:0;min-width:0}
+.day-moses .moses-intake :is(nav,header,.moses-case-actions){flex-wrap:wrap;gap:5px}
+.day-moses .moses-intake :is(button,input,select,nav,div,article){min-width:0;max-width:100%;box-sizing:border-box}
+.day-moses .moses-intake button{white-space:normal;font-size:13px;overflow-wrap:anywhere}
+.atlas-day-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,29%);gap:16px;align-items:start}
+.atlas-day-grid>.card{min-width:0;overflow:auto}
+.atlas-day-grid>.card>div:first-child{flex-wrap:wrap}
+.day-inbox{margin-top:16px;background:#fff;border:1px solid #dbe3ea;border-radius:14px;padding:14px;color:#15392e}
+.day-inbox header{display:flex;align-items:center;gap:8px}
+.day-inbox header span{background:#e7f3ee;padding:3px 7px;border-radius:12px;font-size:12px}
+.day-inbox header button{margin-left:auto;flex:none}
+.day-inbox>div{max-height:384px;overflow:auto;margin:7px 0}
+.day-inbox>div button{display:grid;gap:4px;width:100%;text-align:left;border-top:1px solid #ebeff3;border-radius:0;padding:12px 5px}
+.day-inbox small{font-weight:500;color:#537365}
+.day-inbox>button,.day-inbox button:hover{background:#eef6f2;width:100%;color:#184733}
+.day-inbox header button:hover{width:auto}
+.office-checklist{display:grid;gap:7px;padding:10px 14px 10px 30px;background:#fff8ed;border-radius:10px;color:#653c18;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+@media(max-width:1060px){.atlas-day-grid{grid-template-columns:minmax(0,1fr);gap:0}.day-inbox>div{max-height:280px}}
+.commercial-reference{margin:8px 0;padding:12px 16px;background:#f5f8fb;color:#16324b;border:1px solid #dae4ec;border-radius:12px}
+.commercial-reference summary{font-weight:650;cursor:pointer}
+.commercial-reference small{display:block;margin:8px 0;color:#496174}
+.commercial-reference>div{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid #dae4ec;padding:8px 0;font-size:14px}
+.commercial-reference button{white-space:nowrap}
+.morning-records summary{cursor:pointer;list-style:none}
+.morning-done,.morning-records .morning-count{color:#186447}
+.morning-records button{display:block;background:#f2f8f5;border:0;border-bottom:1px solid #dce9e1;color:#124b38;text-align:left;font-size:13px;padding:10px;width:100%;overflow-wrap:anywhere}
+.morning-records button:hover{background:#e2f1e9}

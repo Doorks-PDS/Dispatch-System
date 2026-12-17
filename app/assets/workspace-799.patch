@@ -1,0 +1,26 @@
+diff --git a/static/app.js b/static/app.js
+index base..release 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -4610,0 +4611,4 @@
++        if(currentUser?.role==='office_admin' && activePlatform==='sdc'){
++          const owner=currentUser.id;
++          window.CalendarCenters.atlas(calendar,fetchJSON,()=>activePlatform==='sdc'&&currentUser?.role==='office_admin'&&currentUser.id===owner);
++        }
+@@ -11264 +11268 @@
+-      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,openInquiries:currentUser?.role==="office_admin"?openMosesInquiries:null,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
++      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,mountCenter:currentUser?.role==='office_admin'?(panel=>mountMosesInbox(panel,'',null,'Inbox')):null,openInquiries:currentUser?.role==="office_admin"?openMosesInquiries:null,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
+@@ -19990 +19994 @@
+-          has:p=>items.some(line=>String(line.catalog_part_id)===p.id || String(line.code||'').toLowerCase()===String(p.code).toLowerCase()),
++          has:p=>items.some(line=>(p.id && String(line.catalog_part_id)===p.id) || (p.code==='MISC' && /^misc(?:ellaneous)?(?:[ ._-]+parts?)?\.?$/i.test(line.code||'')) || String(line.code||'').toLowerCase()===String(p.code).toLowerCase()),
+@@ -20085 +20089 @@
+-        const note=document.createElement('p');note.setAttribute('role','status');
++        const note=document.createElement('div');note.setAttribute('role','status');
+@@ -20088 +20092,3 @@
+-        if(row.issues.length){note.textContent=row.issues.join(' · ');actions.before(note);if(isOfficeUser())actions.before(label);}
++        if(row.issues.length){const checks=document.createElement('ul');checks.className='office-checklist';
++          for(const issue of new Set(row.issues)){const li=document.createElement('li');li.textContent=issue;checks.append(li);}
++          note.append(checks);actions.before(note);if(isOfficeUser())actions.before(label);}
+@@ -20891 +20897 @@
+-          has:p=>helperSelectedParts.some(line=>String(line.id)===p.id),
++          has:p=>helperSelectedParts.some(line=>p.id?String(line.id)===p.id:/^misc(?:ellaneous)?(?:[ ._-]+parts?)?\.?$/i.test(line.Item||'')),

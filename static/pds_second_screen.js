@@ -30,15 +30,16 @@
   function icon(b,glyph,label){b.textContent=glyph;b.setAttribute('aria-label',label);b.title=label;b.classList.add('panel-icon');}
   icon(choose,'☰','Menu');icon(close,'×','Collapse');
   bar.append(choose,heading,wide,close);root.append(bar,menu);document.body.append(root,open);
-  let frame,context,reference,selector='',profile='',allowed=false,checked='';
+  let admin=false,frame,context,reference,selector='',profile='',allowed=false,checked='';
   function resize(on){root.classList.toggle('wide',on);document.body.classList.toggle('second-wide',on&&!root.hidden);icon(wide,on?'⊡':'⛶',on?'Split view':'Expand');}
   function hide(){root.hidden=true;document.body.classList.remove('second-active','second-wide');open.setAttribute('aria-expanded','false');}
   function show(){root.hidden=false;document.body.classList.add('second-active');resize(root.classList.contains('wide'));open.setAttribute('aria-expanded','true');}
   function hideFrame(){frame?.remove();frame=null;selector='';heading.textContent='Workspace tools';resize(false);}
-  function destinations(){return [...document.querySelectorAll('#pdsSidebar button.navbtn[id]')].filter(b=>b.getClientRects().length&&!b.disabled&&!/calendar|logout|platform/i.test(b.id));}
+  function destinations(){return [...document.querySelectorAll('#pdsSidebar button.navbtn[id]')].filter(b=>b.getClientRects().length&&!b.disabled&&b.id!=='navReceptionist'&&!/calendar|logout|platform/i.test(b.id));}
   function build(){
     menu.replaceChildren();
     menu.append(button('New Intake',()=>navigate('intake','New Intake')),button('Open Work',()=>navigate('open-work','Open Work')));
+    if(admin)menu.append(button('Moses Center',()=>navigate('navReceptionist','Moses Center')));
     if(reference)menu.append(button(reference.getAttribute('aria-label'),()=>{
       hide();
       if(reference.hidden){
@@ -53,7 +54,7 @@
     }
   }
   function navigate(id,label){
-    if(!allowed || (!['intake','open-work'].includes(id) && !destinations().some(b=>b.id===id)))return;
+    if(!allowed || (id==='navReceptionist'?!admin:!['intake','open-work'].includes(id) && !destinations().some(b=>b.id===id)))return;
     selector=id;heading.textContent=label;menu.hidden=true;show();
     if(!frame){frame=elem('iframe');frame.id='pdsSecondFrame';frame.title='Secondary PDS workspace';frame.src='/ui?pds-panel=1';root.append(frame);}
     const target=frame;let retries=0;
@@ -67,6 +68,9 @@
       if(['intake','open-work'].includes(id)||!doc||!nav||!target.contentWindow.MosesOffice613?.canUseOfficePanel()){
         if(++retries<160)setTimeout(route,125);else{heading.textContent='Unable to open workspace';menu.hidden=false;build();}return;
       }
+      if(id==='navReceptionist'&&(!admin||nav.style.display==='none')){
+        if(admin&&++retries<160)setTimeout(route,125);else{hideFrame();menu.hidden=false;build();}return;
+      }
       nav.click();
     }route();
   }
@@ -74,9 +78,9 @@
   function sync(){
     const token=window.MosesOffice613?.scopeToken()||'';
     document.body.classList.toggle('pds-workspace-menu-ready', Boolean(allowed && profile===token && desktop.matches));
-    if(!window.MosesOffice613?.canUseOfficePanel()){if(profile||frame){hide();hideFrame();}profile=checked='';allowed=false;context=null;open.hidden=true;return;}
-    if(profile!==token){hide();hideFrame();context=null;profile=token;allowed=false;checked='';}
-    if(checked!==token){checked=token;fetch('/auth/me').then(r=>r.json()).then(r=>{if(profile===token)allowed=r.active_platform==='pds'&&['office','office_admin'].includes(r.user?.role);}).catch(()=>{checked='';});}
+    if(!window.MosesOffice613?.canUseOfficePanel()){if(profile||frame){hide();hideFrame();}profile=checked='';allowed=admin=false;menu.replaceChildren();context=null;open.hidden=true;return;}
+    if(profile!==token){hide();hideFrame();context=null;profile=token;allowed=admin=false;menu.replaceChildren();checked='';}
+    if(checked!==token){checked=token;fetch('/auth/me').then(r=>r.json()).then(r=>{if(profile===token){admin=r.active_platform==='pds'&&r.user?.role==='office_admin';allowed=r.active_platform==='pds'&&['office','office_admin'].includes(r.user?.role);}}).catch(()=>{checked='';});}
     if(!allowed)return;
     if(!desktop.matches){hide();open.hidden=true;return;}
     const editor=[...document.querySelectorAll('.overlay,#upoEditor')].filter(n=>n.getClientRects().length&&(n.querySelector('#doc_type')||n.id==='upoEditor')).at(-1);
