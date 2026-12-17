@@ -8,6 +8,12 @@ from app.services.moses_agent import enabled
 
 SITE = 'https://dispatch-system-pl8q.onrender.com/software'
 OFFERS = {
+    'AI assistants': {
+        'facts': 'Scope a custom assistant around one task. Show intake, looking up approved reference material, collecting missing details and drafting a handoff for human review. Verify permissions and system access before promising integrations.',
+        'brief': 'Service businesses that take appointment or product inquiries. Find public contact pages and the services they describe.',
+        'subject': 'What happens to a request that comes in after hours?',
+        'body': 'A customer writes in about a repair but leaves out the location. We can design an assistant to flag the missing details, collect the request and prepare a reply for your team to review.\n\nWould you like to walk through a sample request from your business?',
+        'url': SITE+'/custom'},
     'Door service software': {
         'facts': 'In the existing door-service workflow, technician completion notes, parts used and labor can populate an invoice draft for office review. Ordering parts is a separate workflow based on an approved estimate and a supplier PO. A completion form does not trigger purchase orders. For an independent shop with one or two locations, demonstrate a two-visit repair from diagnosis to the approved part order, return visit and billing. Adapt the forms and steps to each shop.',
         'brief': 'Independent commercial and automatic door installation and service companies with one or two locations in Southern California. Identify service or repair work on their own website and the published office contact.',

@@ -104,7 +104,16 @@ class Subscriber(BaseModel):
 
 @router.get('')
 def dashboard(request:Request):
-    return {**campaigns.summary(request.app.state.data_dir),'forward_to':receiving_address()}
+    return {**campaigns.summary(request.app.state.data_dir),'forward_to':receiving_address(),'proof_recipient':campaigns.proof_recipient(request)}
+
+
+class Proof(BaseModel):
+    version: int = Field(ge=0)
+
+
+@router.post('/drafts/{ident}/test')
+def test_send(request:Request, ident:str, data:Proof):
+    return campaigns.proof(request,ident,data.version)
 
 
 @router.get('/connection')
@@ -202,9 +211,36 @@ def delivery(ident:str,request:Request):
     return campaigns.reconcile(request.app.state.data_dir,ident)
 
 
+def campaign_offer(topic):
+    if re.search(r'chat[ -]?bots?|ai assistants?|virtual assistants?',topic,re.I):
+        return 'AI assistants'
+    topic = topic.lower()
+    return next((k for k,pattern in [('Door service software',r'\bdoors?\b'),('Business integrations',r'integrat|connect.*systems'),('On-site training',r'on[- ]site|in[- ]person|workshop'),('Atlas Learning',r'learning|courses?|training'),('Custom software',r'software|automation')] if re.search(pattern,topic)),None)
+
+
 def chat(request,text):
     text = text.strip(' .!?')
     lead = r"(?:(?:atlas[, ]+)?(?:please |can you |could you )?)"
+    combined = re.fullmatch(lead+r"(?:research|find|look for) (.{3,300}?) *(?:,? and |,? then |,? and then )(?:write|draft|prepare|build) (.{3,260})",text,re.I)
+    if combined and re.search(r'\b(?:my|our|saved|existing|current|on file|invoices?|customers?|contacts?)\b|@',combined[1],re.I):
+        return None
+    if combined and re.search(r'\b(?:campaign|outreach|marketing email)\b',combined[2],re.I):
+        _atlas_marketing_guard(request)
+        directory = request.app.state.data_dir
+        ident = research.save_brief(directory,combined[1],'Manual')
+        result = research.run(directory,ident)
+        answer = result['detail'] or f"Found {len(result['results'])} businesses."
+        if result['state']=='Ready':
+            settings = writing_settings(request)['settings']
+            topic = combined[2]+' for '+combined[1]
+            offer = campaign_offer(combined[2]) or campaign_offer(combined[1]) or settings['offer']
+            copy = campaigns.compose(directory,offer,topic,result['id'],voice=settings['voice'],invitation=settings['invitation'])
+            campaigns.save_draft(directory,Draft(subject=copy['subject'],body=copy['body'],offer=offer,direction=topic,
+                report_id=result['id'],address=campaigns.summary(directory)['address']),_atlas_marketing_audit(request))
+            answer += f" Saved a {offer} draft linked to the report." + ("" if copy['generated'] else " I used starter copy.")
+        answer += " No one was subscribed or emailed."
+        return dict(workspace='sdc',answer=answer,read_only=False,matches=[],
+                    navigation=[dict(target='atlas_inbox',kind='campaigns',label='Open Marketing Hub')])
     match = re.fullmatch(lead+r"(?:research|find|look for) (?:prospects|businesses|leads) for (?:an? |my |the )?(?:atlas |email )?campaign[: ,]+(.{4,450})",text,re.I)
     report = re.fullmatch(lead+r"(?:run|create|set up|schedule|start) (?:me )?(?:an? )?(?:(daily|weekly) )?(?:prospect|campaign research|business prospecting) report (?:for|on) (.{4,450})",text,re.I)
     write = re.fullmatch(lead+r"(?:start|draft|write|create|prepare) (?:an? |my |new )*(?:email )?campaign (?:for|about|on) (.{3,160})",text,re.I)
@@ -231,12 +267,12 @@ def chat(request,text):
         target = 'research'
     elif write:
         topic = write[1].lower()
-        key = next((k for k,pattern in [('Door service software',r'\bdoors?\b'),('Business integrations',r'integrat|connect.*systems'),('On-site training',r'on[- ]site|in[- ]person|workshop'),('Atlas Learning',r'learning|courses?|training'),('Custom software',r'software|automation')] if re.search(pattern,topic)),None)
+        key = campaign_offer(topic)
         if key:
             settings = writing_settings(request)['settings']
             copy = campaigns.compose(directory,key,write[1],voice=settings['voice'],invitation=settings['invitation'])
             subject,body = copy['subject'],copy['body']
-            campaigns.save_draft(directory,Draft(subject=subject,body=body,offer=key,direction=write[1]),_atlas_marketing_audit(request))
+            campaigns.save_draft(directory,Draft(subject=subject,body=body,offer=key,direction=write[1],address=campaigns.summary(directory)['address']),_atlas_marketing_audit(request))
             answer = f'I saved a {key} campaign draft. Open it to edit the message and choose the audience.'
             if not copy['generated']:
                 answer += ' I used the starter copy.'

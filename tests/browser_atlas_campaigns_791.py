@@ -17,7 +17,7 @@ seg='12345678-1234-4123-8123-123456789012'
 target_seg='45678901-1234-4123-8123-123456789012'
 segments=[dict(name='Atlas - Subscribers',id=seg)]
 def fake(method,path,params=None,data=None,allow_missing=False):
-    if path=='/domains': return {'data':[dict(name='saddlebackdesigns.com',status='verified')]}
+    if path=='/domains': return {'data':[dict(name='saddlebackdesignco.com',status='verified')]}
     if path=='/segments' and method=='GET': return {'data':segments}
     if path=='/segments' and method=='POST':
         segments.append(dict(name=data['name'],id=target_seg))
@@ -134,6 +134,10 @@ def check(base,chrome,_):
             expect(panel.get_by_label('Campaign offer')).to_have_value('On-site training')
             expect(panel.get_by_label('Audience and what to highlight')).to_have_value('Train a dispatch office')
             panel.get_by_role('button',name='Campaigns',exact=True).click()
+            draft.get_by_role('button',name='Preview & test').click()
+            expect(panel.get_by_text('Private preview',exact=True)).to_be_visible()
+            expect(panel.get_by_role('button',name='Approve and send',exact=False)).to_have_count(0)
+            panel.get_by_role('button',name='Back to campaigns').click()
             draft.get_by_role('button',name='Review send').click()
             expect(panel.get_by_text('Review campaign',exact=True)).to_be_visible()
             panel.get_by_role('button',name='Approve and send to 1').click()

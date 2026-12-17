@@ -100,7 +100,7 @@ def test_review_only_reads_selected_segment_and_pages(tmp_path, monkeypatch):
     def provider(method, route, *, params):
         assert method=='GET'
         if route=='/domains':
-            return {'data':[{'name':'saddlebackdesigns.com','status':'verified'}]}
+            return {'data':[{'name':'saddlebackdesignco.com','status':'verified'}]}
         if route=='/segments':
             return {'data':[dict(id=other,name='Atlas - Other subscribers'),dict(id=ident,name='Atlas - HVAC Anaheim')]}
         assert route=='/segments/'+ident+'/contacts'

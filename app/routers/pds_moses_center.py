@@ -909,6 +909,9 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             _, original, _ = reading.forward(content.subject,content.body,content.sender)
             row['original_headers'] = pds_mail_threads.forwarded_headers(original)
         row.update(mail or {})
+        if row.get('mail_trust') and (row['kind']=='Shipment' or
+                row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
+            row.update(auto_intake='pending',evidence_only=True)
         row.setdefault('channel','Email')
         row['thread_key']=pds_mail_threads.assign(db,row)
         refine_work_intake(db,row,req)
@@ -1019,6 +1022,7 @@ def receive(req,event):
         # If absent, never copy a financial message into two separate workspaces.
         return {'tracked':False,'reason':'Ambiguous workspace recipients'}
     from app.services import mail_finance
+    from app.services import moses_mail_actions
     if not atlas_delivery:
         if not unified and len(routes)!=2:
             raise HTTPException(503,'Configure two distinct PDS receiving addresses.')
@@ -1027,6 +1031,7 @@ def receive(req,event):
         with database(req) as db:
             prior=db.execute('SELECT id FROM cases WHERE source=?',(ident,)).fetchone()
         if prior:
+            moses_mail_actions.process(req,ident)
             return {'tracked':True}
     else:
         with atlas.database(req) as db:
@@ -1078,7 +1083,10 @@ def receive(req,event):
     mail['portal_anchors']=parser.anchors
     cc=reading.addresses(email.get('cc') or meta.get('cc'))
     mail['moses_cc']=bool(unified and unified in cc and unified not in reading.addresses(email.get('to') or meta.get('to')))
+    if not mail['moses_cc']:
+        mail['mail_trust']=moses_mail_actions.trust(req,email)
     case_id=store(req,item,ident,files,warnings,auto_route=True,mail=mail)
+    moses_mail_actions.process(req,ident)
     return {'tracked':True,'id':case_id}
 
 
@@ -2685,6 +2693,15 @@ def expense_preview(req:Request,ident:str):
 
 class FilingVersion(BaseModel):
     version:int
+
+
+@router.post('/cases/{ident}/undo-shipment')
+def undo_shipment(req:Request,ident:str,payload:FilingVersion):
+    from app.services.moses_mail_actions import undo
+    actor=admin(req)
+    if req.state.auth_role!='office_admin':
+        raise HTTPException(403,'Office Admin required to restore tracking.')
+    return undo(req,ident,payload.version,actor['id'])
 
 
 @router.post('/cases/{ident}/retract-filing')

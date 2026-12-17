@@ -902,6 +902,13 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       acceptanceVisibility();kind.addEventListener('change',acceptanceVisibility);
       const actions=el('div','','moses-case-actions'),status=el('p');status.setAttribute('role','status');actions.classList.add('moses-review-actions');box.append(actions,status,editor,original);
       if(r.auto_reason)box.insertBefore(el('p',r.auto_reason,'hint'),actions);
+      if(r.auto_shipment){
+        box.insertBefore(el('p','Moses updated '+r.po_number+' · '+r.tracking,'hint'),actions);
+        actions.append(button('Undo tracking update',async()=>{
+          if(!confirm('Restore tracking and delivery dates from before this email?'))return;
+          try{await post(base+'/cases/'+r.id+'/undo-shipment',{version:r.version});await reload();r=rows.find(i=>i.id===r.id);paint();}catch(e){status.textContent=e.message}
+        }));
+      }
       if(r.auto_filing){
         const f=r.auto_filing;
         box.insertBefore(el('p',[(f.approved_by?'Approved in ':f.created?'Filed automatically in ':'Linked existing record in ')+f.collection,f.fields?.payment_method].filter(Boolean).join(' · '),'hint'),actions);

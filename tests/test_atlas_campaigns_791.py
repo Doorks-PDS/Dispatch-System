@@ -20,7 +20,7 @@ def fake(monkeypatch):
                  dict(id='c2',email='former@example.test',unsubscribed=True)],sent=0,status='draft',calls=[])
     def call(method,path,params=None,data=None,allow_missing=False):
         state.calls.append((method,path,params,data))
-        if path=='/domains':return {'data':[dict(name='saddlebackdesigns.com',status='verified' if state.verified else 'pending')]}
+        if path=='/domains':return {'data':[dict(name='saddlebackdesignco.com',status='verified' if state.verified else 'pending')]}
         if path=='/segments' and method=='GET':return {'data':[dict(id=SEG,name='Atlas - Workshops'),dict(id='foreign',name='PDS staff')]}
         if path=='/segments/'+SEG+'/contacts' and method=='GET':
             assert params=={'limit':100}
@@ -68,7 +68,7 @@ def test_review_invalidated(tmp_path,fake,changed,monkeypatch):
     if changed=='members':fake.contacts[0]['email']='replacement@example.test'
     if changed=='empty':fake.contacts=[]
     if changed=='domain':fake.verified=False
-    if changed=='sender':monkeypatch.setenv('SDC_CAMPAIGN_FROM','other@saddlebackdesigns.com')
+    if changed=='sender':monkeypatch.setenv('SDC_CAMPAIGN_FROM','other@saddlebackdesignco.com')
     if changed in ('foreign','address','content'):
         changes={'foreign':{'segment':'foreign'},'address':{'address':'Another postal address'},'content':{'subject':'Updated'}}[changed]
         svc.save_draft(tmp_path,routes.Draft(**{**row,**changes}),'admin',row['id'])

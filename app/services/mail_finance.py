@@ -378,7 +378,7 @@ def process(req,platform,source):
             row=json.loads(raw[0])
             if row.get('auto_intake')!='pending' or row['state']!='Review':return
             files=db.execute('SELECT name,content FROM files WHERE case_id=?',(row['id'],)).fetchall()
-            try:result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'])
+            try:result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'],direct=bool(row.get('evidence_only')))
             except HTTPException as exc:
                 if exc.status_code>=500:raise
                 result=None;row['auto_reason']=str(exc.detail)

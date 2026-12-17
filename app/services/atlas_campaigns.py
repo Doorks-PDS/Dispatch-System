@@ -14,7 +14,7 @@ from app.services.sdc_atlas_delivery import mailbox
 from app.services.office_email_writing import OFFERS
 
 PREFIX = 'Atlas - '
-DEFAULT_SENDER = 'atlas@saddlebackdesigns.com'
+DEFAULT_SENDER = 'atlas@saddlebackdesignco.com'
 SITE = 'https://dispatch-system-pl8q.onrender.com/software'
 TEMPLATES = {
     'Custom software': ('From the field notes to the invoice',
@@ -33,13 +33,13 @@ def sender():
     return mailbox(os.getenv('SDC_CAMPAIGN_FROM',DEFAULT_SENDER).strip().lower())
 
 
-def provider(method, route, *, params=None, data=None, allow_missing=False):
+def provider(method, route, *, params=None, data=None, allow_missing=False, idempotency=None):
     key = os.getenv('SDC_CAMPAIGN_RESEND_KEY') or os.getenv('RESEND_API_KEY')
     if not key:
         raise HTTPException(503,'Connect Resend to enable campaign delivery.')
     for attempt in range(2):
         try:
-            res = requests.request(method,'https://api.resend.com'+route,headers={'Authorization':'Bearer '+key},
+            res = requests.request(method,'https://api.resend.com'+route,headers={'Authorization':'Bearer '+key, **({'Idempotency-Key':idempotency} if idempotency else {})},
                                    params=params,json=data,timeout=12,allow_redirects=False)
         except requests.RequestException as exc:
             raise HTTPException(502,'Resend did not confirm the request.') from exc
@@ -174,10 +174,10 @@ def preview(directory,ident):
     emails = sorted({r['email'].lower() for r in pages(segment_path) if r.get('unsubscribed') is False})
     if not emails:
         raise HTTPException(409,'This audience has no subscribed contacts.')
-    digest = hashlib.sha256(json.dumps([ident,row['version'],row['subject'],message_html(row),c['sender'],segment,emails],
+    digest = hashlib.sha256(json.dumps([ident,row['version'],row['subject'],message_html(row),c['sender'],replies(),segment,emails],
                                        sort_keys=True).encode()).hexdigest()
     return dict(token=digest, count=len(emails), sample=emails[:10], segment=segment['name'], sender=c['sender'],
-                version=row['version'],subject=row['subject'],body=row['body'],address=row['address'])
+                reply_to=replies(),version=row['version'],subject=row['subject'],body=row['body'],address=row['address'])
 
 
 def send(directory,ident,token,actor):
@@ -192,7 +192,7 @@ def send(directory,ident,token,actor):
     # Creating the provider draft can never send mail. Persist its ID before submitting it.
     try:
         draft = provider('POST','/broadcasts',data={'name':'Atlas '+ident,'segment_id':row['segment'],
-            'from':f"Atlas | Saddleback Design Co. <{p['sender']}>",'reply_to':p['sender'],'subject':p['subject'],
+            'from':f"Atlas | Saddleback Design Co. <{p['sender']}>",'reply_to':p['reply_to'],'subject':p['subject'],
             'html':message_html(row),'send':False})
         remote = str(UUID(draft['id']))
     except Exception:
@@ -314,3 +314,36 @@ def company_demo(directory, report_id, index, voice):
     with database(directory) as db:
         db.execute('INSERT OR IGNORE INTO company_demos VALUES(?,?,?)',(report_id,index,json.dumps(demo)))
         return json.loads(db.execute('SELECT demo FROM company_demos WHERE report_id=? AND source_index=?',(report_id,index)).fetchone()['demo'])
+
+
+def replies():
+    from app.services.sdc_mail_intake import receiving_address
+    return mailbox(receiving_address()) or sender()
+
+
+def proof_recipient(request):
+    user = request.state.auth_user
+    if isinstance(user,dict) and getattr(request.state,'auth_role','')=='office_admin':
+        return mailbox(str(user.get('email') or '').strip().lower())
+    return ''
+
+
+def proof(request, ident, version):
+    recipient = proof_recipient(request)
+    if not recipient:
+        raise HTTPException(403,'Use an Office Admin profile with an email address.')
+    row = get(request.app.state.data_dir,ident)
+    if row['state']!='Draft' or row['version']!=version:
+        raise HTTPException(409,'Reload this draft before testing.')
+    if not connection()['verified']:
+        raise HTTPException(409,'Verify your sending domain or preview the message here.')
+    html = message_html(row).replace('<a href="{{{RESEND_UNSUBSCRIBE_URL}}}">Unsubscribe</a>',
+                                     'Unsubscribe (disabled for this test)')
+    payload = {'from':f'Atlas | Saddleback Design Co. <{sender()}>','to':[recipient],
+               'reply_to':replies(),'subject':'[Private test] '+row['subject'],
+               'html':'<p>Private preview. No subscribers were contacted.</p>'+html}
+    digest = hashlib.sha256(json.dumps([ident,version,payload],sort_keys=True).encode()).hexdigest()
+    result = provider('POST','/emails',data=payload,idempotency='atlas-proof-'+digest)
+    if not result.get('id'):
+        raise HTTPException(502,'Check Resend for the test before retrying.')
+    return dict(recipient=recipient,submitted=True)

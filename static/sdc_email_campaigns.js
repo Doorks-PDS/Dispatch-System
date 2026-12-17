@@ -73,7 +73,7 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
         if(!item.address)missing.push('add the mailing address');
         const audience=connection?.segments.find(s=>s.id===item.segment)?.name;
         card.append(el('small',[item.offer,missing.length?'Next, '+missing.join(' and ')+'.':audience||'Audience and address saved'].filter(Boolean).join(' · ')));
-        const controls=row(act('Edit draft',()=>editor(item)));
+        const controls=row(act('Edit draft',()=>editor(item)),act('Preview & test',()=>proof(item)));
         if(!missing.length)controls.append(act('Review send',()=>review(item)));
         card.append(controls);
       }
@@ -152,11 +152,37 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
       }));
     }
   }
+  async function proof(item){
+    const mine=++epoch;
+    const controls=row(act('Back to campaigns',render),act('Edit draft',()=>editor(item)));
+    const ready=el('p','Checking sender…');
+    content.replaceChildren(el('h3','Private preview'),el('strong',item.subject),el('small','From '+data.sender+' · Replies to '+(data.forward_to||data.sender)),
+      el('p',item.body,'campaign-message'),el('small','Advertisement from Saddleback Design Co., LLC. You are receiving this because you signed up for Atlas marketing emails.'),
+      el('small',(item.address||'Mailing address missing')+' · Unsubscribe (disabled for this test)'),ready,controls);
+    controls.append(act('Copy for a Gmail test',async()=>{
+      await navigator.clipboard.writeText('[Private test] '+item.subject+'\n\n'+item.body+'\n\n'+(item.address||''));
+      status.textContent='Copied. Paste into a message to yourself in Gmail. This checks the wording only.';
+    }));
+    let c;
+    try{c=await loadConnection();}catch(e){ready.textContent=e.message;return;}
+    if(!d.open||epoch!==mine)return;
+    if(!c.verified){
+      ready.textContent='Verify your sending domain before testing delivery. You can already review the wording here.';
+      controls.append(act('Set up sender',()=>{tab='Sender & audience';render();}));return;
+    }
+    if(!data.proof_recipient){ready.textContent='Sign in as Office Admin with an email on your profile to test delivery.';return;}
+    ready.textContent='This sends one test to your profile. No audience is used. Edit and save to test another version.';
+    const test=act('Send test to '+data.proof_recipient,async()=>{
+      const result=await req('/drafts/'+item.id+'/test','POST',{version:item.version});
+      test.remove();ready.textContent='Submitted to Resend for '+result.recipient+'. Check your inbox and spam folder.';
+    },true);
+    controls.prepend(test);
+  }
   async function review(item) {
     const mine=++epoch;
     const preview=await req('/drafts/'+item.id+'/preview','POST');if(!d.open||epoch!==mine)return;
     content.replaceChildren(el('h3','Review campaign'),el('strong',preview.subject),
-      el('small','From '+preview.sender+' · '+preview.segment+' · '+preview.count+' subscribed'),
+      el('small','From '+preview.sender+' · Replies to '+(preview.reply_to||preview.sender)+' · '+preview.segment+' · '+preview.count+' subscribed'),
       el('p',preview.body,'campaign-message'),el('small','Advertisement from Saddleback Design Co., LLC. You are receiving this because you signed up for Atlas marketing emails.'),
       el('small',preview.address+' · Unsubscribe'));
     const examples=el('details');examples.append(el('summary','Reviewed recipients'+(preview.count>10?' (first 10)':'')),el('p',preview.sample.join(', ')));
@@ -273,16 +299,17 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
     const mine=epoch;
     const indicator=el('p','Checking sender and audiences…');content.append(el('h3','Campaign sender'),el('strong',data.sender),indicator,
       link('Manage sending domains in Resend','https://resend.com/domains'));
+    content.append(el('small','Use automatic setup with your DNS provider if available, or add the sending records below. Keep existing inbox records unchanged.'));
     const dns=el('section','','campaign-card');
     async function showDns(verify){
       const r=await req('/sender/dns'+(verify?'?verify=true':''),'POST');
       if(!d.open||epoch!==mine)return;
       dns.replaceChildren(el('strong',r.domain+' · '+r.status));
-      for(const record of r.records)dns.append(el('div',[record.type,record.name,record.priority,record.value].filter(v=>v!=null&&v!=='').join(' · ')));
+      for(const record of r.records)dns.append(el('div',[record.type,record.name,record.priority,record.value,record.status].filter(v=>v!=null&&v!=='').join(' · ')));
       dns.append(act('Recheck DNS',()=>showDns(true)));
     }
     dns.append(act('Get sender DNS records',()=>showDns(false)));content.append(dns);
-    if(data.forward_to)content.append(el('small','For replies in Atlas Center, forward the campaign address to '+data.forward_to+'.'));
+    if(data.forward_to)content.append(el('small','Campaign replies go directly to Atlas Center at '+data.forward_to+'.'));
     const area=el('div','','campaign-fields');content.append(area);
     function draw(c,selected=''){
       indicator.textContent=c.verified?'Sending domain verified.':'Sending domain needs verification in Resend.';
