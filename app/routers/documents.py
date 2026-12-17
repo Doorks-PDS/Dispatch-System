@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.services.job_history import editor_fields
+from app.services.pds_roles import can_view_prices
 from typing import Literal, Optional, Any, List, Dict
 import json
 import re
@@ -25,15 +26,11 @@ def _require(request: Request, x_api_key: Optional[str]):
 
 
 def _document_permission(request: Request, x_api_key: Optional[str], kind: str, action: str = 'create'):
-    """Role checks for numbered documents; view-only isn't a write permission."""
+    """Check the authenticated account before opening a priced document."""
     role = _require(request, x_api_key)
-    if request.session.get('active_platform', 'pds') != 'pds':
-        return role  # Do not change authorization for other workspaces here.
-    if role in ('office_admin', 'office', 'admin'):
-        return role
-    if action in ('create', 'edit') and role == 'lead' and kind in ('estimate', 'invoice'):
-        return role
-    raise HTTPException(403, f'{role} cannot {action} {kind or "this document"}s')
+    if not can_view_prices(request, role):
+        raise HTTPException(403, 'Office access required for estimates and invoices.')
+    return role
 
 
 class DocCreate(BaseModel):
@@ -735,9 +732,6 @@ def save_estimate_tabs(job_id: str, payload: EstimateTabs, request: Request):
         plan["created_by_id"] = prior.get("created_by_id") or (getattr(request.state,"auth_user",None) or {}).get("id","")
         stats=progress(request,job_id,plan)
         atomic_write_text(path,json.dumps(plan))
-        if any(r.get("editor") or str(r.get("text") or "").strip() for r in rows):
-            from app.services.pds_document_routing import claim_field_work
-            claim_field_work(request, job_id, "estimate")
         # A reduction can complete a quote set without resending a customer email.
         job=store.get_job(job_id)
         if stats["tracked"] and job:
@@ -767,10 +761,14 @@ def list_documents(
     type: str = Query(default=""),
     x_api_key: Optional[str] = Header(default=None),
 ):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
+    if not can_view_prices(request, role):
+        if type != 'signoff':
+            raise HTTPException(403, 'Office access required for estimates and invoices.')
+        items = _store(request).list_documents(job_id=job_id)
+        return {"ok": True, "items": [_doc_response(item) for item in items
+                if item.get("type") == "signoff" and may_view_signoff(request, item)]}
     items = _store(request).list_documents(job_id=job_id)
-    if _require(request, x_api_key) == 'tech':
-        items = [item for item in items if item.get('type') in ('estimate', 'invoice') or (type=='signoff' and item.get('type')=='signoff' and may_view_signoff(request,item))]
     if type:
         items = [item for item in items if str(item.get("type") or "") == str(type)]
     from app.services import pds_desktop_numbers as desktop
@@ -805,8 +803,6 @@ def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[st
         data["created_by_id"] = actor["id"]
     data["platform"] = request.session.get("active_platform", "pds")
     item = _store(request).create_pdf("estimate", data)
-    from app.services.pds_document_routing import claim_field_work
-    claim_field_work(request, payload.job_id, "estimate")
     return {"ok": True, "doc": _doc_response(item)}
 
 
@@ -856,8 +852,6 @@ def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str
             data.update(external_estimate_id=estimate['id'],external_estimate_number=estimate.get('document_number') or '')
         item = _store(request).create_pdf("invoice", data)
     result={"ok": True, "doc": _doc_response(item)}
-    from app.services.pds_document_routing import claim_field_work
-    claim_field_work(request, payload.job_id, "invoice")
     if payload.job_id and payload.completed_by and request.session.get('active_platform','pds') == 'pds':
         calendar=getattr(request.app.state,'calendar_store',None)
         try:
@@ -872,9 +866,9 @@ def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str
 
 @router.put("/{filename}")
 def update_document(request: Request, filename: str, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
+    _document_permission(request, x_api_key, 'document', 'edit')
     existing = _store(request).get_document(filename)
     if not existing: raise HTTPException(404, 'Document not found')
-    _document_permission(request, x_api_key, existing.get('type') or '', 'edit')
     if existing.get('invoice_purpose') == 'materials_deposit':
         raise HTTPException(409, 'This deposit preserves the reviewed estimate lines. Open its PDF to review it.')
     try:
@@ -902,13 +896,12 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
 
 @router.delete("/{filename}")
 def delete_document(request: Request, filename: str, x_api_key: Optional[str] = Header(default=None)):
+    _document_permission(request, x_api_key, 'document', 'delete')
     if request.session.get('active_platform', 'pds') == 'pds' and re.fullmatch(r'JS[0-9]+\.pdf', filename, re.I):
-        _document_permission(request, x_api_key, 'invoice', 'delete')
         from app.services.pds_invoice_removal import remove
         return remove(request, filename, request.query_params.get("displayed_at", ""))
     existing = _store(request).get_document(filename)
     if not existing: raise HTTPException(404, 'Document not found')
-    _document_permission(request, x_api_key, existing.get('type') or '', 'delete')
     try:
         store = _store(request)
         doc = store.get_document(filename) or {}
@@ -950,7 +943,7 @@ def delete_document(request: Request, filename: str, x_api_key: Optional[str] = 
 
 
 def _revisions(request, filename, key):
-    _require(request, key)
+    _document_permission(request, key, 'document', 'view')
     if not re.fullmatch(r"(?:RE|JS)[0-9]+\.pdf", filename) or not _store(request).get_document(filename):
         raise HTTPException(404, "Saved document not found")
     return _store(request).index_path.parent / "document_revisions" / filename
@@ -977,16 +970,18 @@ def prior_pdf(filename: str, version: str, request: Request, x_api_key: Optional
 @router.get("/download/{filename}")
 def download_document(request: Request, filename: str, x_api_key: Optional[str] = Header(default=None), inline: bool = Query(default=False)):
     role = _require(request, x_api_key)
-    if role == 'tech':
-        doc = _store(request).get_document(filename)
-        if not doc or (doc.get('type') not in ('estimate', 'invoice') and not (doc.get('type')=='signoff' and may_view_signoff(request,doc))):
-            raise HTTPException(403, 'Technicians can access estimates and invoices only')
+    if not can_view_prices(request, role):
+        doc = _store(request).get_document(filename) if filename.casefold().startswith("signoff") else None
+        if not doc or doc.get("type") != "signoff" or not may_view_signoff(request, doc):
+            raise HTTPException(403, 'Office access required for estimates and invoices.')
     path = request.app.state.documents_store.dir / filename
-    if not path.exists():
+    if not path.is_file() or path.is_symlink():
         raise HTTPException(status_code=404, detail="Document not found")
     from app.services import pds_desktop_numbers as desktop
     path, _ = desktop.invoice_attachment(request, filename)
-    headers = {"Content-Disposition": f"inline; filename=\"{filename}\""} if inline else None
+    headers = {"Cache-Control": "private, no-store"}
+    if inline:
+        headers["Content-Disposition"] = f'inline; filename="{filename}"'
     return FileResponse(path=str(path), media_type="application/pdf", filename=None if inline else filename, headers=headers)
 
 
@@ -1020,7 +1015,7 @@ def job_signoffs(job_id:str,request:Request,x_api_key:Optional[str]=Header(defau
     unique=len(signoff_jobs(request,job.get('job_number')))==1
     docs=[d for d in _store(request).list_indexed_documents() if d.get('type')=='signoff' and (
         d.get('job_id')==job_id or (not d.get('job_id') and unique and signoff_number(d.get('job_number'))==signoff_number(job.get('job_number'))))]
-    return {'items':[_doc_response(d) for d in reversed(docs) if role!='tech' or may_view_signoff(request,d)]}
+    return {'items':[_doc_response(d) for d in reversed(docs) if can_view_prices(request, role) or may_view_signoff(request,d)]}
 
 
 @router.post("/signoff")
@@ -1189,7 +1184,7 @@ def _ai_document_description(data: dict[str, Any]) -> str:
 
 @router.post("/auto-description")
 def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    _document_permission(request, x_api_key, 'document')
     if request.session.get('active_platform') != 'pds':
         raise HTTPException(403, 'PDS workspace required for this document description')
 
@@ -1275,7 +1270,6 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
         data['completion_forms']=[{'recommendations':description_scope}]
     additions = {}
     if payload.get('include_suggested_lines') is True:
-        _document_permission(request, x_api_key, 'estimate')
         from app.services.pds_document_brief import proposed_lines
         additions['proposed_lines'] = proposed_lines(request, _collect_forms(data))
     if payload.get('intake_scope'):

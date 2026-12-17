@@ -5,6 +5,45 @@ from email.utils import parseaddr
 from app.services import pds_inquiry_reading as reading
 
 
+def followup_kind(subject, newest, files=()):
+    """Identify changes to existing work from the sender's own words only."""
+    reply = bool(re.match(r'^\s*(?:(?:fw|fwd)\s*:\s*)*re\s*:', subject, re.I))
+    topic = re.sub(r'^\s*(?:(?:re|fw|fwd)\s*:\s*)+', '', subject, flags=re.I)
+    text = ' '.join(newest.split())
+    work = r'\b(?:work order|WO[-# ]+\d+|dispatch|service (?:request|call)|job|ticket|appointment|visit|repair)\b'
+    purchase = r'\b(?:purchase order|PO\s*[-#:]?\s*\d+)\b'
+    is_work = re.search(work, topic, re.I)
+    is_po = re.search(purchase, topic, re.I)
+    other_document = re.search(r'\b(?:invoice|JS\d{4,}|estimate|RE\d{4,}|quote|bill|shipment|tracking|payment)\b',topic,re.I)
+    # Only direct requests or status notices, not cancellation policies in a footer.
+    cancel = (r'(?:^|[.!?]\s+|,\s+)(?:please |(?:can|could|would) you (?:please )?)?'
+              r'cancel (?:this|our|the|my|that|it|work order|visit|appointment|purchase order|PO|WO)\b'
+              r'|\b(?:work order|service request|visit|appointment|purchase order|order|WO|PO|job)'
+              r'(?:[ \t]*[-#:]?[ \t]*[\w-]{0,32}\d[\w-]{0,32})?\s+(?:(?:has been|was|is) )?cancel(?:led|ed)\b')
+    notice = text if reply else topic + '\n' + text
+    stopped = (re.search(cancel, text, re.I)
+               or not reply and re.search(cancel, topic, re.I)
+               or not reply and re.match(r'^(?:cancelled|canceled|cancellation)\b',topic,re.I))
+    if stopped and (is_po or re.search(purchase, text, re.I)) and not re.search(r'\b(?:work order|WO[-# ]+\d+|service request)\b',topic,re.I):
+        return 'Purchase order correspondence'
+    if re.search(r"\b(?:do not|don['’]t|no need to) (?:dispatch|send (?:out )?(?:someone|a tech(?:nician)?))\b", notice, re.I):
+        return 'Work order correspondence'
+    if not (is_work or re.search(work, text, re.I)) or other_document or is_po:
+        return ''
+    if stopped or is_work and '?' not in text and re.search(r'\b(?:assigned to another vendor|(?:job|work order|service request) '
+                            r'(?:is|was|has been) (?:already )?(?:completed|closed))\b', notice, re.I):
+        return 'Work order correspondence'
+    if re.search(r"\b(?:(?:can|could) (?:we|you)|please|need to|would like to) (?:please )?reschedule\b"
+                 r"|\b(?:reschedule|move) (?:the |our |this |my )?(?:appointment|visit|service call)\b"
+                 r"|\b(?:can|could) you confirm (?:the |our |your )?(?:technician|tech)(?:['’]s)? arrival time\b", text, re.I):
+        return 'Schedule inquiry'
+    # A bare acknowledgment or empty reply must not reissue the quoted request.
+    if reply and is_work and not files and (not text or re.fullmatch(
+            r'(?:(?:got it|thanks|thank you|received|understood|sounds good|ok(?:ay)?)[,!. ]*)+', text, re.I)):
+        return 'Work order correspondence'
+    return ''
+
+
 def provider_dispatch(subject, body, order):
     if not order or not (order.get("address") or order.get("site")):
         return False

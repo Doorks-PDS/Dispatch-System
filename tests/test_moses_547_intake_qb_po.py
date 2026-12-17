@@ -1,4 +1,4 @@
-"""PDS dispatch intake keeps internal numbers manual and identity changes explicit."""
+"""PDS intake keeps internal job numbers separate from customer references."""
 from pathlib import Path
 import json
 import shutil
@@ -44,6 +44,8 @@ global.fetch=()=>{throw Error('Review must not save or send a request');};
 def test_document_intake_assigns_an_internal_number_and_preserves_review():
     js = (ROOT / 'static/app.js').read_text()
     assert 'id="nj_job_number" placeholder="Assigned when saved"' in js
+    assert "const manual=activePlatform!=='pds' && intakeKind()==='dispatch' && !scheduled" in js
+    assert 'newJobNumberInput.required=manual' in js
     assert 'Customer PO / Work Order #' in js
     assert 'pdsDispatchOneReview' in js
     assert 'window.MosesIdentityReview.fillDispatch' in js
@@ -64,17 +66,18 @@ const block=app.slice(start,end);
 function review(internal, existingPo) {
   const inputs={
     '#nj_job_number':new Element('input',internal), '#nj_po':new Element('input',existingPo),
+    '#nj_date':new Element('input',''),
     '#nj_contact':new Element('input','Staff-entered contact'), '#nj_phone':new Element(),
     '#nj_email':new Element('input','staff@example.com'), '#nj_office_notes':new Element(),
   };
-  inputs['#nj_job_number'].required=true; // Ordinary dispatch intake requires its manual number.
+  inputs['#nj_job_number'].required=false; // PDS assigns a number on save.
   let identityMounts=0, matchMounts=0;
   const fields={contact:'Extracted contact',phone:' 555-0100 ',email:'extracted@example.com',
-    office_notes:' Leave at reception ',job_notes:' Check closer '};
+    office_notes:' Leave at reception ',job_notes:' Check closer ',date:'2026-12-05'};
   fields[REFERENCE_KEY]=' CUSTOMER-123 ';
   const ta=new Element('textarea',internal?'Existing technician instructions':'');
   const statusBox={textContent:''};
-  const context={fields,ta,statusBox,document,Event,fetch,customers:[],contacts:[],knownAddresses:[],
+  const context={activePlatform:'pds',directive:'',result:{fields},fields,ta,statusBox,document,Event,fetch,customers:[],contacts:[],knownAddresses:[],
     newJobCustomerInput:new Element(),addressInput:new Element(),
     card:{querySelector:id=>inputs[id]||null},aiPanel:new Element('section'),
     window:{MosesIdentityReview:{fillDispatch:()=>identityMounts++},MosesDocumentMatch:{mount:()=>matchMounts++}}};
@@ -83,7 +86,7 @@ function review(internal, existingPo) {
     jobEvents:inputs['#nj_job_number'].events,po:inputs['#nj_po'].value,
     contact:inputs['#nj_contact'].value,phone:inputs['#nj_phone'].value,
     email:inputs['#nj_email'].value,officeNotes:inputs['#nj_office_notes'].value,
-    notes:ta.value,status:statusBox.textContent,identityMounts,matchMounts};
+    date:inputs['#nj_date'].value,notes:ta.value,status:statusBox.textContent,identityMounts,matchMounts};
 }
 console.log(JSON.stringify([review('',''),review('PDS-456','STAFF-PO')]));
 """.replace('REFERENCE_KEY', json.dumps(reference_key)))
@@ -95,7 +98,8 @@ console.log(JSON.stringify([review('',''),review('PDS-456','STAFF-PO')]));
     assert blank['notes'] == 'Check closer'
     assert existing['notes'] == 'Existing technician instructions'
     for reviewed in result:
-        assert reviewed['required'] is True
+        assert reviewed['required'] is False
+        assert reviewed['date'] == ''  # No explicit scheduling instruction.
         assert reviewed['jobEvents'] == []
         assert reviewed['contact'] == 'Staff-entered contact'
         assert reviewed['email'] == 'staff@example.com'

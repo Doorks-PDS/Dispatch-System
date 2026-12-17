@@ -15,8 +15,8 @@ from app.services import moses_email_transport
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def req(tmp_path, role='lead'):
-    state=SimpleNamespace(data_dir=str(tmp_path),auth_user={'id':'emp1','name':'Lead One'},auth_role=role)
+def req(tmp_path, role='office'):
+    state=SimpleNamespace(data_dir=str(tmp_path),auth_user={'id':'emp1','name':'Office One'},auth_role=role)
     return SimpleNamespace(state=state,app=SimpleNamespace(state=state),session={'active_platform':'pds'})
 
 
@@ -90,8 +90,9 @@ def test_resend_receives_exact_approved_files_and_no_double_send(tmp_path,monkey
     result=rfq.send_supplier_request(item['id'],rfq.SendDecision(approve=True),request)
     assert result['state']=='accepted_by_provider' and result['item']['status']=='awaiting_supplier'
     assert len(messages)==1 and messages[0]['to']=='vendor@door.example'
-    assert messages[0]['reply_to']=='reception@prioritydoors.com'
-    assert messages[0]['attachments'][0]['content'].startswith(b'\x89PNG')
+    assert messages[0]['from']==messages[0]['reply_to']=='moses@prioritydoors.com'
+    assert [(f['filename'], f['content']) for f in messages[0]['attachments']]==[
+        ('photo.png', b'\x89PNG\r\n\x1a\nminimal')]
     with pytest.raises(HTTPException) as exc:
         rfq.send_supplier_request(item['id'],rfq.SendDecision(approve=True),request)
     assert exc.value.status_code==409

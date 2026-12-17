@@ -18,7 +18,7 @@ def request(tmp_path, role='lead'):
 
 def test_service_catalog_is_saved_and_never_becomes_warehouse_stock(tmp_path, monkeypatch):
     monkeypatch.setattr(data, '_parts_path', lambda r:tmp_path/'parts_catalog.json')
-    service=data.create_part(request(tmp_path), data.PartPayload(
+    service=data.create_part(request(tmp_path,'office'), data.PartPayload(
         item_type='service',part_number='SUB-GLASS',description='Subcontractor glazing',price=250,supplier='Glazing vendor'),None)['item']
     assert service['item_type']=='service'
     rows=data.list_parts(request(tmp_path),None)['items']
@@ -28,7 +28,7 @@ def test_service_catalog_is_saved_and_never_becomes_warehouse_stock(tmp_path, mo
         data.adjust_pds_part_stock(service['id'],data.PdsStockAdjustment(delta=1,reason='Test adjustment'),request(tmp_path,'office'))
     assert error.value.status_code==400
     with pytest.raises(HTTPException) as error:
-        data.create_part(request(tmp_path),data.PartPayload(item_type='service',part_number='SUB2',min_stock=1),None)
+        data.create_part(request(tmp_path,'office'),data.PartPayload(item_type='service',part_number='SUB2',min_stock=1),None)
     assert error.value.status_code==400
     from app.routers import pds_van_stock
     assert service['id'] not in pds_van_stock._parts(request(tmp_path))
@@ -36,11 +36,11 @@ def test_service_catalog_is_saved_and_never_becomes_warehouse_stock(tmp_path, mo
 
 def test_standard_part_retains_legacy_part_type(tmp_path,monkeypatch):
     monkeypatch.setattr(data,'_parts_path',lambda r:tmp_path/'parts_catalog.json')
-    obj=data.create_part(request(tmp_path),data.PartPayload(part_number='311S',description='Closer'),None)['item']
+    obj=data.create_part(request(tmp_path,'office'),data.PartPayload(part_number='311S',description='Closer'),None)['item']
     assert obj['item_type']=='part'
     assert data.list_parts(request(tmp_path),None)['items'][0]['item_type']=='part'
     with pytest.raises(HTTPException) as error:
-        data.update_part(request(tmp_path),obj['id'],data.PartPayload(item_type='service',part_number='311S',description='Closer'),None)
+        data.update_part(request(tmp_path,'office'),obj['id'],data.PartPayload(item_type='service',part_number='311S',description='Closer'),None)
     assert error.value.status_code==409
 
 

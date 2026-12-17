@@ -15,9 +15,15 @@ def test_status_uses_platform_pill():
     assert "const statusChip=statusPill(String(job.status||'Dispatch'))" in APP
 
 def test_data_import_requires_explicit_preview_then_commit_for_supported_records():
-    assert '<option value="service_vendors">Service Vendors — Import</option>' in APP
-    assert 'importable_kinds' in APP and 'can_import_records' in APP
-    assert "Review only for "+"'" in APP
+    assert "['service_vendors', 'Service vendors'" in APP
+    assert "recordKinds=new Set(['vendors','contacts','addresses','service_vendors'])" in APP
+    preview, commit = APP.split('qbPreview.onclick=async()=>', 1)[1].split('qbCommit.onclick=async()=>', 1)
+    assert '!extracted.can_import_records||!(extracted.importable_kinds||[]).includes(kind)||!recordKinds.has(kind)' in preview
+    assert 'Preview only — no records were imported.' in preview
+    assert '/import/preview' in preview and '/import/commit' not in preview
+    assert 'qbCommit.disabled=!response.new_count||!!response.invalid_count' in preview
+    assert commit.index('if(!checked||') < commit.index('if(!confirm(') < commit.index('/import/commit')
+    assert 'JSON.stringify({...approved,confirm_import:true})' in commit
 
 def test_drafts_search_and_compact():
     assert "search.placeholder='Search customer, job # or status'" in DRAFTS

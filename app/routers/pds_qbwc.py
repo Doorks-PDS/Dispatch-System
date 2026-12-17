@@ -436,8 +436,8 @@ def receivables_tax(request: Request):
 @router.get('/estimates')
 def estimate_headers(request: Request):
     from app.services import pds_desktop_references as refs, pds_native_estimates as estimates
-    from app.services.pds_sick_leave import require_office
-    require_office(request)
+    from app.routers.accounting import require_office
+    require_office(request, pin=False)
     return JSONResponse({"items":estimates.snapshot(request,refs.profile(request))},headers=PRIVATE)
 
 

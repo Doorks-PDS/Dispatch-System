@@ -65,10 +65,17 @@ def followup(request, message: str, context: dict | None) -> dict | None:
     readable = kind.replace('_', ' ')
     result = {'action_verified': True, 'read_only': True, 'action': {'kind': kind, 'proposal_id': pid,
               'state': state, 'executed': saved.get('executed') is True}, 'workspace': current}
+    # Execution is historical. A changed or missing ticket also triggers manual
+    # review, so explain that distinction before the generic review response.
+    if (current == 'pds' and kind == 'job_status' and state == 'executed'
+            and saved.get('executed') is True and saved.get('current_record_matches') is False):
+        reason = ('the underlying record has changed' if saved.get('current_status') and saved.get('approved_status')
+                  else 'I could not verify the current job status')
+        result['answer'] = (f'The job status update was saved, but {reason}. '
+                            'The ticket needs manual review before you make another change.')
+        return result
     if state == 'executed' and saved.get('executed') is True and not saved.get('requires_manual_review'):
         result['answer'] = f'The saved {readable} action is confirmed executed. This confirms the internal action, not customer delivery or payment.'
-        if saved.get('current_record_matches') is False:
-            result['answer'] += ' The underlying record has changed since this action; check its current state before proceeding.'
         if current == 'doorks' and kind in ('new_work_order', 'estimate_draft'):
             from app.services.moses_butler_flow import next_step
             try:

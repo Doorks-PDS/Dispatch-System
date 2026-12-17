@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from app.routers.pds_scheduling import _current_employee_id, _dispatcher, _identity, _person
 from app.services.file_transaction import atomic_write_text, file_transaction
+from app.services.pds_job_visibility import visible_job, visible_jobs
+from app.services.pds_roles import can_view_prices
 
 router = APIRouter(prefix="/tasks")
 
@@ -99,14 +101,14 @@ def view(row, day):
 @router.get("")
 def listing(request: Request, mine: bool = False, date_from: date | None = None, date_to: date | None = None):
     user, role = _identity(request)
-    all_staff = not mine and role in {"office", "office_admin"}
+    all_staff = not mine and can_view_prices(request, role)
     employee = "" if all_staff else _current_employee_id(request,user)
     if bool(date_from) != bool(date_to) or (date_from and not 0 <= (date_to-date_from).days <= 366):
         raise HTTPException(422,"Select a calendar window of up to one year.")
     rows = [view(r,day) for r in read(path_for(request)).values()
             if not r.get("deleted") and not r["done"] and (all_staff or r["employee_id"] == employee)
             for day in open_dates(r,date_from,date_to)]
-    return {"items": sorted(rows,key=lambda r:(r["date"],r["title"],r["id"]))}
+    return {"items": sorted(visible_jobs(request, rows),key=lambda r:(r["date"],r["title"],r["id"]))}
 
 
 @router.post("")
@@ -202,14 +204,14 @@ def complete(key: UUID, revision: int, request: Request, on: date | None = None)
     with file_transaction(path):
         rows = read(path)
         row = rows.get(str(key))
-        if not row or row.get("deleted") or (role not in {"office","office_admin"} and row["employee_id"] != _current_employee_id(request,user)):
+        if not row or row.get("deleted") or (not can_view_prices(request, role) and row["employee_id"] != _current_employee_id(request,user)):
             raise HTTPException(404,"Task unavailable.")
         if row.get("repeat_months") or row.get("repeat_days"):
             if not on:
                 raise HTTPException(422,"Choose which occurrence to complete.")
             day=on.isoformat()
             if day in row.get("completed_dates",{}):
-                return dict(view(row,day),done=True)
+                return visible_job(request, dict(view(row,day),done=True))
             if row["revision"] != revision:
                 raise HTTPException(409,"This series changed. Reopen the reminder.")
             if day not in open_dates(row,on,on):
@@ -217,14 +219,14 @@ def complete(key: UUID, revision: int, request: Request, on: date | None = None)
             row.setdefault("completed_dates",{})[day]=user["id"]
             row["revision"]+=1
             atomic_write_text(path,json.dumps(rows))
-            return dict(view(row,day),done=True)
+            return visible_job(request, dict(view(row,day),done=True))
         if row["done"]:
-            return row
+            return visible_job(request, row)
         if row["revision"] != revision:
             raise HTTPException(409,"This task changed. Reopen it before completing it.")
         row.update(done=True, revision=revision+1, completed_by=user["id"])
         atomic_write_text(path,json.dumps(rows))
-        return row
+        return visible_job(request, row)
 
 
 @router.post("/{key}/delete")

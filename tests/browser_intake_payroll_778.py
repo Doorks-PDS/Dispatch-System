@@ -62,7 +62,8 @@ def check(base, chrome, _):
         page=session.new_page();page.set_default_timeout(8000);errors=[]
         page.on('pageerror',lambda error:errors.append(str(error)))
         page.goto(base+'/ui')
-        page.locator('#navReceptionist').evaluate('e=>e.click()')
+        expect(page.locator('[data-workspace-page="Calendar"]')).to_be_visible()
+        page.locator('#navReceptionist').click()
         expect(page.get_by_role('heading',name='Inbox',exact=True)).to_be_visible()
         expect(page.locator('.moses-case').filter(has_text='Facilities Example')).to_be_visible()
         quote=page.locator('.moses-inquiry-ticket').filter(has_text='Need an estimate for the rear door')
@@ -77,7 +78,8 @@ def check(base, chrome, _):
         sidebar=page.locator('#pdsSidebar')
         assert sidebar.evaluate("node=>getComputedStyle(node).overflowY")== 'auto'
         page.goto(base+'/ui')
-        page.locator('#navReceptionist').evaluate('e=>e.click()')
+        expect(page.locator('[data-workspace-page="Calendar"]')).to_be_visible()
+        page.locator('#navReceptionist').click()
         page.locator('.moses-case').filter(has_text='Facilities Example').click()
         drawer=page.locator('.moses-intake').last
         expect(drawer.get_by_label('Scope',exact=True)).to_have_value('Repair the rear lock.')

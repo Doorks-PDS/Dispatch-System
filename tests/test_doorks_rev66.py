@@ -10,7 +10,7 @@ class FakeRequest:
         self.state=SimpleNamespace(auth_user='admin',auth_role='office_admin')
         self.session={'active_platform':'doorks'}
 
-def test_vendor_inquiry_creates_one_work_order_and_one_draft_assignment(tmp_path):
+def test_vendor_inquiry_creates_one_work_order_and_one_draft_assignment(tmp_path, historical_doorks):
     root=tmp_path/'business_workspaces'/'doorks';root.mkdir(parents=True)
     (root/'vendors.json').write_text(json.dumps([{'id':'vendor1','name':'Example Vendor','onboarding_status':'Approved'}]))
     (root/'portal_access.json').write_text(json.dumps({'invites':[],'submissions':[{'id':'inq1','kind':'public_service_request','company':'New Customer','contact_name':'Client','address':'Test Street','message':'Repair door','status':'pending_review'}],'notifications':[],'payment_links':[]}))

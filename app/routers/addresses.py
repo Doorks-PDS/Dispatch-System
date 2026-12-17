@@ -4,6 +4,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from app.services.pds_roles import can_view_prices, scope_text
+from app.services.directory_history import visible_row
 
 router = APIRouter(prefix="/addresses", tags=["addresses"])
 
@@ -34,26 +36,27 @@ def list_addresses(
     saved_only: bool = Query(default=False),
     x_api_key: Optional[str] = Header(default=None),
 ):
-    _require(request, x_api_key)
-    return {"ok": True, "items": _store(request).list(q=q, limit=limit, include_legacy=include_legacy, saved_only=saved_only)}
+    role = _require(request, x_api_key)
+    items = _store(request).list(q=q, limit=limit, include_legacy=include_legacy, saved_only=saved_only)
+    return {"ok": True, "items": [visible_row(request, item, role) for item in items]}
 
 
 @router.post("")
 def create_address(request: Request, payload: AddressCreate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
     try:
         item = _store(request).create(payload.dict())
-        return {"ok": True, "item": item}
+        return {"ok": True, "item": visible_row(request, item, role)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.put("/{item_id}")
 def update_address(request: Request, item_id: str, payload: AddressCreate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
     try:
         item = _store(request).update(item_id, payload.dict())
-        return {"ok": True, "item": item}
+        return {"ok": True, "item": visible_row(request, item, role)}
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -84,6 +87,8 @@ def pds_suggestions(request: Request, customer: str = Query(default="", max_leng
         saved.extend(job["address"].strip() for job in jobs
                      if _normalize_key(job.get("customer")) == company
                      and isinstance(job.get("address"),str) and job["address"].strip())
+    if not can_view_prices(request):
+        saved = [safe for address in saved if (safe := scope_text(address))]
     return {"saved": list(dict.fromkeys(saved))}
 
 
@@ -94,7 +99,7 @@ class ServiceTaxLookup(BaseModel):
 @router.post("/pds/service-tax")
 def pds_service_tax(payload: ServiceTaxLookup, request: Request):
     if (not getattr(request.state, "auth_user", None) or request.session.get("active_platform") != "pds"
-            or request.state.auth_role not in {"admin","office_admin","office","lead","tech"}):
-        raise HTTPException(403, "PDS estimator access required")
+            or not can_view_prices(request)):
+        raise HTTPException(403, "PDS office access required for jobsite tax.")
     from app.services.pds_address_tax import lookup
     return lookup(payload.address)

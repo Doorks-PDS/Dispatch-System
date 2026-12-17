@@ -76,7 +76,9 @@ def test_ui_has_all_cumulative_requested_workflows():
     for expected in ('🚚 Receiving','📦 Inventory', 'receiveFilter','Delete Unreceived PO',
                      'renderPdsBusinessSettingsHub','renderPdsAccountingSettingsHub',
                      'const currentFleetTotal=', 'Next Service - ',
-                     "head.style.display='none'", 'Save Door Record', 'pds-ticket-action-panel',
+                     'summary.hidden=true;detail.open=true;panel.append(detail)',
+                     'detail.open=false;summary.hidden=false', '<section id="dl_editor" hidden>',
+                     'Save Door Record', 'pds-ticket-action-panel',
                      'door-logs/ai-preview','🎙 Dictate', 'Apply Reviewed Fields',
                      'Last Upload', "job_number"):
         assert expected in js, expected

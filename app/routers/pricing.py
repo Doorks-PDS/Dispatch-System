@@ -17,8 +17,10 @@ class PricingUpdate(BaseModel):
 
 @router.get("/pricing")
 def get_pricing(request: Request):
-    if not getattr(request.state, "auth_user", None):
-        request.app.state.require_key(None)
+    from app.services.pds_roles import can_view_prices
+    role = None if getattr(request.state, "auth_user", None) else request.app.state.require_key(None)
+    if not can_view_prices(request, role):
+        return {}
     store=request.app.state.pricing_store
     from app.services.file_transaction import file_transaction
     with file_transaction(store.path):

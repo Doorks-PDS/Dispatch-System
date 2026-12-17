@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from datetime import date
 from html import escape
@@ -69,15 +70,26 @@ class Stop(NamedTuple):
     instructions: tuple[str, ...] = ()
     job_id: str = ""
     visit_id: str = ""
+    coworkers: tuple[str, ...] = ()
 
     def text_line(self):
         line = " · ".join(x for x in (self.slot, self.customer, self.address, self.number) if x)
         return "\n".join((line, *self.instructions))
 
 
+def _crew_labels(directory):
+    """Use first names unless that would identify more than one active staff member."""
+    names = {p["id"]: " ".join(p["name"].split()) for p in directory
+             if p["name"].strip() and "@" not in p["name"]}
+    first_names = Counter(name.split()[0] for name in {n.casefold() for n in names.values()})
+    return {ident: name if first_names[name.split()[0].casefold()] > 1 else name.split()[0]
+            for ident, name in names.items()}
+
+
 def daily_stops(request, day):
     people = {}
     directory = _people(request)
+    labels = _crew_labels(directory)
     by_login = {}
     for person in directory:
         if person.get("login_user_id"):
@@ -101,9 +113,13 @@ def daily_stops(request, day):
             for line in instruction_lines(j, original):
                 if line not in notes:
                     notes.append(line)
+        # Use the published crew of this visit, independent of which recipients
+        # the office selects. Unknown IDs and private instructions stay out.
+        names = {labels[i].casefold(): labels[i] for i in recipients if i in labels}
         for ident, notes in recipients.items():
+            others = tuple(names[key] for key in sorted(names) if key != labels.get(ident, "").casefold())
             personal = stop._replace(instructions=tuple(notes),
-                                     job_id=str(j.get("id") or ""), visit_id=j["visit_id"])
+                                     job_id=str(j.get("id") or ""), visit_id=j["visit_id"], coworkers=others)
             people.setdefault(str(ident), []).append((clock, personal.text_line(), personal))
     when = date.fromisoformat(day)
     for task in errands.read(errands.path_for(request)).values():
@@ -205,13 +221,17 @@ def schedule_email(day, name, stops, quick_message=""):
     for stop in stops:
         notes = stop_notes(stop)
         note_text = "Notes: " + "\n".join(notes) if notes else ""
-        text.append("\n".join(x for x in (stop.slot, stop.customer, stop.address,
+        team = ""
+        if stop.coworkers:
+            *others, last = stop.coworkers
+            team = " · Working with " + (", ".join(others) + " and " if others else "") + last
+        text.append("\n".join(x for x in (stop.slot + team, stop.customer, stop.address,
                                           f"Job {stop.number}" if stop.number else "", note_text) if x))
         address = f'<div>{escape(stop.address)}</div>' if stop.address else ''
         number = f'<div style="color:#56616a;font-size:13px">Job {escape(stop.number)}</div>' if stop.number else ''
         instructions = notes_html(notes)
         sections.append('<tr><td style="padding:12px 2px;border-top:1px solid #d8dfe2">'
-                        f'<strong style="color:#884100">{escape(stop.slot)}</strong>'
+                        f'<strong style="color:#884100">{escape(stop.slot)}</strong>{escape(team)}'
                         f'<div style="font-size:16px;font-weight:bold">{escape(stop.customer)}</div>'
                         f'{address}{number}{instructions}</td></tr>')
     if not stops:
@@ -303,6 +323,7 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
         raise HTTPException(409, "The visit or crew changed. Refresh and review the visit notes.")
     approved = None if approved_deliveries is None else {tuple(pair) for pair in approved_deliveries}
     results, plan = [], []
+    legacy_signatures = {}
     with closing(database(request)) as db:
         if job_id:
             on_visit = {ident: stop for ident, stops in visits.items() for stop in stops
@@ -359,10 +380,17 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
                     body = header + f"\n{len(lines)} scheduled stops. Open your PDS To-Do List for your full itinerary.\n" + lines[0][:350]
                 # The pre-6.24 signature identifies the underlying itinerary. A quick
                 # message is part of this delivery, never a saved instruction for later.
-                signature = hashlib.sha256(json.dumps([ident, destination, lines, body], ensure_ascii=False).encode()).hexdigest()
+                legacy = signature = hashlib.sha256(json.dumps([ident, destination, lines, body], ensure_ascii=False).encode()).hexdigest()
+                if channel == "email":
+                    # Include solo stops too, so adding a partner later is a real
+                    # change. Existing receipts predate the crew field.
+                    signature = hashlib.sha256(json.dumps([legacy, [s.coworkers for s in stops]]).encode()).hexdigest()
                 if note or scoped_notes:
                     note_key = json.dumps([note, scoped_notes]) if scoped_notes else note
-                    signature += ":" + hashlib.sha256(note_key.encode()).hexdigest()
+                    suffix = ":" + hashlib.sha256(note_key.encode()).hexdigest()
+                    signature += suffix
+                    legacy += suffix
+                legacy_signatures[signature] = legacy
                 if channel == "email":
                     body = schedule_email(day, person.get("name") or "Crew schedule", display_stops, day_message)
                     body["cc"] = moses_email_transport.merged_cc([destination], [RECEPTION_EMAIL], [routing.staff_email(request)])
@@ -378,22 +406,23 @@ def run(request, day, channels, *, send=False, expected="", recipient_ids=None,
         for ident,name,channel,destination,signature,body,reason in plan:
             submitted_at = None
             provider_ref = None
+            signatures = (signature, legacy_signatures[signature])
+            bases = tuple(value.partition(":")[0] for value in signatures)
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 last=db.execute("SELECT * FROM reminders WHERE day=? AND person=? AND channel=? ORDER BY id DESC LIMIT 1",(day,ident,channel)).fetchone()
                 state=reason or "Ready"
                 if last and (last["status"]!="submitted" or not last["provider_id"]): state="Check provider before resending"
-                elif last and (last["signature"] == signature or last["signature"].split(":")[0] == signature):
+                elif last and (last["signature"] in signatures or last["signature"].partition(":")[0] in signatures):
                     state="Already submitted"
                     submitted_at, provider_ref = last["created_at"], last["provider_id"]
-                elif last and last["signature"].split(":")[0] == signature.split(":")[0]:
+                elif last and last["signature"].partition(":")[0] in bases:
                     # A delayed retry of an earlier note must not send it again after
                     # another note on the same itinerary. A changed itinerary starts a new run.
-                    base = signature.split(":")[0]
                     found = db.execute("""SELECT created_at,provider_id FROM reminders WHERE day=? AND person=? AND channel=?
-                        AND signature=? AND status='submitted' AND COALESCE(provider_id,'')<>'' AND id>COALESCE((SELECT MAX(id) FROM reminders
-                        WHERE day=? AND person=? AND channel=? AND substr(signature,1,64)<>?),0) ORDER BY id DESC LIMIT 1""",
-                        (day,ident,channel,signature,day,ident,channel,base)).fetchone()
+                        AND signature IN (?,?) AND status='submitted' AND COALESCE(provider_id,'')<>'' AND id>COALESCE((SELECT MAX(id) FROM reminders
+                        WHERE day=? AND person=? AND channel=? AND substr(signature,1,64) NOT IN (?,?)),0) ORDER BY id DESC LIMIT 1""",
+                        (day,ident,channel,*signatures,day,ident,channel,*bases)).fetchone()
                     if found:
                         state="Already submitted"
                         submitted_at, provider_ref = found["created_at"], found["provider_id"]

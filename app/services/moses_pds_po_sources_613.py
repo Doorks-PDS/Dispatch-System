@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 
 MISC_DESCRIPTION = "fasteners, lubricant, shims, etc."
@@ -28,7 +29,8 @@ _WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
 def _guard(request):
     if not getattr(request.state, "auth_user", None):
         raise HTTPException(401, "Sign in to use Moses")
-    if request.session.get("active_platform") != "pds" or getattr(request.state, "auth_role", None) != "office_admin":
+    if (request.session.get("active_platform") != "pds" or not can_view_prices(request) or
+            getattr(request.state, "auth_role", None) != "office_admin"):
         raise HTTPException(403, "Active PDS office-admin access required")
 
 

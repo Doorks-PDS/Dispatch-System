@@ -55,16 +55,21 @@ def test_technician_can_only_report_own_saved_van_usage(fixture_data):
     assert err.value.status_code==403
 
 
-def test_standard_template_does_not_change_existing_vans(fixture_data):
+def test_standard_template_sets_up_existing_vans_without_moving_stock(fixture_data):
     r=fixture_data
     v.set_up_van(v.VanSetup(employee_id='tech-1'),r)
     v.template_item(v.Threshold(part_id='part-a',minimum=2,target=5),r)
     current=v.overview(r)
     assert current['template']['part-a']=={'minimum':2,'target':5}
-    assert current['vans'][0]['items']==[]
+    [item] = current['vans'][0]['items']
+    assert (item['part_id'], item['minimum'], item['target']) == ('part-a', 2, 5)
+    assert item['quantity'] == 0 and item['low'] and item['needed'] == 5
     v.set_up_van(v.VanSetup(employee_id='tech-1',enabled=False),r)
     v.set_up_van(v.VanSetup(employee_id='tech-1',enabled=True),r)
-    assert v.overview(r)['vans'][0]['items']==[]
+    restored = v.overview(r)
+    assert restored['vans'][0]['items'] == [item]
+    assert next(p for p in restored['catalog'] if p['id'] == 'part-a')['warehouse'] == 10
+    assert v._read(v._path(r))['events'] == []
 
 
 def test_atomic_transfer_between_vans_preserves_warehouse(fixture_data, monkeypatch):

@@ -12,12 +12,13 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 
 def _guard(request):
     if (not getattr(request.state,'auth_user',None) or
         request.session.get('active_platform')!='pds' or
-        getattr(request.state,'auth_role',None) not in ('office_admin','office','lead')):
+        not can_view_prices(request)):
         raise HTTPException(403,'PDS office access required')
 
 

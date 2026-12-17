@@ -95,7 +95,9 @@ def connection():
 
 def summary(directory):
     with database(directory) as db:
-        briefs = [dict(r) for r in db.execute('SELECT id,query,cadence,next_run FROM briefs ORDER BY rowid DESC')]
+        briefs = [dict(r) for r in db.execute("""
+            SELECT b.id,b.query,b.cadence,b.next_run,t.industry,t.area,t.companies,t.notes
+            FROM briefs b LEFT JOIN brief_targets t ON t.brief=b.id ORDER BY b.rowid DESC""")]
         reports = [{**dict(r),'results':json.loads(r['results'])} for r in db.execute('SELECT * FROM reports ORDER BY created DESC,rowid DESC LIMIT 40')]
         demos = {r['id']:r for r in reports}
         for saved in db.execute('SELECT report_id,source_index,demo FROM company_demos WHERE report_id IN (SELECT id FROM reports ORDER BY created DESC,rowid DESC LIMIT 40)'):
@@ -166,7 +168,10 @@ def preview(directory,ident):
     segment = next((s for s in c['segments'] if s['id']==row['segment']),None)
     if not segment:
         raise HTTPException(409,'Choose an available Atlas marketing audience.')
-    emails = sorted({r['email'].lower() for r in pages('/contacts',segment_id=segment['id']) if r.get('unsubscribed') is False})
+    # Use the same specific segment for recipient review and broadcast delivery.
+    # An account-wide contact listing may include unrelated audiences.
+    segment_path = '/segments/' + str(UUID(segment['id'])) + '/contacts'
+    emails = sorted({r['email'].lower() for r in pages(segment_path) if r.get('unsubscribed') is False})
     if not emails:
         raise HTTPException(409,'This audience has no subscribed contacts.')
     digest = hashlib.sha256(json.dumps([ident,row['version'],row['subject'],message_html(row),c['sender'],segment,emails],

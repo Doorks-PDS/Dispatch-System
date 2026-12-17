@@ -189,6 +189,10 @@ def handle(request,payload):
     if (statement_group or statement_review.REVIEW_QUESTION.fullmatch(text.strip(' .!?'))) and not getattr(payload.task_context,'attachment_id',None) and not getattr(payload.job_context,'job_id',''):
         return statement_review.chat_report(request,'pds',statement_group)
     review_pile = re.fullmatch(r"(?:hey moses[, ]+)?(?:what(?:'s| is) (?:still )?(?:in (?:my |our |the )?review pile|waiting (?:for|on) (?:me|us))|(?:show|open|check)(?: me)? (?:my |our |the )?review pile)[?.! ]*", text, re.I)
+    overview = (CENTER.search(text) and re.search(
+        r"\b(?:overview|summary|summarize|breakdown|break down|going on|all queues|across|follow.?ups?|what (?:do I|should I) (?:need to )?do|what needs review)\b",
+        text, re.I)) or re.fullmatch(
+        r"(?:hey moses[, ]+)?(?:read|show|give)(?: me)? (?:my |the )?(?:moses )?morning (?:review|summary|briefing)[?.! ]*", text, re.I)
     reviewed_mail = re.fullmatch(r"(?:please )?(?:show|open|check|list)(?: me)? (?:my |our |the )?(?:reviewed (?:mail|emails?|messages?|inquiries)|reviewed (?:bin|folder))[?.! ]*", text, re.I)
     resume=RESUME.fullmatch(text)
     choice=office_conversation.PICK.fullmatch(text)
@@ -208,7 +212,7 @@ def handle(request,payload):
     key=hashlib.sha256((str(actor.get("id",""))+"\0"+thread).encode()).hexdigest()
     path=Path(request.app.state.data_dir)/"moses_pds"/"inbox_chat"/(key+".json")
     explicit=not re.search(r"\b(?:sdc|atlas)\b",text,re.I) and (
-        review_pile or reviewed_mail or inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
+        overview or review_pile or reviewed_mail or inbox_question(text) or LOOKUP.fullmatch(text.strip(" .?!")) or
         re.search(r"\bmoses cent(?:er|re)\b",text,re.I) and re.search(r"summary|overview|status|going on|across",text,re.I))
     prior=bool(thread and path.is_file())
     queue=QUEUE.fullmatch(text)
@@ -357,6 +361,7 @@ def handle(request,payload):
                     if row.get('channel')!='Phone' or '@' in row.get('contact',''):result["task_choices"].append({"label":"Draft reply","text":"Draft a reply for this inquiry"})
         else:
             query=LOOKUP.fullmatch(text.strip(" .?!"))
+            spoken = ""
             open_rows = [r for r in rows if r.get('inbox_folder') not in ('Reviewed', 'Trash')]
             if reviewed_mail:
                 items = [r for r in rows if r.get('inbox_folder')=='Reviewed' or not r.get('inbox_folder') and r['state']=='Resolved']
@@ -370,7 +375,8 @@ def handle(request,payload):
                         waiting = (center.case_reply_summary(request,r) or {}).get('status') in ('draft','needs_review')
                         if waiting or not r.get('reply_id') and r['kind'] in ('Estimate request','Service request'):
                             items.append(r)
-                title = f'{len(items)} messages in your review pile.'
+                spoken = center.review_brief(request, items)["spoken"]
+                title = f'{len(items)} messages in your review pile.\n' + spoken
             elif queue:
                 name=queue[1].casefold()
                 kinds=QUEUE_KINDS[name]
@@ -384,20 +390,20 @@ def handle(request,payload):
                 items=[r for r in rows if r["state"]!="Trash" and r.get("inbox_folder")!="Trash" and all(w in " ".join(str(r.get(k) or "") for k in
                        ("subject","sender","original_sender","customer","address","work_order_reference","job_reference","job_number","po_number","bill_number","vendor_order_number","contact","site_contact","phone","kind","suggested_kind","owner")).casefold() for w in words)]
                 title=f'{len(items)} matching {"inquiry" if len(items)==1 else "inquiries"}.'
-            elif re.search(r"\b(?:overview|summary|going on|all queues|across|follow.?ups?)\b",text,re.I):
-                items=[r for r in open_rows if r["state"]=="Review"]
-                counts={}
-                for r in items:
-                    dest=lane(r);counts[dest]=counts.get(dest,0)+1
-                title="Moses Center · "+(", ".join(f"{k} ({v})" for k,v in counts.items()) or "No open inquiries.")
+            elif overview:
+                brief = center.review_brief(request, open_rows)
+                items = [row for row in open_rows if row["id"] in brief["assignments"]]
+                title = spoken = brief["spoken"]
             elif inbox_question(text) or re.search(r"\b(?:pending|mail|inquir|inbox|moses cent)",text,re.I):
                 items=[r for r in open_rows if r["state"]=="Review" and r.get("routing_pending")]
-                title=f"{len(items)} new {'inquiry needs' if len(items)==1 else 'inquiries need'} routing." if items else "Your inquiry queue is clear."
+                title = spoken = center.review_brief(request, items)["spoken"] if items else "Your inquiry queue is clear."
             else:
                 return None
             page=items[:5]
             result={"answer":"\n".join([title]+[f'{i}. {r["subject"]} → {center.destination(r.get("suggested_kind") or r["kind"])}' for i,r in enumerate(page,1)]),
                     "workspace_card":{"key":"receptionist","title":"Moses Center"},"navigation":[link(r) for r in page]}
+            if spoken:
+                result["review_summary"] = spoken
             state={"options":[{"id":r["id"],"version":r["version"]} for r in page],"selected":0 if len(page)==1 else None}
             if thread and page:
                 ordinals=("first","second","third","fourth","fifth")

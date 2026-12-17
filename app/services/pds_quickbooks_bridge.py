@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 INVOICE_RE = re.compile(r"JS\d{5,}\Z", re.I)
 MONEY = Decimal('0.01')
@@ -33,7 +34,8 @@ def _admin(request, *, mutation=False):
     # Every QuickBooks endpoint (including previews and CSV) is administrator only.
     if (not getattr(request.state, 'auth_user', None)
             or request.session.get('active_platform') != 'pds'
-            or getattr(request.state, 'auth_role', '') != 'office_admin'):
+            or getattr(request.state, 'auth_role', '') != 'office_admin'
+            or not can_view_prices(request)):
         raise HTTPException(403, 'PDS Office Admin access required')
 
 

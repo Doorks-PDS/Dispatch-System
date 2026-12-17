@@ -150,8 +150,13 @@ def test_quickbooks_hub_has_po_tab_and_no_auto_sync_buttons():
     router=(ROOT/'app/routers/pds_quickbooks_bridge.py').read_text()
     assert 'Purchase Orders ready' in app
     for token in ['/pds-quickbooks/purchase-orders','/pds-quickbooks/prepare-po','/pds-quickbooks/po-review.csv',
-                  'Handoff activity','Connection setup','Invoice handoff','Export review CSV']:
+                  'data-qbh-tab="activity"', 'data-qbh-panel="activity"', 'data-qbh-tab="purchase-orders"',
+                  'data-qbh-panel="purchase-orders"', 'id="qbhPOExport"', 'Connection setup',
+                  'Invoice handoff','Export review CSV']:
         assert token in app
+    handler = app[app.index("const btn=node('button','btn btn-orange qbh-prepare'"):]
+    assert handler.index('if(!window.confirm(question))return;') < handler.index("'/pds-quickbooks/prepare-po'") < handler.index('await fetchJSON(url,')
+    assert "po_number:row.number,fingerprint:row.fingerprint,confirm:true" in handler
     assert 'role !== \'office_admin\'' in app
     assert 'data-qbh-setup' in app
     assert '@media(max-width:610px)' in css

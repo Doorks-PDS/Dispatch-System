@@ -63,7 +63,10 @@ def test_moses_launcher_draft_drawer_and_vendor_ui():
     assert "checkbox.checked = crewIds.includes(person.id)" in (ROOT/"static/pds_dispatch_visits.js").read_text()
     assert "renderPdsServiceVendors()" in app
     assert "document.dispatchEvent(new CustomEvent('moses-open-pds-job'" in drafts
-    assert "topDrawer.style.zIndex='11250'" in app
+    handler=app.split("document.addEventListener('moses-open-pds-job',",1)[1].split("document.addEventListener(",1)[0]
+    assert "if (String(job?.id) !== jobId)" in handler
+    assert "if(scope!==window.MosesOffice613.scopeToken()" in handler
+    assert "drawer.style.zIndex=String(Math.max(11250," in handler
     store=(ROOT/'app/services/calendar_store.py').read_text()
     assert '"planned_employee_ids"' in store
     assert '("assigned_employee_ids", "assigned_technician_ids", "planned_employee_ids")' in store

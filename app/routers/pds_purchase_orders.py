@@ -2,7 +2,7 @@
 from __future__ import annotations
 import hashlib, json, os, re, uuid
 from copy import deepcopy
-from app.services.pds_roles import is_hybrid, may_purchase
+from app.services.pds_roles import can_view_prices, is_hybrid, may_purchase, scope_text
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -22,7 +22,7 @@ class POInput(BaseModel):
 def _guard(request: Request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Login required')
-    if getattr(request.state, 'auth_role', None) not in ('office', 'office_admin', 'lead', 'tech'):
+    if getattr(request.state, 'auth_role', None) not in ('office', 'office_admin', 'lead', 'tech', 'hybrid'):
         raise HTTPException(403, 'Purchase order visibility requires staff access')
     if request.session.get('active_platform', 'pds') not in ('pds', None):
         raise HTTPException(403, 'Switch to PDS workspace')
@@ -42,7 +42,7 @@ def _actor(request: Request):
 
 def _office_guard(request: Request):
     _guard(request)
-    if getattr(request.state, 'auth_role', None) not in ('office', 'office_admin'):
+    if not can_view_prices(request):
         raise HTTPException(403, 'Only Office and Office Admin can manage purchase orders')
 
 
@@ -155,12 +155,6 @@ def _order_data(request: Request, data: dict, *, existing=None, verified_job=Non
                'Submitted', 'Partially Received', 'Billed', 'Paid'}
     if state not in allowed and not (existing and state == str(existing.get('status') or '').strip()):
         raise HTTPException(422, 'Choose a valid purchase-order status')
-    if is_hybrid(request):
-        prior = existing or {}
-        if ((str(cleaned.get("payment_status") or "") != str(prior.get("payment_status") or ""))
-                or (state in {"Paid", "Billed"} and state != prior.get("status"))
-                or (prior.get("status") in {"Paid", "Billed"} and state != prior["status"])):
-            raise HTTPException(403, "Office access is required to change billing or payment status.")
     cleaned['status'] = state
     for field in ('arrival_date','expected_arrival_date'):
         value = str(cleaned.get(field) or '').strip()
@@ -340,15 +334,52 @@ def _create_moses_order(payload, request, actor):
         return {**deepcopy(record), 'moses_replayed': False}
 
 
+def _field_values(row, keys):
+    """Project only scalar logistics fields, including on imported and legacy records."""
+    visible = {}
+    for key in keys:
+        if key not in row:
+            continue
+        value = row[key]
+        if isinstance(value, str):
+            if key in {"qty", "quantity"}:
+                if re.fullmatch(r"\d+(?:\.\d+)?", value.strip()):
+                    visible[key] = value.strip()
+                continue
+            if re.match(r'^\s*(?:\{|\[\s*[{"])', value):
+                continue
+            visible[key] = scope_text(value).rstrip(" ·•")
+        elif isinstance(value, (int, float)) or value is None:
+            visible[key] = value
+    return visible
+
+
 def _visible_order(request, item):
-    if request.state.auth_role in {"office", "office_admin"}:
+    if can_view_prices(request):
         return item
-    return {key: value for key, value in item.items() if key not in {"payment_status", "invoice_reference"}}
+    visible = _field_values(item, (
+        "id", "po_number", "quickbooks_number", "job_id", "work_order", "work_order_number",
+        "vendor", "supplier_id", "customer", "date", "needed_by", "status", "received_status",
+        "description", "quantity", "item_type", "unit", "ship_to", "tracking_number",
+        "arrival_date", "expected_arrival_date"))
+    if "line_items" in item:
+        raw = item["line_items"]
+        try:
+            rows = json.loads(raw) if isinstance(raw, str) else raw
+        except (ValueError, RecursionError):
+            rows = []
+        fields = ("part_id", "item", "item_type", "part_number", "sku", "description", "quantity", "qty", "unit")
+        lines = [_field_values(line, fields) for line in rows if isinstance(line, dict)] if isinstance(rows, list) else []
+        visible["line_items"] = json.dumps(lines, ensure_ascii=False) if isinstance(raw, str) else lines
+    return visible
 
 
 @router.get('')
 def list_orders(request: Request, payables: bool=False):
-    _guard(request)
+    if payables:
+        _office_guard(request)
+    else:
+        _guard(request)
     with _lock:
         records, _ = _paths(request, create=False)
         from app.services import pds_desktop_numbers as desktop
@@ -371,7 +402,7 @@ def list_orders(request: Request, payables: bool=False):
                         order=by_id.get(entry['order_id'])
                         if order is not None:
                             order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','tracking','carrier','created','packing_slip_id','job_number')})
-        elif request.state.auth_role in {"office", "office_admin"}:
+        elif can_view_prices(request):
             from app.services.pds_native_purchase_orders import payable_orders
             items=payable_orders(request,items,include_external=False)
         return {'items': [_visible_order(request, item) for item in items]}
@@ -413,7 +444,7 @@ def order_pdf(record_id: str, request: Request):
     from fastapi.responses import Response
     from app.services import moses_po_delivery as delivery, pds_desktop_numbers as desktop
 
-    _guard(request)
+    _purchasing_guard(request)
     records, _ = _paths(request, create=False)
     item = next((row for row in _read(records, []) if row.get('id') == record_id), None)
     if item is None:
@@ -599,12 +630,20 @@ def _supplier_clean(data):
 @router.get("/suppliers")
 def list_suppliers(request:Request):
     _guard(request)
-    with _lock:return {"items":[row for row in _read(_supplier_path(request),[]) if not supplier_is_archived(row)]}
+    with _lock:
+        items = [row for row in _read(_supplier_path(request),[]) if not supplier_is_archived(row)]
+        return {"items": [_visible_supplier(request, row) for row in items]}
+
+
+def _visible_supplier(request, row):
+    if can_view_prices(request):
+        return row
+    return _field_values(row, ("id", "name", "contact", "email", "contact_emails", "phone", "address",
+                               "active", "deactivated_at", "vendor_type", "trade", "service_area"))
 
 @router.post("/suppliers")
 def create_supplier(payload:POInput,request:Request):
-    # Leads can create supplier contacts needed for their POs; only office may
-    # modify, deactivate, delete or perform inventory/receiving operations.
+    # Leads can add supplier contacts, but cannot issue orders or change existing suppliers.
     _guard(request)
     if getattr(request.state, 'auth_role', None) not in ('lead', 'office', 'office_admin'):
         raise HTTPException(403, 'Supplier creation requires Lead or Office')
@@ -616,7 +655,7 @@ def create_supplier(payload:POInput,request:Request):
         now=datetime.now(timezone.utc).isoformat()
         item={"id":uuid.uuid4().hex,"created_at":now,"updated_at":now,**data}
         items.append(item);_write(path,items)
-        return {"item":item}
+        return {"item":_visible_supplier(request, item)}
 
 @router.patch("/suppliers/{supplier_id}")
 def update_supplier(supplier_id:str,payload:POInput,request:Request):
@@ -681,7 +720,9 @@ def list_supplier_parts(supplier_id: str, request: Request):
                      if s.get("id") == supplier_id and not supplier_is_archived(s)), None)
     if not supplier:
         raise HTTPException(404, "Supplier not found")
-    return {"items": [{k: p.get(k) for k in ("id", "part_number", "description", "manufacturer", "supplier_rate")}
+    fields = ("id", "part_number", "description", "manufacturer")
+    priced = can_view_prices(request)
+    return {"items": [{k: p.get(k) for k in (*fields, "supplier_rate")} if priced else _field_values(p, fields)
                       for p in supplier_parts(request, supplier) if not p.get("catalog_archived")]}
 
 
@@ -737,7 +778,9 @@ class ReceiveInput(BaseModel):
 
 def _receive_context(request, platform):
     if platform == "pds":
-        _purchasing_guard(request)
+        _guard(request)
+        if not (can_view_prices(request) or is_hybrid(request)):
+            raise HTTPException(403, "PDS receiving access required")
         orders_path, _ = _paths(request, create=False)
         return orders_path
     if platform not in ("doorks", "sdc"):
@@ -763,6 +806,19 @@ def _receive_events(request, platform):
     if not isinstance(events,list):raise HTTPException(500,"Invalid receiving journal")
     return events
 
+
+def _visible_receipt(request, platform, event):
+    if platform != "pds" or can_view_prices(request):
+        return event
+    fields = ("line_key", "sku", "description", "part_id", "quantity", "warehouse", "to_inventory", "backorder")
+    result = _field_values(event, (*fields, "id", "po_id", "po_number", "supplier", "reference",
+                                   "created_at", "slip_id"))
+    if isinstance(event.get("allocated_lines"), list):
+        result["allocated_lines"] = [_field_values(line, fields) for line in event["allocated_lines"]
+                                     if isinstance(line, dict)]
+    return result
+
+
 def _receive_qty(po, *, line_quantities=True):
     if line_quantities and po.get("line_items"):
         try:
@@ -786,6 +842,7 @@ def list_receiving(platform:str,request:Request):
     with _lock:
         orders=_read(orders_path,[])
         events=_receive_events(request,platform)
+        field_view = platform == "pds" and not can_view_prices(request)
         totals={}
         for event in events:
             key=event["po_id"]
@@ -794,6 +851,8 @@ def list_receiving(platform:str,request:Request):
         catalog=pds_delivery_lines.stock_catalog(request) if platform=="pds" else {}
         index=pds_delivery_lines.number_index(catalog)
         for po in orders:
+            if field_view and str(po.get("status") or "").strip().lower() == "draft":
+                continue
             try:ordered=_receive_qty(po,line_quantities=platform=="pds")
             except HTTPException:ordered=0
             received=round(totals.get(str(po.get("id")),0),4)
@@ -805,12 +864,21 @@ def list_receiving(platform:str,request:Request):
             lines, legacy = pds_delivery_lines.view(po, events) if platform=="pds" and ordered else ([],0)
             for row in lines:
                 row["part_id"]=pds_delivery_lines.resolve_part(row,catalog,index)
-            result.append({"cost_history":po.get("cost_history",[]),"lines":lines,"unallocated_received":legacy,"po_id":po.get("id"),"po_number":po.get("po_number"),
-                           "supplier":po.get("vendor") or po.get("supplier"),
-                           "job_id":po.get("job_id") or "", "job_number":po.get("work_order_number") or po.get("work_order") or "",
-                           "description":po.get("description"),"ordered":ordered,
-                           "received":received,"outstanding":max(0,round(ordered-received,4)),
-                           "receiving_status":receipt_status,"status":po_status})
+            summary = {"unallocated_received":legacy,"po_id":po.get("id"),"po_number":po.get("po_number"),
+                       "supplier":po.get("vendor") or po.get("supplier"),
+                       "job_id":po.get("job_id") or "", "job_number":po.get("work_order_number") or po.get("work_order") or "",
+                       "description":po.get("description"),"ordered":ordered,
+                       "received":received,"outstanding":max(0,round(ordered-received,4)),
+                       "receiving_status":receipt_status,"status":po_status}
+            if field_view:
+                summary = _field_values(summary, summary.keys())
+                lines = [_field_values(line, ("key", "sku", "description", "part_id", "ordered",
+                                              "received", "remaining", "backorder")) for line in lines]
+            else:
+                summary["cost_history"] = po.get("cost_history", [])
+            result.append({**summary, "lines": lines})
+        if field_view:
+            events = [_visible_receipt(request, platform, event) for event in events]
         inventory={}
         for event in (row for entry in events for row in ([entry] if entry.get("to_inventory") else entry.get("allocated_lines") or [entry])):
             if not event.get("to_inventory"):continue
@@ -846,6 +914,8 @@ def _release_received(request,order):
 @router.post("/receiving/{platform}/{po_id}")
 def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
     orders_path=_receive_context(request,platform)
+    if platform == "pds" and payload.to_inventory:
+        _office_guard(request)
     if not isfinite(payload.quantity):raise HTTPException(400,"Invalid quantity")
     if payload.to_inventory and not payload.sku.strip():
         raise HTTPException(400,"SKU required when adding to received stock")
@@ -858,6 +928,8 @@ def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
         orders=_read(orders_path,[])
         po=next((x for x in orders if str(x.get("id"))==po_id),None)
         if not po:raise HTTPException(404,"Purchase order not found")
+        if platform == "pds" and str(po.get("status") or "").strip().lower() == "draft":
+            _office_guard(request)
         if str(po.get("status","")).strip().lower() in ("cancelled","canceled","archived","rejected"):
             raise HTTPException(409,"Cannot receive a cancelled or rejected PO")
         ordered=_receive_qty(po,line_quantities=platform=="pds")
@@ -876,7 +948,7 @@ def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
                     po.update(status="Received",received_status="Received",updated_at=datetime.now(timezone.utc).isoformat())
                     _write(orders_path,orders)
                 _release_received(request,po)
-            return {"event":existing,"duplicate":True}
+            return {"event":_visible_receipt(request, platform, existing),"duplicate":True}
         if platform == 'doorks':
             try:
                 legacy = float(po.get('received_quantity') or 0)
@@ -905,7 +977,7 @@ def receive_po(platform:str,po_id:str,payload:ReceiveInput,request:Request):
             po['updated_at'] = datetime.now(timezone.utc).isoformat()
             _write(orders_path, orders)
             _release_received(request,po)
-        return {"event":event,"received":round(received+payload.quantity,4),
+        return {"event":_visible_receipt(request, platform, event),"received":round(received+payload.quantity,4),
                 "outstanding":max(0,round(ordered-received-payload.quantity,4))}
 
 
@@ -943,6 +1015,8 @@ def stock_previous_receipt(event_id: str, payload: ReceiptStockLink, request: Re
 @router.post("/delivery/{po_id}")
 def receive_lines(po_id: str, payload: Delivery, request: Request):
     path = _receive_context(request, "pds")
+    if any(line.stock for line in payload.lines):
+        _office_guard(request)
     from app.services.doorks_po_lock import po_write_lock
     from app.routers import data, receipts
     with po_write_lock(request, "pds"), _lock:
@@ -950,6 +1024,8 @@ def receive_lines(po_id: str, payload: Delivery, request: Request):
         po = next((o for o in orders if str(o["id"])==po_id), None)
         if not po:
             raise HTTPException(404,"PO not found")
+        if str(po.get("status") or "").strip().lower() == "draft":
+            _office_guard(request)
         events = _receive_events(request, "pds")
         request_id = str(payload.request_id)
         empty_links={i:{"catalog_id"} for i,line in enumerate(payload.lines) if not line.catalog_id}
@@ -1613,7 +1689,7 @@ def _service_vendor_clean(data):
 @router.get('/service-vendors')
 def service_vendors(request:Request):
     _guard(request)
-    with _lock:return {'items':_read(_service_vendor_path(request),[])}
+    with _lock:return {'items':[_visible_supplier(request, row) for row in _read(_service_vendor_path(request),[])]}
 
 @router.post('/service-vendors')
 def add_service_vendor(payload:POInput,request:Request):
@@ -1658,7 +1734,7 @@ class EditorCopy(BaseModel):
 
 
 def _editor_path(request, context):
-    _guard(request)
+    _office_guard(request)
     owner = _actor(request)["id"]
     if len(context)>500:
         raise HTTPException(422,"Invalid editor context")

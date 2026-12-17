@@ -2,6 +2,19 @@
 window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge, openOrder, openPo, openStatement}) {
   const api = '/sdc/accounting/inbox';
   const kinds = ['Supplier bill','Expense receipt','Statement','Inquiry'];
+  const queueKinds = [...kinds,'Payment notice'];
+  function mailPreview(value) {
+    // Keep the unabridged source separate from this reading view.
+    const parts=[];
+    for(const raw of String(value||'').split(/\r?\n/)){
+      const line=raw.replace(/\[(?:image:|cid:)[^\]]*\]/ig,'').trim();
+      if(/^(?:unsubscribe\b|manage (?:your )?email preferences\b)/i.test(line) && parts.length)break;
+      if(/^(?:_{5,}|-{3,}\s*(?:forwarded|original) message|(?:from|to|sent|cc|subject):\s|Get Outlook for (?:iOS|Android)|https?:\/\/\S{90})/i.test(line))continue;
+      if(line || parts.at(-1))parts.push(line);
+    }
+    const text=parts.join('\n').trim();
+    return text.length>700 ? text.slice(0,699).trimEnd()+'…' : text;
+  }
   const active = () => document.body.dataset.platform === 'sdc';
   const el = (tag, value='', cls='') => {
     const node = document.createElement(tag);
@@ -55,6 +68,8 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
       if(row.fields.related_ticket)body.append(button('Review earlier receipt',()=>detail(row.fields.related_ticket,refresh)));
       if(row.fields.auto_reason)body.append(el('p',row.fields.auto_reason,'atlas-mail-warning'));
       for(const line of row.warnings)body.append(el('p',line,'atlas-mail-warning'));
+      const preview=mailPreview(row.body);
+      if(preview)body.append(el('p',preview,'atlas-mail-preview'));
       const source=el('details');source.append(el('summary','Original email and attachments'),el('pre',row.body));
       const canReadStatement=name=>/\.(?:pdf|xlsx|ods|tsv|csv|txt|docx|odt)$/i.test(name);
       if(row.kind==='Statement'){
@@ -101,6 +116,10 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
             }catch(error){if(d.open)status.textContent=error.message;}finally{read.disabled=false;}
           });source.append(read);
         }
+      }
+      if(row.kind==='Payment notice'){
+        body.append(el('p','This confirms a card payment. No new expense or bill was created.','atlas-filed'),source);
+        return;
       }
       const fields=el('div','','atlas-mail-fields'),controls=el('div','','atlas-mail-actions');
       const form={};let kind=row.kind;
@@ -224,11 +243,13 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     const {d,body,status}=sheet('Atlas Center');
     const actions=el('div','','atlas-mail-actions'),address=el('p'),nav=el('div','','atlas-mail-actions'),search=el('input'),list=el('div','','atlas-mail-list');
     search.type='search';search.placeholder='Search vendor, sender, or subject';search.setAttribute('aria-label',search.placeholder);
-    let selected=[...kinds,'Filed by Atlas','Reviewed','Trash','History'].includes(filter)?filter:'Needs review',items=[];
-    actions.append(button('Email campaigns',()=>advertising('campaigns')),button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
+    let selected=[...queueKinds,'Filed by Atlas','Reviewed','Trash','History'].includes(filter)?filter:'Needs review',items=[];
+    actions.append(button('Marketing Hub',()=>advertising('campaigns')),button('Accounting Hub',()=>{closeAll();openAccounting();}),button('Knowledge bins',()=>{closeAll();openKnowledge();}));
     nav.classList.add("atlas-queues");
     body.append(address,actions,nav,search,list);
-    window.PDSOperations?.apply(actions,'Atlas Center tools','sdc',[...actions.children].map(b=>({label:b.textContent})));
+    // Keep existing saved positions, custom labels, pages and visibility.
+    window.PDSOperations?.apply(actions,'Atlas Center tools','sdc',[...actions.children].map(b=>
+      b.textContent==='Marketing Hub'?{label:'Email campaigns',displayLabel:b.textContent}:{label:b.textContent}));
     function inQueue(row,label){
       if(label==='Filed by Atlas')return row.inbox_folder!=='Trash'&&Boolean(row.filed_in);
       if(label==='Trash')return row.inbox_folder==='Trash';
@@ -241,7 +262,7 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
     function draw(){
       list.replaceChildren();nav.replaceChildren();const term=search.value.trim().toLowerCase();
       const filters=el('details','','atlas-type-filters'),types=el('div','','atlas-mail-actions');filters.append(el('summary','Filter by type or history'),types);
-      for(const label of ['Needs review','Filed by Atlas','Reviewed',...kinds,'History','Trash']){
+      for(const label of ['Needs review','Filed by Atlas','Reviewed',...queueKinds,'History','Trash']){
         const b=button(label,()=>{selected=label;draw();});const count=items.filter(row=>inQueue(row,label)).length;
         b.append(el('span',String(count),'atlas-queue-count'));b.setAttribute('aria-label',label);b.setAttribute('aria-description',count+' items');b.setAttribute('aria-pressed',String(label===selected));
         if(['Needs review','Filed by Atlas','Reviewed'].includes(label))nav.append(b);
@@ -252,7 +273,8 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
         [r.vendor,r.reference,r.subject,r.original_sender,r.payment_method].join(' ').toLowerCase().includes(term));
       for(const row of rows){
         const b=button('',()=>detail(row.id,load));b.className='atlas-mail-ticket';b.dataset.kind=row.kind;
-        b.append(el('strong',row.subject),el('small',[row.filed_in?'Filed · '+row.filed_in:row.kind,row.reference,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.payment_method,row.reply_status==='Draft'?'Review saved reply':row.state==='Review'?(row.kind==='Inquiry'?'Review reply':'Review filing'):row.state].filter(Boolean).join(' · ')));
+        const action={'Inquiry':'Review reply','Payment notice':'Review notice'}[row.kind]||'Review filing';
+        b.append(el('strong',row.subject),el('small',[row.filed_in?'Filed · '+row.filed_in:row.kind,row.reference,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.payment_method,row.reply_status==='Draft'?'Review saved reply':row.state==='Review'?action:row.state].filter(Boolean).join(' · ')));
         const card=el('article','','atlas-inbox-card');card.append(b);list.append(card);
         if(selected==='Needs review'){
           if(row.kind==='Inquiry')card.append(button(row.reply_status==='Accepted'?'View reply':'Draft reply',()=>detail(row.id,load,{review_reply:true}),true));
@@ -261,7 +283,7 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
             const reason=compare?(row.expense_reference_match?'An expense has the same merchant, amount and receipt number.':
               'An expense has a similar merchant and the same date and amount.'):row.auto_reason;
             if(reason)card.append(el('small',reason));
-            const label=compare?'Compare expense':{'Supplier bill':'Review supplier bill','Expense receipt':'Review expense','Statement':'Review statement'}[row.kind];
+            const label=compare?'Compare expense':{'Supplier bill':'Review supplier bill','Expense receipt':'Review expense','Statement':'Review statement','Payment notice':'Review notice'}[row.kind];
             if(label)card.append(button(label,()=>detail(row.id,load),true));
           }
           card.append(button('Mark reviewed',async()=>{

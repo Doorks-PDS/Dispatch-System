@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.routers import pds_parts_store as store
-from tests.test_pds_parts_store_592 import request, seed, settings, fake_stripe, event, signed
+from tests.test_pds_parts_store_592 import request, seed, settings, checkout_request, event, signed
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,14 +30,36 @@ def test_cart_quote_in_test_checkout_includes_verified_shipping(tmp_path, monkey
     seed(monkeypatch, tmp_path)
     settings(monkeypatch)
     req = request(tmp_path, role=None)
-    result = store.cart_quote(req, store.Cart(lines=[store.Line(id='p1', qty=1)], token=uuid.uuid4()))
+    result = store.cart_quote(req, store.Cart(lines=[store.Line(id='p1', qty=1)], token=uuid.uuid4(), postal_code='92001'))
     assert result['checkout_mode'] == 'test'
-    assert result['shipping_cents'] == 1200
-    assert result['before_tax_cents'] == 23200
+    # One 16 lb exit device at the local rate plus handling.
+    assert result['shipping_estimate']['billable_weight_lb'] == 16
+    assert result['shipping_cents'] == 995 + 250 + 16 * 125
+    assert result['before_tax_cents'] == 25245
     assert 'Stripe' in result['tax_note']
     with pytest.raises(HTTPException) as e:
         store.cart_quote(req, store.Cart(lines=[store.Line(id='p2', qty=1)], token=uuid.uuid4()))
     assert e.value.status_code == 409
+
+
+def test_missing_shipping_zip_blocks_checkout_without_legacy_sandbox_opt_in(tmp_path, monkeypatch):
+    seed(monkeypatch, tmp_path)
+    settings(monkeypatch)
+    monkeypatch.delenv('PDS_PARTS_STORE_LEGACY_SANDBOX_SHIPPING', raising=False)
+    req = request(tmp_path, role=None)
+    cart = store.Cart(lines=[store.Line(id='p1', qty=1)], token=uuid.uuid4())
+    quote = store.cart_quote(req, cart)
+    assert quote['shipping_cents'] is None and not quote['payment_available']
+    with pytest.raises(HTTPException) as exc:
+        store.checkout(req, cart)
+    assert exc.value.status_code == 409
+    assert not store._orders_path(req).exists()
+
+    monkeypatch.setenv('PDS_PARTS_STORE_LEGACY_SANDBOX_SHIPPING', 'true')
+    fallback = store.cart_quote(req, cart)
+    assert fallback['checkout_mode'] == 'test'
+    assert fallback['shipping_cents'] == 1200
+    assert fallback['before_tax_cents'] == 23200
 
 
 def test_sandbox_checkout_contact_prefills_stripe_and_keeps_separate_ledger(tmp_path, monkeypatch):
@@ -74,7 +96,7 @@ def test_checkout_rejects_bad_email(tmp_path, monkeypatch):
     seed(monkeypatch,tmp_path)
     settings(monkeypatch)
     req=request(tmp_path)
-    bad=store.Cart(lines=[store.Line(id='p1',qty=1)],token=uuid.uuid4(),email='bad@@example.com')
+    bad=store.Cart(lines=[store.Line(id='p1',qty=1)],token=uuid.uuid4(),email='bad@@example.com',postal_code='92001')
     with pytest.raises(HTTPException) as e:
         store.checkout(req,bad)
     assert e.value.status_code==422
@@ -116,7 +138,7 @@ def test_payment_return_cannot_claim_payment_before_signed_webhook(tmp_path, mon
                 'mode':'payment','currency':'usd','amount_subtotal':44000}
     monkeypatch.setattr(store,'_stripe_session',provider)
     req=request(tmp_path,role=None)
-    payload=store.Cart(lines=[store.Line(id='p1',qty=2)],token=uuid.uuid4())
+    payload=checkout_request()
     store.checkout(req,payload)
     pending=store.checkout_status(req,'cs_test_abcdefghij1234567890')
     assert pending['payment_status']=='pending'

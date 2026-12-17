@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from typing import Literal
 from app.services.moses_ticket_links import linked_tickets, remember as remember_tickets
 from app.services.pds_sick_leave import sick_call
+from app.services.pds_roles import can_view_prices
+from app.services.moses_workspaces import workspace_role
 
 router=APIRouter(prefix='/doorks-assistant',tags=['doorks-assistant'])
 
@@ -830,7 +832,7 @@ def _execute_pds_tool(request, name, arguments=None):
     """PDS-only, read-only CalendarStore adapter. Never access business workspace JSON."""
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in to use Moses')
-    if (request.session.get('active_platform') != 'pds'
+    if (request.session.get('active_platform') != 'pds' or not can_view_prices(request)
             or getattr(request.state, 'auth_role', None) != 'office_admin'):
         raise HTTPException(403, 'PDS office-admin access required')
     if name == 'propose_pds_job_status':
@@ -1279,7 +1281,7 @@ def _model_answer(output):
 def _pds_document_draft_guard(request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in to use Moses')
-    if (request.session.get('active_platform') != 'pds'
+    if (request.session.get('active_platform') != 'pds' or not can_view_prices(request)
             or getattr(request.state, 'auth_role', None) != 'office_admin'):
         raise HTTPException(403, 'PDS office-admin access required')
 
@@ -1608,11 +1610,10 @@ def chat_schedule(request: Request, day: str, mode: Literal["day","week"]="day",
 
 @router.get('/pds/chat-workspaces/{key}')
 def chat_workspace(key: str, request: Request):
-    from app.services.pds_roles import is_hybrid
     from app.services.moses_workspaces import spec
     if allowed(request)!="pds":
         raise HTTPException(403,"Open this workspace from PDS.")
-    return spec(key,"hybrid" if is_hybrid(request) else request.state.auth_role)
+    return spec(key,workspace_role(request))
 
 
 @router.get('/atlas/chats')
@@ -1873,6 +1874,9 @@ def _reviewed_chat(payload,request):
             return result
     from app.services.pds_estimate_revision import revision_request
     if workspace=='pds' and revision_request(payload.message):
+        if not can_view_prices(request):
+            return dict(workspace=workspace, read_only=True, matches=[], navigation=[],
+                        answer="Send the office your requested changes on the job’s recommendation form.")
         return dict(workspace=workspace,read_only=True,matches=[],answer="Choose the saved Doorks estimate to preview the revision.",navigation=[
             dict(target='revise_estimate',label='Review estimate changes',instruction=payload.message[:1200],
                  job_id=getattr(payload.job_context,'job_id','') or getattr(payload.task_context,'job_id',''))])
@@ -1935,7 +1939,7 @@ def chat(payload: Message, request: Request):
         return {"workspace":"pds","answer":"Open SDC to work with Atlas on Saddleback orders and Atlas inquiries.","read_only":True,"matches":[],"navigation":[]}
     if platform=="pds" and not payload.job_context and not getattr(payload.task_context,"job_id",None) and not getattr(payload.task_context,"attachment_id",None):
         from app.services.pds_moses_batch import chat_intent
-        if board := chat_intent(payload.message,request.state.auth_role):
+        if board := chat_intent(payload.message,workspace_role(request)):
             return board
     from app.services.assistant_routes import answer as reference_answer
     if reference := reference_answer(request, platform, payload.message):
@@ -1972,9 +1976,8 @@ def chat(payload: Message, request: Request):
             if recent := assistant_dialogue.from_recent_tickets(request,text,payload.history):
                 return {"workspace":platform,"navigation":[],**recent}
     if platform == 'pds':
-        from app.services.pds_roles import is_hybrid
         from app.services.moses_workspaces import requested
-        native=requested(payload.message,"hybrid" if is_hybrid(request) else request.state.auth_role)
+        native=requested(payload.message,workspace_role(request))
         if native and payload.task_context and not payload.task_context.attachment_id and re.fullmatch(
                 r"show(?: me)? (?:the )?(?:invoices|estimates|quotes|parts|dispatch)[?.! ]*",text,re.I):
             from app.services.pds_conversation_tasks import handle, has_handoff
@@ -2312,7 +2315,7 @@ def _chat_answer(payload, request, platform):
         r'(?:review|go through|check|analy[sz]e|assess) (?:the |my |our |all )?'
         r'(?:pds )?(?:jobs? )?(?:that )?(?:need(?:ing)? quotes?|quote queue)|'
         r'prepare (?:the |all )?eligible estimates?)\b', query))
-    if can_search and platform == 'pds' and triage_intent:
+    if platform == 'pds' and can_view_prices(request) and triage_intent:
         from app.services.moses_pds_quote_triage import triage, summary
         try:
             scan = triage(request)
@@ -2396,7 +2399,7 @@ def _chat_answer(payload, request, platform):
         # Never create, price, issue, or send an estimate from this chat route.
         wants_quote = bool(re.search(r'\b(estimate|quot(?:e|ed|ing)|pricing|bid)\b', query))
         wants_work = bool(re.search(r'\b(give|provide|prepare|create|draft|generate|write|make|help|need|needs|needed|pull|find|previous|prior|last)\b', query))
-        quote_request = wants_quote and wants_work
+        quote_request = wants_quote and wants_work and can_view_prices(request)
         # Direct, verified operational summaries work even before live AI activation.
         # Never allow a broad queue request to override a specifically named job.
         queue_phrase = bool(re.search(
@@ -2743,9 +2746,9 @@ def _chat_answer(payload, request, platform):
     navigation=[]
     if any(w in query for w in ('payroll','timecard')):navigation.append({'label':'Open Payroll','target':'payroll'})
     elif 'calendar' in query or 'schedule' in query:navigation.append({'label':'Open Calendar','target':'calendar'})
-    elif 'invoice' in query:navigation.append({'label':'Open Invoices','target':'invoices'})
-    elif 'estimate' in query or 'quote' in query:navigation.append({'label':'Open Estimates','target':'estimates'})
-    elif 'accounting' in query:navigation.append({'label':'Open Accounting','target':'accounting'})
+    elif 'invoice' in query and (platform!='pds' or can_view_prices(request)):navigation.append({'label':'Open Invoices','target':'invoices'})
+    elif ('estimate' in query or 'quote' in query) and (platform!='pds' or can_view_prices(request)):navigation.append({'label':'Open Estimates','target':'estimates'})
+    elif 'accounting' in query and (platform!='pds' or can_view_prices(request)):navigation.append({'label':'Open Accounting','target':'accounting'})
     elif 'customer' in query:navigation.append({'label':'Open Customers','target':'customers'})
     elif 'job' in query or 'ticket' in query or 'dispatch' in query:navigation.append({'label':'Open All Jobs','target':'all_jobs'})
     key=os.getenv('OPENAI_API_KEY','')
@@ -2761,7 +2764,7 @@ def _chat_answer(payload, request, platform):
                 'I can help navigate '+platform+'. Try asking for a specific customer, job number, or vendor. Record searches require office administrator access.')
         return {'answer':answer,'matches':matches,'navigation':navigation,'workspace':platform}
     # Select strictly workspace-specific agent tools; other chat paths stay read-only.
-    if platform in ('sdc', 'doorks', 'pds') and can_search:
+    if platform in ('sdc', 'doorks', 'pds') and can_search and (platform != 'pds' or can_view_prices(request)):
         from app.services.moses_agent import enabled as moses_agent_enabled
         if platform == 'sdc' and not moses_agent_enabled(platform):
             return {'answer': 'Atlas AI is not enabled for SDC yet. Read-only business summaries remain available. No records were changed.', 'matches': matches, 'navigation': navigation, 'workspace': platform}

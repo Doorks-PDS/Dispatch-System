@@ -189,6 +189,7 @@ def check(base,chrome,screenshots):
             result=api.post(url,data=data)
             assert result.ok,result.text()
             return result.json()
+        expected_receipts = set()
         for street,kinds in [("10 Example Way",["estimate","invoice"]),("25 Example Way",["invoice","estimate"])]:
             ident=next(r["job_id"] for r in api.get(endpoint).json()["rows"] if r["address"]==street)
             def tasks():
@@ -211,8 +212,15 @@ def check(base,chrome,screenshots):
                 assert tasks()==set(kinds[step:]),(street,kind,tasks())
                 sent=post(endpoint+"/"+kind+"/"+ident+"/send",{"number":preview["number"],"proposal_id":preview["id"],"fingerprint":preview["fingerprint"]})
                 assert sent["sent"] and tasks()==set(kinds[step+1:]),(street,sent,tasks())
-        assert not api.get(endpoint+"?saved=true").json()["rows"] or all(r["address"] not in ("10 Example Way","25 Example Way")
-            for r in api.get(endpoint+"?saved=true").json()["rows"])
+                expected_receipts.add((street, ident, kind, preview["number"]))
+        # Sent documents stay in the folded Emailed history, outside the active draft queue.
+        streets = {receipt[0] for receipt in expected_receipts}
+        assert all(row["address"] not in streets for row in api.get(endpoint).json()["rows"])
+        history = [row for row in api.get(endpoint+"?saved=true").json()["rows"] if row["address"] in streets]
+        assert len(history) == 4
+        assert {(r["address"], r["job_id"], r["kind"], r["number"]) for r in history} == expected_receipts
+        assert all(r["bucket"] == "Emailed" and r["archive_only"] and r["sent_at"]
+                   and not r["draft"] and not r["email_ready"] for r in history)
         # A quoted job without field notes can use one explicitly chosen estimate.
         fresh=post(base+"/calendar/jobs",{"kind":"dispatch","date":"2026-12-08","customer":"Quoted Service Fixture","address":"90 Fixture Lane"})["job"]
         assert api.put(base+"/calendar/jobs/"+fresh["id"],data={"status":"Complete"}).ok

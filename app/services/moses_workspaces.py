@@ -2,7 +2,8 @@
 import re
 from fastapi import HTTPException
 
-OFFICE = {"office", "office_admin"}
+from app.services.pds_roles import OFFICE_ROLES as OFFICE, can_view_prices, is_hybrid
+
 STAFF = OFFICE | {"tech", "lead", "hybrid"}
 
 # Navigation uses the same buttons and hub cards as the full PDS application.
@@ -10,9 +11,9 @@ VIEWS = {
     "productivity": ("Productivity","navDataCenter","Productivity",STAFF),
     "employee-activity": ("Employee Activity","navDataCenter","Employee Activity",STAFF),
     "job-log": ("Job Log","navEstimateInvoice","Job Log",OFFICE),
-    "estimates": ("Estimates","navEstimateInvoice","Estimates",OFFICE | {"lead","hybrid"}),
-    "invoices": ("Invoices","navEstimateInvoice","Invoices",OFFICE | {"lead","hybrid"}),
-    "orders": ("Purchase orders","navEstimateInvoice","Purchase Orders",OFFICE | {"hybrid"}),
+    "estimates": ("Estimates","navEstimateInvoice","Estimates",OFFICE),
+    "invoices": ("Invoices","navEstimateInvoice","Invoices",OFFICE),
+    "orders": ("Purchase orders","navEstimateInvoice","Purchase Orders",OFFICE),
     "parts": ("Parts catalog","navEstimateInvoice","Parts List",OFFICE),
     "suppliers": ("Suppliers","navEstimateInvoice","Suppliers",OFFICE),
     "customers": ("Customers and contacts","navEstimateInvoice","Customers & Contacts",OFFICE),
@@ -42,6 +43,13 @@ ALIASES = {
 PREFIX = re.compile(r"^(?:(?:hey moses|moses|please|can you|could you|okay)[, ]+)*(?:open|show(?: me)?|bring up|pull up|take me to|let me see)\s+(?:(?:the|our|my|saved|pds)\s+)*",re.I)
 
 
+def workspace_role(request):
+    role = request.state.auth_role
+    if role in OFFICE and not can_view_prices(request):
+        return "tech"
+    return "hybrid" if is_hybrid(request) else role
+
+
 def spec(key,role):
     record=VIEWS.get(key)
     if not record or role not in record[3]:
@@ -54,11 +62,10 @@ def requested(message,role):
     if re.fullmatch(r"(?:hey moses[, ]+)?(?:what can you (?:do|help me (?:do|with))(?: today)?|give me (?:some |a few )?examples|what (?:can|should) i (?:ask|say))(?: please)?", text):
         examples = ["Open my activity", "Show me my time card", "Show me the Doorks field guide"]
         if role in OFFICE | {"lead", "hybrid"}:
-            examples.extend(["Create a new job for Alexandria Properties at 4040 Town Center Drive. The entrance will not lock.", "Open estimates in chat", "Open invoices in chat"])
-        if role in OFFICE | {"hybrid"}:
-            examples.append("Open purchase orders in chat")
+            examples.append("Create a new job for Alexandria Properties at 4040 Town Center Drive. The entrance will not lock.")
         if role in OFFICE:
-            examples.append("Show me the daily schedule for Monday")
+            examples.extend(["Open estimates in chat", "Open invoices in chat", "Open purchase orders in chat",
+                             "Show me the daily schedule for Monday"])
         return dict(workspace="pds", read_only=True, answer="Here are a few things you can ask me in PDS.\n" + "\n".join("• " + example for example in examples),
                     workspace_card={"key":"employee-activity","title":"Employee Activity"})
     prefix=PREFIX.match(text)

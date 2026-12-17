@@ -26,7 +26,18 @@ def load(folder, name):
     return ac.read(folder/name)
 
 
-def test_payment_and_repeat_reference_are_idempotent(tmp_path):
+def test_retired_supplier_payment_does_not_post(tmp_path):
+    req = request(tmp_path)
+    folder = seed(req)
+    original = (folder / 'supplier_bills.json').read_bytes()
+    with pytest.raises(HTTPException) as ex:
+        wf.supplier_payment('b1', wf.Money(amount=40, reference='WIRE-123'), req)
+    assert ex.value.status_code == 410
+    assert (folder / 'supplier_bills.json').read_bytes() == original
+    assert load(folder, 'workflow_events.json') == []
+
+
+def test_payment_and_repeat_reference_are_idempotent(tmp_path, historical_doorks):
     req=request(tmp_path); folder=seed(req)
     first=wf.supplier_payment('b1',wf.Money(amount=40,reference='WIRE-123'),req)
     assert first['item']['paid']==40 and not first['already_exists']
@@ -36,7 +47,7 @@ def test_payment_and_repeat_reference_are_idempotent(tmp_path):
     assert len(load(folder,'supplier_bills.json')[0]['moses_payment_entries'])==1
 
 
-def test_different_payment_on_same_reference_is_rejected(tmp_path):
+def test_different_payment_on_same_reference_is_rejected(tmp_path, historical_doorks):
     req=request(tmp_path); seed(req)
     wf.supplier_payment('b1',wf.Money(amount=40,reference='ACH-1'),req)
     with pytest.raises(HTTPException) as ex:
@@ -44,7 +55,7 @@ def test_different_payment_on_same_reference_is_rejected(tmp_path):
     assert ex.value.status_code==409
 
 
-def test_interrupted_event_mirror_can_be_recovered_once(tmp_path,monkeypatch):
+def test_interrupted_event_mirror_can_be_recovered_once(tmp_path, monkeypatch, historical_doorks):
     req=request(tmp_path); folder=seed(req)
     original=wf._append_payment_mirror
     def interrupted(*args,**kwargs):
@@ -63,7 +74,7 @@ def test_interrupted_event_mirror_can_be_recovered_once(tmp_path,monkeypatch):
     assert len(load(folder,'workflow_events.json'))==1
 
 
-def test_inconsistent_historical_ledger_blocks_new_payment(tmp_path):
+def test_inconsistent_historical_ledger_blocks_new_payment(tmp_path, historical_doorks):
     req=request(tmp_path); folder=seed(req,paid=50,events=[])
     with pytest.raises(HTTPException) as ex:
         wf.supplier_payment('b1',wf.Money(amount=10,reference='WIRE-1'),req)
@@ -71,8 +82,9 @@ def test_inconsistent_historical_ledger_blocks_new_payment(tmp_path):
     assert load(folder,'supplier_bills.json')[0]['paid']==50
 
 
-def test_ref_required_and_amount_bounded(tmp_path):
+def test_ref_required_and_amount_bounded(tmp_path, historical_doorks):
     req=request(tmp_path); seed(req)
-    for amount,ref in [(20,''),(101,'ACH-X'),(20,' '*3)]:
-        with pytest.raises(HTTPException):
+    for amount, ref, code in [(20, '', 400), (101, 'ACH-X', 409), (20, ' '*3, 400)]:
+        with pytest.raises(HTTPException) as ex:
             wf.supplier_payment('b1',wf.Money(amount=amount,reference=ref),req)
+        assert ex.value.status_code == code

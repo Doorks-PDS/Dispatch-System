@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
-from app.services import moses_actions
+from app.services import moses_actions, moses_butler_flow
 from app.routers import doorks_assistant
 from app.routers.workspaces import create, Record
 
@@ -21,7 +21,7 @@ def seed(tmp_path):
     return base
 
 
-def test_propose_create_and_prevent_duplicate(tmp_path, monkeypatch):
+def test_propose_create_and_prevent_duplicate(tmp_path, monkeypatch, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     base = seed(tmp_path)
     r = request(tmp_path)
@@ -43,7 +43,7 @@ def test_propose_create_and_prevent_duplicate(tmp_path, monkeypatch):
     assert len(json.loads((base / 'work_orders.json').read_text())) == 1
 
 
-def test_reject_stale_customer_and_roles(tmp_path, monkeypatch):
+def test_reject_stale_customer_and_roles(tmp_path, monkeypatch, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     base = seed(tmp_path)
     r = request(tmp_path)
@@ -65,7 +65,25 @@ def test_reject_stale_customer_and_roles(tmp_path, monkeypatch):
             moses_actions.propose_work_order(req, 'cust-1', 'Inspect')
 
 
-def test_recover_after_write_before_completion(tmp_path, monkeypatch):
+def test_historical_estimate_handoff_requires_confirmed_job_and_separate_approval(tmp_path, monkeypatch, historical_doorks):
+    monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
+    base = seed(tmp_path)
+    r = request(tmp_path)
+    pid = moses_actions.propose_work_order(r, 'cust-1', 'Inspect')['proposal']['id']
+    assert not moses_butler_flow.next_step(r, 'new_work_order', pid)['available']
+    moses_actions.decide(r, pid, True, 'doorks')
+    job = json.loads((base / 'work_orders.json').read_text())[0]
+    step = moses_butler_flow.next_step(r, 'new_work_order', pid)
+    assert step['available'] and step['next_kind'] == 'estimate_draft'
+    assert step['record_id'] == job['id']
+    assert step['approval_required'] and not step['automatic_execution']
+    assert not (base / 'estimates_invoices.json').exists()
+    moses_actions.propose_work_order_estimate(r, job['id'])
+    blocked = moses_butler_flow.next_step(r, 'new_work_order', pid)
+    assert not blocked['available'] and 'already awaits review' in blocked['reason']
+
+
+def test_recover_after_write_before_completion(tmp_path, monkeypatch, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     base = seed(tmp_path)
     r = request(tmp_path)
@@ -83,7 +101,7 @@ def test_recover_after_write_before_completion(tmp_path, monkeypatch):
     assert len(json.loads((base / 'moses_action_audit.json').read_text())) == 1
 
 
-def test_disabled_by_default(tmp_path, monkeypatch):
+def test_disabled_by_default(tmp_path, monkeypatch, historical_doorks):
     monkeypatch.delenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', raising=False)
     seed(tmp_path)
     with pytest.raises(HTTPException) as exc:

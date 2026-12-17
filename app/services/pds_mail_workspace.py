@@ -105,7 +105,7 @@ def activity(request, start, end):
     if end < start:
         raise HTTPException(422, "Choose an end date on or after the start date.")
     role = request.state.auth_role
-    office = role in ("office", "office_admin")
+    office = pds_roles.can_view_prices(request)
     rows = []
 
     users = getattr(request.app.state, "users_store", None)
@@ -200,13 +200,12 @@ def activity(request, start, end):
     paths = own.parent.glob("*/*.json") if office else own.glob("*.json")
     for path in paths:
         row = json.loads(path.read_text())
-        if row.get('case_id') and not center_open:
+        if not mail.visible_message(request, row) or (row.get('case_id') and not center_open):
             continue
         add("Business email", row.get("status"), row.get("updated_at"), row.get("provider_id"), row,
             staff_id=row.get("sent_by") or private_folders.get(path.parent.name, ""), staff_name=row.get("sent_by_name") or "")
-    for row in delivery._load(delivery._file(request)):
-        if not office and row.get("requested_by") != actor and row.get("decided_by") != actor:
-            continue
+    document_mail = delivery._load(delivery._file(request)) if office else []
+    for row in document_mail:
         s = row.get("snapshot", {})
         add(
             str(s.get("kind", "Document")).title(),
@@ -244,7 +243,7 @@ def activity(request, start, end):
                 staff_name=next((entry.get("by") for entry in reversed(row.get("history") or [])
                                  if entry.get("action") == "send_intent" and entry.get("by")), ""),
             )
-    if role == "office_admin":
+    if office and role == "office_admin":
         for row in dispatch._read(dispatch._path(request, "pds")):
             s = row.get("message", {})
             add(

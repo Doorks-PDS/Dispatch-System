@@ -7,6 +7,7 @@ write authority to the model. All permissions are enforced by existing code.
 from __future__ import annotations
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 _ALLOWED = ('pds', 'doorks', 'sdc')
 
@@ -15,8 +16,10 @@ def _guard(request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in to use Moses')
     platform = request.session.get('active_platform')
-    if platform not in _ALLOWED or (getattr(request.state, 'auth_role', None) != 'office_admin' and not (platform == 'pds' and getattr(request.state, 'auth_role', None) in ('office','lead'))):
-        raise HTTPException(403, 'Active workspace office administrator required')
+    authorized = (can_view_prices(request) if platform == 'pds' else
+                  getattr(request.state, 'auth_role', None) == 'office_admin')
+    if platform not in _ALLOWED or not authorized:
+        raise HTTPException(403, 'Active workspace office access required')
     return platform
 
 

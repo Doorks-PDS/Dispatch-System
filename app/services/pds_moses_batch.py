@@ -20,6 +20,7 @@ from app.services import pds_job_pages, pds_supplier_quote_needs as pricing_flag
 from app.services.file_transaction import file_transaction, atomic_write_text
 from app.services.pds_document_activity import _linked_job
 from app.services.pds_quote_followup import has_scope
+from app.services.pds_roles import OFFICE_ROLES
 from app.services.pds_lead_customer import account_candidate
 from app.services.pds_invoice_description import COMPLETION_MARKER, invoice_description
 from app.services.pds_field_visits import service_day
@@ -46,6 +47,7 @@ def read_packet(path):
 
 
 def snapshot(request):
+    guard(request)
     jobs = queue.job_index(request)
     groups = defaultdict(list)
     for job in jobs.values():
@@ -405,6 +407,7 @@ def line(code, description, qty, rate, kind, taxable=False, **fields):
 
 
 def build(request, job, kind):
+    guard(request)
     forms=form_sources(job,kind)
     pricing=request.app.state.pricing_store.load()
     data={**job,"completion_forms":forms,"recommendation_forms":[],"doc_type":kind}
@@ -572,11 +575,7 @@ def change_draft(request,kind,job_id,revision,action):
 
 
 def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
-    field = personal and request.state.auth_role in {"lead","hybrid"}
-    guard(request,not field)
-    if field:
-        from app.services.pds_document_routing import authorize_personal_write
-        authorize_personal_write(request,job_id,kind)
+    guard(request, True)
     path=packet_path(request,job_id,kind)
     row=locate(request,kind,job_id,"",revision,saved=path.is_file())
     if row["multi"]: raise HTTPException(409,"Open the separate estimates in the job editor.")
@@ -630,13 +629,7 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
 
 
 def save(request,kind,job_id,revision,editor,review, *, personal=False):
-    field = personal and request.state.auth_role in {"lead","hybrid"}
-    guard(request,not field)
-    if field:
-        from app.services.pds_document_routing import authorize_personal_write
-        authorize_personal_write(request,job_id,kind)
-        if review:
-            raise HTTPException(403,"Office review is required.")
+    guard(request, True)
     path=packet_path(request,job_id,kind)
     items=editor.get("items",[])
     try:
@@ -742,7 +735,7 @@ def send(request,kind,job_id,number,proposal_id,fingerprint):
 
 def chat_intent(message, role):
     """Open a review board only for a queue-level request. Individual jobs stay in the normal flow."""
-    if role not in {"office","office_admin","lead"}: return None
+    if role not in OFFICE_ROLES: return None
     text = " ".join(message.casefold().split())
     if re.search(r"\b(?:my|personal)\s+(?:(?:invoice|estimate|quote)\s+)?draft(?:s| board)?\b",text) and re.search(r"\b(?:open|show|where|find|see|review|pull up)\b",text):
         kind = "invoice" if "invoic" in text else "estimate"

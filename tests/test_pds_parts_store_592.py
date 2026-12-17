@@ -46,15 +46,20 @@ def settings(monkeypatch):
     monkeypatch.setenv('PDS_PARTS_STORE_STRIPE_WEBHOOK_SECRET','whsec_test_secret')
 
 
+# Default local parcel pricing for two exit devices (16 billed lb each).
+PAIR_SHIPPING = 995 + 250 + 2 * 16 * 125
+
+
 def checkout_request():
-    return store.Cart(lines=[store.Line(id='p1',qty=2)],token=uuid.uuid4())
+    return store.Cart(lines=[store.Line(id='p1',qty=2)],token=uuid.uuid4(),postal_code='92001')
 
 
 def fake_stripe(monkeypatch):
     def create(key, record, origin, shipping):
         assert origin == 'https://pds.example.com'
-        assert shipping == 1200 and record['subtotal_cents'] == 44000
+        assert shipping == PAIR_SHIPPING and record['subtotal_cents'] == 44000
         fields = store._checkout_payload(record, origin, shipping)
+        assert fields['shipping_options[0][shipping_rate_data][fixed_amount][amount]'] == str(PAIR_SHIPPING)
         assert fields['automatic_tax[enabled]'] == 'true'
         assert fields['shipping_address_collection[allowed_countries][0]'] == 'US'
         return {'id':'cs_test_abc','url':'https://checkout.stripe.com/c/pay/cs_test_abc','currency':'usd','mode':'payment'}
@@ -65,9 +70,10 @@ def event(order):
     return {'id': 'evt_test_123', 'type':'checkout.session.completed', 'livemode': False,
             'data':{'object':{'id':'cs_test_abc','client_reference_id':order['id'],
                     'metadata':{'pds_parts_order_id':order['id']},
-                    'amount_total':45200,'amount_subtotal':44000,'total_details':{'amount_shipping':1200,'amount_tax':0},'currency':'usd', 'payment_status':'paid',
+                    'amount_total':44000 + PAIR_SHIPPING,'amount_subtotal':44000,
+                    'total_details':{'amount_shipping':PAIR_SHIPPING,'amount_tax':0},'currency':'usd', 'payment_status':'paid',
                     'customer_details':{'email':'buyer@example.com'},
-                    'collected_information':{'shipping_details':{'name':'Test Buyer','address':{'line1':'1 Main St','city':'Anytown','state':'CA','postal_code':'92000','country':'US'}}}}}}
+                    'collected_information':{'shipping_details':{'name':'Test Buyer','address':{'line1':'1 Main St','city':'Anytown','state':'CA','postal_code':'92001','country':'US'}}}}}}
 
 
 def signed(payload, key='whsec_test_secret'):
@@ -144,7 +150,8 @@ def test_uncertain_response_fails_closed(tmp_path,monkeypatch):
     seed(monkeypatch,tmp_path);settings(monkeypatch)
     monkeypatch.setattr(store,'_stripe_session',lambda *_: (_ for _ in ()).throw(TimeoutError()))
     req=request(tmp_path);cart=checkout_request()
-    with pytest.raises(HTTPException):store.checkout(req,cart)
+    with pytest.raises(HTTPException) as exc:store.checkout(req,cart)
+    assert exc.value.status_code == 503
     assert store._load(store._orders_path(req))[0]['state']=='checkout_uncertain'
     with pytest.raises(HTTPException) as e:store.checkout(req,cart)
     assert e.value.status_code==409

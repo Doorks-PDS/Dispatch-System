@@ -69,9 +69,15 @@ def test_pds_ui_has_po_and_safe_import_preview():
     assert 'qb_import_kind' in js and '/pds-purchase-orders/import/preview' in js
     assert '/pds-purchase-orders/import/commit' in js
     assert 'My Scheduled Tasks' in js
-    assert 'card.append(notes, officeNotes, actions)' in js
-    assert "heading.textContent='Scheduler'" in js
-    assert js.index('card.append(notes, officeNotes, actions)') < js.index("heading.textContent='Scheduler'")
+    ticket=js[js.index('function renderJobDetails('):js.index('function openEditJob(')]
+    # Scheduling now opens on demand from the status row. Keep notes ahead
+    # of the action panel and avoid loading the editor on ordinary review.
+    assert 'if(currentTicket && billingOffice)' in ticket
+    assert "schedulerHost.hidden=true" in ticket
+    assert 'schedulerToggle.onclick=()=>showTicketScheduler(schedulerHost.hidden)' in ticket
+    assert 'if(open && !schedulerHost.childElementCount)mountTicketScheduler()' in ticket
+    assert 'window.PdsDispatchVisits.editor(job,ctx?.visitId' in ticket
+    assert ticket.index('card.appendChild(ticketInfo)') < ticket.index('card.append(notes, officeNotes)') < ticket.index('card.append(actions)')
 
 
 def test_live_agent_schema_validation_recovers_as_read_only(monkeypatch):

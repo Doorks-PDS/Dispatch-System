@@ -23,12 +23,26 @@ def test_unified_parts_form_and_one_save_path():
     assert 'amount>100000' in section
     assert 'quantity>available(id)' in section
     assert 'byPart.set(id,(byPart.get(id)||0)+amount)' in section
-    assert 'payload.parts_used = card.querySelector("#cf_parts").value.trim()' in section
+    assert 'payload.parts_used = window.PdsFieldParts.savedText(card.querySelector("#cf_parts"))' in section
+    assert 'window.PdsFieldParts.attachField(' in section
     assert 'vanUsage.manualItems.length' in section
     assert 'Other parts used:' in section
     assert 'Van stock used:' in section
     assert 'savedForm = await apiAddCompletion(job.id, payload, requestId)' in section
     assert section.index('savedForm = await apiAddCompletion(job.id, payload, requestId)') < section.index("fetchJSON('/pds-van-stock/completion-usage'")
+
+
+def test_parts_saved_text_preserves_free_text_and_trims_outer_whitespace():
+    script = """
+      global.window = {};
+      require('./static/pds_field_parts.js');
+      const assert = require('node:assert/strict');
+      const field = {value:'  two closer arms\\nmanual trim   '};
+      assert.equal(window.PdsFieldParts.savedText(field), 'two closer arms\\nmanual trim');
+      field.value = '  ';
+      assert.equal(window.PdsFieldParts.savedText(field), '');
+    """
+    subprocess.run(['node', '-e', script], cwd=ROOT, check=True)
 
 
 def test_no_unlisted_inventory_deduction_and_technician_change_protection():

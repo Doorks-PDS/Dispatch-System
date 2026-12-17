@@ -3,6 +3,7 @@ import re
 
 from fastapi import HTTPException
 from app.services.moses_pds_office_613 import _read
+from app.services.pds_job_visibility import visible_jobs
 
 
 def remember(request, rows):
@@ -40,4 +41,4 @@ def linked_tickets(request, answer):
         if (len(known) == 1 or (number and re.search(r"(?<![\w-])" + re.escape(number.casefold()) + r"(?![\w-])", text))
                 or (customer and customer.casefold() in text)):
             chosen.append(row)
-    return chosen[:25]
+    return visible_jobs(request,chosen[:25])

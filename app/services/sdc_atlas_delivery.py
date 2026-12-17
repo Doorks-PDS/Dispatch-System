@@ -49,7 +49,10 @@ def reply(req, ident, payload):
         raise HTTPException(503,'Configure the Atlas sender and receiving address.')
     with inbox.database(req) as db:
         db.execute('BEGIN IMMEDIATE')
+        inbox.sdc_paid_receipts.refresh_payment_notices(db)
         row=inbox.ticket(db,ident)
+        if row['kind']=='Payment notice':
+            raise HTTPException(409, 'This card payment notice is for review only.')
         existing=row['reply']
         if existing.get('status') in ('Accepted','Check delivery','Sending'):
             if existing['status']=='Accepted':

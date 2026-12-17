@@ -22,10 +22,14 @@ def test_bay_city_recommended_repairs_does_not_require_live_ai(monkeypatch):
     assert 'No estimate was created' in response['answer']
     assert all(m['name']=='Bay City Electric Works' for m in response['matches'])
 
-def test_one_resend_sender_for_all_workspaces(monkeypatch):
+def test_pds_quote_replies_stay_with_moses(monkeypatch):
     monkeypatch.setenv('MOSES_PDS_FROM','do-not-use@example.com')
     monkeypatch.setenv('MOSES_DOCUMENTS_FROM','NoReply@prioritydoors.com')
-    assert moses_mail_identity.identity('pds','estimate')['from']=='NoReply@prioritydoors.com'
-    assert moses_mail_identity.identity('pds','estimate')['reply_to']=='Estimates@prioritydoors.com'
-    assert moses_mail_identity.identity('sdc','estimate')['from']=='NoReply@prioritydoors.com'
-    assert moses_mail_identity.identity('doorks','estimate')['from']=='NoReply@prioritydoors.com'
+    monkeypatch.setenv('MOSES_ESTIMATES_REPLY_TO','quotes@example.test')
+    pds = moses_mail_identity.identity('pds','estimate')
+    assert pds['from'] == pds['reply_to'] == 'moses@prioritydoors.com'
+    assert not pds['issues']
+    for platform in ('sdc','doorks'):
+        quote = moses_mail_identity.identity(platform,'estimate')
+        assert quote['from'] == 'NoReply@prioritydoors.com'
+        assert quote['reply_to'] == 'quotes@example.test'

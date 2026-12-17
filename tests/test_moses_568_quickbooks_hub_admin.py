@@ -81,8 +81,13 @@ def test_quickbooks_hub_uses_sidebar_with_role_guard_and_no_real_sync_controls()
     assert 'role === "office_admin" && activePlatform === "pds"' in app
     assert "activePlatform !== 'pds' || currentUser?.role !== 'office_admin'" in app
     assert "setNavActive(navQuickBooks)" in app
-    for phrase in ['QuickBooks Hub', 'Invoice handoff', 'Handoff activity', 'Connection setup', 'Prepare handoff', 'Export review CSV']:
+    for phrase in ['QuickBooks Hub', 'Invoice handoff', 'Connection setup', 'Prepare handoff', 'Export review CSV']:
         assert phrase in app
+    for tab in ('invoices', 'activity', 'setup'):
+        assert f'data-qbh-tab="{tab}"' in app and f'data-qbh-panel="{tab}"' in app
+    assert 'id="qbhActivityRows"' in app
+    assert "if(!window.confirm(question))return;" in app
+    assert "invoice_number:row.number,fingerprint:withoutEmail?row.document_version:row.fingerprint,confirm:true" in app
     assert "'/pds-quickbooks/configuration'" in app
     assert "'/pds-quickbooks/prepare-invoice'" in app
     assert "connected_to_quickbooks': False" in (ROOT/'app/services/pds_quickbooks_bridge.py').read_text()

@@ -84,14 +84,22 @@ def test_guards(connected,platform,role,user,status):
     assert e.value.status_code==status
 
 
-def test_pds_office_read_only_action_center(connected):
-    result = action.overview(Request(connected, platform='pds', role='office'))
+def test_pds_office_read_only_action_center(tmp_path):
+    result = action.overview(Request(tmp_path, platform='pds', role='office'))
     assert result['workspace'] == 'pds' and result['read_only'] is True
+    assert result['drafts']['available'] and result['work']['available']
+    assert not result['approvals']['available'] and result['approvals']['count'] is None
+    assert not result['approvals']['items']
 
 
-def test_pds_lead_read_only_action_center(connected):
-    result = action.overview(Request(connected, platform='pds', role='lead'))
-    assert result['workspace'] == 'pds' and result['read_only'] is True
+@pytest.mark.parametrize("role", ["lead", "hybrid"])
+def test_pds_field_cannot_read_action_center_drafts(connected,role):
+    _draft(connected)
+    request = Request(connected, platform='pds', role=role)
+    for call in (lambda: action.overview(request), lambda: action.pds_draft_detail(request, "d123")):
+        with pytest.raises(HTTPException) as denial:
+            call()
+        assert denial.value.status_code == 403
 
 
 def test_workspace_isolation(connected):

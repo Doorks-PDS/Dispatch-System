@@ -73,15 +73,14 @@ def _eligible(record):
         raise HTTPException(409, 'Estimate must have an official document number')
     if record.get('pricing_required') or record.get('requires_number_assignment'):
         raise HTTPException(409, 'Estimate pricing/numbering review is incomplete')
-    try:
-        amount = Decimal(str(record.get('total') or record.get('amount') or ''))
-        if not amount.is_finite() or amount <= 0:
-            raise ValueError()
-    except (InvalidOperation, ValueError):
+    # The email, approval page and PDF must all quote the same reviewed price.
+    _, _, _, total, _ = _pdf_lines(record)
+    if total <= 0:
         raise HTTPException(409, 'Estimate must have a reviewed positive total')
-    # A customer cannot accept what the portal cannot faithfully render.
-    _pdf_lines(record)
-    return number, str(amount)
+    # Pending email approvals fingerprint the price string. Keep its original
+    # Decimal representation when it already agrees exactly with the PDF.
+    original = Decimal(str(record.get('total') or record.get('amount')))
+    return number, str(original if original == total else total)
 
 
 def _fingerprint(record):
@@ -176,17 +175,18 @@ def _check(request,platform,row):
     if expiry < _now():
         raise HTTPException(410,'Link expired')
     _,record=_document(request,platform,row['record_id'])
-    _eligible(record)
-    if _fingerprint(record)!=row['document_fingerprint']:
+    _, total = _eligible(record)
+    if (_fingerprint(record) != row['document_fingerprint']
+            or _money(row.get('total')) != _money(total)):
         raise HTTPException(409,'Estimate changed after link creation; request a new link')
     return record
 
 
 def inspect(request,token):
     platform,_,row=_resolve(request,token)
-    record=_check(request,platform,row)
+    _check(request,platform,row)
     # Minimal public disclosure to bearer; no contacts, attachments, or notes.
-    return {'document_number':row['document_number'],'total':row['total'],
+    return {'document_number':row['document_number'],'total':str(_money(row['total'])),
             'business':{'doorks':'Doorks','sdc':'Saddleback Design Co.'}[platform],
             'expires_at':row['expires_at'],'status':'Awaiting acceptance'}
 
@@ -249,7 +249,12 @@ def _pdf_lines(record):
     declared_tax = record.get('tax_amount')
     if declared_tax not in ('', None) and abs(_money(declared_tax) - tax) > Decimal('0.02'):
         raise HTTPException(409, 'Estimate tax needs review')
-    total = _money(record.get('amount') if record.get('amount') not in ('', None) else record.get('total'))
+    # The SDC editor saves the tax-inclusive amount. Imported estimates can
+    # also have a total. Never resolve a conflict by silently choosing one.
+    amounts = {_money(record[key]) for key in ('amount', 'total') if record.get(key) not in ('', None)}
+    if len(amounts) != 1:
+        raise HTTPException(409, 'Review the estimate amount and total before sending')
+    total = amounts.pop()
     if abs((subtotal + tax) - total) > Decimal('0.02'):
         raise HTTPException(409, 'Estimate total does not match line items and tax')
     return result, subtotal, tax, total, rate

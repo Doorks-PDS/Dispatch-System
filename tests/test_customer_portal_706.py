@@ -88,13 +88,29 @@ class PresetsAndDrafts(unittest.TestCase):
         notes = "Replace the closer on the main entrance door."
         with patch.object(intent.shortcuts, "location", return_value=Path("no-such-shortcut")), patch.dict(os.environ, {"OPENAI_API_KEY":""}):
             for scope in ("pds","sdc"):
-                request = SimpleNamespace(session={"active_platform":scope})
+                request = SimpleNamespace(session={"active_platform":scope},
+                    state=SimpleNamespace(auth_role="office_admin", auth_user={"id":"reviewer","role":"office_admin"}))
                 message = SimpleNamespace(message="Turn this into a proposal",history=[{"role":"user","content":notes},{"role":"assistant","content":"Understood."}])
                 self.assertIn(notes, intent.handle(request,message)["answer"])
                 message.message="invoice: Adjusted the closer."
                 self.assertIn("Invoice Includes -", intent.handle(request,message)["answer"])
                 message.task_context=SimpleNamespace(version=1)
                 self.assertIsNone(intent.handle(request,message))
+
+    def test_pds_field_accounts_cannot_draft_from_previous_notes(self):
+        notes = "Replace the closer on the main entrance door."
+        for role in ("tech", "lead", "hybrid"):
+            request = SimpleNamespace(session={"active_platform":"pds"},
+                state=SimpleNamespace(auth_role=role, auth_user={"id":"field","role":role}))
+            message = SimpleNamespace(message="Turn this into a proposal", history=[
+                {"role":"user","content":notes}, {"role":"assistant","content":"Understood."}])
+            for prompt in ("Turn this into a proposal", "invoice: Adjusted the closer."):
+                message.message = prompt
+                response = intent.handle(request, message)
+                self.assertTrue(response["read_only"])
+                self.assertIn("office", response["answer"].lower())
+                self.assertNotIn(notes, response["answer"])
+                self.assertNotIn("Invoice Includes", response["answer"])
 
 
 if __name__ == "__main__":

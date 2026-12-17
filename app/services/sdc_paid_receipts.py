@@ -21,6 +21,61 @@ def iso_date(value):
     return ''
 
 
+def card_payment_notice(subject, body, sender):
+    """A card issuer acknowledging a balance payment is not a new purchase."""
+    forwarded, original, _ = pds_inquiry_reading.forward(subject, body, sender)
+    issuer = forwarded.get('original_sender') or ('' if forwarded else sender)
+    if forwarded and not issuer and (header := pds_inquiry_reading.FROM.search(body)):
+        issuer = header[1]
+    clean = pds_inquiry_reading.email_request_text(original or body)
+    # A merchant saying "Paid with American Express" does not identify the issuer.
+    if not (re.search(r'\b(?:american\s*express|amex)\b', issuer, re.I)
+            or re.search(r'(?im)^\s*\[?(?:american express|amex)®?\]?\s*$', clean[:500])):
+        return {}
+    message = subject + '\n' + clean
+    if not re.search(r'\b(?:we (?:have )?(?:processed|received) your (?:card )?payment|'
+                     r'(?:thanks|thank you) for your (?:card )?payment processed on|'
+                     r'your (?:card )?payment (?:was|has been) (?:processed|received))\b', message, re.I):
+        return {}
+    if re.search(r'\b(?:failed|unsuccessful|reversed|returned payment|payment declined)\b', message, re.I):
+        return {}
+    stamp = re.search(r'\b(?:processed (?:on )?|payment date\s*:?\s*)(' + STAMP + r')\b', clean, re.I)
+    amounts = {sdc_spending.money(value.replace(',', '')) for value in re.findall(
+        r'\b(?:payment amount|amount paid|payment of)\s*[:|]?\s*' + PRICE, clean, re.I)}
+    amount = next(iter(amounts)) if len(amounts) == 1 else None
+    return dict(vendor='American Express', date=iso_date(stamp[1]) if stamp else '',
+                amount=str(amount) if amount and amount > 0 else '')
+
+
+def refresh_payment_notices(db):
+    """Recheck untouched, open mail once. Keep every original, folder and saved reply."""
+    db.execute('CREATE TABLE IF NOT EXISTS atlas_intake_updates (name TEXT PRIMARY KEY)')
+    name = 'card-payment-notices-796'
+    if db.execute('SELECT 1 FROM atlas_intake_updates WHERE name=?', (name,)).fetchone():
+        return
+    if not db.in_transaction:
+        db.execute('BEGIN IMMEDIATE')
+    if not db.execute('INSERT OR IGNORE INTO atlas_intake_updates VALUES (?)', (name,)).rowcount:
+        return
+    rows = db.execute("""SELECT id, subject, body, sender, fields FROM tickets t
+        WHERE state='Review' AND reviewed_by='' AND record_id='' AND kind IN ('Inquiry','Supplier bill','Expense receipt')
+          AND json_extract(fields, '$.auto_filing') IS NULL
+          AND NOT EXISTS (SELECT 1 FROM inbox_folders f WHERE f.ticket=t.id)
+          AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.ticket=t.id)
+          AND (subject LIKE '%payment%' OR body LIKE '%payment%')""").fetchall()
+    for row in rows:
+        notice = card_payment_notice(row['subject'] or '', row['body'] or '', row['sender'] or '')
+        if not notice:
+            continue
+        fields = json.loads(row['fields'])
+        fields.update(notice, reference='', due_date='', po_number='', category='', payment_method='')
+        fields.pop('auto_reason', None)
+        if fields.get('auto_intake'):
+            fields['auto_intake'] = 'checked'
+        db.execute("UPDATE tickets SET kind='Payment notice', fields=?, version=version+1 WHERE id=?",
+                   (json.dumps(fields), row['id']))
+
+
 def payment(subject, body, sender):
     forwarded, original, _ = pds_inquiry_reading.forward(subject,body,sender)
     clean = pds_inquiry_reading.email_request_text(original if forwarded else body)
@@ -140,8 +195,9 @@ def reconcile_companion_files(req, db):
 
 
 def refresh_pending(req, db):
+    refresh_payment_notices(db)
     db.execute('CREATE TABLE IF NOT EXISTS paid_source_review (source TEXT PRIMARY KEY)')
-    query = """SELECT * FROM tickets t WHERE state='Review' AND version=1
+    query = """SELECT * FROM tickets t WHERE state='Review' AND version=1 AND kind!='Payment notice'
                      AND NOT EXISTS(SELECT 1 FROM paid_source_review p WHERE p.source=t.source) ORDER BY rowid"""
     if not db.execute(query).fetchone():
         return reconcile_companion_files(req,db)

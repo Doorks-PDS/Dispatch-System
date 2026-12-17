@@ -4,6 +4,7 @@ import re
 from contextlib import nullcontext
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 from app.routers import moses_action_center, pds_calendar_tasks
 from app.services import pds_moses_batch
@@ -22,7 +23,7 @@ def answer(message, links=None, changed=False):
 
 
 def handle(request,payload):
-    if request.state.auth_role not in {"office","office_admin"} or getattr(payload.job_context,"job_id","") or getattr(payload.task_context,"attachment_id",""):
+    if not can_view_prices(request) or getattr(payload.job_context,"job_id","") or getattr(payload.task_context,"attachment_id",""):
         return None
     text = re.sub(r"^(?:(?:okay|ok|hey moses|moses|please|go ahead and|can you|could you)[ ,]+)+", "", payload.message.strip(), flags=re.I).strip(" .!?").replace("’","'")
     listing = TODAY.fullmatch(text)

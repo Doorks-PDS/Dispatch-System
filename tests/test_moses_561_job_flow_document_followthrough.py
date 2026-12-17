@@ -77,8 +77,9 @@ class FakeCalendarStore:
         return dict(self.job)
 
 
-def send(kind, status, sent_quote_number=''):
+def send(kind, status, sent_quote_number='', *, invoice_number=''):
     store = FakeCalendarStore(status, sent_quote_number)
+    store.job['invoice_number'] = invoice_number
     from tempfile import TemporaryDirectory
     directory = TemporaryDirectory()
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(calendar_store=store,data_dir=directory.name)))
@@ -107,15 +108,27 @@ def test_previous_sent_estimate_is_not_overwritten():
 def test_confirmed_invoice_sets_done(status):
     store, result = send('invoice', status)
     assert result == 'Done'
-    assert store.writes == [{'status': 'Done'}]
+    assert store.writes == [{'invoice_number': 'JS00101', 'status': 'Done'}]
 
 
 def test_accepted_invoice_preserves_completed_quoting_work_and_cancelled_jobs():
-    store, result = send('invoice', 'Complete/Quote')
-    assert result == 'Complete/Quote' and not store.writes
-    for status in ('Done','Cancelled'):
-        store,result=send('invoice',status)
-        assert result==status and not store.writes
+    for status in ('Complete/Quote', 'Done'):
+        store, result = send('invoice', status)
+        assert result == status
+        assert store.writes == [{'invoice_number': 'JS00101'}]
+        linked, result = send('invoice', status, invoice_number='JS00020')
+        assert result == status and not linked.writes
+        assert linked.job['invoice_number'] == 'JS00020'
+    for status in ('Cancelled', 'Canceled'):
+        store, result = send('invoice', status)
+        assert result == status and not store.writes
+
+
+def test_accepted_invoice_does_not_replace_an_earlier_invoice_number():
+    store, result = send('invoice', 'Complete', invoice_number='JS00020')
+    assert result == 'Done'
+    assert store.writes == [{'status': 'Done'}]
+    assert store.job['invoice_number'] == 'JS00020'
 
 
 def test_sending_requires_approved_resend_confirmation_and_contact():

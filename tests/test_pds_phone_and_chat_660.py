@@ -134,7 +134,11 @@ def test_saved_receipt_preview_keeps_the_accounting_pin_and_field_owner(ctx, tmp
     assert response.headers['content-disposition'].startswith('inline;')
     req.state.auth_user={'id':'u-d','name':'Drew Hill'}
     req.state.auth_role='tech'
-    assert assistant.chat(payload,req)['document_cards']==[]
+    result=assistant.chat(payload,req)
+    assert not result.get('document_cards') and '/receipts/' not in json.dumps(result)
+    with pytest.raises(HTTPException) as denied:
+        receipts.get_receipt_file(req,'r660',None)
+    assert denied.value.status_code == 403
 
 
 def test_purchase_order_and_invoice_previews_use_saved_references(ctx):

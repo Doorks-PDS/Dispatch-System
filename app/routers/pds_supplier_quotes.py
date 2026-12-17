@@ -54,12 +54,13 @@ class QuoteUpdate(BaseModel):
 def _auth(request: Request, *, write: bool = False):
     user = getattr(request.state, 'auth_user', None)
     role = str(getattr(request.state, 'auth_role', '') or '')
-    if not isinstance(user, dict) or role not in ('tech', 'lead', 'office', 'office_admin'):
+    if not isinstance(user, dict) or role not in ('tech', 'hybrid', 'lead', 'office', 'office_admin'):
         raise HTTPException(401, 'Sign in to PDS')
     if request.session.get('active_platform', 'pds') != 'pds':
         raise HTTPException(403, 'Switch to PDS workspace')
-    if write and role not in ('lead', 'office', 'office_admin'):
-        raise HTTPException(403, 'Office or lead permission required for supplier quotes')
+    from app.services.pds_roles import can_view_prices
+    if not can_view_prices(request):
+        raise HTTPException(403, 'Office permission required for supplier quotes')
     return {'id': str(user.get('id') or user.get('username') or '')[:120],
             'name': str(user.get('name') or user.get('username') or 'Staff')[:120],
             'role': role}

@@ -22,7 +22,7 @@ def signed(role, tmp_path):
     )
 
 
-def test_technician_document_access_is_read_only(tmp_path):
+def test_technician_cannot_author_financial_documents(tmp_path):
     req = signed('tech', tmp_path)
     for kind in ('estimate', 'invoice', 'purchase_order'):
         for action in ('create', 'edit', 'delete'):
@@ -34,14 +34,16 @@ def test_technician_document_access_is_read_only(tmp_path):
     assert exc.value.status_code == 403
 
 
-def test_technician_sees_native_invoice_and_estimate_but_no_other_docs(tmp_path):
+def test_technician_cannot_list_priced_native_documents(tmp_path):
     req=signed('tech',tmp_path)
     req.app.state.documents_store=SimpleNamespace(list_documents=lambda **kwargs:[
         {'type':'estimate','number':'RE00001','filename':'RE00001.pdf'},
         {'type':'invoice','number':'JS00001','filename':'JS00001.pdf'},
         {'type':'purchase_order','number':'PO-1','filename':'PO-1.pdf'}])
-    rows=documents.list_documents(req,job_id='',type='',x_api_key=None)['items']
-    assert {r['type'] for r in rows}=={'estimate','invoice'}
+    for kind in ('', 'estimate', 'invoice', 'purchase_order'):
+        with pytest.raises(HTTPException) as exc:
+            documents.list_documents(req, job_id='', type=kind, x_api_key=None)
+        assert exc.value.status_code == 403
 
 
 def test_technician_may_upload_external_invoice_without_gaining_po(tmp_path):

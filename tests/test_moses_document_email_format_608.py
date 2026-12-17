@@ -302,9 +302,10 @@ def test_moses_prepare_and_pending_forward_full_saved_message(make_context):
 
 
 def test_office_queue_shows_technicians_exact_copy_and_no_technician_send(make_context):
-    ctx = make_context('invoice', 'tech')
-    proposal = delivery.propose(ctx.request, ctx.kind, ctx.number,
-                                {'cc': ''})['proposal']
+    from test_moses_569_technician_review import historical_review
+    ctx = make_context('invoice', 'office')
+    proposal = historical_review(ctx.request, ctx.kind, ctx.number, {'cc': ''})
+    ctx.request.state.auth_role = 'tech'
     with pytest.raises(HTTPException) as error:
         delivery.decide(ctx.request, proposal['id'], True)
     assert error.value.status_code == 403 and ctx.calls == []

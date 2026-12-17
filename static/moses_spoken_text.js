@@ -29,6 +29,8 @@ window.MosesSpokenText = (() => {
   }
   function playback(value, result = {}) {
     const text = String(value || '').trim();
+    if (result.review_summary && result.workspace === 'pds')
+      return {text:result.review_summary, label:'Read full reply'};
     const card = result.schedule_card;
     if (card && Number.isInteger(card.total)) {
       if (!card.total) return {text:card.title + ' has no matching visits.', label:'Read aloud'};

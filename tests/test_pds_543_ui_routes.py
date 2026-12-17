@@ -25,7 +25,8 @@ def test_interactive_van_pds_business_and_door_record_layout_is_real_source():
                    '🚐 Vehicle details', "'/pds-van-stock/reconciliation'",
                    "'/pds-van-stock/template/'", "'/pds-van-stock/vans/'",'Warehouse and van stock are quantity records only'):
         assert anchor in van,anchor
-    assert 'document.createElement("details")' in js
-    assert '🚪 Door Records (optional)' in js
+    assert 'const doorRecordPanel = document.createElement("details")' in js
+    assert '<summary id="cf_door_record_toggle" class="btn">🚪 Door Records</summary>' in js
+    assert '<option value="skip">Do not add this form</option>' in js
     assert "const entries=platform==='pds'&&pdsStock" in js
     assert "activePlatform==='pds' && p.item_type!=='service' && tracked.has(String(p.id))" in js

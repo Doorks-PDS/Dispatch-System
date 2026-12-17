@@ -78,9 +78,19 @@ def test_active_office_admin_required(monkeypatch):
     with pytest.raises(HTTPException): probe.inspect(request('invalid'))
 
 
-def test_pds_and_atlas_share_one_sender(monkeypatch):
+def test_probe_uses_each_workspaces_actual_document_domain(monkeypatch):
     set_config(monkeypatch)
-    from app.services.moses_mail_identity import identity
-    assert identity('pds','estimate')['from'].casefold() == 'noreply@prioritydoors.com'
-    assert identity('sdc','estimate')['from'].casefold() == 'noreply@prioritydoors.com'
-    assert identity('doorks','estimate')['from'].casefold() == 'noreply@prioritydoors.com'
+    monkeypatch.setenv('MOSES_DOCUMENTS_FROM', 'documents@example.test')
+
+    def read(url, key, **kwargs):
+        if 'resend' in url:
+            return {'data': [{'name': 'prioritydoors.com', 'status': 'verified'},
+                             {'name': 'example.test', 'status': 'pending'}]}
+        return {'id': 'acct_expected'}
+
+    monkeypatch.setattr(probe, '_json_get', read)
+    assert probe.inspect(request('pds'))['resend']['sender_domain_verified']
+    for workspace in ('sdc', 'doorks'):
+        result = probe.inspect(request(workspace))
+        assert result['resend']['configured']
+        assert not result['resend']['sender_domain_verified']

@@ -61,7 +61,9 @@ def test_quoted_work_rewritten_only_as_reviewed_completed_work():
 def test_linked_quote_cost_lines_copied_without_helper_duplicates():
     editor=js_section('async function openEstimateInvoiceDrawer(', 'function pdsCompletedInvoiceText(')
     assert 'items=sourceLines.map(createDocLineItem)' in editor
-    assert 'dom.work.value=pdsCompletedInvoiceText(invoiceSource.work)' in editor
+    assert "const sourceLines=remaining?.items||invoiceSource.items||[]" in editor
+    assert "dom.work.value=remaining?.deposit_number?'Invoice Includes - Remaining work for estimate '" in editor
+    assert "remaining.deposit_number+')':pdsCompletedInvoiceText(invoiceSource.work)" in editor
     assert 'const current=pdsLinkedEstimateCandidates' in editor
     assert 'JSON.stringify(current.items||[])!==JSON.stringify(invoiceSource.items||[])' in editor
     helper=js_section('function openEstimateInvoiceHelper(', 'function openEstimateDrawer(')
@@ -86,7 +88,7 @@ def test_recommendation_photos_use_saved_attachment_ids_and_fullsize_viewer():
 
 
 def test_timeoff_single_clickable_pill_and_side_request_details():
-    calendar=js_section('function renderCalendarView()', 'async function openNewDispatch(')
+    calendar=js_section('function renderCalendarView(', 'function openNewDispatch(')
     assert "const dayAbsences = approvedAbsences.filter(request" in calendar
     assert 'new Set(dayAbsences.map(' in calendar
     assert 'names.join(\', \')+\' Out\'' in calendar

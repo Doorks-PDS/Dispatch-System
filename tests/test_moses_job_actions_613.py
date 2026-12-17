@@ -293,3 +293,30 @@ def test_real_calendar_store_preserves_number_and_status_history(system, monkeyp
     assert result["executed"] and job["status"] == "Quote"
     assert job["status_history"][-1]["from"] == "Dispatch" and job["status_history"][-1]["to"] == "Quote"
     assert job["job_number"] == "1126-76" and job["po_number"] == "CUSTOMER-PO-123"
+
+
+@pytest.mark.parametrize("number", ["1126-76", None])
+def test_legacy_dispatch_edits_refresh_only_existing_numbered_log_entries(system, monkeypatch, number):
+    from app.services.calendar_store import CalendarStore
+
+    _, store, root = system
+    monkeypatch.setenv("DOORKS_DATA_DIR", str(root))
+    source = json.loads(store.path.read_text())
+    job = source["jobs"][0]
+    assert "kind" not in job
+    job["pds_register"] = True
+    if number is None:
+        job.pop("job_number")
+    store.path.write_text(json.dumps(source))
+
+    real = CalendarStore(root)
+    real.update_job("job-1", {"job_notes": "Updated scope"})
+    saved = json.loads(real.path.read_text())
+    assert saved["jobs"][0]["job_notes"] == "Updated scope"
+    assert saved["jobs"][0].get("job_number") == number
+    if number is None:
+        assert not saved["job_log"]
+    else:
+        assert list(saved["job_log"]) == [number]
+        assert saved["job_log"][number]["job_id"] == "job-1"
+        assert saved["job_log"][number]["description"] == "Updated scope"

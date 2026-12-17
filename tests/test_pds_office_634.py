@@ -219,8 +219,7 @@ def test_legacy_and_personal_receipt_files(office):
     for r in entries:(base/r["stored_file"]).write_bytes(b"%PDF")
     req.state.auth_role="lead"
     assert [r["id"] for r in receipts.list_receipts(req)["items"]]==["0"]
-    assert Path(receipts.get_receipt_file(req,"0").path).is_file()
-    for key in ("1","2"):
+    for key in ("0","1","2"):
         with pytest.raises(HTTPException):receipts.get_receipt_file(req,key)
     req.state.auth_role="office"
     with pytest.raises(HTTPException):receipts.list_receipts(req)

@@ -24,7 +24,7 @@ def supplier(tmp_path):
 
 def test_supplier_quote_creation_and_lifecycle_are_audited_without_financial_effect(tmp_path):
     supplier(tmp_path)
-    req=request(tmp_path,'lead')
+    req=request(tmp_path,'office')
     row=rfq.create_quote(rfq.QuoteDraft(supplier_id='supplier1',description='36 x 84 hollow metal door and frame',job_number='1126-15',quantity=2),req)['item']
     assert row['status']=='draft' and row['supplier_email']=='quotes@dci.example'
     assert row['created_by']=='Test Employee'
@@ -47,10 +47,13 @@ def test_supplier_quote_creation_and_lifecycle_are_audited_without_financial_eff
 
 def test_supplier_quote_permissions_and_reference_validation(tmp_path):
     supplier(tmp_path)
-    with pytest.raises(HTTPException) as exc:
-        rfq.create_quote(rfq.QuoteDraft(supplier_id='supplier1',description='Custom storefront'),request(tmp_path,'tech'))
-    assert exc.value.status_code==403
-    assert rfq.list_quotes(request(tmp_path,'tech'))['items']==[]
+    for role in ('tech', 'hybrid', 'lead'):
+        with pytest.raises(HTTPException) as exc:
+            rfq.create_quote(rfq.QuoteDraft(supplier_id='supplier1',description='Custom storefront'),request(tmp_path,role))
+        assert exc.value.status_code==403
+        with pytest.raises(HTTPException) as exc:
+            rfq.list_quotes(request(tmp_path,role))
+        assert exc.value.status_code==403
     with pytest.raises(HTTPException) as exc:
         rfq.create_quote(rfq.QuoteDraft(supplier_id='nonexistent',description='Custom storefront'),request(tmp_path))
     assert exc.value.status_code==422

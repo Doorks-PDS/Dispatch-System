@@ -12,8 +12,9 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from app.services import office_conversation, sdc_paid_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
+from app.services.sdc_inquiry_review import billing_question
 
-KINDS = ('Supplier bill', 'Expense receipt', 'Statement', 'Inquiry')
+KINDS = ('Supplier bill', 'Expense receipt', 'Statement', 'Inquiry', 'Payment notice')
 FIELDS = ('vendor', 'date', 'amount', 'reference', 'category', 'due_date', 'po_number', 'notes', 'payment_method')
 
 
@@ -62,6 +63,9 @@ def expense_category(text, category):
 def draft(subject, body, sender, extracted):
     forward, original, _ = pds_inquiry_reading.forward(subject, body, sender)
     effective = forward.get('original_sender') or ('' if forward else sender)
+    notice = sdc_paid_receipts.card_payment_notice(subject, body, sender)
+    if notice:
+        return effective, 'Payment notice', {**dict.fromkeys(FIELDS, ''), **notice}, []
     clean = pds_inquiry_reading.email_request_text(original or body)
     text = '\n'.join((subject, clean, extracted))
     bill, conflicts = pds_bill_reading.fields(text)
@@ -73,6 +77,8 @@ def draft(subject, body, sender, extracted):
     positive_balance = balance and (sdc_spending.money(balance[1].replace(',','')) or 0)>0
     if re.search(r'\b(?:bank|card|monthly|account|auto loan|honda|billing) statement\b', subject + ' ' + extracted[:180], re.I):
         kind = 'Statement'
+    elif billing_question(subject + '\n' + clean):
+        kind = 'Inquiry'
     elif re.search(r'\b(?:remittance advice|we (?:have )?(?:paid|received) your invoice|invoice (?:received|approved)|can (?:you|I) (?:send|pay)|please (?:send|provide) (?:a |an |the )?(?:receipt|invoice)|credit memo|refund issued)\b', text, re.I):
         kind = 'Inquiry'
     elif expense and expense.get('payment_evidence') == 'Payment shown' and not positive_balance:
@@ -108,7 +114,7 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
     packets = [(item.subject, item.body, files, '\n'.join(extracted))]
     classified = [(name,raw,text,draft('', '', item.sender, text)) for (name,raw),text in zip(files,extracted)]
     financial = [part for part in classified if part[3][1] in KINDS[:2]]
-    if len(financial) >= 2:
+    if len(financial) >= 2 and not sdc_paid_receipts.card_payment_notice(item.subject, item.body, item.sender):
         supplemental = [(name,raw) for name,raw,text,reading in classified if reading[1] not in KINDS[:2]]
         packets = [(item.subject+' · '+name, '', [(name,raw),*supplemental],text) for name,raw,text,_ in financial]
     with database(req) as db:
@@ -124,12 +130,12 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
             effective, kind, fields, issues = draft(subject if len(packets)==1 else '',body,sender if len(packets)>1 else item.sender,text)
             if attachments and kind=='Inquiry' and re.search(r'\b(?:card|bank|loan|billing|account|honda|amex|american express) statement\b',re.sub('[_-]+',' ',subject+' '+' '.join(n for n,_ in attachments)),re.I):
                 kind='Statement'
-            if (any(n.lower().endswith(('.xlsx','.ods','.tsv')) for n,_ in attachments) and
+            if (kind!='Payment notice' and any(n.lower().endswith(('.xlsx','.ods','.tsv')) for n,_ in attachments) and
                     re.search(r'appears on your statement as',text,re.I)):
                 kind='Statement'
-            if any(n.lower().endswith('.csv') and re.search(rb'(?i)appears on your statement as|card member[^\r\n]{0,100}account #',b[:2000]) for n,b in attachments):
+            if kind!='Payment notice' and any(n.lower().endswith('.csv') and re.search(rb'(?i)appears on your statement as|card member[^\r\n]{0,100}account #',b[:2000]) for n,b in attachments):
                 kind='Statement'
-            if automatic:
+            if automatic and kind!='Payment notice':
                 fields["auto_intake"]="pending"
                 if automatic == "direct":fields["direct_delivery"]=True
             ident = uuid4().hex
@@ -152,7 +158,8 @@ def ticket(db, ident):
     data['inbox_folder'] = filing[0] if filing else ''
     reply = db.execute('SELECT data FROM replies WHERE ticket=?',(ident,)).fetchone()
     data['reply'] = json.loads(reply[0]) if reply else {}
-    data['reply_recipient'] = parseaddr(data['original_sender'])[1]
+    data['reply_recipient'] = ('' if data['kind']=='Payment notice' else
+                               pds_inquiry_reading.mailbox(data['original_sender'] or '')[1])
     from app.services.sdc_atlas_delivery import sender
     data['sender_address'] = sender()
     data['reply_address'] = receiving_address()
@@ -240,6 +247,13 @@ def review(req, ident, payload):
         if row['version'] != payload.version:
             raise HTTPException(409,'This ticket changed. Reopen it to review the latest fields.')
         kind = payload.kind
+        if 'Payment notice' in (row['kind'], kind):
+            if row['kind'] != kind or payload.action != 'complete':
+                raise HTTPException(409, 'This card payment notice is for review only.')
+            db.execute("DELETE FROM inbox_folders WHERE ticket=? AND folder='Inbox'", (ident,))
+            db.execute("UPDATE tickets SET state='Reviewed',reviewed_by=?,version=version+1 WHERE id=?",
+                       (str(req.state.auth_user['id']), ident))
+            return ticket(db, ident)
         fields = {k:str(getattr(payload,k,'') or '').strip() for k in FIELDS}
         if re.search(r'(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)',fields['payment_method']):
             raise HTTPException(422,'Use only the card brand and masked ending.')
@@ -329,6 +343,11 @@ def finance_reply(req, period):
         dict(target='sdc_accounting',label='Review this period in Accounting',filters=filters)])
 
 
+def mail_label(subject):
+    title = re.sub(r'^(?:(?:re|fw|fwd)\s*:\s*)+', '', ' '.join((subject or '').split()), flags=re.I)
+    return (title[:127] + '…' if len(title)>130 else title) or '(No subject)'
+
+
 def chat(req, payload):
     from app.services.sdc_inquiry_review import preview
     text = ' '.join(payload.message.casefold().replace('’',"'").split()).strip(' .!?')
@@ -358,6 +377,7 @@ def chat(req, payload):
                         answer='Choose a ticket from the last list first.' if index is None else 'That ticket is outside the last list.')
         selected = options[index]
         with database(req) as db:
+            sdc_paid_receipts.refresh_payment_notices(db)
             row=ticket(db,selected['case_id'])
         prefs=dict(memory.get('omit_tracking',{}))
         if tracking:
@@ -365,60 +385,85 @@ def chat(req, payload):
         memory=dict(options=options,selected=index,omit_tracking=prefs)
         link=dict(selected)
         fields=row['fields']
-        bits=[row['subject'],row['kind']+' · '+row['state']]
-        if draft_reply or source or tracking:
+        title = mail_label(row['subject'])
+        bits=[title,row['kind']+' · '+row['state']]
+        if row['kind']=='Payment notice':
+            link=dict(target='atlas_ticket', case_id=row['id'], label=title)
+            bits.extend(value for value in (fields.get('vendor'), fields.get('date'),
+                        '$'+fields['amount'] if fields.get('amount') else '') if value)
+            bits.append('Check this payment against your card account. No reply or new expense is needed.')
+        elif draft_reply or source or tracking:
             suggestion=preview(req,row,prefs.get(row['id'],False))
             bits += [suggestion['evidence']]
             if not source or 'ask' in text or 'next step' in text or 'missing' in text:
                 saved=row.get('reply') or {}
                 if saved.get('body'):
-                    bits+=['Saved reply · '+saved.get('status','Draft'),saved['body']]
+                    body=saved['body']
+                    bits+=['Saved reply · '+saved.get('status','Draft'),body if len(body)<=800 else body[:780].rstrip()+'… Open the ticket for the full reply.']
                     if tracking:
                         bits+=['Edit the saved wording in the ticket to apply this change.']
                 else:
                     bits+=[suggestion['body']]
-            link.update(label='Review reply · '+row['subject'],review_reply=True,omit_tracking=prefs.get(row['id'],False))
+            link.update(label='Review reply · '+title,review_reply=True,omit_tracking=prefs.get(row['id'],False))
         else:
-            bits.extend(label+value for label,value in [('Vendor · ',fields['vendor']),('Amount · $',fields['amount']),('Due · ',fields['due_date'])] if value)
+            bits.extend(label+value for label,value in [('Vendor · ',fields.get('vendor')),('Amount · $',fields.get('amount')),('Due · ',fields.get('due_date'))] if value)
         return dict(workspace='sdc',read_only=True,matches=[],atlas_mail_context=memory,atlas_mail_links=[link],navigation=[link],answer='\n'.join(bits))
     review_pile = bool(re.search(r'\b(?:review pile|waiting (?:for|on) (?:me|us))\b',text))
     reviewed = bool(re.search(r'\b(?:reviewed (?:mail|emails?|messages?|inquiries)|(?:reviewed|archive) (?:bin|folder))\b',text))
     filed = re.search(r"\b(?:what (?:did (?:atlas|you)|has atlas) (?:already |automatically )?file|(?:show|list|check) (?:me )?(?:the )?(?:auto[ -]?filed|automatically filed)|filed by atlas)\b",text)
+    mail_scope = re.search(r'\b(?:atlas cent(?:er|re)|inbox|mail|emails?|messages?)\b', text)
+    trash = bool(re.search(r'\btrash(?:ed)?\b', text) and (mail_scope or re.fullmatch(r'(?:open|show|check) (?:my |the )?trash(?: folder| bin)?', text)))
+    history = bool(mail_scope and re.search(r'\bhistory\b', text))
+    folder_view = reviewed or review_pile or filed or trash or history
     open_view = filed or re.search(r"\b(?:show|open|check|find|search|list|review|take me|where|how many|what|anything|any|which|do (?:i|we) have|catch me up|pull up|walk me through)\b",text)
     if not open_view:
         return None
-    if not (filed or reviewed or review_pile) and not re.search(r'\b(?:atlas cent(?:er|re)|inbox|forward(?:ed|ing)?|incoming mail|receipts?|supplier bills?|vendor bills?|accounts payable|accounting hub|unpaid bills?|bills? to (?:enter|input|review))\b',text):
+    if not folder_view and not re.search(r'\b(?:atlas cent(?:er|re)|inbox|forward(?:ed|ing)?|incoming mail|receipts?|supplier bills?|vendor bills?|accounts payable|accounting hub|unpaid bills?|bills? to (?:enter|input|review)|customer inquir(?:y|ies)|payment notices?)\b',text):
         return None
     sdc_spending.guard(req)
-    if not re.search(r'\b(?:inbox|atlas cent(?:er|re)|forward(?:ed|ing)?|incoming|to review|to enter|to input)\b',text) and re.search(r'\b(?:open|take me|pull up)\b',text):
+    if not folder_view and not re.search(r'\b(?:inbox|atlas cent(?:er|re)|forward(?:ed|ing)?|incoming|to review|to enter|to input|customer inquir(?:y|ies)|payment notices?)\b',text) and re.search(r'\b(?:open|take me|pull up)\b',text):
         target,label=('sdc_bills','Supplier bills') if 'payable' in text or 'bill' in text else ('sdc_expenses','Expenses') if 'receipt' in text else ('sdc_accounting','Accounting Hub')
         return dict(workspace='sdc',read_only=True,matches=[],navigation=[dict(target=target,label=label)],answer='Open '+label+' to review your saved SDC records.')
     data=listing(req)
     if re.search(r'\b(?:address|where .*forward|forward .*where)\b',text):
         answer='Forward SDC mail to '+data['receiving_address']+'. I’ll prepare it for review in Atlas Center.' if data['receiving_address'] else 'Receiving is awaiting configuration in Atlas Center.'
         return dict(workspace='sdc',read_only=True,matches=[],navigation=[dict(target='atlas_inbox',label='Open Atlas Center')],answer=answer)
-    kind='Supplier bill' if 'bill' in text else 'Expense receipt' if 'receipt' in text or 'expense' in text else 'Statement' if 'statement' in text else 'Inquiry' if re.search(r'\binquir(?:y|ies)\b',text) else ''
+    kind=next((label for pattern,label in (
+        (r'\bpayment notices?\b','Payment notice'), (r'\bstatements?\b','Statement'),
+        (r'\bbills?\b','Supplier bill'), (r'\b(?:receipts?|expenses?)\b','Expense receipt'),
+        (r'\binquir(?:y|ies)\b','Inquiry')) if re.search(pattern,text)), '')
     query=re.search(r'\b(?:from|for) (?!review\b|me\b|approval\b|filing\b)(.{2,80}?)[.!?]*$',text)
     def in_queue(row):
         folder = row.get('inbox_folder')
+        if trash:
+            return folder == 'Trash'
+        if folder == 'Trash':
+            return False
+        if history:
+            return row['state']!='Review'
         if reviewed:
             return folder == 'Reviewed' or not folder and row['state'] == 'Reviewed'
         if filed:
             return bool(row.get('filed_in'))
         return folder == 'Inbox' or not folder and (row['state']=='Review' or row.get('reply_status') in ('Draft','Check delivery'))
     items=[r for r in data['items'] if in_queue(r) and (not kind or r['kind']==kind)]
-    lookup = re.search(r'\b(?:search|find|look up) (?:the |my )?(?:atlas center|inbox)(?: for)? (.+)$',text)
+    lookup = (re.search(r'\b(?:search|find|look up) (?:the |my )?(?:atlas center|inbox)(?: for)? (.+)$',text)
+              or re.search(r'\b(?:search(?: for)?|find|look up) (.+?) in (?:the |my |our )?(?:inbox|atlas center)$', text))
     if lookup:
         query = lookup
     if query:
         needle=re.sub(r'\s+in (?:the |my |our )?(?:inbox|atlas center)$','',query[1]).strip()
         items=[r for r in items if all(word in ' '.join(str(r.get(k) or '') for k in ('subject','vendor','original_sender','reference','po_number')).casefold() for word in needle.split())]
-    links=[dict(target='atlas_ticket',label=r['subject'][:130],case_id=r['id']) for r in items[:5]]
+    links=[dict(target='atlas_ticket',label=mail_label(r['subject']),case_id=r['id']) for r in items[:5]]
     label=kind.lower() if kind else 'ticket'
-    answer=f"{len(items)} {label}{'' if len(items)==1 else 's'} awaiting review."
-    if reviewed:answer=f"{len(items)} reviewed messages."
-    if filed:answer=f"{len(items)} automatically filed {label}{'' if len(items)==1 else 's'}."
+    if len(items)!=1:
+        label='inquiries' if kind=='Inquiry' else label+'s'
+    target='Trash' if trash else 'History' if history else 'Reviewed' if reviewed else 'Filed by Atlas' if filed else kind
+    answer=f"{len(items)} {label} awaiting review."
+    if target in ('Trash','History'):answer=f"{len(items)} {label} in {target}."
+    if target=='Reviewed':answer=f"{len(items)} reviewed {label}."
+    if target=='Filed by Atlas':answer=f"{len(items)} automatically filed {label}."
     if links:
         answer+='\n'+'\n'.join(str(i)+'. '+r['label'] for i,r in enumerate(links,1))
     return dict(workspace='sdc',read_only=True,matches=[],answer=answer,atlas_mail_links=links,atlas_mail_context=dict(options=links,selected=0 if len(links)==1 else None),
-                navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind='Reviewed' if reviewed else 'Filed by Atlas' if filed else kind)])
+                navigation=[*links,dict(target='atlas_inbox',label='Open Atlas Center',kind=target)])

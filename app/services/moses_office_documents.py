@@ -1,5 +1,5 @@
 """Prepare reviewed working documents using the same evidence and builders as the office."""
-from app.services.pds_roles import may_purchase
+from app.services.pds_roles import may_purchase, can_view_prices
 from app.services.pds_quote_followup import can_prepare_invoice
 import re
 
@@ -115,8 +115,10 @@ def order_fields(request, t, message):
 
 def advance(request,t,message,job,commit):
     kind = t["kind"]
+    if not can_view_prices(request):
+        raise HTTPException(403, "PDS office access required to prepare documents.")
     handoff = kind == "purchase_order" and request.state.auth_role != "office_admin"
-    if kind == "invoice" and request.state.auth_role in {"lead","hybrid","office"}:
+    if kind == "invoice" and request.state.auth_role == "office":
         if not can_prepare_invoice(job):
             t["finished"]=True
             return "Which completed job is ready to invoice?" if not job else f"Job #{job['job_number']} is still {job.get('status')}. Complete the visit before preparing the invoice."

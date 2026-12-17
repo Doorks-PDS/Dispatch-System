@@ -17,7 +17,7 @@ def test_page_has_restricted_headers_and_no_dynamic_token():
 
 def test_page_link_uses_url_fragment_and_keeps_original_acceptance_rules(tmp_path):
     admin, public, folder = setup(tmp_path)
-    created = acceptance.issue(admin, 'doorks', 'estimate-1')
+    created = acceptance.issue(admin, 'sdc', 'estimate-1')
     assert created['acceptance_path'].endswith('#' + created['token'])
     assert '/public/estimates/accept#' in created['acceptance_path']
     assert created['token'] not in (folder/'estimate_acceptance_links.json').read_text()

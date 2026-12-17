@@ -7,6 +7,7 @@ import re
 from datetime import datetime
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 from app.services.pds_conversation_tasks import (
     ask,
     review,
@@ -15,6 +16,8 @@ from app.services.pds_conversation_tasks import (
     find_job,
     visible_job,
     OFFICE,
+    OFFICE_DOCUMENT_TASKS,
+    DOCUMENT_ACCESS,
     date_range,
     cancel_proposal,
     language_fields,
@@ -814,6 +817,8 @@ def estimate(request, t, m, job, commit):
 
 def advance(request, t, m, pointer, commit):
     kind = t["kind"]
+    if kind in OFFICE_DOCUMENT_TASKS and not can_view_prices(request):
+        raise HTTPException(403, DOCUMENT_ACCESS)
     if kind=="purchase_order":
         stock_request = re.search(r"\b(?:for (?:the |our )?(?:shop stock|van stock|warehouse stock|stockroom|stock)|(?:shop|van|warehouse) stock|(?:no|without (?:a )?) job(?: ticket)?|stock order)\b", m, re.I)
         if not t.get("job") and (t.get("stock_order") or stock_request and not re.search(r"\b\d{4}-\d+\b",m)):

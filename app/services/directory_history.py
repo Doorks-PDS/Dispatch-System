@@ -2,6 +2,26 @@
 from collections import Counter
 from fastapi import HTTPException
 
+from app.services.pds_roles import can_view_prices, scope_text
+
+
+# Legacy CRM and site records are schemaless. Limit field responses to
+# contact and service-location attributes, even for an existing intake match.
+_CONTACT_FIELDS = frozenset((
+    "id", "name", "title", "company_name", "customer_id", "customer", "contact",
+    "phone_number", "cell_phone", "email", "invoice_email", "invoice_cc",
+    "address", "billing_address", "city", "state", "zip_code", "label", "notes",
+    "source", "readonly", "job_number", "created_at", "updated_at",
+))
+
+
+def visible_row(request, row, role=None):
+    if can_view_prices(request, role):
+        return row
+    return {key: scope_text(value) if key in {"label", "notes", "address", "billing_address"} else value
+            for key, value in row.items()
+            if key in _CONTACT_FIELDS and isinstance(value, (str, int, bool))}
+
 
 def key(value):
     return str(value or "").strip().casefold()
@@ -81,7 +101,7 @@ def related(kind, profile, customers, contacts, companies, jobs, docs, orders, p
 
 def history(request,kind,identifier):
     from app.routers import pds_purchase_orders as po, accounting_ledger as ledger
-    if request.session.get("active_platform")!="pds" or not getattr(request.state,"auth_user",None) or request.state.auth_role not in ("office","office_admin"):
+    if request.session.get("active_platform")!="pds" or not getattr(request.state,"auth_user",None) or not can_view_prices(request):
         raise HTTPException(403,"Open the PDS office workspace.")
     state=request.app.state
     customers=state.crm_store.list_customers()

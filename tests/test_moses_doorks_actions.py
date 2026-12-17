@@ -24,7 +24,7 @@ def seed(tmp_path):
     return path, original
 
 
-def test_proposal_then_approve_verifies_saved_work_order(monkeypatch, tmp_path):
+def test_proposal_then_approve_verifies_saved_work_order(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, original = seed(tmp_path)
     r = req(tmp_path)
@@ -46,7 +46,7 @@ def test_proposal_then_approve_verifies_saved_work_order(monkeypatch, tmp_path):
     assert error.value.status_code == 409
 
 
-def test_work_order_rejection_never_changes_record(monkeypatch, tmp_path):
+def test_work_order_rejection_never_changes_record(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, original = seed(tmp_path)
     r = req(tmp_path)
@@ -56,7 +56,7 @@ def test_work_order_rejection_never_changes_record(monkeypatch, tmp_path):
     assert json.loads(path.read_text()) == original
 
 
-def test_work_order_stale_and_missing_rejected(monkeypatch, tmp_path):
+def test_work_order_stale_and_missing_rejected(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, _ = seed(tmp_path)
     r = req(tmp_path)
@@ -73,7 +73,7 @@ def test_work_order_stale_and_missing_rejected(monkeypatch, tmp_path):
     assert error.value.status_code == 404
 
 
-def test_work_order_guards_and_off_by_default(monkeypatch, tmp_path):
+def test_work_order_guards_and_off_by_default(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.delenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', raising=False)
     path, original = seed(tmp_path)
     with pytest.raises(HTTPException) as error:
@@ -87,7 +87,7 @@ def test_work_order_guards_and_off_by_default(monkeypatch, tmp_path):
     assert json.loads(path.read_text()) == original
 
 
-def test_work_order_search_is_bounded_and_proposal_only(monkeypatch, tmp_path):
+def test_work_order_search_is_bounded_and_proposal_only(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, original = seed(tmp_path)
     r = req(tmp_path)
@@ -130,7 +130,7 @@ def test_doorks_agent_disabled_uses_original_chat_path(monkeypatch, tmp_path):
     assert result['workspace'] == 'doorks'
 
 
-def test_separate_workspace_action_audit(monkeypatch, tmp_path):
+def test_separate_workspace_action_audit(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     monkeypatch.setenv('DOORKS_SDC_MOSES_ACTIONS_ENABLED', 'true')
     path, _ = seed(tmp_path)
@@ -143,7 +143,7 @@ def test_separate_workspace_action_audit(monkeypatch, tmp_path):
     assert json.loads(sdc_path.read_text()) == [{'id': 'order-a', 'status': 'Open'}]
 
 
-def test_doorks_chat_agent_creates_real_approval_request(monkeypatch, tmp_path):
+def test_doorks_chat_agent_creates_real_approval_request(monkeypatch, tmp_path, historical_doorks):
     import sys
     seed(tmp_path)
     monkeypatch.setenv('DOORKS_MOSES_DOORKS_AGENT_ENABLED', 'true')
@@ -170,7 +170,7 @@ def test_doorks_chat_agent_creates_real_approval_request(monkeypatch, tmp_path):
     assert json.loads((tmp_path / 'business_workspaces' / 'doorks' / 'work_orders.json').read_text())[0]['status'] == 'Dispatch'
 
 
-def test_schedule_approval_preserves_other_fields_and_audits(monkeypatch, tmp_path):
+def test_schedule_approval_preserves_other_fields_and_audits(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, original = seed(tmp_path)
     r = req(tmp_path)
@@ -192,7 +192,7 @@ def test_schedule_approval_preserves_other_fields_and_audits(monkeypatch, tmp_pa
     assert exc.value.status_code == 409
 
 
-def test_schedule_rejected_invalid_and_stale(monkeypatch, tmp_path):
+def test_schedule_rejected_invalid_and_stale(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, original = seed(tmp_path)
     r = req(tmp_path)
@@ -215,7 +215,7 @@ def test_schedule_rejected_invalid_and_stale(monkeypatch, tmp_path):
     assert json.loads(path.read_text())[0]['scheduled_date'] == '2026-12-04'
 
 
-def test_schedule_blocks_vendor_assignment_before_and_after_proposal(monkeypatch, tmp_path):
+def test_schedule_blocks_vendor_assignment_before_and_after_proposal(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, original = seed(tmp_path)
     r = req(tmp_path)
@@ -234,7 +234,7 @@ def test_schedule_blocks_vendor_assignment_before_and_after_proposal(monkeypatch
     assert json.loads(path.read_text()) == original
 
 
-def test_schedule_blocks_multi_visit_and_requires_role_and_flag(monkeypatch, tmp_path):
+def test_schedule_blocks_multi_visit_and_requires_role_and_flag(monkeypatch, tmp_path, historical_doorks):
     path, original = seed(tmp_path)
     r = req(tmp_path)
     monkeypatch.delenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', raising=False)
@@ -254,7 +254,7 @@ def test_schedule_blocks_multi_visit_and_requires_role_and_flag(monkeypatch, tmp
     assert json.loads(path.read_text())[0]['visits'] == [{'date': '2026-12-01'}]
 
 
-def test_schedule_chat_tool_is_proposal_only(monkeypatch, tmp_path):
+def test_schedule_chat_tool_is_proposal_only(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, original = seed(tmp_path)
     r = req(tmp_path)
@@ -267,7 +267,7 @@ def test_schedule_chat_tool_is_proposal_only(monkeypatch, tmp_path):
     assert json.loads(path.read_text()) == original
 
 
-def test_schedule_recovers_interrupted_persisted_write(monkeypatch, tmp_path):
+def test_schedule_recovers_interrupted_persisted_write(monkeypatch, tmp_path, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     path, _ = seed(tmp_path)
     r = req(tmp_path)
@@ -312,3 +312,28 @@ def test_moses_invoice_stripe_tools_are_proposal_and_read_only(monkeypatch, tmp_
     assert 'propose_invoice_stripe_checkout' in names
     assert 'approve_invoice_stripe_checkout' not in names
     assert 'execute_invoice_stripe_checkout' not in names
+
+
+@pytest.mark.parametrize('flag', ['false', 'true'])
+def test_retired_work_order_actions_cannot_write_even_with_admin_session(monkeypatch, tmp_path, flag):
+    """Use real guards. A stale session and an old flag must never reopen a job."""
+    monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', flag)
+    path, _ = seed(tmp_path)
+    pid = 'a' * 32
+    (path.parent / 'moses_action_proposals.json').write_text(json.dumps([
+        {'id': pid, 'state': 'pending', 'kind': 'doorks_work_order_status',
+         'record_id': 'wo-1', 'new_status': 'Scheduled'}]))
+    initial = {p.name: p.read_bytes() for p in path.parent.iterdir()}
+    request = req(tmp_path)
+    for action in (
+        lambda: moses_actions.propose(request, 'wo-1', 'Scheduled', platform='doorks'),
+        lambda: moses_actions.propose_schedule(request, 'wo-1', '2026-12-10', '09:00'),
+        lambda: moses_actions.propose_work_order(request, 'cust-1', 'Inspect'),
+        lambda: moses_actions.propose_part(request, 'DC-100', 'Door closer', platform='doorks'),
+        lambda: moses_actions.decide(request, pid, True, 'doorks'),
+        lambda: moses_actions.recover(request, 'doorks'),
+    ):
+        with pytest.raises(HTTPException) as denied:
+            action()
+        assert denied.value.status_code == 410
+        assert initial == {p.name: p.read_bytes() for p in path.parent.iterdir()}

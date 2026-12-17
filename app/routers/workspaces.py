@@ -423,6 +423,12 @@ def update(platform:str,kind:str,record_id:str,payload:Record,request:Request):
                         data.pop('document_number',None)
                         if 'document_type' in data and str(data['document_type']).casefold()!=str(item.get('document_type') or '').casefold():
                             raise HTTPException(409,'Create a separate document to change its type')
+                        # The editor submits amount including tax. Keep the legacy
+                        # total in sync when the office resaves estimate lines.
+                        if (str(item.get('document_type') or '').casefold() == 'estimate'
+                                and 'line_items' in data and data.get('amount') not in ('', None)
+                                and 'total' in item and 'total' not in data):
+                            data['total'] = data['amount']
                     from app.services.sdc_order_documents import validate_link
                     validate_link(request,kind,data,item)
                 if platform=='doorks' and kind=='employees':

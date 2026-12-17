@@ -22,8 +22,8 @@ def fake(monkeypatch):
         state.calls.append((method,path,params,data))
         if path=='/domains':return {'data':[dict(name='saddlebackdesigns.com',status='verified' if state.verified else 'pending')]}
         if path=='/segments' and method=='GET':return {'data':[dict(id=SEG,name='Atlas - Workshops'),dict(id='foreign',name='PDS staff')]}
-        if path=='/contacts' and method=='GET':
-            assert params['segment_id']==SEG
+        if path=='/segments/'+SEG+'/contacts' and method=='GET':
+            assert params=={'limit':100}
             return {'data':state.contacts}
         if path=='/broadcasts':
             assert method=='POST' and data['send'] is False and data['segment_id']==SEG

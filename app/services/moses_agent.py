@@ -71,16 +71,18 @@ def readiness(platform='sdc') -> dict[str, object]:
 def answer(request, message: str, history: list[dict[str, str]]) -> str:
     """Run a bounded agent turn; caller and each tool enforce active workspace."""
     from fastapi import HTTPException
+    from app.services.pds_roles import can_view_prices
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in to use Moses')
-    if getattr(request.state, 'auth_role', None) != 'office_admin' or request.session.get('active_platform') not in ('sdc', 'doorks', 'pds'):
+    platform = request.session.get("active_platform")
+    if (getattr(request.state, 'auth_role', None) != 'office_admin' or platform not in ('sdc', 'doorks', 'pds')
+            or (platform == 'pds' and not can_view_prices(request))):
         raise HTTPException(403, 'Moses business tools require workspace office-admin access')
     if not isinstance(message, str) or not message.strip() or len(message) > 24000:
         raise HTTPException(422, 'Message must contain 1–24,000 characters')
     from agents import Agent, Runner, RunConfig, function_tool
     from app.routers.doorks_assistant import _execute_sdc_tool, _execute_doorks_tool, _execute_pds_tool, _execute_invoice_tool, _execute_purchase_order_tool, _execute_work_order_tool, _execute_work_order_estimate_tool, _execute_part_tool, _execute_pds_part_tool
     from app.services import moses_records, moses_receiving_review
-    platform = request.session.get('active_platform')
     request.state.moses_document_human_details = {}
     # Keep user-supplied requirements distinct from assistant prose. Source
     # builders may use these words to verify explicitly supplied quantities or

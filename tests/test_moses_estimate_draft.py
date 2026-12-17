@@ -23,7 +23,7 @@ def seed(root):
     return base
 
 
-def test_draft_requires_approval_and_no_invented_prices(tmp_path, monkeypatch):
+def test_draft_requires_approval_and_no_invented_prices(tmp_path, monkeypatch, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     base = seed(tmp_path); r = req(tmp_path)
     result = doorks_assistant._execute_work_order_estimate_tool(r, 'job1', 'Check closer too')
@@ -45,7 +45,7 @@ def test_draft_requires_approval_and_no_invented_prices(tmp_path, monkeypatch):
     assert len(json.loads((base / 'estimates_invoices.json').read_text())) == 1
 
 
-def test_reject_missing_stale_and_wrong_workspace(tmp_path, monkeypatch):
+def test_reject_missing_stale_and_wrong_workspace(tmp_path, monkeypatch, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     base = seed(tmp_path); r = req(tmp_path)
     with pytest.raises(HTTPException):
@@ -63,7 +63,7 @@ def test_reject_missing_stale_and_wrong_workspace(tmp_path, monkeypatch):
     assert not (base / 'estimates_invoices.json').exists()
 
 
-def test_recovery_after_document_write(tmp_path, monkeypatch):
+def test_recovery_after_document_write(tmp_path, monkeypatch, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     base = seed(tmp_path); r = req(tmp_path)
     proposal = moses_actions.propose_work_order_estimate(r, 'job1')['proposal']
@@ -79,7 +79,7 @@ def test_recovery_after_document_write(tmp_path, monkeypatch):
         moses_actions.decide(r, proposal['id'], True, 'doorks')
 
 
-def test_recovery_before_document_write(tmp_path, monkeypatch):
+def test_recovery_before_document_write(tmp_path, monkeypatch, historical_doorks):
     monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
     base = seed(tmp_path); r = req(tmp_path)
     proposal = moses_actions.propose_work_order_estimate(r, 'job1')['proposal']
@@ -88,3 +88,13 @@ def test_recovery_before_document_write(tmp_path, monkeypatch):
     props.write_text(json.dumps(rows))
     assert moses_actions.recover(r, 'doorks')['states']['pending'] == 1
     assert moses_actions.decide(r, proposal['id'], True, 'doorks')['executed']
+
+
+def test_retired_workspace_cannot_prepare_an_estimate_draft(tmp_path, monkeypatch):
+    monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
+    base = seed(tmp_path)
+    before = {p.name: p.read_bytes() for p in base.iterdir()}
+    with pytest.raises(HTTPException) as exc:
+        moses_actions.propose_work_order_estimate(req(tmp_path), 'job1')
+    assert exc.value.status_code == 410
+    assert {p.name: p.read_bytes() for p in base.iterdir()} == before

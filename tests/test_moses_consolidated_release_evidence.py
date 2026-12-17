@@ -82,10 +82,10 @@ def test_resend_and_stripe_sandbox_flow_in_one_isolated_run(tmp_path, monkeypatc
     from tests.test_moses_stripe import setup, mock_session, signed, event
     from tests.test_moses_resend import configure, MSG
 
-    request = setup(tmp_path, monkeypatch)
+    request = setup(tmp_path, monkeypatch, platform='sdc')
     mock_session(monkeypatch)
-    proposal = moses_stripe.propose(request, 'doorks', 'inv1')['proposal']
-    assert moses_stripe.decide(request, 'doorks', proposal['id'], True)['state'] == 'checkout_ready'
+    proposal = moses_stripe.propose(request, 'sdc', 'inv1')['proposal']
+    assert moses_stripe.decide(request, 'sdc', proposal['id'], True)['state'] == 'checkout_ready'
 
     configure(monkeypatch)
     class ProviderReply:
@@ -107,5 +107,5 @@ def test_resend_and_stripe_sandbox_flow_in_one_isolated_run(tmp_path, monkeypatc
     assert moses_stripe.webhook(request, body, signature)['processed'] is True
     assert moses_stripe.webhook(request, body, signature)['duplicate'] is True
     # An external Stripe signal cannot silently rewrite the accounting invoice status.
-    rows = json.loads((tmp_path / 'business_workspaces' / 'doorks' / 'estimates_invoices.json').read_text())
+    rows = json.loads((tmp_path / 'business_workspaces' / 'sdc' / 'estimates_invoices.json').read_text())
     assert rows[0]['status'] == 'Sent'

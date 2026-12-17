@@ -20,7 +20,7 @@ def test_invitation_submission_idempotency(tmp_path,monkeypatch):
     assert second['duplicate'] is True
     assert len(json.loads(p.read_text())['submissions'])==1
 
-def test_new_work_order_uses_requested_date_but_not_confirmed(tmp_path):
+def test_new_work_order_uses_requested_date_but_not_confirmed(tmp_path, historical_doorks):
     root=tmp_path/'business_workspaces'/'doorks';root.mkdir(parents=True)
     (root/'vendors.json').write_text(json.dumps([{'id':'v1','name':'Vendor'}]))
     (root/'portal_access.json').write_text(json.dumps({'invites':[],'submissions':[{'id':'i1','kind':'public_service_request','company':'Example','preferred_date':'2026-11-16','message':'Door repair'}]}))

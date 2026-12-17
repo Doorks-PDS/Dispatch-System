@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from threading import RLock
+from app.services.pds_roles import can_view_prices
 from fastapi import APIRouter, HTTPException, Request, File, Form, UploadFile
 from pydantic import BaseModel
 from app.services.pds_supplier_archive import write_guard, validate_references
@@ -27,6 +28,7 @@ def guard(request: Request, platform: str):
     # Reuse the existing PDS Accounting Hub PIN session; never create a second PIN.
     # Locking accounting in /accounting/lock immediately revokes access here too.
     if platform == 'pds':
+        if not can_view_prices(request): raise HTTPException(403, 'PDS accounting access required')
         user = getattr(request.state, 'auth_user', None) or {}
         uid = str(user.get('id') or '') if isinstance(user, dict) else ''
         if not uid or request.session.get('accounting_pin_user') != uid:

@@ -22,6 +22,10 @@ def check(base, chrome, screenshots):
     with sync_playwright() as playwright:
         browser=playwright.chromium.launch(executable_path=chrome,args=["--no-sandbox"])
         context=browser.new_context(timezone_id="America/Los_Angeles")
+        context.add_init_script("""window.__spoken=[];
+            Object.defineProperty(window,'speechSynthesis',{value:{
+                getVoices:()=>[],resume(){},cancel(){},speak(u){window.__spoken.push(u.text);u.onend?.();}
+            }});""")
         api=context.request
         assert api.post(base+"/auth/login",data={"username":"documentqa","password":TEST_PASSWORD}).ok
         assert api.post(base+"/auth/login-pin",data={"pin":TEST_PIN}).ok
@@ -37,14 +41,21 @@ def check(base, chrome, screenshots):
         expect(box).to_be_visible()
         link=box.get_by_role("button",name="6 New inquiries",exact=True)
         expect(link).to_be_visible()
-        expect(box.locator("button")).to_have_count(2)
+        dispatch=box.get_by_role("button",name="6 Potential dispatches",exact=True)
+        expect(dispatch).to_be_visible()
+        expect(box.locator("button")).to_have_count(4)
+        assert not page.evaluate("window.__spoken")
+        box.get_by_role("button",name="Read aloud",exact=True).click()
+        assert page.evaluate("window.__spoken")==["You have 6 new inquiries. Review 6 potential dispatches."]
         expect(box).not_to_contain_text("Dock door")
         if screenshots:
             box.screenshot(path=str(screenshots/"Moses-7.60-Morning-Review.png"))
         page.set_viewport_size({"width":390,"height":844})
         assert box.evaluate("el=>el.getBoundingClientRect().right<=innerWidth && el.scrollWidth<=el.clientWidth+1")
-        link.click()
+        dispatch.click()
         expect(page.locator("#workspaceTitle")).to_have_text("Moses Center")
+        expect(page.locator(".moses-queue-title")).to_have_text("Review · Potential dispatches")
+        expect(page.locator(".moses-case")).to_have_count(6)
         page.locator(".moses-case").filter(has_text="Dock door service request 5").click()
         expect(page.get_by_text("Review email",exact=True)).to_be_visible()
         expect(page.get_by_label("Jobsite",exact=True)).to_be_hidden()

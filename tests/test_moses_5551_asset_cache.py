@@ -1,5 +1,6 @@
 """Prevent stale application assets after a source deployment."""
 import hashlib
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +14,9 @@ def test_main_ui_renders_fingerprinted_assets_and_noncacheable_html():
     assert response.headers['cache-control'] == 'no-store'
     for filename in ('app.js', 'style.css'):
         expected = hashlib.sha256((ROOT / 'static' / filename).read_bytes()).hexdigest()[:12]
-        assert f'/static/{filename}?v={expected}' in html
+        # A release prefix is allowed, but the content hash must still match.
+        pattern = rf'(?:src|href)="/static/{re.escape(filename)}\?v=(?:\d+-)?([^"]+)"'
+        assert re.findall(pattern, html) == [expected]
     assert '__APP_ASSET_VERSION__' not in html
     assert '__CSS_ASSET_VERSION__' not in html
     assert 'MOSES_5_48' not in html

@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from app.routers.pds_scheduling import _current_employee_id, _identity, _people
 from app.services.pds_document_activity import _when
+from app.services.pds_roles import scope_text
 from app.services.pds_visit_slot import primary_visit, scheduled_visits
 
 
@@ -32,8 +33,8 @@ def report(request, month):
         if when and when.strftime("%Y-%m") == month:
             counts[label] += 1
             items.append({"kind": label, "date": when.date().isoformat(),
-                          "job_number": source.get("job_number") or source.get("work_order_number") or "",
-                          "customer": source.get("customer") or ""})
+                          "job_number": scope_text(source.get("job_number") or source.get("work_order_number")),
+                          "customer": scope_text(source.get("customer"))})
 
     from app.services.pds_tax_report import records
     if role in {"lead", "hybrid"}:

@@ -14,6 +14,7 @@ import re
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 from app.services import moses_pds_document_email as delivery
 
@@ -32,8 +33,8 @@ def _guard(request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in to view document activity')
     if (request.session.get('active_platform') != 'pds'
-            or getattr(request.state, 'auth_role', None) not in ('office_admin', 'office', 'lead')):
-        raise HTTPException(403, 'PDS office or lead access required')
+            or not can_view_prices(request)):
+        raise HTTPException(403, 'PDS office access required')
 
 
 def _configured_path(request, store, attribute, fallback):

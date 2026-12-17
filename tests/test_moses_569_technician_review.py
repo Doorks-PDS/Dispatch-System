@@ -1,4 +1,4 @@
-"""Rev 5.69: technicians create estimates/invoices, office approves and sends.
+"""Only office roles can create proposals and review historical technician drafts.
 
 Never performs network calls or edits production data.
 """
@@ -34,50 +34,60 @@ def mail_identity(*args):
             'reply_to':'Estimates@prioritydoors.com','cc':''}
 
 
-def test_technician_proposes_but_cannot_send_or_read_office_queue(tmp_path,monkeypatch):
-    req,job,doc=context(tmp_path)
+def historical_review(request, kind, number, recipients=None):
+    """Seed an existing technician request in the saved ledger using a valid PDF snapshot."""
+    proposal=delivery.propose(request,kind,number,recipients)['proposal']
+    path=delivery._file(request)
+    rows=delivery._load(path)
+    prior=next(r for r in rows if r['id']==proposal['id'])
+    prior.update(requested_role='tech',requested_by='tech')
+    delivery._save(path,rows)
+    return delivery._public(prior)
+
+
+@pytest.mark.parametrize('role', ['tech','lead','hybrid'])
+@pytest.mark.parametrize('kind', ['estimate','invoice'])
+def test_field_cannot_preview_prepare_or_approve_financial_email(tmp_path, monkeypatch, role, kind):
+    req,job,doc=context(tmp_path,role=role,kind=kind)
     monkeypatch.setattr(delivery,'identity',mail_identity)
     number=doc['number']
-    assert delivery.preview(req,'estimate',number)['requires_office_review'] is True
-    result=delivery.propose(req,'estimate',number)
-    proposal=result['proposal']
-    assert proposal['requested_role']=='tech'
-    assert proposal['ready_label']=='Quote Ready'
-    assert proposal['requires_office_review'] is True
-    assert delivery.propose(req,'estimate',number)['proposal']['id']==proposal['id']
-    assert job['status']=='Quote'
-    with pytest.raises(HTTPException) as exc:delivery.decide(req,proposal['id'],True)
-    assert exc.value.status_code==403
-    assert job['status']=='Quote'
-    with pytest.raises(HTTPException) as exc:delivery.review_queue(req)
-    assert exc.value.status_code==403
-    with pytest.raises(HTTPException) as exc:documents._document_permission(req,None,'purchase_order','create')
-    assert exc.value.status_code==403
-    for kind, action in (("estimate","create"), ("invoice","edit")):
+    before=dict(job)
+    for action in (delivery.preview,delivery.propose,delivery.history):
         with pytest.raises(HTTPException) as exc:
-            documents._document_permission(req, None, kind, action)
-        assert exc.value.status_code == 403
+            action(req,kind,number)
+        assert exc.value.status_code==403
+    assert not delivery._file(req).exists()
+    for doc_type, action in (('purchase_order','create'), (kind,'create'), (kind,'edit')):
+        with pytest.raises(HTTPException) as exc:
+            documents._document_permission(req, None, doc_type, action)
+        assert exc.value.status_code==403
+    assert job == before
 
 
-def test_lead_unchanged_but_cannot_approve_tech_draft(tmp_path,monkeypatch):
-    req,job,doc=context(tmp_path)
+@pytest.mark.parametrize('role', ['tech','lead','hybrid'])
+def test_historical_tech_drafts_cannot_be_read_or_approved_by_field(tmp_path,monkeypatch,role):
+    req,job,doc=context(tmp_path,role='office')
     monkeypatch.setattr(delivery,'identity',mail_identity)
-    pid=delivery.propose(req,'estimate',doc['number'])['proposal']['id']
-    req.state.auth_role='lead';req.state.auth_user={'id':'lead'}
-    with pytest.raises(HTTPException) as exc:delivery.review_queue(req)
-    assert exc.value.status_code==403
-    with pytest.raises(HTTPException) as exc:delivery.decide(req,pid,True)
-    assert exc.value.status_code==403
-    # Existing leads retain their independent document sending permissions.
-    assert delivery.preview(req,'estimate',doc['number'])['requires_office_review'] is False
-    assert documents._document_permission(req,None,'estimate','create')=='lead'
+    proposal=historical_review(req,'estimate',doc['number'])
+    assert proposal['requested_role']=='tech' and proposal['requires_office_review']
+    assert proposal['ready_label']=='Quote Ready'
+    assert delivery.propose(req,'estimate',doc['number'])['proposal']['id']==proposal['id']
+    before=delivery._file(req).read_bytes()
+    req.state.auth_role=role
+    req.state.auth_user={'id':role}
+    for action,args in ((delivery.review_queue,()),(delivery.decide,(proposal['id'],True)),
+                        (delivery.decide,(proposal['id'],False))):
+        with pytest.raises(HTTPException) as exc:
+            action(req,*args)
+        assert exc.value.status_code==403
+    assert delivery._file(req).read_bytes()==before and job['status']=='Quote'
 
 
 def test_office_review_and_send_via_existing_resend(tmp_path,monkeypatch):
     from app.services import moses_email_transport
-    req,job,doc=context(tmp_path)
+    req,job,doc=context(tmp_path,role="office_admin")
     monkeypatch.setattr(delivery,'identity',mail_identity)
-    pid=delivery.propose(req,'estimate',doc['number'])['proposal']['id']
+    pid=historical_review(req,'estimate',doc['number'])['id']
     req.state.auth_role='office';req.state.auth_user={'id':'office'}
     queue=delivery.review_queue(req)
     assert queue['count']==1 and queue['items'][0]['number']==doc['number']
@@ -94,9 +104,9 @@ def test_office_review_and_send_via_existing_resend(tmp_path,monkeypatch):
 
 def test_edit_after_review_makes_request_stale_no_send(tmp_path,monkeypatch):
     from app.services import moses_email_transport
-    req,job,doc=context(tmp_path,kind='invoice')
+    req,job,doc=context(tmp_path,role='office',kind='invoice')
     monkeypatch.setattr(delivery,'identity',mail_identity)
-    pid=delivery.propose(req,'invoice',doc['number'])['proposal']['id']
+    pid=historical_review(req,'invoice',doc['number'])['id']
     assert delivery.review_queue is not None
     req.state.auth_role='office_admin';req.state.auth_user={'id':'admin'}
     assert delivery.review_queue(req)['items'][0]['ready_label']=='Invoice Ready'

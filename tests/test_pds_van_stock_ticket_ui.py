@@ -25,7 +25,7 @@ def test_van_ticket_uses_shared_moses_part_editor():
 
 def test_van_catalog_includes_existing_parts_media_without_new_store(monkeypatch, fixture_data=None):
     from types import SimpleNamespace
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(data_dir='/unused')))
+    request = SimpleNamespace(state=SimpleNamespace(auth_role='office'),app=SimpleNamespace(state=SimpleNamespace(data_dir='/unused')))
     monkeypatch.setattr(van, '_read', lambda path: {'template': {}, 'vans': {'tech1': {'employee_name': 'Tech', 'enabled': True, 'items': {'part1': {'minimum': None, 'target': None}}}}, 'events': []})
     monkeypatch.setattr(van, '_path', lambda req: None)
     monkeypatch.setattr(van, '_parts', lambda req: {'part1': {'id': 'part1', 'part_number': 'DL1', 'description': 'Lock', 'manufacturer': 'Stanley', 'image_url': '/moses/part-image/pds/demo', 'product_url': 'https://example.com/part'}})

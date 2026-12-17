@@ -16,6 +16,7 @@ STYLE = ("Speak naturally and answer the question in the first sentence. Use pre
 def from_recent_tickets(request, text, history):
     from app.services import moses_schedule_lookup as schedule
     from app.services.pds_conversation_tasks import OFFICE, employee, visible_job
+    from app.services.pds_job_visibility import visible_jobs
     follow = FOLLOW.match(text)
     if not follow:
         return None
@@ -43,6 +44,7 @@ def from_recent_tickets(request, text, history):
                 hits.append(row)
         if hits:
             cards = [{k:row.get(k,"") for k in ("id","customer","job_number","address","date","status","description")} for row in hits]
+            cards = visible_jobs(request,cards)
             return {"answer":"\n".join(f"- #{r['job_number']} · {r['customer']} · {r['status']}" +
                     (f" — {r['description']}" if r.get("description") else "") for r in cards),
                     "matches":cards, "read_only":True}

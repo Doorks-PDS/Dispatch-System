@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from app.services import pds_mail_routing as routing
 from app.services.pds_mail_signature import signed_text
+from app.services.pds_roles import can_view_prices, scope_text
 from app.services import moses_chat_files as files, moses_email_transport as transport
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.moses_pds_document_email import _mailboxes
@@ -82,11 +83,30 @@ def path_for(request, ident):
     return base / (ident + '.json')
 
 
+def visible_message(request, row):
+    """A staff member can retain their mailbox after moving to a field role."""
+    if can_view_prices(request):
+        return True
+    if any(row.get(key) for key in ('invoice_reminder', 'estimate_file', 'case_id')):
+        return False
+    for key in ('subject', 'body', 'sent_text'):
+        text = ' '.join(str(row.get(key) or '').split())
+        if scope_text(text) != text:
+            return False
+    return True
+
+
+def _require_visible(request, row):
+    if not visible_message(request, row):
+        raise HTTPException(403, 'PDS office access required for financial correspondence.')
+
+
 def load(request, ident):
     path = path_for(request, ident)
     if not path.is_file():
         raise HTTPException(404, 'Email draft unavailable.')
     row = json.loads(path.read_text())
+    _require_visible(request, row)
     if row.get('case_id'):
         from app.services.pds_center_access import require
         require(request)
@@ -97,7 +117,8 @@ def history(request, limit=200):
     from app.services.pds_center_access import unlocked
     paths = sorted(folder(request).glob('*.json'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
     return [{k: row[k] for k in ('id', 'subject', 'to', 'cc', 'status', 'updated_at')}
-            for path in paths[:limit] for row in [json.loads(path.read_text())] if not row.get('case_id') or unlocked(request)]
+            for path in paths[:limit] for row in [json.loads(path.read_text())]
+            if visible_message(request, row) and (not row.get('case_id') or unlocked(request))]
 
 
 def persist(path, row):
@@ -142,6 +163,8 @@ def approver_address(request):
 
 def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=None, cc_reviewed=False):
     path = path_for(request, ident)
+    _require_visible(request, dict(invoice_reminder=reminder, estimate_file=estimate_file, case_id=case_id,
+                                   subject=draft.subject, body=draft.body))
     to = _mailboxes(draft.to, field='To')
     cc = [x for x in _mailboxes(draft.cc, field='CC') if x.casefold() not in {y.casefold() for y in to}]
     if any(ord(c) < 32 or ord(c) == 127 for c in draft.subject) or '\x00' in draft.body:

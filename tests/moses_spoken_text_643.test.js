@@ -38,3 +38,13 @@ test('a spoken request to read is distinct from approval',()=>{
   for(const text of ['read it','Yes, read it','Read the full schedule please'])assert.ok(wantsFullRead(text));
   for(const text of ['yes','yes confirm','confirm','read the invoice and send it'])assert.ok(!wantsFullRead(text));
 });
+
+test('Moses Center speaks actionable counts and keeps customer details on screen',()=>{
+  const {playback}=env.window.MosesSpokenText;
+  const counts='You have 6 new inquiries. Review 3 potential estimates, 1 potential sales lead and 2 potential dispatches.';
+  const answer=counts+'\n1. Private customer · Door repair';
+  const spoken=playback(answer,{workspace:'pds',review_summary:counts});
+  assert.equal(spoken.text,counts);
+  assert.equal(spoken.label,'Read full reply');
+  assert.equal(playback(answer,{workspace:'sdc',review_summary:counts}).text,answer);
+});

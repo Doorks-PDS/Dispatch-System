@@ -139,7 +139,12 @@
    try{const data=await request('/receipts');if(!host.isConnected)return;
      const rows=(data.items||[]).filter(r=>String(r.job_number||'').trim().toLowerCase()===number.toLowerCase());
      if(!rows.length){host.append(el('p','hint','No uploaded receipts or packing slips linked to this job.'));return;}
-     rows.forEach(r=>{const line=el('div','pds-job-linked-item');line.append(el('span','',`${r.document_type||'Receipt'} · ${r.vendor||''} · ${r.date||''}`));const b=el('button','btn','View');b.type='button';b.onclick=()=>show('receipt',r,rows);line.append(b);host.append(line)})
+     rows.forEach(r=>{const line=el('div','pds-job-linked-item');line.append(el('span','',`${r.document_type||'Receipt'} · ${r.vendor||''} · ${r.date||''}`));if(r.amount!=null){
+         const b=el('button','btn','View');b.type='button';b.onclick=()=>show('receipt',r,rows);line.append(b);
+       }else{
+         line.append(el('span','hint',r.authorization_status||'Filed'));
+       }
+       host.append(line)})
    }catch(_){host.append(el('p','hint','Linked receipts require the appropriate signed-in permissions and, for office users, an unlocked Accounting Hub.'))}
  }
  window.PDSOfficeTickets={show,jobReceipts,shipmentCard};

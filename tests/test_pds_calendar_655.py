@@ -116,7 +116,7 @@ def test_catalog_pages_skip_only_visible_matches(tmp_path,monkeypatch):
     catalog=tmp_path/'parts_catalog.json'
     catalog.write_text(json.dumps({'items':rows}))
     monkeypatch.setattr(data,'_parts_path',lambda r:catalog)
-    req=request(tmp_path)
+    req=request(tmp_path,'office')
     expected=[r['id'] for r in rows if r.get('part_number','').startswith('Plate') and not r.get('catalog_archived')]
     seen=[]
     for offset in (0,25,50):

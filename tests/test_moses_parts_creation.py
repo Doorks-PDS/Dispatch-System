@@ -19,9 +19,18 @@ def rows(tmp, platform):
     return json.loads(p.read_text()) if p.exists() else []
 
 
-@pytest.mark.parametrize('platform,flag', [('doorks','DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED'),('sdc','DOORKS_SDC_MOSES_ACTIONS_ENABLED')])
-def test_propose_approve_reject_duplicate(tmp_path,monkeypatch,platform,flag):
-    monkeypatch.setenv(flag,'true');r=req(tmp_path,platform)
+@pytest.fixture(params=['doorks','sdc'])
+def platform(request, monkeypatch):
+    if request.param == 'doorks':
+        request.getfixturevalue('historical_doorks')
+        monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED', 'true')
+    else:
+        monkeypatch.setenv('DOORKS_SDC_MOSES_ACTIONS_ENABLED', 'true')
+    return request.param
+
+
+def test_propose_approve_reject_duplicate(tmp_path,platform):
+    r=req(tmp_path,platform)
     result=doorks_assistant._execute_part_tool(r,platform,'DC-100','Door closer','Acme','Supplier',
          'https://example.com/products/dc-100','https://example.com/photo.jpg',100,150)
     assert result['approval_required'] and not result['executed']
@@ -46,13 +55,15 @@ def test_propose_approve_reject_duplicate(tmp_path,monkeypatch,platform,flag):
     assert len(rows(tmp_path,platform))==1
 
 
-def test_stale_duplicate_created_before_approval(tmp_path,monkeypatch):
-    monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED','true');r=req(tmp_path)
-    p=moses_actions.propose_part(r,'A-1','Closer')['proposal']
-    create('doorks','inventory',Record(data={'part_number':'A-1','description':'Other'}),r)
-    with pytest.raises(HTTPException) as exc:moses_actions.decide(r,p['id'],True,'doorks')
+def test_stale_duplicate_created_before_approval(tmp_path,platform):
+    r=req(tmp_path,platform)
+    p=moses_actions.propose_part(r,'A-1','Closer',platform=platform)['proposal']
+    kind='inventory' if platform=='doorks' else 'products'
+    create(platform,kind,Record(data={'part_number':'A-1','description':'Other'}),r)
+    with pytest.raises(HTTPException) as exc:moses_actions.decide(r,p['id'],True,platform)
     assert exc.value.status_code==409
-    assert len(rows(tmp_path,'doorks'))==1
+    assert len(rows(tmp_path,platform))==1
+    assert rows(tmp_path,platform)[0]['description']=='Other'
 
 
 def test_recovery_after_saved_record(tmp_path,monkeypatch):
@@ -69,20 +80,23 @@ def test_recovery_after_saved_record(tmp_path,monkeypatch):
     assert len(audit)==1 and audit[0]['part_id']==rows(tmp_path,'sdc')[0]['id']
 
 
-def test_validation_permissions_and_workspace_boundaries(tmp_path,monkeypatch):
-    monkeypatch.setenv('DOORKS_MOSES_WORK_ORDER_ACTIONS_ENABLED','true')
-    monkeypatch.setenv('DOORKS_SDC_MOSES_ACTIONS_ENABLED','true')
-    r=req(tmp_path)
+def test_validation_permissions_and_workspace_boundaries(tmp_path,monkeypatch,platform):
+    r=req(tmp_path,platform)
     for kwargs in ({'product_url':'http://example.com/a'}, {'image_url':'file:///secret'},
                    {'unit_cost':'nan'},{'customer_price':-10}):
         with pytest.raises(HTTPException) as exc:
-            moses_actions.propose_part(r,'A-2','Closer',**kwargs)
+            moses_actions.propose_part(r,'A-2','Closer',platform=platform,**kwargs)
         assert exc.value.status_code==422
     with pytest.raises(HTTPException) as exc:
-        moses_actions.propose_part(req(tmp_path,role='technician'),'A-2','Closer')
+        moses_actions.propose_part(req(tmp_path,platform,role='technician'),'A-2','Closer',platform=platform)
     assert exc.value.status_code==403
     with pytest.raises(HTTPException) as exc:
-        moses_actions.propose_part(req(tmp_path,'pds'),'A-2','Closer')
+        moses_actions.propose_part(req(tmp_path,'pds'),'A-2','Closer',platform=platform)
     assert exc.value.status_code==403
-    moses_actions.propose_part(r,'A-2','Closer',image_url='/moses/part-image/abc')
-    assert moses_actions.pending(req(tmp_path,'sdc'),'sdc')['count']==0
+    moses_actions.propose_part(r,'A-2','Closer',image_url='/moses/part-image/abc',platform=platform)
+    assert moses_actions.pending(r,platform)['count']==1
+    if platform=='doorks':
+        monkeypatch.setenv('DOORKS_SDC_MOSES_ACTIONS_ENABLED','true')
+        assert moses_actions.pending(req(tmp_path,'sdc'),'sdc')['count']==0
+    else:
+        assert not (tmp_path/'business_workspaces'/'doorks').exists()

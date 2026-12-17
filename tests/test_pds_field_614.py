@@ -20,8 +20,10 @@ def client(tmp_path, monkeypatch):
     app = FastAPI()
     for router in (doorks_assistant.router, moses.router, timeoff.router):
         app.include_router(router)
-    app.state.staff = [{"id": "d1", "name": "Drew Lane"}, {"id": "k1", "name": "Kim Lo"}]
+    app.state.staff = [{"id": "d1", "name": "Drew Lane", "role": "tech"},
+                       {"id": "k1", "name": "Kim Lo", "role": "lead"}]
     app.state.employees_store = SimpleNamespace(list=lambda: app.state.staff)
+    app.state.users_store = SimpleNamespace(list_users=lambda: [dict(row, active=True) for row in app.state.staff])
     app.state.timeoff_store = TimeOffStore(tmp_path)
 
     @app.middleware("http")
@@ -63,7 +65,7 @@ def test_ordinary_and_sick_writes_can_race(tmp_path, monkeypatch):
 
 
 def test_ambiguous_speaker_dates_and_existing_leave(client):
-    client.app.state.staff.append({"id": "d2", "name": "Drew Lee"})
+    client.app.state.staff.append({"id": "d2", "name": "Drew Lee", "role": "tech"})
     def review(text):
         return client.post("/doorks-assistant/chat", json={"message": text}).json()["sick_call"]
     assert review("Drew called in sick today")["employee_id"] == ""

@@ -104,7 +104,9 @@ def test_secondary_records_never_change_bonus_and_protect_uploads(ctx):
     ctx.request.session.pop("accounting_pin_user")
     assert len(pds_employee_work.report(ctx.request,"2026-11")["supporting"])==2
     ctx.request.state.auth_role="lead";ctx.request.state.auth_user["name"]="Rich"
-    assert {r["kind"] for r in pds_employee_work.report(ctx.request,"2026-11")["supporting"]}=={"Packing slip","Completion form","Recommendation form"}
+    with pytest.raises(HTTPException) as denied:
+        pds_employee_work.report(ctx.request,"2026-11")
+    assert denied.value.status_code == 403
 
 
 def test_moses_uses_report_and_taxable_amount(ctx,monkeypatch):

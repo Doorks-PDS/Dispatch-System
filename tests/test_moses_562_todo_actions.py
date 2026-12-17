@@ -26,7 +26,9 @@ def test_todo_shows_direct_actions_and_reuses_existing_verified_flows():
     assert "if(saved?.id)note.textContent='Supplier request saved as Draft.'" in text
     assert "draft.textContent='Draft '+noun" in text
     assert 'openEstimateInvoiceHelper(full,type,null' in text
-    assert "edit.textContent='View/Edit '+noun" in text
+    assert 'edit.textContent=doc.number' in text
+    assert 'edit.onclick=()=>openEstimateInvoiceDrawer({...job,__docEdit:doc},type,null,' in text
+    assert 'buttons.append(edit,email)' in text
     assert "email.textContent='Email '+noun" in text
     assert 'pdsJobFlowLinkedDocuments(job,documents,type)' in text
     assert 'openEstimateInvoiceEmail(doc,type,{onSent:officeTasks._refresh})' in text

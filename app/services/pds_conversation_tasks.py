@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 from app.services import moses_dispatch_request as dispatch_request, moses_visit_moves as moves
 from app.services import moses_schedule_lookup as schedule
 from app.services.file_transaction import file_transaction, atomic_write_text
@@ -16,7 +17,10 @@ from app.services import moses_office_dialogue as dialogue
 from app.services.pds_sick_leave import directory, office_today
 
 OFFICE = {"office", "office_admin"}
-ROLES = OFFICE | {"tech", "lead"}
+ROLES = OFFICE | {"tech", "lead", "hybrid"}
+OFFICE_DOCUMENT_TASKS = {"estimate", "invoice", "purchase_order", "send", "job_documents",
+                         "qb_reference", "sales_tax", "tax_calculation", "supplier_quotes"}
+DOCUMENT_ACCESS = "Office access is required for these documents. Submit a completion or recommendation form for the office to review."
 YES = re.compile(
     r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|confirm(?:ed)?|approve(?:d)?|go ahead|do it|looks good|please (?:do|send|save)|save(?: it)?|send(?: it)?|file(?: it)?|record(?: it)?|submit(?: it)?)(?:[, ]+(?:confirm|please|go ahead|do it|send it|save it|record it|submit it|file it|that's right))*[.! ]*",
     re.I,
@@ -246,7 +250,7 @@ def employee(request, message, mine=False):
 def visible_job(request, job, person=None):
     if not job or request.state.auth_role not in ROLES:
         return False
-    if request.state.auth_role in OFFICE:
+    if can_view_prices(request):
         return True
     emp = person if person is not None else employee(request, "", True)[0]
     ids = [job.get("assigned_lead_id")]
@@ -646,7 +650,11 @@ def handle(request, payload):
             else {"version": 0, "receipts": {}}
         )
         schedule_changed = False
+        priced = can_view_prices(request)
         def replay(saved):
+            # Legacy receipts can contain amounts in plain text, even without a document card.
+            if not priced and state.get("office_access") is not False:
+                raise HTTPException(403, "Start a new chat to refresh your access.")
             if saved.get("private_accounting"):
                 from app.routers.accounting_ledger import guard
                 guard(request, "pds")
@@ -669,7 +677,10 @@ def handle(request, payload):
                 "answer": "Start a fresh conversation.",
                 "task_version": 0,
             }
+        state["office_access"] = priced
         t = state.get("task")
+        if not priced and t and (t["kind"] in OFFICE_DOCUMENT_TASKS or t.get("delivery_service") == "pdf"):
+            raise HTTPException(403, "Start a new chat to refresh your access.")
         if edits:
             from app.services import moses_draft_card
             moses_draft_card.apply(t,edits,request)
@@ -841,7 +852,7 @@ def handle(request, payload):
             kind="business_email"
         if t and t["kind"]=="delivery" and upload and kind=="attachment":
             kind="delivery"
-        previous_answer=state.get("last", {})
+        previous_answer=state.get("last", {}) if priced else {}
         card_kind="invoice" if previous_answer.get("standalone_invoice") else "estimate"
         last_card=previous_answer.get("standalone_"+card_kind)
         names="invoice" if card_kind=="invoice" else "(?:estimate|quote)"
@@ -870,7 +881,7 @@ def handle(request, payload):
             state["receipts"] = dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path, json.dumps(state, ensure_ascii=False))
             return answer
-        recent = state.get("last",{}).get("document_drafts") or []
+        recent = previous_answer.get("document_drafts") or []
         if not t and recent and recent[0].get("document_type") in {"invoice","purchase_order"} and re.match(
             r"^(?:actually[, ]+|(?:please )?(?:change|set|make that|make it|use|add|correct)\b)", m, re.I
         ) and (not kind or kind == recent[0]["document_type"]):
@@ -947,6 +958,8 @@ def handle(request, payload):
         recap = bool(t and (why or dialogue.RECAP.fullmatch(m)))
         if resuming or repeat or recap:
             target=state["paused"][resume] if resuming else t
+            if not priced and target and (target["kind"] in OFFICE_DOCUMENT_TASKS or target.get("delivery_service") == "pdf"):
+                raise HTTPException(403, DOCUMENT_ACCESS)
             if target and target["kind"]=="supplier_bill":
                 from app.routers.accounting_ledger import guard
                 guard(request,"pds")
@@ -1066,8 +1079,12 @@ def handle(request, payload):
             if not confirm:
                 t["inputs"] = (t["inputs"] + [m])[-12:]
             try:
-                if request.state.auth_role == "tech" and t["kind"] in {"estimate","invoice","purchase_order"}:
-                    raise HTTPException(403,"A lead or the office can prepare documents from your completion or recommendation form.")
+                if not priced and t["kind"] in OFFICE_DOCUMENT_TASKS:
+                    if t["kind"] in {"qb_reference", "job_documents"}:
+                        raise HTTPException(403, "Office access is required to look up billing documents.")
+                    if t["kind"] in {"sales_tax", "tax_calculation"}:
+                        raise HTTPException(403, "Office access is required for tax information.")
+                    raise HTTPException(403, DOCUMENT_ACCESS)
                 from app.services import moses_pds_intake as intake_tasks
                 if t["kind"] in {"calendar_placement","calendar_queue_list"}:
                     from app.services import moses_calendar_queue

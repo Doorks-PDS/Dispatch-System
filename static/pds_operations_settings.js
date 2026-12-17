@@ -18,15 +18,15 @@ window.PDSOperations = (() => {
   function apply(host,group,platform,entries){
     if(!['pds','sdc'].includes(platform))return;
     const controls=[...host.children];
-    const items=entries.map((entry,i)=>({key:entry.label,node:controls[i],title:controls[i]?.querySelector(':scope > span:first-child > span:last-child')}));
+    const items=entries.map((entry,i)=>({key:entry.label,display:entry.displayLabel||entry.label,node:controls[i],title:controls[i]?.querySelector(':scope > span:first-child > span:last-child')}));
     const boards=el("div");boards.className="ops-boards";
     async function update(){
       const data=await load(platform);if(scope()!==platform)return;
       const layout=data.layout[group]||{};host.classList.toggle('ops-compact',layout.density==='compact');
       const saved=new Map((layout.cards||[]).map((c,i)=>[c.key,{...c,index:i}]));
       const ordered=[...items].sort((a,b)=>(saved.get(a.key)?.index??100)-(saved.get(b.key)?.index??100));
-      for(const {key,node,title} of ordered){if(!node)continue;const card=saved.get(key);node.hidden=!!card?.hidden;
-        if(title)title.textContent=card?.label||key;else if(!node.children.length)node.textContent=card?.label||key;
+      for(const {key,display,node,title} of ordered){if(!node)continue;const card=saved.get(key);node.hidden=!!card?.hidden;
+        if(title)title.textContent=card?.label||display;else if(!node.children.length)node.textContent=card?.label||display;
         host.append(node);}
       boards.replaceChildren();
       for(const board of layout.boards||[]){
@@ -34,7 +34,7 @@ window.PDSOperations = (() => {
         if(!modules.length)continue;
         const open=button(board.name,()=>{
           const sheet=panel(board.name),grid=el('div');grid.className='ops-preview';
-          for(const c of modules){const item=items.find(i=>i.key===c.key);grid.append(button(c.label||c.key,()=>{sheet.dlg.close();if(scope()===platform && host.isConnected)item.node.click()}));}
+          for(const c of modules){const item=items.find(i=>i.key===c.key);grid.append(button(c.label||item.display,()=>{sheet.dlg.close();if(scope()===platform && host.isConnected)item.node.click()}));}
           sheet.body.append(grid);
         });boards.append(open);
       }

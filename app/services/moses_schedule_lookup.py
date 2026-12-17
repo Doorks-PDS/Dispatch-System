@@ -154,7 +154,8 @@ def visits(request, day, scope, end=None, *, calendar_only=False):
         if scope.get("person"):
             row["instructions"] = instruction_lines(job, scope["person"])
         selected.append(row)
-    return sorted(selected, key=lambda r: (r["date"], r["visit_sort"], r["customer"].casefold(), r["job_number"]))
+    from app.services.pds_job_visibility import visible_jobs
+    return sorted(visible_jobs(request,selected), key=lambda r: (r["date"], r["visit_sort"], r["customer"].casefold(), r["job_number"]))
 
 
 def mentions_customer(text, row):

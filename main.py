@@ -4,7 +4,7 @@ import csv
 import hashlib
 import logging
 import os
-from app.services.pds_roles import effective_role
+from app.services.pds_roles import effective_role, can_view_prices, scope_text
 from pathlib import Path
 from typing import Optional, Tuple, List, Dict, Any
 
@@ -57,6 +57,7 @@ from app.routers.employees import router as employees_router
 
 from app.services.documents_store import DocumentsStore
 from app.routers.documents import router as documents_router
+from app.routers.pds_field_scope import router as pds_field_scope_router
 
 from app.services.crm_store import CRMStore
 from app.routers.crm import router as crm_router
@@ -280,6 +281,7 @@ app.include_router(pds_catalog_import_router)
 app.include_router(notifications_router)
 app.include_router(timecards_router)
 app.include_router(employees_router)
+app.include_router(pds_field_scope_router)
 app.include_router(documents_router)
 app.include_router(crm_router)
 app.include_router(timeoff_router)
@@ -482,11 +484,12 @@ async def media_upload(
 
 @app.get("/parts/list")
 def parts_list(
+    request: Request,
     q: str = Query(default=""),
     limit: int = Query(default=500, ge=1, le=5000),
     x_api_key: Optional[str] = Header(default=None),
 ):
-    require_key(x_api_key)
+    priced = can_view_prices(request, require_key(x_api_key, request))
 
     path = DATA_DIR / "parts_list.csv"
     if not path.exists():
@@ -504,6 +507,8 @@ def parts_list(
                 "Preferred Vendor": row.get("Preferred Vendor", ""),
                 "Price": row.get("Price", ""),
             }
+            if not priced:
+                item = {k: scope_text(item[k]) for k in ("Item", "Description", "Preferred Vendor")}
             hay = " ".join([str(item["Item"]), str(item["Description"]), str(item["Preferred Vendor"])]).lower()
             if qn and qn not in hay:
                 continue
@@ -514,9 +519,11 @@ def parts_list(
 
 
 @app.post("/atlas/chat")
-def atlas_chat(payload: ChatRequest, x_api_key: Optional[str] = Header(default=None)):
-    role = require_key(x_api_key)
+def atlas_chat(payload: ChatRequest, request: Request, x_api_key: Optional[str] = Header(default=None)):
+    role = require_key(x_api_key, request)
     mode = (payload.mode or "").strip().lower() or "tech"
+    if mode == "office" and not can_view_prices(request, role):
+        raise HTTPException(403, "Office access required for office chat. Use technical search for parts.")
     resp = handle_chat(
         q=payload.q,
         mode=mode,

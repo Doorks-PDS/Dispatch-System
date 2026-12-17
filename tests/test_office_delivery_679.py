@@ -58,7 +58,8 @@ def test_personal_notes_in_one_batch(office):
         crew.run(office.req,**dict(common,recipient_ids=people[:1]),preview=True)
 
 def test_standalone_technician_review_stays_with_its_customer(make_context, monkeypatch):
-    ctx = make_context('invoice', 'tech')
+    from test_moses_569_technician_review import historical_review
+    ctx = make_context('invoice', 'office')
     ctx.doc.update(job_id='', job_number='', customer_id='own')
     accounts = [
         dict(id='own', company_name=ctx.doc['customer'], invoice_email='ap@example.test'),
@@ -67,10 +68,12 @@ def test_standalone_technician_review_stays_with_its_customer(make_context, monk
     ctx.request.app.state.crm_store = SimpleNamespace(list_customers=lambda: accounts, list_contacts=lambda: [])
     monkeypatch.setattr(mail, '_staff_contact_choices', lambda request: [dict(email='officecopy@example.test')])
     assert mail.preview(ctx.request, 'invoice', ctx.number)['to_recipients'] == ['ap@example.test']
+    proposal = historical_review(ctx.request, 'invoice', ctx.number, {'cc': ''})
+    assert proposal['to_recipients'] == ['ap@example.test']
+    ctx.request.state.auth_role = 'tech'
     with pytest.raises(HTTPException) as wrong_account:
         mail.propose(ctx.request, 'invoice', ctx.number, {'to': 'other@example.test', 'cc': ''})
     assert wrong_account.value.status_code == 403
-    proposal = mail.propose(ctx.request, 'invoice', ctx.number, {'cc': ''})['proposal']
     with pytest.raises(HTTPException) as denied:
         mail.decide(ctx.request, proposal['id'], True)
     assert denied.value.status_code == 403 and not ctx.calls

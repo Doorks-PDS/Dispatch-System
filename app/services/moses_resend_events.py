@@ -133,8 +133,9 @@ def status(request, platform, kind, record_id):
         raise HTTPException(404, 'No such delivery history in this workspace')
     if not getattr(request.state, 'auth_user', None) or request.session.get('active_platform') != platform:
         raise HTTPException(403, 'Sign in to the active workspace.')
-    purchasing = platform == "pds" and kind == "purchase_order" and may_purchase(request, platform)
-    if request.state.auth_role != "office_admin" and not purchasing:
+    authorized = (may_purchase(request, platform) if platform == "pds" and kind == "purchase_order"
+                  else request.state.auth_role == "office_admin")
+    if not authorized:
         raise HTTPException(403, 'Active workspace office administrator required')
     actions_path = _action_file(request, platform, kind)
     actions = load(actions_path) if actions_path.exists() else []

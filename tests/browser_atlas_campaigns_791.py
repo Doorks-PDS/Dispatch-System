@@ -14,10 +14,15 @@ def write(workspace,instructions,facts,fields):
     return dict(subject='Copy for '+facts['offer'],body='Start with a field service ticket.')
 writing.generate=write
 seg='12345678-1234-4123-8123-123456789012'
+target_seg='45678901-1234-4123-8123-123456789012'
+segments=[dict(name='Atlas - Subscribers',id=seg)]
 def fake(method,path,params=None,data=None,allow_missing=False):
     if path=='/domains': return {'data':[dict(name='saddlebackdesigns.com',status='verified')]}
-    if path=='/segments': return {'data':[dict(name='Atlas - Subscribers',id=seg)]}
-    if path=='/contacts':return {'data':[dict(email='office@example.test',unsubscribed=False)]}
+    if path=='/segments' and method=='GET': return {'data':segments}
+    if path=='/segments' and method=='POST':
+        segments.append(dict(name=data['name'],id=target_seg))
+        return {'id':target_seg}
+    if path=='/segments/'+seg+'/contacts':return {'data':[dict(email='office@example.test',unsubscribed=False)]}
     if path=='/broadcasts':return {'id':seg}
     if path.endswith('/send'):return {'id':seg}
     raise RuntimeError('Unexpected mock provider route')
@@ -42,8 +47,32 @@ def check(base,chrome,_):
             if width < 600:
                 p.get_by_role('button',name='Open navigation').click()
             p.get_by_role('button',name='Atlas Center',exact=True).click()
-            p.get_by_role('button',name='Email campaigns',exact=True).click()
-            panel=p.get_by_role('dialog',name='Email campaigns')
+            p.get_by_role('button',name='Marketing Hub',exact=True).click()
+            panel=p.get_by_role('dialog',name='Marketing Hub')
+            panel.get_by_role('button',name='Find businesses',exact=True).click()
+            location='Orange County, CA '+str(width)
+            panel.get_by_label('Service industry').fill('HVAC')
+            panel.get_by_label('Service area',exact=True).fill(location)
+            panel.get_by_label('Specific companies').fill('West Coast Demo')
+            panel.get_by_role('button',name='Save and run report').click()
+            target=panel.locator('details[data-report]').filter(has_text=location)
+            expect(target.get_by_text('West Coast Demo',exact=True)).to_be_visible()
+            expect(target).to_contain_text('Industry: HVAC')
+            expect(target).to_contain_text('Only these companies: West Coast Demo')
+            saved=panel.locator('article').filter(has_text=location)
+            saved.get_by_role('button',name='Copy search').click()
+            expect(panel.get_by_label('Service industry')).to_have_value('HVAC')
+            expect(panel.get_by_label('Service area',exact=True)).to_have_value(location)
+            expect(panel.get_by_label('Specific companies')).to_have_value('West Coast Demo')
+            expect(panel.get_by_label('Report frequency')).to_have_value('Manual')
+            assert panel.evaluate('(e)=>e.scrollWidth <= e.clientWidth + 2')
+            saved.get_by_role('button',name='Set up audience').click()
+            expect(panel.get_by_label('New audience name')).to_have_value('HVAC · '+location+' · West Coast Demo')
+            expect(panel.get_by_label('Subscriber email')).to_have_value('')
+            if width>600:
+                panel.get_by_role('button',name='Create audience').click()
+                expect(panel.get_by_role('combobox',name='Audience',exact=True)).to_have_value('45678901-1234-4123-8123-123456789012')
+                expect(panel.get_by_role('status')).to_contain_text('No contacts were added')
             panel.get_by_role('button',name='Research',exact=True).click()
             q='Independent door shops '+str(width)
             panel.get_by_label('Describe the businesses to find').fill(q)
@@ -51,7 +80,7 @@ def check(base,chrome,_):
             panel.get_by_role('button',name='Save research brief').click()
             card=panel.locator('article').filter(has_text=q)
             card.get_by_role('button',name='Run report').click()
-            report=panel.locator('details').filter(has_text=q);report.locator(':scope > summary').click()
+            report=panel.locator('details').filter(has_text=q)
             expect(report.get_by_role('link',name='View source')).to_have_attribute('href','https://example.test/contact')
             report.get_by_role('button',name='Prepare demo brief').click()
             expect(report.get_by_text('Show the first visit and the return repair.')).to_be_visible()
@@ -71,6 +100,8 @@ def check(base,chrome,_):
             panel.get_by_label('Subject',exact=True).fill('Repair demo '+str(width))
             panel.get_by_role('button',name='Save draft').click()
             demo=panel.locator('article').filter(has_text='Repair demo '+str(width))
+            expect(demo).to_contain_text('choose an opted-in audience')
+            expect(demo.get_by_role('button',name='Review send')).to_have_count(0)
             demo.get_by_role('button',name='Edit draft').click()
             expect(panel.get_by_label('Opted-in audience')).to_have_value('')
             expect(panel.get_by_label('Research to use')).not_to_have_value('')

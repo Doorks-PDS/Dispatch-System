@@ -102,6 +102,22 @@ def _fingerprint(snapshot):
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
 
 
+def _already_sent(row, snapshot, fingerprint):
+    if row.get('state') != 'sent':
+        return False
+    if row.get('fingerprint') == fingerprint:
+        return True
+    # Older sends kept fractional cents. Recognize only an intact snapshot
+    # with the same document, envelope and cent value. Pending approvals
+    # still require an exact fingerprint at the point of sending.
+    old = row.get('snapshot')
+    if not isinstance(old, dict) or old.get('document_fingerprint') != snapshot['document_fingerprint']:
+        return False
+    return ({**old, 'total': snapshot['total']} == snapshot
+            and _fingerprint(old) == row.get('fingerprint')
+            and acceptance._money(old.get('total')) == acceptance._money(snapshot['total']))
+
+
 def _public(row):
     snap = row['snapshot']
     return {'id': row['id'], 'state': row['state'], 'platform': row['platform'],
@@ -123,10 +139,10 @@ def propose(request, platform, record_id):
         if any(r.get('record_id') == record_id and r.get('state') in ('sending', 'uncertain') for r in rows):
             raise HTTPException(409, 'Prior estimate email outcome requires review before another send')
         fp = _fingerprint(snap)
-        matching = next((r for r in rows if r['fingerprint'] == fp and r['state'] in ('pending', 'sent')), None)
+        if any(_already_sent(r, snap, fp) for r in rows):
+            raise HTTPException(409, 'This estimate was already emailed; review delivery history')
+        matching = next((r for r in rows if r['fingerprint'] == fp and r['state'] == 'pending'), None)
         if matching:
-            if matching['state'] == 'sent':
-                raise HTTPException(409, 'This estimate was already emailed; review delivery history')
             return {'proposal': _public(matching), 'sent': False, 'approval_required': True}
         row = {'id': uuid.uuid4().hex, 'platform': platform, 'record_id': record_id,
                'fingerprint': fp, 'snapshot': snap, 'state': 'pending',

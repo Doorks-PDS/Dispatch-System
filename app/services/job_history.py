@@ -1,6 +1,9 @@
 """Keep dispatch history attributable when accounts are renamed or deactivated."""
 import re
 
+from app.services.pds_job_visibility import visible_jobs
+from app.services.pds_roles import can_view_prices
+
 
 def editor_fields(request):
     user = getattr(getattr(request, "state", None), "auth_user", None)
@@ -21,7 +24,7 @@ def display_jobs(request, jobs):
                  "calendar_visit_date":job.get("date") if primary_on_calendar(job) else ""} for job in jobs]
         from app.services.pds_shipment_tracking import attach_to_jobs
         attach_to_jobs(request, jobs)
-    if getattr(getattr(request, "state", None), "auth_role", None) not in {"office", "office_admin"}:
+    if not can_view_prices(request):
         # The personal schedule returns each technician's own instructions.
         def shared_view(record):
             return {k: v for k, v in record.items() if k not in {"crew_note", "technician_notes", "visit_note_history"}}
@@ -32,7 +35,7 @@ def display_jobs(request, jobs):
            if not job.get(field + "_name")}
     ids = {value for value in ids if re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", value)}
     if not ids:
-        return jobs
+        return visible_jobs(request, jobs)
 
     names = {}
     users = getattr(request.app.state, "users_store", None)
@@ -64,4 +67,4 @@ def display_jobs(request, jobs):
             if key in ids and not row.get(field + "_name"):
                 row[field + "_name"] = names.get(key, "Name unavailable")
         result.append(row)
-    return result
+    return visible_jobs(request, result)

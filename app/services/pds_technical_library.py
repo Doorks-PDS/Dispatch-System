@@ -28,7 +28,7 @@ DOCUMENT_TYPES = frozenset({"installation_manual", "service_manual", "user_manua
     "parts_breakdown", "technical_catalog", "wiring_diagram", "datasheet",
     "instruction_sheet", "template"})
 RELATIONS = frozenset({"exact_part", "system_manual", "family_reference"})
-READ_ROLES = frozenset({"office_admin", "office", "lead", "tech"})
+READ_ROLES = frozenset({"office_admin", "office", "lead", "tech", "hybrid"})
 WRITE_ROLES = frozenset({"office_admin", "office"})
 MAX_UPLOAD = 50 * 1024 * 1024
 MAX_PAGES = 600

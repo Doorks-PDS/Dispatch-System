@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.services.pds_roles import can_view_prices
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -30,8 +31,8 @@ MAX_BATCH = 100
 def _guard(request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in required')
-    if request.session.get('active_platform') != 'pds' or getattr(request.state, 'auth_role', None) not in ('office_admin','office','lead'):
-        raise HTTPException(403, 'Active PDS office administrator required')
+    if request.session.get('active_platform') != 'pds' or not can_view_prices(request):
+        raise HTTPException(403, 'PDS office access required')
     return request.app.state.calendar_store
 
 
@@ -497,8 +498,6 @@ def update_draft(draft_id: str, payload: DraftEdit, request: Request):
                     selected_parts=checked_parts, updated_at=_now(), version=item['version'] + 1)
         _write(path, rows)
         result = {'item': _safe_ticket(item), 'document_created': False}
-    from app.services.pds_document_routing import claim_field_work
-    claim_field_work(request, item['job_id'], 'estimate')
     return result
 
 

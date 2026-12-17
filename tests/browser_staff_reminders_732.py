@@ -76,15 +76,23 @@ def check(base, chrome, screenshots):
         def attach(api):
             return api.post(path+"/tasks/"+key+"/slips?on=2026-12-09",multipart={"file":{"name":"slip.pdf","mimeType":"application/pdf","buffer":b"%PDF-1.4\nTest packing slip"}})
         row=ok(attach(t));same=ok(attach(t));assert len(same["slips"])==1 and row["revision"]==same["revision"]
+        assert row["slips"] == same["slips"] == [{"date":"2026-12-09","restricted":True}]
+        saved=next(item for item in ok(o.get(path+"/tasks"))["items"] if item["id"]==key)
+        assert len(saved["slips"])==1 and saved["slips"][0]["name"]=="slip.pdf"
+        original=path+"/tasks/"+key+"/slips/"+saved["slips"][0]["id"]
+        assert t.get(original).status==403
         completed=ok(t.post(path+"/tasks/"+key+"/complete?revision="+str(row["revision"])))
         assert completed["done"]
-        assert o.get(path+"/tasks/"+key+"/slips/"+row["slips"][0]["id"]).body()==b"%PDF-1.4\nTest packing slip"
+        assert o.get(original).body()==b"%PDF-1.4\nTest packing slip"
         page.locator("#navMyAssignments").evaluate("b=>b.click()")
         page.get_by_role("button",name="Assignments & reminders").click()
         panel=page.get_by_role("dialog",name="Assignments & reminders")
         expect(panel).to_contain_text("Snoozed")
         panel.get_by_role("button",name="Open task").click()
-        expect(page.get_by_role("dialog",name="Saved task")).to_contain_text("slip.pdf")
+        task_view=page.get_by_role("dialog",name="Saved task")
+        expect(task_view).to_contain_text("Packing slip saved for office review")
+        expect(task_view).not_to_contain_text("slip.pdf")
+        expect(task_view.locator('a[href*="/slips/"]')).to_have_count(0)
         browser.close()
     print("Passed cross-account chat, due notice, snooze, acknowledgment, invoice references, PO pickup, retained receipt and office tracking.")
 

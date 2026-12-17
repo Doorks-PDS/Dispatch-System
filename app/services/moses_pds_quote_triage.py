@@ -5,6 +5,7 @@ source records must be re-read by the PDS editor when a user opens a job.
 """
 from __future__ import annotations
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 from app.services.pds_quote_followup import pending_documents
 SCOPE_KEYS = ('recommendations', 'additional_recommendations', 'parts_required', 'time_required')
@@ -14,7 +15,7 @@ def _require_admin(request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in required')
     if (request.session.get('active_platform') != 'pds' or
-            getattr(request.state, 'auth_role', None) not in ('office_admin','office','lead')):
+            not can_view_prices(request)):
         raise HTTPException(403, 'PDS office administrator access required')
 
 

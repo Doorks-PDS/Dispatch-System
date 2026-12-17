@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from app.services.job_history import display_jobs, editor_fields
 from app.services.calendar_store import FieldFormConflict
+from app.services.pds_job_visibility import field_media, visible_attachments, visible_job, visible_jobs
+from app.services.pds_roles import can_view_prices, scope_text
 from datetime import date as CalendarDate
 from uuid import UUID
 from app.services.pds_job_pages import calendar_days, page_of
@@ -53,17 +55,35 @@ def _require(request: Request, x_api_key: Optional[str]):
     return request.app.state.require_key(x_api_key)
 
 
-def _safe_job_attachment_path(request: Request, job_id: str, filename: str) -> Path:
-    path = request.app.state.calendar_store.upload_root / job_id / "job" / filename
-    if not path.exists() or not path.is_file():
-        raise HTTPException(status_code=404, detail="Attachment not found")
-    return path
+def _recorded_files(job, form_id):
+    owner = job or {}
+    if form_id is not None:
+        owner = next((f for f in owner.get("completion_forms") or []
+                      if isinstance(f, dict) and f.get("id") == form_id), {})
+    return owner.get("attachments") or []
 
 
-def _safe_completion_attachment_path(request: Request, job_id: str, form_id: str, filename: str) -> Path:
-    path = request.app.state.calendar_store.upload_root / job_id / "completion" / form_id / filename
-    if not path.exists() or not path.is_file():
-        raise HTTPException(status_code=404, detail="Attachment not found")
+def _safe_attachment_path(request, job_id, filename, form_id=None):
+    store = _store(request)
+    parts = [job_id, "job", filename] if form_id is None else [job_id, "completion", form_id, filename]
+    if any(not part or Path(part).name != part or part in {".", ".."} or "\\" in part for part in parts):
+        raise HTTPException(404, "Attachment not found")
+    path = store.upload_root.resolve().joinpath(*parts)
+    if path.resolve() != path or not path.is_file():
+        raise HTTPException(404, "Attachment not found")
+    if not can_view_prices(request):
+        entries = _recorded_files(store.get_job(job_id), form_id)
+        matches = [item for item in entries if
+                   (item.get("filename") or item.get("name") if isinstance(item, dict) else item) == filename]
+        if not matches or not all(field_media(item) for item in matches):
+            raise HTTPException(403, "Only field photos and videos are available here.")
+        # Extensions alone do not distinguish a renamed PDF or spreadsheet.
+        with path.open("rb") as stream:
+            head = stream.read(16)
+        if not (head.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a", b"\x1aE\xdf\xa3"))
+                or (head.startswith(b"RIFF") and head[8:12] == b"WEBP")
+                or head[4:8] in {b"ftyp", b"moov", b"mdat"}):
+            raise HTTPException(403, "Only field photos and videos are available here.")
     return path
 
 
@@ -203,7 +223,7 @@ def month_overview(request: Request, date_from: CalendarDate, date_to: CalendarD
         if cards:
             result[key] = {"total": len(cards), "preview": [
                 {field: card[field] for field in ("customer", "kind", "job_number", "status")}
-                for card in cards[:12]
+                for card in visible_jobs(request, cards[:12])
             ]}
     return {"days": result}
 
@@ -213,7 +233,7 @@ def calendar_day(request: Request, date: CalendarDate, page: int = Query(1, ge=1
                  x_api_key: Optional[str] = Header(default=None)):
     _require(request, x_api_key)
     rows, pagination = page_of(calendar_days(request).get(date.isoformat(), []), page)
-    return {"jobs": rows, **pagination}
+    return {"jobs": visible_jobs(request, rows), **pagination}
 
 
 @router.get("/jobs")
@@ -254,10 +274,38 @@ def get_job(request: Request, job_id: str, x_api_key: Optional[str] = Header(def
 def _site_billing_email(request, value):
     if value is None:
         return
-    if getattr(request.state,'auth_role',None) not in ('office','office_admin') or request.session.get('active_platform')!='pds':
+    if not can_view_prices(request) or request.session.get('active_platform')!='pds':
         raise HTTPException(403,'PDS office access is required to change invoice recipients.')
     from app.services.moses_pds_document_email import _mailboxes
     _mailboxes(value,field='Site invoice email')
+
+
+def _document_owners(request, fields, job_id=None):
+    """Validate changes only. Legacy owner names may outlive a staff account."""
+    from app.routers.pds_personal_paperwork import active_owner
+    from app.routers.pds_scheduling import _people
+    from app.services import pds_document_routing as routing
+    if request.session.get("active_platform", "pds") != "pds" or not fields.keys() & routing.FIELDS.values():
+        return
+    current = _store(request).get_job(job_id) if job_id else {}
+    if current is None:
+        raise HTTPException(404, "Job not found")
+    people = None
+    for kind, field in routing.FIELDS.items():
+        if field not in fields:
+            continue
+        target = (fields[field] or "").strip()
+        if target == str(routing.owner(current, kind) or "").strip():
+            fields.pop(field)
+            continue
+        if not can_view_prices(request):
+            raise HTTPException(403, "PDS office access required for document assignments.")
+        if target:
+            if people is None:
+                people = _people(request)
+            if active_owner(target, people) not in {p["id"] for p in routing.eligible(people)}:
+                raise HTTPException(422, "Choose a current office employee for each document assignment.")
+        fields[field] = target
 
 
 @router.post("/jobs")
@@ -277,6 +325,7 @@ def create_job(request: Request, payload: JobCreate, x_api_key: Optional[str] = 
         if not payload.intake_request_id or payload.kind not in ('dispatch','sales_lead'):
             raise HTTPException(422,'Preferences require a dispatch or sales-lead intake ID.')
     fields = payload.model_dump(exclude={"technician_preferences","initial_visit", "intake_request_id", "supplier_po_reference", "link_supplier_po"})
+    _document_owners(request, fields)
     request_key = ""
     digest = ""
     if payload.intake_request_id:
@@ -362,9 +411,12 @@ def update_job(request: Request, job_id: str, payload: JobUpdate, x_api_key: Opt
                 raise HTTPException(422, "Choose a valid calendar date.")
     if 'invoice_email' in payload.model_fields_set:
         _site_billing_email(request, payload.invoice_email or '')
+    fields = payload.model_dump(exclude_unset=True)
+    _document_owners(request, fields, job_id)
     try:
-        job = _store(request).update_job(job_id, {**payload.dict(exclude_unset=True), **editor_fields(request),
+        job = _store(request).update_job(job_id, {**fields, **editor_fields(request),
             "_pds_update": request.session.get("active_platform") == "pds",
+            "_field_edit": not can_view_prices(request),
             "_pds_directory": getattr(request.app.state, "crm_store", None) if request.session.get("active_platform") == "pds" else None})
         return {"ok": True, "job": display_jobs(request, [job])[0]}
     except KeyError:
@@ -421,7 +473,7 @@ def add_completion(request: Request, job_id: str, payload: CompletionCreate, x_a
     try:
         key = request.headers.get("X-Form-Request")
         form = _store(request).add_completion_form(job_id, _form_fields(request, payload), command_id="field-"+UUID(key).hex if key else "", editor=editor_fields(request))
-        return {"ok": True, "form": form}
+        return {"ok": True, "form": visible_job(request, form)}
     except FieldFormConflict as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     except KeyError:
@@ -440,8 +492,9 @@ def update_completion(
 ):
     _require(request, x_api_key)
     try:
-        form = _store(request).update_completion_form(job_id, form_id, _form_fields(request, payload), editor=editor_fields(request))
-        return {"ok": True, "form": form}
+        fields = dict(_form_fields(request, payload), _field_edit=not can_view_prices(request))
+        form = _store(request).update_completion_form(job_id, form_id, fields, editor=editor_fields(request))
+        return {"ok": True, "form": visible_job(request, form)}
     except KeyError:
         raise HTTPException(status_code=404, detail="Completion form not found")
     except Exception as e:
@@ -459,7 +512,7 @@ async def upload_job_attachments(
     try:
         blobs = await _bounded_calendar_files(files)
         saved = _store(request).add_job_attachments(job_id, blobs, editor=editor_fields(request))
-        return {"ok": True, "files": saved}
+        return {"ok": True, "files": visible_attachments(request, saved)}
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found")
     except HTTPException:
@@ -472,13 +525,19 @@ async def upload_job_attachments(
 @router.delete("/jobs/{job_id}/completion/{form_id}/attachment-records/{attachment_id}")
 def remove_attachment(request: Request, job_id: str, attachment_id: UUID, form_id: Optional[str] = None,
                       x_api_key: Optional[str] = Header(default=None)):
-    from app.services.pds_conversation_tasks import visible_job
+    from app.services.pds_conversation_tasks import visible_job as can_access_job
     _require(request, x_api_key)
     if request.session.get("active_platform") != "pds":
         raise HTTPException(403, "Open the PDS ticket to remove an attachment.")
+    def can_remove(job):
+        if not can_access_job(request, job):
+            return False
+        return can_view_prices(request) or any(
+            isinstance(item, dict) and item.get("attachment_id") == attachment_id.hex and field_media(item)
+            for item in _recorded_files(job, form_id))
     try:
         _store(request).remove_attachment(job_id, attachment_id.hex, form_id, editor=editor_fields(request),
-                                          can_edit=lambda job: visible_job(request, job))
+                                          can_edit=can_remove)
     except KeyError:
         raise HTTPException(404, "Attachment not found on this ticket.")
     return {"ok": True}
@@ -493,9 +552,10 @@ def get_job_attachment(
     inline: bool = Query(default=False),
 ):
     _require(request, x_api_key)
-    path = _safe_job_attachment_path(request, job_id, filename)
+    path = _safe_attachment_path(request, job_id, filename)
     media_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
     return FileResponse(path=str(path), media_type=media_type, filename=path.name,
+                        headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"},
                         content_disposition_type="inline" if inline else "attachment")
 
 
@@ -515,7 +575,7 @@ async def upload_completion_attachments(
             raise HTTPException(400, "A photo request ID applies to one file.")
         saved = await run_in_threadpool(_store(request).add_completion_attachments, job_id, form_id, blobs,
                                         upload_key=UUID(key).hex if key else "", editor=editor_fields(request))
-        return {"ok": True, "files": saved}
+        return {"ok": True, "files": visible_attachments(request, saved)}
     except KeyError:
         raise HTTPException(status_code=404, detail="Completion form not found")
     except HTTPException:
@@ -534,9 +594,10 @@ def get_completion_attachment(
     inline: bool = Query(default=False),
 ):
     _require(request, x_api_key)
-    path = _safe_completion_attachment_path(request, job_id, form_id, filename)
+    path = _safe_attachment_path(request, job_id, filename, form_id)
     media_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
     return FileResponse(path=str(path), media_type=media_type, filename=path.name,
+                        headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"},
                         content_disposition_type="inline" if inline else "attachment")
 
 
@@ -568,8 +629,12 @@ def document_brief(request: Request, job_id: str, payload: BriefRequest):
     from app.services import pds_document_brief
     _identity(request)
     job=get_job(request,job_id,None)["job"]
-    brief=pds_document_brief.prepare(request,job,payload.selection)
+    prepared=pds_document_brief.prepare(request,job,payload.selection)
+    brief=visible_job(request, prepared)
+    # Links were built by the server using already-filtered photo records.
+    brief["photos"]=prepared.get("photos", [])
     if payload.question.strip():
         previous=[q[:900] for q in payload.previous_questions]
-        return {"answer":pds_document_brief.answer(brief,payload.question.strip(),previous)}
+        answer=pds_document_brief.answer(brief,payload.question.strip(),previous)
+        return {"answer":answer if can_view_prices(request) else scope_text(answer)}
     return brief

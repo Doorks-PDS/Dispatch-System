@@ -4,6 +4,7 @@ import re
 from app.services import assistant_shortcuts as shortcuts
 from app.services.assistant_teaching import active_lessons
 from app.services.assistant_memory import preference
+from app.services.pds_roles import can_view_prices
 
 DOC=r"(estimate|proposal|quote|invoice|billing write[- ]?up)"
 HEADER=re.compile(r"^\s*(?:(?:please\s+)?(?:draft|write up|write|prepare|make)\s+(?:(?:me|this)\s+)?(?:an?\s+)?)?"+DOC+r"\s*[:.\-]?\s*$",re.I)
@@ -46,6 +47,8 @@ def handle(request,payload):
             if text.endswith("?") or re.match(r"^(open|show|schedule|send|approve|switch)\b",text,re.I):return None
             notes=text
     if not doc:return None
+    if request.session.get("active_platform") == "pds" and not can_view_prices(request):
+        return {"answer":"The office can prepare documents from your completion or recommendation form.", "read_only":True}
     if not notes:
         previous=history[-2] if len(history)>=2 and history[-1].get("role")=="assistant" else {}
         recent=previous.get("content","") if previous.get("role")=="user" else ""

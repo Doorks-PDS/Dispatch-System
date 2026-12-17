@@ -7,14 +7,15 @@ no status changes, prices, attachments, or customer email bodies exposed.
 from __future__ import annotations
 import re
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 
 def _guard(request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in required')
     if (request.session.get('active_platform') != 'pds' or
-            getattr(request.state, 'auth_role', None) not in ('office_admin','office','lead')):
-        raise HTTPException(403, 'Active PDS office administrator required')
+            not can_view_prices(request)):
+        raise HTTPException(403, 'Active PDS office access required')
     return getattr(request.app.state, 'calendar_store', None)
 
 

@@ -366,13 +366,14 @@ def test_invalid_month_is_rejected(ctx, month):
     assert error.value.status_code == 422
 
 
-@pytest.mark.parametrize('role', ['office_admin', 'office', 'lead'])
+@pytest.mark.parametrize('role', ['office_admin', 'office'])
 def test_existing_report_roles_can_read(ctx, role):
     ctx.request.state.auth_role = role
     assert report(ctx)['items'] == []
 
 
 @pytest.mark.parametrize('role,platform,signed,status', [
+    ('lead', 'pds', True, 403), ('hybrid', 'pds', True, 403),
     ('tech', 'pds', True, 403), ('viewer', 'pds', True, 403),
     ('office_admin', 'sdc', True, 403), ('office_admin', 'doorks', True, 403),
     ('office_admin', 'pds', False, 401),

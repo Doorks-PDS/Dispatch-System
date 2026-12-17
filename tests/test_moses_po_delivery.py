@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from app.services import moses_po_delivery as service
 
 
-def setup(tmp_path, monkeypatch, platform='doorks'):
+def setup(tmp_path, monkeypatch, platform='sdc'):
     for k,v in {'MOSES_PO_SEND_ENABLED':'true','MOSES_EMAIL_PROVIDER':'resend',
                 'RESEND_API_KEY':'re_synthetic_test_only','MOSES_DOCUMENTS_FROM':'office@example.com',
                 'MOSES_PURCHASING_REPLY_TO':'purchasing@example.com','DOORKS_SMTP_FROM':'office@example.com',
@@ -30,7 +30,16 @@ def setup(tmp_path, monkeypatch, platform='doorks'):
                         app=SimpleNamespace(state=SimpleNamespace(data_dir=tmp_path)))
     return req,path,record
 
-@pytest.mark.parametrize('platform',['doorks','sdc','pds'])
+def test_retired_workspace_cannot_prepare_a_po_email(tmp_path, monkeypatch):
+    req,path,_=setup(tmp_path,monkeypatch,'doorks')
+    before={p.name:p.read_bytes() for p in path.parent.iterdir()}
+    with pytest.raises(HTTPException) as exc:
+        service.propose(req,'doorks','po1')
+    assert exc.value.status_code==410
+    assert {p.name:p.read_bytes() for p in path.parent.iterdir()}==before
+
+
+@pytest.mark.parametrize('platform',['sdc','pds'])
 def test_approved_po_sends_pdf_once(tmp_path,monkeypatch,platform):
     req,path,record=setup(tmp_path,monkeypatch,platform)
     sent=[]
@@ -48,41 +57,44 @@ def test_approved_po_sends_pdf_once(tmp_path,monkeypatch,platform):
 
 def test_reject_and_changed_total(tmp_path,monkeypatch):
     req,path,record=setup(tmp_path,monkeypatch)
-    proposal=service.propose(req,'doorks','po1')['proposal']
-    assert service.decide(req,'doorks',proposal['id'],False)['state']=='rejected'
-    proposal=service.propose(req,'doorks','po1')['proposal']
+    proposal=service.propose(req,'sdc','po1')['proposal']
+    assert service.decide(req,'sdc',proposal['id'],False)['state']=='rejected'
+    proposal=service.propose(req,'sdc','po1')['proposal']
     record['total']=300
     path.write_text(json.dumps([record]))
-    with pytest.raises(HTTPException) as e:service.decide(req,'doorks',proposal['id'],True)
+    with pytest.raises(HTTPException) as e:service.decide(req,'sdc',proposal['id'],True)
     assert e.value.status_code==409
-    assert service.history(req,'doorks','po1')[-1]['state']=='stale'
+    assert service.history(req,'sdc','po1')[-1]['state']=='stale'
 
 def test_uncertain_outcome_must_not_retry(tmp_path,monkeypatch):
     req,path,record=setup(tmp_path,monkeypatch)
-    proposal=service.propose(req,'doorks','po1')['proposal']
+    proposal=service.propose(req,'sdc','po1')['proposal']
     monkeypatch.setattr(service,'_transmit',lambda snap,pdf: (_ for _ in ()).throw(TimeoutError()))
-    assert service.decide(req,'doorks',proposal['id'],True)['state']=='uncertain'
-    with pytest.raises(HTTPException):service.propose(req,'doorks','po1')
+    assert service.decide(req,'sdc',proposal['id'],True)['state']=='uncertain'
+    with pytest.raises(HTTPException) as exc:service.propose(req,'sdc','po1')
+    assert exc.value.status_code==409
     record['notes']='Edited after ambiguous SMTP result'
     path.write_text(json.dumps([record]))
-    with pytest.raises(HTTPException):service.propose(req,'doorks','po1')
+    with pytest.raises(HTTPException) as exc:service.propose(req,'sdc','po1')
+    assert exc.value.status_code==409
 
 def test_disabled_workspace_and_missing_fields(tmp_path,monkeypatch):
     req,path,record=setup(tmp_path,monkeypatch)
     req.session['active_platform']='pds'
-    with pytest.raises(HTTPException) as e:service.propose(req,'doorks','po1')
+    with pytest.raises(HTTPException) as e:service.propose(req,'sdc','po1')
     assert e.value.status_code==403
-    req.session['active_platform']='doorks'
+    req.session['active_platform']='sdc'
     monkeypatch.delenv('MOSES_PO_SEND_ENABLED')
-    with pytest.raises(HTTPException) as e:service.propose(req,'doorks','po1')
+    with pytest.raises(HTTPException) as e:service.propose(req,'sdc','po1')
     assert e.value.status_code==503
     monkeypatch.setenv('MOSES_PO_SEND_ENABLED','true')
     record['total']='';path.write_text(json.dumps([record]))
-    with pytest.raises(HTTPException) as e:service.propose(req,'doorks','po1')
+    with pytest.raises(HTTPException) as e:service.propose(req,'sdc','po1')
     assert e.value.status_code==409
 
 def test_invalid_supplier_recipient_blocks(tmp_path,monkeypatch):
     req,path,record=setup(tmp_path,monkeypatch)
     vendor_path=path.parent/'vendors.json'
     vendor_path.write_text(json.dumps([{'id':'vendor1','email':'bad-address'}]))
-    with pytest.raises(HTTPException):service.propose(req,'doorks','po1')
+    with pytest.raises(HTTPException) as exc:service.propose(req,'sdc','po1')
+    assert exc.value.status_code==409

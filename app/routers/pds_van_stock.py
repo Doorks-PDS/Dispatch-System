@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone, date
@@ -19,20 +20,52 @@ from typing import Literal, Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.services.pds_roles import ACCOUNT_ROLES, FIELD_ROLES, can_view_prices, scope_text
+
 router = APIRouter(prefix='/pds-van-stock', tags=['pds-van-stock'])
 
 
 def _guard(request: Request, *, write: bool = False):
     user = getattr(request.state, 'auth_user', None)
     role = getattr(request.state, 'auth_role', None)
-    if not isinstance(user, dict) or role not in ('office', 'office_admin', 'tech', 'lead'):
+    if not isinstance(user, dict) or role not in ACCOUNT_ROLES:
         raise HTTPException(401, 'Sign in to PDS')
     if request.session.get('active_platform') != 'pds':
         raise HTTPException(403, 'Switch to PDS workspace')
-    if write and role not in ('office', 'office_admin'):
+    if write and not can_view_prices(request):
         raise HTTPException(403, 'PDS office authorization required')
     return str(user.get('name') or user.get('id') or 'office')[:120]
 
+
+
+# Legacy records can carry extra fields. Send only operational fields to the
+# crew, including on write responses, event history and CSV exports.
+_VEHICLE = "label year make model license_plate insurance_expires registration_expires next_service odometer notes".split()
+_EVENT = "id employee_id kind date odometer provider notes created_at created_by actor actor_role action description".split()
+_MOVEMENT = ("id employee_id part_id movement quantity delta warehouse_delta created_at actor actor_role "
+             "employee_name part_number part_description summary quantity_before quantity_after warehouse_effect "
+             "performed_by reason source_status counterparty").split()
+
+
+def _field_record(row, keys):
+    result = {}
+    for key in keys:
+        if key not in row:
+            continue
+        value = row[key]
+        if isinstance(value, str) and key not in {"created_at", "date"}:
+            result[key] = scope_text(value)
+        elif isinstance(value, (int, str, bool)) or value is None:
+            result[key] = value
+    return result
+
+
+def _visible_part(part):
+    row = _field_record(part, ("id", "part_number", "description", "manufacturer", "Manufacturer", "min_stock", "catalog_archived"))
+    image = part.get("image_url")
+    if isinstance(image, str) and re.fullmatch(r"/moses/part-image/pds/[a-zA-Z0-9_.-]+", image):
+        row["image_url"] = image
+    return row
 
 
 def _actor_fields(request: Request) -> dict:
@@ -44,7 +77,7 @@ def _actor_fields(request: Request) -> dict:
 
 
 def _own_van(request: Request, employee_id: str) -> bool:
-    if getattr(getattr(request, 'state', None), 'auth_role', '') not in ('tech', 'lead'):
+    if getattr(getattr(request, 'state', None), 'auth_role', '') not in FIELD_ROLES:
         return False
     # Match the authenticated login through the *active* PDS scheduling
     # identity resolver. Never trust a name or employee ID supplied by the client.
@@ -60,7 +93,7 @@ def _own_van(request: Request, employee_id: str) -> bool:
 
 def _van_write(request: Request, employee_id: str, *, office_only: bool = False) -> str:
     actor = _guard(request)
-    if getattr(request.state, 'auth_role', '') in ('office', 'office_admin'):
+    if can_view_prices(request):
         return actor
     if not office_only and _own_van(request, employee_id):
         return actor
@@ -198,7 +231,8 @@ def _parts(request: Request) -> dict:
     except (OSError, UnicodeError, ValueError, TypeError) as exc:
         raise HTTPException(503, 'PDS Parts List requires review; van stock changes disabled') from exc
     # Service catalog entries are billable work, never physical van stock.
-    return {str(p['id']): p for p in raw['items'] if p.get('item_type', 'part') != 'service'}
+    office = can_view_prices(request)
+    return {str(p['id']): p if office else _visible_part(p) for p in raw['items'] if p.get('item_type', 'part') != 'service'}
 
 
 def _people(request: Request) -> dict:
@@ -244,7 +278,7 @@ def _view(request: Request):
     van_balances, _ = _balances(data)
     warehouse = _pds_stock_balances(request)
     rows = []
-    office = getattr(getattr(request, 'state', None), 'auth_role', '') in ('office', 'office_admin')
+    office = can_view_prices(request)
     for employee_id, config in sorted(data['vans'].items(), key=lambda x: str(x[1].get('employee_name', '')).lower()):
         employee = people.get(employee_id, {})
         items = []
@@ -255,20 +289,23 @@ def _view(request: Request):
             target = settings.get('target')
             items.append({'part_id': part_id, 'part_number': part.get('part_number', ''), 'description': part.get('description', ''),
                           'quantity': count, 'minimum': minimum, 'target': target,
-                          'image_url': part.get('image_url', ''), 'product_url': part.get('product_url', ''),
+                          'image_url': part.get('image_url', ''), **({'product_url': part.get('product_url', '')} if office else {}),
                           'manufacturer': part.get('manufacturer', part.get('Manufacturer', '')),
                           'low': _low(count, minimum), 'needed': max(0, (target if target is not None else minimum or 0) - count) if _low(count, minimum) else 0,
                           'catalog_missing': not bool(part)})
         owner = _own_van(request, employee_id) if not office else False
         vehicle = dict(config.get('vehicle') or {}) if office or owner else {}
-        if not office:  # Never expose policy information to field accounts.
-            for field in ('insurance_policy', 'insurance_carrier', 'vin'):
-                vehicle.pop(field, None)
+        service = list(reversed((config.get('service_events') or [])[-50:])) if office or owner else []
+        recent = _movement_history(data, parts, people, limit=15, employee_id=employee_id) if office or owner else []
+        if not office:
+            vehicle = _field_record(vehicle, _VEHICLE)
+            service = [_field_record(event, _EVENT) for event in service]
+            recent = [_field_record(event, _MOVEMENT) for event in recent]
         rows.append({'employee_id': employee_id, 'employee_name': employee.get('name') or config.get('employee_name') or 'Unknown employee',
                      'vehicle': vehicle,
-                     'service_events': list(reversed((config.get('service_events') or [])[-50:])) if office or owner else [],
+                     'service_events': service,
                      'can_edit': office or owner, 'can_edit_vehicle': office,
-                     'recent_movements': _movement_history(data, parts, people, limit=15, employee_id=employee_id) if office or owner else [],
+                     'recent_movements': recent,
                      'enabled': bool(config.get('enabled', True)), 'items': items,
                      'low_count': sum(1 for i in items if i['low'])})
     van_totals = {}
@@ -281,10 +318,10 @@ def _view(request: Request):
         recorded = part_id in warehouse
         count = warehouse.get(part_id)
         catalog.append({'id': part_id, 'part_number': part.get('part_number', ''), 'description': part.get('description', ''),
-                        'supplier':part.get('supplier',''), 'warehouse': count, 'stock_recorded': recorded, 'van_total': van_totals.get(part_id, 0),
+                        **({'supplier':part.get('supplier','')} if office else {}), 'warehouse': count, 'stock_recorded': recorded, 'van_total': van_totals.get(part_id, 0),
                         'total_tracked': (count if recorded else 0) + van_totals.get(part_id, 0),
                         'minimum': threshold,
-                        'image_url': part.get('image_url', ''), 'product_url': part.get('product_url', ''),
+                        'image_url': part.get('image_url', ''), **({'product_url': part.get('product_url', '')} if office else {}),
                         'manufacturer': part.get('manufacturer', part.get('Manufacturer', '')),
                         'low': recorded and _low(count, threshold), 'needed': max(0, threshold-count) if recorded and _low(count, threshold) else 0})
     template_items = []
@@ -296,7 +333,8 @@ def _view(request: Request):
     pending = [e for e in data['events'] if e.get('movement') == 'count' and
                e.get('delta', 0) != 0 and
                data['source_reviews'].get(e.get('id'), {}).get('source_type') in (None, 'unknown')]
-    return {'ok': True, 'vans': rows, 'template': data['template'], 'template_items': template_items,
+    template = data['template'] if office else {key: _field_record(row, ("minimum", "target")) for key, row in data["template"].items()}
+    return {'ok': True, 'vans': rows, 'template': template, 'template_items': template_items,
             'catalog': catalog, 'source_review_pending': len(pending),
             'alerts': {'vans': sum(v['low_count'] for v in rows if v['enabled']), 'warehouse': sum(1 for c in catalog if c['low'])}}
 
@@ -454,11 +492,11 @@ def record_vehicle_service(employee_id: str, payload: VehicleServiceEvent, reque
             if previous:
                 if any(previous.get(k)!=event.get(k) for k in ('kind','date','odometer','provider','notes')):
                     raise HTTPException(409, 'Vehicle history request ID was reused with different details')
-                return {'ok':True,'event':previous,'reused':True}
+                return {'ok':True,'event':previous if can_view_prices(request) else _field_record(previous, _EVENT),'reused':True}
         events.append(event)
         _change(data, request, employee_id, 'service_recorded', f'{payload.kind.title()} on {recorded_day}: {payload.notes[:120]}')
         _write(path, data)
-    return {'ok': True, 'event': event}
+    return {'ok': True, 'event': event if can_view_prices(request) else _field_record(event, _EVENT)}
 
 @router.delete('/template/{part_id}')
 def remove_template_item(part_id: str, request: Request):
@@ -606,12 +644,12 @@ def _apply_movement(payload: Movement, request: Request, actor: str):
 def recent_events(request: Request, limit: int = 100):
     _guard(request)
     data = _read(_path(request))
-    role = getattr(request.state, 'auth_role', '')
     owner = None
-    if role in ('tech', 'lead'):
+    if not can_view_prices(request):
         from app.routers.pds_scheduling import _current_employee_id
         owner = _current_employee_id(request, request.state.auth_user)
-    return {'ok': True, 'items': _movement_history(data, _parts(request), _people(request), limit=limit, employee_id=owner)}
+    events = _movement_history(data, _parts(request), _people(request), limit=limit, employee_id=owner)
+    return {'ok': True, 'items': events if owner is None else [_field_record(row, _MOVEMENT) for row in events]}
 
 
 @router.get('/history')
@@ -619,10 +657,10 @@ def change_history(request: Request, limit: int = 100):
     _guard(request)
     data = _read(_path(request))
     rows = data.get('change_history', [])
-    if getattr(request.state, 'auth_role', '') in ('tech', 'lead'):
+    if not can_view_prices(request):
         from app.routers.pds_scheduling import _current_employee_id
         owner = _current_employee_id(request, request.state.auth_user)
-        rows = [row for row in rows if row.get('employee_id') == owner]
+        rows = [_field_record(row, _EVENT) for row in rows if row.get('employee_id') == owner]
     return {'ok': True, 'items': rows[-max(1, min(limit, 300)):][::-1]}
 
 
@@ -677,8 +715,7 @@ def completion_usage(payload: CompletionUsage, request: Request):
     if not any(segment.startswith(f'{payload.quantity} × ') and
                segment.endswith(f'[{payload.part_id}]') for segment in matches):
         raise HTTPException(409, 'Part and quantity not recorded in saved completion form')
-    role = getattr(request.state, 'auth_role', '')
-    if role not in ('office', 'office_admin'):
+    if not can_view_prices(request):
         user = request.state.auth_user
         username = str(user.get('name') or user.get('username') or '').strip().casefold()
         if not username or username != employee:
@@ -753,9 +790,11 @@ def movements_csv(request: Request, period: str="month", month: str="", year: st
     from app.routers.pds_scheduling import _current_employee_id
     _guard(request)
     owner = None
-    if request.state.auth_role in ("tech", "lead"):
+    if not can_view_prices(request):
         owner = _current_employee_id(request,request.state.auth_user)
     events = _movement_history(_read(_path(request)), _parts(request), _people(request), limit=None, employee_id=owner)
+    if owner is not None:
+        events = [_field_record(row, _MOVEMENT) for row in events]
     fields=("created_at","employee_name","part_number","part_description","movement","quantity","quantity_before",
             "quantity_after","warehouse_effect","performed_by","reason","id")
     return csv_report("van-movements",events,fields,dict(period=period,month=month,year=year,start=start,end=end),"created_at")

@@ -86,6 +86,10 @@ def handle(req,payload):
         area="accounting" if "accounting settings" in lower else "business"
         return answer(platform,dict(target="settings_home",area=area,label="Open "+area+" settings"),"Choose the setting to review.",["Scheduling rules","Document assignments","Platform Editor"] if platform=="pds" and area=="business" else ["Purchasing & receipts","Expense categories","Platform Editor"] if platform=="pds" else ["Accounting Hub","Platform Editor"] if area=="accounting" else ["Assistant settings","Platform Editor","Accounting Hub"])
     layout_word=re.search(r"\b(layout|platform editor|hub|dashboard|workspace page|business page|sidebar|navigation|office flow|field flow|job flow|business development|page|board)\b",lower)
+    # Atlas can open the Marketing Hub without proposing a layout change.
+    if platform=="sdc" and re.search(r"\bmarketing hub\b",lower) and not re.search(
+            r"\b(?:layout|platform editor|rename|reorder|move|hide)\b",lower):
+        return
     if re.search(r"\b(?:business software|software for|business brief|development brief)\b",lower):
         return
     if re.search(r"\b(?:draft board|dispatch board|personal board|technical hub|quickbooks hub|billing board)\b",lower) and not re.search(r"\b(?:layout|rename|rearrange|platform editor)\b",lower):

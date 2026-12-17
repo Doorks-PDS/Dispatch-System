@@ -1,11 +1,13 @@
 """Prepare a customer-facing response from the newest email and attributable SDC records."""
 import re
-from email.utils import parseaddr
+from fastapi import HTTPException
 
 from app.routers import workspaces
 from app.services import pds_inquiry_reading, sdc_order_documents
 
-ORDER_REFERENCE = re.compile(r'\b(?:order|confirmation|reference|ref)(?:\s+(?:no\.?|number))?\s*[:#-]?\s*([a-z0-9]+(?:[-/][a-z0-9]+)*)', re.I)
+ORDER_REFERENCE = re.compile(
+    r'\b(?:order|confirmation|reference|ref)\b(?:\s+(?:no|number|id)\b\.?)?(?:\s+is)?'
+    r'\s*[:#-]?\s*#?\s*(?=[a-z0-9/-]*\d)([a-z0-9]+(?:[-/][a-z0-9]+)*)', re.I)
 QUOTE = re.compile(r'\b(?:estimate|quotes?|quotation|pricing|price|how much|cost)\b',re.I)
 STATUS = {
     'new': 'in our order queue', 'pending': 'pending', 'confirmed': 'confirmed',
@@ -16,7 +18,19 @@ STATUS = {
 
 
 def email(value):
-    return parseaddr(str(value or ''))[1].casefold().strip()
+    return pds_inquiry_reading.mailbox(str(value or ''))[1].casefold().strip()
+
+
+def billing_question(source):
+    if re.search(r'\bhow (?:do|can) (?:we|i) pay\b', source, re.I):
+        return True
+    if not re.search(r'\b(?:invoices?|payment link)\b', source, re.I):
+        return False
+    return bool(re.search(
+        r'\b(?:(?:can|would|could) you (?:please )?|please )(?:send|re-?send|email|forward|provide|share)\b|'
+        r'\b(?:where|how) (?:do|can|should) (?:we|i) (?:view|find|download|pay)\b|'
+        r'\b(?:can|could) (?:i|we) (?:get|have)\b|\b(?:i|we) need (?:a |another )?(?:copy|payment link)\b|'
+        r'\b(?:what is|check) the status of (?:our|my|the) invoice\b|\b(?:invoice|payment link)\?', source, re.I))
 
 
 def matching_order(request, source, address):
@@ -39,7 +53,7 @@ def matching_order(request, source, address):
         linked = row.get('customer_id') in ids if row.get('customer_id') else str(row.get('customer') or row.get('customer_name') or '').strip().casefold() in labels
         if (address in direct if direct else linked):
             authorized.append(row)
-    references = {s.casefold() for s in ORDER_REFERENCE.findall(source) if any(c.isdigit() for c in s)}
+    references = {s.casefold() for s in ORDER_REFERENCE.findall(source)}
     def refs(row):
         return {str(row[k]).strip().casefold() for k in ('ref','order_number','work_order_number','job_number') if row.get(k)}
     # An explicit order number wins over a sender-only match, even when it is unknown.
@@ -51,6 +65,8 @@ def matching_order(request, source, address):
 
 
 def preview(request, row, omit_tracking=False):
+    if row['kind'] == 'Payment notice':
+        raise HTTPException(409, 'This card payment notice is for review only.')
     forward, original, _ = pds_inquiry_reading.forward(row['subject'],row['body'],row['sender'])
     text = pds_inquiry_reading.email_request_text(original if forward else row['body'])
     subject = re.sub(r'^(?:(?:re|fw|fwd):\s*)+', '', row['subject'], flags=re.I)
@@ -74,13 +90,23 @@ def preview(request, row, omit_tracking=False):
         wording = 'Thanks for letting us know. '+('Could you send ' + ('your order number and ' if not matched else '') + 'a photo of the issue so we can review it?'
                     if not row.get('attachments') else ('Could you confirm your order number so we can review the issue?' if not matched else 'We’ll review the attachment against your order and follow up about the next step.'))
         evidence = 'Original customer concern'+(' · Matching SDC order' if matched else '')
-    elif re.search(r'\b(?:copy of (?:my |our |the |an? )?invoice|send (?:my |our |the |an? )?invoice|how (?:do|can) (?:we|i) pay|payment link)\b',source,re.I):
+    elif billing_question(source):
         intent = 'Billing question'
-        matched = matching_order(request,source,email(row['original_sender']))
-        wording = ('We’ll check the billing details for your order and follow up with you.' if matched else
-                   'Could you send your order or invoice number so we can pull up the right billing details?')
+        if re.search(r'\binvoice\s*(?:number|no\.?)?\s*[:#]?\s*[a-z-]*\d', source, re.I):
+            wording = 'We’ll check the billing details for the invoice you mentioned and follow up with you.'
+        else:
+            matched = matching_order(request,source,email(row['original_sender']))
+            wording = ('We’ll check the billing details for your order and follow up with you.' if matched else
+                       'Could you send your order or invoice number so we can pull up the right billing details?')
         evidence = 'Original billing request'
-    elif re.search(r'\b(?:track(?:ing)?|delivery|ship(?:ped|ping)?|when|status|update|progress|production|ready for pickup)\b',source,re.I) and not QUOTE.search(source):
+    elif re.search(r'\b(?:we |i )(?:have )?(?:received|paid) your invoice\b|\bremittance advice\b',source,re.I):
+        intent = 'Invoice correspondence'
+        wording = 'Thanks for the update. We’ll check our billing records.'
+        evidence = 'Original invoice correspondence'
+    elif (re.search(r'\b(?:track(?:ing)?|delivery|ship(?:ped|ping|ment)?|status|update|progress|production|ready for pickup|'
+                    r'when (?:will|can|should) (?:my|our|the) order)\b',source,re.I)
+          and not QUOTE.search(source)
+          and not re.search(r'\b(?:store hours|business hours|store open|do you (?:offer|deliver|ship)|lead time)\b',source,re.I)):
         intent = 'Order update'
         matched = matching_order(request,source,email(row['original_sender']))
         wording = 'Could you confirm your order number so we can check the latest update for you?'

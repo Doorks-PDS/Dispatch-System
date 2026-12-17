@@ -168,8 +168,8 @@ def test_corrupt_employee_file_is_not_repaired_or_overwritten(tmp_path):
 
 
 @pytest.mark.parametrize('kind', ['estimate', 'invoice'])
-def test_document_preview_and_tech_proposal_offer_saved_staff_without_auto_cc(tmp_path, monkeypatch, kind):
-    request, _, document = context(tmp_path, role='tech', kind=kind)
+def test_document_preview_and_office_proposal_offer_saved_staff_without_auto_cc(tmp_path, monkeypatch, kind):
+    request, _, document = context(tmp_path, role='office', kind=kind)
     staff_dir = tmp_path / 'staff'; staff_dir.mkdir()
     holder, _, _ = roster(staff_dir, [
         {'id': 'j', 'name': 'Jason Brewster', 'email': 'jason@prioritydoors.com'},
@@ -189,7 +189,8 @@ def test_document_preview_and_tech_proposal_offer_saved_staff_without_auto_cc(tm
         'cc': 'jason@prioritydoors.com; drew@prioritydoors.com; DREW@prioritydoors.com'})['proposal']
     assert result['to_recipients'] == ['customer@example.com', 'JASON@prioritydoors.com']
     assert result['cc_recipients'] == ['drew@prioritydoors.com',archive]
-    assert result['requires_office_review'] and result['state'] == 'pending'
+    assert not result['requires_office_review'] and result['state'] == 'pending'
+    request.state.auth_role='tech'
     with pytest.raises(HTTPException) as exc:
         delivery.decide(request, result['id'], True)
     assert exc.value.status_code == 403

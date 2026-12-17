@@ -1,13 +1,13 @@
 """PDS document ownership. The routing cursor and the job commit together."""
-from app.services.file_transaction import file_transaction
+from fastapi import HTTPException
+from app.services.pds_roles import OFFICE_ROLES, can_view_prices
 from app.services.pds_quote_followup import invoice_owner, review_documents
 
 FIELDS = {"estimate": "quote_assigned_to", "invoice": "invoice_assigned_to"}
-ROLES = {"office_admin", "office", "hybrid", "lead"}
 
 
 def eligible(people):
-    return [p for p in people if p["role"] in ROLES and p.get("login_user_id")]
+    return [p for p in people if p["role"] in OFFICE_ROLES and p.get("login_user_id")]
 
 
 def defaults(people):
@@ -30,10 +30,11 @@ def route(data, job, people, kinds=None):
     """Fill unowned work. A specific door can refine a provisional rotating assignment."""
     if job.get("platform") not in (None, "", "pds"):
         return False
-    rules = data.get("document_routing") or defaults(people)
+    roster = eligible(people)
+    rules = data.get("document_routing") or defaults(roster)
     if not rules["enabled"]:
         return False
-    active = {p["id"]: p for p in people}
+    active = {p["id"]: p for p in roster}
     changed = False
     meta = job.get("document_routing", {})
     for kind in (review_documents(job) if kinds is None else kinds):
@@ -76,46 +77,15 @@ def route(data, job, people, kinds=None):
 def route_job(store, data, job):
     roster = getattr(store, "routing_staff", None)
     if roster and review_documents(job):
-        route(data, job, eligible(roster()))
-
-
-def authorize_personal_write(request, job_id, kind):
-    from fastapi import HTTPException
-    from app.routers.pds_scheduling import _people, _current_employee_id
-    from app.routers.pds_personal_paperwork import active_owner
-    job = request.app.state.calendar_store.get_job(job_id) or {}
-    if active_owner(owner(job, kind), _people(request)) != _current_employee_id(request,request.state.auth_user):
-        raise HTTPException(403,"This document is assigned to another employee.")
-
-
-def claim_field_work(request, job_id, kind):
-    """Only an authenticated field author can take an automatic assignment on save."""
-    if not job_id or getattr(request.state, "auth_role", "") not in {"lead","hybrid"} or request.session.get("active_platform") != "pds":
-        return
-    from app.routers.pds_scheduling import _people
-    people = eligible(_people(request))
-    user = request.state.auth_user
-    person = next((p for p in people if user.get("id") in (p["id"],p["login_user_id"])), None)
-    if not person:
-        return
-    store = request.app.state.calendar_store
-    with file_transaction(store.path):
-        data = store._load()
-        job = next((j for j in data["jobs"] if j.get("id") == job_id), None)
-        if not job or job.get("platform") not in ("pds", "", None):
-            return
-        meta = job.get("document_routing", {}).get(kind, {})
-        if meta.get("source") not in {"rotation","invoice","specialty"} or owner(job,kind) != meta.get("value"):
-            return
-        store.update_job(job_id, {FIELDS[kind]:person["name"] if sum(p["name"].casefold()==person["name"].casefold() for p in people)==1 else person["id"],
-                                  "_manual_document_owner":kind, "last_modified_by":user.get("id","")})
+        route(data, job, roster())
 
 
 def personal_board(request, board, people, jobs):
     from app.routers.pds_personal_paperwork import active_owner
     from app.routers.pds_scheduling import _current_employee_id
+    if not can_view_prices(request):
+        raise HTTPException(403, "PDS office access required.")
     user = request.state.auth_user
-    from fastapi import HTTPException
     try:
         me = _current_employee_id(request, user)
     except HTTPException as error:

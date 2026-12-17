@@ -5,6 +5,7 @@ from functools import lru_cache
 from heapq import merge
 
 from app.services import pds_service_history as history
+from app.services.pds_job_visibility import visible_jobs
 from app.services.pds_document_brief import recommendation_text
 from app.services.pds_visit_slot import scheduled_visits
 from app.services.pds_quote_followup import invoice_owner, pending_documents, review_documents
@@ -126,14 +127,14 @@ def review_jobs(request, groups):
                                               and recommendation_text(note.strip()) not in ("", "None")))
                 rows.append({**{k:job[k] for k in keys if k in job}, "invoice_assigned_to":invoice_owner(job),
                              "followup_recommendations":findings, "review_documents":kinds, "pending_documents":tuple(k for k in pending_documents(job) if k in kinds)})
-    return rows
+    return visible_jobs(request, rows)
 
 
 def board_page(request, status, page, include_assignments=False):
     _, _, groups = current_snapshot(request)
     counts = {key: len(group) for key, group in groups.items()}
     rows, info = page_of(groups.get(status, []), page)
-    data = dict(**info, counts=counts, jobs=[card(row, board=True) for row in rows])
+    data = dict(**info, counts=counts, jobs=visible_jobs(request, [card(row, board=True) for row in rows]))
     if include_assignments:
         data["assignments"] = [job for job in review_jobs(request, groups)
                                if job.get("quote_assigned_to") or job.get("invoice_assigned_to")]
@@ -251,4 +252,4 @@ def history_page(request, query, page):
             if j.get('source') == 'CURRENT' and j.get('qb_documents'):
                 j['qb_documents'] = [dict(ref, paid_as_of=p['as_of']) if ref['kind']=='invoice'
                     and (p:=paid.get((j['id'],ref['local'],ref['number']))) else ref for ref in j['qb_documents']]
-    return dict(**info, jobs=jobs)
+    return dict(**info, jobs=visible_jobs(request, jobs))

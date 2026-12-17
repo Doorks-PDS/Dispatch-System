@@ -9,6 +9,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from app.services.pds_roles import FIELD_ROLES, can_view_prices, scope_text
 
 router=APIRouter(prefix='/document-vault',tags=['document-vault'])
 _lock=RLock()
@@ -25,19 +26,27 @@ def guard(request,platform):
     role=getattr(request.state,'auth_role',None)
     if platform=='sdc' and role!='office_admin':
         raise HTTPException(403,'SDC workspace requires Office Admin')
-    if role not in ('office','office_admin') and not (platform=='pds' and role in ('lead','tech')):
+    if not can_view_prices(request) and not (platform=='pds' and role in FIELD_ROLES):
         raise HTTPException(403,'Business document access required')
     if request.session.get('active_platform','pds')!=platform:raise HTTPException(403,'Switch workspace first')
     return role
 
 
 def allowed_reference(request,platform,scope,kind, *, write=False):
-    role=guard(request,platform)
-    if role in ('office','office_admin'):return
-    if write and kind=='purchase_order':
-        raise HTTPException(403,'Only Office or Office Admin may add purchase-order references')
-    if scope!='business' or kind not in {'estimate','invoice','purchase_order'}:
-        raise HTTPException(403,'This role may access only approved business document types')
+    guard(request,platform)
+    if can_view_prices(request):return
+    if write and scope=='business' and kind in {'estimate','invoice'}:
+        # Field staff may attach external proof for review, never issue a document.
+        return
+    raise HTTPException(403,'Only Office or Office Admin may open priced documents or add purchase orders.')
+
+
+def _field_reference(row):
+    fields = ('id','document_type','library_scope','source','created_at')
+    result = {key:row[key] for key in fields if key in row and isinstance(row[key], str)}
+    for key in ('job_number','po_number','document_number','document_date'):
+        result[key] = scope_text(row.get(key))
+    return dict(result, restricted=True)
 
 def paths(request,platform):
     folder=Path(request.app.state.data_dir)/'document_vault'/platform
@@ -67,19 +76,19 @@ def trim(v,n=200):return str(v or '').strip()[:n]
 
 @router.get('/{platform}')
 def listing(platform:str,request:Request,document_type:Optional[str]=None,library_scope:Optional[str]=None,job_number:Optional[str]=None):
-    role=guard(request,platform)
+    guard(request,platform)
     if document_type:validate_type(document_type)
     if library_scope is not None and library_scope not in ('business','accounting'):raise HTTPException(400,'Invalid library scope')
-    if role in ('tech','lead') and library_scope!='business':
+    if not can_view_prices(request) and library_scope!='business':
         raise HTTPException(403,'Field users may view linked business references only')
     with _lock:
         items=read(paths(request,platform)[1])
     filtered=[x for x in items if (not document_type or x['document_type']==document_type)
               and (not library_scope or x.get('library_scope','accounting')==library_scope)
               and (not job_number or str(x.get('job_number') or '').strip().casefold()==job_number.strip().casefold())]
-    if role in ('tech','lead'):
+    if not can_view_prices(request):
         allowed={'estimate','invoice','purchase_order'}
-        filtered=[x for x in filtered if x.get('library_scope')=='business' and x.get('document_type') in allowed]
+        filtered=[_field_reference(x) for x in filtered if x.get('library_scope')=='business' and x.get('document_type') in allowed]
     return {'items':filtered}
 
 @router.post('/{platform}')
@@ -93,6 +102,8 @@ async def create(platform:str,request:Request,document_type:str=Form(...),vendor
     try:parsed=json.loads(extracted_json) if extracted_json else {}
     except ValueError:raise HTTPException(400,'Invalid extracted data')
     if not isinstance(parsed,dict):raise HTTPException(400,'Extracted data must be an object')
+    if parsed and not can_view_prices(request):
+        raise HTTPException(403,'Attach the original for office review without extracted fields.')
     raw=None;suffix='';original=''
     if file and file.filename:
         original=Path(file.filename).name[:180];suffix=Path(original).suffix.lower()
@@ -122,8 +133,11 @@ async def create(platform:str,request:Request,document_type:str=Form(...),vendor
     # are strings; a FastAPI Form default is treated as the absent optional link.
     source_order_id = source_order_id.strip() if isinstance(source_order_id,str) else ''
     if source_order_id and platform!='sdc':raise HTTPException(422,'Order links are available only for SDC documents')
-    return _store_document(platform,request,document_type,vendor,document_number,document_date,po_number,job_number,
+    saved = _store_document(platform,request,document_type,vendor,document_number,document_date,po_number,job_number,
                            notes,parsed,library_scope,source_order_id,original,raw,trim(getattr(request.state,'auth_user',{}).get('name') or getattr(request.state,'auth_user',{}).get('username')))
+    if not can_view_prices(request):
+        return {'item':_field_reference(saved['item'])}
+    return saved
 
 
 def _store_document(platform,request,document_type,vendor,document_number,document_date,po_number,job_number,
@@ -137,6 +151,8 @@ def _store_document(platform,request,document_type,vendor,document_number,docume
             'source':'external' if library_scope=='business' and document_type in ('estimate','invoice','purchase_order') else 'reference',
             'created_by':actor,
             'vendor':trim(vendor),'document_number':trim(document_number),'document_date':trim(document_date,20),'po_number':trim(po_number),'job_number':trim(job_number),'notes':notes,'extracted':parsed,'original_filename':original,'attachment':stored,'created_at':datetime.now(timezone.utc).isoformat(),'review_status':'Saved - not posted'}
+    if platform=='pds' and not can_view_prices(request):
+        record['review_status']='Awaiting office review'
     if platform=='sdc' and document_type=='receipt' and library_scope=='accounting':
         if parsed.get('receipt_read_version')==1:
             receipt_details.save_read(record,parsed)
@@ -201,24 +217,22 @@ def _store_document(platform,request,document_type,vendor,document_number,docume
 
 @router.get('/{platform}/{identifier}/file')
 def download(platform:str,identifier:str,request:Request,inline:bool=False):
-    guard(request,platform)
+    allowed_reference(request,platform,None,None)
     folder,index=paths(request,platform)
     item=next((r for r in read(index) if r['id']==identifier),None)
     if not item:raise HTTPException(404,'Attachment unavailable')
-    allowed_reference(request,platform,item.get('library_scope','accounting'),item.get('document_type'))
     if not item.get('attachment'):raise HTTPException(404,'Attachment unavailable')
     path=folder/'attachments'/Path(item['attachment']).name
     if not path.is_file():raise HTTPException(404,'Attachment missing')
     preview=inline and path.suffix.lower() in {'.pdf','.jpg','.jpeg','.png','.webp'}
     return FileResponse(path,filename=item.get('original_filename') or 'document',
                         media_type=MIME.get(path.suffix.lower()),content_disposition_type='inline' if preview else 'attachment',
-                        headers={'X-Content-Type-Options':'nosniff'})
+                        headers={'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'})
 
 @router.post('/{platform}/preview-text')
 def preview_text(platform:str,request:Request,payload:TextPreview):
     guard(request,platform);validate_type(payload.document_type)
-    if getattr(request.state,'auth_role',None) in ('tech','lead'):
-        allowed_reference(request,platform,'business',payload.document_type)
+    allowed_reference(request,platform,'business',payload.document_type)
     if len(payload.text)>12000:raise HTTPException(400,'Text too long')
     text=payload.text
     fields={}
@@ -238,8 +252,7 @@ def preview_text(platform:str,request:Request,payload:TextPreview):
 @router.post('/{platform}/preview-file')
 async def preview_file(platform:str,request:Request,document_type:str=Form(...),file:UploadFile=File(...)):
     guard(request,platform);validate_type(document_type)
-    if getattr(request.state,'auth_role',None) in ('tech','lead'):
-        allowed_reference(request,platform,'business',document_type)
+    allowed_reference(request,platform,'business',document_type)
     suffix=Path(file.filename or '').suffix.lower()
     if suffix not in MIME:raise HTTPException(400,'PDF or image only')
     raw=await file.read(MAX+1)

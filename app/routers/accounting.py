@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Optional
 import httpx
+from app.services.pds_roles import can_view_prices
 from fastapi import APIRouter, Request, Header, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse, Response
 from app.services.pds_supplier_archive import write_guard, validate_references
@@ -24,7 +25,7 @@ EXT={'.pdf': 'application/pdf','.png':'image/png','.jpg':'image/jpeg','.jpeg':'i
 def require_office(request:Request, key:Optional[str]=None, pin=True):
     if not getattr(request.state,'auth_user',None):
         request.app.state.require_key(key)
-    if getattr(request.state,'auth_role',None) not in ('office','office_admin'):
+    if not can_view_prices(request):
         raise HTTPException(403,'Accounting is restricted to office and office admin')
     # This router always reads/writes PDS accounting storage. SDC has a separate
     # finance router, and a previously unlocked PDS PIN must not cross workspaces.

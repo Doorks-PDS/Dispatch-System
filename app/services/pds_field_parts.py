@@ -5,6 +5,7 @@ import re
 
 from app.services import pds_desktop_references, pds_technical_library
 from app.services.pds_conversation_tasks import language_fields
+from app.services.pds_roles import can_view_prices, scope_text
 
 WORDS = "one two three four five six seven eight nine ten".split()
 FAMILIES = {
@@ -125,7 +126,7 @@ def suggestions(request, notes, intent, refine=False):
     catalog = list(pds_technical_library._catalog(request).values())
     parts = [r for r in catalog if isinstance(r.get("part_number"),str) and r["part_number"].strip()
              and (r.get("item_type") or "part") == "part" and not r.get("catalog_archived")]
-    office = role in ("office","office_admin")
+    office = can_view_prices(request, role)
     aliases = pds_desktop_references.catalog_aliases(request,catalog) if office else {}
     groups = []
     interpreted = False
@@ -153,8 +154,12 @@ def suggestions(request, notes, intent, refine=False):
                        manufacturer=str(r.get("manufacturer") or ""))
             if office:
                 opt.update(price=r.get("price"),quickbooks=[v["name"] for v in aliases.get(identifier,[]) if v.get("name")])
+            else:
+                opt["code"] = scope_text(opt["code"])
+                opt["description"] = scope_text(opt["description"])
+                opt["manufacturer"] = scope_text(opt["manufacturer"])
             options.append(opt)
-        groups.append(dict(line=line,match=kind,quantity=quantity(text),options=options,total=len(matches)))
+        groups.append(dict(line=line if office else scope_text(line),match=kind,quantity=quantity(text),options=options,total=len(matches)))
     refined = rank_options(groups) if refine else False
     return dict(groups=groups,refined=refined or any(g["match"]=="Moses description" for g in groups),truncated=len(lines)>40)
 

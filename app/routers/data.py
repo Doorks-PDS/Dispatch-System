@@ -1,5 +1,6 @@
 from __future__ import annotations
 from app.services.job_history import display_jobs, editor_fields
+from app.services.pds_job_visibility import visible_job, visible_jobs
 from app.services import pds_desktop_references, pds_service_history
 from decimal import Decimal, InvalidOperation
 
@@ -14,6 +15,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.services.storage import bootstrap_data_file
+from app.services.pds_roles import can_view_prices, scope_text
 from app.services.pds_catalog_guard import atomic_json, catalog_lock
 
 router = APIRouter(prefix="/data", tags=["data"])
@@ -185,7 +187,7 @@ def rollup_data(
         totals[tech] += bh
 
     totals_list = [{"tech": k, "billed_hours": round(v, 2)} for k, v in sorted(totals.items(), key=lambda x: (-x[1], x[0]))]
-    return {"ok": True, "jobs": jobs, "totals": totals_list}
+    return {"ok": True, "jobs": visible_jobs(request, jobs), "totals": totals_list}
 
 
 @router.get("/all-jobs")
@@ -252,7 +254,7 @@ def job_pages(request: Request, q: str = "", page: int = 1, x_api_key: Optional[
 def job_board(request: Request, status: str = "", page: int = 1, assignments: bool = False, x_api_key: Optional[str] = Header(default=None)):
     from app.services.pds_job_pages import board_page
     _require_key(request, x_api_key)
-    return board_page(request, status, page, include_assignments=assignments and getattr(request.state,"auth_role",None) in {"office","office_admin","admin"})
+    return board_page(request, status, page, include_assignments=assignments and can_view_prices(request))
 
 
 @router.get("/archived-ticket/{record_id}")
@@ -265,17 +267,17 @@ def archived_ticket(request: Request, record_id: str, quick_read: bool = False, 
     if quick_read:
         from app.routers.pds_scheduling import _identity
         _identity(request)
-        return {"sections": summarize(row)}
+        return {"sections": summarize(visible_job(request, row))}
     return {"job": display_jobs(request, [row])[0]}
 
 
 @router.get("/service-history/{job_id}")
 def history_ticket(job_id: str, request: Request):
     from app.routers.pds_scheduling import _identity
-    from app.services.pds_conversation_tasks import visible_job
+    from app.services.pds_conversation_tasks import visible_job as can_access_job
     _identity(request)
     job = _calendar(request).get_job(job_id)
-    if not visible_job(request, job):
+    if not can_access_job(request, job):
         raise HTTPException(404, "Ticket unavailable")
     return display_jobs(request, [job])[0]
 
@@ -326,7 +328,7 @@ def promote_legacy_job(
         job = cal.create_job(payload, desk_key=desk_key, desk_digest=f"legacy:{record_id}:{payload['kind']}:{payload['date']}")
     except ValueError as error:
         raise HTTPException(422,str(error)) from error
-    return {"ok": True, "job": job}
+    return {"ok": True, "job": visible_job(request, job)}
 
 
 # Separate append-only PDS inventory ledger. Existing master parts remain untouched;
@@ -383,8 +385,7 @@ def _pds_stock_balances(request: Request) -> dict[str, int]:
 
 def _pds_stock_office(request: Request) -> str:
     user = getattr(request.state, 'auth_user', None)
-    role = getattr(request.state, 'auth_role', None)
-    if not isinstance(user, dict) or role not in ('office_admin', 'office') or request.session.get('active_platform') != 'pds':
+    if not isinstance(user, dict) or not can_view_prices(request) or request.session.get('active_platform') != 'pds':
         raise HTTPException(403, 'PDS office permission required for inventory changes')
     return str(user.get('name') or user.get('id') or 'office')[:100]
 
@@ -590,6 +591,23 @@ def _part_reference_value(key: str, value: str) -> str:
     return value
 
 
+def _catalog_editor(request, key):
+    if not can_view_prices(request, _require_key(request, key)):
+        raise HTTPException(403, "Only the office may change parts or services.")
+
+
+def _field_part(row):
+    # Do not pass through pricing references, ERP data, notes or supplier quotes.
+    part = {k: row[k] for k in ("id", "item_type", "supplier_id", "stock_on_hand", "stock_recorded",
+            "min_stock", "stock_low", "core_return_required", "store_inquiry_only", "store_segment",
+            "ship_weight_lb", "ship_length_in", "ship_width_in", "ship_height_in")}
+    for k in ("manufacturer", "part_number", "supplier", "description", "category",
+              "Item", "Description", "Preferred Vendor"):
+        part[k] = scope_text(row[k])
+    part["image_url"] = row["image_url"].split("?")[0].split("#")[0]
+    return part
+
+
 @router.get("/parts")
 def list_parts(
     request: Request,
@@ -598,12 +616,12 @@ def list_parts(
     limit: int = 500,
     offset: int = 0,
 ):
-    _require_key(request, x_api_key)
+    priced = can_view_prices(request, _require_key(request, x_api_key))
     data = _read_parts_catalog(_parts_path(request))
     items = data.get("items", []) if isinstance(data, dict) else []
     qn = _norm(q).lower()
     balances = _pds_stock_balances(request)
-    aliases = pds_desktop_references.catalog_aliases(request,items)
+    aliases = pds_desktop_references.catalog_aliases(request,items) if priced else {}
     skip = max(0, offset)
     out = []
     for item in items:
@@ -644,7 +662,9 @@ def list_parts(
             row[key] = item.get(key, "")
         for key in _PART_REFERENCE_FIELDS + ("list_price_reference", "price_basis", "review_status", "notes"):
             row[key] = item.get(key, "")
-        hay = " ".join([row["manufacturer"], row["part_number"], row["description"], row["supplier"], row["supplier_quote_number"], row["item_type"]]).lower()
+        if not priced:
+            row = _field_part(row)
+        hay = " ".join([row["manufacturer"], row["part_number"], row["description"], row["supplier"], row.get("supplier_quote_number", ""), row["item_type"]]).lower()
         refs = aliases.get(row["id"])
         if refs:
             row["qb_items"] = refs
@@ -662,14 +682,14 @@ def list_parts(
 
 @router.post("/parts")
 def create_catalog_intake(request: Request, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
-    _require_key(request, x_api_key)
+    _catalog_editor(request, x_api_key)
     catalog_prices(payload, required=True)
     return create_part(request, payload, x_api_key)
 
 
 def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
     with catalog_lock(_parts_path(request)):
-        _require_key(request, x_api_key)
+        _catalog_editor(request, x_api_key)
         if payload.item_type not in ("part", "service"):
             raise HTTPException(400, "Catalog item must be a part or service")
         if payload.item_type == "service" and payload.min_stock is not None:
@@ -719,7 +739,7 @@ def create_part(request: Request, payload: PartPayload, x_api_key: Optional[str]
 @router.put("/parts/{part_id}")
 def update_part(request: Request, part_id: str, payload: PartPayload, x_api_key: Optional[str] = Header(default=None)):
     with catalog_lock(_parts_path(request)):
-        _require_key(request, x_api_key)
+        _catalog_editor(request, x_api_key)
         if payload.item_type not in ("part", "service"):
             raise HTTPException(400, "Catalog item must be a part or service")
         if payload.item_type == "service" and payload.min_stock is not None:
@@ -775,7 +795,7 @@ def update_part(request: Request, part_id: str, payload: PartPayload, x_api_key:
 @router.delete("/parts/{part_id}")
 def delete_part(request: Request, part_id: str, x_api_key: Optional[str] = Header(default=None)):
     with catalog_lock(_parts_path(request)):
-        _require_key(request, x_api_key)
+        _catalog_editor(request, x_api_key)
         path = _parts_path(request)
         data = _read_parts_catalog(path)
         items = data.get("items", []) if isinstance(data, dict) else []

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 from app.services import pds_reference_watch as watch, pds_technical_library as library
+from app.services.pds_roles import can_view_prices, scope_text
 from app.services.pds_trade_terms import expand
 
 
@@ -50,11 +51,12 @@ def snapshot(request):
             return (st.st_ino,st.st_mtime_ns,st.st_size)
         except FileNotFoundError:
             return ()
-    return build(scope,str(folder),seed,project,tuple(stamp(p) for p in paths))
+    # Price-bearing annotations must never cross roles through the cached search index.
+    return build(scope,str(folder),seed,project,tuple(stamp(p) for p in paths),can_view_prices(request))
 
 
 @lru_cache(maxsize=6)
-def build(scope,root,seed,project,stamps):
+def build(scope,root,seed,project,stamps,priced=False):
     req=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(data_dir=root,pds_technical_seed=seed,project_root=project)))
     docs, links = library._state(req) if scope=="pds" else library._seed(req)
     parts=library._catalog(req) if scope=="pds" else {}
@@ -96,6 +98,10 @@ def build(scope,root,seed,project,stamps):
         label=str(r.get("description") or r.get("Description") or number or part_id)
         from app.routers.pds_parts_store import _category, _store_segment
         category=str(r.get("category") or r.get("Category") or _category(r))
+        if not priced:
+            name=scope_text(name) or "Unspecified manufacturer"
+            category=scope_text(category) or "Parts"
+            label=scope_text(label) or number or "Catalog item"
         p=add("Catalog item",number or label,name,uid=part_id,detail=label[:450],category=category)
         part_keys[part_id]=p
         connect(p,add("Parts list",category),"Filed in this catalog list")

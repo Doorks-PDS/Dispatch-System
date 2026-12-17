@@ -6,6 +6,7 @@ No customer messages, estimate numbers, prices, or job data are changed here.
 """
 from __future__ import annotations
 import re
+from app.services.pds_roles import can_view_prices
 from fastapi import HTTPException
 
 _SEPARATE = re.compile(r'\b(?:separate|multiple|individual|different)\s+(?:quotes?|estimates?)\b|\b(?:quotes?|estimates?)\s+(?:separately|for each|per opening|per location)\b|\b(?:two|three|four|2|3|4)\s+(?:quotes?|estimates?)\b', re.I)
@@ -16,7 +17,7 @@ def inspect(request, job_id: str):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in required')
     if (request.session.get('active_platform') != 'pds' or
-            getattr(request.state, 'auth_role', None) not in ('office_admin', 'office', 'lead')):
+            not can_view_prices(request)):
         raise HTTPException(403, 'PDS office access required')
     if not isinstance(job_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', job_id):
         raise HTTPException(422, 'Exact PDS job ID required')

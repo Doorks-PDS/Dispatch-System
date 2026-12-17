@@ -9,6 +9,8 @@ from app.services import moses_schedule_lookup as schedule
 from app.services.file_transaction import file_transaction
 from app.services.job_history import editor_fields
 from app.services.pds_sick_leave import office_today
+from app.services.pds_roles import can_view_prices
+from app.services.pds_job_visibility import visible_jobs
 
 ALIASES = dict(street="st", avenue="ave", road="rd", drive="dr", boulevard="blvd",
                court="ct", lane="ln", north="n", south="s", west="w", east="e",
@@ -107,8 +109,8 @@ def doc_text(d):
 
 
 def all_visible(request):
-    from app.services.pds_conversation_tasks import OFFICE, employee, visible_job
-    person = {} if request.state.auth_role in OFFICE else (employee(request,"",True)[0] or {})
+    from app.services.pds_conversation_tasks import employee, visible_job
+    person = {} if can_view_prices(request) else (employee(request,"",True)[0] or {})
     stores=request.app.state
     problems=[]
     rows=[]
@@ -121,7 +123,7 @@ def all_visible(request):
                     rows.append({**j,"_origin":origin})
         except (AttributeError,OSError,ValueError):
             problems.append(origin+" tickets")
-    return rows,problems
+    return visible_jobs(request,rows),problems
 
 
 CLAIM_NUMBER = re.compile(r"\b(?:SL[- ]?)?\d{4}-\d{1,6}\b", re.I)
@@ -195,8 +197,9 @@ def lookup(request, message, previous, pointer=""):
         opened=next((j for j in rows if j["_origin"]=="current" and j.get("id")==pointer),None)
         if opened:
             terms|=tokens(customer(opened) if "this customer" in message.lower() else opened.get("address"))
+    priced = can_view_prices(request)
     docs=[]
-    if want_estimate:
+    if want_estimate and priced:
         try:
             docs=estimates(request)
         except (AttributeError,OSError,ValueError):
@@ -273,7 +276,9 @@ def lookup(request, message, previous, pointer=""):
         if scope:
             lines.append("Callout: "+excerpt(scope))
         lines.append("Field notes: "+evidence(actual,focus,wants_count) if actual else "Ticket date only. Completed work is unverified.")
-        if want_estimate:
+        if want_estimate and not priced:
+            lines.append("Ask the office for estimate pricing.")
+        elif want_estimate:
             compatible = [d for d in quotes if not focus or focus <= tokens(doc_text(d))]
             if quotes and not compatible:
                 lines.append("This ticket has a linked estimate, but its saved scope does not verify the requested work: "+str(quotes[0].get("number") or "unnumbered")+".")

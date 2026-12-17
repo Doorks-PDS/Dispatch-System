@@ -13,6 +13,8 @@ from fastapi.responses import FileResponse
 from app.routers import pds_calendar_tasks as tasks
 from app.routers.pds_scheduling import _identity, _current_employee_id
 from app.services.file_transaction import atomic_write_text, file_transaction
+from app.services.pds_job_visibility import visible_job
+from app.services.pds_roles import can_view_prices
 
 router = APIRouter(prefix="/tasks")
 MAX_BYTES = 12 * 1024 * 1024
@@ -21,7 +23,7 @@ MAX_BYTES = 12 * 1024 * 1024
 def authorized(request, key, rows):
     user, role = _identity(request)
     row = rows.get(str(key))
-    if not row or row.get("deleted") or (role not in {"office","office_admin"} and row["employee_id"] != _current_employee_id(request,user)):
+    if not row or row.get("deleted") or (not can_view_prices(request, role) and row["employee_id"] != _current_employee_id(request,user)):
         raise HTTPException(404,"Pickup task unavailable.")
     return row, user
 
@@ -73,12 +75,14 @@ async def attach(key: UUID, request: Request, file: UploadFile, on: date | None 
                               stored=digest+ext,mime=mime,by=str(user["id"]),at=datetime.now(timezone.utc).isoformat()))
             row["revision"] += 1
             atomic_write_text(path,json.dumps(rows))
-        return tasks.view(row,day)
+        return visible_job(request, tasks.view(row,day))
 
 
 @router.get("/{key}/slips/{digest}")
 def download(key: UUID, digest: str, request: Request):
     row,_ = authorized(request,key,tasks.read(tasks.path_for(request)))
+    if not can_view_prices(request):
+        raise HTTPException(403,"Only Office or Office Admin may open original packing slips.")
     item = next((s for s in row.get("slips",[]) if s["id"]==digest),None)
     if not item:
         raise HTTPException(404,"Packing slip unavailable.")
@@ -88,11 +92,12 @@ def download(key: UUID, digest: str, request: Request):
 
 @router.get("/{key}/purchase-order")
 def pickup_order(key: UUID, request: Request):
-    from app.routers.pds_purchase_orders import _paths, _read
+    from app.routers.pds_purchase_orders import _paths, _read, _visible_order
     row,_ = authorized(request,key,tasks.read(tasks.path_for(request)))
     order = next((p for p in _read(_paths(request,create=False)[0],[]) if p.get("id") == row.get("po_id") and row.get("po_id")),None)
     if not order:
         raise HTTPException(404,"Linked purchase order unavailable.")
+    order = _visible_order(request, order)
     lines = order.get("line_items") or []
     if isinstance(lines,str):
         try:

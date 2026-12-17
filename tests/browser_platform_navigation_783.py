@@ -14,6 +14,14 @@ def check(base,chrome,_):
         login(ctx,'documentqa')
         page=ctx.new_page()
         page.set_default_timeout(9000)
+        def open_editor():
+            # Since 7.88 the editor opens from a reviewed chat action.
+            page.goto(base+'/ui')
+            page.locator('#workspaceMosesBubble').click()
+            page.locator('#mosesChatMessage').fill('Open the Platform Editor for workspace navigation')
+            page.get_by_role('button',name='Send message',exact=True).click()
+            page.locator('#workspaceMosesPanel').get_by_role('button',name='Review in Platform Editor',exact=True).last.click()
+
         for platform,side,group in [('pds','#pdsSidebar','Field Flow'),('sdc','#doorksBusinessSidebar','Business Development')]:
             assert ctx.request.post(base+'/platforms/switch',data={'platform':platform}).ok
             page.goto(base+'/ui')
@@ -25,7 +33,7 @@ def check(base,chrome,_):
                 sidebar.get_by_role('button',name='Sales & Inquiry Report').click()
                 expect(page.frame_locator('iframe[title]').get_by_role('button',name='Atlas',exact=True)).to_be_visible()
                 expect(sidebar.get_by_text('Atlas Software Inquiries',exact=True)).to_have_count(0)
-            sidebar.get_by_role('button',name='Platform Editor',exact=True).click()
+            open_editor()
             editor=page.get_by_role('dialog',name='Platform Editor')
             editor.get_by_label('Workspace section').select_option('Workspace navigation')
             editor.get_by_label('Label for '+group).fill('Field operations')
@@ -37,7 +45,7 @@ def check(base,chrome,_):
             page.reload()
             header=sidebar.locator(':scope > section.panel > .panel-hd').first
             expect(header).to_have_text('Field operations')
-            sidebar.get_by_role('button',name='Platform Editor',exact=True).click()
+            open_editor()
             editor.get_by_text('Version history & restore').click()
             editor.get_by_label('Revision to restore').select_option('0')
             editor.get_by_role('button',name='Restore selected version').click()
@@ -50,6 +58,7 @@ def check(base,chrome,_):
         viewer=office.new_page();viewer.goto(base+'/ui')
         expect(viewer.locator('#navReceptionist')).to_be_hidden()
         expect(viewer.locator('#pdsPlatformEditor')).to_be_hidden()
+        assert office.request.get(base+'/platform-layout/pds/history/1').status==403
         print('Published, reloaded and restored both workspace menus. Embedded sales report and office restrictions passed.')
         browser.close()
 

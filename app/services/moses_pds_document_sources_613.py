@@ -14,12 +14,13 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 
 def _guard(request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in to use Moses')
-    if (request.session.get('active_platform') != 'pds' or
+    if (request.session.get('active_platform') != 'pds' or not can_view_prices(request) or
             getattr(request.state, 'auth_role', None) != 'office_admin'):
         raise HTTPException(403, 'PDS office administrator access required')
 

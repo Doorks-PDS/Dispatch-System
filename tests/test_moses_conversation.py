@@ -1,74 +1,130 @@
+"""Verified active-workspace followups and blocked archived action references."""
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
+
 import pytest
 from fastapi import HTTPException
 from app.services.moses_conversation import followup
 
-PID='b'*32
-CTX={'kind':'new_work_order','proposal_id':PID,'workspace':'doorks'}
+PID = 'b' * 32
+CTX = {'kind': 'job_status', 'proposal_id': PID, 'workspace': 'pds'}
+RECEIPT = 'app.services.moses_butler_flow.receipt'
+NEXT_STEP = 'app.services.moses_butler_flow.next_step'
 
-def req(workspace='doorks',role='office_admin'):
-    return SimpleNamespace(session={'active_platform':workspace},state=SimpleNamespace(auth_user={'id':'test'},auth_role=role))
 
-def scope(request):
-    if request.state.auth_role!='office_admin':raise HTTPException(403,'denied')
-    return request.session['active_platform']
+def req(workspace='pds', role='office_admin'):
+    return SimpleNamespace(session={'active_platform': workspace},
+                           state=SimpleNamespace(auth_user={'id': 'test'}, auth_role=role))
+
 
 def saved(state='executed', executed=True):
-    return {'state':state,'executed':executed,'workspace':'doorks','proposal_id':PID,'requires_manual_review':False}
+    return {'state': state, 'executed': executed, 'workspace': 'pds',
+            'proposal_id': PID, 'requires_manual_review': False}
 
 
 def test_ordinary_message_does_not_invoke_action_tools():
-    assert followup(req(), 'Can you help me with a customer?',CTX) is None
+    with patch(RECEIPT) as receipt:
+        assert followup(req(), 'Can you help me with a customer?', CTX) is None
+    receipt.assert_not_called()
 
-def test_confirmed_work_order_and_verified_next_step():
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope),patch('app.services.moses_butler_flow.receipt',return_value=saved()),patch('app.services.moses_butler_flow.next_step',return_value={'available':True,'next_kind':'estimate_draft','record_id':'wo-7'}):
-        out=followup(req(),'What is next?',CTX)
-    assert out['action_verified'] and out['next_action']=={'kind':'estimate_draft','record_id':'wo-7','approval_required':True}
-    assert 'confirmed executed' in out['answer']
+
+def test_confirmed_job_status_does_not_start_an_estimate():
+    request = req()
+    with patch(RECEIPT, return_value=saved()) as receipt, patch(NEXT_STEP) as step:
+        out = followup(request, 'What is next?', CTX)
+    receipt.assert_called_once_with(request, 'job_status', PID)
+    step.assert_not_called()
+    assert out['action_verified'] and out['read_only']
+    assert out['action'] == {'kind': 'job_status', 'proposal_id': PID, 'state': 'executed', 'executed': True}
+    assert 'confirmed executed' in out['answer'] and 'next_action' not in out
+
+
+@pytest.mark.parametrize('workspace', ['pds', 'sdc', 'doorks'])
+def test_retired_work_order_never_suggests_an_estimate(workspace):
+    archived = {**CTX, 'kind': 'new_work_order', 'workspace': 'doorks'}
+    with patch(RECEIPT) as receipt, patch(NEXT_STEP) as step:
+        out = followup(req(workspace), 'What is next?', archived)
+    receipt.assert_not_called()
+    step.assert_not_called()
+    assert not out['action_verified'] and out['read_only']
+    assert 'retired' in out['answer'] and 'next_action' not in out
+
 
 def test_unconfirmed_action_never_suggests_followup():
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope),patch('app.services.moses_butler_flow.receipt',return_value=saved('pending',False)),patch('app.services.moses_butler_flow.next_step') as step:
-        out=followup(req(),'Did it go through?',CTX)
+    with patch(RECEIPT, return_value=saved('pending', False)), patch(NEXT_STEP) as step:
+        out = followup(req(), 'Did it go through?', CTX)
     step.assert_not_called()
     assert 'next_action' not in out and 'waiting' in out['answer']
 
-@pytest.mark.parametrize('state', ['rejected','uncertain','needs_review','executing'])
+
+@pytest.mark.parametrize('state', ['rejected', 'uncertain', 'needs_review', 'executing'])
 def test_nonexecuted_states_never_continue(state):
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope),patch('app.services.moses_butler_flow.receipt',return_value=saved(state,False)):
-        assert 'next_action' not in followup(req(),'What happened with that action?',CTX)
+    with patch(RECEIPT, return_value=saved(state, False)):
+        out = followup(req(), 'What happened with that action?', CTX)
+    assert out['action']['state'] == state and not out['action']['executed']
+    assert 'next_action' not in out
+
 
 def test_workspace_switch_denies_stale_context():
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope),patch('app.services.moses_butler_flow.receipt') as receipt:
-        out=followup(req('pds'),'What is next?',CTX)
+    with patch(RECEIPT) as receipt:
+        out = followup(req('sdc'), 'What is next?', CTX)
     receipt.assert_not_called()
-    assert not out['action_verified']
+    assert not out['action_verified'] and 'another workspace' in out['answer']
+
 
 def test_role_guard():
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope):
-        with pytest.raises(HTTPException) as ex:followup(req(role='tech'),'Did it work?',CTX)
-    assert ex.value.status_code==403
+    with pytest.raises(HTTPException) as ex:
+        followup(req(role='tech'), 'Did it work?', CTX)
+    assert ex.value.status_code == 403
+
 
 def test_forged_receipt_never_confirms():
-    wrong={**saved(),'proposal_id':'a'*32}
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope),patch('app.services.moses_butler_flow.receipt',return_value=wrong):
-        out=followup(req(),'What is next?',CTX)
-    assert not out['action_verified']
+    wrong = {**saved(), 'proposal_id': 'a' * 32}
+    with patch(RECEIPT, return_value=wrong):
+        out = followup(req(), 'What is next?', CTX)
+    assert not out['action_verified'] and 'did not match' in out['answer']
+
 
 def test_missing_receipt_stops_safely():
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope),patch('app.services.moses_butler_flow.receipt',side_effect=HTTPException(404,'not found')):
-        assert not followup(req(),'Did that save?',CTX)['action_verified']
+    with patch(RECEIPT, side_effect=HTTPException(404, 'not found')):
+        assert not followup(req(), 'Did that save?', CTX)['action_verified']
+
 
 def test_bad_action_reference_not_fuzzy_matched():
-    bad={**CTX,'proposal_id':'not-real'}
-    assert followup(req(),'What happened?',bad)['action_verified'] is False
+    bad = {**CTX, 'proposal_id': 'not-real'}
+    with patch(RECEIPT) as receipt:
+        assert followup(req(), 'What happened?', bad)['action_verified'] is False
+    receipt.assert_not_called()
+
 
 def test_next_step_absent_does_not_guess():
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope),patch('app.services.moses_butler_flow.receipt',return_value=saved()),patch('app.services.moses_butler_flow.next_step',return_value={'available':False,'reason':'Estimate needs pricing review'}):
-        out=followup(req(),'What should we do next?',CTX)
-    assert 'next_action' not in out and 'pricing review' in out['answer']
+    with patch(RECEIPT, return_value=saved()), patch(NEXT_STEP) as step:
+        out = followup(req(), 'What should we do next?', CTX)
+    step.assert_not_called()
+    assert out['action_verified'] and 'next_action' not in out
+    assert 'estimate' not in out['answer'].lower()
 
-def test_changed_current_record_is_not_misrepresented_as_current():
-    with patch('app.services.moses_butler_flow._scope',side_effect=scope),patch('app.services.moses_butler_flow.receipt',return_value={**saved(),'current_record_matches':False}),patch('app.services.moses_butler_flow.next_step',return_value={'available':False}):
-        out=followup(req(),'Did it go through?',CTX)
-    assert 'underlying record has changed' in out['answer']
+
+@pytest.mark.parametrize('current_status', ['Scheduled', 'Complete', None])
+def test_changed_current_record_is_not_misrepresented_as_current(tmp_path, current_status):
+    request = req()
+    job = {'id': 'j1', 'status': current_status} if current_status else None
+    store = SimpleNamespace(get_job=lambda identifier: job if identifier == 'j1' else None)
+    request.app = SimpleNamespace(state=SimpleNamespace(data_dir=tmp_path, calendar_store=store))
+    ledger = tmp_path / 'moses_pds' / 'status_proposals.json'
+    ledger.parent.mkdir()
+    ledger.write_text(json.dumps([{'id': PID, 'kind': 'pds_job_status', 'record_id': 'j1',
+                                   'new_status': 'Scheduled', 'state': 'executed'}]))
+    before = ledger.read_bytes()
+    out = followup(request, 'Did it go through?', CTX)
+    assert out['action_verified'] and out['action']['executed'] and out['read_only']
+    assert 'next_action' not in out and before == ledger.read_bytes()
+    if current_status == 'Scheduled':
+        assert 'confirmed executed' in out['answer']
+    else:
+        assert 'manual review' in out['answer'] and 'confirmed executed' not in out['answer']
+        if current_status:
+            assert 'underlying record has changed' in out['answer']
+        else:
+            assert 'could not verify' in out['answer']

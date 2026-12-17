@@ -148,8 +148,14 @@ def test_invoice_queue_and_saved_scope_respect_current_job_and_concurrent_edits(
     assert moved.value.status_code == 409
 
 
-def test_schedule_email_copies_reception_and_formats_only_that_employees_stops(tmp_path, monkeypatch):
+@pytest.mark.parametrize('sender, expected_cc', [
+    ('', ['reception@prioritydoors.com']),
+    ('dispatcher@example.test', ['reception@prioritydoors.com', 'dispatcher@example.test']),
+    ('Reception@PriorityDoors.com', ['reception@prioritydoors.com']),
+])
+def test_schedule_email_copies_reception_and_formats_only_that_employees_stops(tmp_path, monkeypatch, sender, expected_cc):
     req, jobs, _ = setup(tmp_path)
+    req.state.auth_user['email'] = sender
     jobs[0].update(stop_order=1, customer='Door & <Glass>', scheduled_date='2026-12-01')
     monkeypatch.setenv('MOSES_DOCUMENTS_FROM', 'dispatch@example.test')
     monkeypatch.setattr(crew, 'channel_ready', lambda *args: '')
@@ -157,7 +163,7 @@ def test_schedule_email_copies_reception_and_formats_only_that_employees_stops(t
     monkeypatch.setattr(crew.moses_email_transport, 'send_resend', lambda m: messages.append(m) or 'provider-id')
     crew.run(req, '2026-12-01', ['email'], send=True)
     assert len(messages) == 2
-    assert all(m['cc'] == 'reception@prioritydoors.com' for m in messages)
+    assert all(m['cc'] == expected_cc for m in messages)
     drew = next(m for m in messages if m['to'] == 'drew@example.test')
     assert 'Drew' in drew['subject'] and 'First job</strong>' in drew['html']
     assert 'Door &amp; &lt;Glass&gt;' in drew['html'] and 'Door & <Glass>' in drew['text']

@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from app.services.pds_catalog_guard import atomic_bytes, atomic_json, catalog_lock, durable_directory, json_bytes
+from app.services.pds_roles import can_view_prices
 
 router=APIRouter(prefix='/pds/import',tags=['PDS imports'])
 LOCK=RLock()
@@ -45,7 +46,8 @@ HISTORY_KINDS = {'parts':'Parts','customers':'Customers','vendors':'Suppliers',
 def _guard(request):
     user=getattr(request.state,'auth_user',None)
     if not isinstance(user,dict) or not user.get('id'):raise HTTPException(401,'Sign in required')
-    if getattr(request.state,'auth_role',None)!='office_admin' or request.session.get('active_platform')!='pds':
+    if (getattr(request.state,'auth_role',None)!='office_admin' or not can_view_prices(request)
+            or request.session.get('active_platform')!='pds'):
         raise HTTPException(403,'PDS office administrator only')
 
 

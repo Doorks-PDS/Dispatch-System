@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 from app.services.moses_delivery import _email
 from app.services.moses_mail_identity import identity
@@ -110,13 +111,8 @@ def _now():
 def _guard(request, kind=None):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in to use Moses')
-    role = getattr(request.state, 'auth_role', None)
-    if request.session.get('active_platform') != 'pds' or role not in ('office_admin', 'office', 'lead', 'tech'):
-        raise HTTPException(403, 'PDS workspace document access required')
-    if kind == 'purchase_order':
-        from app.services.pds_roles import may_purchase
-        if not may_purchase(request, 'pds'):
-            raise HTTPException(403, 'PDS purchasing access required.')
+    if request.session.get('active_platform') != 'pds' or not can_view_prices(request):
+        raise HTTPException(403, 'PDS office document access required')
 
 
 def _actor(request):

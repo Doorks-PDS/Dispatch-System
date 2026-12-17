@@ -38,17 +38,26 @@ def test_sdc_search_detail_has_exact_internal_id_but_no_internal_fields(tmp_path
 def test_workspace_scoping_and_sensitive_collections(tmp_path):
     seed(tmp_path, 'sdc', 'customers', [{'id': 'sdc1', 'name': 'SDC confidential'}])
     seed(tmp_path, 'doorks', 'customers', [{'id': 'd1', 'name': 'Doorks confidential'}])
-    for platform, own, other in [('sdc', 'sdc1', 'd1'), ('doorks', 'd1', 'sdc1')]:
-        r = req(tmp_path, platform)
-        results = records.search(r, 'customers', 'confidential')
-        assert [x['id'] for x in results['examples']] == [own]
+    active = req(tmp_path, 'sdc')
+    archived = req(tmp_path, 'doorks')
+    results = records.search(active, 'customers', 'confidential')
+    assert [x['id'] for x in results['examples']] == ['sdc1']
+    with pytest.raises(HTTPException) as error:
+        records.details(active, 'customers', 'd1')
+    assert error.value.status_code == 404
+    for lookup in (
+        lambda: records.search(archived, 'customers', 'confidential'),
+        lambda: records.details(archived, 'customers', 'd1'),
+        lambda: records.details(archived, 'customers', 'sdc1'),
+    ):
         with pytest.raises(HTTPException) as error:
-            records.details(r, 'customers', other)
-        assert error.value.status_code == 404
-    for sensitive in ('employees', 'payroll', 'stock_adjustments'):
-        with pytest.raises(HTTPException) as error:
-            records.search(req(tmp_path, 'doorks'), sensitive, 'anything')
-        assert error.value.status_code == 403
+            lookup()
+        assert error.value.status_code == 410
+    for workspace in (active, archived):
+        for sensitive in ('employees', 'payroll', 'stock_adjustments'):
+            with pytest.raises(HTTPException) as error:
+                records.search(workspace, sensitive, 'anything')
+            assert error.value.status_code == 403
 
 
 def test_auth_and_validation(tmp_path):
@@ -67,10 +76,10 @@ def test_auth_and_validation(tmp_path):
 
 
 def test_search_is_bounded_and_disallows_notes_as_search_key(tmp_path):
-    seed(tmp_path, 'doorks', 'purchase_orders', [
+    seed(tmp_path, 'sdc', 'purchase_orders', [
         {'id': str(i), 'po_number': f'PO-{i}', 'vendor_name': 'Tools',
          'notes': 'secret_only'} for i in range(20)])
-    r = req(tmp_path, 'doorks')
+    r = req(tmp_path, 'sdc')
     assert records.search(r, 'purchase_orders', 'secret_only')['matching_count'] == 0
     result = records.search(r, 'purchase_orders', 'Tools')
     assert result['matching_count'] == 20 and len(result['examples']) == 8

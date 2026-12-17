@@ -71,6 +71,10 @@ def test_preview_checks_access_and_leaves_source_files_untouched(tmp_path, monke
         job_estimate_parts('a',request)
     assert caught.value.status_code == 403
     request.state.auth_role = 'office'
+    with pytest.raises(HTTPException) as caught:
+        job_estimate_parts('a',request)
+    assert caught.value.status_code == 403
+    request.state.auth_user['role'] = 'office'
     request.session['active_platform'] = 'sdc'
     with pytest.raises(HTTPException) as caught:
         job_estimate_parts('a',request)

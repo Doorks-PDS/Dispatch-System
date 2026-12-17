@@ -62,6 +62,7 @@ window.PDSCalendarTasks=(()=>{
       const list=el('div');
       const show=()=>{list.replaceChildren();for(const s of row.slips||[]){
         if(s.date!==(row.date||''))continue;
+        if(s.restricted || !office){list.append(el('p','Packing slip saved for office review'));continue;}
         const link=el('a',s.name);link.href=base+'/'+row.id+'/slips/'+s.id;list.append(link,el('br'));
       }};
       const upload=el('input');upload.type='file';upload.accept='image/jpeg,image/png,image/webp,image/heic,application/pdf';

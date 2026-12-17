@@ -39,7 +39,7 @@ def test_pds_search_is_bounded_and_only_pds(monkeypatch):
         assert err.value.status_code == 403
 
 
-def test_pds_agent_has_search_and_proposal_only(monkeypatch):
+def test_pds_agent_has_only_reviewed_read_draft_and_proposal_tools(monkeypatch):
     captured = {}
     class FakeAgent:
         def __init__(self, **kwargs): captured.update(kwargs)
@@ -54,6 +54,13 @@ def test_pds_agent_has_search_and_proposal_only(monkeypatch):
     assert [tool.__name__ for tool in captured['tools']] == [
         'get_moses_permissions', 'prepare_moses_action', 'get_moses_action_receipt',
         'get_moses_pending_actions', 'get_moses_action_center', 'get_business_briefing',
+        'get_pds_day_schedule', 'get_pds_office_overview', 'get_pds_office_capabilities',
+        'search_pds_office_records', 'get_pds_office_record', 'search_pds_staff',
+        'prepare_pds_job_update', 'list_pds_job_updates', 'get_pds_job_update',
+        'create_pds_work_plan', 'list_pds_work_plans', 'get_pds_work_plan', 'attach_pds_work_plan_result',
+        'search_pds_catalog_parts', 'match_field_parts', 'search_pds_suppliers',
+        'prepare_pds_document_draft', 'list_pds_document_drafts', 'get_pds_document_draft',
+        'update_pds_document_draft',
         'review_purchase_order_receiving', 'propose_purchase_order_receipt',
         'search_pds_jobs', 'get_pds_job_details', 'get_pds_work_queue',
         'get_verified_pds_draft', 'get_verified_pds_job_context', 'prepare_pds_job_quote_review', 'prepare_pds_quote_review_batch',
@@ -62,8 +69,10 @@ def test_pds_agent_has_search_and_proposal_only(monkeypatch):
         'get_pds_verified_invoice_handoff', 'get_pds_separate_estimate_scopes', 'get_pds_van_stock_overview', 'get_pds_supplier_quote_queue', 'get_pds_schedule_email_history', 'prepare_pds_schedule_email', 'get_pds_sms_approvals', 'prepare_pds_customer_sms',
         'get_pds_sms_receipt', 'prepare_customer_dispatch_update',
         'get_pds_estimate_context', 'get_pds_estimate_preview', 'propose_pds_job_status',
-        'inspect_product_page', 'propose_pds_catalog_part', 'preview_dispatch_customer_email',
-        'propose_vendor_po_email'
+        'search_technical_documents', 'read_technical_document_pages', 'inspect_product_page',
+        'propose_pds_catalog_part', 'preview_dispatch_customer_email', 'propose_vendor_po_email',
+        'find_technical_bins', 'read_conversation_bins', 'observe_response_style',
+        'search_working_guide', 'ask_one_question', 'check_quickbooks_desktop_status',
     ]
     assert all('delete' not in tool.__name__ and 'send' not in tool.__name__ for tool in captured['tools'])
     assert 'PDS' in captured['name']

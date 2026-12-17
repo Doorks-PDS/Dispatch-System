@@ -5,8 +5,9 @@ No distance/travel-time estimates are made from unverified addresses.
 """
 from __future__ import annotations
 
-from app.services.pds_roles import ACCOUNT_ROLES, FIELD_ROLES
+from app.services.pds_roles import ACCOUNT_ROLES, FIELD_ROLES, can_view_prices
 from app.services.job_history import display_jobs, editor_fields
+from app.services.pds_job_visibility import visible_jobs
 from datetime import date
 from uuid import UUID
 from typing import Annotated, Literal
@@ -40,7 +41,7 @@ def _admin(request: Request):
 
 def _dispatcher(request: Request):
     _, role = _identity(request)
-    if role not in ('office', 'office_admin'):
+    if not can_view_prices(request, role):
         raise HTTPException(403, 'PDS office access required for scheduling')
 
 
@@ -534,7 +535,7 @@ def my_jobs(request: Request, day: str = '', pending_only: bool = False):
         found[-1]['instructions'] = instruction_lines(job, employee_id)
         found[-1]['tentative'] = bool(job.get('assignment_tentative', True))
     found.sort(key=lambda j: (j['date'],j['visit_sort'], j['job_number']))
-    return {'ok': True, 'jobs': found, 'count': len(found),
+    return {'ok': True, 'jobs': visible_jobs(request, found), 'count': len(found),
             'order_type': 'date_stop_order_time_job_number',
             'note': 'Assignments are tentative and may change; all jobs remain on the shared calendar'}
 

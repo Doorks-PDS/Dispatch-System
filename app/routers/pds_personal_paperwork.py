@@ -1,5 +1,6 @@
 """Dated form and field timecard reminders for PDS staff."""
-from app.services.pds_roles import FIELD_ROLES
+from app.services.pds_roles import FIELD_ROLES, can_view_prices
+from app.services.pds_document_routing import eligible
 import json
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
@@ -128,7 +129,8 @@ def pending(request, user, person, ledger, today, snapshot=None):
 def reminders(request: Request):
     user, person=employee(request)
     path=initialize(request.app.state.data_dir)
-    return {"items":pending(request,user,person,state(path),office_today())}
+    from app.services.pds_job_visibility import visible_jobs
+    return {"items":visible_jobs(request,pending(request,user,person,state(path),office_today()))}
 
 
 class QuoteQuickEdit(BaseModel):
@@ -144,24 +146,25 @@ class QuoteQuickEdit(BaseModel):
     status: str | None = Field(default=None, max_length=80)
 
 
+def _document_office(request):
+    _identity(request)
+    if not can_view_prices(request):
+        raise HTTPException(403, "PDS office access required for document assignments.")
+
+
 @router.post("/jobs/{job_id}/quote")
 def edit_quote(job_id: str, data: QuoteQuickEdit, request: Request):
     from app.routers.pds_scheduling import _people
     from app.services.job_history import editor_fields
-    from app.services.pds_roles import require_job_author
-    _, role = _identity(request)
-    require_job_author(role)
+    _document_office(request)
     changes = {}
-    if data.invoice_employee_id is not None and role not in {"office","office_admin"}:
-        raise HTTPException(403,"Office access required to assign invoice work.")
     roster = _people(request) if data.employee_id or data.invoice_employee_id else []
     def assignee(identifier):
         if not identifier:
             return ""
-        person = next((p for p in roster if p.get("id") == identifier and
-                       p.get("role") in {"office_admin","office","hybrid","lead"}), None)
+        person = next((p for p in eligible(roster) if p.get("id") == identifier), None)
         if not person:
-            raise HTTPException(422,"Choose a current office, lead or hybrid employee.")
+            raise HTTPException(422,"Choose a current office employee.")
         return person["name"] if sum(p["name"].casefold() == person["name"].casefold() for p in roster) == 1 else person["id"]
     if data.employee_id is not None:
         changes["quote_assigned_to"] = assignee(data.employee_id)
@@ -209,9 +212,7 @@ def active_owner(value, people):
 @router.get("/document-review")
 def document_review(request: Request, personal: bool=False):
     from app.services.pds_job_pages import current_snapshot, review_jobs
-    from app.services.pds_roles import require_job_author
-    _, role = _identity(request)
-    require_job_author(role)
+    _document_office(request)
     _, _, groups = current_snapshot(request)
     from app.routers.pds_scheduling import _people
     people = _people(request)
@@ -249,15 +250,15 @@ class DocumentWorkChange(BaseModel):
 
 @router.post("/team/jobs/{job_id}")
 def change_document_work(job_id: str, data: DocumentWorkChange, request: Request):
-    from app.routers.pds_scheduling import _dispatcher, _people
+    from app.routers.pds_scheduling import _people
     from app.services.job_history import editor_fields
-    _dispatcher(request)
+    _document_office(request)
     changes = {}
     if data.employee_id is not None:
         people = _people(request)
-        person = next((p for p in people if p["id"] == data.employee_id), None)
+        person = next((p for p in eligible(people) if p["id"] == data.employee_id), None)
         if not person:
-            raise HTTPException(422, "Choose a current employee.")
+            raise HTTPException(422, "Choose a current office employee.")
         unique_name = sum(p["name"].casefold() == person["name"].casefold() for p in people) == 1
         changes["quote_assigned_to" if data.kind == "estimate" else "invoice_assigned_to"] = person["name"] if unique_name else person["id"]
     if data.status is not None:
@@ -282,8 +283,8 @@ def change_document_work(job_id: str, data: DocumentWorkChange, request: Request
 
 @router.get("/team")
 def team(request: Request):
-    from app.routers.pds_scheduling import _dispatcher, _people
-    _dispatcher(request)
+    from app.routers.pds_scheduling import _people
+    _document_office(request)
     stores = request.app.state
     people = _people(request)
     roster = stores.users_store.list_users() if getattr(stores,"users_store",None) else []
@@ -300,6 +301,8 @@ def team(request: Request):
     for job in jobs:
         by_status[job.get("status")].append(job)
     review = {job["id"]: job["review_documents"] for job in review_jobs(request, by_status)}
+    document_owners = eligible(people)
+    owner_ids = {p["id"] for p in document_owners}
     shared = []
     office = {"estimate": [], "invoice": []}
     for job in jobs:
@@ -310,7 +313,7 @@ def team(request: Request):
                         status=status, owner=assignee or "", address=job.get("address"),
                         description=(job.get("description") or job.get("job_notes") or "")[:240],
                         reference=job.get("estimate_number" if kind == "estimate" else "invoice_number"))
-            if owner_id:
+            if owner_id in owner_ids:
                 tasks[owner_id].append(task)
             else:
                 office[kind].append(task)
@@ -330,7 +333,7 @@ def team(request: Request):
         if items:
             groups.append({"employee_id":f"__office_{kind}_review", "name":f"Office {kind}s to review", "tasks":items})
     return {"date":today.isoformat(),"groups":groups,"shared":shared,
-            "owners":[{"id":p["id"],"name":p["name"]} for p in people], "statuses":work_statuses()}
+            "owners":[{"id":p["id"],"name":p["name"]} for p in document_owners], "statuses":work_statuses()}
 
 
 class LeaveDictation(BaseModel):
@@ -422,6 +425,7 @@ def read_document_routing(request: Request):
     from app.services import pds_document_routing as routing
     from app.services.calendar_store import DOOR_TYPES
     _admin(request)
+    _document_office(request)
     people = routing.eligible(_people(request))
     store = request.app.state.calendar_store
     with file_transaction(store.path):
@@ -436,13 +440,14 @@ def save_document_routing(payload: DocumentRoutingSettings, request: Request):
     from app.services import pds_document_routing as routing
     from app.services.calendar_store import DOOR_TYPES
     _admin(request)
+    _document_office(request)
     people = routing.eligible(_people(request))
     allowed = {p["id"] for p in people}
     targets = set(payload.rotation) | set(payload.specialties.values())
     if payload.invoice_owner:
         targets.add(payload.invoice_owner)
     if targets - allowed or set(payload.specialties) - set(DOOR_TYPES) or len(set(payload.rotation)) != len(payload.rotation):
-        raise HTTPException(422,"Choose a current employee for each assignment.")
+        raise HTTPException(422,"Choose a current office employee for each assignment.")
     store = request.app.state.calendar_store
     with file_transaction(store.path):
         data = store._load()
@@ -456,12 +461,12 @@ def save_document_routing(payload: DocumentRoutingSettings, request: Request):
 
 @router.post("/document-routing/apply")
 def assign_open_documents(request: Request):
-    from app.routers.pds_scheduling import _dispatcher, _people
+    from app.routers.pds_scheduling import _people
     from app.services import pds_document_routing as routing
     from app.services.pds_job_pages import current_snapshot, review_jobs
-    _dispatcher(request)
+    _document_office(request)
     store = request.app.state.calendar_store
-    people = routing.eligible(_people(request))
+    people = _people(request)
     _, _, groups = current_snapshot(request)
     work = {r["id"]:r for r in review_jobs(request, groups)}
     changed = 0

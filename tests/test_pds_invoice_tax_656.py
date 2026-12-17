@@ -48,7 +48,7 @@ def test_estimate_pdf_reads_labeled_percent_and_preserves_conflicts():
     assert len(estimate.printed_tax_rates('Tax Rate 7.75%\nSales Tax: 8.5%'))==2
 
 
-@pytest.mark.parametrize('role',['office_admin','office','lead','tech'])
+@pytest.mark.parametrize('role',['office_admin','office'])
 def test_jobsite_lookup_for_pds_document_editors(monkeypatch,role):
     from types import SimpleNamespace
     from app.routers.addresses import pds_service_tax,ServiceTaxLookup

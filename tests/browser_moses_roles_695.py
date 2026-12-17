@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import expect, sync_playwright
 from browser_moses_office_662 import FIXTURE_SERVER, run_fixture
 
-ROLES = ("tech", "lead", "hybrid", "office", "office_admin")
+ROLES = ("office", "tech", "lead", "hybrid", "office_admin")
 SEED = """
 import os
 os.environ["PDS_OFFICE_REPORT_PIN"]="7294"
@@ -21,12 +21,12 @@ def check(base, chrome, screenshots):
         browser = pw.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
         for role in ROLES:
             field = role in {"tech", "lead", "hybrid"}
-            purchasing = role in {"hybrid", "office", "office_admin"}
+            purchasing = role in {"office", "office_admin"}
             ctx = browser.new_context(viewport={"width":390 if field else 1280, "height":850})
             api = ctx.request
             for route, payload in (("login", {"username":"qa"+role,"password":"localtest-only-662"}), ("login-pin",{"pin":"8341"})):
                 assert api.post(base+"/auth/"+route,data=payload).ok
-            for key, allowed in (("employee-activity",True),("estimates",role!="tech"),("invoices",role!="tech"),
+            for key, allowed in (("employee-activity",True),("estimates",not field),("invoices",not field),
                                  ("orders",purchasing),("payables",not field),("quickbooks",role=="office_admin")):
                 res = api.get(base+"/doorks-assistant/pds/chat-workspaces/"+key)
                 assert res.status == (200 if allowed else 403), (role,key,res.text())
@@ -34,7 +34,7 @@ def check(base, chrome, screenshots):
             assert chat.ok, chat.text()
             answer = chat.json()["answer"]
             assert ("purchase orders" in answer) == purchasing
-            assert ("Open invoices" in answer) == (role!="tech")
+            assert ("Open invoices" in answer) == (not field)
             for path in ("access","employee-activity?month=2026-12"):
                 res = api.get(base+"/pds-office-reports/"+path)
                 assert res.status == (403 if field else 200), (role,path,res.text())
@@ -51,25 +51,26 @@ def check(base, chrome, screenshots):
             job=api.post(base+"/calendar/jobs",data={"kind":"dispatch","customer":role+" fixture","date":"2026-12-07","description":"Entrance repair"})
             assert job.status == (403 if role=="tech" else 200), (role,job.text())
             pricing=api.put(base+"/pricing",data={"trip":175,"fuel":20})
-            assert pricing.status == (403 if field else 200), (role,pricing.text())
+            assert pricing.status == (200 if role=="office_admin" else 403), (role,pricing.text())
             for kind in ("estimate","invoice"):
                 doc=api.post(base+"/documents/"+kind,data={"customer":role+" fixture","work":"Repair entry door","items":[]})
-                assert doc.status == (403 if role=="tech" else 200), (role,kind,doc.text())
+                assert doc.status == (403 if field else 200), (role,kind,doc.text())
                 if doc.ok:
                     number=doc.json()["doc"]["number"]
                     found=api.post(base+"/doorks-assistant/chat",data={"message":"Pull up "+kind+" "+number})
                     assert found.ok and found.json()["document_cards"][0]["title"]==number
             po=api.post(base+"/pds-purchase-orders",data={"data":{"vendor":"Fixture supplier","customer":role+" fixture","status":"Draft"}})
             assert po.status == (200 if purchasing else 403), (role,po.text())
-            if role=="hybrid":
-                item=po.json()
-                assert "payment_status" not in item
-                denied=api.patch(base+"/pds-purchase-orders/"+item["id"], data={"data":{"payment_status":"Paid"}})
-                assert denied.status==403
             if field:
+                visible=api.get(base+"/pds-purchase-orders").json()["items"]
+                assert visible
+                for item in visible:
+                    assert "payment_status" not in item and "total" not in item
+                    denied=api.patch(base+"/pds-purchase-orders/"+item["id"], data={"data":{"payment_status":"Paid"}})
+                    assert denied.status==403
                 res=api.get(base+"/pds-office-reports/my-activity?month="+month)
                 assert res.ok, res.text()
-                assert res.json()["documents"] == (3 if role=="hybrid" else 2 if role=="lead" else 0)
+                assert res.json()["documents"] == 0
                 assert all(row["customer"]==role+" fixture" for row in res.json()["items"])
             ctx.add_init_script("""Object.defineProperty(window,'speechSynthesis',{value:{
                 getVoices:()=>[{name:'English US',lang:'en-US',default:true},{name:'Daniel Enhanced',lang:'en-GB'}],

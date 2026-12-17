@@ -83,11 +83,20 @@ async def assist_form(request: Request, payload: dict, x_api_key: Optional[str] 
         raise HTTPException(502, "Try again when Moses is available.") from exc
 
 
+def _business_document_editor(request, key):
+    # Only the assignment-verified vendor portal sets this internal flag.
+    if getattr(request.state, "portal_moses_authorized", False):
+        return
+    from app.services.pds_roles import can_view_prices
+    role = None if getattr(request.state, "auth_user", None) else request.app.state.require_key(key)
+    if not can_view_prices(request, role):
+        raise HTTPException(403, "Office access required to prepare business documents.")
+
+
 @router.post("/document-assist")
 async def assist_business_document(request: Request, payload: dict, x_api_key: Optional[str] = Header(default=None)):
     """Draft-only document extraction. No persistence or financial transactions."""
-    if not getattr(request.state, "auth_user", None) and not getattr(request.state, "portal_moses_authorized", False):
-        request.app.state.require_key(x_api_key)
+    _business_document_editor(request, x_api_key)
     import os
     import httpx
     transcript = str(payload.get("transcript") or "").strip()
@@ -161,8 +170,7 @@ async def upload_business_document(request: Request, document_type: str = Form(.
                                    file: UploadFile = File(...),
                                    x_api_key: Optional[str] = Header(default=None)):
     """Read a PDF/image as untrusted evidence, then create an unsaved Moses draft."""
-    if not getattr(request.state, "auth_user", None):
-        request.app.state.require_key(x_api_key)
+    _business_document_editor(request, x_api_key)
     if document_type not in ("estimate", "invoice", "purchase_order"):
         raise HTTPException(400, "Unsupported document type")
     from pathlib import Path

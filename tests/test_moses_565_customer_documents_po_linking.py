@@ -2,7 +2,6 @@
 from pathlib import Path
 from types import SimpleNamespace
 import json
-import os
 import pytest
 from fastapi import HTTPException
 from app.routers import pds_purchase_orders as po
@@ -112,10 +111,18 @@ def test_po_status_and_sender_remain_authorized():
     assert "po.job_id||''" in js
     assert 'MOSES_PO_SEND_ENABLED' in (ROOT/'app/services/moses_po_delivery.py').read_text()
 
-def test_pds_document_preview_exposes_send_switch(monkeypatch):
-    monkeypatch.delenv('MOSES_PDS_DOCUMENT_SEND_ENABLED',raising=False)
-    monkeypatch.setattr(mail,'_snapshot',lambda *_:{'number':'RE00097','kind':'estimate','pdf_sha256':'xyz'})
-    request=object()
-    assert mail.preview(request,'estimate','RE00097')['send_enabled'] is False
-    monkeypatch.setenv('MOSES_PDS_DOCUMENT_SEND_ENABLED','true')
-    assert mail.preview(request,'estimate','RE00097')['send_enabled'] is True
+@pytest.mark.parametrize('setting,enabled', [(None, False), ('false', False), ('true', True)])
+def test_pds_document_preview_exposes_send_switch(tmp_path, monkeypatch, setting, enabled):
+    from test_moses_569_technician_review import context, mail_identity
+    request, job, record = context(tmp_path, role='office_admin')
+    monkeypatch.setattr(mail, 'identity', mail_identity)
+    if setting is None:
+        monkeypatch.delenv('MOSES_PDS_DOCUMENT_SEND_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('MOSES_PDS_DOCUMENT_SEND_ENABLED', setting)
+    preview = mail.preview(request, 'estimate', record['number'])
+    assert preview['send_enabled'] is enabled
+    assert preview['attachment_verified'] and preview['content_fingerprint']
+    assert preview['approval_required'] and not preview['sent']
+    assert job['status'] == 'Quote'
+    assert not (tmp_path / 'moses_pds_document_delivery_actions.json').exists()

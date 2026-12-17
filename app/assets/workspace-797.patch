@@ -1,0 +1,328 @@
+diff --git a/static/app.js b/static/app.js
+index base..release 100644
+--- a/static/app.js
++++ b/static/app.js
+@@ -383,0 +384 @@
++      if(activePlatform==='pds' && !pdsDocumentOffice() && ['estimate_draft','estimate_to_invoice','purchase_order','catalog_part','supplier_bill'].includes(kind))return;
+@@ -474 +475 @@
+-      if(document.body.dataset.platform!=='pds'||proposal?.kind!=='pds_document_email'||
++      if(!pdsDocumentOffice()||proposal?.kind!=='pds_document_email'||
+@@ -525,0 +527 @@
++      if(invoiceWorkspace==='pds' && !pdsDocumentOffice() && (isInvoice || isPO))return;
+@@ -561 +563 @@
+-      if(workspace==='pds'){
++      if(pdsDocumentOffice()){
+@@ -618,0 +621 @@
++          if(workspace==='pds' && !pdsDocumentOffice() && section===drafts)continue;
+@@ -686 +689 @@
+-        if(row.can_prepare_estimate && row.id && mosesWorkspace==='pds'){
++        if(row.can_prepare_estimate && row.id && pdsDocumentOffice()){
+@@ -746,0 +750 @@
++        if(!pdsDocumentOffice())return;
+@@ -972 +976 @@
+-        if((r.standalone_estimate || r.standalone_invoice) && workspace==='pds'){
++        if((r.standalone_estimate || r.standalone_invoice) && pdsDocumentOffice()){
+@@ -996 +1000 @@
+-        if (r.document_cards) window.PdsMosesCards.documents(reply,r.document_cards);
++        if (r.document_cards && (workspace!=='pds'||pdsDocumentOffice())) window.PdsMosesCards.documents(reply,r.document_cards);
+@@ -1055 +1059 @@
+-        for(const draft of r.document_drafts||[])window.MosesOffice613?.appendDraftCard(history,draft);
++        if(workspace!=='pds' || pdsDocumentOffice())for(const draft of r.document_drafts||[])window.MosesOffice613?.appendDraftCard(history,draft);
+@@ -1063,0 +1068 @@
++          if(workspace==='pds' && !pdsDocumentOffice() && ['billing_settings','history_estimate','personal_draft_board','billing_board','new_part','estimates','invoices','orders','purchase_orders'].includes(n.target))continue;
+@@ -1161 +1166 @@
+-      draftsButton.hidden=document.body.dataset.platform!=='pds';fieldGuide.hidden=draftsButton.hidden;improveBin.hidden=draftsButton.hidden||currentUser?.role!=='office_admin';
++      draftsButton.hidden=!pdsDocumentOffice();fieldGuide.hidden=document.body.dataset.platform!=='pds';improveBin.hidden=fieldGuide.hidden||currentUser?.role!=='office_admin';
+@@ -5212,0 +5218 @@
++        if (!pdsDocumentOffice()) return;
+@@ -5703,0 +5710 @@
++    if(activePlatform==='pds' && !pdsDocumentOffice() && params.type!=='signoff') return [];
+@@ -6065,0 +6073,8 @@
++  function canReceivePdsOrders() {
++    return pdsDocumentOffice() || (activePlatform === 'pds' && currentUser?.accountRole === 'hybrid');
++  }
++
++  function pdsDocumentOffice() {
++    return activePlatform === 'pds' && ['office','office_admin'].includes(currentUser?.role);
++  }
++
+@@ -6067 +6082 @@
+-    return isOfficeUser() || (platform === 'pds' && currentUser?.accountRole === 'hybrid');
++    return platform === 'pds' ? pdsDocumentOffice() : isOfficeUser();
+@@ -6074 +6089 @@
+-    if (role === "lead") return { calendar: true, forms: true, jobFlow: true, office: true, chat: false, notifications: true, atlas: false, moses: true, payroll: false, employees: false, dataCenter: true, customers: true, estimates: true, parts: true, saddleback: false, dataUpload: false };
++    if (role === "lead") return { calendar: true, forms: true, jobFlow: true, office: true, chat: false, notifications: true, atlas: false, moses: true, payroll: false, employees: false, dataCenter: true, customers: true, estimates: false, parts: true, saddleback: false, dataUpload: false };
+@@ -6102 +6117 @@
+-    setVisible(navEstimateInvoice, !!role && perms.estimates);
++    setVisible(navEstimateInvoice, !!role && (perms.estimates || (activePlatform === "pds" && perms.customers)));
+@@ -6108 +6123 @@
+-    setVisible(navPricingSettings, !!role && perms.estimates);
++    setVisible(navPricingSettings, !!role && perms.estimates && (activePlatform !== "pds" || pdsDocumentOffice()));
+@@ -7610,0 +7626 @@
++    if (!pdsDocumentOffice()) return [];
+@@ -7881,0 +7898 @@
++    if(activePlatform==='pds' && !pdsDocumentOffice())return null;
+@@ -7885,0 +7903,59 @@
++  // Use only the server's field projection. Do not fetch full document records,
++  // pricing, attachment URLs or email history to render this section.
++  function renderFieldDocumentScope(job) {
++    const group = document.createElement('section');
++    group.className = 'pds-office-group pds-field-document-scope';
++    const heading = document.createElement('h3');
++    heading.textContent = 'Scope & quantities';
++    const status = document.createElement('p');
++    status.className = 'hint';
++    status.setAttribute('role', 'status');
++    status.textContent = 'Loading job scope…';
++    group.append(heading, status);
++    if (!job.id) { group.hidden = true; return group; }
++    const names = new Map([['estimate','Estimate'],['invoice','Invoice'],['purchase_order','Purchase order']]);
++    const identity = window.MosesOffice613?.scopeToken();
++    fetchJSON('/documents/job-scope/' + encodeURIComponent(job.id)).then(data => {
++      if (!group.isConnected || activePlatform !== 'pds' || identity !== window.MosesOffice613?.scopeToken()) return;
++      const rows = data.items.filter(row => names.has(row.type));
++      if (!rows.length) { status.textContent = 'No linked documents.'; return; }
++      status.remove();
++      for (const row of rows) {
++        const panel = document.createElement('details');
++        panel.className = 'jobrow';
++        panel.open = rows.length === 1;
++        const title = document.createElement('summary');
++        title.className = 'jobrow-name';
++        title.textContent = [names.get(row.type), row.number].filter(Boolean).join(' ');
++        panel.append(title);
++        if (row.scope) {
++          const scope = document.createElement('p');
++          scope.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere';
++          scope.textContent = row.scope;
++          panel.append(scope);
++        }
++        if (row.items?.length) {
++          const list = document.createElement('ul');
++          list.style.cssText = 'list-style:none;padding:0;margin:8px 0 0';
++          for (const line of row.items) {
++            const item = document.createElement('li');
++            item.style.cssText = 'display:flex;gap:12px;padding:6px 0;border-top:1px solid #e5e7eb;overflow-wrap:anywhere';
++            const count = document.createElement('strong');
++            count.style.minWidth = '4em';
++            count.textContent = 'Qty ' + (line.quantity ?? '—');
++            item.append(count, document.createTextNode(line.description || 'Item'));
++            list.append(item);
++          }
++          panel.append(list);
++        } else if (!row.scope) {
++          const hint = document.createElement('p');
++          hint.className = 'hint';
++          hint.textContent = 'Ask the office for the scope of work.';
++          panel.append(hint);
++        }
++        group.append(panel);
++      }
++    }).catch(() => { status.textContent = 'Could not load the job scope. Reopen the ticket to try again.'; });
++    return group;
++  }
++
+@@ -7886,0 +7963 @@
++    if (activePlatform === 'pds' && !pdsDocumentOffice()) return renderFieldDocumentScope(job);
+@@ -8247,0 +8325 @@
++    if (activePlatform === 'pds' && !pdsDocumentOffice()) return;
+@@ -8338 +8416 @@
+-    if(activePlatform==='pds'&&['office_admin','office','lead'].includes(currentUser?.role))
++    if(pdsDocumentOffice())
+@@ -8347 +8425 @@
+-    if(activePlatform!=='pds')return;
++    if(!pdsDocumentOffice())return;
+@@ -8366 +8444 @@
+-    if(activePlatform!=='pds'||!['office','office_admin','lead','hybrid'].includes(currentUser?.role))return;
++    if(!pdsDocumentOffice())return;
+@@ -8373 +8451 @@
+-    if(activePlatform!=='pds')return;
++    if(!pdsDocumentOffice())return;
+@@ -8389 +8467 @@
+-    if(activePlatform!=='pds')return;
++    if(!pdsDocumentOffice())return;
+@@ -8397 +8475 @@
+-    if(activePlatform!=='pds')return;
++    if(!pdsDocumentOffice())return;
+@@ -8402 +8480 @@
+-    if(activePlatform!=='pds')return;
++    if(!pdsDocumentOffice())return;
+@@ -8421 +8499 @@
+-    if(activePlatform!=='pds'||!['office_admin','office','lead'].includes(currentUser?.role))return;
++    if(!pdsDocumentOffice())return;
+@@ -8505 +8583 @@
+-    if(activePlatform!=='pds'||!['office_admin','office','lead'].includes(currentUser?.role))return;
++    if(!pdsDocumentOffice())return;
+@@ -8517 +8595 @@
+-    if (activePlatform !== 'pds' || !['office_admin','office','lead'].includes(currentUser?.role)) return;
++    if(!pdsDocumentOffice())return;
+@@ -8683 +8761 @@
+-    if(currentTicket && (billingOffice || currentUser?.role==='lead')){
++    if(currentTicket && billingOffice){
+@@ -9068 +9146 @@
+-    if (shouldShowEstimate(job)) {
++    if (billingOffice && shouldShowEstimate(job)) {
+@@ -9076 +9154 @@
+-    if (shouldShowInvoice(job) && ['tech','lead','office','office_admin','admin'].includes(String(currentUser?.role||''))) {
++    if (billingOffice && shouldShowInvoice(job)) {
+@@ -9103 +9181 @@
+-      alternateUpload.title='Attach an existing estimate, invoice, purchase order, receipt, or packing slip';
++      alternateUpload.title=billingOffice?'Attach an existing estimate, invoice, purchase order, receipt, or packing slip':'Attach a receipt or packing slip';
+@@ -9115,0 +9194 @@
++          if(!billingOffice && type!=='Receipt' && type!=='Packing Slip')continue;
+@@ -9149 +9228 @@
+-    if (job.kind !== "sales_lead" && ["Quote", "Complete/Quote"].includes(String(job.status || ""))) {
++    if (billingOffice && job.kind !== "sales_lead" && ["Quote", "Complete/Quote"].includes(String(job.status || ""))) {
+@@ -9352 +9431,4 @@
+-     if (job.kind === "dispatch" && window.PDSOfficeTickets) window.PDSOfficeTickets.jobReceipts(card,job);
++     if (job.kind === "dispatch" && window.PDSOfficeTickets) {
++       if (billingOffice) window.PDSOfficeTickets.jobReceipts(card,job);
++       else header.after(...(job.shipments||[]).map(s=>window.PDSOfficeTickets.shipmentCard(s,'pds-job-shipment')));
++     }
+@@ -9514 +9596,4 @@
+-      apiListEmployees().then(people=>{for(const p of people)if(p.name)owners.append(new Option(p.name));}).catch(()=>{});
++      const editBilling = activePlatform!=='pds' || pdsDocumentOffice();
++      if(editBilling)apiListEmployees().then(people=>{
++        for(const p of people)if(p.name && (activePlatform!=='pds' || ['office','office_admin'].includes(p.role)))owners.append(new Option(p.name));
++      }).catch(()=>{});
+@@ -9531,0 +9617,6 @@
++      }
++
++      if(editBilling)rowQuote.querySelector('#ej_quote_assigned').setAttribute('list',owners.id);
++      else {
++        row3.querySelector('#ej_est').parentElement.remove();
++        row4.querySelector('#ej_inv').parentElement.remove();
+@@ -9642 +9733 @@
+-      card.appendChild(rowQuote);
++      if(editBilling)card.appendChild(rowQuote);
+@@ -9675,2 +9765,0 @@
+-            estimate_number: row3.querySelector("#ej_est").value.trim(),
+-            invoice_number: row4.querySelector("#ej_inv").value.trim(),
+@@ -9680,3 +9769,7 @@
+-            invoice_assigned_to: invoiceAssignee.value.trim(),
+-            quote_assigned_to: rowQuote.querySelector("#ej_quote_assigned").value.trim(),
+-            sent_quote_number: rowQuote.querySelector("#ej_sent_quote").value.trim(),
++            ...(editBilling ? {
++              estimate_number: row3.querySelector("#ej_est").value.trim(),
++              invoice_number: row4.querySelector("#ej_inv").value.trim(),
++              invoice_assigned_to: invoiceAssignee.value.trim(),
++              quote_assigned_to: rowQuote.querySelector("#ej_quote_assigned").value.trim(),
++              sent_quote_number: rowQuote.querySelector("#ej_sent_quote").value.trim(),
++            } : {}),
+@@ -10224 +10317 @@
+-        const allowed = activePlatform === 'pds' && currentUser?.role === 'tech' ? [] : pdsCompletionDocumentActions(stSel?.value || job.status, isSalesLead);
++        const allowed = activePlatform === 'pds' && !pdsDocumentOffice() ? [] : pdsCompletionDocumentActions(stSel?.value || job.status, isSalesLead);
+@@ -10234 +10327 @@
+-        if(savingForm || !pdsCompletionDocumentActions(stSel?.value || job.status, isSalesLead).includes(type)) return;
++        if((activePlatform==="pds" && !pdsDocumentOffice()) || savingForm || !pdsCompletionDocumentActions(stSel?.value || job.status, isSalesLead).includes(type)) return;
+@@ -10420 +10513 @@
+-            const allowed = activePlatform === 'pds' && currentUser?.role === 'tech' ? [] : pdsCompletionDocumentActions(payload.status_update || updatedJob.status, isSalesLead);
++            const allowed = activePlatform === 'pds' && !pdsDocumentOffice() ? [] : pdsCompletionDocumentActions(payload.status_update || updatedJob.status, isSalesLead);
+@@ -11760 +11853 @@
+-    if(isOfficeUser() || ['lead','hybrid'].includes(currentUser.role)) {
++    if(pdsDocumentOffice()) {
+@@ -12186 +12279 @@
+-    if (document.body.dataset.platform !== 'pds') return;
++    if (!pdsDocumentOffice()) return;
+@@ -12223,0 +12317 @@
++    if(!pdsDocumentOffice())return;
+@@ -12241,0 +12336 @@
++    if(!pdsDocumentOffice())return;
+@@ -12348 +12443 @@
+-    if(activePlatform!=='pds'||!['office_admin','office','lead','hybrid'].includes(String(currentUser?.role||'')))return;
++    if(!pdsDocumentOffice())return;
+@@ -13088 +13183 @@
+-        if (['Quote','To Be Quoted','Complete/Quote'].includes(j.status) && ['office','office_admin','lead'].includes(currentUser?.role)) {
++        if (['Quote','To Be Quoted','Complete/Quote'].includes(j.status) && pdsDocumentOffice()) {
+@@ -13117 +13212 @@
+-                const people=(await estimatorRequest).filter(p=>['office','office_admin','lead','hybrid'].includes(p.role));
++                const people=(await estimatorRequest).filter(p=>['office','office_admin'].includes(p.role));
+@@ -13189 +13284 @@
+-    if(activePlatform==='pds'&&['office_admin','office','lead'].includes(String(currentUser?.role||''))) {
++    if(pdsDocumentOffice()) {
+@@ -13455,0 +13551 @@
++    const fieldCatalog=activePlatform==='pds' && !pdsDocumentOffice();
+@@ -13475,0 +13572,6 @@
++    if(fieldCatalog){
++      card.querySelector('.hint').textContent='Browse parts, check stock and open technical documents.';
++      card.querySelector('#pds_parts_import').remove();
++      controls.querySelector('#parts_add').hidden=true;
++      controls.querySelector('#parts_add').style.display='none';
++    }
+@@ -13493 +13595 @@
+-      host:list,searchInput:controls.querySelector('#parts_search'),
++      host:list,readOnly:fieldCatalog,searchInput:controls.querySelector('#parts_search'),
+@@ -13515,0 +13618 @@
++      if(fieldCatalog)return;
+@@ -13681,0 +13785 @@
++      if(fieldCatalog){list.textContent='Parts search unavailable. Try the Technical Library.';return;}
+@@ -13803 +13907 @@
+-    if(activePlatform==='pds' && ['lead','office','office_admin'].includes(String(currentUser?.role||''))){root.appendChild(supplierQuotes);renderQuotes();}
++    if(pdsDocumentOffice()){root.appendChild(supplierQuotes);renderQuotes();}
+@@ -15961 +16065 @@
+-        if(result.item?.id){const link=document.createElement('a');link.textContent='View just-uploaded document';link.href='/receipts/'+encodeURIComponent(result.item.id)+'/file';link.target='_blank';link.rel='noopener';history.append(link);}
++        if(pdsDocumentOffice() && result.item?.id){const link=document.createElement('a');link.textContent='View just-uploaded document';link.href='/receipts/'+encodeURIComponent(result.item.id)+'/file';link.target='_blank';link.rel='noopener';history.append(link);}
+@@ -17074 +17178 @@
+-        ["office_admin", "office", "lead"].includes(String(currentUser?.role || ""));
++        pdsDocumentOffice();
+@@ -17086,2 +17190,2 @@
+-      if (activePlatform !== "pds" || !["office_admin", "office", "lead"].includes(String(currentUser?.role || ""))) {
+-        loading.textContent = "PDS office or lead access is required to view document activity.";
++      if (!pdsDocumentOffice()) {
++        loading.textContent = 'PDS office access is required to view document activity.';
+@@ -18611,0 +18716 @@
++    if(activePlatform==='pds' && !pdsDocumentOffice())return;
+@@ -19048,2 +19153,2 @@
+-    if(activePlatform==='pds' && currentUser?.role==='tech' && !job?.__docEdit){
+-      showDoorksToast('A lead or the office can prepare the document from your field form.');return;
++    if(activePlatform==='pds' && !pdsDocumentOffice()){
++      showDoorksToast('The office can prepare the document from your field form.');return;
+@@ -20471 +20576 @@
+-    if(activePlatform==="pds" && currentUser?.role==="tech"){showDoorksToast("A lead or the office can prepare the document from your field form.");return;}
++    if(activePlatform==="pds" && !pdsDocumentOffice()){showDoorksToast("The office can prepare the document from your field form.");return;}
+@@ -21296,0 +21402 @@
++    if(activePlatform==='pds' && !pdsDocumentOffice() && !accessForRole(currentUser?.role).customers)return;
+@@ -21337 +21443 @@
+-    businessGroup('Estimates, invoices & orders',[
++    if(pdsDocumentOffice())businessGroup('Estimates, invoices & orders',[
+@@ -21341,2 +21447 @@
+-      ...(activePlatform==='pds' && ['office','office_admin','lead'].includes(currentUser?.role)?[
+-        {icon:'▤',label:'Draft Board',description:'Review saved and set-aside estimates and invoices.',open:()=>openPdsJobFlowWorkQueue({drafts:true})}]:[]),
++      {icon:'▤',label:'Draft Board',description:'Review saved and set-aside estimates and invoices.',open:()=>openPdsJobFlowWorkQueue({drafts:true})},
+@@ -21349,0 +21455 @@
++      ...(canReceivePdsOrders() && !pdsDocumentOffice()?[{icon:'📦',label:'Receive deliveries',description:'Check quantities and record delivered parts.',open:()=>renderPoReceiving('pds',()=>renderEstimatePage())}]:[]),
+@@ -21352 +21458 @@
+-      {icon:'🧰',label:'Parts List',description:'Search parts, prices and preferred suppliers.',open:()=>renderPartsListView()},
++      {icon:'🧰',label:'Parts List',description:pdsDocumentOffice()?'Search parts, prices and preferred suppliers.':'Search parts, stock and technical documents.',open:()=>renderPartsListView()},
+@@ -21354 +21460 @@
+-      {icon:'📎',label:'Document Library & AI Upload',description:'Find documents or upload one for review.',open:()=>renderDocumentVault('pds','',()=>renderEstimatePage(),'business')}
++      ...(pdsDocumentOffice()?[{icon:'📎',label:'Document Library & AI Upload',description:'Find documents or upload one for review.',open:()=>renderDocumentVault('pds','',()=>renderEstimatePage(),'business')}]:[])
+@@ -21478,0 +21585 @@
++      if(!pdsDocumentOffice())return;
+@@ -21495,0 +21603 @@
++    if(platform==='pds' && !pdsDocumentOffice())return;
+@@ -21598,0 +21707 @@
++    if(platform==='pds' && !canReceivePdsOrders())return;
+@@ -21635,0 +21745 @@
++      el('receiveInventoryTab').parentElement.hidden=true;
+@@ -21694,0 +21805 @@
++            if(platform==='pds' && !pdsDocumentOffice())wrap.remove();
+@@ -21729 +21840 @@
+-        if(event.slip_id){const a=document.createElement('a');a.textContent='View packing slip';a.href='/receipts/'+encodeURIComponent(event.slip_id)+'/file?inline=1';a.target='_blank';details.append(a);}
++        if(event.slip_id && (platform!=='pds' || pdsDocumentOffice())){const a=document.createElement('a');a.textContent='View packing slip';a.href='/receipts/'+encodeURIComponent(event.slip_id)+'/file?inline=1';a.target='_blank';details.append(a);}
+@@ -21835,0 +21947 @@
++    if(platform==='pds' && !pdsDocumentOffice())return;
+@@ -22431,0 +22544 @@
++    if(activePlatform==='pds' && !pdsDocumentOffice())return;
+@@ -23068 +23181 @@
+-        if(safeImage(item.product_url)&&item.product_url.startsWith('https://')){const a=document.createElement('a');a.href=item.product_url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Product link';info.append(a);}
++        if(officeVanAccess && safeImage(item.product_url)&&item.product_url.startsWith('https://')){const a=document.createElement('a');a.href=item.product_url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Product link';info.append(a);}
+@@ -24989 +25102,7 @@
+-    const me = await apiAuthMe().catch(() => ({ logged_in: false, user: null }));
++    // A cached session may resolve before the deferred workspace controls
++    // are installed. Start the lookup immediately but apply it after setup.
++    const staffSession = apiAuthMe().catch(() => ({ logged_in: false, user: null }));
++    if (document.readyState === 'loading') {
++      await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}));
++    }
++    const me = await staffSession;

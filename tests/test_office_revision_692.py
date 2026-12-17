@@ -55,13 +55,17 @@ def test_document_assignment_and_stale_status(office):
     from test_pds_document_followup_721 import accept_handoff
     accept_handoff(store, job["id"], "invoice")
     command = work.DocumentWorkChange(kind="estimate", previous_owner="", previous_status="Quote", employee_id="alfredo")
+    with pytest.raises(HTTPException) as error:
+        work.change_document_work(job["id"], command, req)
+    assert error.value.status_code == 422
+    command = command.model_copy(update={"employee_id":"j"})
     assert work.change_document_work(job["id"], command, req)["ok"]
     current = store.get_job(job["id"])
-    assert dict(work.document_work(current)) == {"estimate":"Alfredo Lemus"}
+    assert dict(work.document_work(current)) == {"estimate":"Jason Office"}
     with pytest.raises(HTTPException) as error:
         work.change_document_work(job["id"], command, req)
     assert error.value.status_code == 409
-    status = work.DocumentWorkChange(kind="estimate", previous_owner="Alfredo Lemus", previous_status="Quote",status="Done")
+    status = work.DocumentWorkChange(kind="estimate", previous_owner="Jason Office", previous_status="Quote",status="Done")
     work.change_document_work(job["id"], status, req)
     assert not dict(work.document_work(store.get_job(job["id"])))
     req.state.auth_role="tech"

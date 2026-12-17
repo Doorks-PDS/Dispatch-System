@@ -11,6 +11,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal, Optional
 
+from app.services.pds_roles import can_view_prices
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from app.services import pds_payroll
@@ -22,8 +23,7 @@ class PinInput(BaseModel):
 
 def _office(request: Request) -> str:
     account = getattr(request.state, "auth_user", None)
-    role = getattr(request.state, "auth_role", None)
-    if not isinstance(account, dict) or role not in ("office", "office_admin"):
+    if not isinstance(account, dict) or not can_view_prices(request):
         raise HTTPException(403, "Office access required")
     if request.session.get("active_platform", "pds") not in (None, "pds"):
         raise HTTPException(403, "PDS workspace required")

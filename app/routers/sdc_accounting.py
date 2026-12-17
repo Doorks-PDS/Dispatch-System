@@ -51,7 +51,7 @@ from app.services import sdc_mail_intake as inbox
 class MailReview(BaseModel):
     version: int = Field(ge=1)
     action: Literal['save','file','complete','link_existing']
-    kind: Literal['Supplier bill','Expense receipt','Statement','Inquiry']
+    kind: Literal['Supplier bill','Expense receipt','Statement','Inquiry','Payment notice']
     vendor: str = Field('',max_length=300)
     date: str = Field('',max_length=20)
     due_date: str = Field('',max_length=20)

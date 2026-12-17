@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.services.pds_roles import ACCOUNT_ROLES
+from app.services.pds_roles import ACCOUNT_ROLES, can_view_prices
 from typing import Literal, Optional
 from app.routers.pds_office_reports import PayrollSetting, payroll_setting
 
@@ -23,7 +23,7 @@ def _require(request: Request, x_api_key: Optional[str]):
 
 def _require_directory_editor(request, key):
     role = _require(request, key)
-    if role not in {"office", "office_admin"}:
+    if role not in {"office", "office_admin"} or not can_view_prices(request, role):
         raise HTTPException(403, "Office access is required to manage employee profiles.")
 
 
@@ -91,7 +91,7 @@ def staff_email_update(request: Request, employee_id: str, payload: StaffEmailUp
 
 @router.get("")
 def list_employees(request: Request, x_api_key: Optional[str] = Header(default=None), active_accounts: bool = False):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
     items = list(_store(request).list())
     users_store = getattr(request.app.state, "users_store", None)
     user_by_name = {}
@@ -159,6 +159,12 @@ def list_employees(request: Request, x_api_key: Optional[str] = Header(default=N
         by_id = {str(row.get("id")): row for row in merged}
         merged = [{**by_id.get(person["id"], {}), **person, "active": True, "login_active": True}
                   for person in _people(request) if person.get("login_user_id")]
+    if not can_view_prices(request, role):
+        # Legacy imports can contain pay rates or other private payroll fields.
+        fields = {"id", "name", "role", "phone", "email", "address", "login_user_id",
+                  "login_username", "login_active", "status", "active"}
+        merged = [{key: value for key, value in item.items()
+                   if key in fields and isinstance(value, (str, bool, int))} for item in merged]
     merged.sort(key=lambda x: str((x.get("name") or "")).lower())
     return {"ok": True, "items": merged}
 

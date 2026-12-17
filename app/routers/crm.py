@@ -4,6 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
+from app.services.directory_history import visible_row
 
 router = APIRouter(prefix="/crm", tags=["crm"])
 
@@ -55,7 +56,7 @@ def _pds_intake(request, x_api_key):
 def intake_customer(request: Request, payload: CustomerCreate, x_api_key: Optional[str] = Header(default=None)):
     store = _pds_intake(request, x_api_key)
     try:
-        return {"item": store.intake_customer(payload.model_dump())}
+        return {"item": visible_row(request, store.intake_customer(payload.model_dump()))}
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -67,35 +68,36 @@ def intake_contact(request: Request, payload: ContactCreate, x_api_key: Optional
         raise HTTPException(422, "Enter a contact name.")
     try:
         customer = store.intake_customer({"company_name": payload.company_name}, payload.customer_id)
-        return {"item": store.intake_contact(customer, payload.model_dump(), adding=True), "customer": customer}
+        contact = store.intake_contact(customer, payload.model_dump(), adding=True)
+        return {"item": visible_row(request, contact), "customer": visible_row(request, customer)}
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/customers")
 def list_customers(request: Request, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
-    return {"ok": True, "items": _store(request).list_customers()}
+    role = _require(request, x_api_key)
+    return {"ok": True, "items": [visible_row(request, item, role) for item in _store(request).list_customers()]}
 
 
 @router.post("/customers")
 def create_customer(request: Request, payload: CustomerCreate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
     try:
         item = _store(request).create_customer(payload.dict())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"ok": True, "item": item}
+    return {"ok": True, "item": visible_row(request, item, role)}
 
 
 @router.put("/customers/{item_id}")
 def update_customer(request: Request, item_id: str, payload: CustomerCreate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
     try:
         item = _store(request).update_customer(item_id, payload.model_dump(exclude_unset=True))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    return {"ok": True, "item": item}
+    return {"ok": True, "item": visible_row(request, item, role)}
 
 
 @router.get("/contacts")
@@ -105,33 +107,34 @@ def list_contacts(
     customer_id: Optional[str] = None,
     x_api_key: Optional[str] = Header(default=None)
 ):
-    _require(request, x_api_key)
-    return {"ok": True, "items": _store(request).list_contacts(company_name=company_name, customer_id=customer_id)}
+    role = _require(request, x_api_key)
+    items = _store(request).list_contacts(company_name=company_name, customer_id=customer_id)
+    return {"ok": True, "items": [visible_row(request, item, role) for item in items]}
 
 
 @router.post("/contacts")
 def create_contact(request: Request, payload: ContactCreate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
     try:
         item = _store(request).create_contact(payload.dict())
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"ok": True, "item": item}
+    return {"ok": True, "item": visible_row(request, item, role)}
 
 
 @router.put("/contacts/{item_id}")
 def update_contact(request: Request, item_id: str, payload: ContactCreate, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
     try:
         item = _store(request).update_contact(item_id, payload.dict())
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    return {"ok": True, "item": item}
+    return {"ok": True, "item": visible_row(request, item, role)}
 
 
 @router.get("/customers/{customer_id}/locations")
 def customer_locations(customer_id: str, request: Request, x_api_key: Optional[str] = Header(default=None)):
-    _require(request, x_api_key)
+    role = _require(request, x_api_key)
     customers = _store(request).list_customers()
     customer = next((row for row in customers if row["id"] == customer_id), None)
     if customer is None:
@@ -140,7 +143,7 @@ def customer_locations(customer_id: str, request: Request, x_api_key: Optional[s
     rows = request.app.state.address_store.saved_for_customer(customer_id, company)
     if sum(row["company_name"].strip().casefold() == company.strip().casefold() for row in customers) != 1:
         rows = [row for row in rows if row.get("customer_id") == customer_id]
-    return {"items": rows}
+    return {"items": [visible_row(request, item, role) for item in rows]}
 
 
 from app.services import customer_delivery

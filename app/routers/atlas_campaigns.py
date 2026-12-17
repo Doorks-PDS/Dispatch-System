@@ -20,7 +20,10 @@ class Schedule(BaseModel):
 
 
 class Brief(Schedule):
-    query: str = Field(min_length=4,max_length=450)
+    query: str = Field('',max_length=450)
+    industry: str = Field('',max_length=100)
+    area: str = Field('',max_length=140)
+    companies: str = Field('',max_length=240)
 
 
 class Draft(BaseModel):
@@ -154,7 +157,8 @@ def add_subscriber(segment:UUID, data:Subscriber, request:Request):
 
 @router.post('/briefs')
 def create_brief(request:Request, data:Brief):
-    return dict(id=research.save_brief(request.app.state.data_dir,data.query,data.cadence))
+    return dict(id=research.save_brief(request.app.state.data_dir,data.query,data.cadence,
+                industry=data.industry,area=data.area,companies=data.companies))
 
 
 @router.put('/briefs/{ident}/schedule')
@@ -209,7 +213,9 @@ def chat(request,text):
         named = re.fullmatch(lead+r"(?:research|look up|find info(?:rmation)? (?:on|about)) (.{3,300}?) for (?:our |an? |the )?(?:door service |software |integration |email )?(?:campaign|outreach|demo)",text,re.I)
     if not write:
         write = re.fullmatch(lead+r"(?:help me |let[’']s )?(?:put together|draft|write|build|create) (?:an? |our |my )?(?:marketing |advertising )?(?:email|campaign) (?:to|targeting|promoting|for|about) (.{3,350})",text,re.I)
-    if not (match or report or named or write or re.search(r'\b(?:advertising center|email campaigns?|campaign research reports?)\b',text,re.I)):
+    if not named and not re.search(r'\b(?:my|our|saved|existing|current|on file)\b',text,re.I):
+        named = re.fullmatch(lead+r"(?:research|find|look for|look up) (.{2,160}?(?:companies|contractors|installers|businesses|shops|firms|providers|agencies|offices) (?:in|near|around|serving|across) .{2,140})",text,re.I)
+    if not (match or report or named or write or re.search(r'\b(?:advertising center|marketing (?:hub|center)|email campaigns?|campaign research reports?)\b',text,re.I)):
         return None
     _atlas_marketing_guard(request)
     directory = request.app.state.data_dir
@@ -238,6 +244,6 @@ def chat(request,text):
             answer = 'Which offer should I feature — door service software, business integrations, custom software, courses, or on-site training?'
     else:
         board = campaigns.summary(directory)
-        answer = f"{sum(r['state']=='Draft' for r in board['drafts'])} campaign drafts and {len(board['reports'])} recent research reports. Open Email campaigns to review them."
+        answer = f"{sum(r['state']=='Draft' for r in board['drafts'])} campaign drafts and {len(board['reports'])} recent research reports. Open the Marketing Hub to review them."
     return dict(workspace='sdc',answer=answer,read_only=not bool(match or report or named or write),matches=[],
-                navigation=[dict(target='atlas_inbox',kind=target,label='Open Email campaigns')])
+                navigation=[dict(target='atlas_inbox',kind=target,label='Open Marketing Hub')])

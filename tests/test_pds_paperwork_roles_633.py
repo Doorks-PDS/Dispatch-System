@@ -152,10 +152,28 @@ def test_purchase_role_boundaries(office, role):
     req.state.auth_user["role"] = role
     req.state.auth_role = effective_role(role)
     data = po.POInput(data={"vendor": "Supplier", "status": "Draft", "quantity": "2"})
-    if role in {"tech", "lead"}:
+    if role in {"tech", "lead", "hybrid"}:
         with pytest.raises(HTTPException) as denial:
             po.create_order(data, req)
         assert denial.value.status_code == 403
+        if role == "hybrid":
+            from copy import copy
+            admin = copy(req)
+            admin.state = copy(req.state)
+            admin.state.auth_user = {"id":"qa-office", "role":"office", "name":"Office User"}
+            admin.state.auth_role = "office"
+            rid = po.create_order(data, admin)["id"]
+            for changes in ({"payment_status":"Paid"}, {"status":"Billed"}, {"status":"Ordered"}):
+                with pytest.raises(HTTPException) as denial:
+                    po.update_order(rid,po.POInput(data=changes),req)
+                assert denial.value.status_code == 403
+            with pytest.raises(HTTPException) as deletion:
+                po.delete_purchase_order("pds", rid, req)
+            assert deletion.value.status_code == 403
+            po.update_order(rid,po.POInput(data={"status":"Ordered"}),admin)
+            receipt = po.ReceiveInput(quantity=1, request_id="delivery-1")
+            po.receive_po("pds", rid, receipt, req)
+            assert po.receive_po("pds", rid, receipt, req)["duplicate"]
         return
     record = po.create_order(data, req)
     assert record["created_by_role"] == role
@@ -164,16 +182,9 @@ def test_purchase_role_boundaries(office, role):
     receipt = po.ReceiveInput(quantity=1, request_id="delivery-1")
     po.receive_po("pds", rid, receipt, req)
     assert po.receive_po("pds", rid, receipt, req)["duplicate"]
-    if role == "hybrid":
-        for changes in ({"payment_status":"Paid"}, {"status":"Billed"}):
-            with pytest.raises(HTTPException) as denial:
-                po.update_order(rid,po.POInput(data=changes),req)
-            assert denial.value.status_code == 403
-        with pytest.raises(HTTPException):
-            po.delete_purchase_order("pds", rid, req)
 
 
-def test_hybrid_moses_stock_po_to_editor(office):
+def test_moses_stock_po_requires_office_for_editor_and_prices(office):
     import json
     from app.routers import doorks_assistant as chat
     req, _, _ = office
@@ -183,8 +194,14 @@ def test_hybrid_moses_stock_po_to_editor(office):
     (suppliers/"records.json").write_text(json.dumps([{"id":"sl","name":"SecLock"}]))
     (req.app.state.data_dir/"parts_catalog.json").write_text(json.dumps({"items":[
         {"id":"a","part_number":"311S","description":"Concealed closer","supplier":"SecLock","supplier_cost":75}]}))
+    prompt = "Create a purchase order for two 311S from SecLock for shop stock"
+    reply = chat.chat(Conversation(req).payload(prompt), req)
+    assert "75.00" not in str(reply) and not reply.get("navigation")
+    assert "access" in reply["answer"].lower() or "office" in reply["answer"].lower()
+    req.state.auth_user = {"id":"qa-office", "role":"office", "name":"Office User"}
+    req.state.auth_role = "office"
     c = Conversation(req)
-    summary = c.send("Create a purchase order for two 311S from SecLock for shop stock")
+    summary = c.send(prompt)
     assert all(word in summary for word in ["confirm","SecLock","311S","75.00"]), summary
     handoff, = chat.chat(c.payload("yes"), req)["navigation"]
     assert handoff["target"] == "purchase_editor"
@@ -211,12 +228,12 @@ def test_directory_reads_preserve_role_changes(tmp_path, monkeypatch):
     assert (record["role"],record["email"])==("hybrid","updated@example.test")
 
 
-def test_hybrid_supplier_email_needs_confirmation_and_role(tmp_path, monkeypatch):
+def test_supplier_email_rechecks_office_role_for_proposal_send_and_history(tmp_path, monkeypatch):
     from app.services import moses_po_delivery as delivery
     from test_moses_po_delivery import setup
     req, _, _ = setup(tmp_path, monkeypatch, "pds")
-    req.state.auth_user = {"id": "d", "name": "Taylor Field", "role": "hybrid", "email": "field@example.test"}
-    req.state.auth_role = "lead"
+    req.state.auth_user = {"id": "d", "name": "Taylor", "role": "office", "email": "office@example.test"}
+    req.state.auth_role = "office"
     transmissions = []
     def transmit(snapshot, pdf):
         transmissions.append(pdf)
@@ -224,11 +241,15 @@ def test_hybrid_supplier_email_needs_confirmation_and_role(tmp_path, monkeypatch
     monkeypatch.setattr(delivery, "_transmit", transmit)
     proposal = delivery.propose(req, "pds", "po1")["proposal"]
     assert proposal["to"] == "ap@vendor.example" and not transmissions
-    req.state.auth_user["role"] = "lead"
-    with pytest.raises(HTTPException) as denial:
-        delivery.decide(req, "pds", proposal["id"], True)
-    assert denial.value.status_code == 403 and not transmissions
-    req.state.auth_user["role"] = "hybrid"
+    req.state.auth_role = "lead"
+    for role in ("lead", "hybrid"):
+        req.state.auth_user["role"] = role
+        for method, args in ((delivery.propose, ("po1",)), (delivery.history, ("po1",)),
+                             (delivery.decide, (proposal["id"], True))):
+            with pytest.raises(HTTPException) as denial:
+                method(req, "pds", *args)
+            assert denial.value.status_code == 403 and not transmissions
+    req.state.auth_role = req.state.auth_user["role"] = "office"
     assert delivery.decide(req, "pds", proposal["id"], True)["sent"]
     assert len(transmissions)==1 and transmissions[0].startswith(b"%PDF")
     assert delivery.history(req, "pds", "po1")[0]["state"] == "sent"

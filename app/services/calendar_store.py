@@ -1139,6 +1139,9 @@ class CalendarStore:
             raise KeyError("Job not found")
 
         j = jobs[idx]
+        if payload.get("_field_edit"):
+            from app.services.pds_job_visibility import field_update
+            payload = field_update(j, payload)
         was_open = bool(open_work_bucket(j))
         schedule_keys = {"date", "kind", "schedule_visits", "assigned_employee_ids", "assigned_lead_id", "assigned_technician_ids"}
         previous_visits = list(paperwork.assigned_visits(j)) if schedule_keys.intersection(payload) and not str(j.get("source", "")).upper().startswith("LEGACY") else []
@@ -1308,8 +1311,11 @@ class CalendarStore:
         if payload.get("_pds_directory") and {"customer","customer_id","contact","caller_name"}.intersection(payload):
             job_log.directory_links(payload["_pds_directory"], j)
         _touch_job(j, payload)
-        if j.get("pds_register") and j["kind"] == "dispatch":
-            if old_kind != j["kind"] or old_number != j["job_number"]:
+        # Keep legacy tickets consistent with job_log.compile_current: missing
+        # kinds mean dispatch, and unnumbered tickets have no register entry.
+        current_kind = j.get("kind") or "dispatch"
+        if j.get("pds_register") and current_kind == "dispatch" and j.get("job_number"):
+            if old_kind != current_kind or old_number != j["job_number"]:
                 job_log.record(data, j)
             else:
                 log = data.get("job_log", {})
@@ -1627,6 +1633,9 @@ class CalendarStore:
                 if str(f.get("id")) != form_id:
                     continue
 
+                if payload.get("_field_edit"):
+                    from app.services.pds_job_visibility import field_update
+                    payload = field_update(f, payload)
                 if "technician_name" in payload and payload["technician_name"] != f.get("technician_name"):
                     f.pop("technician_id", None)
                     f.pop("employee_id", None)

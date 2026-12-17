@@ -6,6 +6,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import re
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 from app.services import pds_address_tax, pds_document_activity, pds_employee_work, pds_tax_report
 from app.services.pds_sick_leave import office_today
 
@@ -56,9 +57,8 @@ def period_for(text):
 
 
 def calculate(request, text):
-    role = getattr(request.state, "auth_role", "")
-    if not request.state.auth_user or request.session.get("active_platform") != "pds" or role not in ("office", "office_admin", "lead"):
-        raise HTTPException(403, "PDS estimator access required")
+    if not request.state.auth_user or request.session.get("active_platform") != "pds" or not can_view_prices(request):
+        raise HTTPException(403, "PDS office access required for tax calculations.")
     amount = re.search(r"\$\s*([\d,]+(?:\.\d{1,2})?)\b|\b([\d,]+(?:\.\d{1,2})?)\s+dollars?\b", text, re.I)
     rates = re.findall(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)",text,re.I)
     if not amount or len(re.findall(r"\$\s*\d|\bdollars?\b",text,re.I)) != 1:
@@ -85,6 +85,8 @@ def calculate(request, text):
 
 
 def answer(request, kind, message, task=None):
+    if kind != "employee_activity" and not can_view_prices(request):
+        raise HTTPException(403, "PDS office access required for tax information.")
     target = "employee_activity" if kind=="employee_activity" else "sales_tax"
     link = {"target":target,"label":"Open "+("Employee Activity" if target=="employee_activity" else "Sales Tax")}
     number = re.search(r"\b(?:JS|RE)\d+\b", message, re.I) if kind == "sales_tax" else None

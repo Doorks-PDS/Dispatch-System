@@ -96,7 +96,7 @@
     const more=button('Show more parts','btn pds-parts-more',()=>{const before=state.visible;state.visible+=PAGE_SIZE;renderCards();const next=grid.children[before]?.querySelector('button');if(next)next.focus();});
     host.append(filterBar,status,notice,grid,more);
     searchInput.setAttribute('aria-label','Search saved parts');
-    searchInput.placeholder='Search part #, QuickBooks item, manufacturer or supplier';
+    searchInput.placeholder=options.readOnly?'Search part #, description or manufacturer':'Search part #, QuickBooks item, manufacturer or supplier';
     searchInput.type='search';
 
     function createCard(row) {
@@ -136,11 +136,14 @@
       const adjust=button('Stock','btn',()=>options.onAdjustStock?.(part));adjust.title='Adjust Stock';adjust.setAttribute('aria-label','Adjust stock for '+(sku||name||'part'));adjust.disabled=part.item_type==='service';
       if(adjust.disabled)adjust.title='Services have no physical inventory';
       const docs=button('Docs','btn',()=>options.onDocuments?.(part));docs.title='Manuals & Technical Documents';docs.setAttribute('aria-label','Documents for '+(sku||name||'part'));
-      actions.append(edit,adjust,docs);
-      card.append(top,detail,tags,price,stock);
-      if(supply.childNodes.length)card.append(supply);
+      if (!options.readOnly) actions.append(edit,adjust);
+      actions.append(docs);
+      card.append(top,detail,tags);
+      if (!options.readOnly) card.append(price);
+      card.append(stock);
+      if(!options.readOnly && supply.childNodes.length)card.append(supply);
       const product=safeImage(part.product_url);
-      if(product.startsWith('https:')){const link=el('a','pds-part-product','Product website ↗');link.href=product;link.target='_blank';link.rel='noopener noreferrer';card.append(link);}
+      if(!options.readOnly && product.startsWith('https:')){const link=el('a','pds-part-product','Product website ↗');link.href=product;link.target='_blank';link.rel='noopener noreferrer';card.append(link);}
       card.append(actions);return card;
     }
 

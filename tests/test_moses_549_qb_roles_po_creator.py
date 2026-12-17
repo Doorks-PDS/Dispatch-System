@@ -74,18 +74,16 @@ def test_purchase_order_requires_employee_identity_and_limits_lead_writes(tmp_pa
 
 
 def test_pds_native_document_permissions_distinguish_roles(tmp_path):
-    tech=request(tmp_path,role='tech')
-    for kind, action in [(k, a) for k in ('estimate', 'invoice') for a in ('create', 'edit', 'delete')]:
-        with pytest.raises(HTTPException) as exc:
-            documents._document_permission(tech,None,kind,action)
-        assert exc.value.status_code==403
-    lead=request(tmp_path,role='lead')
-    for kind in ('estimate','invoice'):
-        assert documents._document_permission(lead,None,kind,'create')=='lead'
-    with pytest.raises(HTTPException):
-        documents._document_permission(lead,None,'invoice','delete')
-    office=request(tmp_path,role='office')
-    assert documents._document_permission(office,None,'invoice','delete')=='office'
+    for role in ('tech', 'lead', 'hybrid', 'office', 'office_admin'):
+        staff = request(tmp_path, role=role)
+        for kind in ('estimate', 'invoice'):
+            for action in ('create', 'edit', 'delete'):
+                if role in ('office', 'office_admin'):
+                    assert documents._document_permission(staff, None, kind, action) == role
+                else:
+                    with pytest.raises(HTTPException) as exc:
+                        documents._document_permission(staff, None, kind, action)
+                    assert exc.value.status_code == 403
 
 
 def test_external_quickbooks_po_listed_by_job_without_posting(tmp_path):

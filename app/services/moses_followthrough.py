@@ -1,12 +1,13 @@
 """Read-only Moses follow-through desk from verified existing business records.
 
 No business writes, provider calls, automatic retry, or separate queue database.
-Only the current office-admin workspace is visible. Missing sources stay unknown.
+Only the active workspace is visible. Missing sources stay unknown.
 """
 from __future__ import annotations
 
 from pathlib import Path
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 PDS_WORK = {
     'needs_quote': {'quote', 'complete/quote', 'to be quoted'},
@@ -29,8 +30,10 @@ def _guard(request):
     if not getattr(request.state, 'auth_user', None):
         raise HTTPException(401, 'Sign in required')
     workspace = request.session.get('active_platform')
-    if workspace not in KINDS or (getattr(request.state, 'auth_role', None) != 'office_admin' and not (workspace == 'pds' and getattr(request.state, 'auth_role', None) in ('office','lead'))):
-        raise HTTPException(403, 'Active workspace office administrator required')
+    authorized = (can_view_prices(request) if workspace == 'pds' else
+                  getattr(request.state, 'auth_role', None) == 'office_admin')
+    if workspace not in KINDS or not authorized:
+        raise HTTPException(403, 'Active workspace office access required')
     return workspace
 
 
@@ -141,6 +144,10 @@ def _pds_work(request):
 
 
 def _approvals(request):
+    # The office can review billing work without the separate admin approval queue.
+    if request.state.auth_role != 'office_admin':
+        return {'available': False, 'count': None, 'items': [],
+                'note': 'Only office administrators can review pending actions.'}
     from app.services.moses_butler_flow import pending_actions
     try:
         pending = pending_actions(request)

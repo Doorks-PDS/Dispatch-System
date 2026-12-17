@@ -86,11 +86,11 @@ def check(base,chrome,_):
             for i,(label,key) in enumerate([('Customer PO #','po_number'),('Estimate #','estimate_number'),('Sent Estimate #','sent_quote_number'),
                                            ('Quote Assigned To','quote_assigned_to'),('Invoice Assigned To','invoice_assigned_to'),('Invoice #','invoice_number')]):
                 control=ticket.get_by_role('textbox',name=label,exact=True)
-                value='QA-'+str(i+1)
+                value='Document QA' if key.endswith('_assigned_to') else 'QA-'+str(i+1)
                 control.fill(value)
                 with p.expect_response(lambda r:r.request.method in ('PUT','PATCH') and r.url.endswith('/calendar/jobs/'+ident)) as saved:
                     control.press('Enter')
-                assert saved.value.ok,saved.value.status
+                assert saved.value.ok,(key,saved.value.status,saved.value.text())
                 assert api.get(base+'/calendar/jobs/'+ident).json()['job'][key]==value
             ticket.get_by_role('button',name='Edit',exact=True).click()
             expect(p.locator('#ej_address')).to_have_value('21 Example Way')

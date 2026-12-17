@@ -1,14 +1,16 @@
 """Exercise the office HTTP routes through Resend serialization with a local capture."""
+import hashlib
 import io
 import json
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.routers import pds_schedule_notifications as api, pds_calendar_tasks as errands
-from app.services import moses_email_transport as mail
+from app.services import moses_email_transport as mail, pds_crew_reminders as crew
 from test_pds_office_workflows_617 import setup
 
 
@@ -70,7 +72,14 @@ def test_shared_first_every_assignee_and_personal_second_stops(office,size):
         address=name.lower()+'@example.test'
         body=by_to[address]
         assert body['to']==[address] and body['cc']==[RECEPTION]
-        assert 'First job\nStore A' in body['text']
+        label = body['text'].split('\nStore A')[0].splitlines()[-1]
+        partners = sorted(set(names) - {name})
+        if partners:
+            assert label.startswith('First job · Working with ')
+            assert label.split('Working with ')[1].replace(' and ', ', ').split(', ') == partners
+            assert label.replace(' · Working with ', '</strong> · Working with ') in body['html']
+        else:
+            assert label == 'First job' and 'Working with' not in body['html']
         assert ('Second job\nStore B' in body['text']) == (name==names[0])
     assert all(r['status']=='Already submitted' for r in office.send())
     assert len(office.envelopes)==size
@@ -131,7 +140,96 @@ def test_following_solo_stop_keeps_personal_order_after_crews_join(office):
                             assigned_employee_ids=['Caleb'],stop_order=3,scheduled_time='14:00'))
     office.send()
     text={m['to'][0]:m['text'] for m in office.envelopes}
-    assert 'First job\nStore B' in text['caleb@example.test']
+    assert 'First job · Working with Steve\nStore B' in text['caleb@example.test']
     assert 'Second job · 2:00 PM\nSolo site' in text['caleb@example.test']
-    assert 'Second job\nStore B' in text['steve@example.test']
+    assert 'Second job · Working with Caleb\nStore B' in text['steve@example.test']
     assert 'Solo site' not in text['steve@example.test']
+
+
+def test_email_names_are_per_visit_even_when_only_one_recipient_is_selected(office):
+    job = office.jobs[0]
+    job.update(assigned_employee_ids=['Drew', 'Steve'], assigned_lead_id='Steve',
+               assigned_technician_ids=['Drew'], planned_employee_ids=['Alfredo'],
+               stop_order=1, scheduled_time='07:30', technician_notes={'Steve': 'Private instructions'},
+               schedule_visits=[dict(id='return', date='2026-12-02', employee_ids=['Drew', 'Caleb'])])
+    def deliver(day):
+        args = dict(recipient_ids=['Drew'])
+        preview = crew.run(office.req, day, ['email'], preview=True, **args)
+        crew.run(office.req, day, ['email'], send=True, expected=preview['fingerprint'], **args)
+        sent = office.envelopes[-1]
+        assert sent['to'] == ['drew@example.test'] and sent['cc'] == [RECEPTION]
+        assert sent['text'] == preview['results'][0]['text'] + '\n\nThank you,\nPriority Door Systems'
+        return sent
+    original = deliver(DAY)
+    followup = deliver('2026-12-02')
+    assert 'First job · 7:30 AM · Working with Steve\nStore A' in original['text']
+    assert 'Time open · Working with Caleb\nStore A' in followup['text']
+    for fmt in ('text', 'html'):
+        assert 'Working with Steve' in original[fmt] and 'Working with Caleb' in followup[fmt]
+        assert 'Caleb' not in original[fmt] and 'Steve' not in followup[fmt]
+        assert 'Alfredo' not in original[fmt] + followup[fmt]
+        assert 'Private instructions' not in original[fmt] + followup[fmt]
+    assert len(office.envelopes) == 2
+
+
+def test_team_labels_disambiguate_first_names_and_deduplicate_logins(office):
+    drew, jason, caleb, steve, *_ = office.employees
+    drew.update(name='Drew Lane', login_user_id='login-drew')
+    jason.update(name="Sam O'Neil")
+    caleb.update(name='Sam <West>')
+    steve.update(name='Steve Jones', login_user_id='login-steve')
+    users = office.req.app.state.users_store.list_users()
+    users[0]['id'] = 'login-drew'
+    users[3]['id'] = 'login-steve'
+    office.jobs[0].update(assigned_employee_ids=['Drew', 'login-drew', 'Jason', 'Caleb', 'Steve', 'unknown-id'],
+                          assigned_lead_id='login-steve')
+    crew.run(office.req, DAY, ['email'], recipient_ids=['Drew'], send=True)
+    [sent] = office.envelopes
+    assert "Time open · Working with Sam <West>, Sam O'Neil and Steve\nStore A" in sent['text']
+    assert 'Working with Sam &lt;West&gt;, Sam O&#x27;Neil and Steve' in sent['html']
+    assert '<West>' not in sent['html']
+    assert 'unknown-id' not in str(sent) and 'login-' not in str(sent)
+
+
+def test_crew_change_refreshes_only_the_changed_email_and_rejects_old_preview(office, monkeypatch):
+    monkeypatch.setattr(crew, 'channel_ready', lambda *args: '')
+    sent = []
+    monkeypatch.setattr(crew, 'submit', lambda *args: sent.append(args) or 'local-id')
+    def run(**kw):
+        return crew.run(office.req, DAY, ['email', 'sms'], recipient_ids=['Drew'], **kw)
+    before = run(send=True)
+    assert len(sent) == 2
+    office.jobs[0]['assigned_employee_ids'] = ['Drew', 'Steve']
+    with pytest.raises(HTTPException) as stale:
+        run(send=True, expected=before['fingerprint'])
+    assert stale.value.status_code == 409 and len(sent) == 2
+    for partners, label in [(['Steve'], 'Steve'), (['Caleb'], 'Caleb'), ([], '')]:
+        office.jobs[0]['assigned_employee_ids'] = ['Drew', *partners]
+        assert {r['channel']:r['status'] for r in run(send=True)['results']} == {
+            'sms':'Already submitted', 'email':'Submitted'}
+        assert sent[-1][0] == 'email'
+        if label:
+            assert 'Working with ' + label in sent[-1][3]['text']
+        else:
+            assert 'Working with' not in sent[-1][3]['text']
+        assert all(r['status']=='Already submitted' for r in run(send=True)['results'])
+    assert len(sent) == 5
+
+
+def test_prior_schedule_and_note_receipts_still_block_repeat_emails(office):
+    office.jobs[0].update(assigned_employee_ids=['Drew', 'Steve'], stop_order=1)
+    line = 'First job · Store A · Store A site · #a'
+    prior = ['Drew', 'drew@example.test', [line], f'Priority Door Systems · {DAY}\n{line}']
+    base = hashlib.sha256(json.dumps(prior, ensure_ascii=False).encode()).hexdigest()
+    note = 'Meet at the shop'
+    signature = base + ':' + hashlib.sha256(note.encode()).hexdigest()
+    with closing(crew.database(office.req)) as db, db:
+        db.execute("INSERT INTO reminders(day,person,channel,signature,status,provider_id) "
+                   "VALUES(?, 'Drew', 'email', ?, 'submitted', 'old-receipt')", (DAY, signature))
+    def send(message):
+        result = crew.run(office.req, DAY, ['email'], recipient_ids=['Drew'], quick_message=message, send=True)
+        return result['results'][0]['status']
+    assert send('') == send(note) == 'Already submitted'
+    assert send('Bring the closer') == 'Submitted'
+    assert send(note) == 'Already submitted'
+    assert len(office.envelopes) == 1

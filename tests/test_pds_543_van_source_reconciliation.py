@@ -6,25 +6,33 @@ from app.routers import pds_van_stock as van
 from test_pds_van_stock import fixture_data, _move
 
 
-def test_template_edit_remove_does_not_backfill_existing_vehicles(fixture_data):
+def test_template_adds_missing_parts_but_edit_and_remove_preserve_existing_van(fixture_data):
     r = fixture_data
     van.template_item(van.Threshold(part_id='part-a', minimum=2, target=5), r)
     van.set_up_van(van.VanSetup(employee_id='tech-1'), r)
     van.template_item(van.Threshold(part_id='part-b', minimum=1, target=3), r)
-    assert len(van.overview(r)['template_items']) == 2
-    assert len(van.overview(r)['vans'][0]['items']) == 1
+    view = van.overview(r)
+    assert len(view['template_items']) == 2
+    items = view['vans'][0]['items']
+    assert len(items) == 2
+    assert {i['part_id']: (i['minimum'], i['target'], i['quantity']) for i in items} == {
+        'part-a': (2, 5, 0), 'part-b': (1, 3, 0)}
     van.template_item(van.Threshold(part_id='part-a', minimum=3, target=6), r)
-    assert van.overview(r)['vans'][0]['items'][0]['minimum'] == 2
+    edited = van.overview(r)
+    assert edited['template']['part-a'] == {'minimum': 3, 'target': 6}
+    assert edited['vans'][0]['items'] == items
     assert van.remove_template_item('part-a', r)['existing_vans_unchanged']
-    assert len(van.overview(r)['template_items']) == 1
-    assert len(van.overview(r)['vans'][0]['items']) == 1
+    removed = van.overview(r)
+    assert [i['part_id'] for i in removed['template_items']] == ['part-b']
+    assert removed['vans'][0]['items'] == items
     _move(r, 'load', 2, '543-template-load')
     with pytest.raises(HTTPException) as err:
         van.remove_van_item('tech-1', 'part-a', r)
     assert err.value.status_code == 409
     _move(r, 'return', 2, '543-template-return')
     assert van.remove_van_item('tech-1', 'part-a', r)['ledger_preserved']
-    assert not van.overview(r)['vans'][0]['items']
+    assert van.overview(r)['vans'][0]['items'] == [i for i in items if i['part_id'] == 'part-b']
+    assert len(van._read(van._path(r))['events']) == 2
 
 
 def test_physical_opening_count_no_warehouse_change_and_source_review(fixture_data):

@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
+from app.services.pds_roles import can_view_prices
 
 router = APIRouter(prefix="/document-approvals", tags=["document-approvals"])
 
@@ -13,11 +14,10 @@ def _store(request: Request):
 
 
 def _require(request: Request, x_api_key: Optional[str]) -> str:
-    return str(request.app.state.require_key(x_api_key, request) or "")
-
-
-def _can_write(role: str) -> bool:
-    return str(role or "") in {"admin", "office_admin", "office", "lead"}
+    role = request.app.state.require_key(x_api_key, request)
+    if not can_view_prices(request, role):
+        raise HTTPException(403, 'Office access required for estimate approvals.')
+    return role
 
 
 class ApprovalPayload(BaseModel):
@@ -37,9 +37,7 @@ def get_document_approvals(request: Request, x_api_key: Optional[str] = Header(d
 
 @router.put("/{key}")
 def set_document_approval(key: str, request: Request, payload: ApprovalPayload, x_api_key: Optional[str] = Header(default=None)):
-    role = _require(request, x_api_key)
-    if not _can_write(role):
-        raise HTTPException(status_code=403, detail="Only office/admin/lead users can update estimate approval status")
+    _require(request, x_api_key)
     try:
         selected={}
         if payload.send_orders:
@@ -67,7 +65,7 @@ def set_document_approval(key: str, request: Request, payload: ApprovalPayload, 
 
 def _purchase_plan(request,key):
     from app.services import pds_approval_orders
-    if request.session.get("active_platform")!="pds" or getattr(request.state,"auth_role","") not in ("office","office_admin"):
+    if request.session.get("active_platform")!="pds" or not can_view_prices(request):
         raise HTTPException(403,"PDS office access required.")
     docs=[d for d in request.app.state.documents_store.list_indexed_documents()
           if d.get("type")=="estimate" and d.get("platform","pds")=="pds" and key=="estimate:"+str(d.get("number"))]

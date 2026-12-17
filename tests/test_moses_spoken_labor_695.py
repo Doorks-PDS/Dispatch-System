@@ -22,13 +22,21 @@ def test_uncertain_total_needs_clarification(spoken):
     assert spoken_labor(spoken) == (None, True)
 
 
-@pytest.mark.parametrize("role", ["office", "lead", "hybrid"])
+@pytest.mark.parametrize("role", ["office", "lead", "hybrid", "tech"])
 def test_review_in_native_editor_preserves_dictated_invoice_details(role):
     from types import SimpleNamespace
     from app.services.moses_office_documents import advance
     req = SimpleNamespace(state=SimpleNamespace(auth_role=role))
     job = {"id":"sample", "job_number":"1226-24", "status":"Complete"}
     task = {"kind":"invoice", "fields":{}}
-    reply = advance(req, task, "Prepare this invoice with crew labor for one hour and a half, net 30", job, False)
+    command = "Prepare this invoice with crew labor for one hour and a half, net 30"
+    if role != "office":
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as denied:
+            advance(req, task, command, job, False)
+        assert denied.value.status_code == 403
+        assert task == {"kind":"invoice", "fields":{}}
+        return
+    reply = advance(req, task, command, job, False)
     assert "1226-24" in reply and task["invoice_editor"]=="sample"
     assert task["fields"] == {"labor_hours":1.5, "labor_type":"crew", "terms":"net 30"}

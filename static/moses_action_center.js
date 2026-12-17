@@ -17,6 +17,7 @@
   };
   let lastWorkspace = '';
   let count = 0;
+  const canManageDocuments = () => window.MosesOffice613?.canUseOfficePanel?.() === true;
   function install() {
     const panel = document.getElementById('workspaceMosesPanel');
     if (!panel || q('#mosesActionCenterBtn', panel)) return;
@@ -149,7 +150,7 @@
       const total = available ? source.count : null;
       const head=document.createElement('div');head.className='moses-center-toolbar';
       head.append(text('strong', title+' ('+(total == null?'—':total)+')'));
-      if(actionType==='work'){
+      if(actionType==='work' && canManageDocuments()){
         const all=text('button','Open Full Job Flow','btn btn-orange');all.type='button';
         all.onclick=()=>document.dispatchEvent(new CustomEvent('moses-open-pds-job-flow'));
         head.append(all);
@@ -189,7 +190,7 @@
             }catch(e){status.textContent=e.message;review.disabled=false;}
           };
         }
-        if (actionType === 'work' && item.record_id && (document.body.dataset.platform || '') === 'pds') {
+        if (actionType === 'work' && item.record_id && canManageDocuments()) {
           const extras=document.createElement('details');extras.className='moses-row-more';
           const toggle=text('summary','More');toggle.setAttribute('aria-label','More actions for '+(item.customer||item.job_number));extras.append(toggle);
           const secondary=document.createElement('div');extras.append(secondary);secondary.className='moses-center-actions moses-center-secondary';
@@ -316,6 +317,7 @@
     }
     async function load(){
       const workspace = document.body.dataset.platform || '';
+      if(workspace==='pds' && !canManageDocuments())return;
       const sequence = ++count;
       const keepTools=panel.querySelector('#mosesReviewTools');
       if(keepTools){keepTools.hidden=true;panel.append(keepTools);}
@@ -376,8 +378,8 @@
             contents.append(section);
           }
         }
-        if (workspace === 'pds') {
-          // Read-only office inbox; no technician can fetch this route or send from it.
+        if (canManageDocuments()) {
+          // Only the office can review pending document emails.
           try {
             const review = await request('/moses-pds-email/review-queue');
             const section=document.createElement('section');section.className='moses-center-group';
@@ -403,7 +405,7 @@
         let office=null, savedBoard=null,poCount;
         const openLibrary=kind=>document.dispatchEvent(new CustomEvent('pds-open-draft-library',{detail:{kind}}));
         const openQueue=tab=>document.dispatchEvent(new CustomEvent('moses-open-pds-job-flow',{detail:{tab}}));
-        if(workspace==='pds'){
+        if(canManageDocuments()){
           try{
             office=await request('/moses-action-center/pds/billing-board');
             if(sequence!==count || document.body.dataset.platform!==workspace)return;
@@ -475,7 +477,7 @@
             }contents.append(inv);
           }catch(error){status.textContent=error.message;}
         }
-        if(workspace==='pds'){
+        if(canManageDocuments()){
           try{
             const saved=await request('/moses-drafts');
             if(sequence!==count || document.body.dataset.platform!==workspace)return;
@@ -529,6 +531,7 @@
       } finally { refresh.disabled = false; }
     };
     async function sync(){
+      if(!canManageDocuments())return;
       if(document.body.hasAttribute('data-pds-action-child')||area.hidden||panel.hidden||!panel.isConnected||document.hidden||document.body.dataset.platform!=='pds'||checking||refresh.disabled)return;
       checking=true;
       try{
@@ -561,21 +564,36 @@
     }
     button.onclick=async()=>{const open=area.hidden;showAction(open);if(open)await load();};
     const navigation=window.PDSActionNavigation(panel,area,()=>showAction(true),()=>sync());
-    new MutationObserver(()=>{if(panel.hidden && !navigation.active())showAction(false);}).observe(panel,{attributes:true,attributeFilter:['hidden']});
+    function syncAccess(){
+      button.hidden=document.body.dataset.platform==='pds' && !canManageDocuments();
+      if(button.hidden){
+        ++count;
+        showAction(false);
+        contents.replaceChildren();
+        tabs.replaceChildren();
+        picker.replaceChildren();
+      }
+    }
+    syncAccess();
+    new MutationObserver(syncAccess).observe(document.body,{attributes:true,attributeFilter:['data-platform']});
+    new MutationObserver(()=>{
+      if(!panel.hidden)syncAccess();
+      else if(!navigation.active())showAction(false);
+    }).observe(panel,{attributes:true,attributeFilter:['hidden']});
     document.addEventListener('moses-billing-board',async e=>{
-      if(document.body.dataset.platform!=='pds' || !['invoice','estimate'].includes(e.detail))return;
+      if(!canManageDocuments() || !['invoice','estimate'].includes(e.detail))return;
       if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();
       activeTab=e.detail;
       if(area.hidden)await button.onclick();else{await load();selectTab(activeTab);}
     });
     document.addEventListener('moses-ready-dispatch',async()=>{
-      if(document.body.dataset.platform!=='pds')return;
+      if(!canManageDocuments())return;
       if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();
       activeTab='dispatch';
       if(area.hidden)await button.onclick();else await load();
     });
     document.addEventListener('moses-center-drafts',async event=>{
-      if(!panel.isConnected||document.body.dataset.platform!=='pds')return;
+      if(!panel.isConnected||!canManageDocuments())return;
       if(panel.hidden)document.getElementById('workspaceMosesBubble')?.click();
       activeTab='draft';
       if(area.hidden)await button.onclick();else{await load();selectTab('draft');}

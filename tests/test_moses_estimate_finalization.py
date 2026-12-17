@@ -20,7 +20,7 @@ def draft(req, total=300):
         'requires_number_assignment':True}), req)['item']
 
 
-def test_draft_cannot_be_approved_issued_or_forged(tmp_path):
+def test_draft_cannot_be_approved_issued_or_forged(tmp_path, historical_doorks):
     req=request(tmp_path)
     item=draft(req)
     with pytest.raises(HTTPException) as ex:
@@ -37,7 +37,7 @@ def test_draft_cannot_be_approved_issued_or_forged(tmp_path):
         workspaces.convert_estimate_to_invoice('doorks',item['id'],req)
 
 
-def test_finalize_requires_explicit_review_and_valid_total(tmp_path):
+def test_finalize_requires_explicit_review_and_valid_total(tmp_path, historical_doorks):
     req=request(tmp_path)
     item=draft(req,0)
     with pytest.raises(HTTPException) as ex:
@@ -49,7 +49,7 @@ def test_finalize_requires_explicit_review_and_valid_total(tmp_path):
     assert not (Path(tmp_path)/'business_workspaces/doorks/estimate_sequence.json').exists()
 
 
-def test_finalize_numbers_monotonically_and_is_idempotent(tmp_path):
+def test_finalize_numbers_monotonically_and_is_idempotent(tmp_path, historical_doorks):
     req=request(tmp_path)
     first=draft(req)
     result=workspaces.finalize_ai_estimate(first['id'],{'confirm_pricing':True},req)
@@ -68,7 +68,7 @@ def test_finalize_numbers_monotonically_and_is_idempotent(tmp_path):
         workspaces.update('doorks','estimates_invoices',other['id'],workspaces.Record(data={'status':'Approved'}),req)
 
 
-def test_platform_boundary_and_unrelated_estimates_untouched(tmp_path):
+def test_platform_boundary_and_unrelated_estimates_untouched(tmp_path, historical_doorks):
     req=request(tmp_path)
     original=workspaces.create('doorks','estimates_invoices',workspaces.Record(data={
         'document_type':'Estimate','status':'Draft','document_number':'OLD-7'}),req)['item']
@@ -80,3 +80,10 @@ def test_platform_boundary_and_unrelated_estimates_untouched(tmp_path):
     with pytest.raises(HTTPException) as ex:
         workspaces.finalize_ai_estimate(original['id'],{'confirm_pricing':True},request(tmp_path,'sdc'))
     assert ex.value.status_code==403
+
+
+def test_retired_workspace_cannot_finalize_an_estimate(tmp_path):
+    with pytest.raises(HTTPException) as exc:
+        workspaces.finalize_ai_estimate('estimate-1', {'confirm_pricing': True}, request(tmp_path))
+    assert exc.value.status_code == 410
+    assert not (tmp_path/'business_workspaces'/'doorks').exists()

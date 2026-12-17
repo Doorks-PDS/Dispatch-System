@@ -18,6 +18,7 @@ import re
 import uuid
 
 from fastapi import HTTPException
+from app.services.pds_roles import can_view_prices
 
 DOCUMENT_TYPES = frozenset(("estimate", "invoice", "purchase_order"))
 
@@ -25,7 +26,7 @@ DOCUMENT_TYPES = frozenset(("estimate", "invoice", "purchase_order"))
 def _guard(request):
     if not getattr(request.state, "auth_user", None):
         raise HTTPException(401, "Sign in to use Moses drafts")
-    if (request.session.get("active_platform") != "pds" or
+    if (request.session.get("active_platform") != "pds" or not can_view_prices(request) or
             getattr(request.state, "auth_role", None) != "office_admin"):
         raise HTTPException(403, "PDS office-admin access required")
 
