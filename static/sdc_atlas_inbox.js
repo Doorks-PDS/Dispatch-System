@@ -257,7 +257,11 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
         if(selected==='Needs review'){
           if(row.kind==='Inquiry')card.append(button(row.reply_status==='Accepted'?'View reply':'Draft reply',()=>detail(row.id,load,{review_reply:true}),true));
           else {
-            const label={'Supplier bill':'Review supplier bill','Expense receipt':'Review expense','Statement':'Review statement'}[row.kind];
+            const compare=row.expense_match_count>0;
+            const reason=compare?(row.expense_reference_match?'An expense has the same merchant, amount and receipt number.':
+              'An expense has a similar merchant and the same date and amount.'):row.auto_reason;
+            if(reason)card.append(el('small',reason));
+            const label=compare?'Compare expense':{'Supplier bill':'Review supplier bill','Expense receipt':'Review expense','Statement':'Review statement'}[row.kind];
             if(label)card.append(button(label,()=>detail(row.id,load),true));
           }
           card.append(button('Mark reviewed',async()=>{

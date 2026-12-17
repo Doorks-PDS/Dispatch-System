@@ -40,13 +40,15 @@ class WritingBrief(BaseModel):
     report_id: str = Field('', max_length=64)
 
 
-WRITING_DEFAULTS = dict(offer='Door service software', voice='Use plain language. Show one real workflow and invite a reply or a short demo.')
+WRITING_DEFAULTS = dict(offer='Door service software', voice='Use plain language. Show one real workflow and invite a reply or a short demo.',
+                        invitation='Invite the reader to a short demo using an example from their shop.')
 
 
 class WritingSettings(BaseModel):
     revision: int = Field(ge=0)
     offer: str = Field(max_length=80)
     voice: str = Field(max_length=450)
+    invitation: str | None = Field(None,max_length=220)
 
 
 class RestoreSettings(BaseModel):
@@ -58,7 +60,7 @@ class RestoreSettings(BaseModel):
 def writing_settings(request: Request):
     from app.services import workspace_revisions as revisions
     version, settings = revisions.current(request,'campaign-writing',WRITING_DEFAULTS)
-    return dict(revision=version,settings=settings,history=revisions.history(request,'campaign-writing'))
+    return dict(revision=version,settings={**WRITING_DEFAULTS,**settings},history=revisions.history(request,'campaign-writing'))
 
 
 @router.put('/writing-settings')
@@ -66,7 +68,8 @@ def update_writing(request: Request, data: WritingSettings):
     from app.services import workspace_revisions as revisions
     if data.offer not in campaigns.TEMPLATES:
         raise HTTPException(422,'Choose a campaign offer.')
-    revisions.store(request,'campaign-writing',data.revision,dict(offer=data.offer,voice=data.voice.strip()),WRITING_DEFAULTS)
+    revisions.store(request,'campaign-writing',data.revision,dict(offer=data.offer,voice=data.voice.strip(),
+                    invitation=data.invitation.strip() if data.invitation is not None else writing_settings(request)['settings']['invitation']),WRITING_DEFAULTS)
     return writing_settings(request)
 
 
@@ -80,7 +83,7 @@ def restore_writing(request: Request, data: RestoreSettings):
 @router.post('/compose')
 def compose(request: Request, data: WritingBrief):
     settings=writing_settings(request)['settings']
-    return campaigns.compose(request.app.state.data_dir, data.offer, data.direction, data.report_id, voice=settings['voice'])
+    return campaigns.compose(request.app.state.data_dir, data.offer, data.direction, data.report_id, voice=settings['voice'],invitation=settings['invitation'])
 
 
 class Approval(BaseModel):
@@ -165,6 +168,11 @@ def run_brief(ident:str,request:Request):
     return research.run(request.app.state.data_dir,ident)
 
 
+@router.post('/reports/{report_id}/companies/{index}/demo')
+def prepare_demo(request:Request,report_id:str,index:int):
+    return campaigns.company_demo(request.app.state.data_dir, report_id, index, writing_settings(request)['settings']['voice'])
+
+
 @router.post('/drafts')
 def new_draft(request:Request,data:Draft):
     return campaigns.save_draft(request.app.state.data_dir,data,_atlas_marketing_audit(request))
@@ -198,7 +206,7 @@ def chat(request,text):
     write = re.fullmatch(lead+r"(?:start|draft|write|create|prepare) (?:an? |my |new )*(?:email )?campaign (?:for|about|on) (.{3,160})",text,re.I)
     named = re.fullmatch(lead+r"(?:research|find|look up|look for) (.{0,350}?(?:door (?:service )?(?:companies|contractors|installers|businesses)|door shops?)\b.{0,120})", text, re.I)
     if not named:
-        named = re.fullmatch(lead+r"(?:research|look up|find info(?:rmation)? (?:on|about)) (.{3,300}?) for (?:our |an? |the )?(?:door service |software |integration |email )?(?:campaign|outreach)",text,re.I)
+        named = re.fullmatch(lead+r"(?:research|look up|find info(?:rmation)? (?:on|about)) (.{3,300}?) for (?:our |an? |the )?(?:door service |software |integration |email )?(?:campaign|outreach|demo)",text,re.I)
     if not write:
         write = re.fullmatch(lead+r"(?:help me |let[’']s )?(?:put together|draft|write|build|create) (?:an? |our |my )?(?:marketing |advertising )?(?:email|campaign) (?:to|targeting|promoting|for|about) (.{3,350})",text,re.I)
     if not (match or report or named or write or re.search(r'\b(?:advertising center|email campaigns?|campaign research reports?)\b',text,re.I)):
@@ -219,9 +227,10 @@ def chat(request,text):
         topic = write[1].lower()
         key = next((k for k,pattern in [('Door service software',r'\bdoors?\b'),('Business integrations',r'integrat|connect.*systems'),('On-site training',r'on[- ]site|in[- ]person|workshop'),('Atlas Learning',r'learning|courses?|training'),('Custom software',r'software|automation')] if re.search(pattern,topic)),None)
         if key:
-            copy = campaigns.compose(directory,key,write[1],voice=writing_settings(request)['settings']['voice'])
+            settings = writing_settings(request)['settings']
+            copy = campaigns.compose(directory,key,write[1],voice=settings['voice'],invitation=settings['invitation'])
             subject,body = copy['subject'],copy['body']
-            campaigns.save_draft(directory,Draft(subject=subject,body=body),_atlas_marketing_audit(request))
+            campaigns.save_draft(directory,Draft(subject=subject,body=body,offer=key,direction=write[1]),_atlas_marketing_audit(request))
             answer = f'I saved a {key} campaign draft. Open it to edit the message and choose the audience.'
             if not copy['generated']:
                 answer += ' I used the starter copy.'

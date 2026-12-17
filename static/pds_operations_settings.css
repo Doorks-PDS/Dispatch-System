@@ -4,6 +4,9 @@
 .ops-editor h2,.ops-editor h3{margin:.3em 0}.ops-editor header{border-bottom:1px solid #ced8df;padding-bottom:.7rem;margin-bottom:1rem}
 .ops-editor select,.ops-editor input:not([type=checkbox]){font:inherit;min-width:0;padding:.45em;border:1px solid #adb9c5;border-radius:7px}
 .ops-card-list>div{display:grid;grid-template-columns:1.4rem minmax(0,1fr) 2.7rem 2.7rem;gap:.4rem;align-items:center;margin:.45rem 0}
+.ops-card-list>div>small{grid-area:2/2/3/3;overflow-wrap:anywhere}
+.ops-card-list>div>.ops-remove-module{grid-area:2/3/3/-1;justify-self:stretch;padding-inline:.4rem}
+.ops-editor .ops-toolbar label,.ops-editor select{box-sizing:border-box;max-width:100%}
 .ops-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;background:#eef3f5;border-radius:10px;padding:.7rem;margin:.5rem 0 1rem}
 .ops-preview span{color:#18344b;background:white;border:1px solid #c1cdd3;border-radius:8px;padding:1rem;overflow-wrap:anywhere}
 .ops-preview.ops-phone{max-width:23rem;grid-template-columns:1fr}.ops-preview.ops-compact span{padding:.5rem}

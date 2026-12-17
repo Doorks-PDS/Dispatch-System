@@ -64,7 +64,7 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
   async function loadConnection() {
     connection=await req('/connection');return connection;
   }
-  function editor(item,reportId='') {
+  function editor(item,reportId='',demo=null) {
     const mine=++epoch;content.replaceChildren();status.textContent='';
     content.append(el('h3',item?'Edit campaign':'New campaign'));
     const form=el('div','','campaign-fields');content.append(form);
@@ -72,7 +72,9 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
     options(template,[['','Blank draft'],...Object.keys(data.templates).map(k=>[k,k])]);
     template.value=item?.offer ?? writing.settings.offer;
     if(reportId && /\bdoors?\b/i.test(data.reports.find(r=>r.id===reportId)?.query||''))template.value='Door service software';
-    const direction=field(form,'Audience and what to highlight','textarea',item?.direction||'');
+    if(demo)template.value=demo.offer;
+    const brief=demo?(demo.walkthrough+' Close with this question: '+demo.question).slice(0,600):'';
+    const direction=field(form,'Audience and what to highlight','textarea',item?.direction||brief);
     direction.maxLength=600;direction.placeholder='Independent door shops. Show how completion notes become an invoice.';
     const report=field(form,'Research to use','select');
     const selectedReport=reportId||item?.report_id||'';
@@ -105,7 +107,8 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
       await req('/drafts'+(item?'/'+item.id:''),item?'PUT':'POST',
         {subject:subject.value,body:message.value,address:postal.value,segment:audience.value,version:item?.version||0,
           offer:template.value,direction:direction.value,report_id:report.value});
-      await refresh();status.textContent='Draft saved.';
+      if(!d.open||epoch!==mine)return;
+      tab='Campaigns';await refresh();status.textContent='Draft saved.';
     },true),act('Back',render)));
   }
   function writingSettings(){
@@ -113,8 +116,9 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
     const offer=field(form,'Default campaign offer','select');
     options(offer,Object.keys(data.templates).map(k=>[k,k]),writing.settings.offer);
     const voice=field(form,'How Atlas should write','textarea',writing.settings.voice);voice.maxLength=450;
+    const invitation=field(form,'How to close the email','textarea',writing.settings.invitation);invitation.maxLength=220;
     form.append(act('Save writing settings',async()=>{
-      writing=await req('/writing-settings','PUT',{offer:offer.value,voice:voice.value,revision:writing.revision});
+      writing=await req('/writing-settings','PUT',{offer:offer.value,voice:voice.value,invitation:invitation.value,revision:writing.revision});
       render();status.textContent='Writing settings saved.';
     },true));
     const versions=writing.history.filter(h=>h.revision<writing.revision);
@@ -166,9 +170,26 @@ window.SdcEmailCampaigns = async function ({sheet, button, el, fetchJSON, view})
       const box=el('details','','campaign-card');
       box.append(el('summary',report.query+' · '+(report.state==='Failed'?'Failed':report.results.length+' businesses')+' · '+when(report.created)));
       if(report.detail)box.append(el('p',report.detail));
-      for(const lead of report.results){
+      for(const [index,lead] of report.results.entries()){
         const entry=el('article','','campaign-result');
         entry.append(el('strong',lead.company),el('span',lead.fit),el('small',lead.email||'No published business email found'),link('View source',lead.source));
+        const details=el('details'),caption=el('summary','View demo brief');
+        function showDemo(demo,open=false){
+          details.replaceChildren(caption,el('p',demo.walkthrough),el('strong','Ask the shop'),el('p',demo.question),
+            act('Use demo in a campaign',()=>editor(null,report.id,demo)));
+          details.open=open;entry.append(details);
+        }
+        if(report.demos?.[index])showDemo(report.demos[index]);
+        else {
+          const prepare=act('Prepare demo brief',async()=>{
+            status.textContent='Preparing a demo for '+lead.company+'…';
+            const demo=await req('/reports/'+encodeURIComponent(report.id)+'/companies/'+index+'/demo','POST');
+            (report.demos??={})[index]=demo;
+            if(!d.open||!entry.isConnected)return;
+            prepare.remove();showDemo(demo,true);status.textContent='Demo brief saved for '+lead.company+'.';
+          });
+          entry.append(prepare);
+        }
         box.append(entry);
       }
       if(report.results.length)box.append(row(act('Draft campaign from report',()=>editor(null,report.id),true),act('Export report CSV',()=>exportReport(report))));

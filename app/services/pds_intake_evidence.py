@@ -56,6 +56,23 @@ def signed_copy(subject, body, sender):
                 and re.search(r"\b(?:signed|executed)\s+(?:customer\s+)?(?:PO|purchase order)\b", latest, re.I))
 
 
+def returned_customer_po(subject, body, sender, files):
+    if not all(topic_fields(subject)) or not re.search(r'\bPO\s*#?\s*\d+\b',subject,re.I):
+        return False
+    source, original, _ = reading.forward(subject,body,sender)
+    author = parseaddr(source.get('original_sender') or sender)[1].casefold()
+    if '@' not in author or author.endswith('@prioritydoors.com') or not any(f.lower().endswith('.pdf') for f in files):
+        return False
+    newest = re.split(r'(?im)^\s*(?:>|from:|on .+ wrote:|begin forwarded message:|[- ]*(?:original message|forwarded message)[- ]*)',original or body,1)[0]
+    message = ' '.join(reading.email_request_text(newest).split())
+    if re.search(r'\b(?:disregard|ignore|void(?:ed)?|cancel(?:led|ed)?|on hold|do not proceed)\b',message,re.I):
+        return False
+    return bool(re.search(
+        r'(?:^|[.!]\s+|(?:hi|hello|good morning|good afternoon)(?: [\w -]{1,40})?,\s+)'
+        r'(?:the|our) (?:fully executed|countersigned) (?:copy|PO|purchase order) is attached\b(?!\s*\?)',
+        message,re.I))
+
+
 def topic_fields(subject):
     chunks = [part.strip() for part in subject.split("|")]
     address = next((part for part in chunks if re.fullmatch(r"\d{1,7}\s+[\w .,'#-]{2,100}", part)), "")

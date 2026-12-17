@@ -96,7 +96,7 @@ def handle(req,payload):
         return
     if not layout_word and re.search(r"\b(?:copy|duplicate|replicate)\b",lower) and re.search(r"\b(?:as|called|named)\b",lower):
         layout_word=True
-    if not layout_word or not re.search(r"\b(open|show|edit|preview|move|put|hide|show|rename|compact|reorder|rearrange|create|build|copy|duplicate|replicate|restore|revert|reset|design|make)\b",lower):
+    if not layout_word or not re.search(r"\b(open|show|edit|preview|add|remove|move|put|hide|show|rename|compact|reorder|rearrange|create|build|copy|duplicate|replicate|restore|revert|reset|design|make)\b",lower):
         return
     pages=PAGES[platform]
     version,layout=versions.current(req,"hub-layout",{})
@@ -110,6 +110,15 @@ def handle(req,payload):
     def score(g):
         return sum(bool(mentions(k)) for k in pages[g])+sum(2 for b in layout.get(g,{}).get("boards",[]) if mentions(b["name"]))
     group=explicit or max(pages,key=score)
+    membership=re.search(r"\b(add|remove)\s+(?:the\s+)?(.{1,100}?)\s+(to|from)\s+(.+)$",lower)
+    if membership:
+        # Match the destination itself. A shorter page name may occur in the module or another page.
+        destination=membership[4].rstrip(" .!?")
+        targets=[(section,b["name"]) for section in pages for b in layout.get(section,{}).get("boards",[])
+                 if re.fullmatch(r'(?:the |my |our )?["“]?'+re.escape(b["name"].strip().casefold())+
+                                 r'["”]?(?: (?:page|board|dashboard))?',destination)]
+        if len(targets)==1:
+            group=targets[0][0]
     nav=dict(target="platform_editor",label="Review in Platform Editor",group=group)
     if not (explicit or score(group) or platform=="sdc"):
         if re.search(r"\b(?:create|build|copy|duplicate|replicate)\b",lower):group="Estimates, invoices & orders";nav["group"]=group
@@ -132,6 +141,29 @@ def handle(req,payload):
     selected=sorted((c for c in entries if position(c)<=len(msg)),key=position)
     create=re.search(r"\b(?:create|build|make|copy|duplicate|replicate|design)\b",lower)
     named=re.search(r"""["“]([^"”]{1,60})["”]|\b(?:called|named|as)\s+(.+?)(?=\s+(?:with|using|from|in the|containing)\b|[.!?]?$)""",msg,re.I)
+    if membership:
+        adding=membership[1]=="add"
+        if len(targets)!=1 or membership[3]!=("to" if adding else "from"):
+            return answer(platform,nav,"Choose the page in the Platform Editor.",[b["name"] for b in boards] or [group])
+        source=next(b for b in boards if b["name"]==targets[0][1])
+        module=re.sub(r"\s+(?:card|module|button)$","",membership[2]).strip(' "“”')
+        available=entries if adding else source["cards"]
+        matches=[card for card in available if module in (card["key"].casefold(),(card.get("label") or "").casefold())]
+        if not module or len(matches)!=1:
+            return answer(platform,nav,"Choose the module in the Platform Editor.",[c["key"] for c in available])
+        card=matches[0]
+        cards=[dict(c) for c in source["cards"]]
+        if adding:
+            existing=next((c for c in cards if c["key"]==card["key"]),None)
+            if existing:existing["hidden"]=False
+            else:cards.append({**card,"hidden":False})
+        else:
+            cards=[c for c in cards if c["key"]!=card["key"]]
+        if not any(not c.get("hidden") for c in cards):
+            return answer(platform,nav,"Keep one visible module on the page or remove the page in the editor.",[source["name"]])
+        source["cards"]=cards
+        nav.update(proposal=draft,revision=version,board=source["name"])
+        return answer(platform,nav,f"Review modules on {source['name']}.",[c.get("label") or c["key"] for c in cards if not c.get("hidden")])
     if create and (named or source or re.search(r"\b(?:page|dashboard|board)\b",lower)):
         name=next((n.strip() for n in (named.groups() if named else []) if n),None)
         if not name:name=(source["name"]+" copy" if source else "New workspace page")[:60]

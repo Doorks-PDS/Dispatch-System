@@ -36,6 +36,7 @@ def database(directory):
                 next_run INTEGER NOT NULL, lease_until INTEGER DEFAULT 0, token TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, brief TEXT, query TEXT, created INTEGER,
                 state TEXT, results TEXT, detail TEXT);
+            CREATE TABLE IF NOT EXISTS company_demos(report_id TEXT, source_index INTEGER, demo TEXT NOT NULL, PRIMARY KEY(report_id,source_index));
             CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, subject TEXT, body TEXT, segment TEXT, address TEXT,
                 version INTEGER DEFAULT 1, state TEXT DEFAULT 'Draft', provider TEXT DEFAULT '', touched INTEGER,
                 actor TEXT DEFAULT '', recipients INTEGER DEFAULT 0);

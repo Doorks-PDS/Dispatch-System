@@ -77,6 +77,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
   const suggestedBin=kind=>docBin(kind)||(shipping(kind)?'Parts & shipping':['Financial statement','Expense receipt','Supplier bill','Payment inquiry'].includes(kind)?'Accounting':kind==='Spam'?'Spam':'Reception');
   const statusLabel=r=>r.inbox_folder==='Reviewed'&&r.state==='Review'?'Reviewed':r.routing_pending&&r.state==='Review'?'Needs review':r.state;
   const identifiedKind=r=>r.routing_pending && r.suggested_kind || r.kind;
+  const poLabel=value=>value&&(/^PO(?=[ #\d-])/i.test(value)?value:'PO '+value);
   const from=r=>r.forwarded_by?(r.original_sender||'Original sender unavailable'):r.sender;
   const forwarded=r=>(r.office_forward?'Forwarded by office · ':'Forwarded by ')+r.forwarded_by+
     (r.pds_forward&&!r.office_forward?' · Priority Door Systems':'');
@@ -194,7 +195,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.owner)b.append(el('small','Assigned to '+r.owner));
       if(r.forwarded_by)b.append(el('small',forwarded(r)));
       if(r.moses_cc)b.append(el('small','Moses was CC’d'));
-      if(r.address||r.po_number)b.append(el('small',[r.address,r.po_number&&'PO '+r.po_number].filter(Boolean).join(' · ')));
+      if(r.address||r.po_number)b.append(el('small',[r.address,poLabel(r.po_number)].filter(Boolean).join(' · ')));
       if(identifiedKind(r)==='Will-call pickup')b.append(el('small','Ready for pickup'));
       else if(identifiedKind(r)==='Shipment')b.append(el('small',[r.carrier,r.tracking||'Tracking not provided'].filter(Boolean).join(' · ')));
       if(r.work_order_reference)b.append(el('small','Customer work order '+r.work_order_reference));
@@ -261,6 +262,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             }
             return openPrepared(r);
           });
+        if(kind==='Service request' && !r.job_id && !r.acceptance && !r.reply_action)
+          quick('Schedule service','▦',()=>startWork(r,kind,'Schedule visit'));
         if((kind==='Schedule inquiry'||r.reply_action==='Review requested installation dates') && !r.job_id)
           quick('Find job to schedule','▦',()=>scheduleMatch(r),true);
         if(r.job_id && (kind==='Schedule inquiry'||kind==='Service request'||r.reply_action==='Review requested installation dates'))
@@ -305,13 +308,13 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       }
     }
   }
-  async function startWork(row,kind){
+  async function startWork(row,kind,firstAction=''){
     if(row.routing_pending){
       const routed=await post(base+'/cases/'+row.id,{...row,kind,action:'Approve routing'});
       await reload();tools.onChange?.();row=rows.find(r=>r.id===row.id)||routed;
     }
     if(kind==='Estimate request' && row.estimate_review!=='site_visit')return openPrepared(row);
-    return review(row,kind==='Estimate request'?'Schedule visit':kind);
+    return review(row,firstAction||(kind==='Estimate request'?'Schedule visit':kind));
   }
   async function scheduleMatch(row){
     const {items}=await fetchJSON(base+'/cases/'+encodeURIComponent(row.id)+'/related-jobs');
@@ -667,7 +670,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       }
       if(r.moses_cc)info.append(el('span','Moses was CC’d','moses-copy-label'));
       const refs=[r.job_reference && 'Referenced job or estimate '+r.job_reference,r.bill_number&&((r.kind==='Invoice receipt confirmation'||r.kind==='Invoice correspondence')?'Invoice ':'Bill ')+r.bill_number,
-        r.po_number&&'PO '+r.po_number,r.due_date&&'Due '+r.due_date,shipping(identifiedKind(r))&&r.tracking&&'Tracking '+r.tracking];
+        poLabel(r.po_number),r.due_date&&'Due '+r.due_date,shipping(identifiedKind(r))&&r.tracking&&'Tracking '+r.tracking];
       const summaryKind=identifiedKind(r),supply=summaryKind==='Supplier bill'||shipping(summaryKind);
       if(!supply && refs.some(Boolean))info.append(el('p',refs.filter(Boolean).join(' · ')));
       if(r.scope && r.scope.trim()!==r.subject.trim() && !(identifiedKind(r)==='Customer purchase order' && r.job_reference)){
@@ -1016,6 +1019,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             panel('Review estimate approval',area=>{
               area.classList.add('moses-intake');
               area.append(el('h3',plan.number+' · '+plan.customer),el('p',[plan.address,plan.job_number&&'Job '+plan.job_number,plan.status].filter(Boolean).join(' · ')),el('p',rowText()));
+              if(plan.billing_po)area.append(el('p','Customer billing PO · '+plan.billing_po));
               function rowText(){return r.sender+' · '+r.subject;}
               const jobScope=field(area,'Job description',plan.description||'','area');
               jobScope.readOnly=!plan.edit_description;
@@ -1251,7 +1255,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           previous.append(el('summary','Link an existing supplier bill'));
           const existing=field(previous,'Existing supplier bill','','',['Choose a bill']);
           const active=bills.filter(b=>b.status!=='Voided');
-          for(const entry of active)existing.append(new Option([entry.supplier,entry.bill_number,entry.po_number&&'PO '+entry.po_number,entry.amount!=null&&'$'+entry.amount].filter(Boolean).join(' · '),entry.id));
+          for(const entry of active)existing.append(new Option([entry.supplier,entry.bill_number,poLabel(entry.po_number),entry.amount!=null&&'$'+entry.amount].filter(Boolean).join(' · '),entry.id));
           const feedback=el('p');const link=button('Link selected bill',async()=>{
             link.disabled=true;
             try{r=await post(base+'/cases/'+row.id+'/link-bill',{version:row.version,bill_id:existing.value});await reload();area.closest('.drawer').querySelector('.drawer-close').click();paint();}
@@ -1298,7 +1302,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
               if(!conflicts.has(key)&&!touched.has(input)&&!input.value&&value!=null)input.value=value;
             }
             if(!conflicts.has('po_number')&&!touched.has(select)&&!select.selectedIndex&&matches.length===1){select.value=matches[0].id;select.dispatchEvent(new Event('change'));}
-            compare();status.textContent=[f.vendor,f.po_number&&'PO '+f.po_number,f.receipt_number&&'Bill '+f.receipt_number,f.amount!=null&&'Total $'+f.amount].filter(Boolean).join(' · ')||result.message||'Review the original bill.';
+            compare();status.textContent=[f.vendor,poLabel(f.po_number),f.receipt_number&&'Bill '+f.receipt_number,f.amount!=null&&'Total $'+f.amount].filter(Boolean).join(' · ')||result.message||'Review the original bill.';
           }catch(err){status.textContent=err.message;}finally{read.disabled=!original.selectedIndex;}
         });
         original.onchange=()=>{read.disabled=!original.selectedIndex;};original.onchange();

@@ -11,6 +11,7 @@ os.environ.update(PDS_INBOUND_MOSES='moses@demo.resend.app',SDC_ATLAS_FROM='atla
 req=SimpleNamespace(app=app)
 inbox.ingest(req,'source-bill',center.Input(subject='Workshop supplier invoice',sender='Wood Co <shop@example.test>',body='Vendor: Wood Co\\nInvoice # WO-32\\nInvoice date: 12/02/2026\\nInvoice total: $91.20'),[],[])
 inbox.ingest(req,'source-expense',center.Input(subject='Paint shop receipt',sender='Shop <pay@example.test>',body='Merchant: Paint Shop\\nTransaction date: 2026-12-03\\nYour receipt # P-42\\nTotal paid: $27.88'),[],[])
+inbox.ingest(req,'forwarded-expense',center.Input(subject='Second copy',sender='Shop <pay@example.test>',body='Merchant: Paint Shop\\nTransaction date: 2026-12-03\\nYour receipt # P-42\\nTotal paid: $27.88'),[],[])
 """
 server=SERVER.replace('uvicorn.run(',seed+'\nuvicorn.run(')
 
@@ -26,8 +27,7 @@ def check(base,chrome,_):
         p.locator('#sdcOfficeNav').get_by_role('button',name='Atlas Center',exact=True).click()
         hub=p.get_by_role('dialog',name='Atlas Center',exact=True)
         expect(hub.get_by_text('atlas@demo.resend.app')).to_be_visible()
-        hub.get_by_role('button',name='Supplier bill',exact=True).click()
-        hub.get_by_role('button',name='Workshop supplier invoice',exact=False).click()
+        hub.get_by_role('article').filter(has_text='Workshop supplier invoice').get_by_role('button',name='Review supplier bill').click()
         detail=p.get_by_role('dialog',name='Atlas ticket',exact=True)
         expect(detail.get_by_label('Amount',exact=True)).to_have_value('91.20')
         detail.get_by_label('Review notes').fill('Workshop order')
@@ -36,8 +36,7 @@ def check(base,chrome,_):
         detail.get_by_role('button',name='File open supplier bill').click()
         expect(detail.get_by_text('Filed in SDC Accounting.')).to_be_visible()
         detail.get_by_role('button',name='Close',exact=True).click()
-        hub.get_by_role('button',name='Expense receipt',exact=True).click()
-        hub.get_by_role('button',name='Paint shop receipt',exact=False).click()
+        hub.get_by_role('article').filter(has_text='Paint shop receipt').get_by_role('button',name='Review expense').click()
         detail.get_by_role('button',name='File paid expense').click()
         expect(detail.get_by_role('status')).to_contain_text('Confirm')
         detail.get_by_label('I verified this expense was paid.').check()
@@ -49,6 +48,12 @@ def check(base,chrome,_):
         p.set_viewport_size({'width':390,'height':830})
         assert detail.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
         assert detail.get_by_label('Amount',exact=True).evaluate('e=>parseFloat(getComputedStyle(e).fontSize)>=16')
+        detail.get_by_role('button',name='Close',exact=True).click()
+        duplicate=hub.get_by_role('article').filter(has_text='Second copy')
+        expect(duplicate).to_contain_text('same merchant, amount and receipt number')
+        duplicate.get_by_role('button',name='Compare expense').click()
+        detail.get_by_role('button',name='Use this existing expense').click()
+        expect(detail.get_by_role('status')).to_contain_text('Linked to the existing expense')
         assert len(api.get(base+'/accounting-ledger/sdc/bills').json()['items'])==1
         assert len(api.get(base+'/sdc/accounting/spending?period=all').json()['items'])==1
         print('SDC navigation, bill filing, paid receipt filing, draft reply, accounting records and mobile width passed.')

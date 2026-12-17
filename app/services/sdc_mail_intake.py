@@ -197,8 +197,20 @@ def listing(req):
             COALESCE((SELECT folder FROM inbox_folders WHERE ticket=tickets.id),'') AS inbox_folder,
             json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.po_number') AS po_number,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
             json_extract(fields,'$.payment_method') AS payment_method,json_extract(fields,'$.auto_reason') AS auto_reason,
+            json_extract(fields,'$.date') AS date,
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
+    pending = [r for r in rows if r['kind']=='Expense receipt' and r['state']=='Review'
+               and not r['filed_in'] and r['inbox_folder'] in ('','Inbox')]
+    if pending:
+        by_amount = {}
+        for entry in sdc_spending.overview(req,period='all')['items']:
+            by_amount.setdefault(sdc_spending.money(entry.get('amount')),[]).append(entry)
+        for row in pending:
+            amount = sdc_spending.money(str(row.get('amount') or '').replace(',',''))
+            matches = sdc_paid_receipts.matches(req,row,by_amount.get(amount,[]))
+            row['expense_match_count'] = len(matches)
+            row['expense_reference_match'] = any(m['exact'] for m in matches)
     address = receiving_address()
     return dict(items=rows, receiving_address=address if os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY') else '')
 

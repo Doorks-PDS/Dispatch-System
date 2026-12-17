@@ -25,15 +25,15 @@ def check(base,chrome,_):
         result=api.post(f"{base}/moses-pds-email/proposals/{prop['id']}/decision",data={'approve':True})
         assert result.json()['sent']
         assert api.post(base+'/pds-moses-center/manual',multipart=dict(lane='Reception',subject='Re: Estimate #'+number,
-            sender='buyer@example.test',body='Approved '+number)).ok
+            sender='buyer@example.test',body='Approved '+number+'. Please invoice against PO12345.')).ok
         page=ctx.new_page()
         page.goto(base+'/ui')
         page.locator('#navReceptionist').evaluate('b=>b.click()')
         expect(page.get_by_role('button',name='Approve to Estimates')).to_have_count(0)
-        page.locator('.moses-queue-tile[data-queue="Office"]').click()
-        page.get_by_role('button',name='Estimates (1)',exact=True).click()
-        page.locator('.moses-case').click()
-        page.get_by_role('button',name='Review customer approval').click()
+        card=page.locator('.moses-inquiry-ticket').filter(has_text=number)
+        expect(card).not_to_contain_text('PO PO12345')
+        card.get_by_role('button',name='Review customer approval').click()
+        expect(page.get_by_text('Customer billing PO · PO12345',exact=True)).to_be_visible()
         expect(page.get_by_role('link',name='View estimate PDF')).to_be_visible()
         scope=page.get_by_label('Job description',exact=True)
         expect(scope).to_have_value('Replace the closer.')
@@ -42,7 +42,7 @@ def check(base,chrome,_):
         page.get_by_role('button',name='Approve · Create in Open Work').click()
         expect(page.get_by_role('button',name='Open job ',exact=False)).to_be_visible()
         jobs=api.get(base+'/calendar/jobs').json()['jobs']
-        assert len(jobs)==prev+1 and any(j['estimate_number']==number and j['approved'] and j['status']=='Dispatch' and j['description']=='Replace the closer at the rear door.' for j in jobs)
+        assert len(jobs)==prev+1 and any(j['estimate_number']==number and j.get('po_number')=='PO12345' and j['approved'] and j['status']=='Dispatch' and j['description']=='Replace the closer at the rear door.' for j in jobs)
         browser.close()
 
 

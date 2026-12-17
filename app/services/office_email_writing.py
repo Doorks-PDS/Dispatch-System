@@ -9,7 +9,7 @@ from app.services.moses_agent import enabled
 SITE = 'https://dispatch-system-pl8q.onrender.com/software'
 OFFERS = {
     'Door service software': {
-        'facts': 'In the existing door-service workflow, technician completion notes, parts used and labor can populate an invoice draft for office review. Ordering parts is a separate workflow based on an approved estimate and a supplier PO. A completion form does not trigger purchase orders. Adapt the forms and steps to each shop.',
+        'facts': 'In the existing door-service workflow, technician completion notes, parts used and labor can populate an invoice draft for office review. Ordering parts is a separate workflow based on an approved estimate and a supplier PO. A completion form does not trigger purchase orders. For an independent shop with one or two locations, demonstrate a two-visit repair from diagnosis to the approved part order, return visit and billing. Adapt the forms and steps to each shop.',
         'brief': 'Independent commercial and automatic door installation and service companies with one or two locations in Southern California. Identify service or repair work on their own website and the published office contact.',
         'subject': 'From a door service ticket to an invoice draft',
         'body': 'When a technician finishes a closer replacement, how does the office get the labor and parts onto the invoice? Our door-service software carries the completion notes into an invoice draft. Your team can also follow a quoted repair through approval and parts ordering.\n\nReply if you’d like to see that workflow with an example from your shop.',
@@ -60,9 +60,20 @@ def reply_copy(workspace, row, baseline):
     # Preserve reference numbers and quantities. Never add a new date or contact point.
     facts = r'\b[\w-]*\d[\w./:-]*\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today)\b|https?://\S+|\S+@\S+'
     tokens = lambda s: set(re.findall(facts,s.casefold()))
-    commitments = r'\b(?:scheduled|booked|confirmed|dispatched|shipped|delivered|paid|refunded|approved|guaranteed|attached|installed)\b'
-    new_claim = bool(candidate and set(re.findall(commitments,candidate.lower()))-set(re.findall(commitments,body.lower())))
+    # Wording may change, but the writer cannot turn a request into a promise or
+    # reverse an unconfirmed status. Keep the verified version when uncertain.
+    commitments = re.compile(
+        r"\b(?:scheduled|booked|confirmed|dispatched|shipped|delivered|paid|refunded|approved|"
+        r"guaranteed|attached|installed|ordered|cancelled|canceled|processed|filed|completed|"
+        r"on the schedule|on the way|all set|ready for pickup|in transit|in production|"
+        r"will (?:arrive|visit|dispatch|deliver|ship|install|send a tech\w*)|"
+        r"(?:appointment|visit|repair) is set|no charge|free of charge|"
+        r"this (?:morning|afternoon|evening|week)|next (?:week|month)|tonight|"
+        r"not|never|cannot|\w+n['’]t)\b",re.I)
+    def claims(text):
+        return {m.group().casefold().replace('’',"'") for m in commitments.finditer(text)}
+    new_claim = bool(candidate and claims(candidate)!=claims(body))
     if (new_claim or not candidate or len(candidate)>1500 or tokens(candidate)!=tokens(body)
-        or re.search(r'<[^>]+>',candidate)):
+        or re.search(r'<[^>]+>|\bwww\.|\b[\w-]+\.(?:com|net|org|io|co|biz)\b',candidate,re.I)):
         return dict(body=baseline, generated=False)
     return dict(body=candidate+('\n\n'+signature if signature else ''), generated=True)

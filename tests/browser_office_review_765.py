@@ -29,10 +29,8 @@ def check(base,chrome,_):
         p.set_default_timeout(7000)
         p.goto(base+'/ui')
         p.locator('#navReceptionist').click()
-        p.get_by_role('button',name='Approve to Accounting').click()
-        p.locator('.moses-queue-tile[data-queue="Accounting"]').click()
-        p.locator('.moses-case').filter(has_text=bill['subject']).click()
-        p.get_by_role('button',name='Review bill & PO').click()
+        card=p.locator('.moses-inquiry-ticket').filter(has_text=bill['subject'])
+        card.get_by_role('button',name='Review bill & PO',exact=True).click()
         form=p.locator('.drawer').last
         for label,value in [('Purchase order','qa-po'),('Vendor order #','S-11'),('Supplier invoice #','B-774'),
                             ('Bill total','124.50'),('Bill date','2026-12-08'),('Due date','2027-01-07')]:
@@ -50,6 +48,30 @@ def check(base,chrome,_):
         filed=api.get(base+'/pds-moses-center/cases').json()['items'][0]
         assert filed['bill_id'] and filed['vendor_order_number']=='S-11'
         print('Supplier bill prefill, exact PO match, responsive form and approved filing passed.',flush=True)
+        service=dict(subject='Service request for door closer',sender='buyer@example.test',
+                     body='Please send a technician to repair the rear door closer.')
+        assert api.post(base+'/pds-moses-center/cases',data=service).ok
+        p.set_viewport_size({'width':390,'height':850})
+        p.goto(base+'/ui')
+        p.locator('#navReceptionist').evaluate('e=>e.click()')
+        service_card=p.locator('.moses-inquiry-ticket').filter(has_text=service['subject'])
+        n=len(api.get(base+'/calendar/jobs').json()['jobs'])
+        service_card.get_by_role('button',name='Schedule service',exact=True).click()
+        panel=p.locator('.drawer').last
+        date=panel.get_by_label('Calendar date',exact=True)
+        expect(date).to_be_visible()
+        assert len(api.get(base+'/calendar/jobs').json()['jobs'])==n
+        date.fill('2027-01-04')
+        panel.get_by_label('Customer or supplier',exact=True).fill('Demo Court')
+        panel.get_by_label('Jobsite',exact=True).fill('111 Demo St')
+        panel.get_by_label('Scope',exact=True).fill('Repair the rear door closer.')
+        panel.get_by_role('button',name='Approve scheduled job').click()
+        expect(panel.get_by_role('button',name='Open job ',exact=False)).to_be_visible()
+        jobs=api.get(base+'/calendar/jobs').json()['jobs']
+        assert len(jobs)==n+1 and any(j.get('customer')=='Demo Court' and j['status']=='Scheduled' and
+                                     j['date']==j.get('scheduled_date')=='2027-01-04' for j in jobs)
+        print('Service email to approved calendar visit on mobile passed.',flush=True)
+        p.set_viewport_size({'width':1280,'height':900})
         for kind in ['dispatch','sales_lead']:
             customer='Ticket QA '+kind
             response=api.post(base+'/calendar/jobs',data=dict(customer=customer,contact='Test Contact',address='21 Example Way',phone='555-0100',kind=kind,date='2026-12-12'))

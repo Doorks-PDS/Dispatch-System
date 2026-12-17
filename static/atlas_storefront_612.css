@@ -224,3 +224,12 @@
   border-width:2px 2px 0 0;
   transform:rotate(45deg);
 }
+
+#door-service .door-service-steps{display:grid;gap:.65rem;margin:1rem 0;padding-left:1.4rem;line-height:1.5}
+#door-service{padding-bottom:2rem}
+#door-service .button{flex-shrink:0;text-align:center}
+#door-service .button:hover{background:#e8f5cd}
+@media(max-width:950px){
+  #door-service .moses-band{display:block}
+  #door-service .button{margin-top:1.2rem}
+}

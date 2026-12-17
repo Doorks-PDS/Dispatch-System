@@ -22,16 +22,37 @@ def scheduling_request(answer):
         r"(?: please)?[.?!\s]*$",answer,re.I)
 
 
-def reference(subject, body):
-    # A quoted approval invitation is never a customer's answer.
-    newest = re.split(
-        r'(?im)^\s*(?:>|from:|sent:|on .{3,250} wrote:|[- ]*(?:original message|forwarded message)[- ]*)',
+BILLING_PO = re.compile(
+    r'\b(?:please\s+)?invoice\s+(?:against|under|using)\s+(?:purchase\s+order\s*#?\s*)?'
+    r'((?:PO\s*[-#]?\s*)?\d[\w-]*)\b', re.I,
+)
+
+
+def latest_response(body):
+    """Read approval, billing and scheduling instructions from the same unquoted text."""
+    return re.split(
+        r'(?im)^\s*(?:>|from:|sent:|on .{3,250} wrote:|begin forwarded message:|[- ]*(?:original message|forwarded message)[- ]*)',
         body, maxsplit=1,
     )[0]
+
+
+def requested_billing_po(body):
+    numbers = {re.sub(r'[\s#]', '', m.upper()) for m in BILLING_PO.findall(latest_response(body))}
+    return next(iter(numbers)) if len(numbers)==1 else ''
+
+
+def reference(subject, body):
+    # A quoted approval invitation is never a customer's answer.
+    newest = latest_response(body)
     numbers = {n.upper() for n in re.findall(r'\bRE\d{5,}\b', subject + '\n' + newest, re.I)}
     if len(numbers) != 1:
         return '', False
     number = numbers.pop()
+    billing = requested_billing_po(newest)
+    if BILLING_PO.search(newest) and not billing:
+        return number, False
+    newest = re.sub(r'^\s*thank you for (?:the|your) update[.!]\s*','',newest,count=1,flags=re.I)
+    newest = re.sub(r'\blet me know if you need anything else from me to get started[.!]?', '',newest,flags=re.I)
     answer = re.split(
         r'(?im)^\s*(?:thank(?:s| you)\b|regards\b|best regards\b|--\s*$|sent from my|get outlook for)',
         newest, maxsplit=1,
@@ -51,8 +72,16 @@ def reference(subject, body):
     scheduling = scheduling_request(answer)
     if scheduling:
         answer=answer[:scheduling.start()].strip()
+    # Accept explicit billing instructions alongside an approval. Never use a PO
+    # found only in a signature, or discard unrecognized conditions on the work.
+    if billing:
+        if requested_billing_po(answer) != billing:
+            return number, False
+        answer = BILLING_PO.sub('',answer)
+        answer = re.sub(r'\binclude the po number on the invoice(?: so it processes without delay)?[.!]?', '',answer,flags=re.I)
+        answer = ' '.join(answer.split())
     affirmative = re.fullmatch(
-        r'(?:approved|i approve|we approve|please proceed|you have (?:our|my) approval)'
+        r'(?:approved|i approve|we approve|please proceed|you have (?:our|my) approval|(?:please )?move forward as proposed)'
         + r'(?:[ ,:-]+(?:estimate\s*#?\s*)?' + number + r')?(?:[,.! ]+please proceed)?[.!\s]*',
         answer, re.I,
     )
@@ -107,7 +136,7 @@ def approved_scope(doc):
     return text
 
 
-def work(req, doc, actor, apply=False, description=None):
+def work(req, doc, actor, apply=False, description=None, billing_po=''):
     store = req.app.state.calendar_store
     number = doc['number']
     with file_transaction(store.path):
@@ -129,6 +158,10 @@ def work(req, doc, actor, apply=False, description=None):
         if job.get('estimate_number') not in (None, '', number) and job.get('sent_quote_number') != number:
             raise HTTPException(409, 'This job references a different estimate. Review it on the ticket.')
 
+        recorded_po = job.get('po_number') or doc.get('po_number') or ''
+        if billing_po and any(str(value).strip().casefold()!=billing_po.casefold() for value in
+                              (job.get('po_number'),doc.get('po_number')) if value):
+            raise HTTPException(409,'The requested billing PO differs from the saved PO. Review the job and estimate before recording approval.')
         queue = job.get('status') in ('Quote Sent', 'Sales Lead', 'New', 'To Be Quoted', 'Quote')
         replaces_scope = not job or queue or not (job.get('description') or job.get('job_notes'))
         scope = approved_scope(doc) if replaces_scope else (job.get('description') or job.get('job_notes') or '')
@@ -140,7 +173,7 @@ def work(req, doc, actor, apply=False, description=None):
                 action = 'Move to Open Work'
             return dict(job_id=job.get('id', ''), job_number=job.get('job_number', ''),
                         status=job.get('status', ''), updated_at=job.get('updated_at', ''), action=action,
-                        description=scope, edit_description=replaces_scope)
+                        description=scope, edit_description=replaces_scope, billing_po=billing_po or recorded_po)
         if replaces_scope:
             scope = (description if description is not None else scope).strip()
             if not scope:
@@ -150,10 +183,12 @@ def work(req, doc, actor, apply=False, description=None):
                 kind='dispatch', status='Dispatch', pds_register=True, customer=doc['customer'],
                 customer_id=doc.get('customer_id', ''), address=doc.get('service_address') or doc.get('address', ''),
                 description=scope, job_notes=scope, estimate_number=number,
-                po_number=doc.get('po_number', ''), created_by=actor['id'], created_by_name=actor.get('name', ''),
+                po_number=billing_po or recorded_po, created_by=actor['id'], created_by_name=actor.get('name', ''),
             ), intake_id='approved-estimate-' + number, intake_digest=number)
         office = {'last_modified_by': actor['id'], 'last_modified_by_name': actor.get('name', '')}
         changes = dict(approved=True, approved_at=job.get('approved_at') or datetime.now(timezone.utc).isoformat(), **office)
+        if billing_po and not job.get('po_number'):
+            changes['po_number'] = billing_po
         if replaces_scope:
             changes['description'] = scope
             if not job.get('description') or not job.get('job_notes') or job['job_notes'].strip() == job['description'].strip():

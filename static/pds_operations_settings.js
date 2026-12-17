@@ -225,6 +225,11 @@ window.PDSOperations = (() => {
         const move=step=>{[selected[i],selected[i+step]]=[selected[i+step],selected[i]];draw()};
         const up=button('↑',()=>move(-1)),down=button('↓',()=>move(1));up.setAttribute('aria-label','Move '+c.key+' up');down.setAttribute('aria-label','Move '+c.key+' down');up.disabled=!i;down.disabled=i===selected.length-1;
         line.append(visible,name,up,down);
+        if(boardIndex>=0){
+          const remove=button('Remove',()=>{selected.splice(i,1);draw()});
+          remove.classList.add('ops-remove-module');
+          remove.setAttribute('aria-label','Remove '+c.key+' from page');line.append(remove);
+        }
         if(c.label && c.label!==c.key)line.append(el('small',c.key));
         edit.append(line);
       });
@@ -235,7 +240,13 @@ window.PDSOperations = (() => {
       }
       const header=el('div');header.className='ops-toolbar';header.append(el('h3','Preview'),button(phone?'Desktop view':'Phone view',()=>{phone=!phone;draw()}));
       body.append(edit,header,preview);paint();
-      const publish=button('Publish layout',async()=>{if(draft.boards.some(b=>!b.cards.length)){info.textContent='Add a module to each page before publishing.';return;}publish.disabled=true;try{await api(base,'PUT',{page:group,revision:data.revision,layout:draft});instruction={};await reload();info.textContent='Layout published.'}catch(e){info.textContent=e.message}finally{publish.disabled=false}});
+      const publish=button('Publish layout',async()=>{
+        const empty=draft.boards.findIndex(b=>!b.cards.some(c=>!c.hidden));
+        if(empty>=0){boardIndex=empty;draw();info.textContent='Show at least one module on '+draft.boards[empty].name+' before publishing.';return;}
+        publish.disabled=true;
+        try{await api(base,'PUT',{page:group,revision:data.revision,layout:draft});instruction={};await reload();info.textContent='Layout published.'}
+        catch(e){info.textContent=e.message}finally{publish.disabled=false}
+      });
       publish.classList.add('btn-orange');body.append(publish,button('Undo unpublished edits',()=>{draft=normal(data.layout[group]);boardIndex=-1;draw();info.textContent='Saved layout restored in the editor.';}),button('Use default layout',()=>{
         if(!confirm('Replace this section draft with its default layout?'))return;
         draft=defaults();boardIndex=-1;draw();
@@ -257,6 +268,7 @@ window.PDSOperations = (() => {
       group=Object.hasOwn(data.pages,group)?group:Object.keys(data.pages)[0];if(!group)throw Error('Office Admin access required.');
       const current=instruction.revision===data.revision;
       draft=normal(current && instruction.proposal?instruction.proposal:data.layout[group]);boardIndex=current&&instruction.proposal&&draft.boards.length>(data.layout[group]?.boards||[]).length?draft.boards.length-1:-1;
+      if(current && instruction.proposal && instruction.board)boardIndex=draft.boards.findIndex(b=>b.name===instruction.board);
       if(instruction.revision!==undefined&&!current){info.textContent='The saved layout changed. Review the current version.';instruction={}}
       draw();
     }
