@@ -25,7 +25,9 @@ def check(base,chrome,_):
         result=api.post(f"{base}/moses-pds-email/proposals/{prop['id']}/decision",data={'approve':True})
         assert result.json()['sent']
         assert api.post(base+'/pds-moses-center/manual',multipart=dict(lane='Reception',subject='Re: Estimate #'+number,
-            sender='buyer@example.test',body='Approved '+number+'. Please invoice against PO12345.')).ok
+            sender='buyer@example.test',body='Hi Moses,\n\nThank you for the update. Please move forward as proposed.\n'
+            'Please invoice against PO12345. Include the PO number on the invoice so it processes without delay.\n'
+            'Let me know if you need anything else from me to get started.\nBest regards,\nTest buyer')).ok
         page=ctx.new_page()
         page.goto(base+'/ui')
         page.locator('#navReceptionist').evaluate('b=>b.click()')

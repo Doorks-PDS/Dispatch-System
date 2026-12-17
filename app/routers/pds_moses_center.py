@@ -1262,7 +1262,7 @@ def prepare_existing_inquiries(db,req=None):
             db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('purchasing-notices-7942')")
 
-    if not db.execute("SELECT 1 FROM intake_updates WHERE name='office-followups-795'").fetchone():
+    if not db.execute("SELECT 1 FROM intake_updates WHERE name='office-followups-7951'").fetchone():
         prior = {'Purchase order correspondence': {'Customer purchase order','Will-call pickup'},
                  'Estimate correspondence': {'Estimate approval'}, 'Payment inquiry': {'Financial statement'}}
         rows = db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state') IN ('Review','Resolved')
@@ -1301,7 +1301,7 @@ def prepare_existing_inquiries(db,req=None):
                 if row.get('address') and row.get('po_number'):
                     row['routing_pending']=False
             db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
-        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('office-followups-795')")
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('office-followups-7951')")
 
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.

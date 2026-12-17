@@ -96,7 +96,7 @@ def test_atlas_duplicate_visible_before_opening(req):
 @pytest.mark.parametrize('subject,body,prior,expected,files',[
     ('Re: PO-00023','All set for will call','Purchase order correspondence','Will-call pickup',[]),
     (SITE,'The fully executed copy is attached, thanks!', 'Purchase order correspondence','Customer purchase order',['signed.pdf']),
-    ('Re: Estimate RE00174',APPROVAL,'Estimate correspondence','Estimate approval',[]),
+    ('Re: Estimate RE00174','Hi Moses,\n\n'+APPROVAL,'Estimate correspondence','Estimate approval',[]),
     ('Monthly Statement Notification','Your monthly statement for your account is now available.',
      'Payment inquiry','Financial statement',[]),
 ])
@@ -105,7 +105,7 @@ def test_refresh_filed_suggestions_once_without_reopening_or_touching_links(ctx,
     request,_=ctx
     with center.database(request) as db:
         center.prepare_existing_inquiries(db,request)
-        db.execute("DELETE FROM intake_updates WHERE name='office-followups-795'")
+        db.execute("DELETE FROM intake_updates WHERE name='office-followups-7951'")
         base=dict(subject=subject,body=body,sender='buyer@example.test',kind=prior,
                   lane=center.destination(prior),routing_pending=True,version=2,thread_key='thread',
                   state='Review',inbox_folder='Reviewed',history=[dict(action='Moved to Reviewed')],
@@ -152,3 +152,20 @@ def test_rewrite_keeps_verified_status_timing_and_po(monkeypatch,verified,attemp
     monkeypatch.setattr(writing,'generate',lambda *_:dict(body=attempt))
     source=dict(subject='Order update',body='Please confirm.',sender='buyer@example.test')
     assert writing.reply_copy('pds',source,verified)==dict(body=verified,generated=False)
+
+
+@pytest.mark.parametrize('greeting',['Hi Moses,\n\n','Hello team,\r\n','Good morning,\n','Hi,\n'])
+@pytest.mark.parametrize('condition',['','\nOnly if the price holds.','\nPlease hold.'])
+def test_greeting_before_customer_decision(greeting,condition):
+    message=greeting+APPROVAL.replace('on the invoice','on the\ninvoice').replace('anything else','anything\nelse')+condition
+    result=classify('Re: Estimate #RE00174 - Sample',message)
+    assert (result['kind']=='Estimate approval')== (not condition)
+    if not condition:
+        assert result['po_number']=='PO12345'
+
+
+@pytest.mark.parametrize('number,expected',[('PO-00023','PO-00023'),('1234','PO 1234')])
+def test_purchase_order_excerpt_shows_one_prefix(number,expected):
+    row=dict(subject='Re: Purchase Order',sender='office@example.test',kind='Will-call pickup',
+             body='All set for will call.',po_number=number)
+    assert center.reading.case_view(row)['request_excerpt']=='Will-call pickup · '+expected

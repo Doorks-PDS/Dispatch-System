@@ -196,7 +196,11 @@ def case_view(row):
         result['warnings']=[w for w in row.get('warnings',[]) if w not in logo_warnings]
     excerpt=row.get('scope') or email_request_text(original)
     if row.get('kind') in ('Shipment','Order confirmation','Will-call pickup') and (row.get('po_number') or row.get('tracking') or row.get('vendor_order_number')):
-        references=[label+' '+str(row[key]) for key,label in [('po_number','PO'),('vendor_order_number','Supplier order'),('tracking','Tracking')] if row.get(key)]
+        references=[]
+        for key,label in [('po_number','PO'),('vendor_order_number','Supplier order'),('tracking','Tracking')]:
+            value=str(row.get(key) or '').strip()
+            if value:
+                references.append(value if key=='po_number' and re.match(r'^PO(?=[ #\d-])',value,re.I) else label+' '+value)
         excerpt=' · '.join([row['kind'],*references])
     excerpt=' '.join(re.sub(r'https?://\S+|\[cid:[^\]]+\]','',excerpt,flags=re.I).split())
     result['request_excerpt']=excerpt if len(excerpt)<=170 else excerpt[:167].rsplit(' ',1)[0]+'…'

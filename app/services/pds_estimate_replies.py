@@ -51,13 +51,15 @@ def reference(subject, body):
     billing = requested_billing_po(newest)
     if BILLING_PO.search(newest) and not billing:
         return number, False
-    newest = re.sub(r'^\s*thank you for (?:the|your) update[.!]\s*','',newest,count=1,flags=re.I)
-    newest = re.sub(r'\blet me know if you need anything else from me to get started[.!]?', '',newest,flags=re.I)
+    # Handle a greeting before looking for sign-offs. A thank-you opener after
+    # "Hi Moses," would otherwise truncate the customer's actual decision.
+    newest = re.sub(r'\blet\s+me\s+know\s+if\s+you\s+need\s+anything\s+else\s+from\s+me\s+to\s+get\s+started[.!]?', '',newest,flags=re.I)
+    decision = re.sub(r"^\s*(?:hi|hello|good morning|good afternoon)(?:[ \t]+[\w'’-]+){0,3}[,!.]?[ \t]*\r?\n\s*", '',newest,count=1,flags=re.I)
+    decision = re.sub(r'^\s*thank\s+you\s+for\s+(?:the|your)\s+update[.!]\s*','',decision,count=1,flags=re.I)
     answer = re.split(
         r'(?im)^\s*(?:thank(?:s| you)\b|regards\b|best regards\b|--\s*$|sent from my|get outlook for)',
-        newest, maxsplit=1,
+        decision, maxsplit=1,
     )[0].strip()
-    answer = re.sub(r'^(?:hi|hello|good morning|good afternoon)(?: [\w -]{1,40})?[,!.]?\s*\n', '', answer, count=1, flags=re.I)
     # A signed approval may omit a sign-off. Only strip a recognizable contact
     # block after an explicit numbered approval; a follow-up instruction stays.
     lines = [line.strip() for line in answer.splitlines() if line.strip()]
@@ -77,7 +79,7 @@ def reference(subject, body):
     if billing:
         if requested_billing_po(answer) != billing:
             return number, False
-        answer = BILLING_PO.sub('',answer)
+        answer = ' '.join(BILLING_PO.sub('',answer).split())
         answer = re.sub(r'\binclude the po number on the invoice(?: so it processes without delay)?[.!]?', '',answer,flags=re.I)
         answer = ' '.join(answer.split())
     affirmative = re.fullmatch(
