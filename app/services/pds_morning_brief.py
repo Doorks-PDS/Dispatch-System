@@ -32,6 +32,8 @@ def group(row):
         return "Draft replies"
     if status == "needs_review":
         return "Deliveries to verify"
+    if (row.get('shipment_review') or {}).get('status')=='waiting':
+        return ''
     kind = (row.get("routing_pending") and row.get("suggested_kind")) or row["kind"]
     work = kind in ("Service request", "Estimate request")
     if row["state"] != "Review":

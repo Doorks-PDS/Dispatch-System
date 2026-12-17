@@ -357,6 +357,7 @@ def _rpc(request, method, args):
                     supplier_bills.start(session)
                     progress='99'
                 elif stage=='ap_requested' and progress=='100':
+                    request.state.completed_purchase_scope = directory.company_scope(record)
                     estimates.start(session)
                     progress='99'
                 elif stage=='ar_requested' and progress=='100':

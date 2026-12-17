@@ -22,7 +22,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.services import pds_center_intake as intake_reading
+from app.services import pds_center_intake as intake_reading, pds_ready_work, pds_billing_replies, pds_shipment_inbox
+from app.services import pds_reply_drafts
 from app.services import pds_vendor_onboarding, pds_bill_reading, pds_inquiry_jobs, pds_work_order_review
 from app.services import pds_center_access as access
 from app.routers.pds_office_reports import PinInput
@@ -133,6 +134,10 @@ def inbox_reply_action(row):
         and email_domain_is_office(source.get('original_sender') or row.get('sender', ''))
         and re.fullmatch(r'(?:10[/-]4|got it|understood|confirmed|thanks)[.! ]*', newest, re.I)):
         return 'Schedule acknowledged'
+    if row.get('kind') in ('Estimate correspondence','Work order correspondence'):
+        context, _ = pds_reply_drafts.contextual(row)
+        if context and context.get('topic') == 'schedule':
+            return 'Review requested installation dates'
     if row.get('kind') in ('Estimate correspondence','Work order correspondence') and re.search(
         r'\b(?:can|could) (?:we|you) (?:schedule|book) (?:the |this |our )?(?:install(?:ation)?|work|visit)\b', newest, re.I
     ):
@@ -422,6 +427,13 @@ def classify(data,extracted,files=()):
         kind='Customer purchase order'
     if kind not in ('Spam','Financial statement') and reading.REMINDER_REPLY.match(data.subject):
         kind='Invoice correspondence'
+    pickup_pending=kind in ('Shipment','Order confirmation') and pds_shipment_inbox.will_call_method(content)
+    if pickup_pending:
+        kind='Will-call pickup'
+    review=None
+    if kind in pds_billing_replies.REVIEWABLE:
+        review = pds_billing_replies.assess(data.subject,data.body,data.sender)
+        kind = pds_billing_replies.category(kind,data.subject,review) or kind
     suggested_work = ''
     if kind=='Estimate request':
         suggested_work='Sales lead'
@@ -476,7 +488,7 @@ def classify(data,extracted,files=()):
         external=[addr for addr in recipients if not email_domain_is_office(addr)]
         reply_address=external[0] if len(external)==1 else ''
     fallback_address='' if office_message or kind in ('Order confirmation','Shipment','Will-call pickup','Customer purchase order','Large-scale bid','Signed agreement','Job status inquiry') else first(r'\b(\d{1,7}\s+(?:[\w.-]+\s+){1,6}(?:st(?:reet)?|ave(?:nue)?|rd|road|way|blvd|drive|dr|lane|ln|ct)\b)',content)
-    if bill_notice or onboarding:fallback_address=''
+    if bill_notice or onboarding or (review and review['bill_to']):fallback_address=''
     packet = work_order_fields(data.subject, extracted) if kind in ('Service request','Estimate request') else {}
     if kind=='Large-scale bid':
         lines=[re.sub(r'https?://\S+','',line).strip() for line in (extracted+'\n'+current).splitlines()]
@@ -490,6 +502,9 @@ def classify(data,extracted,files=()):
                      'after_service' if mixed_service and kind=='Service request' else
                      'site_visit' if (visit_for_quote or asks_for_assessment or onboarding.get('site_visit')) and kind=='Estimate request' else '')
     vendor_order=first(r'\border\s*#\s*([A-Z0-9-]*\d[A-Z0-9-]*)',data.subject) if kind in ('Shipment','Order confirmation','Will-call pickup') else ''
+    if pickup_pending:
+        vendor_order=first(r'\bsales order (?:number|no\.?|#)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or vendor_order
+        carrier='Will call'
     if kind=='Order confirmation' and not vendor_order:
         vendor_order=first(r'\b(?:your order|order confirmation)\s*(?:number|no\.|#)?\s+([A-Z0-9-]*\d[A-Z0-9-]*)\b',data.subject)
         vendor_order=vendor_order or first(r'\byour order\s*(?:number|no\.|#)\s*([A-Z0-9-]*\d[A-Z0-9-]*)\b',current)
@@ -507,7 +522,8 @@ def classify(data,extracted,files=()):
                 bill_number=first(r'\b(?:bill|invoice)\s*(?:number|no\.?|#|:)\s*[:#]?\s*([\w-]*\d[\w-]*)',content) or first(r'\b(?:bill|invoice)\s+(\d[\w-]*)',content),
                 due_date=first(r'\bdue(?:\s+date)?\s*[:#]?\s*(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}/\d{2,4})',content),
                 amount=first(r'\b(?:invoice total|total due|balance due|grand total)\s*:?\s*\$?\s*([\d,]+\.\d\d)\b',content).replace(',',''),
-                tracking=shipment_tracking or first(r'\b(1Z[A-Z0-9]{16})\b',content) or first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
+                **({'pickup_pending':True} if pickup_pending else {}),
+                tracking='' if pickup_pending else shipment_tracking or first(r'\b(1Z[A-Z0-9]{16})\b',content) or first(r'\btracking\s*(?:number|no\.?|#|:)?\s*[:#]?\s*([\w-]*\d[\w-]{5,})',content))
 
 
 def read_attachment(name,raw,warnings,depth=0):
@@ -752,6 +768,14 @@ def read_case(req,row):
         if action:
             view['reply_action'] = action
             view['next_step'] = action
+        if view.get('kind') in pds_billing_replies.REVIEWABLE and view.get('channel','Email')=='Email':
+            billing=pds_billing_replies.assess(row['subject'],row.get('body',''),row.get('sender',''))
+            if billing:
+                view.update(billing_review=billing,next_step=billing['summary'])
+        if (view.get('kind')=='Shipment' or view.get('pickup_pending')) and not view.get('order_id'):
+            pds_shipment_inbox.describe(req,view)
+        context,_=pds_reply_drafts.contextual(view,req)
+        if context:view['contextual_reply']=context
     return view
 
 
@@ -759,6 +783,8 @@ def refine_work_intake(db,row,req=None):
     """Apply source-backed corrections before the office sees the new inquiry."""
     order=row.get('work_order_review') or {}
     subject,body=row['subject'],row.get('body','')
+    if pds_billing_replies.route(row):
+        return True
     if row.get('kind')=='Invoice correspondence' and reading.REMINDER_REPLY.match(subject):
         return False
     if row.get('inbox_followup') or row.get('kind')=='Work order correspondence':
@@ -887,6 +913,9 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             proposed = destination(fields['kind'])
             data = data.model_copy(update={'lane': 'Reception' if proposed=='Spam' else proposed})
             fields['routing_pending'] = True
+        if fields.get('pickup_pending'):
+            fields['routing_pending']=False
+            data=data.model_copy(update={'lane':'Parts & shipping'})
         if fields['kind']=='Invoice receipt confirmation' and not auto_route:
             data=data.model_copy(update={'lane':'Invoices'})
             fields['routing_pending']=False
@@ -917,7 +946,7 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         row['thread_key']=pds_mail_threads.assign(db,row)
         row=reading.reminder_case(row)
         refine_work_intake(db,row,req)
-        if row.get('mail_trust') and (row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill') or
+        if row.get('mail_trust') and not row.get('pickup_pending') and (row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill') or
                 row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
             row.update(auto_intake='pending',evidence_only=True)
         if row['kind'] in ('Service request','Customer purchase order'):
@@ -925,6 +954,8 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
             row['scope']=concise_scope(row.get('scope',''))
         row['directory_links']=intake_reading.directory_links(intake_reading.directory_index(req),row)
         row.setdefault('routing_pending',False)
+        if auto_route:
+            pds_ready_work.prepare(req,row)
         if not row['routing_pending'] and row['kind']=='Estimate request':
             row['prepared_estimate']=prepare_estimate(row)
         db.execute('INSERT INTO cases VALUES(?,?,?)',(case_id,source,json.dumps(row)))
@@ -1091,6 +1122,8 @@ def receive(req,event):
     if not mail['moses_cc']:
         mail['mail_trust']=moses_mail_actions.trust(req,email)
     case_id=store(req,item,ident,files,warnings,auto_route=True,mail=mail)
+    if re.match(r'^re:\s*estimate\b',item.subject,re.I):
+        pds_ready_work.process(req,ident,email,''.join(parser.parts).strip() if email.get('html') else None)
     moses_mail_actions.process(req,ident)
     return {'tracked':True,'id':case_id}
 
@@ -1114,6 +1147,7 @@ def manual(req:Request,payload:Input):
 
 def prepare_existing_inquiries(db,req=None):
     db.execute("CREATE TABLE IF NOT EXISTS intake_updates (name TEXT PRIMARY KEY)")
+    pds_shipment_inbox.prepare_pickups(db)
     if not db.execute("SELECT 1 FROM intake_updates WHERE name='invoice-confirmations-v1'").fetchone():
         entries=db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review'
             AND json_extract(data,'$.kind') IN ('Supplier bill','Invoice correspondence','Payment inquiry','Question')
@@ -1411,6 +1445,7 @@ def prepare_existing_inquiries(db,req=None):
             db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('current-replies-796')")
 
+    pds_billing_replies.prepare_legacy(db)
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
     if not os.getenv('PDS_INBOUND_MOSES') or any(os.getenv('PDS_INBOUND_'+k) for k in ('ACCOUNTING','RECEPTION')):
@@ -1452,11 +1487,22 @@ def index(req:Request):
     with database(req) as db:
         prepare_existing_inquiries(db,req)
         rows=[read_case(req,json.loads(r[0])) for r in db.execute('SELECT data FROM cases ORDER BY rowid DESC')]
+        ready=pds_ready_work.preview(req,db,rows=rows)
+    prepared={entry['id']:entry for bucket in ready.values() for entry in bucket}
+    for row in rows:
+        if row['id'] in prepared:row['ready_work']=prepared[row['id']]
     brief=review_brief(req,rows)
     staff=getattr(req.app.state,'users_store',None)
     owners=sorted({u.get('name') or u.get('username') for u in staff.list_users() if u.get('active') and u.get('role') in ('office','office_admin') and (u.get('name') or u.get('username'))},key=str.casefold) if staff else []
     owner=actor.get('name') or actor.get('username') or str(actor['id'])
-    return {'items':rows,'review_brief':brief,'assigned_ids':[r['id'] for r in rows if r['state']=='Review' and r.get('inbox_folder') not in ('Reviewed','Trash') and r.get('owner')==owner],'owners':owners,'receiving_address':os.getenv('PDS_INBOUND_MOSES','').strip(),'configured':bool((os.getenv('PDS_INBOUND_MOSES') or (os.getenv('PDS_INBOUND_ACCOUNTING') and os.getenv('PDS_INBOUND_RECEPTION'))) and os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY'))}
+    return {'items':rows,'ready_work':ready,'review_brief':brief,'assigned_ids':[r['id'] for r in rows if r['state']=='Review' and r.get('inbox_folder') not in ('Reviewed','Trash') and r.get('owner')==owner],'owners':owners,'receiving_address':os.getenv('PDS_INBOUND_MOSES','').strip(),'configured':bool((os.getenv('PDS_INBOUND_MOSES') or (os.getenv('PDS_INBOUND_ACCOUNTING') and os.getenv('PDS_INBOUND_RECEPTION'))) and os.getenv('PDS_INBOUND_WEBHOOK_SECRET') and os.getenv('RESEND_API_KEY'))}
+
+
+@router.get('/ready-work')
+def ready_work(req:Request):
+    admin(req)
+    with database(req) as db:
+        return pds_ready_work.preview(req,db)
 
 
 @router.get('/inquiries')
@@ -1552,6 +1598,7 @@ def missing_details(row):
 
 
 def suggested_reply(row, req=None):
+    context,wording=pds_reply_drafts.contextual(row,req)
     kind=row['kind']
     message={
         'Customer purchase order': 'Thanks for sending the PO. We’ll check it against the job and get back to you if anything needs a closer look.',
@@ -1589,7 +1636,9 @@ def suggested_reply(row, req=None):
     if kind=='Will-call pickup':
         po=row.get('po_number','')
         label=(po if po.upper().startswith('PO') else 'PO '+po) if po else 'the order'
-        message=f'Thanks for confirming {label} is ready for will call. We’ll coordinate pickup with our parts team.'
+        message=(f'Thanks for the update. Can you confirm when {label} will be available for pickup?'
+                 if row.get('pickup_pending') else
+                 f'Thanks for confirming {label} is ready for will call. We’ll coordinate pickup with our parts team.')
     if kind=='Customer purchase order' and intake_evidence.returned_customer_po(
             row.get('subject',''),row.get('body',''),row.get('sender',''),[f['name'] for f in row.get('files',[])]):
         message='Thanks for sending the fully signed purchase order. We’ll match the signed copy to the job.'
@@ -1597,10 +1646,10 @@ def suggested_reply(row, req=None):
         message=f"Thank you for sending purchase order {row['po_number']}. We have linked it to job {row['job_number']}."
     if kind == "Estimate request" and row.get("estimate_review") == "site_visit":
         message = "Thanks for reaching out. We can arrange a visit to look at the door. What days or times work for access?"
-    if kind == 'Service request':
+    if not context and kind == 'Service request':
         from app.services.pds_dispatch_reply import service_reply
         message = service_reply(req,row)
-    if req and kind in ('Job status inquiry','Schedule inquiry','Question'):
+    if not context and req and kind in ('Job status inquiry','Schedule inquiry','Question'):
         message=pds_inquiry_jobs.reply(req,row) or message
     if row.get('inbox_followup') and kind=='Schedule inquiry' and re.search(r'\b(?:reschedule|move)\b',row.get('scope',''),re.I):
         message='Thanks for letting us know. I’ll check with dispatch about moving the visit and follow up to confirm availability.'
@@ -1614,7 +1663,8 @@ def suggested_reply(row, req=None):
         message="Thanks for reaching out. We’ll check availability for an on-site assessment. Our office will also follow up on "+" and ".join(topics)+"."
     if onboarding.get("initial") and kind=="Document request":
         message="Thank you for sending the registration packet. Our office will review the application and supporting documents and follow up with you."
-    missing = missing_details(row)
+    if context:message=wording
+    missing = [] if context else missing_details(row)
     if missing:
         details = ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
         message += " Could you send us the " + details + "?"
@@ -1636,10 +1686,12 @@ def _morning_queues(req,db):
         WHERE COALESCE(json_extract(data,'$.inbox_folder'),'') NOT IN ('Reviewed','Trash')
         AND (json_extract(data,'$.state') IN ('Review','Approved') OR json_extract(data,'$.reply_id')!=''
              OR json_extract(data,'$.inbox_folder')='Inbox') ORDER BY rowid DESC"""):
-        row=reading.case_view(json.loads(raw))
+        row=reading.case_view(pds_shipment_inbox.pickup_view(json.loads(raw)))
         row['reply_action']=inbox_reply_action(row)
+        if row['state']=='Review' and (row['kind']=='Shipment' or row.get('pickup_pending')) and not row.get('order_id'):
+            pds_shipment_inbox.describe(req,row)
         rows.append(row)
-        if row['state']=='Review':
+        if row['state']=='Review' and (row.get('shipment_review') or {}).get('status')!='waiting':
             lane='Inquiries' if row.get('routing_pending') else destination(row['kind'])
             queues[lane]=queues.get(lane,0)+1
             if len(tickets)<3 and lane!='Spam':
@@ -1648,9 +1700,19 @@ def _morning_queues(req,db):
             by_kind[row['kind']]=by_kind.get(row['kind'],0)+1
     brief=review_brief(req,rows)
     replies=sum(a['count'] for a in brief['actions'] if a['name'] in ('Draft replies','Deliveries to verify'))
-    brief.pop('assignments')
+    assignments = brief.pop('assignments')
+    ready = {}
+    for group in pds_ready_work.preview(req,db,rows=rows).values():
+        for draft in group:
+            action = assignments.get(draft['id'])
+            if action and action not in ('Draft replies','Deliveries to verify'):
+                ready.setdefault(action, []).append(draft)
+    waiting = [dict(id=row['id'], title=row['subject'][:125],
+                    description=row['shipment_review'].get('summary','Waiting for Web Connector'))
+               for row in rows if (row.get('shipment_review') or {}).get('status')=='waiting']
     return {'show':True,'inquiries':queues['Inquiries'],'awaiting_review':sum(queues.values())-queues['Inquiries'],
-            **({'review_brief':brief} if rows else {}),
+            **({'review_brief':brief} if rows else {}), **({'ready_work':ready} if ready else {}),
+            **({'waiting_for_sync':waiting} if waiting else {}),
             'queues':queues,'details':details,'replies':replies,**({'tickets':tickets} if tickets and access.unlocked(req) else {})}
 
 
@@ -1673,7 +1735,8 @@ def morning_update(req: Request, days: int = 1):
         db.execute('BEGIN')
         result.update(_morning_queues(req,db))
         result['completed']=completed(db,start,end)
-        result['received']=received(db,start,end,result['completed']['groups'])
+        waiting={item['id'] for item in result.get('waiting_for_sync',[])}
+        result['received']=received(db,start,end,result['completed']['groups'],waiting=waiting)
     return result
 
 
@@ -1926,7 +1989,8 @@ def review(req:Request,ident:str,payload:Decision):
         action=payload.action
         if row['state']!='Review' and action!='Reopen' and not (action=='Draft reply' and row['state'] in ('Approved','Resolved')):raise HTTPException(409,'Reopen this case first.')
         schedule_reply = inbox_reply_action(row) == 'Review requested installation dates'
-        direct_reply=action=='Draft reply' and (schedule_reply or row.get("estimate_review")=="site_visit" or row['kind'] in ('Job status inquiry','Schedule inquiry','Question','Document request'))
+        contextual=action=='Draft reply' and pds_reply_drafts.contextual(row)[0]
+        direct_reply=action=='Draft reply' and (schedule_reply or contextual or row.get("estimate_review")=="site_visit" or row['kind'] in ('Job status inquiry','Schedule inquiry','Question','Document request'))
         if payload.reply_job_id:
             candidates=pds_inquiry_jobs.matches(req,row)
             if not direct_reply or payload.reply_job_id not in {j['id'] for j in candidates}:
@@ -2023,7 +2087,7 @@ def review(req:Request,ident:str,payload:Decision):
                 defaults=pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req))
                 draft=pds_business_mail.Draft(**{**defaults,'cc':';'.join(defaults['cc'])},body=suggested_reply({**row,'reply_job_id':payload.reply_job_id},req))
                 if direct_reply:
-                    row.update(routing_pending=False,lane=destination(row['kind']) if schedule_reply else 'Reception',reply_job_id=payload.reply_job_id or '')
+                    row.update(routing_pending=False,lane=destination(row['kind']) if schedule_reply or contextual else 'Reception',reply_job_id=payload.reply_job_id or '')
                 row['reply_owner']=actor['id']
                 row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft,case_id=ident)['id']
         elif action in ('Reopen','Resolve','Deny'):
@@ -2059,6 +2123,8 @@ def original_recipients(req:Request,ident:str):
         raise HTTPException(403,'Open your own reply to review its recipients.')
     draft=pds_business_mail.load(req,row['reply_id'])
     defaults=pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req),estimate=bool(draft.get('estimate_file')))
+    context,_=pds_reply_drafts.contextual(row,req)
+    if context:defaults['contextual_reply']=context
     from app.services.pds_estimate_replies import reference
     sender = reading.mailbox(row['sender'])[1]
     if (row['kind'] in ('Estimate correspondence','Estimate approval','Work order correspondence')
@@ -2495,6 +2561,8 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
         row=json.loads(found[0])
         if row.get('routing_pending') or row['state']!='Review' or row['version']!=payload.version or row['kind'] not in ('Shipment','Order confirmation','Will-call pickup'):
             raise HTTPException(409,'Refresh and review the shipment first.')
+        if row.get('pickup_pending') and tracking:
+            raise HTTPException(422,'This will-call notice does not confirm a carrier shipment.')
         original=None
         if payload.slip_file_id:
             from app.routers import receipts

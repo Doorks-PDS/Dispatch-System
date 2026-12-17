@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
+from starlette.background import BackgroundTask
 
 from app.services import pds_qbwc as desktop
 from app.services import pds_desktop_directory as directory
@@ -78,7 +79,13 @@ async def service(request: Request):
         xml = await run_in_threadpool(desktop.exchange, request, bytes(data))
     except (ParseError, ValueError):
         raise HTTPException(400, 'Invalid Web Connector request') from None
-    return Response(xml, media_type='text/xml', headers=PRIVATE)
+    # Let Desktop continue polling immediately. Retry only after a complete AP snapshot.
+    task = None
+    scope = getattr(request.state, 'completed_purchase_scope', None)
+    if scope:
+        from app.services.pds_shipment_inbox import retry_after_sync
+        task = BackgroundTask(retry_after_sync, request, scope)
+    return Response(xml, media_type='text/xml', headers=PRIVATE, background=task)
 
 
 DirectoryKind = Literal['customers', 'suppliers', 'vendors']

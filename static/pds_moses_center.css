@@ -221,3 +221,67 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
 #pdsMorningReview .morning-records summary{box-sizing:border-box}
 #pdsMorningReview .morning-records button small{display:block;margin-top:.2rem;color:#496458;font-size:.74rem}
 #pdsMorningReview .morning-queues>small{color:#485f54}
+
+/* The message list and review drawers share a palette, with a smaller toolbar in the list. */
+.moses-intake[data-moses-inbox] .moses-ready-tag{padding:.16rem .5rem;border-radius:.4rem;color:#1f5d44;background:#e5f3ea;font-weight:650}
+.moses-intake[data-moses-inbox] nav{margin:0;gap:.5rem}
+.moses-intake[data-moses-inbox] .moses-queue-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
+.moses-intake[data-moses-inbox] .moses-inbox-filters{margin:0;padding:0;border:0}
+.moses-intake[data-moses-inbox] .moses-inbox-filters summary{font-size:.84rem;padding:.42rem 0;color:#39554c}
+.moses-intake[data-moses-inbox] .moses-inbox-filters[open]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.4rem}
+.moses-intake[data-moses-inbox] .moses-inbox-filters[open] summary{grid-column:1/-1}
+.moses-intake[data-moses-inbox] .moses-inbox-filters .moses-queue-tile{margin:0}
+.moses-intake[data-moses-inbox] .moses-inbox-tools{justify-content:flex-start}
+.moses-intake[data-moses-inbox] nav .btn:last-child{margin-inline-start:0}
+.moses-intake[data-moses-inbox] .moses-inbox-tools .btn{min-height:36px;padding:.44rem .75rem;font-size:.86rem}
+.moses-intake[data-moses-inbox] .moses-case{grid-template-columns:minmax(0,1fr);white-space:normal;color:#19362f;line-height:1.4}
+.moses-intake[data-moses-inbox] .moses-case small:not(.moses-next-step){color:#486158;font-size:.85rem}
+.moses-intake[data-moses-inbox] .moses-ticket-tags{margin:.15rem 0}
+.moses-intake[data-moses-inbox] .moses-ticket-more{padding:0;margin:0;border:0}
+.moses-intake[data-moses-inbox] .moses-ticket-more:not([open]){order:2;margin-inline-start:auto}
+.moses-intake[data-moses-inbox] .moses-ticket-more summary{font-size:.82rem}
+.moses-intake[data-moses-inbox] .moses-inquiry-ticket .moses-ticket-actions{padding:.48rem .8rem}
+.moses-intake[data-moses-inbox] .moses-inquiry-ticket .moses-ticket-actions .btn{min-height:36px;max-width:100%;padding:.45rem .75rem;font-size:.85rem;white-space:normal}
+@media(max-width:600px){
+ .moses-intake[data-moses-inbox] nav .moses-queue-tiles .moses-queue-tile{flex-direction:column-reverse;gap:3px;padding:7px 3px;text-align:center;font-size:.76rem;line-height:1.25}
+ .moses-intake[data-moses-inbox] .moses-queue-tiles .moses-queue-icon{display:none}
+ .moses-intake[data-moses-inbox] .moses-queue-count{margin:0}
+ .moses-intake[data-moses-inbox] .moses-inbox-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .moses-intake[data-moses-inbox] .moses-inbox-tools .btn{font-size:.8rem;max-width:100%;padding:.4rem;min-height:42px}
+ .moses-intake[data-moses-inbox] .moses-inquiry-ticket .moses-ticket-actions .btn{min-height:42px}
+}
+.moses-intake[data-moses-inbox]{container-type:inline-size}
+.moses-intake[data-moses-inbox] nav .moses-queue-tile:last-child{margin-inline-start:0}
+.moses-intake[data-moses-inbox] .moses-inbox-tools .btn{white-space:normal;justify-content:center}
+.moses-intake[data-moses-inbox]>.hint:empty{display:none}
+@container(min-width:760px){
+ .moses-intake[data-moses-inbox] nav{grid-template-columns:minmax(0,1fr) auto}
+ .moses-intake[data-moses-inbox] .moses-queue-tiles{grid-column:1/-1}
+ .moses-intake[data-moses-inbox] .moses-inbox-filters[open]{grid-column:1/-1}
+ .moses-intake[data-moses-inbox] .moses-inquiry-ticket{display:grid;grid-template-columns:minmax(0,1fr) minmax(18rem,36%)}
+ .moses-intake[data-moses-inbox] .moses-inquiry-ticket>.moses-ticket-actions{grid-area:1/2;align-content:center;border-top:0;border-left:1px solid #e1e9e4}
+ .moses-intake[data-moses-inbox] .moses-ticket-actions .btn{flex:1 1 auto;justify-content:center}
+ .moses-intake[data-moses-inbox] .moses-inquiry-ticket>details{grid-column:1/-1;margin:0;border:0;border-top:1px solid #e1e9e4}
+ .moses-intake[data-moses-inbox] .moses-inquiry-ticket>button{align-content:start}
+}
+@container(max-width:320px){
+ .moses-intake[data-moses-inbox] .moses-invoice-filters .btn{padding:7px 8px;font-size:.8rem}
+}
+.moses-ready-summary{display:grid;gap:3px;background:#e6f3eb;color:#214f3a;border-radius:8px;padding:.65rem .85rem;margin-top:.6rem}
+.moses-review-actions .moses-ready-action{background:#1b5c44;color:white;border-color:#1b5c44}
+.moses-reply-context{display:grid;gap:4px;background:#fdf3e6;color:#703e14;border-left:3px solid #c5681a;border-radius:.5rem;padding:.65rem .85rem}
+
+/* Morning work and read-only reminder preview */
+#pdsMorningReview{width:min(24rem,calc(100vw - 1.5rem));max-height:min(80dvh,calc(100dvh - 6rem));overscroll-behavior:contain}
+#pdsMorningReview header{position:sticky;top:0;z-index:1}
+#pdsMorningReview .morning-queues{grid-template-columns:minmax(0,1fr)}
+#pdsMorningReview .morning-done{font-size:.88rem;color:#284c40;margin:.15rem .1rem 0}
+#pdsMorningReview .morning-records summary{list-style:none;cursor:pointer}
+#pdsMorningReview .morning-records summary::-webkit-details-marker{display:none}
+#pdsMorningReview .morning-records[open] .morning-arrow{transform:rotate(180deg)}
+#pdsMorningReview .morning-item{box-sizing:border-box;display:block;width:100%;padding:.65rem .85rem;border:0;border-bottom:1px solid #dce6e1;color:#1f4338;text-align:left;overflow-wrap:anywhere;background:white;font-weight:650;font-size:.88rem;line-height:1.3}
+#pdsMorningReview .morning-item small{display:block;font-size:.79rem;font-weight:450;color:#465c55;padding-top:.15rem}
+#pdsMorningReview button.morning-item:hover{background:#f3f7f6}
+#pdsMorningReview .morning-example{padding:.45rem .55rem;background:#fff2d9;border-radius:7px;color:#694209;font-weight:600}
+#pdsMorningReview .morning-sample-link{background:none;border:0;padding:.5rem;color:#305c52;text-decoration:underline}
+@media(max-width:420px){#pdsMorningReview{right:.75rem;bottom:4.25rem}}

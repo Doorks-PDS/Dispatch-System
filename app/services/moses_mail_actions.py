@@ -63,7 +63,7 @@ def choose(items, row):
     return order
 
 
-def process(req, source):
+def process(req, source, *, retry_scope=None):
     from app.routers import pds_moses_center as center, pds_purchase_orders as orders
     with center.database(req) as db:
         db.execute('BEGIN IMMEDIATE')
@@ -73,7 +73,13 @@ def process(req, source):
         # Never replay a legacy receivable reminder as a supplier invoice.
         from app.services.pds_inquiry_reading import reminder_case
         row = reminder_case(json.loads(raw[0]))
-        if row.get('auto_intake')!='pending' or row['state']!='Review':
+        if retry_scope:
+            if (row.get('state')!='Review' or row.get('kind')!='Shipment'
+                    or row.get('waiting_company')!=retry_scope or row.get('auto_intake')!='waiting'
+                    or not row.get('mail_trust') or any(row.get(k) for k in ('history','inbox_folder',
+                        'intake_reviewed','order_id','reply_id','job_id','owner','moses_cc'))):
+                return
+        elif row.get('auto_intake')!='pending' or row['state']!='Review':
             return
         if row['kind'] in notices.ACK or row['kind']=='Supplier bill':
             text=tracking.notice_text(row)+'\n'+row['body']
@@ -100,7 +106,26 @@ def process(req, source):
         with po_write_lock(req,'pds'), orders._lock:
             path,_ = orders._paths(req,create=False)
             items = orders._read(path,[])
-            order = choose(items,row)
+            from app.services import pds_shipment_inbox as shipment
+            match = shipment.find(req,items,row)
+            if retry_scope and (not match or match.scope!=retry_scope or match.status=='waiting'):
+                return
+            if match and match.status=='waiting':
+                row.update(auto_intake='waiting',waiting_company=match.scope,version=row['version']+1,
+                           auto_reason='Waiting for QuickBooks PO #'+match.number+' at the next Web Connector refresh.')
+                db.execute('UPDATE cases SET data=? WHERE source=?',(json.dumps(row),source))
+                return
+            order = shipment.verified_order(req,db,items,row,match)
+            row.pop('waiting_company',None)
+            row.pop('auto_reason',None)
+            if order and match and match.external:
+                # The inbound record itself is the Payables shipment link for a Desktop-only PO.
+                row.update(auto_intake='checked',auto_shipment={'desktop_only':True},state='Approved',
+                           order_id=order['id'],po_number=order['po_number'],routing_pending=False,
+                           version=row['version']+1)
+                row['history'].append(dict(at=center.now(),actor='Moses',action='Updated tracking on QuickBooks PO #'+match.number))
+                db.execute('UPDATE cases SET data=? WHERE source=?',(json.dumps(row),source))
+                return
             # Recover the undo snapshot if a process stopped between the PO and inbox commits.
             from pathlib import Path
             from app.services.file_transaction import atomic_write_text
@@ -145,6 +170,12 @@ def undo(req, ident, version, actor):
         action = row.get('auto_shipment')
         if not action or row['version']!=version or row['state']!='Approved':
             raise HTTPException(409,'Refresh this shipment before undoing it.')
+        if action.get('desktop_only'):
+            row.pop('auto_shipment')
+            row.update(state='Review',order_id='',version=version+1,auto_reason='Tracking link removed by the office.')
+            row['history'].append(dict(at=center.now(),actor=actor,action='Removed Desktop tracking link'))
+            db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+            return {'restored':True}
         path,_ = orders._paths(req,create=False)
         items = orders._read(path,[])
         order = next((o for o in items if o.get('id')==row['order_id']),None)

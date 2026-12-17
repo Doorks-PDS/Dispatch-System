@@ -128,7 +128,7 @@ async function openDelivery(ticket,host=null){
      const details=h('small','Verify the recipient and PDF before sending. No automatic email will be sent.');block.append(details);
      const outcomes=h('div');outcomes.style.cssText='display:grid;gap:6px';block.append(outcomes);
      const controls=h('div');controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap';block.append(controls);
-     const preview=h('button','Verify recipient & PDF','btn');
+     const preview=h('button','Review email & attachments','btn btn-orange');
      const history=h('button','Delivery history','btn');
      controls.append(preview,history);
      if(data.requires_scope_link){
@@ -163,48 +163,21 @@ async function openDelivery(ticket,host=null){
      };
      history.onclick=showHistory;
      preview.onclick=async()=>{
-       preview.disabled=true;details.textContent='Verifying PDF and linked customer contact…';
-       try{
-         const verified=await emailApi(path+'/preview');
-         if(!verified.ready_for_approval||!verified.attachment_verified||String(verified.job_id)!==String(ticket.job_id))throw Error('Document is not verified against this Moses ticket');
-         details.textContent='Recipient: '+verified.to+' · Attachment: '+verified.filename+' · Sender: '+verified.from+' · Reply to: '+verified.reply_to;
-         const prepare=h('button','Prepare send approval','btn btn-orange');controls.append(prepare);
-         prepare.onclick=async()=>{
-           prepare.disabled=true;
-           try{
-             // Recheck the linked document before asking the provider service for a proposal.
-             const current=await request('/'+encodeURIComponent(ticket.id)+'/delivery');
-             if(!(current.items||[]).some(row=>row.number===doc.number))throw Error('Document no longer linked to this Moses ticket');
-             const proposed=await emailApi(path+'/proposal','POST');
-             const action=proposed.proposal;
-             if(!action||!action.id||action.number!==doc.number||!proposed.approval_required)throw Error('Valid send approval was not returned');
-             prepare.remove();
-             const decision=h('div');decision.style.cssText='display:grid;gap:7px;background:#fff8eb;padding:12px;border-radius:10px';
-             decision.append(h('strong','Final email approval · '+action.number));
-             decision.append(h('small','To: '+action.to+' · Attachment: '+action.filename+' · This may send a real customer email.'));
-             const buttons=h('div');buttons.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
-             for(const [approve,label] of [[true,'Approve & send via Resend'],[false,'Reject sending']]){
-               const button=h('button',label,'btn');buttons.append(button);
-               button.onclick=async()=>{
-                 if(approve&&!window.confirm('SEND '+action.number+' to '+action.to+' via Resend? This is a real external action.'))return;
-                 for(const b of buttons.querySelectorAll('button'))b.disabled=true;
-                 details.textContent='Decision submitted. Checking saved provider outcome…';
-                 try{
-                   const outcome=await emailApi('/proposals/'+encodeURIComponent(action.id)+'/decision','POST',{approve});
-                   // Do not offer a second send attempt when provider status is unknown.
-                   details.textContent=outcome.sent?'Resend accepted the email; recipient delivery is not yet confirmed.':
-                     outcome.state==='uncertain'?'Provider outcome uncertain. Do NOT resend without manual verification.':
-                     outcome.state==='rejected'?'Send rejected; no email was sent.':
-                     'No successful send confirmed: '+String(outcome.state||'unknown');
-                   await showHistory();
-                 }catch(e){details.textContent='Send decision outcome NOT CONFIRMED: '+e.message+' · Check saved delivery history. Do not retry blindly.';await showHistory()}
-               };
-             }
-             decision.append(buttons);block.append(decision);
-           }catch(e){details.textContent='Could not prepare approval: '+e.message;prepare.disabled=false}
-         };
-       }catch(e){details.textContent='Verification failed: '+e.message}
-       finally{preview.disabled=false}
+       const verify=async()=>{
+         const current=await request('/'+encodeURIComponent(ticket.id)+'/delivery');
+         if(!(current.items||[]).some(row=>row.number===doc.number) ||
+             (current.requires_scope_link && current.linked_estimate_number!==doc.number))
+           throw Error('Document no longer linked to this Moses ticket.');
+       };
+       preview.disabled=true;
+       try {
+         await verify();
+         if(!preview.isConnected)return;
+         document.dispatchEvent(new CustomEvent('pds-draft-estimate-email',{detail:{
+           jobId:ticket.job_id, number:doc.number, verify, reload:showHistory
+         }}));
+       }catch(error){details.textContent='Verification failed: '+error.message;}
+       finally{preview.disabled=false;}
      };
      docHost.append(block);
      await showHistory();

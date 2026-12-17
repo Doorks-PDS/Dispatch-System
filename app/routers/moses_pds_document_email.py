@@ -9,6 +9,9 @@ class Approval(BaseModel):
     approve: bool
 
 class Recipients(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=12000)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)
+    preview_fingerprint: str = Field(default='', max_length=64)
     po_update: StrictBool = False
     resend_of: str = Field(default="", max_length=64)
     covers_followup: StrictBool = False

@@ -46,7 +46,7 @@ def prepare(request, kind, number):
     safe = {k: proposal.get(k) for k in ('id','state','kind','number','job_number','to',
             'to_recipients','cc_recipients','from','reply_to','cc','subject','text',
             'site_address','customer','message_warning','template_version',
-            'content_fingerprint','filename','sent')}
+            'content_fingerprint','preview_fingerprint','attachments','filename','sent')}
     safe['kind'] = 'pds_document_email'
     safe['document_kind'] = kind
     safe['approval_required'] = True
@@ -75,7 +75,7 @@ def pending(request):
                           'subject': item['subject'], 'filename': item['filename'],
                           **{key: item.get(key) for key in ('to_recipients','cc_recipients',
                               'reply_to','cc','text','site_address','customer','message_warning',
-                              'template_version','content_fingerprint')},
+                              'template_version','content_fingerprint','preview_fingerprint','attachments')},
                           'approval_required': True, 'sent': False})
     return {'workspace': 'pds', 'proposals': proposals[-30:], 'count': len(proposals),
             'note': 'Approval only. No messages were sent.'}

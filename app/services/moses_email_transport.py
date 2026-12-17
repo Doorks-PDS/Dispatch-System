@@ -140,26 +140,13 @@ def merged_cc(to, copies, extra=()):
     return result
 
 
-def send_resend_attachment(message, attachment, filename, mime, *, idempotency_key, extra_cc=()):
-    """Send a published original through Resend after approved portal validations.
-
-    Returns provider acceptance ID, not inbox delivery. The caller passes a stable
-    idempotency token based on the approved document/recipient/content.
-    """
-    import re
+def _validate_document_file(attachment, filename, mime):
     from pathlib import Path
-    from app.services.moses_delivery import _email
-    if not isinstance(message, dict):
-        raise EmailNotSentError(422, 'Invalid email message')
-    try:
-        ready(message.get('from'))
-    except HTTPException as exc:
-        raise EmailNotSentError(exc.status_code, exc.detail, headers=exc.headers) from exc
     if not isinstance(attachment, bytes) or not 1 <= len(attachment) <= 10*1024*1024:
         raise EmailNotSentError(422,'Invalid document attachment size')
     mimetypes={'.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg',
                '.jpeg':'image/jpeg','.webp':'image/webp'}
-    if (not isinstance(filename,str) or len(filename)>180 or
+    if (not isinstance(filename,str) or not filename.isprintable() or len(filename)>180 or
         filename!=Path(filename).name or any(c in filename for c in '\r\n\\/')):
         raise EmailNotSentError(422,'Invalid document filename')
     extension=Path(filename).suffix.lower()
@@ -172,6 +159,38 @@ def send_resend_attachment(message, attachment, filename, mime, *, idempotency_k
                 '.webp':attachment.startswith(b'RIFF') and attachment[8:12]==b'WEBP'}
     if not signatures.get(extension):
         raise EmailNotSentError(422,'Attachment content mismatch')
+
+
+def send_resend_attachment(message, attachment, filename, mime, *, idempotency_key, extra_cc=(), additional_files=()):
+    """Send a published original through Resend after approved portal validations.
+
+    Returns provider acceptance ID, not inbox delivery. The caller passes a stable
+    idempotency token based on the approved document/recipient/content.
+    """
+    import re
+    from app.services.moses_delivery import _email
+    if not isinstance(message, dict):
+        raise EmailNotSentError(422, 'Invalid email message')
+    try:
+        ready(message.get('from'))
+    except HTTPException as exc:
+        raise EmailNotSentError(exc.status_code, exc.detail, headers=exc.headers) from exc
+    from app.services.pds_document_composer import FILE_COUNT, TOTAL_LIMIT
+    if not isinstance(additional_files, (tuple, list)) or len(additional_files) > FILE_COUNT:
+        raise EmailNotSentError(422, 'Too many document attachments')
+    total = 0
+    names = set()
+    files = []
+    for part in [(filename, mime, attachment), *additional_files]:
+        if not isinstance(part, tuple) or len(part) != 3:
+            raise EmailNotSentError(422, 'Invalid document attachment')
+        name, media, data = part
+        _validate_document_file(data, name, media)
+        total += len(data)
+        if total > TOTAL_LIMIT or name.casefold() in names:
+            raise EmailNotSentError(422, 'Review the document attachment size and filenames')
+        names.add(name.casefold())
+        files.append({'filename': name, 'content': base64.b64encode(data).decode('ascii')})
     if not isinstance(idempotency_key,str) or not re.fullmatch('[a-f0-9]{64}',idempotency_key):
         raise EmailNotSentError(422,'Invalid idempotency key')
     def header(name):
@@ -221,7 +240,7 @@ def send_resend_attachment(message, attachment, filename, mime, *, idempotency_k
         raise EmailNotSentError(422, 'Invalid email body')
     body={'from':header('from'),'to':recipients,
           'subject':header('subject'),'text':body_text.strip(),'reply_to':reply_to,
-          'attachments':[{'filename':filename,'content':base64.b64encode(attachment).decode('ascii')}]}
+          'attachments':files}
     if cc_recipients:
         body['cc'] = cc_recipients
     from app.services.pds_mail_signature import apply as sign_moses_mail

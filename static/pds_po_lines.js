@@ -42,7 +42,7 @@ window.PdsPurchaseLines = (() => {
       if (event.key === 'Enter') { event.preventDefault(); results.querySelector('button')?.click(); }
     });
     const host = results.parentElement;
-    host.addEventListener('focusout', event => { if (!host.contains(event.relatedTarget) && !results.hidden) reset(); });
+    host.addEventListener('focusout', event => { if (!host.contains(event.relatedTarget)) reset(); });
     return reset;
   }
 
@@ -149,7 +149,7 @@ window.PdsPurchaseLines = (() => {
           },()=>{select(null);status.textContent='';});
         }
         if(linked.length>1)input.placeholder='Search '+linked.length+' linked estimates or find another…';
-        else input.placeholder='Search estimate #, customer or address…';
+        else input.placeholder='Estimate #, name or address';
       } catch {
         if(current!==revision || !form.isConnected)return;
         const retry=document.createElement('button');retry.type='button';retry.className='btn';
@@ -160,16 +160,83 @@ window.PdsPurchaseLines = (() => {
     return {refresh,update};
   }
 
+  // Both the job drawer and the standalone editor use the same PDS form. Keep
+  // inputs mounted so changing width never resets a selection or a draft.
+  function arrangeEditor(editor, form) {
+    const header = editor.firstElementChild;
+    header.classList.add('upo-toolbar');
+    const fields = form.querySelector('#upoFields');
+    const card = fields.parentElement;
+    card.classList.add('upo-order');
+    card.querySelector('h3').textContent = 'Order details';
+    for (const label of fields.querySelectorAll(':scope > label:not([hidden])')) {
+      const caption = document.createElement('span');
+      caption.textContent = label.firstChild.textContent;
+      label.firstChild.replaceWith(caption);
+      // Name the search field independently from the adjacent add/save button.
+      const field = label.querySelector('input,select');
+      if (!field.hasAttribute('aria-label')) field.setAttribute('aria-label',caption.textContent);
+    }
+    const job = form.elements.work_order_number;
+    job.placeholder = 'Optional';
+    fields.querySelector('.upo-supplier-choice').after(job.closest('label'));
+    const tools = form.querySelector('#upoCatalogTools');
+    const heading = tools.previousElementSibling;
+    heading.classList.add('upo-items-title');
+    tools.prepend(tools.querySelector('.pds-po-estimates'));
+    const searchLabel = document.createElement('label');
+    searchLabel.htmlFor = 'upoPartLookup';
+    searchLabel.textContent = 'Find parts or services';
+    tools.querySelector('#upoPartLookup').placeholder = 'Part # or description';
+    tools.querySelector('.pds-po-search').prepend(searchLabel);
+    const disclosures = document.createElement('div');
+    disclosures.className = 'upo-options';
+    disclosures.append(...card.querySelectorAll('details'));
+    const totals = form.querySelector('#upoTax').parentElement.parentElement;
+    totals.before(disclosures);
+    totals.classList.add('upo-totals');
+    totals.nextElementSibling.classList.add('upo-actions');
+    form.querySelector('#upoTax').setAttribute('aria-label','Tax');
+    form.querySelector('#upoShipping').setAttribute('aria-label','Shipping');
+
+    // Browsers without field-sizing need a height pass on edits, catalog fills,
+    // saved-order restores and width changes (including the catalog toggle).
+    if (!CSS.supports('field-sizing','content')) {
+      const lines = form.querySelector('#upoLines');
+      let pending;
+      function resize() {
+        cancelAnimationFrame(pending);
+        pending = requestAnimationFrame(() => {
+          if (editor.hidden || !editor.isConnected) return;
+          const inputs = lines.querySelectorAll('textarea');
+          inputs.forEach(input => input.style.height = 'auto');
+          const heights = Array.from(inputs, input => input.scrollHeight + 2);
+          inputs.forEach((input,i) => input.style.height = heights[i] + 'px');
+        });
+      }
+      lines.addEventListener('input', resize);
+      new MutationObserver(resize).observe(lines, {
+        childList:true, subtree:true, attributeFilter:['data-part-id','data-estimate-source']
+      });
+      let width;
+      new ResizeObserver(([entry]) => {
+        if (width !== entry.contentRect.width) { width = entry.contentRect.width; resize(); }
+      }).observe(form);
+    }
+  }
+
   function catalogPanel(form, search, add, create) {
     const editor=form.closest('#upoEditor');
     const frame=editor.closest('.drawer') || editor;
+    arrangeEditor(editor, form);
     const workspace=document.createElement('div');workspace.className='pds-po-workspace';
     const aside=document.createElement('aside');aside.className='pds-po-catalog';aside.setAttribute('aria-label','Parts catalog');
     aside.innerHTML='<header><strong>Parts catalog</strong><button type="button" class="btn" aria-label="Collapse parts catalog">‹</button></header><input class="input" type="search" aria-label="Search parts catalog" placeholder="Part # or description…"><div class="pds-po-catalog-tools"><button type="button" class="btn">+ New item</button></div><div class="pds-po-catalog-list"></div><footer><button type="button" class="btn">Previous</button><button type="button" class="btn">Next</button></footer><small role="status"></small>';
     const [collapse,newItem,prev,next]=aside.querySelectorAll('button');
     const input=aside.querySelector('input'),list=aside.querySelector('.pds-po-catalog-list'),status=aside.querySelector('small');
     const toggle=document.createElement('button');toggle.type='button';toggle.className='btn';
-    toggle.textContent='Parts catalog';
+    toggle.setAttribute('aria-label','Parts catalog');
+    toggle.innerHTML='Parts<span class="upo-catalog-word"> catalog</span>';
     editor.firstElementChild.insertBefore(toggle,editor.firstElementChild.querySelector('button'));
     form.before(workspace);workspace.append(aside,form);
     let page=0,revision=0,timer;

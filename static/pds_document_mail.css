@@ -1,0 +1,48 @@
+.pds-mail-review {
+  box-sizing:border-box;
+  grid-template-columns:minmax(0,1fr);
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
+}
+.pds-mail-review h3,.pds-mail-review p{margin:0}
+.pds-mail-review .mail-details{grid-template-columns:minmax(0,1fr)}
+.pds-mail-review .mail-details>*{min-width:0}
+.pds-mail-review .mail-details .input{box-sizing:border-box}
+.pds-mail-review .mail-details textarea{width:100%;resize:vertical}
+.pds-mail-review .mail-meta{display:flex;flex-wrap:wrap;column-gap:14px;row-gap:4px;font-size:13px;color:#475569}
+.pds-mail-review .mail-meta strong{color:#273548}
+.pds-mail-review .mail-status{font-size:13px;line-height:1.45;color:#455667;overflow-wrap:anywhere}
+.pds-mail-review .mail-actions{padding:12px 0 0;border-top:1px solid #dce3e9;align-items:center}
+.pds-mail-review .mail-actions .btn{font-size:13px;white-space:normal}
+.pds-mail-review .mail-actions .pds-mail-choice{margin-right:auto}
+.pds-document-mail{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding-top:12px;margin-top:4px;border-top:1px solid #dce3e9}
+.pds-document-mail .mail-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.pds-document-mail .mail-heading .btn,.pds-document-mail .mail-file a{font-size:13px;font-weight:650;color:#80411d}
+.pds-document-mail .mail-subject{font-weight:500;font-size:14px;color:#475569}
+.pds-document-mail textarea.input{width:100%;font:inherit;font-weight:400;font-size:15px;line-height:1.45;min-height:160px;max-height:42vh;background:#fff;color:#172133;padding:14px;resize:vertical}
+.pds-document-mail .mail-files,.pds-document-mail .mail-file-options{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.pds-document-mail .mail-files{margin-top:6px}
+.pds-document-mail .mail-file-options:not(:empty){background:#f8fafc;border-radius:12px;padding:12px;border:1px solid #dce3e9;font-size:14px}
+.pds-document-mail .mail-chosen{display:flex;flex-wrap:wrap;gap:6px}
+.pds-document-mail .mail-chosen>span,.pds-document-mail .mail-chosen .btn{background:#e8f3ee;color:#1c5045;border:1px solid #c5dfd1;border-radius:8px;padding:7px 10px;min-height:0;font-size:13px;font-weight:600;white-space:normal;max-width:100%;overflow-wrap:anywhere}
+.pds-document-mail .mail-chosen .btn:hover{background:#fdf0df;color:#743418}
+.pds-document-mail .mail-files-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px;max-height:320px;overflow:auto}
+.pds-document-mail .mail-file{display:flex;align-items:center;gap:6px;border-radius:10px;background:white;border:1px solid #dce3e9;padding-right:8px;min-width:0}
+.pds-document-mail .mail-file label{flex:1;display:flex;align-items:center;gap:8px;min-width:0;padding:9px;cursor:pointer;min-height:54px;margin:0}
+.pds-document-mail .mail-file label span:last-child{min-width:0}
+.pds-document-mail .mail-file input{flex:none;width:18px;height:18px;accent-color:#246e58;margin:0}
+.pds-document-mail .mail-file img,.pds-document-mail .mail-pdf{width:48px;height:48px;flex:none;object-fit:cover;border-radius:6px}
+.pds-document-mail .mail-pdf{display:grid;place-items:center;background:#fff0e4;color:#9b4216;font:bold 12px system-ui}
+.pds-document-mail .mail-file strong,.pds-document-mail .mail-file small{display:block;font-size:13px;line-height:1.4;overflow-wrap:anywhere;color:#26394c}
+.pds-document-mail .mail-file small,.pds-document-mail .mail-heading small{color:#546675;font-size:12px;font-weight:400}
+.pds-document-mail .mail-file.picked{border-color:#519279;background:#f0faf4}
+.pds-document-mail .mail-file:focus-within{outline:2px solid #518a79;outline-offset:-2px}
+.pds-document-mail .mail-file a{display:inline-flex;align-items:center;min-height:40px;text-decoration:underline}
+.pds-document-mail .mail-warning{font-size:13px;background:#fff4e6;color:#80411d;border-radius:8px;padding:10px}
+.pds-document-mail [hidden],.pds-document-mail .mail-warning:empty,.pds-document-mail .mail-file-options:empty{display:none}
+@media(max-width:640px){
+  .pds-mail-review.card{padding:14px!important;max-height:93dvh!important;scrollbar-gutter:auto}
+  .pds-mail-review .mail-actions .btn{flex:1 1 auto}
+  .pds-mail-review .mail-actions .pds-mail-choice{flex-basis:100%}
+  .pds-document-mail textarea.input{font-size:16px}
+}

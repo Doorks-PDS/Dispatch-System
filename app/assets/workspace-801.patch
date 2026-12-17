@@ -1,0 +1,189 @@
+diff --git a/static/app.js b/static/app.js
+index 800..801
+--- a/static/app.js
++++ b/static/app.js
+@@ -489,5 +489,5 @@
+         const buttons=document.createElement('div');buttons.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
+-        if(!messageReady){
+-          const review=document.createElement('button');review.type='button';review.className='btn';review.textContent='Review updated email';
+-          review.onclick=()=>openEstimateInvoiceEmail({number,job_id:proposal.job_id,customer:proposal.customer},kind);buttons.append(review);
++        {
++          const review=document.createElement('button');review.type='button';review.className='btn';review.textContent=messageReady?'Edit email & attachments':'Review updated email';
++          review.onclick=()=>openEstimateInvoiceEmail({number,job_id:proposal.job_id,customer:proposal.customer},kind,{prior:proposal});buttons.append(review);
+         }
+@@ -4478,3 +4478,3 @@
+     activePlatform=platform;
+-    window.pdsMorningReview?.(platform==='pds'&&currentUser?.role==='office_admin'&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist,fetchJSON);
++    window.pdsMorningReview?.(platform==='pds'&&currentUser?.role==='office_admin'&&window.self===window.top?String(currentUser.id||currentUser.username):'',()=>fetchJSON('/pds-moses-center/morning-review',{method:'POST'}),renderPdsReceptionist,fetchJSON,id=>window.PDSOfficePanels('Job details',async target=>renderJobDetails(target,await apiGetJob(id),{})));
+     const brand=document.querySelector('.topbar .brand');if(brand)brand.textContent=platform==='pds'?'Priority Door Systems':platform==='sdc'?'Saddleback Design Co.':'Doorks';
+@@ -7709,2 +7709,11 @@
+       const note=document.createElement('p');note.textContent='This request uses an older email format. Review an updated email before sending.';block.append(note);
++    }
++    if(item?.attachments?.length){
++      const extras=document.createElement('ul');
++      for(const file of item.attachments){
++        const entry=document.createElement('li');
++        entry.textContent=file.filename+' · '+file.source;
++        extras.append(entry);
++      }
++      block.append(extras);
+     }
+@@ -11267,3 +11276,3 @@
+       layout.append(grid);root.append(layout);
+-      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,mountCenter:currentUser?.role==='office_admin'?(panel=>mountMosesInbox(panel,'',null,'Inbox')):null,openInquiries:currentUser?.role==="office_admin"?openMosesInquiries:null,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
++      rail=window.PdsCalendarRail.mount({host:layout,office:taskOffice,mountCenter:currentUser?.role==='office_admin'?(panel=>mountMosesInbox(panel,'',()=>rail?.load(),'Inbox')):null,openInquiries:currentUser?.role==="office_admin"?openMosesInquiries:null,fetchJSON,refresh,openExpanded:taskOffice?openReadyToSchedule:renderMyAssignments,
+         scope:()=>window.MosesOffice613.scopeToken(),
+@@ -18739 +18748,7 @@
++  document.addEventListener('pds-draft-estimate-email',({detail})=>{
++    if(!pdsDocumentOffice() || !detail?.jobId || !detail?.number || typeof detail.verify!=='function')return;
++    openEstimateInvoiceEmail({number:detail.number, job_id:detail.jobId},'estimate',
++      {draftJob:detail.jobId, verifyScope:detail.verify, onSent:detail.reload});
++  });
++
+   async function openEstimateInvoiceEmail(doc, docType = "invoice", options = {}) {
+@@ -18758,2 +18773,3 @@
+     panel.setAttribute("aria-label", "Review PDS document email");
++    panel.classList.add('pds-mail-review');
+     panel.style.cssText = "width:100%;max-width:740px;max-height:88vh;overflow:auto;padding:20px;background:#fff;color:#172133;border-radius:16px;display:grid;gap:12px";
+@@ -18786,2 +18802,5 @@
+     let submitting = false;
++    details.className='mail-details';
++    actions.className='mail-actions';
++    status.className='mail-status';
+     actions.append(refreshHistory, printChoice, close, send);
+@@ -18802,3 +18821,8 @@
+     };
+-    let lastAccepted = "";
++    let lastAccepted = "", uploading = false, held = true;
++    const busy = pending => {
++      uploading = pending;
++      close.disabled = submitting || uploading;
++      send.disabled = !maySend || submitting || uploading || held;
++    };
+     const showHistory = async () => {
+@@ -18811,3 +18835,4 @@
+         if(lastAccepted && maySend)send.textContent='Send again';
+-        send.disabled = !maySend || submitting || records.some(item => ['sending','uncertain'].includes(item.state));
++        held = records.some(item => ['sending','uncertain'].includes(item.state));
++        busy(uploading);
+         const title = document.createElement("strong");
+@@ -18834,2 +18859,3 @@
+       } catch (error) {
++        held = true;
+         send.disabled = true;
+@@ -18848,3 +18874,12 @@
+     try {
+-      const preview = await request(base + "/preview"+(options.poUpdate?"?po_update=true":""));
++      const previewURL = base + "/preview"+(options.poUpdate?"?po_update=true":"");
++      const preview = await request(previewURL);
++      if(options.draftJob && (!preview.attachment_verified || !preview.ready_for_approval || preview.job_id!==options.draftJob)){
++        throw Error("Document is not verified against this Moses ticket.");
++      }
++      const prior=options.prior;
++      const restored=prior && pdsEmailHasMessagePreview(prior) &&
++        (prior.preview_fingerprint || prior.content_fingerprint)===preview.content_fingerprint &&
++        prior.number===preview.number && prior.subject===preview.subject &&
++        (prior.attachments||[]).every(file=>preview.available_attachments?.some(candidate=>candidate.id===file.id));
+       row("Document", preview.number);
+@@ -18855,2 +18890,4 @@
+       row("Reply-To", preview.reply_to);
++      const meta=document.createElement('div');meta.className='mail-meta';
++      meta.append(...details.children);details.append(meta);
+       // To and CC share the same reviewed proposal snapshot; edits after
+@@ -18926,7 +18963,19 @@
+       }
+-      row("Attached PDF", preview.filename);
+-      details.append(pdsEmailMessagePreview(preview));
+       if(!pdsEmailHasMessagePreview(preview)){
++        details.append(pdsEmailMessagePreview(preview));
+         status.textContent='The complete email message could not be verified. Close and reopen this review before sending.';
+         await showHistory();return;
++      }
++      const composer=window.PdsDocumentMail.mount({preview, request, previewURL, busy});
++      details.append(composer.host);
++      if(restored){
++        toInput.value=(prior.to_recipients||[prior.to]).join('; ');
++        ccInput.value=(prior.cc_recipients||[]).filter(x=>x.toLowerCase()!==archiveEmail).join('; ');
++        toInput.dispatchEvent(new Event('input'));
++        composer.restore(prior);
++      }else if(prior){
++        const caution=document.createElement('p');
++        caution.className='mail-warning';
++        caution.textContent='The document or its files changed. Review the current email and select any attachments again.';
++        composer.host.prepend(caution);
+       }
+@@ -18946,3 +18995,6 @@
+       send.onclick = async () => {
+-        if (submitting || !maySend) return;
++        if (submitting || !maySend || held || uploading) return;
++        let message;
++        try{message=composer.payload();}
++        catch(error){status.textContent=error.message;return;}
+         if(billing && !toInput.value.trim()){status.textContent='Enter the invoice recipient first.';toInput.focus();return;}
+@@ -18954,2 +19006,3 @@
+         submitting = true;
++        details.inert = true;
+         send.disabled = true;
+@@ -18958,3 +19011,4 @@
+         try {
+-          const submittedRecipients={to:toInput.value,cc:ccInput.value,resend_of:lastAccepted,...(options.poUpdate?{po_update:true}:{})};
++          if(options.verifyScope)await options.verifyScope();
++          const submittedRecipients={...message,to:toInput.value,cc:ccInput.value,resend_of:lastAccepted,...(options.poUpdate?{po_update:true}:{})};
+           const proposed = await request(base + "/proposal", { method: "POST",
+@@ -18963,7 +19017,4 @@
+           if (!proposal?.id) throw Error("The email proposal could not be verified");
+-          if(!pdsEmailHasMessagePreview(proposal) ||
+-              proposal.content_fingerprint !== preview.content_fingerprint ||
+-              proposal.subject !== preview.subject || proposal.text !== preview.text ||
+-              proposal.template_version !== preview.template_version){
+-            status.textContent='The email message or saved document changed. Close and review the updated email before sending.';
++          if(!pdsEmailHasMessagePreview(proposal) || !composer.verified(proposal,message)){
++            status.textContent='The message, selected files or saved document changed. Close and review the updated email before sending.';
+             maySend=false;
+@@ -18973,2 +19024,6 @@
+             status.textContent='The document number changed. Reopen the saved document to review it.';maySend=false;return;
++          }
++          if (!composer.sameBody(proposal,message)){
++            status.textContent='The email wording was updated. Review the message and choose Send again when ready.';
++            return;
+           }
+@@ -19018,3 +19073,3 @@
+           status.textContent = "Email not confirmed: " + String(error.message || error) + ". Review delivery history before retrying.";
+-        } finally { submitting = false; close.disabled = false; await showHistory(); }
++        } finally { submitting = false; details.inert=false; close.disabled = false; await showHistory(); }
+       };
+@@ -19081,4 +19136,4 @@
+           }));
+-          if(!messageReady)actions.append(buildButton('Review updated email',()=>{
+-            shade.remove();openEstimateInvoiceEmail({number:item.number,job_id:item.job_id,customer:item.customer},item.kind);
++          actions.append(buildButton(messageReady?'Edit email & attachments':'Review updated email',()=>{
++            shade.remove();openEstimateInvoiceEmail({number:item.number,job_id:item.job_id,customer:item.customer},item.kind,{prior:item});
+           }));
+@@ -19329,3 +19384,11 @@
+       const completedSel = card.querySelector("#doc_completed_by");
++      const selectPreparer=value=>{
++        const chosen=String(value||'').trim() || currentAuditUserName();
++        if (!chosen) return;
++        const existing=Array.from(completedSel.options).find(opt=>opt.value.trim().toLowerCase()===chosen.toLowerCase());
++        if(!existing)completedSel.add(new Option(chosen,chosen));
++        completedSel.value=existing?.value||chosen;
++      };
+       employees.forEach(e => { const opt=document.createElement("option"); opt.value=e.name||""; opt.textContent=e.name||""; completedSel.appendChild(opt); });
++      selectPreparer(editDoc?.completed_by);
+       const dom = { type:card.querySelector("#doc_type"), date:card.querySelector("#doc_date"), customer:card.querySelector("#doc_customer"), address:card.querySelector("#doc_address"), ship:card.querySelector("#doc_ship"), po:card.querySelector("#doc_po"), job:card.querySelector("#doc_job"), number:card.querySelector("#doc_number"), numberLabel:card.querySelector("#doc_number_label"), work:card.querySelector("#doc_work"), tbody:card.querySelector("#doc_items"), subtotal:card.querySelector("#doc_subtotal"), taxable:card.querySelector("#doc_taxable"), tax:card.querySelector("#doc_tax"), total:card.querySelector("#doc_total"), taxRateSelect:card.querySelector("#doc_tax_rate_select"), taxRateCustom:card.querySelector("#doc_tax_rate_custom"), taxRateHint:card.querySelector("#doc_tax_rate_hint"), partLookup:card.querySelector("#part_lookup"), partLookupHint:card.querySelector("#part_lookup_hint"), partResults:card.querySelector("#part_lookup_results"), tripTotal:card.querySelector("#doc_trip_total"), fuelTotal:card.querySelector("#doc_fuel_total"), laborTotal:card.querySelector("#doc_labor_total"), partsTotal:card.querySelector("#doc_parts_total"), otherTotal:card.querySelector("#doc_other_total"), completedBy:completedSel, terms:card.querySelector("#doc_terms"), sourceWrap:card.querySelector("#doc_source_wrap"), sourceForm:card.querySelector("#doc_source_form"), scopeWrap:null, scopeIntent:null };
+@@ -19500,3 +19563,3 @@
+       }
+-      if (editDoc) { dom.customer.value=editDoc.customer||dom.customer.value;dom.address.value=editDoc.service_address||job?.address||editDoc.address||dom.address.value;dom.ship.value=editDoc.ship_to||"";dom.work.value = editDoc.work || ""; setTaxRateValue(editDoc.tax_rate ?? ""); dom.completedBy.value = editDoc.completed_by || ""; dom.number.value = editDoc.number || ""; }
++      if (editDoc) { dom.customer.value=editDoc.customer||dom.customer.value;dom.address.value=editDoc.service_address||job?.address||editDoc.address||dom.address.value;dom.ship.value=editDoc.ship_to||"";dom.work.value = editDoc.work || ""; setTaxRateValue(editDoc.tax_rate ?? ""); dom.number.value = editDoc.number || ""; }
+       let previewKind = '';
+@@ -20096,3 +20159,4 @@
+         for(const [field,key] of Object.entries({customer:'customer',address:'address',ship:'ship_to',po:'po_number',work:'work',completedBy:'completed_by',date:'date',reference:'reference'})){
+-          if(dom[field] && restored[key]!=null)dom[field].value=restored[key];
++          if(field==='completedBy')selectPreparer(restored[key]||editDoc?.completed_by);
++          else if(dom[field] && restored[key]!=null)dom[field].value=restored[key];
+         }
+@@ -21187,3 +21251,3 @@
+     const leaveCase=()=>document.querySelector('.moses-intake.drawer-bd')?.closest('.drawer')?.querySelector('.drawer-close')?.click();
+-    await window.pdsMosesCenter(host,fetchJSON,{caseId,onChange,initialTab,revision:async row=>{
++    await window.pdsMosesCenter(host,fetchJSON,{caseId,onChange,initialTab,openCenter:renderPdsReceptionist,revision:async row=>{
+       const docs=await apiListDocuments({type:'estimate'}),doc=docs.find(d=>d.filename===row.revision_filename);

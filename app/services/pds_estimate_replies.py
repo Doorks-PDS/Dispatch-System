@@ -138,7 +138,7 @@ def approved_scope(doc):
     return text
 
 
-def work(req, doc, actor, apply=False, description=None, billing_po=''):
+def work(req, doc, actor, apply=False, description=None, billing_po='', new_job_email=''):
     store = req.app.state.calendar_store
     number = doc['number']
     with file_transaction(store.path):
@@ -185,7 +185,8 @@ def work(req, doc, actor, apply=False, description=None, billing_po=''):
                 kind='dispatch', status='Dispatch', pds_register=True, customer=doc['customer'],
                 customer_id=doc.get('customer_id', ''), address=doc.get('service_address') or doc.get('address', ''),
                 description=scope, job_notes=scope, estimate_number=number,
-                po_number=billing_po or recorded_po, created_by=actor['id'], created_by_name=actor.get('name', ''),
+                po_number=billing_po or recorded_po, email=new_job_email,
+                created_by=actor['id'], created_by_name=actor.get('name', ''),
             ), intake_id='approved-estimate-' + number, intake_digest=number)
         office = {'last_modified_by': actor['id'], 'last_modified_by_name': actor.get('name', '')}
         changes = dict(approved=True, approved_at=job.get('approved_at') or datetime.now(timezone.utc).isoformat(), **office)

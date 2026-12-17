@@ -794,14 +794,21 @@ def save_materials_deposit(request: Request, number: str, payload: DepositReview
     return draft(request, number, payload.digest)
 
 
-@router.post("/estimate")
-def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
-    _document_permission(request, x_api_key, 'estimate')
-    data = payload.model_dump()
+def _document_author(request, data):
+    """Keep the audit identity separate from the editable name printed on the PDF."""
     actor = getattr(request.state, "auth_user", None) or {}
     if isinstance(actor, dict) and actor.get("id"):
         data["created_by_id"] = actor["id"]
     data["platform"] = request.session.get("active_platform", "pds")
+    if data["platform"] == "pds" and not data.get("completed_by", "").strip():
+        data["completed_by"] = editor_fields(request).get("last_modified_by_name", "")
+
+
+@router.post("/estimate")
+def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
+    _document_permission(request, x_api_key, 'estimate')
+    data = payload.model_dump()
+    _document_author(request, data)
     item = _store(request).create_pdf("estimate", data)
     return {"ok": True, "doc": _doc_response(item)}
 
@@ -825,10 +832,7 @@ def remaining_lines(request: Request, number: str, x_api_key: Optional[str] = He
 def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str] = Header(default=None)):
     _document_permission(request, x_api_key, 'invoice')
     data = payload.model_dump(exclude={"reference","external_estimate_id","source_estimate_number"})
-    actor = getattr(request.state, "auth_user", None) or {}
-    if isinstance(actor, dict) and actor.get("id"):
-        data["created_by_id"] = actor["id"]
-    data["platform"] = request.session.get("active_platform", "pds")
+    _document_author(request, data)
     from app.services.file_transaction import file_transaction
     with file_transaction(_store(request).index_path):
         if payload.source_estimate_number:
@@ -852,12 +856,12 @@ def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str
             data.update(external_estimate_id=estimate['id'],external_estimate_number=estimate.get('document_number') or '')
         item = _store(request).create_pdf("invoice", data)
     result={"ok": True, "doc": _doc_response(item)}
-    if payload.job_id and payload.completed_by and request.session.get('active_platform','pds') == 'pds':
+    if payload.job_id and data.get('completed_by') and data['platform'] == 'pds':
         calendar=getattr(request.app.state,'calendar_store',None)
         try:
             if calendar is None:
                 raise RuntimeError("Calendar unavailable")
-            calendar.assign_invoice_preparer(payload.job_id, payload.job_number, payload.completed_by)
+            calendar.assign_invoice_preparer(payload.job_id, payload.job_number, data['completed_by'])
         except (OSError, ValueError, RuntimeError):
             # The PDF already exists. Keep its receipt so a failed ticket update cannot cause a second invoice.
             result["ticket_warning"]="Invoice saved. Review the invoice assignment on the linked job."
@@ -873,6 +877,8 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
         raise HTTPException(409, 'This deposit preserves the reviewed estimate lines. Open its PDF to review it.')
     try:
         changes = payload.model_dump(exclude={'external_estimate_id', 'source_estimate_number'})
+        if request.session.get('active_platform', 'pds') == 'pds' and not changes.get('completed_by', '').strip():
+            changes['completed_by'] = existing.get('completed_by') or editor_fields(request).get('last_modified_by_name', '')
         if existing.get('source_estimate_number'):
             changes['source_estimate_number'] = existing['source_estimate_number']
         if existing.get('external_estimate_id'):

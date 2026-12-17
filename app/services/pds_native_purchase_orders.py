@@ -55,6 +55,7 @@ def parse(node, scope):
     partial = any(Decimal(line['received'] or '0') > 0 for line in lines)
     ident = hashlib.sha256((scope+'|'+txn).encode()).hexdigest()
     return dict(id="qbpo-"+ident, txn=txn, po_number=node.findtext("RefNumber") or "",
+                vendor_id=node.findtext("VendorRef/ListID") or "",
                 supplier=node.findtext("VendorRef/FullName") or "", po_date=day, total=str(total),
                 status="Closed" if closed else "Received" if received else "Partially received" if partial else "On order",
                 memo=node.findtext("Memo") or "", ship_to=", ".join(child.text for child in node.findall("ShipAddress/*") if child.text and child.tag != "Note"),

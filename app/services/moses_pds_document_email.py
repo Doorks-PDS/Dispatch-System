@@ -7,7 +7,7 @@ retry a potentially accepted provider request.
 """
 from __future__ import annotations
 
-from app.services import pds_mail_routing as routing
+from app.services import pds_mail_routing as routing, pds_document_composer as composer
 from app.services.job_history import editor_fields
 from app.services.pds_quote_followup import chosen_document, combined_cycle
 import fcntl
@@ -250,12 +250,15 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
     if not prefix or not re.fullmatch(prefix + r'[0-9]{5,}', number or '', re.I):
         raise HTTPException(422, 'Use an exact saved estimate or invoice number')
     store = request.app.state.documents_store
-    rows = [r for r in store.list_documents() if isinstance(r, dict)
+    documents = store.list_documents()
+    rows = [r for r in documents if isinstance(r, dict)
             and str(r.get('type') or '').lower() == kind
             and str(r.get('number') or '').upper() == number.upper()]
     if len(rows) != 1:
         raise HTTPException(404, 'Saved PDS document was not uniquely found')
     doc = rows[0]
+    if str(doc.get('platform') or doc.get('workspace') or 'pds').lower() != 'pds':
+        raise HTTPException(409, 'Only saved PDS documents can be emailed here.')
     if doc.get('_read_only_pdf_fallback'):
         raise HTTPException(409, 'Document metadata must be reconciled before sending')
     filename = str(doc.get('filename') or '')
@@ -279,8 +282,6 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
     if standalone:
         if not _message_value(doc.get('customer'), 'customer name'):
             raise HTTPException(409, 'Save a customer name on the document before emailing.')
-        if str(doc.get('platform') or doc.get('workspace') or 'pds').lower() != 'pds':
-            raise HTTPException(409, 'Only saved PDS documents can be emailed here.')
         job = {}
     else:
         jobs = request.app.state.calendar_store.list_jobs()
@@ -293,6 +294,8 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             raise HTTPException(409, 'Document must link to one unique PDS job')
         from app.services.pds_lead_customer import inherited_account
         job = inherited_account(request, matched[0])
+        if (job.get('platform') or job.get('workspace') or 'pds') != 'pds':
+            raise HTTPException(409, 'Verify the PDS job before sending.')
         # Reject stale job links and mismatched customer names; do not send a PDF
         # about one account to a contact selected from another account.
         if doc_job_num and str(job.get('job_number') or '').casefold() != doc_job_num.casefold():
@@ -386,6 +389,9 @@ def _snapshot(request, kind, number, recipients=None, *, service_note="", billin
             raise HTTPException(422,'Use a service update of 1–1200 characters.')
         content['service_note']=note
         content['text']=content['text'].replace('Hello,\n\n','Hello,\n\n'+note+'\n\n',1)
+    if kind == 'invoice':
+        greeting = composer.invoice_greeting(request, doc, job, documents)
+        content['text'] = content['text'].replace('Hello,', greeting, 1)
     from app.services.pds_mail_signature import signed_text
     content['text'] = signed_text(content['text'], kind)
     from app.services.pds_tax_report import tax_details
@@ -433,11 +439,13 @@ def preview(request, kind, number, *, po_update=False):
     billing = {}
     snap = _snapshot(request, kind, number, billing_review=billing, **({"service_note":PO_UPDATE_NOTE} if po_update else {}))
     choices = []
+    available = []
     if snap.get('customer') and snap.get('job_id') and getattr(request, 'app', None):
         job = next((j for j in request.app.state.calendar_store.list_jobs()
                     if str(j.get('id') or '') == snap['job_id']), None)
         if job:
             choices = _customer_contact_choices(request, snap['customer'], job)
+            available = [meta for meta, _ in composer.choices(request, job).values()]
     elif snap.get('standalone'):
         choices = _customer_contact_choices(request, snap['customer'], {'customer_id':snap['document_customer_id']})
     staff_choices, staff_warning = [], ''
@@ -452,6 +460,7 @@ def preview(request, kind, number, *, po_update=False):
     return {k: v for k, v in snap.items() if k != 'pdf_sha256'} | {
         'content_fingerprint': _content_fingerprint(snap),
         **({'billing_review':billing} if billing else {}),
+        'available_attachments': available,
         'available_recipients': choices,
         'available_staff_recipients': staff_choices,
         'staff_recipient_warning': staff_warning,
@@ -467,6 +476,7 @@ def _fingerprint(snapshot):
 
 def _public(row):
     snap = row['snapshot']
+    fingerprint = _content_fingerprint(snap)
     return {'id': row['id'], 'state': row['state'], 'kind': snap['kind'],
             'number': snap['number'], 'job_number': snap['job_number'],
             'to': snap['to'], 'to_recipients': snap.get('to_recipients') or [snap['to']],
@@ -476,7 +486,9 @@ def _public(row):
             'text': snap.get('text'), 'site_address': snap.get('site_address'),
             'customer': snap.get('customer'), 'message_warning': snap.get('message_warning'),
             'template_version': snap.get('template_version'),
-            'content_fingerprint': _content_fingerprint(snap),
+            'content_fingerprint': fingerprint,
+            'preview_fingerprint': snap.get('preview_fingerprint') or fingerprint,
+            'attachments': [{k:v for k,v in meta.items() if k != 'sha256'} for meta in snap.get('attachments', [])],
             'approved': row['state'] in ('sending', 'sent', 'uncertain'),
             'requested_by': row.get('requested_by'),
             'requested_role': row.get('requested_role'),
@@ -545,6 +557,7 @@ def review_queue(request):
 
 def propose(request, kind, number, recipients=None, *, service_note=""):
     snap = _snapshot(request, kind, number, recipients, **({"service_note":service_note} if service_note else {}))
+    composer.customize(request, snap, recipients or {}, _content_fingerprint(snap))
     from app.services.pds_center_delivery import import_previous
     import_previous(request)
     path = _file(request)
@@ -731,6 +744,16 @@ def decide(request, proposal_id, approve):
             fresh.pop('accounting_source_hash', None)
         if 'tax_record' not in snap:
             fresh.pop('tax_record', None)
+        extra_files = []
+        if snap.get('preview_fingerprint'):
+            selection = dict(text=snap['text'], attachment_ids=[a['id'] for a in snap.get('attachments', [])],
+                             preview_fingerprint=snap['preview_fingerprint'])
+            try:
+                extra_files = composer.customize(request, fresh, selection, _content_fingerprint(fresh), approving=True)
+            except HTTPException as exc:
+                row.update(state='stale', decided_at=_now())
+                _save(path, rows)
+                raise HTTPException(409, 'Message or attachment changed. Review the email again.') from exc
         if _fingerprint(fresh) != row['fingerprint']:
             row.update(state='stale', decided_at=_now())
             _save(path, rows)
@@ -771,7 +794,8 @@ def decide(request, proposal_id, approve):
         key = hashlib.sha256((row['id'] + row['fingerprint']).encode()).hexdigest()
         try:
             provider_id = send_resend_attachment(message, content, snap['filename'],
-                                                  'application/pdf', idempotency_key=key)
+                                                  'application/pdf', idempotency_key=key,
+                                                  **({'additional_files':extra_files} if extra_files else {}))
         except EmailNotSentError:
             # This exception is emitted only before the provider request. Keep
             # ambiguous network/provider outcomes in the separate hold below.

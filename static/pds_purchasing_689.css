@@ -123,3 +123,168 @@ body[data-platform=pds] {--moses-orange:var(--orange);--moses-light:var(--orange
 .pds-po-matches {display:grid;max-height:175px;overflow:auto;background:white;color:#1f2937;border:1px solid #d9dee7;border-radius:8px}
 .pds-po-matches button {text-align:left;padding:7px 10px;border:0;background:white;color:inherit;cursor:pointer}
 .pds-po-matches button:is(:hover,:focus-visible) {background:#fff2e5}
+
+/* PDS purchase order editor. Base breakpoints on the available form width,
+   which also varies with the job drawer, catalog and second screen. */
+#upoEditor.billing-po-editor {container-name:purchase-editor;scroll-padding-block:80px}
+#upoEditor.billing-po-editor .upo-toolbar {gap:8px;flex-wrap:wrap;align-items:center}
+#upoEditor.billing-po-editor .upo-toolbar #upoEditorTitle {flex:1 1 140px;line-height:1.2}
+#upoEditor.billing-po-editor .pds-po-workspace {padding-top:12px}
+#upoEditor.billing-po-editor .pds-po-catalog {top:66px;max-width:100%;min-width:0}
+#upoEditor.billing-po-editor .pds-po-catalog-list span {line-height:1.4}
+#upoEditor.billing-po-editor #upoForm {
+  container:purchase-form / inline-size;margin:0;padding-bottom:84px;
+  color:#203337;font-variant-numeric:tabular-nums;
+}
+#upoEditor.billing-po-editor #upoForm .input {
+  min-width:0;max-width:100%;width:100%;box-sizing:border-box;
+  height:38px;min-height:38px;padding:7px 9px;font-size:14px;line-height:1.4;
+  border-radius:8px;border:1px solid #c4d1d6;background:#fff;
+}
+#upoEditor.billing-po-editor #upoForm .input:focus {border-color:#397865;outline:2px solid #36755b38;outline-offset:0}
+#upoEditor.billing-po-editor #upoForm .input:invalid:not(:focus):not(:placeholder-shown) {border-color:#ce8b5b}
+#upoEditor.billing-po-editor #upoForm textarea.input {height:auto;min-height:4.1em;field-sizing:content;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere}
+#upoEditor.billing-po-editor #upoForm .upo-order {
+  background:#f6f9f8;border:1px solid #d9e3e1;box-shadow:none;
+  margin:0!important;padding:12px!important;border-radius:12px;
+}
+#upoEditor.billing-po-editor .upo-order h3 {display:none}
+#upoEditor.billing-po-editor #upoForm #upoFields {
+  grid-template-columns:minmax(0,1.8fr) minmax(130px,.85fr) minmax(130px,.85fr) minmax(115px,1fr)!important;
+  gap:8px 12px!important;align-items:end;
+}
+#upoEditor.billing-po-editor #upoFields>label {
+  min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr) auto;
+  gap:3px 4px!important;align-items:center;position:relative;
+}
+#upoEditor.billing-po-editor #upoFields>label>span {
+  grid-row:1;grid-column:1;min-width:0;align-content:center;
+  min-height:24px;color:#405651;font-size:13px;font-weight:650;
+}
+#upoEditor.billing-po-editor #upoFields>label>:is(.input,.upo-supplier-picker) {grid-column:1/-1;grid-row:2;min-width:0}
+#upoEditor.billing-po-editor #upoFields>label>.btn {
+  grid-row:1;grid-column:2;margin:0!important;background:none;border:0;
+  min-height:24px;padding:2px 0 2px 5px;box-shadow:none;justify-self:end;
+  color:#94400e;font-weight:650;font-size:12px;white-space:normal;
+}
+#upoEditor.billing-po-editor #upoFields>label>.btn:hover {text-decoration:underline}
+#upoEditor.billing-po-editor #upoFields>label :is(.pds-address-options,.mail-options):not(:empty) {
+  position:absolute;top:100%;left:0;right:0;z-index:4;max-width:100%;background:#fff;
+}
+#upoEditor.billing-po-editor #upoFields .upo-supplier-choice {grid-column:auto}
+#upoEditor.billing-po-editor #upoFields label:has([name=customer]) {grid-column:span 2}
+#upoEditor.billing-po-editor #upoFields .upo-supplier-picker input {font-weight:600}
+#upoEditor.billing-po-editor #upoFields [name=work_order_number]::placeholder {font-size:12px}
+
+/* Keep both sources adjacent to the items they populate. */
+#upoEditor.billing-po-editor #upoForm .upo-items-title {margin:18px 0 10px!important;font-size:17px;color:#1d3033}
+#upoEditor.billing-po-editor #upoCatalogTools {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+#upoEditor.billing-po-editor #upoCatalogTools :is(.pds-po-estimates,.pds-po-search,.pds-po-search>div) {min-width:0}
+#upoEditor.billing-po-editor #upoCatalogTools label {font-size:13px;font-weight:650;color:#405651}
+#upoEditor.billing-po-editor #upoCatalogTools .pds-po-search {gap:4px 6px}
+#upoEditor.billing-po-editor #upoCatalogTools .pds-po-search>label {grid-column:1/-1}
+#upoEditor.billing-po-editor #upoCatalogTools .btn {min-height:38px}
+#upoEditor.billing-po-editor #upoCatalogTools .doc-part-search.btn {flex-basis:34px;padding:0}
+#upoEditor.billing-po-editor #upoCatalogTools .pds-po-estimates {gap:6px}
+#upoEditor.billing-po-editor #upoEstimateSelected {line-height:1.4;overflow-wrap:anywhere}
+#upoEditor.billing-po-editor #upoEstimateStatus {font-size:13px;color:#435952}
+#upoEditor.billing-po-editor #upoCatalogTools :is(#upoEstimateSelected,#upoEstimateStatus):empty {display:none}
+#upoEditor.billing-po-editor #upoCatalogTools #upoUseEstimate:not(:disabled) {background:#e7f2ed;border-color:#7da899;color:#18483c}
+#upoEditor.billing-po-editor #upoForm :is(.pds-estimate-results,.pds-po-matches) {font-size:14px;line-height:1.3;overflow-wrap:anywhere}
+#upoEditor.billing-po-editor #upoForm :is(.pds-estimate-results,.pds-po-matches) button {white-space:normal;overflow-wrap:anywhere}
+
+/* Give each item a visible boundary, inline labels and an expanding description. */
+#upoEditor.billing-po-editor .upo-line-scroll table {display:block}
+#upoEditor.billing-po-editor .upo-line-scroll thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#upoEditor.billing-po-editor #upoLines {display:grid;gap:10px;counter-reset:po-line;grid-template-columns:minmax(0,1fr)}
+#upoEditor.billing-po-editor #upoLines tr {
+  display:grid;counter-increment:po-line;gap:10px;align-items:start;
+  grid-template-columns:minmax(192px,1fr) minmax(0,1.7fr) 66px 110px 94px 36px;
+  grid-template-areas:"item description qty price amount remove";
+  min-width:0;padding:12px;border:1px solid #cbd9d9;border-inline-start:4px solid #799d91;
+  border-radius:10px;background:#f8faf9;
+}
+#upoEditor.billing-po-editor #upoLines tr:focus-within {border-inline-start-color:#e47a29;background:#fffaf5}
+#upoEditor.billing-po-editor #upoLines td {
+  display:block;grid-row:auto;grid-column:auto;padding:0!important;border:0;min-width:0;
+  font-size:14px;line-height:1.4;background:none;
+}
+#upoEditor.billing-po-editor #upoLines td[data-label]::before {
+  display:block;content:attr(data-label);font-size:12px;color:#465957;
+  margin:0 0 5px;line-height:16px;font-weight:650;
+}
+#upoEditor.billing-po-editor #upoLines td[data-po-field=item] {grid-area:item}
+#upoEditor.billing-po-editor #upoLines td[data-po-field=item]::before {content:"Line " counter(po-line) "  ·  Part #";color:#23594a}
+#upoEditor.billing-po-editor #upoLines td[data-po-field=description] {grid-area:description}
+#upoEditor.billing-po-editor #upoLines td[data-po-field=quantity] {grid-area:qty}
+#upoEditor.billing-po-editor #upoLines td[data-po-field=rate] {grid-area:price}
+#upoEditor.billing-po-editor #upoLines td.upoAmount {
+  grid-area:amount;font-size:15px;line-height:38px;font-weight:700;white-space:normal!important;
+}
+#upoEditor.billing-po-editor #upoLines td:last-child {grid-area:remove;text-align:right;padding-top:21px!important}
+#upoEditor.billing-po-editor #upoLines td:last-child button {width:36px;height:38px;min-height:38px;padding:0;font-size:22px;font-weight:500;line-height:1;background:white;color:#844136}
+#upoEditor.billing-po-editor #upoLines td:last-child button:hover {background:#ffe8e1}
+#upoEditor.billing-po-editor #upoLines .doc-part-search.btn {height:38px}
+#upoEditor.billing-po-editor #upoForm #upoAddLine {margin:10px 0 12px!important}
+#upoEditor.billing-po-editor #upoForm .upo-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#upoEditor.billing-po-editor #upoForm .upo-options details {margin:0!important;padding:0!important;min-width:0;border:1px solid #d6e0df}
+#upoEditor.billing-po-editor #upoForm .upo-options details[open] {grid-column:1/-1;padding-bottom:10px!important}
+#upoEditor.billing-po-editor #upoForm .upo-options details>div {margin:4px 10px 0!important}
+#upoEditor.billing-po-editor #upoForm .upo-options label {min-width:0}
+#upoEditor.billing-po-editor #upoForm .upo-options summary {color:#3d5653;padding:10px;line-height:1.35}
+#upoEditor.billing-po-editor #upoForm .upo-totals {
+  display:flex;align-items:center;gap:14px!important;justify-content:flex-start!important;
+  padding:12px;border-radius:10px;background:#edf4f1;margin:14px 0!important;
+}
+#upoEditor.billing-po-editor #upoForm .upo-totals>span {font-size:13px;display:flex;gap:7px;align-items:center}
+#upoEditor.billing-po-editor #upoForm .upo-totals>span:last-child {margin-left:auto}
+#upoEditor.billing-po-editor #upoForm #upoTotal {font-size:20px;font-weight:750;color:#184c40}
+#upoEditor.billing-po-editor #upoForm .upo-totals input.input {width:100px;text-align:right}
+#upoEditor.billing-po-editor #upoForm .upo-actions {align-items:center}
+#upoEditor.billing-po-editor #upoForm .upo-actions button {min-height:42px}
+
+@container purchase-form (max-width:870px) {
+  #upoEditor.billing-po-editor #upoLines tr {
+    grid-template-columns:minmax(0,1fr) 60px 100px 82px 36px;
+    grid-template-areas:"item qty price amount remove" "description description description description description";
+  }
+}
+@container purchase-form (max-width:730px) {
+  #upoEditor.billing-po-editor #upoForm #upoFields {grid-template-columns:repeat(6,minmax(0,1fr))!important}
+  #upoEditor.billing-po-editor #upoForm #upoFields>label {grid-column:span 2}
+  #upoEditor.billing-po-editor #upoForm #upoFields .upo-supplier-choice {grid-column:span 4}
+  #upoEditor.billing-po-editor #upoForm #upoFields label:is(:has([name=customer]),:has([name=service_address])) {grid-column:span 3}
+}
+@container purchase-form (max-width:570px) {
+  #upoEditor.billing-po-editor #upoLines tr {
+    grid-template-columns:minmax(0,.75fr) minmax(0,1.2fr) minmax(0,.65fr) 36px;
+    grid-template-areas:"item item item remove" "description description description description" "qty price amount amount";
+    gap:8px;padding:10px;
+  }
+  #upoEditor.billing-po-editor #upoCatalogTools {grid-template-columns:minmax(0,1fr)}
+  #upoEditor.billing-po-editor #upoForm #upoFields {grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:5px 8px!important}
+  #upoEditor.billing-po-editor #upoForm #upoFields>label {grid-column:span 1}
+  #upoEditor.billing-po-editor #upoForm #upoFields label:has([name=status]) {grid-column:2;grid-row:2}
+  #upoEditor.billing-po-editor #upoForm #upoFields .upo-supplier-choice,
+  #upoEditor.billing-po-editor #upoForm #upoFields label:is(:has([name=customer]),:has([name=service_address])) {grid-column:1/-1}
+  #upoEditor.billing-po-editor #upoForm .upo-options {grid-template-columns:minmax(0,1fr)}
+  #upoEditor.billing-po-editor #upoForm .upo-options details>div {grid-template-columns:minmax(0,1fr)!important}
+  #upoEditor.billing-po-editor #upoForm .upo-totals {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px!important}
+  #upoEditor.billing-po-editor #upoForm .upo-totals>span {display:grid;gap:3px}
+  #upoEditor.billing-po-editor #upoForm .upo-totals>span:last-child {grid-column:1/-1;display:flex}
+  #upoEditor.billing-po-editor #upoForm .upo-totals input.input {width:100%}
+  #upoEditor.billing-po-editor #upoForm .input {font-size:16px;padding-inline:6px}
+}
+@container purchase-editor (max-width:760px) {
+  #upoEditor.billing-po-editor .pds-po-workspace {grid-template-columns:minmax(0,1fr)}
+  #upoEditor.billing-po-editor .pds-po-catalog {position:static;max-height:38dvh}
+  #upoEditor.billing-po-editor .upo-toolbar {gap:5px}
+  #upoEditor.billing-po-editor .upo-toolbar #upoEditorTitle {flex-basis:90px;font-size:16px}
+  #upoEditor.billing-po-editor .upo-toolbar .btn {padding:5px 8px;font-size:13px}
+  #upoEditor.billing-po-editor .upo-toolbar .document-editor-view-toggle>span:last-child {display:none}
+}
+@container purchase-editor (max-width:355px) {
+  #upoEditor.billing-po-editor .upo-toolbar .upo-catalog-word {display:none}
+  #upoEditor.billing-po-editor .upo-toolbar #upoEditorTitle {flex-basis:78px}
+  #upoEditor.billing-po-editor #upoForm input[type=date] {padding-inline:3px}
+}
