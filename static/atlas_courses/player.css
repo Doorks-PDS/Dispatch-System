@@ -10,3 +10,13 @@ details>summary{color:#214b3c;font-weight:bold}code{user-select:all}
 .selection-actions a{padding:.55rem 0;text-underline-offset:3px}
 .selection-actions a:first-child{font-weight:700}
 #view{overflow-wrap:anywhere}
+.learner-order > p{margin:.35rem 0;color:#435d4f}
+.learner-order > a{display:inline-block;padding:.6rem 0;text-underline-offset:3px}
+.order-summary summary,main details summary{min-height:2rem;padding:.2rem 0}
+main a:focus-visible,main button:focus-visible,main summary:focus-visible{outline:3px solid #b47122;outline-offset:3px}
+@media(max-width:480px){
+  nav,main{padding-inline:1rem}
+  main button{display:block;width:100%;margin:.5rem 0;min-height:44px}
+  main .order-summary{padding:1rem}
+  #status{font-size:.9rem}
+}

@@ -41,6 +41,9 @@ def parse(subject: str, body: str) -> dict | None:
     text = re.sub(r"[,!.? ]+(?:many )?(?:thanks|thank you)$", "", text, flags=re.I)
     if RISK.search(text):
         return None
+    from app.services.document_requests import default_address
+    if address_change:=default_address(subject,head):
+        return address_change
     request = INTRO.sub("", text, count=1)
     terms = TERMS.fullmatch(request)
     if terms:

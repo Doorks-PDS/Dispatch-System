@@ -420,6 +420,12 @@ def update(platform:str,kind:str,record_id:str,payload:Record,request:Request):
                         from app.services.sdc_spending import validate_fields
                         data=validate_fields(request,data,item,items)
                     if kind=='estimates_invoices':
+                        stamp=data.pop('_review_stamp',None)
+                        if stamp is not None:
+                            from app.services.document_requests import check
+                            if not isinstance(stamp,str) or not re.fullmatch('[a-f0-9]{64}',stamp):
+                                raise HTTPException(409,'Reopen the document before saving.')
+                            check(stamp,item)
                         data.pop('document_number',None)
                         if 'document_type' in data and str(data['document_type']).casefold()!=str(item.get('document_type') or '').casefold():
                             raise HTTPException(409,'Create a separate document to change its type')

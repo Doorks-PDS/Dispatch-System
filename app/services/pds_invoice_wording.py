@@ -211,6 +211,10 @@ def polished_copy(source,raw_forms,draft):
         if not isinstance(paragraphs,list) or [p['opening'] for p in paragraphs]!=openings:return draft,False
         texts=[p['work'].strip() for p in paragraphs]
         if not all(0<len(t)<=1600 and '$' not in t and not re.search(r'https?://|requires review|no completed.work description',t,re.I) for t in texts):return draft,False
+        from app.services.pds_scope_evidence import protected_details
+        evidence = [' '.join(row['completed_work']) for row in source['openings'] if row['completed_work']]
+        if any(protected_details(work) != protected_details(edit) for work, edit in zip(evidence, texts)):
+            return draft,False
         # An echoed report is not a polished bill. Short technical phrases can legitimately match.
         raw_words = " ".join(f["notes"] for f in raw_forms).lower().split()
         output_words = " ".join(texts).lower().split()

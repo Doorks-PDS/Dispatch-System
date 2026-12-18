@@ -135,8 +135,12 @@ def preference_read(platform: str, request: Request, response: Response):
 @router.put("/{platform}/preferences")
 def preference_edit(platform: str, request: Request, payload: PreferenceEdit):
     guard(request, platform, True)
+    # A previous editor may send only the settings it understands. Preserve
+    # every omitted value, with the usual revision check inside the writer.
+    updated = preferences.read(request)["values"]
+    updated.update(payload.values.model_dump(exclude_unset=True))
     number, data = revisions.store(request, preferences.SECTION, payload.revision,
-                                   payload.values.model_dump(), preferences.DEFAULTS)
+                                   updated, preferences.DEFAULTS)
     return dict(revision=number, values=data)
 
 
@@ -149,7 +153,8 @@ def preference_versions(platform: str, request: Request):
 @router.get("/{platform}/preferences/history/{number}")
 def preference_version(platform: str, request: Request, number: int):
     guard(request, platform, True)
-    return dict(data=revisions.at(request, preferences.SECTION, number, preferences.DEFAULTS))
+    data = revisions.at(request, preferences.SECTION, number, preferences.DEFAULTS)
+    return dict(data=preferences.Preferences(**data).model_dump())
 
 
 @router.post("/{platform}/preferences/revert")
@@ -157,7 +162,7 @@ def preference_restore(platform: str, request: Request, payload: Restore):
     guard(request, platform, True)
     number, data = revisions.store(request, preferences.SECTION, payload.revision,
                                    {}, preferences.DEFAULTS, restore=payload.restore)
-    return dict(revision=number, values=data)
+    return dict(revision=number, values=preferences.Preferences(**data).model_dump())
 
 
 class CustomerApproval(BaseModel):
@@ -169,7 +174,12 @@ class CustomerApproval(BaseModel):
 def customer_review(platform: str, ident: str, request: Request, response: Response):
     from app.services import customer_updates
     response.headers["Cache-Control"] = "private, no-store"
-    return customer_updates.preview(request, platform, ident)
+    account=customer_updates.preview(request,platform,ident)
+    if account:
+        return account
+    from app.services import document_requests
+    offer=document_requests.from_case(request,platform,ident)
+    return dict(document=offer) if offer else {}
 
 
 @router.post("/{platform}/customer-request/{ident}")
@@ -177,3 +187,24 @@ def customer_approve(platform: str, ident: str, payload: CustomerApproval, reque
     from app.services import customer_updates
     response.headers["Cache-Control"] = "private, no-store"
     return customer_updates.approve(request, platform, ident, payload.token)
+
+
+class DocumentReview(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    ident: str = Field(default="",max_length=120)
+    command: str = Field(default="",max_length=1400)
+    stamp: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/{platform}/document-review")
+def review_document_change(platform: str, payload: DocumentReview, request: Request, response: Response):
+    from app.services import document_requests
+    guard(request,platform,True)
+    if platform=="pds":
+        from app.services.pds_center_access import require
+        require(request)
+    else:
+        from app.routers import workspaces
+        workspaces.guard(request,platform,"estimates_invoices")
+    response.headers["Cache-Control"]="private, no-store"
+    return document_requests.open_review(request,platform,payload)

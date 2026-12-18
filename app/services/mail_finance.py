@@ -70,6 +70,10 @@ def auto_bill(req,platform,ident,fields,verified_order=None):
         existing=[r for r in rows if str(r.get('bill_number') or '').strip().casefold()==ref.casefold() and
                   sdc_paid_receipts.merchant_key(r.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
         if existing:
+            if not verified_order and data['po_number'] and any(
+                    str(r.get('po_number') or '').strip().casefold() != data['po_number'].strip().casefold()
+                    for r in existing):
+                raise HTTPException(409,'Compare the PO on the existing bill.')
             if verified_order and any(r.get('po_id')!=verified_order for r in existing):
                 raise HTTPException(409,'Compare the PO on the existing bill.')
             if len(existing)==1 and existing[0].get('status')!='Voided' and all((
@@ -288,14 +292,14 @@ def supplier_payment(req,platform,ident,f,*,direct=False):
             return None
         if direct:
             raise HTTPException(409,'Review this receipt against the existing supplier bill.')
-        if len(bills)!=1 or bills[0].get('status')=='Voided' or not f['paid'] or not f.get('date') or not f['reference'] or f['reference'].casefold()==f['bill_reference'].casefold():
+        if len(bills)!=1 or bills[0].get('status','Open')!='Open' or not f['paid'] or not f.get('date') or not f['reference'] or f['reference'].casefold()==f['bill_reference'].casefold():
             raise HTTPException(409,'Review the payment against the supplier bill.')
         bill=bills[0]
         payments=ledger.load(ledger.path(req,platform,'payments'))
         found=[p for p in payments if p.get('direction')=='sent' and str(p.get('reference_id','')).casefold()==bill['bill_number'].casefold() and
                str(p.get('party','')).casefold()==bill['supplier'].casefold()]
         for p in found:
-            if p.get('payment_reference')==f['reference'] and p.get('date')==f['date'] and statement_review.cents(p.get('amount'))==statement_review.cents(f['amount']):
+            if ledger.payment_reference(p)==f['reference'].strip().casefold() and p.get('date')==f['date'] and statement_review.cents(p.get('amount'))==statement_review.cents(f['amount']):
                 return p['id'],p.get('mail_ticket')==ident
         if found:raise HTTPException(409,'Confirm this payment alongside earlier allocations.')
         amount=statement_review.cents(f['amount'])

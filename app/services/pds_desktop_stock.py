@@ -64,6 +64,8 @@ def reconcile(remote, local, events, catalog, parts, baseline, scope, now):
             raise ValueError('Allocate the previous delivery first')
         index = delivery.number_index(catalog)
         for line in lines:
+            if line.get('part_id') and line['part_id'] not in catalog:
+                raise ValueError('Review the removed or inactive part on this PO')
             pid = delivery.resolve_part(line,catalog,index)
             if not pid or pid in rows:
                 raise ValueError('Check local catalog matches')
@@ -144,17 +146,18 @@ def receipt_links(req, db, record, current, numbers_seen):
             continue  # reconcile reports the order-level reason below.
         for line in order['lines']:
             names[line['item_id']].add(items.key(line.get('item')))
-    if names.keys() - parts.keys():
+    stale = directory.stale_auto_parts(req, db, record, names.keys() & parts.keys())
+    if any(key not in parts or parts[key][0].startswith('line-') for key in names):
         links = directory.auto_link_exact(req, db, record, 'parts', receipt_names=names)
         for pid, key in links.items():
-            parts[key].append(pid)
+            parts[key] = [pid]
     # A saved sales line can legitimately point to a service. It must never
     # become a physical stock receipt. Hold renamed or inactive targets too.
     for key in names.keys() & parts.keys():
         target = db.execute("""SELECT d.full_key,t.entity FROM desktop_items d
             JOIN desktop_item_types t ON d.run=t.run AND d.id=t.id
             WHERE d.run=? AND d.id=? AND d.category='line'""", (run, key)).fetchone()
-        if (not target or target['entity'] not in items.EXACT_TYPES['part']
+        if (key in stale or not target or target['entity'] not in items.EXACT_TYPES['part']
                 or names[key] - {'', target['full_key']}):
             del parts[key]
     return parts

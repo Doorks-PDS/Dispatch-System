@@ -243,3 +243,22 @@
   .site-header .nav-links .nav-cta{grid-column:2;grid-row:1;justify-self:end;min-height:40px;padding:8px 14px}
   .site-header .nav-links a:nth-child(2){justify-self:end}
 }
+.atlas-contact :is(input,textarea,select,#result,.inquiry-success){scroll-margin-block:120px 90px}
+.atlas-contact #inquiry-return{margin-bottom:18px}
+.atlas-contact .submit-button:disabled{cursor:wait;opacity:.8}
+@media(max-width:640px){
+  .atlas-contact :is(input,textarea,select){font-size:16px;min-height:44px}
+  .atlas-contact .extra-contact summary{padding-block:10px;min-height:44px}
+}
+#atlas-moses-chat-widget [data-moses-open] svg{display:none}
+@media(max-width:720px){
+  .site-header .nav.wrap:has(#atlas-moses-chat-widget){grid-template-columns:minmax(0,1fr) auto auto;column-gap:8px}
+  .site-header .nav:has(#atlas-moses-chat-widget) .nav-links .nav-cta{grid-column:3}
+  .site-header .nav:has(#atlas-moses-chat-widget) .nav-links a:nth-child(2){grid-column:2/4}
+  .site-header #atlas-moses-chat-widget{position:static;grid-column:2;grid-row:1}
+  .site-header #atlas-moses-chat-widget [data-moses-open]{display:grid;place-items:center;width:44px;height:44px;box-shadow:none;padding:0}
+  .site-header #atlas-moses-chat-widget [data-moses-open] svg{display:block}
+  .site-header #atlas-moses-chat-widget [data-moses-open] span{display:none}
+  .site-header #atlas-moses-chat-widget [data-moses-panel]{position:fixed;top:62px;right:12px;bottom:auto;height:min(610px,calc(100dvh - 76px))}
+  .site-header #atlas-moses-chat-widget form input{font-size:16px}
+}

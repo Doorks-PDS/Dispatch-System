@@ -90,8 +90,8 @@ def link(req, row):
                    and str(p.get('party')).strip().casefold() == facts['party'].casefold()
                    and str(p.get('reference_id')).strip().casefold() == facts['invoice_number'].casefold()
                    and statement_review.cents(p.get('amount')) == statement_review.cents(facts['amount'])
-                   and (not p.get('payment_reference') or not facts['reference']
-                        or str(p['payment_reference']).casefold() == facts['reference'].casefold())]
+                   and (not ledger.payment_reference(p) or not facts['reference']
+                        or ledger.payment_reference(p) == facts['reference'].strip().casefold())]
     if len(matches) != 1:
         raise HTTPException(409, 'No unique matching payment on file. Check the ledger before recording one.')
     return dict(record=matches[0]['id'], collection='payments', created=False, fields=facts)

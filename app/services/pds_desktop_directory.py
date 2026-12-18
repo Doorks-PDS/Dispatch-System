@@ -273,7 +273,21 @@ def is_auto_link_suppressed(db, scope, kind, local):
                       (scope, kind, local)).fetchone() is not None
 
 
-def auto_link_exact(request, db, record, kind, rows=None, *, receipt_names=None):
+def stale_auto_parts(request, db, record, remote_ids):
+    """Check machine-made links against both current catalogs without writing."""
+    if not remote_ids:
+        return set()
+    scope = company_scope(record)
+    saved = {local:remote for local,remote in db.execute(
+        "SELECT local,remote FROM links WHERE company=? AND kind='parts' AND actor='automatic-exact'",
+        (scope,)) if remote in remote_ids}
+    if not saved:
+        return set()
+    valid = auto_link_exact(request, db, record, 'parts', recheck=saved)
+    return set(saved.values()) - set(valid.values())
+
+
+def auto_link_exact(request, db, record, kind, rows=None, *, receipt_names=None, recheck=None):
     """Called with the company lock held, only from PDS admin/verified connector flows."""
     from collections import Counter, defaultdict
     from app.services import pds_desktop_items as items, pds_desktop_masters as masters
@@ -291,6 +305,8 @@ def auto_link_exact(request, db, record, kind, rows=None, *, receipt_names=None)
     local_names = Counter(name(row) for row in sources)
     local_ids = Counter(row.get('id') for row in sources)
     occupied = dict(db.execute("SELECT local,remote FROM links WHERE company=? AND kind=?", (scope,kind)))
+    if recheck is not None:
+        occupied = {local:remote for local,remote in occupied.items() if recheck.get(local) != remote}
     busy = {entry.get('local') for entry in record.get('master_queue', {}).values()
             if entry.get('scope') == scope and entry.get('kind') == kind
             and entry.get('state') not in ('blocked','rejected')}
@@ -349,10 +365,15 @@ def auto_link_exact(request, db, record, kind, rows=None, *, receipt_names=None)
                 continue  # A manufacturer number alone can describe multiple variants.
         elif ':' in target['name'] or contacts_conflict(row, target, kind):
             continue
-        candidates[local] = (remote, target)
-    usage = Counter(occupied.values()) + Counter(remote for remote, _ in candidates.values())
+        candidates[local] = (remote, target, name(row))
+    usage = Counter(occupied.values()) + Counter(remote for remote, _, _ in candidates.values())
+    owners = {remote: local for local, remote in occupied.items() if kind == 'parts' and local.startswith('line-')}
     linked = {}
-    for local, (remote, target) in candidates.items():
+    for local, (remote, target, code) in candidates.items():
+        if recheck is not None:
+            if usage[remote] == 1 and recheck.get(local) == remote:
+                linked[local] = remote
+            continue
         # Resolve collisions across the entire catalog before narrowing to PO
         # lines. A stale item-list snapshot cannot identify a renamed receipt.
         if receipt_names is not None:
@@ -366,6 +387,10 @@ def auto_link_exact(request, db, record, kind, rows=None, *, receipt_names=None)
                 (scope, kind, local, remote, 'automatic-exact', now(), scope, kind, remote))
             if changed.rowcount:
                 linked[local] = remote
+        elif (usage[remote] == 2 and remote in owners and owners[remote] not in local_ids
+                and target['entity'] in items.EXACT_TYPES['part']
+                and masters.recover_typed_part(db, record, local, owners[remote], target, code)):
+            linked[local] = remote
     return linked
 
 
@@ -448,6 +473,11 @@ def save_link(request, db, record, kind, local, target, previous, *, shared_bill
     scope = company_scope(record)
     existing = link_row(db,scope,kind,local)
     if existing == remote:
+        if kind == 'parts' and previous == remote:
+            # An explicit office confirmation can endorse a renamed SKU.
+            db.execute("""UPDATE links SET actor=?, approved=? WHERE company=? AND kind='parts'
+                AND local=? AND remote=? AND actor='automatic-exact'""",
+                (str(request.state.auth_user['id']), now(), scope, local, remote))
         return {'name':target['name']}
     if existing != previous:
         raise HTTPException(409,'Another user changed this match. Review it again.')

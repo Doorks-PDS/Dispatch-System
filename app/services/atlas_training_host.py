@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import time
 import zipfile
@@ -78,6 +79,37 @@ def installed_edition(data_dir):
     return None
 
 
+def checkout_links(mode):
+    """Read public-product payment configuration without loading any learner data.
+
+    Invalid or missing links should disable only the affected checkout, never
+    prevent a paid learner from opening a course. URLs stay on the server.
+    """
+    need(mode in ('test', 'live'), 'configuration', 'Unknown checkout environment')
+    env = 'ATLAS_TRAINING_' + mode.upper()
+    if not os.getenv(env + '_WEBHOOK_SECRET', '').strip():
+        return {}
+    try:
+        configured = json.loads(os.getenv(env + '_LINKS', '{}'))
+    except ValueError:
+        return {}
+    if not isinstance(configured, dict):
+        return {}
+    links = {}
+    for product in REG['products']:
+        row = configured.get(product['id'])
+        if product.get('salesChannel') == 'inquiry' or not isinstance(row, dict):
+            continue
+        url, identifier = row.get('url'), row.get('id')
+        if not isinstance(url, str) or not re.fullmatch(r'https://buy[.]stripe[.]com/[A-Za-z0-9_-]{1,160}', url):
+            continue
+        if url.startswith('https://buy.stripe.com/test_') != (mode == 'test'):
+            continue
+        if isinstance(identifier, str) and re.fullmatch(r'plink_[A-Za-z0-9_-]+', identifier):
+            links[product['id']] = {'url': url, 'id': identifier}
+    return links
+
+
 @lru_cache(maxsize=8)
 def host(data_dir, mode):
     need(mode in ('test','live'), 'configuration', 'Unknown checkout environment')
@@ -103,7 +135,7 @@ def host(data_dir, mode):
     def member(org, user):
         return db.run(lambda st: st.get('members', {}).get(user, {}).get('org') == org)
     env = 'ATLAS_TRAINING_' + mode.upper()
-    links = json.loads(os.environ.get(env+'_LINKS','{}'))
+    links = checkout_links(mode)
     secret = os.environ.get(env+'_WEBHOOK_SECRET','')
     service = LearningService(catalog, {c['id']+'@'+c['version']: private_keys(c) for c in courses.values()},
                               db, is_member=member, mode=mode, webhook_secret=secret,

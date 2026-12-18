@@ -47,6 +47,10 @@ def link_order(request, item, *, background=False):
     if len(matches)!=1:
         return
     order=matches[0]
+    from app.services.statement_review import merchant
+    supplier = order.get('vendor') or order.get('supplier')
+    if supplier and item.get('vendor') and merchant(supplier) != merchant(item['vendor']):
+        return
     if ref and str(order.get("po_number") or "").strip().casefold()!=ref:
         return
     calendar=getattr(request.app.state,"calendar_store",None)

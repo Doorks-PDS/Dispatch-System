@@ -250,6 +250,31 @@ def preferred_sales_tax(db, record, kind, values):
     return None
 
 
+def checked_suggestions(request, db, record, ledger, kind, lines):
+    """Use the same current list evidence for review, saved choices and automatic posting."""
+    items.suggestions(db, record, ledger, kind, lines)
+    run = items.status(record).get("run")
+    if not run:
+        return
+    stale = directory.stale_auto_parts(request, db, record, {
+        line["match"]["id"] for line in lines if (line.get("match") or {}).get("id")})
+    for line in lines:
+        remote = (line.get("match") or {}).get("id")
+        if not remote:
+            continue
+        if remote in stale:
+            line.update(match=None, ambiguous=True, match_detail="Check the saved part link. Its exact catalog match changed.")
+            continue
+        allowed = items.EXACT_TYPES.get(line.get("source_type") or line.get("catalog_type"))
+        if allowed:
+            meta = db.execute("SELECT entity FROM desktop_item_types WHERE run=? AND id=?", (run, remote)).fetchone()
+            if not meta or meta["entity"] not in allowed:
+                # A typed PO line can have its own confirmed receipt even when
+                # a catalog service shares the code. Keep that ID visible for
+                # office review while preventing an automatic document Add.
+                line.update(ambiguous=True, match_detail="Check the item type in the current QuickBooks list.")
+
+
 def annotate_requests(record, lines):
     from app.services.pds_desktop_dependencies import request_for
     for line in lines:
@@ -268,7 +293,7 @@ def annotate_requests(record, lines):
             line.update(master_request=pending["id"], master_name=pending["name"],
                         master_status=pending["state"], master_detail=pending["detail"])
         elif line.get("ambiguous"):
-            line["match_detail"] = "Review the existing QuickBooks items before choosing a match."
+            line.setdefault("match_detail", "Review the existing QuickBooks items before choosing a match.")
         elif not line.get("match"):
             line.update(suggest_create=True,
                         match_detail="No exact match. Search QuickBooks or create this item here.")
@@ -287,7 +312,7 @@ def review(request, kind, number):
             ledger=qb._load(journal(request))
             if any(line.get('local_id') or line.get('catalog_alias') for line in values['lines']):
                 directory.auto_link_exact(request,db,record,'parts')
-            items.suggestions(db, record, ledger, kind, values["lines"])
+            checked_suggestions(request, db, record, ledger, kind, values["lines"])
             from app.services import pds_desktop_masters as masters
             annotate_requests(record, values["lines"])
             learned, _ = learned_settings(db,record,ledger,kind,check,values)
@@ -480,7 +505,7 @@ def enqueue(request, kind, number, payload, *, automatic=None):
             raise HTTPException(409, "Reopen the posting review for the current document and account.")
         if getattr(payload, "use_saved_matches", False):
             with directory.connection(request) as db:
-                items.suggestions(db, record, ledger, kind, values["lines"])
+                checked_suggestions(request, db, record, ledger, kind, values["lines"])
                 learned, expected_settings = learned_settings(db, record, ledger, kind, check, values)
                 saved = saved_settings(db, record, ledger, kind, check, values, learned=learned)
             if (saved is None or any(getattr(payload, field) != value for field, value in saved.items())
@@ -823,6 +848,11 @@ def validate_checks(post, session, body):
                 raise ValueError(f"QuickBooks returned a different name for {value}.")
             if key.startswith("item:") and row.tag not in items.PRICED_TYPES:
                 raise ValueError(f"{value} cannot be used as a priced item on this document.")
+            if key.startswith("item:") and post.get("queue_trigger"):
+                for line in post["values"]["lines"]:
+                    allowed = items.EXACT_TYPES.get(line.get("source_type") or line.get("catalog_type"))
+                    if line["item"] == value and allowed and row.tag not in allowed:
+                        raise ValueError(f"The item type for {value} changed. Review the document.")
             if key == "tax_item" and numbers.amount(row.findtext("TaxRate")) != Decimal(
                 post["values"]["tax_rate"]
             ):

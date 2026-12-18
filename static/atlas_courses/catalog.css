@@ -59,3 +59,18 @@
   .course-tools select{min-width:0;flex:1}
   .course-tools select,.course-tools button{min-height:44px}
 }
+#course-finder:not([hidden]){display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:20px 0}
+#course-finder label{display:grid;gap:5px;margin:0;color:#34523f;font-size:.9rem;font-weight:650}
+#course-finder label:first-child{flex:1 1 18rem}
+#course-finder :is(input,select,button){font:inherit;font-size:1rem;font-weight:400;min-width:0;margin:0;border:1px solid #b0bdae;border-radius:8px;padding:9px 12px;min-height:44px;background:white;color:#254334}
+#course-finder button{cursor:pointer;background:#e9eee2;font-weight:600}
+#course-count{font-size:.95rem;line-height:44px;color:#445749}
+.course-center .course-rows article[hidden]{display:none}
+.course-center .course-rows article{scroll-margin-top:110px}
+.course-center .course-rows article:target{box-shadow:0 0 0 2px #547759}
+.course-center .path-body details a{display:inline;padding:0;color:#29573b;font-weight:500;text-underline-offset:3px}
+@media(max-width:640px){
+  #course-finder label:first-child{flex-basis:100%}
+  #course-finder label:nth-child(2){flex:1}
+  #course-count{flex-basis:100%;line-height:1.2}
+}

@@ -125,6 +125,7 @@ def contextual(row, req=None):
                         "Thanks for following up. I’ll check with our estimator and get back to you with an update.")
     if kind == "Estimate request":
         return None, ""
+    text = windows.counteroffer(text)
     if not text or HOLD.search(text):
         return None, ""
     # A standing vendor subject can span multiple jobs. Never infer scope or
@@ -156,6 +157,11 @@ def contextual(row, req=None):
                         f"Thanks for following up. Just to confirm, {ask} Who can authorize the copy and provide the original key?")
     ticket = selected_ticket(req, row) if UPDATE.search(text) else {}
     parts = bool(PARTS.search(text)) or ticket.get("status") == "Parts on Order"
+    if windows.STOP.search(text):
+        return None, ""
+    if windows.checking(text) and not re.search(r"\b(?:tracking|shipment|parts?)\b", text, re.I):
+        return response("status", "arrival window", "Check the current visit with dispatch before offering a change.",
+                        "Thanks for checking in. I’ll verify the current arrival window with dispatch and get back to you.")
     slot = windows.preference(text)
     earlier = re.search(r"\b(?:sooner|earlier (?:time|date|opening|slot|appointment)|move (?:it|this|us) up)\b", text, re.I)
     if (earlier and (SCHEDULE.search(text) or kind == "Schedule inquiry")
@@ -184,6 +190,8 @@ def contextual(row, req=None):
         message = "Thanks for letting me know. " + message + " and get back to you."
         if detail:
             message += " " + detail
+        elif not slot and windows.UNCLEAR.search(text):
+            message += " Could you confirm which day and time window would work for you?"
         elif (not timing and not parts and not earlier and not re.search(
                 r"\b(?:confirm|still|eta|arriv\w*|status|update|already|scheduled|booked|when will)\b", text, re.I)):
             message += " " + windows.question(req, "pds")

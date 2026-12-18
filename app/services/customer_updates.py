@@ -12,7 +12,7 @@ from app.services import customer_request_parse, pds_inquiry_reading, pds_billin
 from app.services.file_transaction import file_transaction
 
 PUBLIC_MAIL = set("gmail.com googlemail.com yahoo.com outlook.com hotmail.com live.com icloud.com msn.com aol.com me.com proton.me protonmail.com comcast.net sbcglobal.net".split())
-LABEL = dict(invoice_email="Invoice email", payment_terms="Payment terms")
+LABEL = dict(billing_address="Default bill-to address", invoice_email="Invoice email", payment_terms="Payment terms")
 
 
 def addresses(value):
@@ -177,6 +177,8 @@ def _complete(data,field,platform):
     value=data["value"]
     line=(f"We’ve updated your payment terms to {value} for future invoices." if field=="payment_terms" else
           f"We’ve updated the default invoice email on your account to {value}.")
+    if field=="billing_address":
+        line=f"We’ve updated the default bill-to address on your account to {value}. Your service address hasn’t changed."
     draft="Hello,\n\nThanks for letting us know. "+line
     if platform=="pds":
         from app.services.pds_mail_signature import signed_text

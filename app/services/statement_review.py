@@ -69,6 +69,32 @@ def card(value):
     return hit[1][-4:] if hit else ''
 
 
+def transaction_keys(activity):
+    """Only use a printed transaction ID with all three corroborating fields."""
+    for tx in activity:
+        ref = str(tx.get('transaction_ref') or '').strip()
+        when, last, amount = day(tx.get('date')), card(tx.get('card_last4')), cents(tx.get('amount'))
+        if ref and when and last and amount is not None:
+            yield ref, when, amount, last
+
+
+def unique_transactions(activity):
+    from fastapi import HTTPException
+    keys = list(transaction_keys(activity))
+    unique = set(keys)
+    if len(unique) != len(keys):
+        raise HTTPException(409, 'A transaction appears twice in this statement. Check the original before filing.')
+    return unique
+
+
+def expense_receipt(row):
+    """Carry the card brand and reference through both Atlas matching passes."""
+    method = str(row.get('payment_method') or '')
+    brand = re.search(r'\b(cash|visa|master ?card|discover|amex|american express)\b', method, re.I)
+    return dict(row, card_last4=card(method), receipt_number=row.get('reference'),
+                card_brand=brand[0].lower().replace(' ', '') if brand else '')
+
+
 def excluded(tx):
     amount=cents(tx.get('amount'))
     if tx.get('currency') and str(tx['currency']).upper() != 'USD':
@@ -356,7 +382,8 @@ def sdc_report(req, ident):
                     key='doc:'+doc_id if doc_id else 'expense:'+exp['id']
                     break
             receipts[key]=dict(vendor=f.get('vendor'),date=f.get('date'),amount=f.get('amount'),receipt_number=f.get('reference'),
-                               card_last4=card(f.get('payment_method')) or card(row['body']),target='atlas',id=row['id'],label=row['subject'])
+                               card_brand=expense_receipt(f)['card_brand'], card_last4=card(f.get('payment_method')) or card(row['body']),
+                               target='atlas',id=row['id'],label=row['subject'])
     saved={};used=set()
     for exp in expenses:
         for link in exp.get('document_links',[]):
@@ -402,7 +429,7 @@ def sdc_report(req, ident):
             elif opts:status='Possible receipts · review'
             elif not day(tx.get('date')) or cents(tx.get('amount')) is None or not merchant(tx.get('vendor')):status='Review statement line'
             else:
-                known=[e for e in expenses if compatible(tx,dict(e,receipt_number=e.get('reference')))]
+                known=[e for e in expenses if compatible(tx,expense_receipt(e))]
                 status='Expense recorded · receipt missing' if known else 'Missing receipt'
                 if len(known)==1:match=dict(target='expense',id=known[0]['id'],label=known[0]['vendor'])
         exp=saved.get(key) or {}

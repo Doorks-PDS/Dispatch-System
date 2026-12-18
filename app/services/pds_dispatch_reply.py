@@ -72,10 +72,16 @@ def service_reply(req,row):
         return opening + " I’ll check with dispatch about the quickest way to get someone there and get back to you."
     text = (pds_inquiry_reading.reply_request(row.get('subject', ''), row['body'], row.get('sender', ''))
             if row.get('body') else scope)
+    if reply_windows.STOP.search(text):
+        return "Thanks for letting us know. I’ll review your message with dispatch before we make any changes."
+    if reply_windows.checking(text):
+        return "Thanks for checking in. I’ll verify the current arrival window with dispatch and get back to you."
     if reply_windows.TIMING.search(text):
         slot = reply_windows.preference(text)
         window = f"availability for {slot}" if slot else "your timing"
         return f"{opening} I’ll check {window} with dispatch and get back to you."
     preferences = office_preferences.scheduling(req, 'pds')
+    if preferences.get("ask_availability"):
+        return opening + ' ' + reply_windows.question(req, 'pds') + ' I’ll check with dispatch and get back to you.'
     return opening + ' ' + service_window(req, lead_days=preferences['lead_days'],
                                            prefers_mornings=preferences['prefers_mornings'])

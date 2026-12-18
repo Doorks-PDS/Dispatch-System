@@ -74,7 +74,8 @@ def draft(subject, body, sender, extracted):
         reason='Possible promotion · review only' if notice=='promotion' else 'Check the invoice and signature request'
         return effective,'Inquiry',dict(dict.fromkeys(FIELDS,''),mail_signal=notice,auto_reason=reason),[]
     from app.services.customer_request_parse import parse, forwarded
-    if not extracted and (forwarded(subject,body,sender) if forward else parse(subject,body)):
+    from app.services.document_requests import intent
+    if intent(subject,body,sender) or (not extracted and (forwarded(subject,body,sender) if forward else parse(subject,body))):
         # An old invoice number in the subject is not a new payable or receivable.
         fields = dict(dict.fromkeys(FIELDS, ''), customer_request=True,
                       auto_reason='Verify the requested billing change with the customer.')
@@ -385,7 +386,9 @@ def chat(req, payload):
     index = memory.get('selected',0 if len(options)==1 else None)
     pick, draft_reply, source, tracking = (r.fullmatch(text) for r in (office_conversation.PICK,REPLY,SOURCE,TRACK))
     resume = RESUME.fullmatch(text)
-    if (pick or draft_reply or source or tracking or resume) and options and (not memory.get('paused') or resume or pick):
+    from app.services import reply_windows
+    timing_question = reply_windows.CHAT.fullmatch(text)
+    if (timing_question or pick or draft_reply or source or tracking or resume) and options and (not memory.get('paused') or resume or pick):
         sdc_spending.guard(req)
         if pick:
             index = office_conversation.selection(pick[1],index,len(options))
@@ -410,6 +413,8 @@ def chat(req, payload):
             bits.extend(value for value in (fields.get('vendor'), fields.get('date'),
                         '$'+fields['amount'] if fields.get('amount') else '') if value)
             bits.append('Check this payment against your card account. No reply or new expense is needed.')
+        elif timing_question:
+            bits.append(reply_windows.summarize(row, 'sdc'))
         elif draft_reply or source or tracking:
             suggestion=preview(req,row,prefs.get(row['id'],False))
             bits += [suggestion['evidence']]

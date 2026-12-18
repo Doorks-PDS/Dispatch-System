@@ -111,7 +111,7 @@ class SoftwareInquiry(BaseModel):
     landing_page: str = Field(default='', max_length=300)
 
 from starlette.templating import Jinja2Templates
-from app.services.atlas_training_host import REG as TRAINING, installed_edition
+from app.services.atlas_training_host import REG as TRAINING, checkout_links, installed_edition
 from app.routers.atlas_training import mode as training_mode
 
 PUBLIC_TEMPLATES = Jinja2Templates(directory=Path(__file__).resolve().parents[2] / "templates")
@@ -141,10 +141,13 @@ def software_storefront(request: Request):
     if page == 'learning':
         courses = {course['id']: course for course in TRAINING['courses']}
         edition = installed_edition(getattr(request.app.state,'data_dir',None))
+        singles = [p for p in published if len(p['courseIds']) == 1]
+        levels = list(dict.fromkeys(courses[p['courseIds'][0]]['level'] for p in singles))
         context.update(locale=locale, locales=TRAINING['locales'], titles=TRAINING['localeCatalog'][locale],
                        course_edition=edition, multipack_installed=edition == TRAINING['version'],
+                       checkout_products=list(checkout_links(training_mode())) if edition else [],
                        courses=courses, bundles=[p for p in published if len(p['courseIds']) > 1],
-                       singles=[p for p in published if len(p['courseIds']) == 1], checkout_mode=training_mode())
+                       singles=singles, levels=levels, checkout_mode=training_mode())
     return PUBLIC_TEMPLATES.TemplateResponse(request=request, name='atlas_public.html', context=context)
 
 

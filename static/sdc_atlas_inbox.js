@@ -1,5 +1,5 @@
 /* SDC mail and its accounting records share the same review drawer. */
-window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccounting, openKnowledge, openOrder, openPo, openStatement}) {
+window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpenses, openAccounting, openKnowledge, openOrder, openPo, openStatement}) {
   const api = '/sdc/accounting/inbox';
   const kinds = ['Supplier bill','Expense receipt','Statement','Inquiry'];
   const queueKinds = [...kinds,'Payment notice'];
@@ -229,11 +229,16 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
             entries.body.focus();
           }catch(error){if(d.open){evidence.textContent='';status.textContent=error.message;}}finally{review.disabled=false;}
         }
+        let edited=false;
+        reply.addEventListener('input',()=>{edited=true});
         window.OfficePreferences?.correction(review,'sdc',row,fetchJSON,text=>{
           if(entries.body.value && entries.body.value!==text && !confirm('Use the confirmation in place of the current draft?'))return;
           reply.open=true;entries.body.value=text;entries.body.dispatchEvent(new Event('input',{bubbles:true}));
           evidence.textContent='Saved customer change. Review the reply and recipient before sending.';entries.body.focus();
-        });
+        },reviewDocument&& (args=>reviewDocument({...args,leave:()=>{
+          if(!args.leave()||(edited&&!confirm('Leave your unsaved reply edits to review this document?')))return false;
+          closeAll();return true;
+        }})));
         if(options.review_reply){options={...options,review_reply:false};await prepare();}
       }
     }

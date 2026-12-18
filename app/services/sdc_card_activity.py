@@ -46,7 +46,7 @@ def annotate(rows, documents, people):
     for token,group in appearances.items():
         tx=group[0][0]
         candidates=[r for r in by_amount[review.cents(tx['amount'])] if r['record_id']!=token and
-                    (review.compatible(tx,{**r,'card_last4':review.card(r['payment_method'])}) or
+                    (review.compatible(tx, review.expense_receipt(r)) or
                      (review.cents(tx['amount'])<0 and r['date']==tx['date'] and review.merchant(r['vendor'])==review.merchant(tx['vendor'])))]
         options[token]=candidates
         claimed.update(r['id'] for r in candidates)
@@ -57,6 +57,10 @@ def annotate(rows, documents, people):
         saved=next((linked[(l['document_id'],l['document_line_id'])] for l in links if (l['document_id'],l['document_line_id']) in linked),None)
         if saved is None and options[token]:
             if len(options[token])!=1 or claimed[options[token][0]['id']]!=1:
+                for row in options[token]:
+                    if 'ambiguous_statement' not in row['issue_codes']:
+                        row['issue_codes'].append('ambiguous_statement')
+                        row['issues'].append('Multiple possible statement matches. Check the card and receipt reference.')
                 continue
             saved=options[token][0]
         if saved is not None:

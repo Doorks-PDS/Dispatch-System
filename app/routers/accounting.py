@@ -75,21 +75,10 @@ def validate_links(request, statements, candidate, old=None):
 
 
 def check_statement_overlap(item, statements):
-    # Insist on all four factors. Same-day purchases at the same shop are common.
-    from app.services.statement_review import cents
-
-    def refs(record):
-        for tx in record.get('transactions', []):
-            ref = str(tx.get('transaction_ref') or '').strip()
-            amount = cents(tx.get('amount'))
-            if ref and tx.get('date') and tx.get('card_last4') and amount is not None:
-                yield (ref, tx['date'], amount, tx['card_last4'])
-
-    incoming = list(refs(item))
-    unique = set(incoming)
-    if len(unique) != len(incoming):
-        raise HTTPException(409, 'A transaction appears twice in this statement. Check the original before filing.')
-    if unique and any(not unique.isdisjoint(refs(old)) for old in statements if not old.get('deleted_at')):
+    from app.services import statement_review
+    unique = statement_review.unique_transactions(item.get('transactions', []))
+    if unique and any(not unique.isdisjoint(statement_review.transaction_keys(old.get('transactions', [])))
+                      for old in statements if not old.get('deleted_at')):
         raise HTTPException(409, 'A transaction in this file is already on a saved statement. Review the overlapping period before filing.')
 
 
@@ -170,7 +159,9 @@ async def unlock(request:Request,x_api_key:Optional[str]=Header(None)):
     require_office(request,x_api_key,pin=False)
     data=await request.json()
     provided=str(data.get('pin',''))
-    expected=os.getenv('DOORKS_ACCOUNTING_PIN','1776')
+    expected=os.getenv('DOORKS_ACCOUNTING_PIN')
+    if not expected or not expected.strip():
+        raise HTTPException(503,"Accounting unlock is not configured. Contact the office administrator.")
     from app.services import login_guard
     uid=request.state.auth_user["id"]
     login_guard.check(request,uid,"accounting")

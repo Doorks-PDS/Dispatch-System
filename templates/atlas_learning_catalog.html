@@ -48,31 +48,43 @@
     <p class="sandbox-note"><a href="/software/learning?locale=en#paths">Browse courses in English</a> or <a href="/software/contact?topic=Atlas+Learning">ask about translations</a>.</p>
     {% else %}
     <details class="enrollment-help"><summary>How do I enroll?</summary>
+      {% if checkout_products %}
       <p>Choose a course or bundle, then sign in or create a learner account. Save your private access key. Review your selection and pay through Stripe. After payment is confirmed, open <a href="/learning?locale={{ locale }}">My learning</a> to start.</p>
+      {% else %}
+      <p>Online checkout is unavailable. Choose a course or bundle and select “Ask about this selection” to request enrollment. You can try the free lesson without an account.</p>
+      {% endif %}
       <p>Buying for a group or having trouble? <a href="/software/contact?topic=Atlas+Learning">Contact Atlas Learning</a>.</p>
     </details>
     {% endif %}
+    {% if checkout_mode == 'live' and course_edition and not checkout_products %}<p class="sandbox-note">For enrollment, <a href="/software/contact?topic=Atlas+Learning">contact Atlas Learning</a>. You can still compare courses below.</p>{% endif %}
     <div class="learning-options path-cards">
       {% set descriptions = {'foundation':'Start with prompting and responsible AI use. Practice checking the result before you use it.', 'everyday':'Apply AI to correspondence, research and everyday business decisions.', 'teams':'Take the full business series, including data privacy and repeatable team workflows.'} %}
-      {% for p in bundles %}
+      {% for p in bundles %}{% set action = 'Choose' if checkout_mode=='live' and p.id in checkout_products and (locale=='en' or multipack_installed) else 'Review' %}
       <article><img src="/static/atlas_courses/{{ p.id }}.webp" width="520" height="232" alt="" loading="lazy">
         <div class="path-body"><div class="path-meta"><span>{{ p.courseIds|length }} courses</span><strong>US${{ p.priceCents // 100 }}</strong></div>
           <h3>{{ p.name }}</h3><p>{{ descriptions[p.id] }}</p>
-          <details><summary>Courses in this path</summary><ul lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}">{% for id in p.courseIds %}<li>{{ titles[id].title }}</li>{% endfor %}</ul></details>
-          <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="Choose {{ p.name }}">Choose bundle {{ icon("arrow") }}</a>
+          <details><summary>Courses in this path</summary><ul lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}">{% for id in p.courseIds %}<li><a href="#course-{{ id }}" data-course-link>{{ titles[id].title }}</a></li>{% endfor %}</ul></details>
+          <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="{{ action }} {{ p.name }}">{{ action }} bundle {{ icon("arrow") }}</a>
         </div>
       </article>
       {% endfor %}
     </div>
   </section>
   <section class="single-section" id="course-list"><h2>Individual courses</h2><p>Compare skills and time commitments before you choose. Each course includes 12 months of access.</p>
+    <div id="course-finder" role="search" aria-label="Find a course" hidden>
+      <label>Search skills or titles<input id="course-search" type="search" maxlength="100" placeholder="Try prompts, privacy or research"></label>
+      <label>Experience<select id="course-level"><option value="">All levels</option>{% for level in levels %}<option>{{ level }}</option>{% endfor %}</select></label>
+      <button type="button" id="course-clear">Clear filters</button>
+      <span id="course-count" role="status"></span>
+    </div>
+    <p id="no-courses" hidden>Try a shorter phrase or clear the filters. <a href="/software/contact?topic=Atlas+Learning">Ask us to recommend a course</a>.</p>
     <div class="learning-options course-rows">
-    {% for p in singles %}{% set id=p.courseIds[0] %}{% set c=courses[id] %}
-      <article>
+    {% for p in singles %}{% set action = 'Choose' if checkout_mode=='live' and p.id in checkout_products and (locale=='en' or multipack_installed) else 'Review' %}{% set id=p.courseIds[0] %}{% set c=courses[id] %}
+      <article id="course-{{ id }}" data-level="{{ c.level }}">
         <div class="course-facts"><span class="subject-icon">{{ icon(id) }}</span><span>{{ c.level }} · {{ c.moduleIds|length }} modules<br>{{ c.durationLabel }}</span></div>
         <div class="single-copy" lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}"><h3>{{ titles[id].title }}</h3><p>{{ titles[id].subtitle }}</p></div>
         <details><summary>What you’ll learn</summary><ul lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}">{% for goal in titles[id].outcomes %}<li>{{ goal }}</li>{% endfor %}</ul></details>
-        <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="Choose course · US${{ p.priceCents // 100 }} · {{ titles[id].title }}">Choose course · US${{ p.priceCents // 100 }} {{ icon("arrow") }}</a>
+        <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="{{ action }} course · US${{ p.priceCents // 100 }} · {{ titles[id].title }}">{{ action }} course · US${{ p.priceCents // 100 }} {{ icon("arrow") }}</a>
       </article>
     {% endfor %}
     </div>

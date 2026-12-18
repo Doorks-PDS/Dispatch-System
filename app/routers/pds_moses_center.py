@@ -439,6 +439,10 @@ def classify(data,extracted,files=()):
             'Purchase order correspondence', 'Supplier bill', 'Question', 'Payment inquiry')
             and (change := (forwarded_change(data.subject,data.body,data.sender) if source else billing_change(data.subject, data.body)))):
         kind = 'Invoice correspondence' if change['field'] == 'invoice_email' else 'Payment inquiry'
+    from app.services import document_requests
+    if (kind not in ('Spam','Financial statement','Expense receipt','Shipment','Order confirmation','Invoice receipt confirmation')
+            and not source.get('mail_signal') and (correction:=document_requests.intent(data.subject,data.body,data.sender))):
+        kind='Estimate correspondence' if correction['kind']=='estimate' else 'Invoice correspondence'
     if kind in pds_billing_replies.REVIEWABLE:
         review = pds_billing_replies.assess(data.subject,data.body,data.sender)
         kind = pds_billing_replies.category(kind,data.subject,review) or kind
@@ -976,17 +980,26 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         row['thread_key']=pds_mail_threads.assign(db,row)
         row=reading.reminder_case(row)
         refine_work_intake(db,row,req)
+        from app.services import document_requests
+        if (not estimate and row.get('channel')=='Email' and not row.get('mail_signal')
+                and row.get('kind') in ('Invoice correspondence','Payment inquiry','Estimate correspondence','Question',
+                                        'Estimate approval','Estimate request','Service request','Job status inquiry')
+                and (request_info:=document_requests.intent(data.subject,data.body,data.sender))):
+            label='Estimate correspondence' if request_info['kind']=='estimate' else 'Invoice correspondence'
+            row.update(kind=label,lane=destination(label),document_change=True,suggested_work='',acceptance=False,
+                       next_step='Review requested '+request_info['kind']+' changes')
+
         if row.get('mail_trust') and not row.get('pickup_pending') and (row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill') or
                 row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
             row.update(auto_intake='pending',evidence_only=True)
-        if auto_route and not row.get('mail_signal'):
+        if auto_route and not row.get('mail_signal') and not row.get('document_change'):
             pds_payment_evidence.route(row,'\n'.join(text))
         if row['kind'] in ('Service request','Customer purchase order'):
             from app.services.pds_dispatch_scope import concise_scope
             row['scope']=concise_scope(row.get('scope',''))
         row['directory_links']=intake_reading.directory_links(intake_reading.directory_index(req),row)
         row.setdefault('routing_pending',False)
-        if auto_route:
+        if auto_route and not row.get('document_change'):
             pds_ready_work.prepare(req,row)
         if not row['routing_pending'] and row['kind']=='Estimate request':
             row['prepared_estimate']=prepare_estimate(row)
@@ -1736,6 +1749,11 @@ def suggested_reply(row, req=None):
         message="Thanks for reaching out. We’ll check availability for an on-site assessment. Our office will also follow up on "+" and ".join(topics)+"."
     if onboarding.get("initial") and kind=="Document request":
         message="Thank you for sending the registration packet. Our office will review the application and supporting documents and follow up with you."
+    from app.services import document_requests
+    if kind in ('Invoice correspondence','Payment inquiry','Estimate correspondence','Question') and (
+            request_info:=document_requests.intent(row.get('subject',''),row.get('body',''),row.get('sender',''))):
+        if not context or request_info["field"]!="billing_address":
+            context,wording=True,document_requests.wording(request_info)
     if context:message=wording
     missing = [] if context else missing_details(row)
     if missing:
@@ -1755,6 +1773,8 @@ def suggested_reply(row, req=None):
         if adapt_style(req, "pds"):
             with database(req) as db:
                 message=pds_reply_style.apply(message,pds_reply_style.summary(db))
+        from app.services.office_preferences import draft_wording
+        message = draft_wording(req, 'pds', message)
     return signed_text(message + '\n\nMoses\nPriority Door Systems', department)
 
 

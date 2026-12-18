@@ -20,6 +20,34 @@ _NEGATIVE = re.compile(
     r"(?:recommend(?: that we)? )?|(?:did not|didn['’]t) recommend |recommend(?:ed)? (?:against|not) )"
     r"(?:replac(?:e|ing)|install(?:ing)?|repair(?:ing)?|adjust(?:ing)?)\b", re.I)
 
+_PROTECTED = set(
+    "left right lh rh lhr rhr upper lower inside outside front rear interior exterior "
+    "if unless pending only may might possible required subject failed unable not never no cannot "
+    "hinge closer pivot lockset roller threshold sweep sensor strike seal motor latch operator "
+    "inch foot mm cm hours minutes pair".split())
+_ALIASES = {'feet':'foot', 'ft':'foot', 'inches':'inch', 'hr':'hours', 'hrs':'hours', 'hour':'hours',
+            'min':'minutes', 'mins':'minutes', 'minute':'minutes', '"':'inch', "'":'foot'}
+
+
+def protected_details(text):
+    """Keep quantities, models and limits in evidence order when a model rewrites the scope."""
+    text = text.casefold().replace('’', "'").replace('″', '"').replace('′', "'")
+    text = re.sub(r"\b(\d+)[x×](?=\s|\)|$)", r"\1", text)
+    text = re.sub(r"\b([a-z]+)n't\b", r"\1 not", text)
+    details = []
+    for token in re.findall(r"""[a-z0-9]+(?:[./-][a-z0-9]+)*|(?<=\d)['"]""", text):
+        if token in _COUNTS:
+            details.append(_COUNTS[token])
+        elif any(ch.isdigit() for ch in token):
+            details.append(token)
+        elif token in _ALIASES:
+            details.append(_ALIASES[token])
+        elif token in _PROTECTED:
+            details.append(token)
+        elif token.removesuffix("s") in _PROTECTED:
+            details.append(token[:-1])
+    return details
+
 
 def _action(sentence):
     text = ' '.join(sentence.casefold().strip(' .').split())

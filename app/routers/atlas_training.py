@@ -3,6 +3,7 @@ import hmac
 import os
 import secrets
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -11,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.routers.workspaces import guard
-from app.services.atlas_training_host import REG, WORKBOOK, actor_from_session, create_member, host, import_payload, install, installed_edition, issue_session, token_hash
+from app.services.atlas_training_host import REG, WORKBOOK, actor_from_session, checkout_links, create_member, host, import_payload, install, installed_edition, issue_session, token_hash
 from app.services.atlas_training_policy import LearningError, learner_payload, need
 from app.services.atlas_training_i18n import allowed_locale, localized_catalog, localized_course
 
@@ -115,7 +116,8 @@ def localized_player(course_id:str):
 @router.get(API+'/catalog')
 def catalog(r:Request,locale:str='en'):
     edition = installed_edition(getattr(r.app.state,'data_dir',None))
-    return {'mode':mode(),'contentEdition':edition,'translatedCourses':edition == REG['version'],
+    return {'mode':mode(),'availableProducts':list(checkout_links(mode())) if edition else [],
+            'contentEdition':edition,'translatedCourses':edition == REG['version'],
             'locale':allowed_locale(REG,locale),'locales':REG['locales'],'courses':localized_catalog(REG,locale),
             'products':[{k:p[k] for k in ('id','name','courseIds','priceCents')} for p in REG['products']
                         if p.get('salesChannel')!='inquiry']}
@@ -162,16 +164,32 @@ def me(r:Request):
     def view(st):
         courses=set()
         orders=[]
+        now = svc.clock()
+        invites = {}
+        for invitation in st.get('invites', {}).values():
+            if invitation['until'] > time.time():
+                key = invitation['order']
+                invites[key] = invites.get(key, 0) + 1
         for o in st['orders'].values():
             if o['organizationId']!=actor.organization_id:
                 continue
             if actor.user_id in o['assignments'] and o['state']=='paid':
-                from datetime import datetime
-                if datetime.fromisoformat(o['expiresAt'])>svc.clock():
+                if datetime.fromisoformat(o['expiresAt'])>now:
                     courses.update(o['courseIds'])
             if o['purchaserId']==actor.user_id:
-                orders.append({k:o.get(k) for k in ('id','state','seats','productId','taxCents','paidTotalCents','expiresAt')} |
-                              {'assigned':len(o['assignments'])})
+                summary = {k:o.get(k) for k in ('id','state','seats','productId','taxCents','paidTotalCents','expiresAt')}
+                summary.update(assigned=len(o['assignments']), invited=invites.get(o['id'], 0))
+                if o['state']=='paid' and datetime.fromisoformat(o['expiresAt'])<=now:
+                    summary['expired']=True
+                # Only a purchaser can resume their original, still-unpaid request.
+                # A changed payment link or price must be reviewed before retrying.
+                if o['state'] in ('prepared','checkout_ready'):
+                    current=links.get(o['productId'])
+                    if current and o.get('paymentLinkId',current['id'])==current['id'] and (
+                            o['unitPriceCents']==svc.products[o['productId']]['priceCents'] and
+                            o['catalogVersion']==svc.catalog['version'] and not o.get('sessionId')):
+                        summary['resumeRequestId']=o['requestId']
+                orders.append(summary)
         return {'name':st['members'][actor.user_id]['name'],'courses':sorted(courses),'orders':orders[::-1],
                 'availableProducts':list(links) if svc.enabled else [],'mode':mode()}
     return private(svc.store.run(view))

@@ -3,6 +3,7 @@ import re
 from fastapi import HTTPException
 
 from app.routers import workspaces
+from app.services import document_requests
 from app.services import pds_inquiry_reading, sdc_order_documents, reply_windows as windows
 
 ORDER_REFERENCE = re.compile(
@@ -95,9 +96,13 @@ def preview(request, row, omit_tracking=False):
         intent = 'Review conversation'
         wording = 'Thanks for getting back to us.'
         evidence = 'Check the latest message before replying. Earlier requests may already be resolved.'
+    elif row['kind']=='Inquiry' and (info:=document_requests.intent(row['subject'],row['body'],row.get('sender',''))):
+        intent='Estimate revision' if info['kind']=='estimate' else 'Billing correction'
+        wording=document_requests.wording(info)
+        evidence='Review the requested change in the document editor. Nothing has been saved or sent.'
     elif row['kind'] == 'Inquiry' and (change := parse(row['subject'], row['body'])):
         intent = 'Billing correction'
-        topic = 'your payment terms' if change['field'] == 'payment_terms' else 'where to send your invoices'
+        topic = {'payment_terms':'your payment terms','invoice_email':'where to send your invoices','billing_address':'your default bill-to address'}[change['field']]
         wording = f'Thanks for letting us know. We’ll check {topic} with our office and follow up with you.'
         evidence = 'Verify the requested change separately. This reply leaves the customer record unchanged.'
     elif CHANGE.search(text):
@@ -130,14 +135,22 @@ def preview(request, row, omit_tracking=False):
         intent = 'Quote follow-up'
         wording = 'Thanks for checking in. We’ll review the quote request with our team and get back to you with an update.'
         evidence = 'Check the existing quote before asking for measurements again.'
-    elif (row['kind'] == 'Inquiry' and windows.requested(text) and not QUOTE.search(text)
-          and row['fields'].get('mail_signal') != 'paperwork'
-          and not re.search(r"\b(?:cancel\w*|unsubscribe|hold off|no longer|do not|don['’]t|payment|invoice|refund)\b", text, re.I)):
+    elif (row['kind'] == 'Inquiry' and windows.checking(text) and not QUOTE.search(text)
+          and not row['fields'].get('mail_signal') and not re.search(r'\b(?:tracking|shipment|invoice|payment)\b', text, re.I)):
+        intent = 'Appointment follow-up'
+        wording = 'Thanks for checking in. We’ll verify the current window with our team and get back to you.'
+        evidence = 'Check the existing appointment before offering any changes.'
+    elif (row['kind'] == 'Inquiry' and not QUOTE.search(text) and row['fields'].get('mail_signal') != 'paperwork'
+          and windows.requested(offer := windows.counteroffer(text))
+          and not re.search(r"\b(?:unsubscribe|no longer|payment|invoice|refund)\b", offer, re.I)):
+        text = offer
         moving = windows.MOVE.search(text)
         intent = 'Schedule change' if moving else 'Schedule request'
         slot = windows.preference(text)
         if slot:
             wording = f'Thanks for letting us know. We’ll check availability for {slot} and get back to you.'
+        elif windows.UNCLEAR.search(text):
+            wording = 'Could you confirm which day and time window would work for you? We’ll check with our team before making any changes.'
         elif windows.TIMING.search(text):
             wording = 'Thanks for sharing your timing. We’ll check what works with our team and follow up.'
         else:
@@ -211,5 +224,9 @@ def preview(request, row, omit_tracking=False):
             closing=prefs['thanks'] or closing
             if prefs['request']:
                 wording=wording.replace('Could you send',prefs['request']+' send')
-    return dict(intent=intent,body=greeting+',\n\n'+wording+'\n\n'+closing+',\nSaddleback Design Co.',evidence=evidence,
+    from app.services.office_preferences import draft_wording
+    body = greeting+',\n\n'+wording+'\n\n'+closing+','
+    if row['kind']=='Inquiry':
+        body = draft_wording(request, 'sdc', body)
+    return dict(intent=intent,body=body+'\nSaddleback Design Co.',evidence=evidence,
                 order_id=matched['id'] if matched else '')

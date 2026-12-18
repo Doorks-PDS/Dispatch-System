@@ -122,16 +122,21 @@ window.PDSOperations = (() => {
     host.classList.add('ops-layout-host');host._layoutUpdate=()=>update().catch(()=>{});host._layoutUpdate();
   }
   const preferenceLabels={
+    ask_availability:'Ask for availability first',
     lead_days:'Scheduling lead time (days)',
     prefers_mornings:'Prefer morning windows',
-    adapt_style:'Use learned office reply style'
+    adapt_style:'Use learned office reply style',
+    greeting:'Greeting',
+    request_phrase:'Request wording',
+    closing:'Sign-off'
   };
+  const preferenceChoices={greeting:['Hello','Hi','Hey'],request_phrase:['Could you','Can you'],closing:['Thank you','Thanks']};
   function describe(snapshot,base){
     if(base.endsWith('/preferences')){
       const list=el('ul');
       for(const [key,label] of Object.entries(preferenceLabels)){
         const value=snapshot[key];
-        list.append(el('li',label+' · '+(typeof value==='boolean'?(value?'On':'Off'):value)));
+        list.append(el('li',label+' · '+(typeof value==='boolean'?(value?'On':'Off'):value==='auto'?'Automatic':value)));
       }
       return list;
     }
@@ -196,26 +201,47 @@ window.PDSOperations = (() => {
       const data=saved||await api(base);
       if(!dlg.open||scope()!==platform)return;
       const current=proposal?.revision===data.revision;
+      const restore=current?proposal.restore:undefined;
       const values=current?{...data.values,...proposal.values}:data.values;
-      if(proposal)info.textContent=current?'Review the proposed changes before saving.':'Preferences have changed. Showing the current saved version.';
+      if(proposal)info.textContent=!current?'Preferences have changed. Showing the current saved version.':
+        restore!==undefined?'Review the earlier version before restoring.':'Review the proposed changes before saving.';
       proposal=null;
       const form=el('form');form.className='ops-rule-form';
-      const inputs={};
+      const inputs={},timing=el('small');
+      form.append(el('h3','Scheduling suggestions'));
       for(const [key,text] of Object.entries(preferenceLabels)){
-        const label=el('label',text),input=el('input');input.name=key;
-        if(key==='lead_days'){
+        if(key==='adapt_style')form.append(timing,el('h3','Customer reply wording'));
+        const choices=preferenceChoices[key],label=el('label',text),input=el(choices?'select':'input');input.name=key;
+        if(choices){
+          input.append(new Option('Automatic','auto'));
+          for(const choice of choices)input.append(new Option(choice,choice));
+          input.value=values[key]||'auto';
+        }else if(key==='lead_days'){
           Object.assign(input,{type:'number',min:1,max:14,step:1,required:true,value:values[key]});
         }else{
           input.type='checkbox';input.checked=values[key];
         }
         label.append(input);form.append(label);inputs[key]=input;
-        if(key==='lead_days')form.append(el('small','Choose 1 to 14 days of notice when suggesting a visit. Customer requests still go to the office for review.'));
+        if(key==='adapt_style')form.append(el('small','Automatic uses the standard wording or, when enabled, patterns from office replies. Your selections below take priority.'));
       }
-      const read=()=>Object.fromEntries(Object.entries(inputs).map(([key,input])=>[key,input.type==='number'?input.valueAsNumber:input.checked]));
+      const read=()=>Object.fromEntries(Object.entries(inputs).map(([key,input])=>[key,input.type==='number'?input.valueAsNumber:input.type==='checkbox'?input.checked:input.value]));
       dirty=()=>Object.entries(read()).some(([key,value])=>value!==data.values[key]);
+      const sample=el('p');sample.style.whiteSpace='pre-line';sample.setAttribute('aria-live','polite');
+      const preview=()=>{
+        const v=read(),automatic=(key,fallback)=>v[key]==='auto'?fallback:v[key];
+        timing.textContent=v.ask_availability?
+          'When no time was given, ask for a couple of options. Lead time and morning preferences are saved for when this is off.':
+          'When no time was given, suggest a flexible window 1 to 14 days out. The office still confirms the visit.';
+        sample.textContent=automatic('greeting','Hello')+',\n\n'+automatic('request_phrase','Could you')+
+          (v.ask_availability?' share a couple of days and time windows that work for you?':' confirm the site address?')+
+          '\n\n'+automatic('closing','Thank you')+',';
+      };
+      form.oninput=preview;preview();
+      form.append(el('strong','Example wording'),sample,
+        el('small','Automatic wording can vary. To undo a saved change, open Version history & restore.'));
       const save=button('Save preferences',()=>{});save.type='submit';save.classList.add('btn-orange');
       form.append(save);
-      body.replaceChildren(el('p','These settings guide '+(platform==='pds'?'Moses':'Atlas')+' when drafting replies. Saving them never sends a message or books a visit.'),form);
+      body.replaceChildren(el('p','These settings guide '+(platform==='pds'?'Moses':'Atlas')+' in future '+platform.toUpperCase()+' drafts. Saving never sends a message or books a visit.'),form);
       form.onsubmit=async event=>{
         event.preventDefault();
         if(saving||scope()!==platform||!form.reportValidity())return;
@@ -227,7 +253,8 @@ window.PDSOperations = (() => {
         }catch(error){info.textContent=error.message}
         finally{saving=false;body.inert=false}
       };
-      revisions(body,base,data.revision,reload,info,undefined,()=>scope()===platform&&discard());
+      revisions(body,base,data.revision,reload,info,restore,()=>scope()===platform&&discard());
+      if(restore!==undefined)body.querySelector('summary')?.scrollIntoView({block:'start'});
     }
     try{await reload()}catch(error){info.textContent=error.message}
   }

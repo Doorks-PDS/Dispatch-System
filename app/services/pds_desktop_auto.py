@@ -119,7 +119,7 @@ def choices(request, db, record, ledger, kind, check, values, *, link=True):
     lines = values["lines"]
     if link and any(line.get("local_id") or line.get("catalog_alias") for line in lines):
         directory.auto_link_exact(request, db, record, "parts")
-    items.suggestions(db, record, ledger, kind, lines)
+    posting.checked_suggestions(request, db, record, ledger, kind, lines)
     posting.annotate_requests(record, lines)
     names, ids, requests = [], [], []
     for i, line in enumerate(lines, 1):

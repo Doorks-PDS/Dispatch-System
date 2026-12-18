@@ -1,0 +1,100 @@
+diff --git a/static/app.js b/static/app.js
+index 805..806
+--- a/static/app.js
++++ b/static/app.js
+@@ -1083,0 +1084,2 @@
++            settings_search:()=>openSettingsSearch(workspace,n.query),
++            document_change:()=>reviewDocumentChange(workspace,n),
+@@ -1439 +1441 @@
+-      for(const n of turn.navigation||[])if(['platform_editor','office_preferences'].includes(n.target)){const b=document.createElement('button');b.className='btn';b.textContent=n.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc'&&currentUser?.role==='office_admin')n.target==='office_preferences'?window.PDSOperations.preferences('sdc',n.proposal):window.PDSOperations.editor('sdc',n)};reply.append(b);}
++      for(const n of turn.navigation||[])if(['platform_editor','office_preferences','settings_search','document_change'].includes(n.target)){const b=document.createElement('button');b.className='btn';b.textContent=n.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc'&&currentUser?.role==='office_admin')n.target==='settings_search'?openSettingsSearch('sdc',n.query):n.target==='document_change'?reviewDocumentChange('sdc',n):n.target==='office_preferences'?window.PDSOperations.preferences('sdc',n.proposal):window.PDSOperations.editor('sdc',n)};reply.append(b);}
+@@ -1449 +1451 @@
+-    window.atlasInbox=window.SdcAtlasInbox({fetchJSON,openPo:id=>renderUnifiedPurchaseOrders('sdc',false,renderSdcAccounting,null,null,null,id),openStatement:async()=>{await renderDocumentVault('sdc','statement',renderSdcAccounting,'accounting');document.getElementById('dvNew')?.click();},openOrder:openSdcOrderTicket,openBills:()=>renderManualAccountingLedger('sdc','bills'),openExpenses:id=>renderSdcSpending604(id?{sdcTicket:{recordId:id}}:{}),openAccounting:renderSdcAccounting,openKnowledge:()=>window.assistantCenters.open()});
++    window.atlasInbox=window.SdcAtlasInbox({fetchJSON,reviewDocument:args=>reviewDocumentChange("sdc",args),openPo:id=>renderUnifiedPurchaseOrders('sdc',false,renderSdcAccounting,null,null,null,id),openStatement:async()=>{await renderDocumentVault('sdc','statement',renderSdcAccounting,'accounting');document.getElementById('dvNew')?.click();},openOrder:openSdcOrderTicket,openBills:()=>renderManualAccountingLedger('sdc','bills'),openExpenses:id=>renderSdcSpending604(id?{sdcTicket:{recordId:id}}:{}),openAccounting:renderSdcAccounting,openKnowledge:()=>window.assistantCenters.open()});
+@@ -2033 +2035 @@
+-    customers:["name","contact","email","invoice_email","payment_terms","phone","cell_phone","address","customer_type","preferred_visit_type","notes"], vendors:["name","contact","email","phone","address","service_area","trade","vendor_type","onboarding_status","license_number","license_expiration","insurance_expiration","payment_terms","tax_form_status","notes"],
++    customers:["name","contact","email","invoice_email","payment_terms","billing_address","phone","cell_phone","address","customer_type","preferred_visit_type","notes"], vendors:["name","contact","email","phone","address","service_area","trade","vendor_type","onboarding_status","license_number","license_expiration","insurance_expiration","payment_terms","tax_form_status","notes"],
+@@ -2939,0 +2942,27 @@
++  }
++  function openSettingsSearch(platform,query=''){
++    if(currentUser?.role!=='office_admin'||activePlatform!==platform)return;
++    if(platform==='pds')renderPdsBusinessSettingsHub();else renderDoorksBusinessSettings('sdc');
++    const field=workspaceBody.querySelector('.office-find input');
++    if(field){field.value=query;field.dispatchEvent(new Event('input'));field.focus();field.select()}
++  }
++  async function reviewDocumentChange(platform,request){
++    if(currentUser?.role!=='office_admin'||activePlatform!==platform)return;
++    const {ident,command,stamp}=request;
++    try{
++      const {change,doc}=await fetchJSON('/platform-layout/'+platform+'/document-review',{method:'POST',
++        headers:{'Content-Type':'application/json'},body:JSON.stringify({ident,command,stamp})});
++      if(activePlatform!==platform||currentUser?.role!=='office_admin')return;
++      const current=platform==='sdc'&&document.getElementById('wedEditor');
++      if(current&&!current.hidden&&!confirm('Open the saved copy for review? Any unsaved document edits will be lost.'))return;
++      if(request.leave && !request.leave())return;
++      if(platform==='sdc'){
++        const reopen=()=>ident?window.atlasInbox.detail(ident):renderBusinessHub('sdc');
++        await renderWorkspaceEstimateInvoice('sdc',false,reopen,change.kind==='invoice'?'Invoice':'Estimate',
++          {recordId:doc.id,change,reopen,fromInbox:!!ident});
++      }else{
++        const job={id:doc.job_id,job_number:doc.job_number,customer:doc.customer,address:doc.address,__docEdit:doc};
++        await openEstimateInvoiceDrawer(job,change.kind,null,{skipHelper:true,documentChange:change,
++          revisionInstruction:change.field==='lines'?change.instruction:''});
++      }
++    }catch(error){alert(error.message||'Reopen this request and check the document.')}
+@@ -3147 +3176 @@
+-    if(platform==='sdc'&&sdcTicket)q('wedBack').textContent='← Back to Order';
++    if(platform==='sdc'&&sdcTicket)q('wedBack').textContent=sdcTicket.change?(sdcTicket.fromInbox?'← Atlas Center':'← Business Hub'):'← Back to Order';
+@@ -3300,0 +3330,22 @@
++      }
++      const previous=form.querySelector('[data-doc-review]');if(previous)previous.remove();
++      const change=platform==='sdc'&&item?.id===sdcTicket?.recordId?sdcTicket?.change:null;
++      if(change){
++        const target=document.createElement('div');target.dataset.docReview='';form.prepend(target);
++        window.OfficePreferences.editor(target,change,f('address'),f('po_number'));
++        if(change.field==='lines'){
++          const marker=document.createElement('div');target.append(marker);
++          window.PdsEstimateRevision.attach(marker,{name:'Atlas',number:item.document_number,instruction:change.instruction,
++            canApply:currentUser?.role==='office_admin',
++            lines:()=>getLines().map(l=>({...l,code:l.item,qty:l.quantity,kind:/^(labor|labour)$/i.test(l.item.trim())?'labor':/(?:labor|labour|service|trip|fuel|fee|discount|freight|shipping|tax)/i.test(l.item+' '+l.description)?'service':'part'})),
++            plan:async instruction=>{
++              const plan=await fetchJSON('/doorks-assistant/estimate-revision/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instruction})});
++              if(plan.all_parts)plan.review=['These lines can include custom fees and services. Name the parts to remove individually.'];
++              return plan;
++            },
++            search:async term=>catalog.filter(r=>r.active!==false&&!r.archived&&[r.sku,r.name,r.description].some(v=>v&&String(v).toLowerCase().includes(term.toLowerCase()))).slice(0,40)
++              .map(r=>({...r,part_number:r.sku||r.part_number||r.name,description:r.description||r.name,price:r.customer_price??r.price??r.sale_price})),
++            total:rows=>rows.reduce((a,r)=>a+Number(r.qty)*Number(r.rate)*(1+(r.taxable?(Number(f('tax_rate').value)||0)/100:0)),0),
++            apply:rows=>{q('wedLines').replaceChildren();for(const l of rows)addLine({...l,item:l.code,quantity:l.qty});calculate()}
++          });
++        }
+@@ -3478 +3529 @@
+-      const data={};for(const key of ['document_type','document_number','date','terms','customer','address','work_order_number','po_number','ship_to','tax_rate','notes','paid','prepared_by'])data[key]=f(key).value;if(data.terms==='Other'){data.terms=f('custom_terms').value.trim();if(!data.terms){msg.textContent='Enter custom payment terms.';return;}}if(platform==='doorks'){const matchedCustomer=customers.find(c=>String(c.name||'').trim().toLowerCase()===String(data.customer||'').trim().toLowerCase());data.customer_id=matchedCustomer?.id||editing?.customer_id||'';}if(platform==='sdc'&&form.dataset.sdcOrderId)data.source_order_id=form.dataset.sdcOrderId;data.line_items=JSON.stringify(lines);data.amount=totals.total;data.status=f('status').value;data.paid=Math.max(0,Number(f('paid').value)||0);data.tax_amount=totals.tax;data.description=lines.map(l=>l.description).filter(Boolean).join('; ');if(editing&&records.some(r=>r.id!==editing.id&&r.document_number===data.document_number&&r.document_type===data.document_type)){msg.textContent='That document number already exists in this workspace.';return;}const button=form.querySelector('[type="submit"]');button.disabled=true;msg.textContent='Saving…';try{const response=await fetchJSON(editing?endpoint+'/'+encodeURIComponent(editing.id):endpoint,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});await refresh();q('wedEditor').hidden=true;const saved=response.item||records.find(r=>r.document_number===data.document_number&&r.document_type===data.document_type);if(platform==='sdc'&&sdcTicket?.reopen){await sdcTicket.reopen();return;}if(saved)view(saved);}catch(err){msg.textContent='Save failed: '+(err.message||err);}finally{button.disabled=false;}};
++      const data={};for(const key of ['document_type','document_number','date','terms','customer','address','work_order_number','po_number','ship_to','tax_rate','notes','paid','prepared_by'])data[key]=f(key).value;if(data.terms==='Other'){data.terms=f('custom_terms').value.trim();if(!data.terms){msg.textContent='Enter custom payment terms.';return;}}if(platform==='doorks'){const matchedCustomer=customers.find(c=>String(c.name||'').trim().toLowerCase()===String(data.customer||'').trim().toLowerCase());data.customer_id=matchedCustomer?.id||editing?.customer_id||'';}if(platform==='sdc'&&editing&&editing.id===sdcTicket?.recordId&&sdcTicket.change)data._review_stamp=sdcTicket.change.stamp;if(platform==='sdc'&&form.dataset.sdcOrderId)data.source_order_id=form.dataset.sdcOrderId;data.line_items=JSON.stringify(lines);data.amount=totals.total;data.status=f('status').value;data.paid=Math.max(0,Number(f('paid').value)||0);data.tax_amount=totals.tax;data.description=lines.map(l=>l.description).filter(Boolean).join('; ');if(editing&&records.some(r=>r.id!==editing.id&&r.document_number===data.document_number&&r.document_type===data.document_type)){msg.textContent='That document number already exists in this workspace.';return;}const button=form.querySelector('[type="submit"]');button.disabled=true;msg.textContent='Saving…';try{const response=await fetchJSON(editing?endpoint+'/'+encodeURIComponent(editing.id):endpoint,{method:editing?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});await refresh();q('wedEditor').hidden=true;const saved=response.item||records.find(r=>r.document_number===data.document_number&&r.document_type===data.document_type);if(platform==='sdc'&&sdcTicket?.reopen){await sdcTicket.reopen();return;}if(saved)view(saved);}catch(err){msg.textContent='Save failed: '+(err.message||err);}finally{button.disabled=false;}};
+@@ -3480 +3531,5 @@
+-      if(platform==='sdc'&&sdcTicket?.recordId){const target=records.find(row=>row.id===sdcTicket.recordId);if(!target)throw Error('The linked document is no longer available.');view(target);}
++      if(platform==='sdc'&&sdcTicket?.recordId){const target=records.find(row=>row.id===sdcTicket.recordId);if(!target)throw Error('The linked document is no longer available.');
++        if(sdcTicket.change){
++          if((target.updated_at||'')!==sdcTicket.change.updated)throw Error('Reopen the latest document before editing.');
++          open(target,target.document_type);
++        }else view(target);}
+@@ -5795 +5850 @@
+-  async function apiUpdateDocument(filename, payload) {
++  async function apiUpdateDocument(filename, payload, stamp='') {
+@@ -5798 +5853 @@
+-      headers: { "Content-Type": "application/json" },
++      headers: { "Content-Type": "application/json", ...(stamp?{"X-Doorks-Review":stamp}:{}) },
+@@ -19857,0 +19913,4 @@
++      if(editDoc&&ctx.documentChange){
++        const host=document.createElement('section');card.prepend(host);
++        window.OfficePreferences.editor(host,ctx.documentChange,dom.ship,dom.po);
++      }
+@@ -19861 +19920 @@
+-          canApply:currentUser?.role!=='tech',lines:()=>items.map(l=>({...l})),
++          locked:!!(editDoc.approved||editDoc.signature_data||editDoc.signed_at||['approved','signed','accepted','converted','closed','void','voided'].includes(String(editDoc.status||'').toLowerCase())),canApply:currentUser?.role!=='tech',lines:()=>items.map(l=>({...l})),
+@@ -20603 +20662 @@
+-      const payload = buildCurrentDocPayloadForExport(); if(editDoc)payload.expected_updated_at=editDoc.updated_at||""; if(!editDoc){payload.save_key=saveKey;payload.number=payload.invoice_number=payload.estimate_number="";} const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType }) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
++      const payload = buildCurrentDocPayloadForExport(); if(editDoc)payload.expected_updated_at=editDoc.updated_at||""; if(!editDoc){payload.save_key=saveKey;payload.number=payload.invoice_number=payload.estimate_number="";} const resp = editDoc ? await apiUpdateDocument(editDoc.filename, { ...payload, type: docType },ctx?.documentChange?.stamp) : (docType === "invoice" ? await apiCreateInvoice(payload) : await apiCreateEstimate(payload)); saved=resp.doc || (resp.filename ? resp : {...payload,type:docType}); if(resp.ticket_warning)showDoorksToast(resp.ticket_warning); assertMosesDocumentScope(); if (job?.id && !editDoc) { const newDocNumber = (resp.doc && resp.doc.number) || dom.number.value.trim();
+@@ -21402 +21461 @@
+-    await window.pdsMosesCenter(host,fetchJSON,{caseId,onChange,initialTab,openCenter:renderPdsReceptionist,revision:async row=>{
++    await window.pdsMosesCenter(host,fetchJSON,{reviewDocument:args=>reviewDocumentChange("pds",args),caseId,onChange,initialTab,openCenter:renderPdsReceptionist,revision:async row=>{

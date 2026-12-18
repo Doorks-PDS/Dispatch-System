@@ -21,14 +21,33 @@ def answer(platform, nav, title, rows):
     return dict(workspace=platform,read_only=True,answer=title,navigation=[nav],editor_preview=rows[:30])
 
 
+def settings_search(platform, message):
+    """Open the local settings index. Searching never changes saved values."""
+    words = " ".join(message.split()).strip(" .?!")
+    match = re.fullmatch(
+        r"(?:please )?(?:(?:find|search|look up|show)(?: me)?(?: the)? settings?(?: for| about| matching)?"
+        r"|(?:where|how) (?:do|can) I (?:find|change|edit|adjust)(?: the)? (.{1,80}?) settings?)"
+        r"(?: (.{1,80}))?", words, re.I)
+    if not match:
+        return
+    query = (match[1] or match[2] or "").strip(' "“”')
+    query = re.sub(r'^(?:the|my|our)\s+', '', query, flags=re.I)
+    return answer(platform, dict(target="settings_search", label="Find a setting", query=query),
+                  "Search this workspace’s settings. Open a result to review it before saving.",
+                  [query] if query else ["Try morning, greeting, or layout."])
+
+
 def handle(req,payload):
     platform=req.session.get("active_platform")
-    if platform not in PAGES or getattr(req.state,"auth_role",None)!="office_admin" or not getattr(req.app.state,"data_dir",None):
+    if (platform not in PAGES or getattr(req.state,"auth_role",None)!="office_admin"
+            or not getattr(req.state,"auth_user",None) or not getattr(req.app.state,"data_dir",None)):
         return
     msg=payload.message.strip()
     if len(msg)>1800 or getattr(getattr(payload,"task_context",None),"attachment_id",""):
         return
     lower=msg.casefold()
+    if result := settings_search(platform, msg):
+        return result
     from app.services import office_preferences
     if preview := office_preferences.propose(req,platform,msg,getattr(payload,"history",None)):
         return preview

@@ -91,6 +91,39 @@ def queue_key(scope, kind, local):
     return hashlib.sha256(json.dumps([scope, kind, local]).encode()).hexdigest()
 
 
+def recover_typed_part(db, record, local, owner, target, code):
+    """Move only a confirmed temporary typed-line link to its exact physical SKU.
+
+    Keep the original master request and charge mapping for document replay.
+    Caller has checked uniqueness in both catalogs and the posting history.
+    """
+    scope = directory.company_scope(record)
+    identity = "code:" + code
+    remote = target["id"]
+    if (items.reusable_key({"code": code}) != identity or code in ("trip", "fuel")
+            or owner != "line-" + numbers.digest(identity.encode())):
+        return False
+    row = record.get("master_queue", {}).get(queue_key(scope, "parts", owner), {})
+    if (row.get("state") not in ("linked", "created") or not row.get("received_at")
+            or not row.get("actor") or row.get("scope") != scope or row.get("kind") != "parts"
+            or row.get("local") != owner or row.get("catalog_id") or row.get("list_id") != remote
+            or row.get("line_identity") != identity or row.get("source_type") != "part"
+            or row.get("origin", {}).get("kind") not in ("invoice", "supplier_po")
+            or items.key(row.get("source", {}).get("name")) != code
+            or items.key(row.get("name")) != target["full_key"]
+            or row.get("entity", "") + "Ret" != target["entity"]
+            or directory.is_auto_link_suppressed(db, scope, "parts", owner)):
+        return False
+    charges = db.execute("""SELECT identity,actor FROM desktop_charge_matches
+        WHERE company=? AND remote=? LIMIT 2""", (scope, remote)).fetchall()
+    if len(charges) != 1 or tuple(charges[0]) != (identity, row["actor"]):
+        return False
+    changed = db.execute("""UPDATE OR IGNORE links SET local=?,actor='automatic-exact',approved=?
+        WHERE company=? AND kind='parts' AND local=? AND remote=? AND actor=?""",
+        (local, directory.now(), scope, owner, remote, row["actor"]))
+    return changed.rowcount == 1
+
+
 def catalog_state(db, record, kind, local, name):
     scope = directory.company_scope(record)
     existing = directory.link_row(db, scope, kind, local)
@@ -215,6 +248,21 @@ def browse(request, kind, term, history_only=False):
         ]
         recent.sort(key=lambda r: (r["state"] in ("queued", "issued"),
                                      r["received_at"] or r["issued_at"] or r["queued_at"]), reverse=True)
+        if kind == "parts":
+            automatic = dict(db.execute("""SELECT remote,local FROM links WHERE company=?
+                AND kind='parts' AND actor='automatic-exact'""", (scope,)))
+            for entry in recent[:40]:
+                if (entry["kind"] == "parts" and entry["local"].startswith("line-")
+                        and entry["list_id"] in automatic and entry["state"] in ("created", "linked")):
+                    entry.update(local=automatic[entry["list_id"]], detail="Confirmed and linked to the Doorks catalog.")
+            if matches:
+                shown = {m["id"] for m in matches}
+                stale = directory.stale_auto_parts(request, db, record,
+                    {remote for remote, local in automatic.items() if local in shown})
+                review = {automatic[remote] for remote in stale}
+                for match in matches:
+                    if match["id"] in review:
+                        match.update(status="review", detail="The exact part match changed. Verify the QuickBooks item.")
         rule = record.get("master_policies", {}).get(
             queue_key(scope, "policy", kind), {"enabled": False, "revision": ""}
         )
@@ -769,7 +817,10 @@ def po_catalog_target(request, db, row, lid):
         if matches:
             part = matches[0]
             local = part.get("id")
-            if (not local or part.get("catalog_archived") or part.get("supplier_quote_id")
+            if (not local or sum(r.get("id") == local for r in catalog["items"]) != 1
+                    or part.get("catalog_archived") or part.get("active") is False
+                    or any(part.get(k) for k in ("supplier_quote_id", "supplier_quote_number",
+                                                 "archived_at", "deleted_at", "deactivated_at"))
                     or part.get("item_type", "part") != kind
                     or directory.is_auto_link_suppressed(db, row["scope"], "parts", local)
                     or directory.link_row(db, row["scope"], "parts", local) not in ("", lid)):
@@ -915,16 +966,24 @@ def check_local_owner(request, row):
 def recover_issued(request, record, run):
     """Reconcile missing receipts only against a newly completed list. Never replay an Add."""
     scope = directory.company_scope(record)
-    kind = ("parts" if run == items.status(record).get("run") else
-            "customers" if run == directory.summary(record)["run"] else "")
-    if not kind:
+    if not run or not record.get("verified_at"):
+        return
+    if run == items.status(record).get("run"):
+        kinds = {"parts"}
+    elif run == directory.summary(record)["run"]:
+        kinds = {"customers", "suppliers", "vendors"}
+    else:
         return
     pending = [r for r in record.get("master_queue", {}).values()
-               if r["scope"] == scope and r["kind"] == kind and r["state"] == "issued"]
-    counts = Counter(items.key(r["name"]) for r in pending)
+               if r["scope"] == scope and r["kind"] in kinds and r["state"] == "issued"]
+    # Suppliers and service vendors share Desktop's Vendor list. A customer
+    # with the same name belongs to a different list.
+    counts = Counter((KINDS[r["kind"]], items.key(r["name"])) for r in pending)
     for row in pending:
+        kind = row["kind"]
         name = items.key(row["name"])
-        if counts[name] != 1 or name != items.key(row["source"]["name"]) or row["source"].get("quote_id"):
+        if (not name or counts[KINDS[kind], name] != 1
+                or name != items.key(row["source"]["name"]) or row["source"].get("quote_id")):
             continue
         try:
             with directory.connection(request) as db:
@@ -938,13 +997,20 @@ def recover_issued(request, record, run):
                         continue
                     lid = hits[0]["id"]
                 else:
+                    if row["entity"] != KINDS[kind] or ":" in name:
+                        continue
                     candidates = [json.loads(r[0]) for r in db.execute(
-                        "SELECT data FROM names WHERE run=? AND entity='Customer'", (run,))]
+                        "SELECT data FROM names WHERE run=? AND entity=?", (run, KINDS[kind]))]
                     hits = [r for r in candidates if items.key(r["name"]) == name]
                     local = directory.source_row(request, kind, row["local"])
-                    if len(hits) != 1 or directory.contacts_conflict(local, hits[0]):
+                    if (len(hits) != 1 or hits[0].get("active") is False
+                            or directory.contacts_conflict(local, hits[0], kind)):
                         continue
                     lid = hits[0]["id"]
+                    if kind in ("suppliers", "vendors") and db.execute(
+                            "SELECT 1 FROM links WHERE company=? AND kind IN ('suppliers','vendors') AND remote=?",
+                            (scope, lid)).fetchone():
+                        continue
                 current_source(request, record, row)
                 check_local_owner(request, row)
                 bind_desktop_id(request, db, row, lid)

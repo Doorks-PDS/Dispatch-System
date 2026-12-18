@@ -41,10 +41,17 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
     def identity(party,amount):
         return review.merchant(party),amount
 
-    def overlap(name,amount,day,po):
-        for original,order in known[identity(name,amount)]:
-            if po and po==order:
+    def overlap(name, amount, day, po, po_id=None):
+        for original, order, order_id in known[identity(name,amount)]:
+            if po and order and str(po).strip().casefold() == str(order).strip().casefold():
                 return True
+            if po_id and order_id:
+                if po_id == order_id:
+                    return True
+                # Only two distinct local IDs establish separate purchases.
+                # Printed numbers may be two aliases of the same Desktop PO.
+                if not any(str(key).startswith('qbpo-') for key in (po_id, order_id)):
+                    continue
             if review_date(day) and review_date(original) and abs((date.fromisoformat(day)-date.fromisoformat(original)).days)<=5:
                 return True
         return False
@@ -54,7 +61,7 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
     for b in purchases['items']:
         day,name,ref=b.get('bill_date'),b['supplier'],b['bill_number']
         amount=review.cents(b.get('amount'))
-        known[identity(name,amount)].append((day,b.get('po_number')))
+        known[identity(name,amount)].append((day,b.get('po_number'),b.get('po_id')))
         add('purchases',day,name,ref,amount,b.get('category') or 'Supplier bills',job=b.get('job_number',''))
 
     active=[r for r in receipts if not r.get('deleted_at') and r.get('document_type','Receipt')=='Receipt']
@@ -80,7 +87,7 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
         key = (purchase, day, number or (('card', r['card_last4']) if r.get('card_last4') else ref))
         when = review_date(day)
         repeated = number and when and any(abs((when - d).days) <= 5 for d in receipt_dates[purchase])
-        if repeated or key in seen or overlap(name,amount,day,r.get('po_number')):
+        if repeated or key in seen or overlap(name,amount,day,r.get('po_number'),r.get('po_id')):
             flag(day,name,ref,'Possible duplicate of a purchase already counted')
             continue
         try:
@@ -94,7 +101,7 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
         for _,category,value in allocations:
             add('purchases',day,name,ref,value,category,r.get('employee') or (charge or {}).get('employee',''),r.get('job_number',''))
     for r in active:
-        known[identity(r.get('vendor',''),review.cents(r.get('amount')))].append((r.get('date'),r.get('po_number')))
+        known[identity(r.get('vendor',''),review.cents(r.get('amount')))].append((r.get('date'),r.get('po_number'),r.get('po_id')))
     charges=set()
     for s in statements:
         if s.get('deleted_at'):
@@ -125,6 +132,7 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
             if amount and amount>0:
                 flag(day,name,ref,'Business charge counted · receipt missing')
 
+    from app.routers.accounting_ledger import payment_reference
     posted=set()
     for inv in linked:
         for p in inv.get('payments') or []:
@@ -137,7 +145,7 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
         day,name,ref=p.get('date'),p.get('party',''),p.get('reference_id','')
         amount=review.cents(p.get('amount'))
         key=(ref.strip().casefold(),day,amount)
-        signature=(key,name.casefold(),p.get('direction'),p.get('payment_reference'))
+        signature=(key,name.strip().casefold(),p.get('direction'),payment_reference(p))
         if signature in manual or (p.get('direction')=='received' and key in posted):
             flag(day,name,ref,'Potential duplicate payment excluded · verify registers')
             continue

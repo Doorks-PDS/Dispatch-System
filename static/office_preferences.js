@@ -5,7 +5,7 @@ window.OfficePreferences=(()=>{
   const active=p=>document.body.dataset.platform===p;
   function search(host,p,extra){
     const options=[
-      ['Reply & scheduling preferences','draft lead days morning window appointment tone style email replies scheduling',()=>PDSOperations.preferences(p)],
+      ['Reply & scheduling preferences','draft lead days morning window appointment tone style email replies scheduling greeting hello hi hey closing thanks thank you sign off request wording tone could can customer availability timing windows first',()=>PDSOperations.preferences(p)],
       ['Platform Editor','layout pages sidebar menu hide rename sort move navigation cards dashboard',()=>PDSOperations.editor(p)],
       ...extra
     ];
@@ -26,14 +26,53 @@ window.OfficePreferences=(()=>{
     field.onkeydown=e=>{if(e.key==='Enter'&&results.childElementCount===1){e.preventDefault();results.firstElementChild.click()}};
     area.append(field,results,note);host.before(area);draw();
   }
-  async function correction(host,p,row,fetchJSON,useDraft){
-    if(!active(p)||row.state!=='Review'||!(p==='pds'?['Invoice correspondence','Question','Payment inquiry','Invoice receipt confirmation']:['Inquiry']).includes(row.kind))return;
+  function editor(host,change,billTo,po){
+    const section=el('section');section.className='office-correction';host.append(section);
+    const status=el('small','Review the request against this draft. Nothing has been saved or sent.');
+    status.setAttribute('role','status');
+    section.append(el('strong','Requested changes to '+change.number),el('p',change.instruction),status);
+    const input=change.field==='billing_address'?billTo:change.field==='po_number'?po:null;
+    if(!input||change.reason||!change.value)return;
+    const label=change.field==='billing_address'?'Bill to':'Customer PO';
+    section.append(el('p',label+' · '+(change.current||'Not set')+' → '+change.value));
+    const apply=btn('Apply to draft',()=>{
+      if(!input.isConnected||input.readOnly||input.disabled||input.value.trim()!==String(change.current||'').trim()){
+        status.textContent='The field has changed or is locked. Review it manually.';return;
+      }
+      input.value=change.value;
+      input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));
+      status.textContent='Applied to this draft only. Check the details before saving. The customer account stays unchanged.';
+      apply.disabled=true;
+    });
+    apply.classList.add('btn-orange');section.append(apply);
+  }
+  async function correction(host,p,row,fetchJSON,useDraft,openDocument){
+    if(!active(p)||row.state!=='Review'||!(p==='pds'?['Invoice correspondence','Estimate correspondence','Question','Payment inquiry','Invoice receipt confirmation']:['Inquiry']).includes(row.kind))return;
     const path='/platform-layout/'+p+'/customer-request/'+encodeURIComponent(row.id);
     const panel=el('section');panel.className='office-correction';panel.hidden=true;
     host.before(panel);
     const relevant=()=>panel.isConnected&&active(p);
     function display(data){
-      if(!relevant()||!data.label)return;
+      if(!relevant())return;
+      if(data.document){
+        const doc=data.document;
+        panel.hidden=false;panel.replaceChildren(el('strong','Review changes to '+(doc.number||'the '+doc.kind)+(doc.customer?' · '+doc.customer:'')));
+        panel.append(el('p',doc.instruction));
+        if(doc.reason){panel.append(el('small',doc.reason));return}
+        if(doc.value)panel.append(el('p',(doc.current||'Not set')+' → '+doc.value));
+        if(openDocument&&doc.record&&doc.stamp){
+          const review=btn('Review '+doc.kind+' changes',async()=>{
+            if(!relevant())return;
+            review.disabled=true;
+            try{await openDocument({ident:row.id,stamp:doc.stamp,leave:relevant})}
+            finally{review.disabled=false}
+          });
+          review.classList.add('btn-orange');
+          panel.append(review,el('small','Opens the saved '+doc.kind+' for review. Nothing changes until you save.'));
+        }
+        return;
+      }
+      if(!data.label)return;
       panel.hidden=false;panel.replaceChildren();
       if(data.reason){panel.append(el('strong','Check '+data.label.toLowerCase()),el('p',data.reason));return;}
       if(data.applied){
@@ -62,5 +101,5 @@ window.OfficePreferences=(()=>{
     try{display(await fetchJSON(path))}
     catch(err){if(relevant()){panel.hidden=false;panel.textContent='Customer review unavailable. Check the directory before confirming a change.'}}
   }
-  return {search,correction};
+  return {search,correction,editor};
 })();

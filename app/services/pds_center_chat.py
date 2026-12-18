@@ -206,7 +206,9 @@ def handle(request,payload):
     preview=JOB_PREVIEW.fullmatch(text)
     confirm=JOB_CONFIRM.fullmatch(text)
     no_contact=text.lower().strip(".! ") in {"no on-site contact","no site contact"}
-    follow=bool(resume or choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or REPLY_PREVIEW.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
+    from app.services import reply_windows
+    timing_question = not re.search(r"\b(?:sdc|atlas)\b", text, re.I) and reply_windows.CHAT.fullmatch(text)
+    follow=bool(timing_question or resume or choice or edit or action or preview or confirm or no_contact or BRIEF.fullmatch(text) or REPLY_PREVIEW.fullmatch(text) or DETAIL.fullmatch(text) or RELATED.fullmatch(text) or NEXT_STEP.fullmatch(text) or VISIT_COST.fullmatch(text))
     thread=getattr(payload.task_context,"thread","")
     turn=getattr(payload.task_context,"turn","")
     actor=getattr(request.state,"auth_user",None) or {}
@@ -286,6 +288,8 @@ def handle(request,payload):
                     result["answer"]="There is no email reply to prepare for this inquiry."
                 else:
                     result["answer"]=center.suggested_reply(row,request)
+            if timing_question:
+                result['answer'] = reply_windows.summarize(row, "pds")
             if VISIT_COST.fullmatch(text):
                 result['answer']=visit_answer(row)
             if NEXT_STEP.fullmatch(text):

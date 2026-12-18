@@ -611,6 +611,14 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     if(!current)throw Error('Reopen the request to review its saved estimate.');
     refreshCase?.(current);compose(current,filename);
   }
+  function documentReview(box,dirty=()=>false){
+    if(!tools.reviewDocument)return;
+    return args=>tools.reviewDocument({...args,leave:()=>{
+      if(!args.leave()||(dirty()&&!confirm('Leave your unsaved reply edits to review this document?')))return false;
+      box.closest('.drawer')?.querySelector('.drawer-close')?.click();
+      return true;
+    }});
+  }
   function compose(row,selectedFile='',fresh=false,confirmation=''){panel('Review Moses reply',async box=>{
     box.classList.add('moses-intake');const feedback=el('p');feedback.setAttribute('role','status');box.append(feedback);
     try{
@@ -655,7 +663,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           feedback.textContent='Confirmation ready. Review recipients and save your draft before sending.';
         };
         if(confirmation)use(confirmation);
-        window.OfficePreferences?.correction(form,'pds',row,fetchJSON,use);
+        window.OfficePreferences?.correction(form,'pds',row,fetchJSON,use,documentReview(box,()=>
+          body.value!==draft.body||to.value!==draft.to.join('; ')||cc.value!==draft.cc.join('; ')||subject.value!==draft.subject||removed.size||filePicker.files?.length));
       }
       const uploaded=new Map(),removed=new Set();
       const save=async()=>{
@@ -951,7 +960,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           const result=await post(base+'/cases/'+r.id,{...r,action:'Draft reply'});
           await reload();compose(rows.find(item=>item.id===r.id)||result,'',false,text);
         }catch(err){info.append(el('p',err.message))}
-      });
+      },documentReview(box));
       if(r.vendor_onboarding?.items?.length){
         const packet=r.vendor_onboarding,reminder=r.vendor_reminder;
         const section=el('section','','moses-order-review');

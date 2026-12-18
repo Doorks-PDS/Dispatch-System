@@ -325,10 +325,19 @@ def unauthorize_receipt(request: Request, receipt_id: str, x_api_key: Optional[s
     return {"ok": True, "item": item}
 
 
-def check_statement_links(request, receipt, deleting=False):
+def check_statement_links(request, receipt, deleting=False, *, original=None):
     from app.routers.accounting import paths, read
+    from app.services.statement_review import merchant
     for _, _, charge in expenses.links(read(paths(request), "statements")):
-        if charge["matched_receipt_id"]==receipt["id"] and (deleting or not expenses.matchable(charge,receipt)):
+        if charge["matched_receipt_id"] != receipt["id"]:
+            continue
+        mismatch = False
+        if original:
+            for key, norm in (("vendor", merchant), ("receipt_number", lambda v: str(v or "").strip().casefold())):
+                expected = norm(charge.get(key))
+                if expected and original.get(key) != receipt.get(key) and norm(receipt.get(key)) != expected:
+                    mismatch = True
+        if deleting or mismatch or not expenses.matchable(charge, receipt):
             raise HTTPException(409, "Unlink this receipt in Statements before changing the matched charge.")
 
 
@@ -374,16 +383,17 @@ async def edit_receipt(request: Request, receipt_id: str, x_api_key: Optional[st
             item["amount"]=0
         else:
             item.pop("tracking_number",None)
-        if any(item.get(k)!=original.get(k) for k in ("po_number","job_number","customer","tracking_number","document_type")):
+        if any(item.get(k)!=original.get(k) for k in ("po_number","job_number","customer","tracking_number","document_type","vendor")):
             item.pop("po_id",None)
             item.pop("job_id",None)
+            item.pop("order_match",None)
             register.link_order(request,item)
         expenses.cents(item["amount"])
         details = expenses.lines(details, item["amount"]) if item.get("document_type","Receipt") == "Receipt" else []
         changed_lines = details != item.get("expense_lines", [])
         item["expense_lines"] = details
-        if any(original.get(k)!=item.get(k) for k in ("amount","date","card_last4","document_type")):
-            check_statement_links(request,item)
+        if any(original.get(k)!=item.get(k) for k in ("amount","date","card_last4","document_type","vendor","receipt_number")):
+            check_statement_links(request,item,original=original)
         if changed_lines or any(item.get(k)!=original.get(k) for k in ("amount", "vendor", "date", "employee", "category", "card_last4", "document_type")):
             item["authorization_status"] = "Pending Authorization"
             item.pop("authorized_by", None)

@@ -143,6 +143,8 @@ async def create(platform:str,request:Request,document_type:str=Form(...),vendor
 def _store_document(platform,request,document_type,vendor,document_number,document_date,po_number,job_number,
                     notes,parsed,library_scope,source_order_id,original,raw,actor):
     statement=platform=='sdc' and document_type=='statement' and library_scope=='accounting'
+    if statement:
+        statement_review.unique_transactions(parsed.get('transactions', []))
     convention=parsed.get('sign_convention','')
     suffix=Path(original).suffix.lower()
     folder,index=paths(request,platform);identifier=uuid.uuid4().hex
