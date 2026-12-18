@@ -54,6 +54,13 @@ window.PdsPurchaseLines = (() => {
     const selected = form.querySelector('#upoEstimateSelected');
     const vendors = form.querySelector('#upoEstimateVendor');
     let estimates = [], chosen = null, revision = 0, activeJob = '', limit = 12;
+    const scope=document.createElement('select');
+    scope.className='input po-estimate-scope';scope.setAttribute('aria-label','Estimate list');
+    scope.add(new Option('All','all'));
+    scope.add(new Option('Approved','approved'));
+    scope.hidden=true;
+    input.after(scope);
+    scope.onchange=()=>{select(null);limit=12;input.focus();matches()};
     const key = (estimate, line) => JSON.stringify(estimate.source === 'sales'
       ? ['sales', activeJob, estimate.number, line.index]
       : [estimate.job_id || activeJob, estimate.number, line.index]);
@@ -62,12 +69,17 @@ window.PdsPurchaseLines = (() => {
     const caption = e => [e.number, e.customer, e.address, e.lines.length + (e.lines.length === 1 ? ' part line' : ' part lines'),
       activeJob && e.source === 'job' ? 'This job' : '', e.approved ? 'Approved' : ''].filter(Boolean).join(' · ');
     function update() {
-      button.hidden = !chosen;
+      button.hidden = !chosen||!!chosen.blocked;
       button.disabled = !chosen || !picked().some(line => !hasLine(key(chosen,line)));
     }
     function select(estimate) {
       chosen = estimate;
       selected.textContent = estimate ? caption(estimate) : '';
+      if(estimate && !activeJob){
+        const note=document.createElement('div');note.className='po-estimate-note';
+        note.textContent=estimate.blocked||(estimate.approved?'':'Not approved. Copying parts leaves estimate approval unchanged.');
+        if(note.textContent)selected.append(note);
+      }
       results.hidden = true;
       vendors.replaceChildren();
       vendors.hidden = true;
@@ -82,16 +94,26 @@ window.PdsPurchaseLines = (() => {
       update();
     }
     function matches() {
-      const words = input.value.trim().toLowerCase().split(/\s+/);
+      const words = input.value.trim().toLowerCase().replace(/#/g,'').split(/\s+/);
       const found = estimates.filter(e => {
-        const text = [e.number,e.customer,e.address,e.job_number].join(' ').toLowerCase();
+        if(!activeJob && scope.value==='approved' && !e.approved)return false;
+        const text = [e.number,e.customer,e.address,e.job_number,e.reference,e.customer_po].join(' ').toLowerCase();
         return words.every(w => text.includes(w));
       });
       results.replaceChildren();
       for (const estimate of found.slice(0,limit)) {
         const option = document.createElement('button');
         option.type = 'button'; option.textContent = caption(estimate);
-        option.onclick = () => { input.value = estimate.number; select(estimate); button.focus(); };
+        if(!activeJob){
+          const summary = [estimate.blocked || (!estimate.approved ? 'Not approved' : ''),
+            estimate.job_number && 'Ticket '+estimate.job_number,estimate.reference,estimate.date].filter(Boolean).join(' · ');
+          if(summary){
+            const info=document.createElement('small');info.textContent=' '+summary;
+            option.append(info);
+          }
+        }
+        option.onmousedown=e=>e.preventDefault();
+        option.onclick = () => { input.value = estimate.number; select(estimate); if(!button.hidden)button.focus(); };
         results.append(option);
       }
       if (found.length > limit) {
@@ -100,7 +122,7 @@ window.PdsPurchaseLines = (() => {
         more.onclick=()=>{const next=limit;limit+=12;matches();results.children[next]?.focus();};
         results.append(more);
       }
-      if (!found.length) results.textContent = 'No matching estimates with parts';
+      if (!found.length) results.textContent = activeJob?'No matching estimates with parts':'No matching estimates';
       results.hidden = false;
     }
     input.onfocus = () => { if(!input.disabled)matches(); };
@@ -131,12 +153,13 @@ window.PdsPurchaseLines = (() => {
     };
     async function refresh(jobId, keepNumber = '', offer = false) {
       const current=++revision;
+      scope.hidden=!!jobId;scope.value='all';scope.disabled=true;
       activeJob=jobId||'';estimates=[];input.value='';input.disabled=true;select(null);
       if(!keepNumber)status.replaceChildren();
       try {
         const data=await fetchEstimates(activeJob);
         if(current!==revision || !form.isConnected)return;
-        estimates=data.estimates;input.disabled=false;
+        estimates=data.estimates;input.disabled=false;scope.disabled=false;
         const linked=estimates.filter(e=>activeJob && e.source==='job');
         const approved=linked.filter(e=>e.approved);
         const candidate=estimates.find(e=>e.number===keepNumber) || (approved.length===1 ? approved[0] : linked.length===1 ? linked[0] : null);

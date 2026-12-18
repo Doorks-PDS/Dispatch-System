@@ -39,9 +39,14 @@
     if (job.job_number) overview.append(node('small','Job #'+job.job_number));
     overview.append(node('h3',job.customer));
     const list = node('dl');
-    const detail = (label, value) => {if (value) list.append(node('dt',label),node('dd',String(value)));};
-    detail('Jobsite',job.address);
-    detail('Contact',[job.contact || job.contact_name || job.caller_name,job.email || job.contact_email].filter(Boolean).join(' · '));
+    const detail = (label, value) => {
+      if (!value) return;
+      const item=node('dd');item.append(value);list.append(node('dt',label),item);
+    };
+    if(job.address)detail('Jobsite',window.PdsTicketDirectory?.maps(job.address)||job.address);
+    detail('Contact',job.contact || job.contact_name || job.caller_name);
+    const address=job.email||job.contact_email;
+    if(address)detail('Email',window.PdsTicketDirectory?.email(address)||address);
     if(window.PdsMosesCards?.phoneLinks){
       for(const [label,link] of window.PdsMosesCards.phoneLinks(job)){
         const value=node('dd');value.append(link);list.append(node('dt',label),value);

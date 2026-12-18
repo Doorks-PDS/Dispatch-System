@@ -106,6 +106,10 @@ class BoardTicket(BaseModel):
     number: str = Field(default="", max_length=40)
 
 
+class BoardStage(BoardTicket):
+    verified_lines: bool = Field(default=False, strict=True)
+
+
 class BoardPrepare(BoardTicket):
     estimate_number: str = Field(default="", pattern=r"^RE[0-9]+$|^$")
 
@@ -170,8 +174,8 @@ def change_board_draft(kind: Literal["estimate","invoice"],job_id: str,action: L
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/stage')
-def stage_ticket(kind: Literal["estimate","invoice"],job_id: str,payload: BoardTicket,request: Request):
-    return billing_board.stage_delivery(request,kind,job_id,payload.number,payload.revision)
+def stage_ticket(kind: Literal["estimate","invoice"],job_id: str,payload: BoardStage,request: Request):
+    return billing_board.stage_delivery(request,kind,job_id,payload.number,payload.revision,verified_lines=payload.verified_lines)
 
 
 @router.post('/pds/billing-board/{kind}/{job_id}/email-review')

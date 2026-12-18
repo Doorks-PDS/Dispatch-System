@@ -564,7 +564,8 @@ def _build_document(request, job, document_type, details):
         missing.append('Applicable sales tax rate; a city rate is not inferred')
     recommendations = _recommendations(details.get('scope') or details.get('completed_work') or work,
                                        selected_rows, labor_type, freight)
-    terms = details.get('terms', '').strip() or _text(pricing.get('default_terms'), 500)
+    from app.services.pds_document_terms import configured, for_customer
+    terms = details.get('terms', '').strip() or for_customer(request,job,pricing={"default_terms":configured(pricing)})
     if not terms:
         missing.append('Payment terms')
     customer = _text(job.get('customer') or job.get('customer_name'), 240)

@@ -451,6 +451,9 @@ def classify(data,extracted,files=()):
     if notice and kind in ('Question','Expense receipt','Supplier bill','Invoice correspondence','Document request','Payment inquiry','Spam'):
         kind='Spam' if notice=='promotion' else 'Invoice correspondence'
         source['mail_signal']=notice
+    if not source.get('mail_signal'):
+        from app.services.pds_estimate_intent import refine
+        kind=refine(kind,data.subject,current)
     suggested_work = ''
     if kind=='Estimate request':
         suggested_work='Sales lead'

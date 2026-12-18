@@ -40,7 +40,10 @@ def check(base, chrome, _):
         page.locator(".jobrow").filter(has_text="Phone Fixture").first.click()
         drawer = page.locator(".drawer").last
         grid = drawer.locator(".pds-ticket-reference-grid")
-        for width in (1280,390):
+        expect(grid.locator('a[href^="tel:"]')).to_have_count(0)
+        expect(grid).to_contain_text('619-555-0100')
+        expect(grid).to_contain_text('619-555-0199')
+        for width in (390,320):
             page.set_viewport_size(dict(width=width, height=850))
             expect(grid.locator('a[href="tel:6195550100"]')).to_be_visible()
             expect(grid.locator('a[href="tel:6195550199"]')).to_be_visible()

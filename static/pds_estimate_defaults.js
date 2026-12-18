@@ -4,22 +4,23 @@
     select.value=value||'';
   }
 
-  function customerTerms(dom, customers, initialId, preserveTerms) {
+  function customerTerms(dom, customers, initialId, preserveTerms, fallback='') {
     const normalize=s=>String(s||'').trim().replace(/\s+/g,' ').toLowerCase();
     let linked=customers.find(c=>initialId && c.id===initialId && normalize(c.company_name)===normalize(dom.customer.value));
     let lastName=dom.customer.value, manual=preserveTerms;
+    const terms=()=>String(linked?.payment_terms||'').trim() || fallback;
     function resolve(force=false) {
       const name=dom.customer.value;
       if (normalize(name)!==normalize(lastName)) { linked=null; manual=false; lastName=name; }
       const hits=customers.filter(c=>normalize(c.company_name)===normalize(name));
       if(!linked) linked=hits.length===1 ? hits[0] : null;
-      if(force || !manual) setTerms(dom.terms,linked?.payment_terms);
+      if(force || !manual) setTerms(dom.terms,terms());
     }
     dom.terms.addEventListener('change',()=>{manual=true;});
     dom.customer.addEventListener('input',()=>resolve());
     dom.customer.addEventListener('change',()=>resolve());
     resolve();
-    return {id:()=>linked?.id||'', select(id){
+    return {id:()=>linked?.id||'', terms, select(id){
       const row=customers.find(c=>c.id===id);
       if(!row)return;
       dom.customer.value=row.company_name; lastName=row.company_name; linked=row; manual=false; resolve(true);

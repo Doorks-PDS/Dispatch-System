@@ -43,7 +43,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
     const notice=el('p','','qbh-muted');notice.setAttribute('role','status');
     const tools=el('div','','qbh-toolbar');
     const reminders=window.pdsReminderSwitch('Automatic invoice reminders',data.enabled,value=>change('reminders',value));
-    reminders.title='Automatic invoice reminders run at 7:00 AM Pacific';
+    reminders.title='Automatic reminders start at 7 AM Pacific and recheck every 15 minutes until 5 PM.';
     const receiving=window.pdsReminderSwitch('Create QuickBooks item receipts for fully received POs',data.receiving,value=>change('receiving',value));
     for(const control of [reminders,receiving])control.querySelector('input').disabled=!data.connected;
     if(fixedMode!=='po')tools.append(reminders);
@@ -65,11 +65,49 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
       catch(err){reportError='Invoice totals unavailable';}
     }
     if(!activity)body.append(tools);
+    if(!activity && fixedMode==='invoice'){
+      const schedule=el('details');
+      schedule.append(el('summary','When are reminders sent?'),
+        el('p',reminders.title+' Only opted-in customers with an open balance verified in the last 24 hours qualify. A missed check never sends several reminders for the same invoice at once.'));
+      body.append(schedule);
+    }
     body.append(notice);
     const search=el('input',null,'input');search.type='search';search.placeholder='Find invoice, customer, PO or status';search.setAttribute('aria-label',search.placeholder);
     const rows=el('div','','qbh-invoices'),orders=el('div','','qbh-invoices');
     if(!onlyNumber)body.append(search);
     body.append(rows,orders);
+    function termsPanel(card, actions, row){
+      if(row.desktop || row.closed || !(row.terms_sync || row.terms_review || row.terms_can_sync))return;
+      const sync=row.terms_sync||{}, stop=sync.state==='queued';
+      const note=el('div','','hint');
+      note.setAttribute('role','status');
+      const line=text=>note.append(el('div',text));
+      if(row.terms_mismatch)line(['QuickBooks still shows',row.qb_terms,row.qb_due?'due '+row.qb_due:''].filter(Boolean).join(' ')+'.');
+      if(sync.message)line(sync.message);
+      if(row.reissue_required)line('Reminders paused. Once the terms match, send the corrected invoice to the customer.');
+      card.append(note);
+      if(!data.connected || !(stop || row.terms_can_sync))return;
+      const action=button(stop?'Stop terms sync':'Sync invoice terms',async()=>{
+        const target=row.number+' · QuickBooks #'+row.qb_number;
+        if(!confirm(stop?'Stop the pending terms update for '+target+'?':
+            'Update '+target+' to '+row.terms+', due '+row.due+' on the next Web Connector run? Only this invoice will change.'))return;
+        action.disabled=true;
+        let result;
+        try{
+          result=await fetchJSON('/pds-quickbooks/desktop/invoice-terms/'+encodeURIComponent(row.number)+(stop?'/stop':'/queue'),{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify(stop?{check_id:sync.id}:{terms:row.terms,due_date:row.due,qb_number:row.qb_number,confirm:true})
+          });
+        }catch(err){
+          note.textContent=err.message || 'Refresh and check the terms in QuickBooks Hub.';
+          action.disabled=false;
+          return;
+        }
+        note.textContent=result.message || (stop?'Terms sync stopped.':'Check the next Web Connector run.');
+        if(body.isConnected)await window.pdsInvoiceTracker(host,fetchJSON,receive,activity,fixedMode,openMail,onlyNumber);
+      });
+      actions.append(action);
+    }
     function pdfButton(name,url,meta=[]){
       const title=button(name,()=>window.PDSOfficePanels(name,panel=>{
         if(meta.length)panel.append(el('p',meta.join(' · ')));
@@ -130,7 +168,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             if(fresh?.customer_id)panel.append(directoryButton(fresh),notice);
             if(fresh&&!fresh.closed){
               panel.append(window.pdsCustomerReminderSwitch(fetchJSON,fresh.customer_id,fresh.customer_enabled,picker.selectedOptions[0].textContent,reload));
-              if(!fresh.to.length)panel.append(el('p','Add an invoice email to this customer before sending reminders.'));
+              if(!fresh.to.length)panel.append(el('p','Enter a one-time address in the reminder draft or save the invoice email on this customer for automatic reminders.'));
               if(!data.enabled)panel.append(el('p','Automatic invoice reminders are off in Accounts Receivable.'));
             }
           }catch(error){notice.textContent=error.message;save.disabled=false;}
@@ -213,6 +251,7 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
             if(r.jobsite)card.append(el('small',r.jobsite));
             const related=el('div','','pds-ticket-actions'),job=jobButton(r);
             if(job)related.append(job);
+            if(invoice && invoices.has(r.number))termsPanel(card,related,r);
             if(invoice && data.connected && invoices.has(r.number))related.append(billingLink(r));
             for(const estimate of r.estimates||[]){
               const name=(estimate.source?'Source estimate ':'Job estimate ')+estimate.number+(estimate.total==null?'':' · '+currency(estimate.total));
@@ -265,22 +304,37 @@ window.pdsInvoiceTracker=async function(host,fetchJSON,receive,activity=false,fi
         card.append(title,el('div',r.jobsite),el('div',[r.status,r.document_total!=null?'Invoice '+currency(Number(r.document_total)):'',r.balance==null?'':'Balance '+currency(Number(r.balance)),r.qb_number?'QB '+r.qb_number:''].filter(Boolean).join(' · ')),
           el('small',[r.terms,r.sent?'Sent '+r.sent:r.invoice_date?'Dated '+r.invoice_date:'',r.due?'Due '+r.due:'',r.as_of?'Last sync '+new Date(r.as_of).toLocaleString():''].filter(Boolean).join(' · ')));
         if(fixedMode==='invoice')showDue(card,r);
+        termsPanel(card,actions,r);
         if(data.connected)actions.append(billingLink(r));
-        if(!r.closed && openMail){
+        if(!r.closed && openMail && !r.terms_review){
+          const resultNote=el('p','','hint');
+          resultNote.setAttribute('role','status');resultNote.hidden=true;
+          card.append(resultNote);
           const draft=button('Send reminder',async()=>{
             draft.disabled=true;
-            try{const result=await fetchJSON(path+'/'+encodeURIComponent(r.number)+'/reminder-draft',{method:'POST'});openMail(result.id);}
-            catch(err){notice.textContent=err.message;draft.disabled=false;}
+            resultNote.hidden=false;resultNote.textContent='Checking the invoice and preparing your draft…';
+            try{
+              const result=await fetchJSON(path+'/'+encodeURIComponent(r.number)+'/reminder-draft',{method:'POST'});
+              if(card.isConnected)await openMail(result.id);
+            }catch(err){
+              resultNote.textContent=err.message||'Refresh Accounts Receivable and try again.';
+              resultNote.scrollIntoView({block:'nearest'});draft.disabled=false;
+            }
           });
           actions.append(draft);
         }
         if(!r.closed){
           const active=data.enabled && r.customer_enabled && !r.paused;
-          const countdown=!active?'':!r.to.length?'No invoice email':!r.next_date?'Review terms':
-            r.days_left===0?'Reminder due today':'Next reminder in '+r.days_left+'d';
-          const state=el('span',active?'Reminders on':'Reminders off','pds-reminder-badge');
-          state.dataset.enabled=String(active);card.append(state);
-          if(countdown)card.append(el('small',countdown+(r.next_date && r.to.length?' · '+r.next_date:'')));
+          const hold=active && r.automatic_hold;
+          const state=el('span',hold?'Reminder on hold':active?'Reminders on':'Reminders off','pds-reminder-badge');
+          state.dataset.enabled=String(Boolean(active && !hold));card.append(state);
+          const reason=hold || (!data.connected?'Connect QuickBooks to verify balances.':
+            !data.enabled?'Automatic reminders are off in Accounts Receivable.':
+            r.paused?'Paused for this invoice.':!r.customer_id?'Link a billing customer.':
+            !r.customer_enabled?'Customer reminders are off.':!r.to.length?'Check the invoice email.':
+            !r.next_date?'Review payment terms.':'');
+          const countdown=r.days_left===0?'Reminder due today':'Next reminder in '+r.days_left+'d';
+          card.append(el('small',reason || countdown+' · '+r.next_date));
         }
         if(!activity){
           const controls=el('div','','pds-reminder-controls');

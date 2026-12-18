@@ -1,8 +1,8 @@
 """Queue one office-approved PDS document, only when every Desktop choice is resolved.
 
-This code is reached on a new order, the first accepted external send or an
-explicit, versioned request by the office. Reads, mail reconciliation, retries
-and Web Connector polling never initiate a new transaction.
+Only a new order, first accepted external send or explicit versioned request
+may initiate a transaction. The connector may finish a pending exact handoff
+after approved matches arrive. Reads and reconciliation never authorize one.
 """
 import logging
 from types import SimpleNamespace
@@ -95,11 +95,13 @@ def verify_source(request, kind, source, check):
     matches = [job for job in request.app.state.calendar_store.list_jobs()
                if (job.get("id") == job_id if job_id else number and job.get("job_number") == number)]
     cancelled = {"cancelled", "canceled", "void", "voided"}
-    if (len(matches) != 1 or str(matches[0].get("status") or "").casefold() in cancelled
-            or str(source.get("status") or "").casefold() in cancelled):
+    independent = kind == "supplier_po" and not number and orders.standalone(source)
+    if (not independent and (len(matches) != 1 or str(matches[0].get("status") or "").casefold() in cancelled)
+            or str(source.get("status") or "").casefold() in cancelled
+            or any(source.get(k) for k in ("deleted_at", "voided_at", "archived_at"))):
         raise HTTPException(409, "Review the linked ticket before queueing.")
-    job = matches[0]
     if kind == "invoice":
+        job = matches[0]
         if source.get("customer_id") and job.get("customer_id") and source["customer_id"] != job["customer_id"]:
             raise HTTPException(409, "Review the customer on this invoice and ticket.")
         party, local, name = "customers", check["document_refs"]["local_customer"], source.get("customer")
@@ -113,9 +115,10 @@ def verify_source(request, kind, source, check):
 
 def choices(request, db, record, ledger, kind, check, values, *, link=True):
     """Resolve all selections under the same company lock used to enqueue the transaction."""
+    from app.services.pds_desktop_waiting import NeedsMatch
     run = items.status(record).get("run")
     if not run:
-        raise HTTPException(409, "Read the QuickBooks item list first.")
+        raise NeedsMatch("Read the QuickBooks item list first.")
     lines = values["lines"]
     if link and any(line.get("local_id") or line.get("catalog_alias") for line in lines):
         directory.auto_link_exact(request, db, record, "parts")
@@ -137,6 +140,8 @@ def choices(request, db, record, ledger, kind, check, values, *, link=True):
             requests.append("")
         else:
             detail = line.get("match_detail") or "Choose the QuickBooks item."
+            if not line.get("ambiguous") and line.get("can_remember"):
+                raise NeedsMatch(f"Line {i} · {detail}")
             raise HTTPException(409, f"Line {i} · {detail}")
     learned, expected = posting.learned_settings(db, record, ledger, kind, check, values)
     if kind == "invoice":

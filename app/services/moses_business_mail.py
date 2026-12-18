@@ -221,7 +221,7 @@ def advance(request, task, message, confirm):
         f['files'] = list(dict.fromkeys(f.get('files',[]) + [task['file']]))
         f.pop('await_file',None)
     subject = f.get('subject') or ('Request for quotation' + (' – '+f['topic'][:115] if f.get('topic') else '') if f.get('rfq') else 'Message from Priority Door Systems')
-    row = mail.save(request, ident, mail.Draft(version=task.get('mail_version',0), to=';'.join(f.get('to',[])),
+    row = mail.save(request, ident, mail.Draft(version=task.get('mail_version',0), supplier_request=bool(f.get('rfq')), to=';'.join(f.get('to',[])),
                     cc=';'.join(f.get('cc',[])), subject=subject, body=f.get('body',''), attachment_ids=f.get('files',[])),cc_reviewed=f.get('cc_reviewed',False))
     task['mail_version'] = row['version']
     for key in ('to','cc'):

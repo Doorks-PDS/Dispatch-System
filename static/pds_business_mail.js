@@ -78,7 +78,8 @@
     root.innerHTML=`<header><h2>Business email</h2><div class="mail-actions"><button type="button" class="btn mail-mobile" data-jump>View activity</button><button type="button" class="btn" data-back>← Business Hub</button></div></header>
       <div class="mail-grid"><section class="card mail-compose">
       <div class="mail-heading"><h3 data-title>Draft email</h3><button class="btn" type="button" data-new>New email</button></div><p data-state hidden></p>
-      <p class="hint mail-sender" data-sender></p>
+      <p class="hint mail-sender" data-sender></p><p class="hint" data-reminder-note hidden></p>
+      <button class="btn" type="button" data-reminder-refresh hidden>Refresh reminder</button>
       <fieldset data-fields>
       <div class="mail-picker"><label>Customer<input class="input" data-customer aria-label="Customer" autocomplete="off" placeholder="Search customers"></label><div data-companies></div></div>
       <p class="hint" data-customer-status role="status"></p>
@@ -117,7 +118,7 @@
       </section><section class="card"><h3>My drafts and messages</h3><div data-history></div></section></aside></div>`;
     const q=k=>root.querySelector('[data-'+k+']');
     let id='',version=0,files=[],settings={},dirty=false,busy=false,review=null;
-    let suggestion=null,activityRequest=0;
+    let suggestion=null,activityRequest=0,reminder=null;
     const voice=voiceRecording?.({button:q('mic'),textarea:q('instruction'),controls:q('voice'),status:q('mic-status'),
       allowWake:false,idleLabel:'Dictate instructions',readyLabel:'Review the instructions, then preview the suggestion.',
       active:()=>root.isConnected && !q('fields').hidden});
@@ -202,7 +203,7 @@
       q('files').replaceChildren();
       for(const item of files){
         const wrap=element('span',item.filename,'mail-file');
-        wrap.append(button('Remove',()=>{files=files.filter(f=>f.id!==item.id);dirty=true;renderFiles();}));
+        if(reminder?.invoice_file!==item.id)wrap.append(button('Remove',()=>{files=files.filter(f=>f.id!==item.id);dirty=true;renderFiles();}));
         q('files').append(wrap);
       }
     }
@@ -211,8 +212,17 @@
         voice?.reset();customerPicker.close(); q('customer').value='';q('instruction').value='';updateCustomer(null);
       }
       id=row?.id||crypto.randomUUID().replaceAll('-','');version=row?.version||0;files=row?.attachments||[];
+      reminder=row?.invoice_reminder||null;
+      q('cc').readOnly=!!reminder;q('contact-cc').hidden=!!reminder;
+      q('reminder-refresh').hidden=q('reminder-note').hidden=!reminder||row.status!=='draft';
+      q('reminder-note').textContent=reminder?[
+        reminder.snapshot?.customer,
+        reminder.snapshot?.last_contact==null?'Refresh this older reminder before sending.':'',
+        !row.to.length?'Choose a recipient or enter a one-time invoice email.':'',
+        'Only this reminder uses your To edits. Office copies are automatic.'
+      ].filter(Boolean).join(' · '):'';
       q('to').value=(row?.to||[]).join('; ');q('cc').value=(row?.cc||[]).join('; ');
-      q('subject').value=row?.subject||'';q('body').value=row?.body||'';q('template').value='blank';q('file').value='';
+      q('subject').value=row?.subject||'';q('body').value=row?.body||'';q('template').value=row?.supplier_request?'rfq':'blank';q('file').value='';
       q('to-list').replaceChildren();q('cc-list').replaceChildren();renderFiles();dirty=false;review=null;
       q('sender').textContent='From '+(row?.from||settings.from||'PDS sender not configured')+' · Replies to '+(row?.reply_to||settings.reply_to||'PDS reception');
       if(row&&row.status!=='draft'){status('');showPreview(row,false);return;}
@@ -229,12 +239,14 @@
       if(canSend){
         const bar=element('footer','');bar.append(button('Edit message',()=>render(row)),button('Send email',()=>run(async()=>{
           const result=await fetchJSON(api+'/'+id+'/send',json('POST',{version:review.version,approve:true}));
-          render(result);status('Submitted to Resend.');await Promise.all([refreshList(),refreshActivity()]);
+          render(result);status(result.history_warning||'Submitted to Resend.');
+          const refresh=await Promise.allSettled([refreshList(),refreshActivity()]);
+          if(refresh.some(r=>r.status==='rejected'))status('Submitted to Resend. Refresh to see updated history.');
         }),'btn btn-orange'));p.append(bar);
       }
       if(row.status==='submitted'){
         p.append(button('Draft follow-up',()=>{
-          render(null);q('to').value=row.to.join('; ');q('cc').value=row.cc.join('; ');
+          render(null);if(row.supplier_request)q('template').value='rfq';q('to').value=row.to.join('; ');q('cc').value=row.cc.join('; ');
           q('subject').value=(/^Re:/i.test(row.subject)?row.subject:'Re: '+row.subject).slice(0,180);
           q('body').value='Hello,\n\nI’m following up on '+row.subject+'. Could you send us an update?\n\nThank you,\nPriority Door Systems';
           dirty=true;q('body').focus();
@@ -248,7 +260,7 @@
       try{await work();}catch(e){status(e.message||String(e));}finally{busy=false;root.inert=false;q('fields').disabled=false;root.removeAttribute('aria-busy');}
     }
     async function save(){
-      const row=await fetchJSON(api+'/'+id,json('PUT',{version,to:q('to').value,cc:q('cc').value,subject:q('subject').value,body:q('body').value,attachment_ids:files.map(f=>f.id)}));
+      const row=await fetchJSON(api+'/'+id,json('PUT',{version,supplier_request:q('template').value==='rfq',to:q('to').value,cc:q('cc').value,subject:q('subject').value,body:q('body').value,attachment_ids:files.map(f=>f.id)}));
       render(row);return row;
     }
     async function refreshList(){
@@ -373,7 +385,7 @@
         return {start,end:next<0?value.length:caret+next};
       }
       searchableList(input,q(field+'-list'),{
-        choices:()=>customer?contacts:generalChoices,
+        choices:()=>input.readOnly?[]:customer?contacts:generalChoices,
         query:()=>{const {start,end}=token(); return input.value.slice(start,end);},
         choose:row=>{
           const {start,end}=token();
@@ -399,8 +411,24 @@
         files.push(await fetchJSON(api+'/'+id+'/file',{method:'POST',body:form}));dirty=true;renderFiles();
       }
     });
+    q('reminder-refresh').onclick=()=>run(async()=>{
+      if(!reminder||!leave())return;
+      const path='/pds-quickbooks/desktop/tracker/'+encodeURIComponent(reminder.number)+'/reminder-draft';
+      try{
+        const fresh=await fetchJSON(path,{method:'POST'});
+        render(await fetchJSON(api+'/'+fresh.id));
+        status('Fresh reminder ready for review. Your previous saved draft is in history.');
+        await refreshList().catch(()=>{});
+      }catch(err){
+        q('reminder-note').textContent=err.message||'Check this invoice in Accounts Receivable.';
+      }
+    });
     q('save').onclick=()=>run(async()=>{await save();status('Draft saved.');await refreshList();});
     q('review').onclick=()=>run(async()=>{
+      if(reminder&&reminder.snapshot?.last_contact==null){
+        q('reminder-refresh').scrollIntoView({block:'center'});
+        throw Error('Use Refresh reminder to check the latest invoice before sending.');
+      }
       if(!q('to').value.trim()||!q('subject').value.trim()||!q('body').value.trim())throw Error('Add a recipient, subject and message to review this email.');
       const row=await save();showPreview(row,true);await refreshList();
     });

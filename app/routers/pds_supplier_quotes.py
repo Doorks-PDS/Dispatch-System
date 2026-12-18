@@ -17,7 +17,7 @@ import os
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from app.services import pds_mail_routing as routing
 from app.services.pds_supplier_archive import write_guard, validate_references, is_archived
 
@@ -32,6 +32,9 @@ MAX_TOTAL_BYTES = 12 * 1024 * 1024
 
 
 class QuoteDraft(BaseModel):
+    # Recipient belongs to this RFQ. The saved supplier's address is never overwritten.
+    recipient_email: str | None = Field(default=None, max_length=254)
+    expected_update: str | None = Field(default=None,max_length=64)
     supplier_id: str = Field(default='', max_length=100)
     supplier_name: str = Field(default='', max_length=200)
     supplier_email: str = Field(default='', max_length=254)
@@ -153,7 +156,7 @@ def _email_readiness(recipient: str = '') -> dict:
 @router.get('/config')
 def supplier_quote_email_config(request: Request):
     _auth(request, write=True)
-    return _email_readiness()
+    return {**_email_readiness(), 'staff_copy':routing.staff_email(request) if getattr(request,'app',None) else ''}
 
 
 @router.get('')
@@ -168,12 +171,24 @@ def list_quotes(request: Request, q: str = '', status: str = ''):
     return {'items': sorted(items, key=lambda x: x.get('updated_at', ''), reverse=True)[:500]}
 
 
+def _recipient(raw):
+    from app.services.moses_pds_document_email import _mailboxes
+    if raw is None:
+        return None
+    if any(ch in raw for ch in '\r\n,;') or raw.strip() and raw.count('@')!=1:
+        raise HTTPException(422, 'Enter one supplier email address.')
+    items = _mailboxes(raw,field='Supplier',maximum=1)
+    return items[0] if items else ''
+
+
 @router.post('')
 def create_quote(payload: QuoteDraft, request: Request):
     actor = _auth(request, write=True)
     name, email = _supplier(request, payload.supplier_id, payload.supplier_name, payload.supplier_email)
+    if len(payload.description.strip())<3:
+        raise HTTPException(422,'Describe the requested pricing.')
     now = _now()
-    row = {'id': uuid4().hex, 'supplier_id': payload.supplier_id,
+    row = {'id': uuid4().hex, 'recipient_email': _recipient(payload.recipient_email), 'supplier_id': payload.supplier_id,
            'supplier_name': name, 'supplier_email': email,
            'job_number': payload.job_number.strip(), 'description': payload.description.strip(),
            'quantity': payload.quantity, 'notes': payload.notes.strip(),
@@ -264,8 +279,14 @@ def edit_quote_draft(quote_id: str, payload: QuoteDraft, request: Request):
         validate_references(request,{'supplier_id':payload.supplier_id,'supplier_name':name})
         rows = _read(path)
         row = _find_quote(rows, quote_id)
-        if row.get('status') != 'draft':
+        if row.get('status') != 'draft' or row.get('send_intent_id'):
             raise HTTPException(409, 'Only unsent drafts may be edited')
+        if payload.expected_update is not None and row.get('updated_at')!=payload.expected_update:
+            raise HTTPException(409, 'This draft changed. Reopen it to see the latest recipient and attachments.')
+        if len(payload.description.strip())<3:
+            raise HTTPException(422,'Describe the requested pricing.')
+        if payload.recipient_email is not None or payload.supplier_id!=row.get('supplier_id'):
+            row['recipient_email']=_recipient(payload.recipient_email)
         row.update(supplier_id=payload.supplier_id, supplier_name=name, supplier_email=email,
                    job_number=payload.job_number.strip(), description=payload.description.strip(),
                    quantity=payload.quantity, notes=payload.notes.strip(),
@@ -358,25 +379,32 @@ def _verified_send_files(request, row):
     return result
 
 
+def _preview(request,row,actor):
+    from app.services.moses_email_transport import merged_cc
+    name,primary = _supplier(request,row.get('supplier_id') or '',row.get('supplier_name') or '',row.get('supplier_email') or '')
+    address=_recipient(row.get('recipient_email') if row.get('recipient_email') is not None else primary) or ''
+    cc=merged_cc([address], [routing.staff_email(request)])
+    readiness=_email_readiness(address)
+    result={'status':row.get('status'),'from':readiness['from'],'to':address,
+            'recipient_verified':bool(address),'reply_to':readiness['reply_to'],'cc':cc,
+            'subject':_safe_subject(row),'text':_email_details(row,name),
+            'attachments':[a for a in row.get('attachments',[]) if a.get('purpose','request')=='request'],
+            'quote_id':row['id'],'updated_at':row.get('updated_at')}
+    fingerprint=json.dumps([actor['id'],row.get('supplier_id'),name,primary,result],sort_keys=True)
+    return {**result,'preview_key':sha256(fingerprint.encode()).hexdigest(),
+            'send_ready':readiness['send_ready'] and bool(address),'setup_issues':readiness['setup_issues']}
+
+
 @router.get('/{quote_id}/email-preview')
 def preview_supplier_email(quote_id: str, request: Request):
-    _auth(request, write=True)
-    from app.services.moses_delivery import _email
+    actor=_auth(request, write=True)
     with _locked(request) as path:
-        row = _find_quote(_read(path), quote_id)
-    name, address = _supplier(request, row.get('supplier_id') or '',
-                              row.get('supplier_name') or '', row.get('supplier_email') or '')
-    reply = routing.MOSES
-    readiness = _email_readiness(address)
-    return {'status': row.get('status'), 'from': readiness['from'],
-            'to': address, 'recipient_verified': bool(_email(address)), 'reply_to': reply, 'cc':routing.copies(request,[address]),
-            'send_ready': readiness['send_ready'], 'setup_issues': readiness['setup_issues'],
-            'subject': _safe_subject(row), 'text': _email_details(row, name),
-            'attachments': row.get('attachments', []), 'quote_id': quote_id}
+        return _preview(request,_find_quote(_read(path),quote_id),actor)
 
 
 class SendDecision(BaseModel):
-    approve: bool
+    approve: StrictBool
+    preview_key: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
 
 
 @router.post('/{quote_id}/send')
@@ -398,17 +426,18 @@ def send_supplier_request(quote_id: str, decision: SendDecision, request: Reques
     with _locked(request) as path:
         rows = _read(path)
         row = _find_quote(rows, quote_id)
-        if row.get('status') != 'draft':
-            raise HTTPException(409, 'Request already processed; review history before sending another email')
-        # Re-check the supplier directory at send time. Do not accept a new
-        # recipient from the browser or from a generated text prompt.
-        name, recipient = _supplier(request, row.get('supplier_id') or '',
-                                     row.get('supplier_name') or '', row.get('supplier_email') or '')
-        if not _email(recipient):
-            raise HTTPException(422, 'Saved supplier email is required before sending')
+        if row.get('status') != 'draft' or row.get('send_intent_id') or row.get('provider_message_id'):
+            raise HTTPException(409, 'Request already processed. Check the send history.')
+        # Recheck the exact reviewed message, copy, current supplier and files while locked.
+        preview=_preview(request,row,actor)
+        if (decision.preview_key is not None or row.get('recipient_email') is not None) and decision.preview_key!=preview['preview_key']:
+            raise HTTPException(409, 'This request changed. Reopen it to review the recipient and attachments before sending.')
+        recipient=preview['to']
+        if not recipient:
+            raise HTTPException(422, 'Choose a supplier contact or enter an email for this request.')
         attachments = _verified_send_files(request, row)
-        subject = _safe_subject(row)
-        message_text = _email_details(row, name)
+        subject = preview['subject']
+        message_text = preview['text']
         now = _now()
         row['status'] = 'send_uncertain'
         row['send_intent_id'] = uuid4().hex
@@ -416,14 +445,17 @@ def send_supplier_request(quote_id: str, decision: SendDecision, request: Reques
         row['send_requested_at'] = now
         row['updated_at'] = now
         row['updated_by'] = actor['name']
-        row['supplier_email'] = recipient
+        row['sent_to'] = recipient
+        row['sent_cc'] = preview['cc']
+        row['sent_subject'] = subject
+        row['sent_body'] = message_text
         row.setdefault('history', []).append({'status': 'send_uncertain', 'at': now,
             'by': actor['name'], 'action': 'send_intent',
             'note': 'Email approval saved; awaiting Resend response'})
         intent = row['send_intent_id']
         _save(path, rows)
     message = {'from': sender, 'to': recipient, 'reply_to': reply,
-               'subject': subject, 'text': message_text, 'cc':routing.copies(request,[recipient])}
+               'subject': subject, 'text': message_text, 'cc':preview['cc']}
     if attachments:
         message['attachments'] = attachments
     try:

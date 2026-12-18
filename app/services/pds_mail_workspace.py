@@ -235,9 +235,10 @@ def activity(request, start, end):
                 row.get("sent_at") or row.get("send_requested_at"),
                 row.get("provider_message_id"),
                 dict(
-                    to=row.get("supplier_email"),
-                    subject=row.get("email_subject"),
-                    body=row.get("email_message"),
+                    to=row.get("sent_to") or row.get("supplier_email"),
+                    cc=row.get("sent_cc"),
+                    subject=row.get("sent_subject") or row.get("email_subject"),
+                    body=row.get("sent_body") or row.get("email_message"),
                 ),
                 row.get("job_number"), staff_id=row.get("sent_by") or "",
                 staff_name=next((entry.get("by") for entry in reversed(row.get("history") or [])

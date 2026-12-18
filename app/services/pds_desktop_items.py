@@ -113,6 +113,17 @@ def search(request, term, category, run):
             return [dict(row) for row in rows]
 
 
+# Service presets and invoice visit labels share an identity. Other custom
+# labor (overtime, different crew sizes, etc.) still needs an exact selection.
+STANDARD = {
+    "code:trip": {"trip", "trip charge"},
+    "code:fuel": {"fuel", "fuel surcharge"},
+    "service:single": {"labor", "labour", "single tech labor", "single technician labor", "single labor"},
+    "service:crew": {"crew labor", "crew tech labor", "crew technician labor"},
+}
+CHARGES = {"ItemServiceRet", "ItemOtherChargeRet"}
+
+
 def line_identity(line):
     # Older posted handoffs have only the original suggested name and description.
     if line.get("local_id"):
@@ -127,7 +138,9 @@ def line_identity(line):
         return standard_code[code]
     if code in {"labor", "labour", "crew"}:
         description = key(line.get("description"))
-        service = re.fullmatch(r"(single tech labor|crew tech labor|single labor|crew labor)(?:\s*[·–-]\s*\d{4}-\d{2}-\d{2})?", description)
+        service = re.fullmatch(
+            r"(single|crew)(?: tech(?:nician)?)? labor"
+            r"(?:\s*[·–-]\s*(?:trip #?\d+\s*[·–-]\s*)?\d{4}-\d{2}-\d{2})?", description)
         if service:
             return "service:crew" if service[1].startswith("crew") else "service:single"
         if code in {"labor","labour"} and description in {"labor","labour","single technician labor"}:
@@ -314,10 +327,11 @@ def suggestions(db, record, ledger, kind, lines):
         if not run:
             continue
         candidates = {key(line.get(f)) for f in ("code", "suggested", "description")} - {""}
-        standard = {"code:trip": {"trip charge"}, "code:fuel": {"fuel surcharge"},
-                    "service:single": {"single tech labor", "single labor"},
-                    "service:crew": {"crew tech labor", "crew labor"}}.get(line_identity(line), set())
-        candidates.update(standard)
+        standard = STANDARD.get(line_identity(line), set()) if kind == "invoice" else set()
+        if standard:
+            # A generic LABOR code can carry a crew description. Never substitute
+            # a single-tech labor item when the actual line describes a crew.
+            candidates = standard
         found = {}
         for term in candidates:
             for row in db.execute("""SELECT id,name FROM desktop_items WHERE run=? AND category='line'
@@ -346,8 +360,12 @@ def suggestions(db, record, ledger, kind, lines):
                                    (run, identifier, code)).fetchone()
                 if exact:
                     line["match"]["verified_code"] = True
-            if standard and key(name.rsplit(":", 1)[-1]) in standard:
-                line["match"]["verified_code"] = True
+            if standard:
+                meta = db.execute("SELECT entity FROM desktop_item_types WHERE run=? AND id=?",
+                                  (run, identifier)).fetchone()
+                # Keep a same-named stock item visible as a suggestion only.
+                line["match"]["verified_code"] = bool(meta and meta["entity"] in CHARGES
+                                                       and key(name.rsplit(":", 1)[-1]) in standard)
 
 
 def bind_selections(db, run, lines, selected):

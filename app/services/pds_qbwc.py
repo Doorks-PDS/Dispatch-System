@@ -20,6 +20,7 @@ from app.services import pds_desktop_directory as directory
 from app.services import pds_desktop_numbers as numbers
 from app.services import pds_desktop_items as items
 from app.services import pds_desktop_posting as posting
+from app.services import pds_desktop_invoice_terms as invoice_terms
 from app.services.pds_qbo_connection import DEFAULT_SESSION_SECRET, _durable_path
 
 OWNER = UUID('ab8d1fc2-97b4-4f6a-8828-afd08c3d7550')
@@ -110,9 +111,11 @@ def status(request):
     if record and record['origin'] != _origin():
         issue = 'The service address changed. Disconnect and create a new connector profile.'
     scope = directory.company_scope(record) if record.get('verified_at') and not issue else ''
-    return {'configured': bool(record), 'company_scope': scope, 'setup_issue': issue,
+    from app.services import pds_desktop_waiting as waiting
+    postings = posting.summary(request, record)
+    return {'invoice_terms':invoice_terms.summary(record), 'awaiting_matches':waiting.summary(record, scope, postings), 'configured': bool(record), 'company_scope': scope, 'setup_issue': issue,
             'file': record.get('file', ''), 'company': record.get('company', ''),
-            'item_catalog': items.status(record), 'postings': posting.summary(request, record), 'directory': directory.summary(record), 'number_checks': numbers.status(record),
+            'item_catalog': items.status(record), 'postings': postings, 'directory': directory.summary(record), 'number_checks': numbers.status(record),
             'verified_at': record.get('verified_at', ''), 'error': record.get('error', '')}
 
 
@@ -154,7 +157,7 @@ def update_company_file(request, company_file, previous_file):
             raise HTTPException(409, 'The saved path changed. Click Check result before saving again.')
         record['file_id'] = _profile_file_id(record)
         record['file'] = target
-        for key in ('session', 'company', 'verified_at', 'error', 'directory', 'directory_requested', 'number_checks', 'items_requested', 'item_catalog'):
+        for key in ('session', 'company', 'verified_at', 'error', 'directory', 'directory_requested', 'number_checks', 'items_requested', 'item_catalog', 'awaiting_matches', 'invoice_terms'):
             record.pop(key, None)
         _store(path, record)
     return {'file': target}
@@ -253,7 +256,11 @@ def _next_work(request, record, session):
     if session.get("run") and session["run"] != session.get("reconciled_run"):
         masters.recover_issued(request, record, session["run"])
         session["reconciled_run"] = session["run"]
-    return (items.start_pending(request, record, session) or numbers.start(record, session)
+    if items.start_pending(request, record, session):
+        return True
+    from app.services import pds_desktop_waiting as waiting
+    waiting.recheck(request, record, session)
+    return (numbers.start(record, session) or invoice_terms.start(record, session)
             or posting.start(request, record, session) or masters.start(request, record, session)
             or _refresh_catalogs(request, record, session) or receivables.start(record, session))
 
@@ -281,6 +288,7 @@ def _rpc(request, method, args):
                     and hmac.compare_digest(args.get('strUserName', '').encode(), record['username'].encode())):
                 return unauthorized[method]
             if session.get('expires', 0) > now and session.get('stage') in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
+                    'terms_check_ready', 'terms_check_requested', 'terms_mod_ready', 'terms_mod_requested',
                     'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'bill_ready', 'bill_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
                 return ['', 'none']
             ticket = str(uuid4())
@@ -303,6 +311,7 @@ def _rpc(request, method, args):
             return 'done'
         if method == 'sendRequestXML':
             if session['stage'] not in ('new', 'requested', 'page_ready', 'page_requested', 'lookup_ready', 'lookup_requested',
+                    'terms_check_ready', 'terms_check_requested', 'terms_mod_ready', 'terms_mod_requested',
                     'post_check_ready', 'post_check_requested', 'post_add_ready', 'post_add_requested', 'master_check_ready', 'master_check_requested', 'master_add_ready', 'master_add_requested', 'balance_ready', 'balance_requested', 'ar_ready', 'ar_requested', 'ap_ready', 'ap_requested', 'estimate_ready', 'estimate_requested', 'bill_ready', 'bill_requested', 'receipt_query_ready', 'receipt_query_requested', 'receipt_add_ready', 'receipt_add_requested'):
                 return ''
             if ntpath.normcase(args.get('strCompanyFileName', '')) != ntpath.normcase(record['file']):
@@ -312,9 +321,11 @@ def _rpc(request, method, args):
                 return ''
             session['expires'] = now + SESSION_SECONDS
             # Skip locally blocked records in this poll. Never repeat an issued Add.
-            while session['stage'].startswith(('bill_', 'estimate_', 'ap_', 'ar_', 'receipt_', 'master_', 'balance_', 'post_', 'page_', 'lookup_')):
+            while session['stage'].startswith(('terms_', 'bill_', 'estimate_', 'ap_', 'ar_', 'receipt_', 'master_', 'balance_', 'post_', 'page_', 'lookup_')):
                 stage = session['stage']
-                if stage.startswith('bill_'):
+                if stage.startswith('terms_'):
+                    xml = invoice_terms.transmit(request, record, session)
+                elif stage.startswith('bill_'):
                     xml=supplier_bills.query(session)
                 elif stage.startswith('estimate_'):
                     xml=estimates.query(session)
@@ -379,13 +390,16 @@ def _rpc(request, method, args):
             return progress
         if session['stage'] in ('master_check_requested','master_add_requested','balance_requested'):
             progress = masters.consume(request,record,session,response,args.get('hresult'))
+            if progress == '100':
+                session["resolved_master"] = digest
             if progress == '100' and _next_work(request, record, session):
                 progress = '90'
             session.update(last_response=digest,last_progress=progress,expires=now+SESSION_SECONDS)
             _store(path,record)
             return progress
-        if session['stage'] in ('post_check_requested','post_add_requested'):
-            progress = posting.consume(request, record, session, response, args.get('hresult'))
+        if session['stage'] in ('post_check_requested','post_add_requested','terms_check_requested','terms_mod_requested'):
+            module = invoice_terms if session['stage'].startswith('terms_') else posting
+            progress = module.consume(request, record, session, response, args.get('hresult'))
             if progress == '100' and _next_work(request, record, session):
                 progress = '90'
             session.update(last_response=digest, last_progress=progress, expires=now + SESSION_SECONDS)

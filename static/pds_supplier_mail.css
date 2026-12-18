@@ -1,0 +1,21 @@
+dialog.pds-rfq {
+  box-sizing:border-box; margin:auto; width:min(640px,calc(100% - 20px)); max-height:calc(100dvh - 30px);
+  padding:0; border:1px solid #cedbe3; border-radius:16px; color:#18313d; background:white;
+  box-shadow:0 12px 56px #13283238; overflow-wrap:anywhere; overscroll-behavior:contain;
+}
+dialog.pds-rfq::backdrop{background:#0e2239a6}
+.pds-rfq header,.pds-rfq footer{display:flex;align-items:center;gap:8px;background:white;position:sticky;z-index:1;padding:12px 16px}
+.pds-rfq header{top:0;justify-content:space-between;border-bottom:1px solid #dfe6e9}
+.pds-rfq h3{margin:0;font-size:18px}
+.pds-rfq footer{bottom:0;justify-content:flex-end;flex-wrap:wrap;border-top:1px solid #dfe6e9}
+.pds-rfq form:not([hidden]),.pds-rfq>section:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:16px}
+.pds-rfq label,.pds-rfq a{min-width:0;display:grid;gap:4px;font-size:13px;font-weight:700}
+.pds-rfq .input{box-sizing:border-box;min-width:0;width:100%;max-width:100%;font-size:16px}
+.pds-rfq .rfq-choices{display:flex;gap:6px;flex-wrap:wrap}
+.pds-rfq .rfq-choices:empty{display:none}
+.pds-rfq .rfq-choices button{white-space:normal;overflow-wrap:anywhere;max-width:100%;font-size:13px;color:#135b83}
+.pds-rfq small,.pds-rfq .hint{font-size:13px;line-height:1.4;color:#465b68}
+.pds-rfq .hint:not(:empty){padding:6px 16px 12px}
+.pds-rfq .rfq-meta{display:grid;grid-template-columns:60px minmax(0,1fr);gap:7px;padding:12px;border-radius:9px;background:#edf5fb;font-size:14px}
+.pds-rfq .rfq-text{white-space:pre-wrap;margin:0;line-height:1.5}
+@media(max-width:460px){.pds-rfq footer .btn{flex:auto;padding-inline:9px;min-height:42px}}

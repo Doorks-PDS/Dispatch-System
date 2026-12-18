@@ -163,6 +163,29 @@ class NumberSelection(BaseModel):
     check_id: str = Field(min_length=32, max_length=32)
 
 
+class InvoiceTermsChange(BaseModel):
+    qb_number: str = Field(min_length=1, max_length=11)
+    terms: str = Field(min_length=1, max_length=31)
+    due_date: str = Field(min_length=10, max_length=10)
+    confirm: StrictBool
+
+
+@router.post('/invoice-terms/{number}/queue')
+def queue_invoice_terms(number: str, payload: InvoiceTermsChange, request: Request):
+    from app.services import pds_desktop_invoice_terms
+    if not payload.confirm:
+        raise HTTPException(409, "Confirm the saved invoice terms and due date.")
+    result = pds_desktop_invoice_terms.queue(request, number, expected_terms=payload.terms,
+                                              expected_due=payload.due_date, expected_qb_number=payload.qb_number)
+    return JSONResponse(result, headers=PRIVATE)
+
+
+@router.post('/invoice-terms/{number}/stop')
+def stop_invoice_terms(number: str, payload: NumberSelection, request: Request):
+    from app.services import pds_desktop_invoice_terms
+    return JSONResponse(pds_desktop_invoice_terms.stop(request, number, payload.check_id), headers=PRIVATE)
+
+
 @router.post('/numbers/{kind}/{number}/check')
 def check_number(kind: DocumentKind, number: str, payload: NumberCheck, request: Request):
     return JSONResponse(numbers.enqueue(request, kind, number, payload.reference), headers=PRIVATE)
@@ -254,6 +277,12 @@ def queue_ready(kind: DocumentKind, number: str, payload: QueueReady, request: R
     from app.services import pds_desktop_auto
     result = pds_desktop_auto.queue_ready(request, kind, number, payload.company_scope, payload.fingerprint)
     return JSONResponse(result, headers=PRIVATE)
+
+
+@router.post('/posting/{kind}/{number}/stop-matching')
+def stop_matching(kind: DocumentKind, number: str, payload: NumberSelection, request: Request):
+    from app.services import pds_desktop_waiting
+    return JSONResponse(pds_desktop_waiting.stop(request,kind,number,payload.check_id),headers=PRIVATE)
 
 
 class OtherInvoiceReview(BaseModel):
@@ -510,7 +539,7 @@ def reminder_draft(number: str, request: Request):
     if number.startswith('QB-'):
         record = references.profile(request)
         row = invoices.imported_invoice(request, number, record)
-        invoices.check_imported_reminder(row)
+        invoices.check_manual_reminder(row)
         subject, body = invoices.reminder_copy(row)
         draft = mail.Draft(to='; '.join(row['to']), cc='; '.join(row['cc']), subject=subject, body=body)
         return {'id':mail.save(request, uuid4().hex, draft, reminder={
@@ -521,21 +550,23 @@ def reminder_draft(number: str, request: Request):
     record = references.profile(request)
     rows = invoices.status(request, record)['invoices']
     row = next((item for item in rows if item['number'] == number), None)
-    if not row or row['closed'] or not row['qb_number']:
+    if not row:
         raise HTTPException(409, 'Refresh Accounts Receivable before creating a reminder.')
+    invoices.check_manual_reminder(row)
     filename = number + '.pdf'
     path, reference = numbers.invoice_attachment(request, filename)
     if reference != row['qb_number'] or not path.is_file():
         raise HTTPException(409, 'Review the linked invoice PDF.')
-    if path.stat().st_size > mail.MAX_FILE_BYTES:
-        raise HTTPException(413, 'Invoice exceeds the email attachment limit.')
+    if path.stat().st_size > mail.INVOICE_LIMIT:
+        raise HTTPException(413, 'The verified invoice exceeds the 10 MB document limit.')
     ident = uuid4().hex
     file = mail.files.save(request, ident, filename, path.read_bytes())
     subject, body = invoices.reminder_copy(row)
     draft = mail.Draft(to='; '.join(row['to']), cc='; '.join(row['cc']),
                        subject=subject, body=body, attachment_ids=[file['id']])
     return {'id': mail.save(request, ident, draft, reminder={
-        'number': number, 'reference': reference, 'scope': directory.company_scope(record)
+        'number': number, 'reference': reference, 'scope': directory.company_scope(record),
+        'invoice_file': file['id'], 'snapshot': invoices.reminder_snapshot(row)
     })['id']}
 
 

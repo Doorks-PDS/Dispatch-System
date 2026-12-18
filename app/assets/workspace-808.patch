@@ -1,0 +1,404 @@
+diff --git a/static/app.js b/static/app.js
+index 807..808
+--- a/static/app.js
++++ b/static/app.js
+@@ -1991 +1991,2 @@
+-      const res = await fetch(url, opts);
++      const sessionWrite=/^\/(?:auth\/(?:login|login-pin|logout)|platforms\/switch|(?:accounting|pds-office-reports)\/(?:lock|unlock))$/.test(url);
++      const res = await (sessionWrite && window.PdsResume?.sessionFetch ? window.PdsResume.sessionFetch(url,opts) : fetch(url,opts));
+@@ -5857,0 +5859 @@
++    if(data.terms_sync?.message)showDoorksToast('Invoice saved. '+data.terms_sync.message);
+@@ -8481,0 +8484 @@
++    const suggest=activePlatform==='pds'&&window.PdsAssignees?.source(()=>apiListEmployees());
+@@ -8499,0 +8503 @@
++      if(suggest && key.endsWith('_assigned_to'))window.PdsAssignees.attach(input,suggest,true);
+@@ -8894,2 +8898,2 @@
+-      <h3 style="margin:0;">${job.customer || `${idLabel}${job.job_number || ""}`}</h3>
+-      <div class="hint" style="margin-top:4px;"><b>${idLabel}${job.job_number || ""}</b>${ticketDay ? " - " + mmDdYy(ticketDay) : ""}</div>
++      <h3 style="margin:0;">${escapeHtml(job.customer || `${idLabel}${job.job_number || ""}`)}</h3>
++      <div class="hint" style="margin-top:4px;"><b>${idLabel}${escapeHtml(job.job_number || "")}</b>${ticketDay ? " - " + escapeHtml(mmDdYy(ticketDay)) : ""}</div>
+@@ -8906,0 +8911,8 @@
++    const directory=currentTicket && billingOffice && window.PdsTicketDirectory
++      ? person=>renderCustomersView({ticket:job,person}) : null;
++    const showCustomer=()=>{
++      if(!directory||!job.customer)return;
++      left.style.minWidth='0';
++      left.querySelector('h3').replaceChildren(window.PdsTicketDirectory.button(job.customer,()=>directory(false),'ticket-directory-link'));
++    };
++    showCustomer();
+@@ -9095 +9107,5 @@
+-    renderDispatchPhones(fields,job);
++    const connectTicket=()=>{
++      renderDispatchPhones(fields,job);
++      if(activePlatform==='pds')window.PdsTicketDirectory?.fieldLinks(fields,job,directory);
++    };
++    connectTicket();
+@@ -9105 +9121 @@
+-        renderDispatchPhones(fields,job);
++        connectTicket();
+@@ -9611 +9627,2 @@
+-      if('phone' in changes || 'cell_phone' in changes || 'contact' in changes)renderDispatchPhones(fields,job);
++      if('customer' in changes)showCustomer();
++      if(['address','email','phone','cell_phone','contact'].some(key=>key in changes))connectTicket();
+@@ -9751 +9768 @@
+-      if(editBilling)apiListEmployees().then(people=>{
++      if(editBilling && activePlatform!=='pds')apiListEmployees().then(people=>{
+@@ -9773 +9790,5 @@
+-      if(editBilling)rowQuote.querySelector('#ej_quote_assigned').setAttribute('list',owners.id);
++      if(editBilling && activePlatform==='pds' && window.PdsAssignees){
++        const officeNames=window.PdsAssignees.source(()=>apiListEmployees());
++        window.PdsAssignees.attach(rowQuote.querySelector('#ej_quote_assigned'),officeNames);
++        window.PdsAssignees.attach(invoiceAssignee,officeNames);
++      }else if(editBilling)rowQuote.querySelector('#ej_quote_assigned').setAttribute('list',owners.id);
+@@ -12051 +12072 @@
+-                    if(saved?.id)note.textContent='Supplier request saved as Draft.';
++                    if(saved?.id)note.textContent=window.PdsSupplierMail.summary(saved);
+@@ -12606 +12627 @@
+-    let active=options.drafts?'drafts':kinds.some(([key])=>key===options.tab)?options.tab:'quotes',jobs=[],documents=[],rfqs=[],suppliers=[],reviewRows=[],orders=[],editing=null,filter='';
++    let active=options.drafts?'drafts':kinds.some(([key])=>key===options.tab)?options.tab:'quotes',jobs=[],documents=[],rfqs=[],reviewRows=[],orders=[],filter='';
+@@ -12631 +12652 @@
+-      active='drafts';draftKind=kind;personal=assigned;draftsOnly=savedOnly;editing=null;draw();
++      active='drafts';draftKind=kind;personal=assigned;draftsOnly=savedOnly;draw();
+@@ -12711 +12732 @@
+-        const wasDraft=active==='drafts';active=key;search.value='';filter='';personal=false;draftsOnly=true;editing=null;
++        const wasDraft=active==='drafts';active=key;search.value='';filter='';personal=false;draftsOnly=true;
+@@ -12732 +12752,0 @@
+-      if(editing){drawEditor(editing);return;}
+@@ -12797 +12817 @@
+-            setMessage(saved.attachment_warning?'Request saved, attachments need attention: '+saved.attachment_warning:'Supplier request saved as Draft · Review and send it from Supplier Pricing.');
++            setMessage(window.PdsSupplierMail.summary(saved));
+@@ -12831 +12851 @@
+-      toolbar.append(action('+ Request Supplier Quote',()=>{editing={quantity:1,attachments:[]};draw()},true));body.append(toolbar);
++      toolbar.append(action('+ Request Supplier Quote',()=>composeRequest(),true));body.append(toolbar);
+@@ -12845,0 +12866,2 @@
++        const recipient=row.sent_to||(row.recipient_email??row.supplier_email);
++        if(recipient)card.append(make('small','To · '+recipient,'hint'));
+@@ -12853,2 +12875,2 @@
+-          controls.append(action('Edit Request',()=>{editing=row;draw()}));
+-          controls.append(action('Review Email & Send',()=>reviewEmail(row),true));
++          controls.append(action('Edit Request',()=>composeRequest(row)));
++          controls.append(action('Review Email & Send',()=>composeRequest(row,true),true));
+@@ -12913,49 +12935,5 @@
+-    function drawEditor(row){
+-      const existing=!!row.id;
+-      const editor=make('section');editor.style.cssText='display:grid;gap:12px;max-width:830px;width:100%';
+-      const heading=make('div');heading.style.cssText='display:flex;justify-content:space-between;align-items:center';
+-      heading.append(make('h3',existing?'Edit Supplier Email Draft':'New Supplier Quote Email'));
+-      heading.append(action('Back to Queue',()=>{editing=null;draw()}));editor.append(heading);
+-      const form=make('form');form.style.cssText='display:grid;gap:12px';
+-      const supplierWrap=make('label');supplierWrap.style.cssText='display:grid;gap:5px;font-weight:650;font-size:13px';supplierWrap.append(make('span','Supplier / Vendor'));
+-      const supplier=make('select',null,'input');supplier.name='supplier_id';supplier.required=true;supplier.append(new Option('Select supplier…',''));
+-      for(const entry of suppliers.filter(x=>!x.deactivated_at))supplier.add(new Option(entry.name,entry.id));
+-      supplier.value=row.supplier_id||'';supplierWrap.append(supplier);form.append(supplierWrap);
+-      const vendorEmail=make('small','','hint');vendorEmail.style.margin='0';
+-      const updateVendor=()=>{const selected=suppliers.find(x=>String(x.id)===supplier.value);
+-        vendorEmail.textContent='To: '+(selected?.email||'Supplier email missing · Update the vendor record before sending')};
+-      supplier.onchange=updateVendor;updateVendor();form.append(vendorEmail);
+-      formField(form,'Job # (optional)','job_number','text',row.job_number||'');
+-      formField(form,'Subject','email_subject','text',row.email_subject||'');
+-      const originalContent=[row.description,row.notes,row.email_message].map(x=>String(x||'').trim()).filter(Boolean).join('\n\n');
+-      const description=formField(form,'Description / What We Need Quoted','description','textarea',originalContent,true);
+-      description.rows=6;
+-      const reply=make('small','Reply-To: Loading PDS email…','hint');reply.style.margin='0';form.append(reply);
+-      rfqApi('/config').then(settings=>{reply.textContent='Reply-To: '+(settings.reply_to||'Not configured')})
+-        .catch(()=>{reply.textContent='Reply-To: Confirm the configured address in email preview';});
+-      const fileBox=make('label');fileBox.style.cssText='display:grid;gap:6px;font-size:13px;font-weight:650';
+-      fileBox.append(make('span','Attachments · Photos / Drawings / PDFs'));
+-      const upload=make('input',null,'input');upload.type='file';upload.multiple=true;upload.accept='.pdf,.png,.jpg,.jpeg,.webp';fileBox.append(upload);form.append(fileBox);
+-      if(existing)attachmentGallery(row,form,'request');
+-      const controls=make('div');controls.style.cssText='display:flex;align-items:center;gap:9px;flex-wrap:wrap';
+-      const save=action('Save Draft',()=>{},true);save.type='submit';controls.append(save);
+-      // Review the exact saved email before the separate explicit Resend approval.
+-      form.append(controls);editor.append(form);body.append(editor);
+-      form.onsubmit=async e=>{
+-        e.preventDefault();save.disabled=true;setMessage('Saving request…');
+-        try{
+-          const values=Object.fromEntries(new FormData(form).entries());delete values[''];
+-          values.quantity=1;values.notes='';values.email_message='';
+-          // File input data is uploaded separately to the durable quote record.
+-          const data=existing?await rfqApi('/'+encodeURIComponent(row.id)+'/draft','PUT',values):await rfqApi('','POST',values);
+-          const saved=data.item;const files=[...(upload.files||[])];
+-          let failures=[];
+-          for(const file of files){try{if(file.size>4*1024*1024)throw Error(file.name+' exceeds 4 MB');
+-              const multipart=new FormData();multipart.append('file',file);multipart.append('purpose','request');
+-              const response=await fetch('/pds-supplier-quotes/'+encodeURIComponent(saved.id)+'/attachments',{method:'POST',credentials:'same-origin',body:multipart});
+-              const output=await response.json().catch(()=>({}));if(!response.ok)throw Error(output.detail||'Upload failed');
+-            }catch(err){failures.push(file.name+': '+(err.message||err))}}
+-          await reloadQuotes();editing=null;draw();
+-          setMessage(failures.length?'Request saved; some attachments failed: '+failures.join('; '):'Request saved · Ready for email review');
+-        }catch(err){setMessage('Request not saved: '+(err.message||err))}finally{save.disabled=false}
+-      };
++    async function composeRequest(row={},review=false){
++      const saved=await window.PdsSupplierMail.compose(fetchJSON,row,review);
++      if(!saved)return;
++      try{await reloadQuotes();draw();setMessage(window.PdsSupplierMail.summary(saved))}
++      catch(error){setMessage('Refresh Supplier Pricing to check this request. '+error.message)}
+@@ -12968,38 +12945,0 @@
+-    async function reviewEmail(row){
+-      const {shade,modal}=overlayCard('Supplier Quote · Email Review');
+-      modal.style.cssText+=';width:min(710px,100%);gap:10px';
+-      const status=make('small','Loading email…','hint');status.setAttribute('role','status');modal.append(status);
+-      try{
+-        const preview=await rfqApi('/'+encodeURIComponent(row.id)+'/email-preview');
+-        if(preview.status!=='draft'){status.textContent='This request has already been processed. Review its history in Supplier Pricing.';return}
+-        status.remove();
+-        const mail=make('section');mail.style.cssText='border:1px solid #e1e6ec;border-radius:12px;overflow:hidden';
+-        const info=make('div');info.style.cssText='display:grid;grid-template-columns:75px minmax(0,1fr);gap:8px 12px;padding:14px;background:#f7f8fa;font-size:13px';
+-        for(const [label,value] of [['From',preview.from],['To',preview.to],['Reply to',preview.reply_to],['Subject',preview.subject]]){
+-          const key=make('strong',label);key.style.color='#556070';const val=make('span',value||'Not configured');val.style.overflowWrap='anywhere';
+-          info.append(key,val);
+-        }
+-        const message=make('div',preview.text);message.style.cssText='white-space:pre-wrap;padding:16px;line-height:1.55;font-size:14px;max-height:320px;overflow:auto';
+-        mail.append(info,message);modal.append(mail);
+-        const files=(preview.attachments||[]).filter(a=>a.purpose==='request');
+-        if(files.length){const fileHost=make('div');fileHost.style.cssText='display:grid;gap:6px';fileHost.append(make('strong','Attachments ('+files.length+')'));
+-          attachmentGallery(row,fileHost,'request');modal.append(fileHost)}
+-        const outcome=make('div','','hint');outcome.setAttribute('role','status');outcome.style.cssText='font-size:13px;color:#536273';
+-        const issues=Array.isArray(preview.setup_issues)?preview.setup_issues:[];
+-        const actions=make('div');actions.style.cssText='display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;background:#fff;padding:12px 0;border-top:1px solid #e4e7ed';
+-        actions.append(action('Edit Request',()=>{shade.remove();editing=row;draw()}));
+-        const send=action('Approve & Send via Resend',async()=>{
+-          if(!confirm('Send this exact request to '+preview.to+' with '+files.length+' attachment(s)?'))return;
+-          send.disabled=true;outcome.textContent='Sending to Resend…';
+-          try{const result=await rfqApi('/'+encodeURIComponent(row.id)+'/send','POST',{approve:true});
+-            outcome.textContent=result.state==='accepted_by_provider'?'Resend accepted the request. Supplier delivery is not yet confirmed.':'Send status uncertain. Check Resend before attempting anything else.';
+-            await reloadQuotes();draw();send.remove();
+-          }catch(e){outcome.textContent='Send not confirmed: '+(e.message||e);await reloadQuotes().catch(()=>{});draw();send.remove()}
+-        },true);
+-        if(issues.length||!preview.recipient_verified||!preview.send_ready){
+-          send.disabled=true;outcome.style.color='#9a4517';
+-          outcome.textContent=issues.length?issues.join(' '):'Choose a supplier with a saved valid email address.';
+-        }
+-        actions.append(send);modal.append(outcome,actions);
+-      }catch(e){status.textContent='Email preview unavailable: '+(e.message||e)}
+-    }
+@@ -13041 +12981 @@
+-      const [loadedJobs,loadedRFQs,loadedSuppliers,loadedDocuments]=await Promise.all([
++      const [loadedJobs,loadedRFQs,loadedDocuments]=await Promise.all([
+@@ -13043 +12983 @@
+-        fetchJSON('/pds-purchase-orders/suppliers').catch(()=>({items:[]})),apiListDocuments()
++        apiListDocuments()
+@@ -13049 +12989 @@
+-      jobs=loadedJobs;rfqs=loadedRFQs.items||[];suppliers=loadedSuppliers.items||[];documents=loadedDocuments;
++      jobs=loadedJobs;rfqs=loadedRFQs.items||[];documents=loadedDocuments;
+@@ -13971,5 +13910,0 @@
+-    const quoteForm=document.createElement('form');quoteForm.style.cssText='display:grid;gap:10px';
+-    quoteForm.innerHTML=`<div class="grid2"><label>Supplier<select class="input" name="supplier_id" required><option value="">Choose a supplier…</option></select></label><label>Job # (optional)<input class="input" name="job_number" placeholder="1126-15"></label></div>
+-      <label>Requested item / scope<textarea name="description" class="input" rows="2" required maxlength="2500" placeholder="36 × 84 hollow metal door and frame"></textarea></label>
+-      <div class="grid2"><label>Quantity<input name="quantity" class="input" type="number" min="1" max="100000" value="1" required></label><label>Notes (optional)<input name="notes" class="input" placeholder="Finish, handing, lead time…"></label></div>
+-      <div><button type="submit" class="btn btn-orange">＋ Save Pricing Request</button></div>`;
+@@ -13978,9 +13913,3 @@
+-    quoteBody.append(quoteForm,quoteStatus,quoteList);supplierQuotes.append(quoteBody);
+-    const quoteSupplier=quoteForm.elements.namedItem('supplier_id');
+-    let suppliersLoaded=false;
+-    async function loadQuoteSuppliers(){
+-      if(suppliersLoaded)return;
+-      try{const r=await fetchJSON('/pds-purchase-orders/suppliers');const suppliers=(r.items||[]).filter(x=>!x.deactivated_at);
+-        for(const sup of suppliers){const option=new Option(sup.name+(sup.email?' · '+sup.email:''),sup.id);quoteSupplier.add(option);}
+-        suppliersLoaded=true;
+-      }catch(e){quoteStatus.textContent='Supplier directory unavailable: '+e.message;}
++    async function catalogRequest(row={}){
++      const saved=await window.PdsSupplierMail.compose(fetchJSON,{...row,catalog:true});
++      if(saved){quoteStatus.textContent=window.PdsSupplierMail.summary(saved);await renderQuotes()}
+@@ -13988,0 +13918,2 @@
++    quoteBody.append(quoteAction('＋ Request supplier quote',()=>catalogRequest(),true),quoteStatus,quoteList);
++    supplierQuotes.append(quoteBody);
+@@ -14006,10 +13937 @@
+-            if(row.status==='draft' && row.supplier_email){
+-              buttons.append(quoteAction('Approve & Send (Resend)',async()=>{
+-                if(!confirm('Send this pricing request to the saved supplier '+row.supplier_email+'? This is a real external email.'))return;
+-                quoteStatus.textContent='Submitting to Resend…';
+-                try{const outcome=await fetchJSON('/pds-supplier-quotes/'+encodeURIComponent(row.id)+'/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approve:true})});
+-                  quoteStatus.textContent=outcome.state==='accepted_by_provider'?'Resend accepted. Delivery not yet confirmed.':'Send outcome uncertain. Check Resend before retrying.';
+-                  await renderQuotes();
+-                }catch(err){quoteStatus.textContent='Email not sent: '+err.message;await renderQuotes();}
+-              },true));
+-            }
++            if(row.status==='draft')buttons.append(quoteAction('Edit & send',()=>catalogRequest(row),true));
+@@ -14038,6 +13960 @@
+-    quoteHeader.onclick=()=>{quoteBody.hidden=!quoteBody.hidden;quoteHeader.setAttribute('aria-expanded',String(!quoteBody.hidden));if(!quoteBody.hidden){loadQuoteSuppliers();renderQuotes();}};
+-    quoteForm.onsubmit=async e=>{e.preventDefault();const btn=quoteForm.querySelector('[type="submit"]');btn.disabled=true;quoteStatus.textContent='Saving…';
+-      try{const data=Object.fromEntries(new FormData(quoteForm));data.quantity=Number(data.quantity||1);
+-        await fetchJSON('/pds-supplier-quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+-        quoteForm.reset();quoteStatus.textContent='Saved!';await renderQuotes();
+-      }catch(e){quoteStatus.textContent='Not saved: '+e.message;}finally{btn.disabled=false;}};
++    quoteHeader.onclick=()=>{quoteBody.hidden=!quoteBody.hidden;quoteHeader.setAttribute('aria-expanded',String(!quoteBody.hidden));if(!quoteBody.hidden)renderQuotes();};
+@@ -14081 +13998 @@
+-        <div style="margin-top:10px;"><div class="label">Signature</div><canvas id="so_sig" width="700" height="180" style="width:100%; border:1px solid var(--line); border-radius:12px; background:#fff;"></canvas></div>
++        <div style="margin-top:10px;"><div class="label">Signature</div><canvas id="so_sig" width="700" height="180" style="touch-action:none;width:100%; border:1px solid var(--line); border-radius:12px; background:#fff;"></canvas></div>
+@@ -14109,0 +14027 @@
++      canvas.addEventListener('touchcancel',stop);
+@@ -14112,0 +14031,4 @@
++        if(!ctx.getImageData(0,0,canvas.width,canvas.height).data.some((n,i)=>i%4===3&&n>25)){
++          alert('Please sign in the box before saving.');canvas.scrollIntoView({block:'center'});return;
++        }
++        const times=card.querySelector("#so_times").value.trim().split(/\s*(?:[–—-]|\bto\b)\s*/i);
+@@ -14118 +14040,2 @@
+-          techs: card.querySelector("#so_techs").value.trim() + (card.querySelector('#so_additional').checked ? ' + Additional Techs Onsite' : ''),
++          techs: card.querySelector("#so_techs").value.trim(),
++          additional_techs_onsite: card.querySelector('#so_additional').checked,
+@@ -14120,2 +14043,2 @@
+-          arrival_time: card.querySelector("#so_times").value.trim(),
+-          departure_time: "",
++          arrival_time: times.length===2?times[0]:card.querySelector("#so_times").value.trim(),
++          departure_time: times.length===2?times[1]:"",
+@@ -14931,0 +14855 @@
++      if(state?.desktop?.awaiting_matches?.[key])return {rank:0,label:'Waiting for matches'};
+@@ -14980,0 +14905,15 @@
++      const pending=state?.desktop?.awaiting_matches?.[key];
++      if(pending && !receipt){
++        details.append(node('small','qbh-muted',pending.reason+' Doorks will recheck on the next Web Connector sync.'));
++        const stop=node('button','btn','Stop auto-queue');stop.type='button';
++        stop.onclick=async()=>{
++          if(stop.disabled||!window.confirm('Stop automatic QuickBooks queueing for '+row.number+'? The saved document stays available for review.'))return;
++          stop.disabled=true;
++          try{
++            await fetchJSON('/pds-quickbooks/desktop/posting/'+docKind+'/'+encodeURIComponent(row.number)+'/stop-matching',{
++              method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({check_id:pending.id})});
++            await afterAction();
++          }catch(err){feedback(err.message||String(err),true);stop.disabled=false;}
++        };
++        end.append(stop);
++      }
+@@ -17700 +17639,19 @@
+-function renderCustomersView() {
++function renderCustomersView(options={}) {
++    if(options.ticket){
++      const allowed=()=>activePlatform==='pds'&&['office','office_admin'].includes(currentUser?.role);
++      return window.PdsTicketDirectory.open(options.ticket,options.person,{
++        allowed,fetch:fetchJSON,editCustomer,
++        async editContact(person,refresh){
++          try{
++            const accounts=await apiListCustomers();
++            if(allowed())editContact(person,accounts,refresh);
++          }catch(error){alert(error.message||'Could not load the contact directory.')}
++        },
++        search:()=>window.PDSOfficePanels('Customers & Contacts',host=>renderCustomersView({embedded:host})),
++        openJob:id=>allowed()&&window.PDSOfficePanels('Job details',async target=>{
++          const related=await apiGetJob(id);
++          if(target.isConnected&&allowed())renderJobDetails(target,related,{});
++        })
++      });
++    }
++    if(!options.embedded){
+@@ -17704,0 +17662 @@
++    }
+@@ -17712 +17670 @@
+-    directoryQuickBooks(header,"customers");
++    if(!options.embedded)directoryQuickBooks(header,"customers");
+@@ -18112 +18070,5 @@
+-    const enter=(tab)=>{cards.style.display='none';body.style.display='';sectionBack.style.display='';activeTab=tab;setWorkspace(tab==='combined'?'Customers & Contacts':tab==='addresses'?'Customer Addresses':'Contacts');if(tab==='combined')renderGroupedCustomersTab();else if(tab==='contacts')renderContactsTab();else renderAddressesTab();};
++    const enter=(tab)=>{cards.style.display='none';body.style.display='';sectionBack.style.display='';activeTab=tab;if(!options.embedded)setWorkspace(tab==='combined'?'Customers & Contacts':tab==='addresses'?'Customer Addresses':'Contacts');if(tab==='combined')renderGroupedCustomersTab();else if(tab==='contacts')renderContactsTab();else renderAddressesTab();};
++    if(options.embedded){
++      header.hidden=true;sectionBack.onclick=()=>enter('combined');options.embedded.append(root);
++      return enter('combined');
++    }
+@@ -18788 +18750 @@
+-          if(selected?.id){message.textContent='Supplier request saved as Draft; no pricing or email was sent.';
++          if(selected?.id){message.textContent=window.PdsSupplierMail.summary(selected);
+@@ -18791 +18753 @@
+-            api.dismiss({__supplierQuoteRequest:true,id:selected.id,attachment_warning:selected.attachment_warning});
++            api.dismiss({__supplierQuoteRequest:true,id:selected.id,status:selected.status,sent_to:selected.sent_to});
+@@ -18837,60 +18799 @@
+-    // Uses the same persisted RFQ + attachment endpoint as Moses Supplier Pricing.
+-    // This modal opens over the current estimate/part editor; no document is discarded.
+-    return pdsQuickRecordEditor('＋ Supplier Quote Request',[
+-      ['supplier_id','Supplier / Vendor','text',true],['job_number','Job # (optional)','text'],
+-      ['email_subject','Email Subject','text'],['description','Description / What We Need Quoted','textarea',true]
+-    ],async(values,{form})=>{
+-      if(!values.supplier_id)throw Error('Select a saved supplier');
+-      // One description is the full RFQ scope; quantity/specs can be written there.
+-      const data=await fetchJSON('/pds-supplier-quotes',{method:'POST',headers:{'Content-Type':'application/json'},
+-        body:JSON.stringify({...values,quantity:1,notes:'',email_message:''})});
+-      const saved=data.item;
+-      if(!saved?.id)throw Error('The request was not confirmed saved');
+-      const chosen=[...(form.querySelector('[data-pds-rfq-upload]')?.files||[])];
+-      let failures=[];
+-      if(chosen.length>8)failures.push('Only 8 files can be attached to one request');
+-      if(chosen.reduce((sum,file)=>sum+file.size,0)>12*1024*1024)failures.push('Total attachments exceed 12 MB');
+-      if(!failures.length){
+-        for(const file of chosen){
+-          try{
+-            if(file.size>4*1024*1024)throw Error('File exceeds 4 MB');
+-            const formData=new FormData();formData.append('file',file);formData.append('purpose','request');
+-            const response=await fetch('/pds-supplier-quotes/'+encodeURIComponent(saved.id)+'/attachments',
+-              {method:'POST',credentials:'same-origin',body:formData});
+-            const body=await response.json().catch(()=>({}));
+-            if(!response.ok)throw Error(body.detail||'Attachment not saved');
+-          }catch(error){failures.push(file.name+': '+(error.message||error));}
+-        }
+-      }
+-      if(failures.length)saved.attachment_warning=failures.join('; ');
+-      return saved;
+-    },{hint:'Save as Draft · Review email and attachments before approving a send.',setup:({form,grid,message,submit})=>{
+-      submit.textContent='Save Draft';
+-      const original=form.elements.namedItem('supplier_id');
+-      const select=document.createElement('select');select.name='supplier_id';select.className='input';select.required=true;
+-      select.append(new Option('Select saved supplier…',''));original.replaceWith(select);
+-      form.elements.namedItem('job_number').value=defaultJob||'';
+-      form.elements.namedItem('description').value=String(defaults.description||'').slice(0,2500);
+-      form.elements.namedItem('description').rows=5;
+-      const details=document.createElement('div');details.style.cssText='display:grid;gap:5px;font-size:13px;color:#52616c';
+-      const vendorEmail=document.createElement('div');vendorEmail.textContent='To: Select a supplier';
+-      const replyEmail=document.createElement('div');replyEmail.textContent='Reply-To: Loading PDS address…';
+-      details.append(vendorEmail,replyEmail);
+-      const attachments=document.createElement('label');attachments.style.cssText='display:grid;gap:6px;font-size:13px;font-weight:700';
+-      attachments.append(document.createTextNode('Attachments · Photos / Drawings / PDFs'));
+-      const upload=document.createElement('input');upload.type='file';upload.accept='.pdf,.jpg,.jpeg,.png,.webp';
+-      upload.multiple=true;upload.className='input';upload.dataset.pdsRfqUpload='1';
+-      attachments.append(upload);grid.after(details,attachments);
+-      fetchJSON('/pds-supplier-quotes/config').then(data=>{
+-        replyEmail.textContent='Reply-To: '+(data.reply_to||'Not configured');
+-      }).catch(()=>{replyEmail.textContent='Reply-To: Confirm in email preview before sending';});
+-      fetchJSON('/pds-purchase-orders/suppliers').then(response=>{
+-        const rows=(response.items||[]).filter(s=>!s.deactivated_at);
+-        const refreshEmail=()=>{const selected=rows.find(s=>String(s.id)===select.value);
+-          vendorEmail.textContent='To: '+(selected?.email||'Supplier email missing · Update vendor before sending');};
+-        for(const supplier of rows)select.add(new Option(supplier.name+(supplier.email?' · '+supplier.email:''),supplier.id));
+-        const match=rows.find(s=>String(s.name||'').toLowerCase()===String(defaults.supplierName||'').toLowerCase());
+-        if(match)select.value=match.id;
+-        select.onchange=refreshEmail;refreshEmail();
+-      }).catch(error=>{message.textContent='Supplier list unavailable: '+error.message;});
+-    }});
++    return window.PdsSupplierMail.compose(fetchJSON,{...defaults,job_number:defaultJob||''});
+@@ -19437 +19340,2 @@
+-      const [customers, employees, pricing, knownAddresses] = await Promise.all([apiListCustomers().catch(() => []), apiListEmployees().catch(() => []), apiGetPricing().catch(() => fieldEstimate?{}:({ trip:190, fuel:20, labor:190, crew_labor:250, tax:7.75 })), apiListAddresses({ limit: 1500 }).catch(() => [])]);
++      let termsDirectoryAvailable=true;
++      const [customers, employees, pricing, knownAddresses] = await Promise.all([apiListCustomers().catch(() => {termsDirectoryAvailable=false;return [];}), apiListEmployees().catch(() => []), apiGetPricing().catch(() => fieldEstimate?{}:({ trip:190, fuel:20, labor:190, crew_labor:250, tax:7.75 })), apiListAddresses({ limit: 1500 }).catch(() => [])]);
+@@ -19935 +19839 @@
+-        if(saved.__supplierQuoteRequest){dom.partLookupHint.textContent='Supplier quote saved as Draft. Record verified supplier pricing before using it in the estimate.';return;}
++        if(saved.__supplierQuoteRequest){dom.partLookupHint.textContent=window.PdsSupplierMail.summary(saved);return;}
+@@ -20300 +20204,3 @@
+-      account=window.PdsEstimateDefaults.customerTerms(dom,customers,documentPayer||matchedCustomer?.id||job?.customer_id,Boolean(editDoc||invoiceSource||ctx.mosesOfficeDraft?.editor?.terms||ctx.standaloneEstimate?.terms));
++      const termsFallback=activePlatform==='pds' && termsDirectoryAvailable ? String(pricing?.default_terms||'').trim() : '';
++      account=window.PdsEstimateDefaults.customerTerms(dom,customers,documentPayer||matchedCustomer?.id||job?.customer_id,
++        Boolean(editDoc || dom.terms.value.trim() || ctx.standaloneEstimate?.terms),termsFallback);
+@@ -20376 +20282 @@
+-        window.PdsEstimateDefaults.setTerms(dom.terms,restored.terms||'');
++        window.PdsEstimateDefaults.setTerms(dom.terms,String(restored.terms||'').trim() || account.terms());
+@@ -20519 +20425,2 @@
+-            if(doc.terms&&!remaining.deposit_number)window.PdsEstimateDefaults.setTerms(dom.terms,doc.terms);
++            const quotedTerms=remaining.deposit_number?'':String(doc.terms||'').trim();
++            window.PdsEstimateDefaults.setTerms(dom.terms,quotedTerms||initialIndependent.terms||account.terms());
+@@ -21116 +21023 @@
+-        if(created?.__supplierQuoteRequest){helperPartHint.textContent='Supplier request saved as Draft. Check supplier pricing before adding a sale price.';return;}
++        if(created?.__supplierQuoteRequest){helperPartHint.textContent=window.PdsSupplierMail.summary(created);return;}
+@@ -22593 +22500 @@
+-            q('upoMessage').textContent=saved.attachment_warning||'Supplier quote request saved as draft.';
++            q('upoMessage').textContent=window.PdsSupplierMail.summary(saved);
+@@ -22900 +22807,2 @@
+-        <div><div class="label">Default Terms</div><select class="input" id="ps_default_terms"></select></div>
++        <div><div class="label">Default Terms</div><select class="input" id="ps_default_terms"></select>
++          <div class="hint">For new estimates and invoices when the customer has no saved terms.</div></div>
+@@ -22949 +22857 @@
+-        renderTermsSelect(options);if(options.includes(prior))termSel.value=prior;
++        renderTermsSelect(options);window.PdsEstimateDefaults.setTerms(termSel,options.includes(prior)?prior:'Net 30');
+@@ -22952 +22860 @@
+-      termSel.value = pricing.default_terms || "Due on Receipt";
++      window.PdsEstimateDefaults.setTerms(termSel,pricing.default_terms || "Net 30");
+@@ -22968 +22876 @@
+-      card.querySelector("#ps_reset").addEventListener("click", () => { card.querySelector("#ps_tax_cities").value=DEFAULT_SALES_TAX_OPTIONS.map(x=>x.city+' | '+x.rate).join('\n');card.querySelector("#ps_terms").value=DEFAULT_BILLING_TERMS.join('\n');cities.load();termsList.load();renderTermsSelect(DEFAULT_BILLING_TERMS); termSel.value = "Due on Receipt"; });
++      card.querySelector("#ps_reset").addEventListener("click", () => { card.querySelector("#ps_tax_cities").value=DEFAULT_SALES_TAX_OPTIONS.map(x=>x.city+' | '+x.rate).join('\n');card.querySelector("#ps_terms").value=DEFAULT_BILLING_TERMS.join('\n');cities.load();termsList.load();renderTermsSelect(DEFAULT_BILLING_TERMS); termSel.value = "Net 30"; });
+@@ -22983 +22891 @@
+-            default_terms: termSel.value || "Due on Receipt",
++            default_terms: termSel.value || "Net 30",

@@ -836,6 +836,9 @@ def create_estimate(request: Request, payload: DocCreate, x_api_key: Optional[st
     _document_permission(request, x_api_key, 'estimate')
     data = payload.model_dump()
     _document_author(request, data)
+    if data['platform']=='pds' and not payload.terms.strip():
+        from app.services.pds_document_terms import for_customer
+        data['terms'] = for_customer(request, data)
     item = _store(request).create_pdf("estimate", data)
     return {"ok": True, "doc": _doc_response(item)}
 
@@ -874,13 +877,19 @@ def create_invoice(request: Request, payload: DocCreate, x_api_key: Optional[str
                     or not payload.customer.strip() or str(estimate.get('customer') or '').strip().casefold() != payload.customer.strip().casefold()):
                 raise HTTPException(409, 'The source estimate must belong to this job and customer.')
             from app.services.pds_materials_deposit import linked, material
-            if any(d.get('invoice_purpose') == 'materials_deposit' for d in linked(_store(request), number)) and any(material(line) for line in data['items']):
+            deposit = any(d.get('invoice_purpose') == 'materials_deposit' for d in linked(_store(request), number))
+            if data['platform']=='pds' and not deposit and not payload.terms.strip():
+                data['terms'] = str(estimate.get('terms') or '').strip()
+            if deposit and any(material(line) for line in data['items']):
                 raise HTTPException(409, 'Materials and freight were billed on a deposit invoice. Review the remaining charges.')
             data['source_estimate_number'] = number
         if payload.external_estimate_id:
             from app.services.pds_external_estimate import source
             estimate,_ = source(request, payload.external_estimate_id, payload.job_id)
             data.update(external_estimate_id=estimate['id'],external_estimate_number=estimate.get('document_number') or '')
+        if data['platform']=='pds' and not data['terms'].strip():
+            from app.services.pds_document_terms import for_customer
+            data['terms'] = for_customer(request, data)
         item = _store(request).create_pdf("invoice", data)
     result={"ok": True, "doc": _doc_response(item)}
     if payload.job_id and data.get('completed_by') and data['platform'] == 'pds':
@@ -925,13 +934,19 @@ def update_document(request: Request, filename: str, payload: DocCreate, x_api_k
             changes.pop("service_address", None)
         if "customer_id" not in payload.model_fields_set:
             changes.pop("customer_id", None)
+        if request.session.get("active_platform","pds") == "pds" and not payload.terms.strip():
+            changes.pop("terms", None)
         # References belong to estimates only. Preserve a saved estimate's
         # reference for old clients; an explicit blank still clears it.
         kind = payload.type or existing.get("type") or "estimate"
         if kind != "estimate" or "reference" not in payload.model_fields_set:
             changes.pop("reference", None)
         item = _store(request).update_document(filename, changes)
-        return {"ok": True, "doc": _doc_response(item)}
+        result = {"ok": True, "doc": _doc_response(item)}
+        from app.services.pds_receivable_terms import on_edit
+        if sync := on_edit(request, existing, item):
+            result['terms_sync'] = sync
+        return result
     except KeyError:
         raise HTTPException(status_code=404, detail="Document not found")
     except Exception as e:
@@ -1091,6 +1106,28 @@ def create_signoff(request: Request, payload: SignoffCreate, x_api_key: Optional
     filename = f"SIGNOFF_{safe_number}_{stamp}_{ident[:12]}.pdf"
     path = store.dir / filename
 
+    sig = (payload.signature_data or "").strip()
+    image = None
+    if sig:
+        from PIL import Image
+        try:
+            header,encoded=sig.split(",",1)
+            if header.lower() not in ("data:image/png;base64", "data:image/jpeg;base64") or len(encoded)>3_000_000:
+                raise ValueError("signature format")
+            raw = base64.b64decode(encoded,validate=True)
+            with Image.open(io.BytesIO(raw)) as source:
+                if source.format not in ("PNG","JPEG") or source.width * source.height > 4_000_000:
+                    raise ValueError("signature dimensions")
+                rgba = source.convert("RGBA")
+                paper = Image.new("RGB", rgba.size, "white")
+                paper.paste(rgba, mask=rgba.getchannel("A"))
+                if paper.convert("L").getextrema()[0]>230:
+                    raise ValueError("empty signature")
+                image = ImageReader(paper)
+                image.getRGBData()
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError, OverflowError) as error:
+            raise HTTPException(422, "The signature is blank or unreadable. Please sign again.") from error
+
     c = canvas.Canvas(str(path), pagesize=letter)
     w, h = letter
     y = h - 50
@@ -1114,14 +1151,8 @@ def create_signoff(request: Request, payload: SignoffCreate, x_api_key: Optional
     sig_y = y - 80
     c.rect(40, sig_y, 240, 70)
     c.drawString(46, y-10, "Signature")
-    sig = (payload.signature_data or "").strip()
-    if sig.startswith("data:image") and "," in sig:
-        try:
-            raw = base64.b64decode(sig.split(",", 1)[1])
-            img = ImageReader(io.BytesIO(raw))
-            c.drawImage(img, 46, sig_y + 8, width=220, height=52, preserveAspectRatio=True, mask='auto')
-        except Exception:
-            pass
+    if image is not None:
+        c.drawImage(image, 46, sig_y + 8, width=220, height=52, preserveAspectRatio=True)
     c.showPage()
     c.save()
 

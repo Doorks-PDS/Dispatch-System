@@ -9,12 +9,13 @@ ACCOUNTING_PIN = str(secrets.randbelow(9000) + 1000)
 
 SERVER=DOCUMENT_SERVER.replace('uvicorn.run',"""import os
 os.environ['DOORKS_ACCOUNTING_PIN']=ACCOUNTING_PLACEHOLDER
-s.users_store.create_user(username='officefixture',name='Office Tester',role='office',email='fixture@example.test',password='local-preparer-only',pin='6483',active=True)
+s.users_store.create_user(username='officefixture',name='Office Tester',role='office',email='fixture@example.test',password=OFFICE_TEST_PASSWORD,pin=OFFICE_TEST_PIN,active=True)
 s.employees_store.create({'name':'Office Tester','role':'office'})
+s.crm_store.create_customer({'company_name':'Sample Terms Customer'})
 from app.routers.data import _parts_path,_write_json_file
 from types import SimpleNamespace
 _write_json_file(_parts_path(SimpleNamespace(app=app)),{'items':[{'id':'qa668','part_number':'TEST668','description':'Commercial door closer','price':100,'stock_on_hand':0}]})
-uvicorn.run""".replace("ACCOUNTING_PLACEHOLDER", repr(ACCOUNTING_PIN)))
+uvicorn.run""".replace("ACCOUNTING_PLACEHOLDER", repr(ACCOUNTING_PIN)).replace("OFFICE_TEST_PASSWORD",repr(TEST_PASSWORD)).replace("OFFICE_TEST_PIN",repr(TEST_PIN)))
 
 
 def check(base,chrome,screenshots):
@@ -25,14 +26,14 @@ def check(base,chrome,screenshots):
             assert ctx.request.post(base+'/auth/'+url,data=data).ok
         p=ctx.new_page()
         p.set_default_timeout(6500)
-        p.on('dialog',lambda d:(print(d.message,flush=True),d.dismiss()))
+        p.on('dialog',lambda d:d.accept() if d.type=='beforeunload' else (print(d.message,flush=True),d.dismiss()))
         def hub():
             p.goto(base+'/ui')
             p.get_by_role('button',name='Business Hub',exact=False).first.click()
         def editor(kind):
             hub()
             open_blank_document(p, kind)
-            p.locator('#doc_customer').fill('Alexandria Properties')
+            p.locator('#doc_customer').fill('Sample Terms Customer')
         hub()
         p.get_by_text('Business Settings',exact=True).last.click()
         p.locator('input[name=threshold]').fill('50')
@@ -42,18 +43,19 @@ def check(base,chrome,screenshots):
         p.get_by_text('Reminders saved.',exact=True).wait_for()
         assert ctx.request.get(base+'/pricing').json()['document_flags']['estimate_threshold']==50
         editor('estimate')
-        p.locator('#doc_terms').select_option('Net 30')
+        assert p.locator('#doc_terms').input_value()=='Net 30'
+        p.locator('#doc_terms').select_option('Net 15')
         with p.expect_response(lambda r:'/crm/customers/' in r.url and r.request.method=='PUT') as saved:
             p.get_by_role('button',name='Save as customer default').click()
         assert saved.value.ok
         editor('invoice')
-        assert p.locator('#doc_terms').input_value()=='Net 30'
+        assert p.locator('#doc_terms').input_value()=='Net 15'
         p.locator('#doc_customer').fill('Other QA Company')
-        assert p.locator('#doc_terms').input_value()==''
-        editor('estimate')
         assert p.locator('#doc_terms').input_value()=='Net 30'
+        editor('estimate')
+        assert p.locator('#doc_terms').input_value()=='Net 15'
         p.locator('#doc_work').fill('Install replacement hardware at the main entrance.')
-        p.locator('#doc_completed_by').select_option(label='Jason QA')
+        p.locator('#doc_completed_by').select_option(label='Office Tester')
         p.locator('#doc_tax_rate_select').select_option('7.75')
         p.locator('#part_lookup').fill('TEST668')
         p.get_by_role('option',name='TEST668',exact=False).click()
@@ -74,7 +76,7 @@ def check(base,chrome,screenshots):
         assert saved['terms']=='100% Materials Deposit/Remainder Upon Complete'
         assert [i['rate'] for i in saved['items'] if i['code']=='FREIGHT']==[42.75]
         editor('estimate')
-        assert p.locator('#doc_terms').input_value()=='Net 30'
+        assert p.locator('#doc_terms').input_value()=='Net 15'
         p.evaluate("()=>{window.choice=PDSReview635.confirmValue(6000,5000,'Net 30','100% Materials Deposit/Remainder Upon Complete')}")
         p.get_by_role('button',name='Keep terms and save').click()
         assert p.evaluate('window.choice')=='keep'

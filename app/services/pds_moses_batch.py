@@ -16,7 +16,7 @@ from app.routers import documents
 from app.services import customer_delivery, moses_pds_document_email as mail
 from app.services import pds_desktop_directory as directory, pds_document_brief as brief
 from app.services import pds_document_queue as queue, pds_estimate_progress, pds_field_parts
-from app.services import pds_job_pages, pds_supplier_quote_needs as pricing_flags
+from app.services import pds_invoice_card, pds_job_pages, pds_supplier_quote_needs as pricing_flags
 from app.services.file_transaction import file_transaction, atomic_write_text
 from app.services.pds_document_activity import _linked_job
 from app.services.pds_quote_followup import has_scope
@@ -212,6 +212,8 @@ def rows(request, saved=False):
     result, accounts = [], {}
     crm=getattr(request.app.state,"crm_store",None)
     customers=crm.list_customers() if crm else []
+    customer_terms = {customer["id"]:str(customer.get("payment_terms") or "").strip()
+                      for customer in customers if customer.get("id")}
     def uses_portal(record,kind,linked_id=""):
         cid=record.get("customer_id") or linked_id or account_candidate(record,customers)
         return bool(overrides.get(cid,{}).get(kind,customer_delivery.defaults(record.get("customer"))[kind]))
@@ -311,18 +313,41 @@ def rows(request, saved=False):
                     issues.append("The source estimate changed. Verify the remaining lines and prices.")
                 if multi and not doc: issues.append("Choose the next estimate scope in the job editor.")
                 if not doc and not packet and not has_notes: issues.append("Enter field notes or prepare manually.")
+                invoice = {}
+                if kind=="invoice" and (packet or doc):
+                    summary = pds_invoice_card.summary(editor,job.get("address"))
+                    invoice["invoice_summary"] = summary
+                    if not doc:
+                        try:
+                            documents.DocCreate.model_validate(editor)
+                        except ValueError:
+                            issues.append("Check invoice fields in the editor before delivery.")
+                        if summary["tax_rate"] is None:
+                            issues.append("Select the jobsite sales tax rate.")
+                        elif summary["amount"] is None:
+                            issues.append("Review line items, quantities and prices.")
+                        if packet.get("terms_version") and packet["terms_version"]!=signature([cid,customer_terms.get(cid,"")]):
+                            issues.append("Customer payment terms changed. Check the invoice terms.")
+                        if packet.get("tax_version") and packet["tax_version"]!=signature(job.get("tax_rate")):
+                            issues.append("Jobsite sales tax changed. Check the invoice rate.")
                 number = doc["number"] if doc else ""
                 phase = "Saved document" if doc else "Needs field notes" if not has_notes and not packet else "Needs review" if issues else "Draft ready" if packet else "To prepare"
                 deferred=bool(packet.get("deferred") and not doc)
                 if deferred: phase="Set aside"
                 if uploaded: phase=handoff["receipt_bucket"]
                 rev = signature([estimate_sources,key,number,doc,packet,accounts[cid],bool(upload),multi,needs,job.get("quote_assigned_to"),job.get("invoice_assigned_to")])
+                if kind=="invoice" and not doc:
+                    invoice["terms_version"]=signature([cid,customer_terms.get(cid,"")])
+                    invoice["tax_version"]=signature(job.get("tax_rate"))
+                    rev=signature([rev,invoice["terms_version"],invoice["tax_version"],issues])
+                    invoice["verify_lines"]=bool(packet and not deferred and not upload and not archive_only
+                                                and not blockers(editor) and pds_invoice_card.can_verify_lines(issues,editor))
                 board_document=bool(doc and (not archive_only or packet.get("number")==number))
                 delivery_lane=("Ready to upload" if upload else "Ready to email") if board_document and not uploaded and not issues else ""
                 result.append(dict(delivery_lane=delivery_lane,can_stage=bool(packet and not doc and not deferred and not issues),
                     job_id=ident,job_number=job.get("job_number"),customer=job.get("customer"),kind=kind,number=number,
                     address=job.get("address") or job.get("service_address") or job.get("jobsite_address") or "",
-                    **handoff, form_dates=form_dates, archive_only=archive_only, source_estimate_number=editor.get("source_estimate_number",""), customer_po=editor.get("po_number") or job.get("po_number") or "",
+                    **handoff, **invoice, form_dates=form_dates, archive_only=archive_only, source_estimate_number=editor.get("source_estimate_number",""), customer_po=editor.get("po_number") or job.get("po_number") or "",
                     created_by_id=editor.get("created_by_id","") if doc else packet.get("created_by_id",""),
                     created_by=packet.get("created_by","") if not doc else "",prepared_by=editor.get("completed_by",""),
                     updated_by=packet.get("updated_by","") if not doc else "",
@@ -353,6 +378,8 @@ def rows(request, saved=False):
                     or (kind=="invoice" and number in deposit_numbers)):
                 continue
             handoff=upload_fields(doc)
+            if kind=="invoice":
+                handoff["invoice_summary"]=pds_invoice_card.summary(doc)
             result.append(dict(**handoff,kind=kind,number=number,job_id="",job_number=doc.get("job_number",""),
                 customer=doc.get("customer",""),address=doc.get("service_address",""),
                 customer_po=doc.get("po_number",""),created_by_id=doc.get("created_by_id",""),prepared_by=doc.get("completed_by",""),updated_at=doc.get("updated_at"),
@@ -506,9 +533,8 @@ def build(request, job, kind):
     tax=job.get("tax_rate")
     if tax is None and not taxable:tax=pricing.get("tax")
     user=request.state.auth_user
-    accounts=request.app.state.crm_store.list_customers() if getattr(request.app.state,"crm_store",None) else []
-    customer=next((c for c in accounts if c.get("id") and c["id"]==job.get("customer_id")), {})
-    editor=dict(work=work,items=items,tax_rate=tax,terms=customer.get("payment_terms") or pricing.get("default_terms",""),customer=job.get("customer") or "",
+    from app.services.pds_document_terms import for_customer
+    editor=dict(work=work,items=items,tax_rate=tax,terms=for_customer(request,job,pricing=pricing),customer=job.get("customer") or "",
                 customer_id=job.get("customer_id") or "",job_number=job.get("job_number") or "",job_id=job["id"],
                 po_number=job.get("po_number") or "",address=job.get("billing_address") or job.get("address") or "",
                 service_address=job.get("address") or "",completed_by=user.get("name") or user.get("username") or "",
@@ -618,7 +644,7 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
                 for field in ("tax_rate","tax_exemption","ship_to","po_number"):
                     if estimate.get(field) not in (None,""):
                         editor[field]=estimate[field]
-                if estimate.get("terms") and not remaining["deposit_number"]:
+                if str(estimate.get("terms") or "").strip() and not remaining["deposit_number"]:
                     editor["terms"]=estimate["terms"]
                 if remaining["deposit_number"]:
                     editor["work"]="Invoice Includes - Remaining work for estimate "+estimate_number+" (materials deposit "+remaining["deposit_number"]+")"
@@ -630,6 +656,9 @@ def prepare(request,kind,job_id,revision,estimate_number="", *, personal=False):
             raise HTTPException(409,"Job changed while preparing the draft.")
         packet=dict(editor=editor,issues=issues,source=row["source"],save_key=uuid.uuid4().hex,created_by=actor(request),created_by_id=request.state.auth_user.get("id",""))
         if quoted_version:packet["quoted_version"]=quoted_version
+        if kind=="invoice":
+            packet["tax_version"]=row["tax_version"]
+            if not quoted_version:packet["terms_version"]=row["terms_version"]
         packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))
     return {**packet,"version":signature(packet)}
@@ -663,6 +692,8 @@ def save(request,kind,job_id,revision,editor,review, *, personal=False):
                 if not _linked_job(estimate,[queue.job_index(request)[job_id]]) or estimate.get("type")!="estimate":
                     raise HTTPException(409,"Select a current estimate for this job.")
                 packet["quoted_version"]=signature(estimate)
+            if packet.get("terms_version"):packet["terms_version"]=row["terms_version"]
+            if packet.get("tax_version"):packet["tax_version"]=row["tax_version"]
             packet.update(issues=[],source=row["source"],reviewed_by=request.state.auth_user["id"],reviewed=mail._now())
         packet.update(updated_at=mail._now(),updated_by=actor(request))
         atomic_write_text(path,json.dumps(packet))
@@ -682,16 +713,23 @@ def confirm_paperwork(request,kind,job_id,number,revision):
     return {"saved":True}
 
 
-def stage_delivery(request,kind,job_id,number,revision):
+def stage_delivery(request,kind,job_id,number,revision,*,verified_lines=False):
     guard(request,True)
     row=locate(request,kind,job_id,number,revision,saved=True)
-    if not number and not row["can_stage"]:
+    if verified_lines and (number or kind!="invoice" or not row.get("verify_lines")):
+        raise HTTPException(409,"Review the current invoice before confirming the charges.")
+    if not number and not row["can_stage"] and not verified_lines:
         raise HTTPException(409,"Resolve the draft review notes first.")
     if not number:
         path=packet_path(request,job_id,kind)
         with file_transaction(path),file_transaction(request.app.state.documents_store.index_path):
             row=locate(request,kind,job_id,"",revision,saved=True)
             packet=current_packet(queue.job_index(request)[job_id],kind,path)
+            if verified_lines:
+                if not row.get("verify_lines"):
+                    raise HTTPException(409,"The invoice changed. Check the charges again.")
+                packet.update(confirmed_lines=list(row["issues"]),issues=[],reviewed_by=request.state.auth_user["id"],
+                              reviewed=mail._now())
             if row["billing_id"] and not packet["editor"].get("customer_id"):
                 packet["editor"]["customer_id"]=row["billing_id"]
             data=documents.DocCreate(**packet["editor"],save_key=packet["save_key"])

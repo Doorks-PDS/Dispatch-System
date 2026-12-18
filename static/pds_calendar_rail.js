@@ -142,7 +142,9 @@ window.PdsCalendarRail = (() => {
       const handle=el('span','⠿','pds-rail-grip');handle.title='Drag to a calendar day';handle.setAttribute('aria-hidden','true');
       if(item.draggable)meta.prepend(handle);item.append(meta,open);
       if(row.address){
-        const street=el('small',expanded?row.address:row.address.split(',')[0]);street.title=row.address;street.className='pds-rail-street';item.append(street);
+        const caption=expanded?row.address:row.address.split(',')[0];
+        const street=el('small','','pds-rail-street');street.title=row.address;
+        street.append(window.PdsTicketDirectory?.maps(row.address,caption)||caption);item.append(street);
       }
       if(expanded && row.contact)item.append(el('small','Contact · '+row.contact));
       if(expanded && row.kind!=='task'){

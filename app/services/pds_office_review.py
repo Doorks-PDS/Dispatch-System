@@ -55,7 +55,8 @@ def workflow_help(message, role):
     text = " ".join(message.lower().replace("’", "'").split()).strip(" .?!")
     text = re.sub(r"^(?:(?:hey moses|moses|um|uh|hey|so|okay|quick question|please)[, ]+)+", "", text)
     text = re.sub(r"^(?:(?:can|could) you (?:please )?(?:tell me|explain|remind me)|do you know|i was wondering) ", "", text)
-    if not re.match(r"^(?:how|where|when|who|what|can i|can we|could i|could we|do i|do we|does|is there|walk me through|explain)\b", text):
+    reminder_help = text.startswith("why ") and "reminder" in text and re.search(r"\b(?:invoice|payment|past.due|overdue)\b", text)
+    if not reminder_help and not re.match(r"^(?:how|where|when|who|what|can i|can we|could i|could we|do i|do we|does|is there|walk me through|explain)\b", text):
         return None
     # A question about a particular document or customer needs its actual record.
     if re.search(r"\b(?:JS\d+|RE\d+|PO-?\d+|\d{4}-\d+|did|was|were|has been|this customer's)\b", text, re.I):
@@ -64,14 +65,18 @@ def workflow_help(message, role):
     target, label = "", ""
     if re.search(r"\b(?:invoice|payment|past.due|overdue)\b", text) and "reminder" in text:
         if re.search(r"\b(?:who|copied|copies|cc|cc'd|recipient)\b", text):
-            answer = ("Automatic reminders go to the invoice recipients. Doorks keeps the original CCs "
-                      "and copies invoice@prioritydoors.com and office@prioritydoors.com.")
+            from app.services.pds_mail_routing import REMINDER_COPIES
+            answer = "Automatic reminders go to the invoice recipients. Doorks copies " + " and ".join(REMINDER_COPIES) + "."
+        elif re.search(r"\b(?:fail(?:ed|ing|ure)?|weren't|isn't|aren't|not|missing|hold|stuck|haven't)\b", text):
+            answer = ("In Accounts Receivable, check the reminder status on the invoice. Confirm both the office "
+                      "and customer switches are on, then check the last Web Connector sync. If delivery is uncertain, "
+                      "review Details & history before trying again.")
         elif re.search(r"\b(?:disable|stop|pause|enable|turn|off|opt out)\b", text):
             answer = ("In Accounts Receivable, find the invoice ticket. "
                       "You can pause that invoice or change reminders for the whole customer.")
         elif re.search(r"\b(?:when|time|often|automatic|automatically|work|schedule|sent)\b", text):
-            answer = ("Automatic invoice reminders run at 7:00 AM Pacific on eligible days. "
-                      "The customer must be opted in and QuickBooks must show a recent unpaid balance.")
+            answer = ("Automatic invoice reminders start at 7:00 AM Pacific and recheck every 15 minutes until 5 PM. "
+                      "The customer must be opted in and QuickBooks must show an unpaid balance verified within 24 hours. See Accounts Receivable for holds.")
         else:
             return None
         if office:

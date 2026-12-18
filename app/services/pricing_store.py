@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 from app.services.file_transaction import transactional, atomic_write_text
 from app.services.storage import get_writable_data_dir
+from app.services import pds_document_terms
 
 DEFAULTS = {
     "document_flags": {"freight": True, "estimate_threshold": 5000.0},
@@ -10,7 +11,7 @@ DEFAULTS = {
     "labor": 190,
     "crew_labor": 250,
     "tax": 7.75,
-    "default_terms": "Due on Receipt",
+    "default_terms": pds_document_terms.DEFAULT,
     "billing_terms": [
         "Due on Receipt",
         "100% Materials Deposit/Remainder Upon Complete",
@@ -131,6 +132,8 @@ class PricingStore:
         if not isinstance(data, dict):
             data = {}
         data.pop("_setting_versions",None)
+        data["default_terms"] = pds_document_terms.configured(data)
+        data.pop(pds_document_terms.EXPLICIT, None)
         for key, value in DEFAULTS.items():
             data.setdefault(key, value)
         old_cities = ["No Sales Tax", "Default / San Diego", "San Diego", "Escondido"]
@@ -161,6 +164,7 @@ class PricingStore:
         from datetime import datetime,timezone
         from fastapi import HTTPException
         current = self.load() if self.path.exists() else dict(DEFAULTS)
+        previous_terms = current["default_terms"]
         history=self.versions()
         revision=history[-1]["revision"]
         if expected is not None and expected!=revision:
@@ -173,8 +177,10 @@ class PricingStore:
             if "document_flags" in data:
                 data = dict(data, document_flags={**current["document_flags"], **data["document_flags"]})
             current.update(data)
+        current["default_terms"] = str(current.get("default_terms") or "").strip() or pds_document_terms.DEFAULT
+        current[pds_document_terms.EXPLICIT] = True
         values={k:current[k] for k in DEFAULTS}
-        if values!=history[-1]["values"] or restore is not None:
+        if current["default_terms"]!=previous_terms or values!=history[-1]["values"] or restore is not None:
             revision+=1
             history.append(dict(revision=revision,actor=actor or "System",saved_at=datetime.now(timezone.utc).isoformat(),values=values,restored_from=restore))
         if revision:

@@ -19,7 +19,11 @@ from app.services.pds_account_recipients import directory as account_directory
 from app.routers.pds_supplier_quotes import MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, _file_type
 
 
+INVOICE_LIMIT = 10 * 1024 * 1024
+
+
 class Draft(BaseModel):
+    supplier_request: bool | None = None
     version: int = Field(default=0, ge=0)
     to: str = Field(default='', max_length=3400)
     cc: str = Field(default='', max_length=3400)
@@ -126,7 +130,7 @@ def persist(path, row):
     atomic_write_text(path, json.dumps(row, ensure_ascii=False))
 
 
-def attachments(request, keys, *, contents=False):
+def attachments(request, keys, *, contents=False, invoice_file=None):
     result = []
     total = 0
     for key in dict.fromkeys(keys):
@@ -134,7 +138,8 @@ def attachments(request, keys, *, contents=False):
         original = dest / 'original'
         size = original.stat().st_size
         total += size
-        if size > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
+        limit = INVOICE_LIMIT if key == invoice_file and meta['mime']=='application/pdf' else MAX_FILE_BYTES
+        if size > limit or total > MAX_TOTAL_BYTES:
             raise HTTPException(422, 'Choose files up to 4 MB each and 12 MB total.')
         item = dict(id=key, filename=meta['name'], mime=meta['mime'], size=size, sha256=meta['sha256'])
         if contents:
@@ -169,10 +174,13 @@ def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=No
     cc = [x for x in _mailboxes(draft.cc, field='CC') if x.casefold() not in {y.casefold() for y in to}]
     if any(ord(c) < 32 or ord(c) == 127 for c in draft.subject) or '\x00' in draft.body:
         raise HTTPException(422, 'Use a single-line subject and plain text message.')
-    fields = dict(to=to, cc=cc, subject=draft.subject.strip(), body=draft.body.strip(),
-                  attachments=attachments(request, draft.attachment_ids), **settings(request))
+    fields = dict(to=to, cc=cc, subject=draft.subject.strip(), body=draft.body.strip(), **settings(request))
     with file_transaction(path):
         row = load(request, ident) if path.exists() else dict(id=ident, version=0, status='draft')
+        invoice_file = (reminder or row.get('invoice_reminder') or {}).get('invoice_file')
+        if invoice_file and invoice_file not in draft.attachment_ids:
+            raise HTTPException(409, 'Keep the verified invoice attached to the reminder.')
+        fields['attachments']=attachments(request,draft.attachment_ids,invoice_file=invoice_file)
         if estimate_file:
             fields['estimate_file'] = estimate_file
         if reminder or row.get('invoice_reminder'):
@@ -188,9 +196,19 @@ def save(request, ident, draft, *, reminder=None, case_id=None, estimate_file=No
             fields['reply_to'] = 'moses@prioritydoors.com'
         elif reminder or row.get('invoice_reminder'):
             fields['cc'] = routing.reminder_copies(to)
+        elif ((draft.supplier_request if draft.supplier_request is not None else row.get('supplier_request'))
+              and not fields.get('estimate_file') and not row.get('estimate_file')):
+            # An RFQ is vendor correspondence, never a department distribution.
+            # The sender can explicitly name other people in freeform mail.
+            fields['supplier_request']=True
+            staff=routing.staff_email(request)
+            selected=[addr for addr in cc if addr.casefold() not in routing.OFFICE]
+            fields['cc']=transport.merged_cc(to,selected,[staff])
         elif cc_reviewed or row.get('cc_reviewed'):
             fields['cc_reviewed']=True
         else:
+            if row.get('supplier_request'):
+                fields['supplier_request']=False
             fields['cc'] = routing.copies(request, to, cc)
         if row['status'] != 'draft':
             raise HTTPException(409, 'This message has already been submitted or needs delivery review.')
@@ -225,7 +243,8 @@ def submit(request, ident, version):
         transport.ready(row['from'])
         if len(_mailboxes(row['reply_to'], field='Reply-To')) != 1:
             raise HTTPException(422, 'Configure a valid PDS reply-to address.')
-        parts = attachments(request, [a['id'] for a in row['attachments']], contents=True)
+        invoice_file = (row.get('invoice_reminder') or {}).get('invoice_file')
+        parts = attachments(request, [a['id'] for a in row['attachments']], contents=True,invoice_file=invoice_file)
         if [a['sha256'] for a in parts] != [a['sha256'] for a in row['attachments']]:
             raise HTTPException(409, 'Review the changed attachments before sending.')
         if row.get('estimate_file'):
@@ -249,7 +268,9 @@ def submit(request, ident, version):
         if reminder:
             from app.services import pds_invoice_tracker as tracker
             row['cc'] = outgoing['cc'] = routing.reminder_copies(row['to'])
-            tracker.record_manual(request, row, 'Sending')
+            outgoing['html'] = tracker.record_manual(request, row, 'Sending')
+            if invoice_file:
+                outgoing['verified_invoice_id'] = invoice_file
         row['status'] = 'needs_review'
         persist(path, row)
         try:
@@ -271,5 +292,11 @@ def submit(request, ident, version):
                 logging.getLogger(__name__).exception('Accepted estimate needs document history sync')
                 (path.parent.parent/'.estimate-receipts-v1').unlink(missing_ok=True)
         if reminder:
-            tracker.record_manual(request, row, 'Accepted')
+            try:
+                tracker.record_manual(request, row, 'Accepted')
+            except Exception:
+                # Acceptance is durable. Never present a history-sync failure as a failed send.
+                import logging
+                logging.getLogger(__name__).exception('Accepted reminder needs receivables history sync')
+                row['history_warning']='The provider accepted this email. Receivables history needs review.'
         return row

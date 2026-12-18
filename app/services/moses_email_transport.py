@@ -92,8 +92,9 @@ def send_resend(message, pdf_bytes=None, *, idempotency_key=None):
                           '.jpg': raw.startswith(b'\xff\xd8\xff'),
                           '.jpeg': raw.startswith(b'\xff\xd8\xff'),
                           '.webp': raw.startswith(b'RIFF') and raw[8:12] == b'WEBP'}
-            if not signatures[ext] or len(raw) > 4 * 1024 * 1024:
-                raise HTTPException(422, 'RFQ attachment content invalid')
+            verified = ext == '.pdf' and item.get('id') and item['id'] == message.get('verified_invoice_id')
+            if not signatures[ext] or len(raw) > (10 if verified else 4) * 1024 * 1024:
+                raise HTTPException(422, 'Attachment content or size invalid')
             total += len(raw)
             if total > 12 * 1024 * 1024:
                 raise HTTPException(422, 'RFQ attachment total exceeds limit')
@@ -241,6 +242,10 @@ def send_resend_attachment(message, attachment, filename, mime, *, idempotency_k
     body={'from':header('from'),'to':recipients,
           'subject':header('subject'),'text':body_text.strip(),'reply_to':reply_to,
           'attachments':files}
+    if message.get('html'):
+        if not isinstance(message['html'], str) or '\x00' in message['html']:
+            raise EmailNotSentError(422, 'Invalid HTML body')
+        body['html'] = message['html']
     if cc_recipients:
         body['cc'] = cc_recipients
     from app.services.pds_mail_signature import apply as sign_moses_mail

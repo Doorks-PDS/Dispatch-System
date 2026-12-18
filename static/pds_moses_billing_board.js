@@ -50,6 +50,25 @@
     return data;
   }
   const url=(row,suffix='')=>base+'/'+row.kind+'/'+encodeURIComponent(row.job_id)+suffix;
+  function invoiceSummary(info){
+    const strip=el('dl',null,'billing-invoice-summary');
+    const tax=info.tax_rate==null?'Select rate':info.exemption?info.exemption==='tribal'?'Tribal exemption':'Government exemption':
+      info.tax_rate+'%'+(info.tax!=null?' · '+price(info.tax):'');
+    const due=info.due_date?new Date(info.due_date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'';
+    for(const [label,value,warning] of [
+      ['Terms',info.terms||'Choose terms',!info.terms],
+      ['Jobsite city',info.city||'Not listed',false],
+      ['Sales tax',tax,info.tax_rate==null],
+      ['Invoice total',info.amount==null?'Check charges':price(info.amount),info.amount==null]
+    ]){
+      const box=el('div');
+      box.append(el('dt',label),el('dd',value));
+      if(label==='Terms' && due)box.append(el('small','Due '+due));
+      if(warning)box.classList.add('check');
+      strip.append(box);
+    }
+    return strip;
+  }
   function section(kind,board,reload,prepared=reload,draftsOnly=false,extras={}){
     const section=el('section',null,'moses-center-group billing-board');section.dataset.mosesTab=kind;
     const rows=board.rows.filter(r=>r.kind===kind);
@@ -112,10 +131,13 @@
     lanes.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px';
     section.append(lanes);
     for(const bucket of ['Ready to email','Ready to upload','Draft ready','Needs review','To prepare','Needs field notes','Set aside','Saved document','Marked uploaded','Marked emailed','Emailed']){
-      const group=rows.filter(r=>(r.delivery_lane||r.bucket)===bucket);if(!group.length)continue;
+      const drafts=kind==='invoice' && bucket==='Draft ready';
+      if(kind==='invoice' && bucket==='Needs review')continue;
+      const group=rows.filter(r=>drafts?['Draft ready','Needs review'].includes(r.delivery_lane||r.bucket):(r.delivery_lane||r.bucket)===bucket);
+      if(!group.length)continue;
       const folded=['Saved document','Marked uploaded','Marked emailed','Emailed'].includes(bucket);
       const bin=el(folded?'details':'section',null,'moses-work-bin');
-      const label=bucket==='Saved document'?'Saved documents':bucket;
+      const label=drafts?'Invoice drafts':bucket==='Saved document'?'Saved documents':bucket;
       bin.append(el(folded?'summary':'h4',bucket.startsWith('Marked ')?label:label+' ('+group.length+')'));(bucket.startsWith('Ready to ')?lanes:section).append(bin);if(folded)bin.addEventListener('toggle',controls);
       for(const row of group){
         const card=el('article',null,'moses-center-card billing-board-ticket');
@@ -148,7 +170,7 @@
         }
         const site=el('div',null,'billing-ticket-site');
         site.append(button(identity,open,'moses-ticket-link'),el('span',row.address || 'Jobsite address missing'));
-        title.append(site,el('small',row.number ? (kind==='invoice'?'Invoice ':'Estimate ')+row.number : bucket));
+        title.append(site,el('small',row.number ? (kind==='invoice'?'Invoice ':'Estimate ')+row.number : drafts?row.bucket:bucket));
         const qb=button(row.qb?'QB linked':'Link QuickBooks',()=>fire('pds-billing-board-qb',{row}));
         qb.dataset.linked=String(row.qb);qb.classList.add('billing-qb');
         qb.title=row.qb?'Linked QuickBooks customer':'Match QuickBooks customer';
@@ -165,8 +187,9 @@
         const detail=el('div',null,'billing-board-detail');
         detail.append(el('p',row.scope || (bucket==='Needs field notes'?'Manual entry needed.':row.draft?'Enter scope in the draft.':'Ready to prepare.')));
         const lines=el('div',null,'billing-board-lines');
-        for(const l of row.parts){const t=el('div');t.append(el('span',l.description||l.code),el('strong',(l.qty??'—')+' × '+price(l.rate)));lines.append(t);}
+        for(const l of row.parts){const t=el('div');t.append(el('span',row.invoice_summary?[l.code,l.description!==l.code&&l.description].filter(Boolean).join(' · '):l.description||l.code),el('strong',(l.qty??'—')+' × '+price(l.rate)));lines.append(t);}
         if(row.parts.length)detail.append(lines);card.append(detail);
+        if(row.invoice_summary)card.append(invoiceSummary(row.invoice_summary));
         if(row.followups?.length){
           const box=el('details',null,'billing-material-review');box.append(el('summary','Possible follow-up work ('+row.followups.length+')'));
           for(const note of row.followups){
@@ -199,6 +222,7 @@
         const flags=row.issues.filter(issue=>!materialIssues.includes(issue));
         if(flags.length){
           const box=el('details',null,'billing-material-review');
+          if(row.invoice_summary && !row.deferred)box.open=true;
           box.append(el('summary','Review notes ('+flags.length+')'));
           const list=el('ul');for(const issue of flags)list.append(reviewNote(issue));box.append(list);card.append(box);
         }
@@ -210,19 +234,50 @@
         if(row.upload)card.append(el('small','Customer portal upload','billing-board-flag'));
         const actions=el('div',null,'moses-center-actions');
         actions.append(button(row.deferred?'Resume draft':row.number?'Edit '+row.number:'Open '+kind,open));
-        if(board.can_prepare && (row.number||row.can_stage)){
+        const draftEmail=kind==='invoice' && !row.number && !row.upload && (row.can_stage||row.verify_lines);
+        if(board.can_prepare && (row.number||row.can_stage||draftEmail)){
+          const direct=el('div',null,'billing-invoice-compose'),notice=el('small');
+          notice.setAttribute('role','status');
+          let verified;
+          if(draftEmail && row.verify_lines){
+            const verify=el('label');
+            verified=el('input');verified.type='checkbox';
+            verify.append(verified,el('span','I verified these parts, quantities and prices.'));
+            direct.append(verify);
+          }
           const deliver=(label,mode)=>button(label,async e=>{
             const control=e.currentTarget;
-            if(!row.number && !confirm('Save this draft as a numbered '+kind+' before continuing?'))return;
+            if(busy||!section.isConnected||document.body.dataset.platform!=='pds')return;
+            if(verified && !verified.checked)return;
+            const compose=draftEmail && mode==='email';
+            if(!row.number && !compose && !confirm('Save this draft as a numbered '+kind+' before continuing?'))return;
+            const user=window.MosesOffice613?.scopeToken();
             control.disabled=true;
+            if(compose){busy=true;controls();notice.textContent='Saving invoice…';}
             try{
-              const saved=row.number?row:await api(url(row,'/stage'),{revision:row.revision,number:''});
+              const saved=row.number?row:await api(url(row,'/stage'),{revision:row.revision,number:'',...(verified?{verified_lines:true}:{})});
+              if(!section.isConnected||document.body.dataset.platform!=='pds'||user!==window.MosesOffice613?.scopeToken())return;
+              if(compose)notice.textContent='Saved '+saved.number+'. Opening email…';
               fire('pds-billing-deliver',{row:{...row,...saved},mode,reload});
-            }catch(err){msg.textContent=err.message;}
-            finally{control.disabled=false;}
+            }catch(err){
+              if(compose)notice.replaceChildren(el('span',err.message),button('Refresh board',reload));
+              else msg.textContent=err.message;
+            }finally{
+              control.disabled=!!verified&&!verified.checked;
+              if(compose){busy=false;controls();}
+            }
           });
-          actions.append(deliver(row.upload?'Upload':'Review email',row.upload?'upload':'email'),deliver('Print PDF','print'));
-          if(row.upload)actions.append(deliver('Email for PO update','po-update'));
+          if(draftEmail){
+            const compose=deliver('Save & review email','email');
+            compose.classList.add('btn-orange');
+            notice.textContent='Creates a numbered invoice. You choose when to send.';
+            if(verified){compose.disabled=true;verified.onchange=()=>{compose.disabled=busy||!verified.checked;};}
+            direct.append(compose,notice);card.append(direct);
+          }else if(kind!=='invoice'||!row.issues.length){
+            actions.append(deliver(row.upload?'Upload':'Review email',row.upload?'upload':'email'));
+            if(row.upload)actions.append(deliver('Email for PO update','po-update'));
+          }
+          if(row.number||row.can_stage)actions.append(deliver('Print PDF','print'));
         }
         const receipt=row.upload_receipt, recorded=Boolean(receipt?.uploaded);
         const method=recorded?(receipt.method||'upload'):(row.upload?'upload':'email');

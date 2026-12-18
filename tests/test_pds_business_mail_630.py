@@ -48,7 +48,7 @@ def test_rfq_cross_channel_history_and_approval(office):
     c=Conversation(r)
     review=turn(c,'Ask SecLock for a quote on two 311 closers and CC Jason.')
     row=mail.load(r,review['business_email_id'])
-    assert set(row['cc'])=={'jason@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'} and row['to']==['quotes@example.test']
+    assert row['cc']==['jason@example.test'] and row['to']==['quotes@example.test']
     assert 'two 311 closers' in row['body'] and review['task_decision']['approve']=='Yes, send email'
     assert 'jason' not in row['body'].rsplit('\n\n',1)[0].lower() and not out
     lookup=turn(Conversation(r),'Did I already email SecLock for pricing?')
@@ -166,7 +166,7 @@ def test_named_email_and_add_copy_keep_previous_address(office):
     r,out=office;c=Conversation(r)
     first=turn(c,'Could you send SecLock an email asking them for pricing on two frames and CC Jason.')
     row=mail.load(r,first['business_email_id'])
-    assert row['to']==['quotes@example.test'] and 'two frames' in row['body'] and set(row['cc'])=={'jason@example.test','estimates@prioritydoors.com','invoice@prioritydoors.com','reception@prioritydoors.com'}
+    assert row['to']==['quotes@example.test'] and 'two frames' in row['body'] and row['cc']==['jason@example.test']
     changed=turn(c,'Also add Sam Fox to CC')
     assert 'jason@example.test, sam@example.test' in changed['answer'] and not out
 

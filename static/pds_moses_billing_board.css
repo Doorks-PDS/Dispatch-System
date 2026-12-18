@@ -115,3 +115,23 @@ body[data-platform="pds"]:has(.overlay #part_lookup,.overlay #upoPartNew) .moses
 #pdsWorkShortcuts button{border:1px solid #d7e1e2;border-radius:8px;padding:.36rem .66rem;background:#f4f8f7;color:#235650;font:inherit;font-size:.8rem;font-weight:650;cursor:pointer}
 #pdsWorkShortcuts button:focus-visible{outline:2px solid #9d4c16;outline-offset:2px}
 @media(max-width:850px){#pdsWorkShortcuts:not([hidden]){display:none}}
+
+.billing-invoice-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:8px;margin:0;padding:10px;background:#f2f7f6;border:1px solid #d6e4e1;border-radius:9px}
+.billing-invoice-summary div {min-width:0;overflow-wrap:anywhere}
+.billing-invoice-summary dt,.billing-invoice-summary small {font-size:.8rem;color:#475f60}
+.billing-invoice-summary dd {margin:2px 0 0;color:#133f3a;font-weight:700;font-variant-numeric:tabular-nums}
+.billing-invoice-summary .check dd {color:#934312}
+.billing-invoice-compose {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.billing-invoice-compose small {color:#476063;flex:1 1 13rem}
+.billing-invoice-compose small .btn {margin-inline-start:6px}
+.billing-invoice-compose label {display:flex;gap:8px;flex-basis:100%;align-items:center;cursor:pointer}
+.billing-invoice-compose input {width:18px;height:18px;flex:none;accent-color:#a34a0b}
+.billing-board-lines>div>span {overflow-wrap:anywhere;min-width:0}
+@media(max-width:520px){
+ .billing-invoice-summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .billing-invoice-compose .btn-orange {width:100%;min-height:42px}
+}
+#upoCatalogTools .pds-estimate-search:has(.po-estimate-scope:not([hidden])) {grid-template-columns:minmax(0,1fr) auto;align-items:stretch;column-gap:6px}
+#upoCatalogTools .pds-estimate-search :is(label,.pds-estimate-results){grid-column:1/-1}
+#upoCatalogTools .pds-estimate-search .po-estimate-scope {width:auto; max-width:100%; padding:5px 9px;min-height:32px; font-size:13px; font-weight:600}
+.pds-estimate-results button small,.po-estimate-note {display:block;font-size:13px;color:#864209;line-height:1.45;overflow-wrap:anywhere;margin-top:3px}

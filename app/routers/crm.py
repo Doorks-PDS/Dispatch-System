@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from app.services.directory_history import visible_row
 
@@ -164,3 +164,10 @@ def change_document_delivery(customer_id: str, change: customer_delivery.Change,
 def profile_history(kind: str, identifier: str, request: Request):
     from app.services.directory_history import history
     return history(request,kind,identifier)
+
+
+@router.get("/ticket-profile/{job_id}")
+def ticket_profile(job_id: str, request: Request, response: Response):
+    from app.services.pds_ticket_directory import profile
+    response.headers["Cache-Control"] = "private, no-store"
+    return profile(request, job_id)

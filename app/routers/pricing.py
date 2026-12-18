@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, Request
 from typing import Any, Dict
+from app.services import pds_document_terms
 from pydantic import BaseModel, Field, StrictBool
 
 router = APIRouter()
@@ -11,7 +12,7 @@ class PricingUpdate(BaseModel):
     labor: float = Field(default=190,ge=0,allow_inf_nan=False)
     crew_labor: float = Field(default=250,ge=0,allow_inf_nan=False)
     tax: float = Field(default=7.75,ge=0,le=100,allow_inf_nan=False)
-    default_terms: str = "Due on Receipt"
+    default_terms: str = pds_document_terms.DEFAULT
     billing_terms: list[str] = []
     tax_cities: list[Dict[str, Any]] = []
 
@@ -34,7 +35,10 @@ def update_pricing(data: PricingUpdate, request: Request):
     from app.routers.pds_scheduling import _admin
     _admin(request)
     user=request.state.auth_user
-    version=request.app.state.pricing_store.save(data.model_dump(exclude={"revision"}),actor=user.get("name") or user["id"],expected=data.revision)
+    settings=data.model_dump(exclude={"revision"})
+    if "default_terms" not in data.model_fields_set:
+        settings.pop("default_terms")
+    version=request.app.state.pricing_store.save(settings,actor=user.get("name") or user["id"],expected=data.revision)
     return {"ok":True,"revision":version}
 
 class DocumentFlags(BaseModel):

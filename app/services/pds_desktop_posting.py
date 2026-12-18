@@ -460,124 +460,154 @@ def remember_line(request, kind, number, payload):
 
 
 def enqueue(request, kind, number, payload, *, automatic=None):
+    from app.services import pds_desktop_waiting as waiting, pds_qbwc as desktop
+    with directory.profile(request) as (path, record):
+        key = kind + ":" + number
+        if (automatic and automatic.get("trigger") in ("ordered", "accepted_email")
+                and key in record.get("awaiting_matches", {})):
+            # Sending an ordered PO (or a replay of that action) must never
+            # replace the original decision, especially after a manual stop.
+            raise HTTPException(409, "Review the existing QuickBooks handoff in Activity.")
+        try:
+            result = enqueue_locked(request, record, kind, number, payload, request.state.auth_user["id"],
+                                    automatic=automatic)
+        except waiting.NeedsMatch as exc:
+            waiting.record_failure(request, path, record, kind, number, automatic, exc)
+            raise
+        if record.get("awaiting_matches", {}).pop(kind + ":" + number, None):
+            desktop._store(path, record)
+        return result
+
+
+def enqueue_locked(request, record, kind, number, payload, actor, *, automatic=None, approved_pins=None):
+    """Caller holds the verified company lock. Both paths apply identical posting guards."""
     key = kind + ":" + number
-    with directory.profile(request) as (_, record):
-        scope = directory.company_scope(record)
-        ledger = qb._load(journal(request))
-        prior = ledger["items"].get(key)
-        if automatic:
-            from app.services.pds_desktop_auto import choices, outcome, verify_source
-            if automatic["company_scope"] != scope:
-                raise HTTPException(409, "The QuickBooks company changed. Review the document.")
-            ref = numbering._references(request).get(key)
-            if ref and ref.get("quickbooks_company_id") == scope:
-                if any(k in automatic and ref.get(k) != automatic[k] for k in ("source_hash", "pdf_hash")):
-                    raise HTTPException(409, "This document changed after linking. Review QuickBooks Activity.")
-                return outcome(kind, number, "linked", "Linked to QuickBooks #" + ref["quickbooks_number"])
-            if prior and prior.get("scope") == scope and prior.get("state") in ("queued", "issued"):
-                if any(k in automatic and prior["check"].get(k) != automatic[k]
-                       for k in ("version", "source_hash", "pdf_hash")):
-                    raise HTTPException(409, "An earlier revision already has a QuickBooks request. Review Activity.")
-                return outcome(kind, number, prior["state"], prior["message"], prior.get("waiting_items", ()))
-            if prior or key in record.get("number_checks", {}):
-                raise HTTPException(409, "Review the existing QuickBooks activity for this document.")
-        if key in numbering._references(request):
-            raise HTTPException(409, "A QuickBooks transaction is already linked.")
-        if prior and (getattr(payload, "use_saved_matches", False) or prior["state"] not in ("blocked", "cancelled") or prior["scope"] != scope):
-            raise HTTPException(409, "This document already has a posting request. Refresh Activity.")
-        lookup = record.get("number_checks", {}).get(key, {})
-        if lookup.get("scope") == scope and lookup.get("state") in ("queued", "matched", "confirmed"):
-            raise HTTPException(409, "Finish the existing QuickBooks number check before posting.")
-        if numbering._policies(request)[0][kind] != "quickbooks_assigns_number":
-            raise HTTPException(
-                409, "In Numbering, choose QuickBooks assigns the number for this document type."
-            )
-        source, check = numbers.source_and_check(request, record, kind, number, include_references=True,
-                                                 auto_match=bool(automatic))
-        if automatic and any(check.get(field) != value for field, value in automatic.items() if field != "trigger"):
-            raise HTTPException(409, "The document changed. Review it before queueing.")
-        values = document_layout(request, record, kind, source, check)
-        if automatic:
-            verify_source(request, kind, source, check)
-            with directory.connection(request) as db:
-                payload, expected_settings = choices(request, db, record, ledger, kind, check, values)
-        if not payload.confirm or payload.token != review_token(check):
-            raise HTTPException(409, "Reopen the posting review for the current document and account.")
-        if getattr(payload, "use_saved_matches", False):
-            with directory.connection(request) as db:
-                checked_suggestions(request, db, record, ledger, kind, values["lines"])
-                learned, expected_settings = learned_settings(db, record, ledger, kind, check, values)
-                saved = saved_settings(db, record, ledger, kind, check, values, learned=learned)
-            if (saved is None or any(getattr(payload, field) != value for field, value in saved.items())
-                    or payload.item_ids != [line["match"]["id"] for line in values["lines"]]
-                    or payload.items != [line["match"]["name"] for line in values["lines"]]):
-                raise HTTPException(409, "Saved QuickBooks choices changed. Open Review for QuickBooks.")
-        if len(payload.items) != len(values["lines"]):
-            raise HTTPException(422, "Map every line to its QuickBooks item.")
-        for line, name in zip(values["lines"], payload.items):
-            line["item"] = text_field(name, 159, "QuickBooks item name")
-            if not line["item"]:
-                raise HTTPException(422, "Enter the QuickBooks item for each line.")
-        for field in ("tax_item", "taxable_code", "exempt_code"):
-            values[field] = text_field(getattr(payload, field), 31 if field == "tax_item" else 3, field)
-        values["source_terms"]=values["terms"]
-        if values["terms"]:
-            values["terms"] = text_field(payload.terms, 31, "QuickBooks payment terms")
-            if not values["terms"]:
-                raise HTTPException(422, "Choose matching QuickBooks terms.")
-        if kind == "invoice":
-            flags = {line["taxable"] for line in values["lines"]}
-            if True in flags and (not values["tax_item"] or not values["taxable_code"]):
-                raise HTTPException(422, "Enter the QuickBooks sales tax item and taxable code.")
-            if False in flags and not values["exempt_code"]:
-                raise HTTPException(422, "Enter the QuickBooks non-taxable code.")
-        run = items.status(record).get("run", "")
-        if payload.item_run is not None and payload.item_run != run:
-            raise HTTPException(409, "The item list was refreshed. Reopen the posting review.")
-        expected = {}
-        if any(payload.item_ids) or payload.tax_item_id:
-            with directory.connection(request) as db:
-                if not run:
-                    items.suggestions(db, record, ledger, kind, values["lines"])
-                expected = items.bind_selections(db, run, values["lines"], payload.item_ids)
-                if payload.tax_item_id:
-                    tax = db.execute("SELECT 1 FROM desktop_items WHERE run=? AND id=? AND name=? AND category='tax'",
-                                     (run, payload.tax_item_id, values["tax_item"])).fetchone()
-                    if not tax:
-                        raise HTTPException(409, "Reopen the review and select the sales tax item again.")
-                    expected["tax_item"] = payload.tax_item_id
-        if automatic or getattr(payload, "use_saved_matches", False):
-            expected.update(expected_settings)
-        values["expected_ids"] = expected
-        from app.services.pds_desktop_dependencies import dependencies
-        waiting = dependencies(record, values["lines"], payload)
-        post = dict(
-            id=uuid4().hex,
-            kind=kind,
-            number=number,
-            scope=scope,
-            check=check,
-            values=values,
-            actor=request.state.auth_user["id"],
-            save_returned_number=getattr(payload,"save_returned_number",False),
-            queued_at=directory.now(),
-            state="queued",
-            message="Saved in Doorks. Waiting for Web Connector.",
+    scope = directory.company_scope(record)
+    ledger = qb._load(journal(request))
+    prior = ledger["items"].get(key)
+    if automatic:
+        from app.services.pds_desktop_auto import choices, outcome, verify_source
+        if automatic["company_scope"] != scope:
+            raise HTTPException(409, "The QuickBooks company changed. Review the document.")
+        ref = numbering._references(request).get(key)
+        if ref and ref.get("quickbooks_company_id") == scope:
+            if any(k in automatic and ref.get(k) != automatic[k] for k in ("source_hash", "pdf_hash")):
+                raise HTTPException(409, "This document changed after linking. Review QuickBooks Activity.")
+            return outcome(kind, number, "linked", "Linked to QuickBooks #" + ref["quickbooks_number"])
+        if prior and prior.get("scope") == scope and prior.get("state") in ("queued", "issued"):
+            if any(k in automatic and prior["check"].get(k) != automatic[k]
+                   for k in ("version", "source_hash", "pdf_hash")):
+                raise HTTPException(409, "An earlier revision already has a QuickBooks request. Review Activity.")
+            return outcome(kind, number, prior["state"], prior["message"], prior.get("waiting_items", ()))
+        if prior or key in record.get("number_checks", {}):
+            raise HTTPException(409, "Review the existing QuickBooks activity for this document.")
+    if key in numbering._references(request):
+        raise HTTPException(409, "A QuickBooks transaction is already linked.")
+    if prior and (getattr(payload, "use_saved_matches", False) or prior["state"] not in ("blocked", "cancelled") or prior["scope"] != scope):
+        raise HTTPException(409, "This document already has a posting request. Refresh Activity.")
+    lookup = record.get("number_checks", {}).get(key, {})
+    if lookup.get("scope") == scope and lookup.get("state") in ("queued", "matched", "confirmed"):
+        raise HTTPException(409, "Finish the existing QuickBooks number check before posting.")
+    if numbering._policies(request)[0][kind] != "quickbooks_assigns_number":
+        raise HTTPException(
+            409, "In Numbering, choose QuickBooks assigns the number for this document type."
         )
-        if waiting:
-            post["waiting_items"] = waiting
-            post["message"] = "Saved in Doorks. QuickBooks will verify these items first, then process this document automatically · " + ", ".join(w["name"] for w in waiting)
-        if automatic:
-            post["queue_trigger"] = automatic["trigger"]
-            if not waiting:
-                post["message"] = "Queued for the next QuickBooks Web Connector run."
-        if prior and prior.get("attempts"):
-            post["attempts"] = [*prior["attempts"], {k: v for k, v in prior.items() if k != "attempts"}]
-        ledger["items"][key] = post
-        qb._save(journal(request), ledger)
-        if automatic:
-            return outcome(kind, number, post["state"], post["message"], waiting)
-        return {"state": post["state"]}
+    source, check = numbers.source_and_check(request, record, kind, number, include_references=True,
+                                             auto_match=bool(automatic), allow_unlinked=bool(automatic))
+    if automatic and any(check.get(field) != value for field, value in automatic.items() if field != "trigger"):
+        raise HTTPException(409, "The document changed. Review it before queueing.")
+    values = document_layout(request, record, kind, source, check)
+    if automatic:
+        from app.services import pds_desktop_waiting as deferred
+        verify_source(request, kind, source, check)
+        with directory.connection(request) as db:
+            try:
+                if not check["party"]:
+                    checked_suggestions(request, db, record, ledger, kind, values["lines"])
+                    raise deferred.NeedsMatch("Link this customer or supplier in Setup first.")
+                payload, expected_settings = choices(request, db, record, ledger, kind, check, values)
+            except deferred.NeedsMatch as exc:
+                exc.pins = deferred.selection_ids(db, record, ledger, kind, source, check, values, approved_pins)
+                raise
+            if approved_pins:
+                deferred.selection_ids(db, record, ledger, kind, source, check, values, approved_pins)
+    if not payload.confirm or payload.token != review_token(check):
+        raise HTTPException(409, "Reopen the posting review for the current document and account.")
+    if getattr(payload, "use_saved_matches", False):
+        with directory.connection(request) as db:
+            checked_suggestions(request, db, record, ledger, kind, values["lines"])
+            learned, expected_settings = learned_settings(db, record, ledger, kind, check, values)
+            saved = saved_settings(db, record, ledger, kind, check, values, learned=learned)
+        if (saved is None or any(getattr(payload, field) != value for field, value in saved.items())
+                or payload.item_ids != [line["match"]["id"] for line in values["lines"]]
+                or payload.items != [line["match"]["name"] for line in values["lines"]]):
+            raise HTTPException(409, "Saved QuickBooks choices changed. Open Review for QuickBooks.")
+    if len(payload.items) != len(values["lines"]):
+        raise HTTPException(422, "Map every line to its QuickBooks item.")
+    for line, name in zip(values["lines"], payload.items):
+        line["item"] = text_field(name, 159, "QuickBooks item name")
+        if not line["item"]:
+            raise HTTPException(422, "Enter the QuickBooks item for each line.")
+    for field in ("tax_item", "taxable_code", "exempt_code"):
+        values[field] = text_field(getattr(payload, field), 31 if field == "tax_item" else 3, field)
+    values["source_terms"]=values["terms"]
+    if values["terms"]:
+        values["terms"] = text_field(payload.terms, 31, "QuickBooks payment terms")
+        if not values["terms"]:
+            raise HTTPException(422, "Choose matching QuickBooks terms.")
+    if kind == "invoice":
+        flags = {line["taxable"] for line in values["lines"]}
+        if True in flags and (not values["tax_item"] or not values["taxable_code"]):
+            raise HTTPException(422, "Enter the QuickBooks sales tax item and taxable code.")
+        if False in flags and not values["exempt_code"]:
+            raise HTTPException(422, "Enter the QuickBooks non-taxable code.")
+    run = items.status(record).get("run", "")
+    if payload.item_run is not None and payload.item_run != run:
+        raise HTTPException(409, "The item list was refreshed. Reopen the posting review.")
+    expected = {}
+    if any(payload.item_ids) or payload.tax_item_id:
+        with directory.connection(request) as db:
+            if not run:
+                items.suggestions(db, record, ledger, kind, values["lines"])
+            expected = items.bind_selections(db, run, values["lines"], payload.item_ids)
+            if payload.tax_item_id:
+                tax = db.execute("SELECT 1 FROM desktop_items WHERE run=? AND id=? AND name=? AND category='tax'",
+                                 (run, payload.tax_item_id, values["tax_item"])).fetchone()
+                if not tax:
+                    raise HTTPException(409, "Reopen the review and select the sales tax item again.")
+                expected["tax_item"] = payload.tax_item_id
+    if automatic or getattr(payload, "use_saved_matches", False):
+        expected.update(expected_settings)
+    values["expected_ids"] = expected
+    from app.services.pds_desktop_dependencies import dependencies
+    waiting = dependencies(record, values["lines"], payload)
+    post = dict(
+        id=uuid4().hex,
+        kind=kind,
+        number=number,
+        scope=scope,
+        check=check,
+        values=values,
+        actor=actor,
+        save_returned_number=getattr(payload,"save_returned_number",False),
+        queued_at=directory.now(),
+        state="queued",
+        message="Saved in Doorks. Waiting for Web Connector.",
+    )
+    if waiting:
+        post["waiting_items"] = waiting
+        post["message"] = "Saved in Doorks. QuickBooks will verify these items first, then process this document automatically · " + ", ".join(w["name"] for w in waiting)
+    if automatic:
+        post["queue_trigger"] = automatic["trigger"]
+        if not waiting:
+            post["message"] = "Queued for the next QuickBooks Web Connector run."
+    if prior and prior.get("attempts"):
+        post["attempts"] = [*prior["attempts"], {k: v for k, v in prior.items() if k != "attempts"}]
+    ledger["items"][key] = post
+    qb._save(journal(request), ledger)
+    if automatic:
+        return outcome(kind, number, post["state"], post["message"], waiting)
+    return {"state": post["state"]}
 
 
 def can_retry_rejected_xml(post, lookup):

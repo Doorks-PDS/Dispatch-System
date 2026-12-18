@@ -665,6 +665,8 @@ class DocumentsStore:
         item = self._build_item(doc_type, number, new_filename, new_path, merged, created_at=str(existing.get("created_at") or _now_iso()))
 
         updated = {**existing, **item}
+        if doc_type == 'invoice' and not item.get('due_date'):
+            updated.pop('due_date', None)
         if doc_type != "estimate":
             updated.pop("reference", None)
         data["items"][data["items"].index(existing)] = updated

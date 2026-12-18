@@ -143,8 +143,10 @@ def tickets(request,record):
 def tracker_rows(request, record, settings, now):
     """Use the transaction identity even when two invoices have identical printed numbers."""
     from app.services.moses_pds_document_email import _mailboxes
+    from app.services.pds_mail_routing import reminder_copies
     from fastapi import HTTPException
     from datetime import timedelta
+    from app.services.pds_reminder_schedule import next_contact, fresh_balance
     rows = tickets(request, record)
     if not rows:
         return []
@@ -177,20 +179,18 @@ def tracker_rows(request, record, settings, now):
         age = (due-today).days if due else None
         try:
             recipients = _mailboxes(customer.get('invoice_email') or '', field='To')
-            copies = _mailboxes(customer.get('invoice_cc') or '', field='CC')
         except HTTPException:
-            recipients, copies = [], []
+            recipients = []
+        # Reminders use the office copy policy. A legacy, unused invoice CC
+        # must not erase a valid accounts payable address.
+        copies = reminder_copies(recipients)
         next_day = None
         if due and issued and due >= issued and not (office_paid or settled):
             dates = {due, due-timedelta(days=1), due-timedelta(days=2), issued+(due-issued)//2}
             dates = sorted(d for d in dates if d>issued or d==due)
-            last = max((datetime.fromisoformat(h['at']).astimezone(PACIFIC).date() for h in history), default=date.min)
-            if today>due and last<today or any(last<d<=today for d in dates):
-                next_day=today
-            else:
-                next_day=next((d for d in dates if d>today),max(due,today)+timedelta(days=1))
+            next_day = next_contact(dates, today, history)
         status = ('No balance due' if settled else 'Office marked paid' if office_paid else
-                  'Refresh balance' if now-datetime.fromisoformat(row['as_of'])>timedelta(hours=24) else
+                  'Refresh balance' if not fresh_balance(row.get('as_of'), now) else
                   'Past due' if age is not None and age<0 else 'Due today' if age==0 else 'Open')
         row.update(number=key, desktop=True, document_total=row['total'], customer_id=customer.get('id',''),
                    customer_enabled=settings.get('customer_opt_ins',{}).get(customer_id) is True,

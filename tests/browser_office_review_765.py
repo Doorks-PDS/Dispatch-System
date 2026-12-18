@@ -85,7 +85,7 @@ def check(base,chrome,_):
                 expect(ticket.get_by_role('textbox',name=label,exact=True)).to_have_count(0)
             for i,(label,key) in enumerate([('Customer PO #','po_number'),('Estimate #','estimate_number'),('Sent Estimate #','sent_quote_number'),
                                            ('Quote Assigned To','quote_assigned_to'),('Invoice Assigned To','invoice_assigned_to'),('Invoice #','invoice_number')]):
-                control=ticket.get_by_role('textbox',name=label,exact=True)
+                control=ticket.get_by_role('combobox' if key.endswith('_assigned_to') else 'textbox',name=label,exact=True)
                 value='Document QA' if key.endswith('_assigned_to') else 'QA-'+str(i+1)
                 control.fill(value)
                 with p.expect_response(lambda r:r.request.method in ('PUT','PATCH') and r.url.endswith('/calendar/jobs/'+ident)) as saved:

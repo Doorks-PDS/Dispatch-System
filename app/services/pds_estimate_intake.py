@@ -145,10 +145,14 @@ def review_details(request, card):
         proposal = ""
     if proposal and re.search(r"<[^>]+>|\b(?:mosesson|nosy|moses) send message\b",proposal,re.I):
         proposal = ""
+    from app.services.pds_document_terms import fallback
+    terms = str(card.get("terms") or "").strip()
+    if not terms and len(exact)==1:
+        terms = str(exact[0].get("payment_terms") or "").strip()
     return {"proposal":proposal or generate_description_from_data(source), "labor_hours":card.get("labor_hours") if field else plan[2] if plan else None,
             "labor_type":card.get("labor_type","tech"),
             "customer_id":exact[0]["id"] if len(exact)==1 else "", "customers":candidates,
-            "parts":parts,"catalog_unavailable":catalog_unavailable,"terms":card.get("terms") or (exact[0].get("payment_terms","") if len(exact)==1 else "")}
+            "parts":parts,"catalog_unavailable":catalog_unavailable,"terms":terms or fallback(request)}
 
 
 def summary(card, details):

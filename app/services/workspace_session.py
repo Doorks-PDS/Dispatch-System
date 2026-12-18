@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 from starlette.middleware.sessions import SessionMiddleware
+from app.services.staff_sessions import lock_idle
 
 
 class WorkspaceSessionMiddleware(SessionMiddleware):
@@ -10,6 +11,7 @@ class WorkspaceSessionMiddleware(SessionMiddleware):
             if scope["type"] == "http":
                 session = scope["session"]
                 scope["session_on_entry"] = deepcopy(dict(session))
+                lock_idle(session)
                 if session and (scope.get("path")=="/ui" or (b"sec-fetch-mode",b"navigate") in scope.get("headers",())):
                     # Starlette writes changed sessions only. Preserve foreground renewal.
                     session.update(dict(session))

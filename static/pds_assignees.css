@@ -1,0 +1,4 @@
+.pds-owner-menu:not([hidden]) {display:flex; flex-direction:column; width:100%; min-width:0; box-sizing:border-box; margin-top:4px; max-height:175px; overflow:auto; overscroll-behavior:contain; border:1px solid #becdcf; background:white; border-radius:10px; box-shadow:0 4px 12px #14324112}
+.pds-owner-menu>button[role=option] {flex-shrink:0; min-width:0; background:white; border:none; border-bottom:1px solid #e9eeef; padding:10px 12px; color:#143b42; font-family:inherit; font-size:14px; font-weight:600; line-height:1.3; border-radius:0; text-align:left; overflow-wrap:anywhere; cursor:pointer}
+.pds-owner-menu>button[role=option]:is([aria-selected=true],:hover) {background:#fff0df; color:#873709; box-shadow:inset 3px 0 #da6007}
+@media(pointer:coarse){.pds-owner-menu>button[role=option]{min-height:44px}}

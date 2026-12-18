@@ -307,6 +307,12 @@ class UsersStore:
                     raise ValueError("You cannot disable the last active office admin")
             item["active"] = next_active
 
+        if old_role != item.get("role"):
+            # Active sessions already reload the role. Discard saved tab proofs.
+            item["resume_revision"] = uuid.uuid4().hex
+        if old_active != item.get("active",True):
+            # Reactivation must not reactivate a previous browser session.
+            item["session_revision"] = uuid.uuid4().hex
         item["updated_at"] = _now_iso()
         items[idx] = item
         data["items"] = items

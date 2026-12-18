@@ -42,7 +42,7 @@ def status(record):
             if check['scope'] == directory.company_scope(record)}
 
 
-def source_and_check(request, record, kind, number, *, include_references=False, auto_match=False, recovery=False):
+def source_and_check(request, record, kind, number, *, include_references=False, auto_match=False, recovery=False, allow_unlinked=False):
     if kind == 'invoice':
         if not qb.INVOICE_RE.fullmatch(number):
             raise HTTPException(422, 'Choose a saved invoice.')
@@ -66,13 +66,13 @@ def source_and_check(request, record, kind, number, *, include_references=False,
     elif not row or not source or not row['ready'] or handoff.get('state') != 'prepared_for_review' or handoff.get('fingerprint') != row['fingerprint']:
         raise HTTPException(409, 'Prepare the current version of this document first.')
     party = directory.reference_for(request, record, party_kind, local, name, auto_match=auto_match)
-    if not party:
+    if not party and not (allow_unlinked and local):
         raise HTTPException(409, 'Link this customer or supplier in Setup first.')
     try:
         date.fromisoformat(row['date'])
     except (ValueError, TypeError):
         raise HTTPException(409, 'Review the document date.') from None
-    check = {'party':party['list_id'], 'date':row['date'], 'total':row['total'],
+    check = {'party':party['list_id'] if party else '', 'date':row['date'], 'total':row['total'],
              'subtotal':row['subtotal'], 'tax':row['tax'], 'version':row['fingerprint'],
              'source_hash':source_hash(kind, source)}
     if kind == 'invoice':

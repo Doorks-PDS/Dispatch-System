@@ -46,6 +46,7 @@
       if(dialable){
         link.href='tel:'+base+(match[2]?';ext='+match[2]:'');
         link.setAttribute('aria-label','Call '+label.toLowerCase()+' '+value);
+        window.PdsTicketDirectory?.portable(link);
       }
       links.push([label,link]);
     }
@@ -62,7 +63,10 @@
       top.append(expandLink('Open job ticket in new tab','/ui?'+params));
     }
     summary.append(top,el('strong',row.customer || row.name || 'Job ticket'));
-    if(row.address)summary.append(el('span',row.address,'moses-ticket-address'));
+    if(row.address){
+      const site=el('span','','moses-ticket-address');
+      site.append(window.PdsTicketDirectory?.maps(row.address)||row.address);summary.append(site);
+    }
     const slot=[row.source,row.date,row.visit_label,Array.isArray(row.crew) && row.crew.join(', ')].filter(Boolean).join(' · ');
     if(slot)summary.append(el('small',slot,'moses-ticket-route'));
     if(row.description)summary.append(el('span',row.description,'moses-ticket-scope'));

@@ -80,6 +80,16 @@ def _job(po, jobs):
     return job
 
 
+def standalone(po):
+    """Only a saved supplier with no ticket reference can represent an unassigned order."""
+    return (bool(str(po.get("supplier_id") or "").strip())
+            and not any(str(po.get(k) or "").strip() for k in (
+                "job_id", "job_number", "work_order", "work_order_number", "customer_id"))
+            and not str(po.get("id") or "").startswith("qbpo-")
+            and not any(po.get(k) for k in ("deleted_at", "archived_at", "voided_at", "quickbooks_number"))
+            and (po.get("platform") or po.get("workspace") or "pds") == "pds")
+
+
 def _row(po, jobs):
     number = str(po.get('po_number') or '').strip().upper()
     if not PO_RE.fullmatch(number):
@@ -94,8 +104,8 @@ def _row(po, jobs):
         reasons.append('Saved PO ID missing')
     if not vendor:
         reasons.append('Supplier is required')
-    if not job:
-        reasons.append('Job/customer linkage needs review (stock purchases can be handled later)')
+    if not job and not standalone(po):
+        reasons.append('Check the job reference or select a supplier for an unassigned order')
     if normalized not in ('ordered', 'shipped', 'en route', 'delivered', 'received'):
         reasons.append('PO must be ordered or later; draft/cancelled POs are excluded')
     subtotal = tax = shipping = total = Decimal('0')

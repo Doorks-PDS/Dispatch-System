@@ -1,11 +1,14 @@
 from __future__ import annotations
+import logging
+import secrets
+import sqlite3
 import time
 
 from app.services.pds_roles import ACCOUNT_ROLES
 from typing import Any, Dict, Optional
 
-from app.services import staff_sessions
-from fastapi import APIRouter, HTTPException, Request
+from app.services import staff_sessions, staff_resume
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from app.services import login_guard, password_reset_requests
 
@@ -100,6 +103,7 @@ def auth_me(request: Request):
     if not user:
         return {"logged_in": False, "user": None, "roles": ROLES}
     return {"logged_in": True, "user": _sanitize(user), "roles": ROLES,
+            "check_after": staff_sessions.check_after(request.session),
             "active_platform": request.session.get("active_platform", "pds")}
 
 
@@ -107,6 +111,7 @@ def auth_me(request: Request):
 def auth_login(payload: LoginRequest, request: Request):
     store = _store(request)
     login_guard.check(request,payload.username)
+    staff_resume.forget(request)
     raw_user = store.verify_password_only(payload.username, payload.password)
     if not raw_user:
         login_guard.failure(request,payload.username)
@@ -151,20 +156,51 @@ def auth_login_pin(payload: PinRequest, request: Request):
     login_guard.success(request,pending_user_id,"pin")
     request.session.pop("pending_user_id", None)
     request.session["user_id"] = user.get("id", "")
+    request.session["staff_device"] = secrets.token_urlsafe(24)
     request.session["active_platform"] = "pds"
     return {"ok": True, "user": user}
+
+
+class TabBinding(BaseModel):
+    user_id: str
+    platform: str
+
+
+class TabResume(BaseModel):
+    proof: str
+    pin: Optional[str] = None
+
+
+@router.post("/bind-tab")
+def bind_tab(payload: TabBinding, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return staff_resume.bind(request, payload.user_id, payload.platform)
+
+
+@router.post("/resume-tab")
+def resume_tab(payload: TabResume, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return staff_resume.resume(request, payload.proof, payload.pin)
 
 
 @router.post("/activity")
 def staff_activity(request: Request):
     if not getattr(request.state,"auth_user",None):
         raise HTTPException(401, "Sign in to continue.")
-    request.session["staff_active_at"] = int(time.time())
-    return {"ok":True}
+    # Don't reissue an old signed cookie for the first click after login.
+    now = int(time.time())
+    if now - int(request.session.get("staff_active_at") or 0) >= 60:
+        request.session["staff_active_at"] = now
+    return {"ok":True, "check_after":staff_sessions.check_after(request.session)}
 
 
 @router.post("/logout")
 def auth_logout(request: Request):
+    try:
+        staff_resume.forget(request)
+    except (sqlite3.Error, OSError):
+        # A storage outage must not keep a signed-in cookie on a shared browser.
+        logging.getLogger(__name__).exception("Could not remove the server tab registration.")
     request.session.clear()
     return {"ok": True}
 

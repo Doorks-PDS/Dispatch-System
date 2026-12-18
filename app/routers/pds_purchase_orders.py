@@ -438,7 +438,14 @@ def _estimate_sources(request, job_id, *, all_jobs=False):
         raise HTTPException(404, 'PDS job not found')
     documents = _records(state.documents_store.index_path, 'Saved estimates', 'items')
     catalog = _read_parts_catalog(first_existing_data_path(state.project_root, 'parts_catalog.json'))
-    return {'estimates': approved_parts(job, jobs, documents, read_approval_items(request), catalog['items'], include_sales=True, all_jobs=all_jobs)}
+    if all_jobs and hasattr(state.documents_store, '_read_only_pdf_entries'):
+        # Include the same display-only PDF records as Saved Estimates, without
+        # collapsing duplicate indexed records or exposing local file paths.
+        indexed = {d.get('filename') for d in documents}
+        documents = [*documents, *(d for d in state.documents_store._read_only_pdf_entries()
+                                    if d.get('filename') not in indexed)]
+    return {'estimates': approved_parts(job, jobs, documents, read_approval_items(request), catalog['items'],
+                                        include_sales=True, all_jobs=all_jobs, browse=all_jobs)}
 
 
 @router.get('/{record_id}/document.pdf')
