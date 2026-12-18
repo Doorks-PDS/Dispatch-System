@@ -2,7 +2,9 @@
 import hashlib
 import io
 import json
+import re
 from contextlib import closing
+from html import unescape
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +19,18 @@ from test_pds_office_workflows_617 import setup
 DAY = '2026-12-01'
 BASE = '/pds-schedule-notifications/staff/'
 RECEPTION = 'reception@prioritydoors.com'
+
+
+def headings(html):
+    """Return each green banner's readable label and individually underlined names."""
+    labels = []
+    for cell in re.findall(r'<td bgcolor="#e5f6ed" ([^>]+)>(.*?)</td>', html, re.S):
+        style, content = cell
+        assert 'background-color:#e5f6ed' in style and 'border:1px solid' in style
+        names = re.findall(r'<u [^>]*text-decoration:underline[^>]*>([^<]+)</u>', content)
+        plain = re.sub('<[^>]+>', '', content.replace('<br>', ' · '))
+        labels.append((unescape(plain), [unescape(name) for name in names]))
+    return labels
 
 
 @pytest.fixture
@@ -77,9 +91,12 @@ def test_shared_first_every_assignee_and_personal_second_stops(office,size):
         if partners:
             assert label.startswith('First job · Working with ')
             assert label.split('Working with ')[1].replace(' and ', ', ').split(', ') == partners
-            assert label.replace(' · Working with ', '</strong> · Working with ') in body['html']
         else:
             assert label == 'First job' and 'Working with' not in body['html']
+        expected = [(label, partners)]
+        if name == names[0]:
+            expected.append(('Second job', []))
+        assert headings(body['html']) == expected
         assert ('Second job\nStore B' in body['text']) == (name==names[0])
     assert all(r['status']=='Already submitted' for r in office.send())
     assert len(office.envelopes)==size
@@ -164,8 +181,9 @@ def test_email_names_are_per_visit_even_when_only_one_recipient_is_selected(offi
     followup = deliver('2026-12-02')
     assert 'First job · 7:30 AM · Working with Steve\nStore A' in original['text']
     assert 'Time open · Working with Caleb\nStore A' in followup['text']
+    assert headings(original['html']) == [('First job · 7:30 AM · Working with Steve', ['Steve'])]
+    assert headings(followup['html']) == [('Time open · Working with Caleb', ['Caleb'])]
     for fmt in ('text', 'html'):
-        assert 'Working with Steve' in original[fmt] and 'Working with Caleb' in followup[fmt]
         assert 'Caleb' not in original[fmt] and 'Steve' not in followup[fmt]
         assert 'Alfredo' not in original[fmt] + followup[fmt]
         assert 'Private instructions' not in original[fmt] + followup[fmt]
@@ -186,9 +204,35 @@ def test_team_labels_disambiguate_first_names_and_deduplicate_logins(office):
     crew.run(office.req, DAY, ['email'], recipient_ids=['Drew'], send=True)
     [sent] = office.envelopes
     assert "Time open · Working with Sam <West>, Sam O'Neil and Steve\nStore A" in sent['text']
-    assert 'Working with Sam &lt;West&gt;, Sam O&#x27;Neil and Steve' in sent['html']
+    assert headings(sent['html']) == [("Time open · Working with Sam <West>, Sam O'Neil and Steve",
+                                       ["Sam <West>", "Sam O'Neil", "Steve"])]
+    assert 'Sam &lt;West&gt;' in sent['html'] and 'Sam O&#x27;Neil' in sent['html']
     assert '<West>' not in sent['html']
     assert 'unknown-id' not in str(sent) and 'login-' not in str(sent)
+
+
+def test_highlights_follow_each_stop_when_partners_change(office):
+    first, second = office.jobs
+    first.update(assigned_employee_ids=['Drew','Caleb'], stop_order=1)
+    second.update(assigned_employee_ids=['Drew','Steve','Alfredo'], stop_order=2, scheduled_time='12:30')
+    office.jobs.append(dict(second, id='third', customer='Final stop', job_number='c',
+                            assigned_employee_ids=['Drew'], stop_order=None, scheduled_time=''))
+    crew.run(office.req, DAY, ['email'], recipient_ids=['Drew'], send=True, quick_message='Bring gloves.')
+    [sent] = office.envelopes
+    assert headings(sent['html']) == [
+        ('First job · Working with Caleb', ['Caleb']),
+        ('Second job · 12:30 PM · Working with Alfredo and Steve', ['Alfredo', 'Steve']),
+        ('Time open', []),
+    ]
+    assert sent['html'].index('Bring gloves.') < sent['html'].index('First job')
+    assert sent['html'].index('Store A') < sent['html'].index('Second job') < sent['html'].index('Store B')
+    assert sent['html'].index('Store B') < sent['html'].index('Time open') < sent['html'].index('Final stop')
+
+
+def test_no_header_or_stale_crew_when_schedule_cleared():
+    payload = crew.schedule_email(DAY, 'Technician', [])
+    assert headings(payload['html']) == []
+    assert 'No assigned stops.' in payload['html'] and 'No assigned stops.' in payload['text']
 
 
 def test_crew_change_refreshes_only_the_changed_email_and_rejects_old_preview(office, monkeypatch):

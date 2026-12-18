@@ -49,6 +49,11 @@ def check(base,chrome,_):
   # Reenter Payables so the new local bill is available for reconciliation.
   p.locator('#apBack').click()
   p.get_by_role('button',name='Accounts Payable',exact=False).last.click()
+  expect(p.get_by_label('Bill source')).to_have_value('combined')
+  p.get_by_role('group',name='Reporting period').get_by_text('All time',exact=True).click()
+  p.locator('summary').filter(has_text='Combined bills (1)').click()
+  expect(p.get_by_role('button',name='Supplier balance due',exact=False)).to_contain_text('$20.00')
+  expect(p.get_by_role('button',name='Widget Factory · B-012 · Partially paid · $20.00 · Doorks + QuickBooks')).to_be_visible()
   p.get_by_label('Bill source').select_option('qb')
   p.get_by_role('group',name='Reporting period').get_by_text('All time',exact=True).click()
   p.get_by_role('button',name='Supplier balance due',exact=False).click()

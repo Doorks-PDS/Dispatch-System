@@ -45,7 +45,7 @@ def expense_evidence(subject,body,sender,attachment):
     problem=bool(re.search(r'\b(?:refund|reversed|chargeback|failed|declined|unpaid|not paid|past due|payment pending|scheduled payment|preauthoriz\w*|CAD|AUD|EUR|GBP)\b',text,re.I))
     balances=re.findall(r'\b(?:remaining balance|balance due|amount due)\s*[:|]?\s*\$\s*([\d,.]+)',text,re.I)
     if any((statement_review.cents(b) or 0)>0 for b in balances):problem=True
-    facts.update(card_brand=brand,card_ending=ending,payment_method=' '.join(filter(None,[brand,'••'+ending if ending else ''])),
+    facts.update(employee=expense.get('employee',''),card_brand=brand,card_ending=ending,payment_method=' '.join(filter(None,[brand,'••'+ending if ending else ''])),
                  card_conflict=conflict,paid=paid and not problem and not conflict)
     return facts
 
@@ -67,42 +67,68 @@ def auto_bill(req,platform,ident,fields,verified_order=None):
         data['category'] = fields.get('category') or 'Uncategorized'
     with write_guard(req,platform),ledger.LOCK:
         rows=ledger.load(ledger.path(req,platform,'bills'))
-        existing=[r for r in rows if r.get('bill_number','').casefold()==ref.casefold() and
+        existing=[r for r in rows if str(r.get('bill_number') or '').strip().casefold()==ref.casefold() and
                   sdc_paid_receipts.merchant_key(r.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
         if existing:
             if verified_order and any(r.get('po_id')!=verified_order for r in existing):
                 raise HTTPException(409,'Compare the PO on the existing bill.')
             if len(existing)==1 and existing[0].get('status')!='Voided' and all((
+                (platform!='pds' or existing[0]['supplier'].strip().casefold()==vendor.casefold()),
                 statement_review.cents(existing[0].get('amount'))==statement_review.cents(data['amount']),
                 existing[0].get('bill_date')==data['bill_date'])):
                 return existing[0]['id'],existing[0].get('mail_ticket')==ident
             raise HTTPException(409,'A bill with this supplier and reference already exists. Compare the records.')
-        if platform=='pds':
-            from app.services import pds_desktop_references, pds_native_purchase_orders, pds_native_supplier_bills
-            profile=pds_desktop_references.company_profile(req)
-            if profile:
-                desktop_bills=pds_native_supplier_bills.snapshot(req,profile)['items']
-                if any(str(b.get('bill_number','')).casefold()==ref.casefold() and sdc_paid_receipts.merchant_key(b.get('supplier'))==sdc_paid_receipts.merchant_key(vendor) for b in desktop_bills):
-                    raise HTTPException(409,'This supplier invoice is already in QuickBooks. Review the linked accounting records.')
         if verified_order and not data['po_number']:
             raise HTTPException(422,'Confirm the purchase order printed on the bill.')
-        if data['po_number']:
-            if platform=='pds':
+        if platform=='pds':
+            from app.services import pds_desktop_references as refs, pds_native_supplier_bills as bills
+            from app.services import pds_shipment_inbox as inbox, pds_supplier_notices as notices
+            from app.services import pds_quickbooks_numbering as numbering
+            profile=refs.company_profile(req)
+            snapshot=bills.snapshot(req,profile)
+            data['moses_case']=ident
+            txn=''
+            if data['po_number']:
                 pos=orders._read(orders._paths(req,create=False)[0],[])
-                if profile:
-                    pos=[*pos,*pds_native_purchase_orders.snapshot(req,profile)]
-            else:
-                from app.routers import workspaces
-                pos=workspaces.load(workspaces.location(req,platform,'purchase_orders'))
-            matches=[p for p in pos if data['po_number'] and str(p.get('po_number') or '').casefold()==data['po_number'].casefold() and
+                number=data['po_number']
+                # Resolve the printed alias again under the ledger write guard. A changed
+                # order, stale mapping or different Desktop company cannot reuse a match.
+                req.state.shipment_index=None
+                match=inbox.find(req,pos,dict(po_number=number,kind='Supplier bill',subject='PO # '+number))
+                if match:
+                    matches=[match.order] if match.status=='linked' else []
+                else:
+                    matches=[o for o in pos if notices.reference(o.get('po_number'))==notices.reference(number)]
+                if (len(matches)!=1 or not notices.billable_order(matches[0])
+                        or (verified_order and matches[0]['id']!=verified_order)):
+                    raise HTTPException(409,'Review the order on the invoice.')
+                order=matches[0]
+                supplier=str(order.get('vendor') or order.get('supplier') or '').strip()
+                if not supplier or supplier.casefold()!=vendor.casefold():
+                    raise HTTPException(409,'Compare the supplier on the invoice with the purchase order.')
+                data.update(po_id=order['id'],po_number=order['po_number'])
+                txn=order.get('txn')
+                if not txn and snapshot.get('scope'):
+                    link=numbering._references(req).get('supplier_po:'+order['po_number'],{})
+                    if link.get('quickbooks_company_id')==snapshot['scope']:
+                        txn=link.get('quickbooks_record_id')
+            desktop=[b for b in snapshot['items'] if str(b.get('bill_number','')).strip().casefold()==ref.casefold()
+                     and sdc_paid_receipts.merchant_key(b.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
+            if desktop:
+                bill=desktop[0]
+                if (len(desktop)!=1 or not bills.same_bill(data,bill) or bill.get('bill_date')!=data['bill_date']
+                        or bill.get('local_id') or (data.get('po_id') and bill.get('orders') and
+                                                    (not txn or set(bill['orders'])!={txn}))):
+                    raise HTTPException(409,'Compare this supplier invoice with the existing QuickBooks bill.')
+                # Anchor evidence to the imported bill without creating another local balance.
+                return 'qbbill-'+sha256((snapshot['scope']+'|'+bill['txn']).encode()).hexdigest(),False
+        elif data['po_number']:
+            from app.routers import workspaces
+            pos=workspaces.load(workspaces.location(req,platform,'purchase_orders'))
+            matches=[p for p in pos if str(p.get('po_number') or '').casefold()==data['po_number'].casefold() and
                      sdc_paid_receipts.merchant_key(p.get('vendor') or p.get('supplier'))==sdc_paid_receipts.merchant_key(vendor)]
             if len(matches)!=1:raise HTTPException(409,'Confirm the supplier and matching purchase order.')
-            if verified_order:
-                from app.services.pds_supplier_notices import open_order
-                if matches[0]['id']!=verified_order or not open_order(matches[0]):
-                    raise HTTPException(409,'Review the order on the invoice.')
             data.update(po_id=matches[0]['id'],po_number=matches[0]['po_number'])
-        if platform=='pds':data['moses_case']=ident
         record=ledger._store_record(platform,'bills',req,data,dict(name=actor,id=actor.lower()))['item']
         return record['id'],True
 
@@ -136,13 +162,17 @@ def auto_expense(req,platform,ident,f,original):
               uploaded_by_id='moses',employee='',job_number='',po_number='',customer='',expense_lines=[],notes='')
     data.update({k:f[k] for k in ('employee','job_number','po_number','po_id','job_id','customer') if f.get(k)})
     with write_guard(req):
-        same=[r for r in receipts._load(receipts._paths(req)[1]) if not r.get('deleted_at') and r.get('document_type','Receipt')=='Receipt' and
-              sdc_paid_receipts.merchant_key(r.get('vendor'))==sdc_paid_receipts.merchant_key(data['vendor']) and
-              str(r.get('receipt_number') or '').casefold()==f['reference'].casefold()]
+        peers=[r for r in receipts._load(receipts._paths(req)[1]) if not r.get('deleted_at') and r.get('document_type','Receipt')=='Receipt' and
+               sdc_paid_receipts.merchant_key(r.get('vendor'))==sdc_paid_receipts.merchant_key(data['vendor'])]
+        same=[r for r in peers if str(r.get('receipt_number') or '').casefold()==f['reference'].casefold()]
         if same:
             if len(same)==1 and same[0].get('date')==f['date'] and statement_review.cents(same[0].get('amount'))==statement_review.cents(f['amount']) and not (same[0].get('card_last4') and data['card_last4'] and same[0]['card_last4']!=data['card_last4']):
                 return same[0]['id'],same[0].get('moses_case')==ident
             raise HTTPException(409,'Compare the existing receipt with this payment.')
+        # A tech may already have uploaded the receipt using a different transaction number.
+        if any(r.get('date')==data['date'] and statement_review.cents(r.get('amount'))==statement_review.cents(data['amount'])
+               and (not data['card_last4'] or not r.get('card_last4') or data['card_last4']==r['card_last4']) for r in peers):
+            raise HTTPException(409,'Compare the matching merchant, date and amount with the earlier receipt before filing.')
         return receipts.save_moses_receipt(req,data,original)['id'],True
 
 
@@ -311,6 +341,11 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
     header=body.split('---------- Forwarded',1)[0].split('From:',1)[0]
     if re.search(r"\b(?:do not|don't|never) (?:file|record|post)|\b(?:hold (?:this|off)|disput(?:e|ing)|wrong (?:amount|charge|card)|charged (?:me |us )?twice|please (?:reply|respond|check)|can you (?:check|explain|refund|reply))\b",subject+' '+header,re.I):
         raise HTTPException(422,'The sender asked for a review. Check the message before filing.')
+    if platform=='pds':
+        _,original,cover=pds_inquiry_reading.forward(subject,body,sender)
+        note=cover if original else pds_inquiry_reading.email_request_text(body)
+        if re.search(r'\?|\b(?:hold (?:off|this|for)|disputed|duplicate|wrong (?:bill|invoice)|(?:do not|don.t) (?:pay|post|file|process|record)|incorrect)\b',note,re.I):
+            raise HTTPException(422,'Check the question or correction in the message before filing.')
     if platform=='sdc' and kind=='Inquiry':
         return atlas_receivable(req,subject,body,sender,direct=direct)
     if kind in ('Statement','Financial statement'):
@@ -334,7 +369,8 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
     if kind=='Supplier bill':
         rid,created=auto_bill(req,platform,ident,f,verified_order);collection='bills'
     else:
-        if direct and (f.get("po_number") or f.get("bill_number") or re.search(r"\b(?:invoice|bill)\s*(?:#|no\.|number)",subject+" "+body,re.I)):
+        if platform=='pds':direct=True
+        if direct and (f.get("po_number") or f.get("bill_reference") or re.search(r"\b(?:invoice|bill)\s*(?:#|no\.|number)",subject+" "+body,re.I)):
             raise HTTPException(422,"Review this receipt against the supplier bill.")
         payment=supplier_payment(req,platform,ident,f,direct=direct)
         if payment:
@@ -386,7 +422,12 @@ def process(req,platform,source):
             row=json.loads(raw[0])
             if row.get('auto_intake')!='pending' or row['state']!='Review':return
             files=db.execute('SELECT name,content FROM files WHERE case_id=?',(row['id'],)).fetchall()
-            try:result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'],direct=bool(row.get('evidence_only')),verified_order=row.get('verified_order'))
+            try:
+                if row.get('payment_confirmation'):
+                    from app.services.pds_payment_evidence import link
+                    result=link(req,row)
+                else:
+                    result=finance_result(req,platform,row['id'],row['kind'],row['subject'],row['body'],row['sender'],files,row['warnings'],direct=bool(row.get('evidence_only')),verified_order=row.get('verified_order'))
             except HTTPException as exc:
                 if exc.status_code>=500:raise
                 result=None;row['auto_reason']=str(exc.detail)

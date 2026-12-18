@@ -386,6 +386,12 @@ async def edit_receipt(request: Request, receipt_id: str, x_api_key: Optional[st
         tmp = index.with_suffix(".tmp")
         tmp.write_text(json.dumps(items, indent=2), encoding="utf-8")
         tmp.replace(index)
+        if request.session.get('active_platform')=='pds' and item.get('document_type','Receipt')=='Receipt':
+            from app.routers.accounting import reconcile_saved_receipts
+            try:
+                reconcile_saved_receipts(request, items)
+            except (OSError, ValueError):
+                logging.getLogger(__name__).exception('Deferred updated receipt matching')
     return {"ok": True, "item": item}
 
 

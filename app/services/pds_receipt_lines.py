@@ -79,7 +79,7 @@ def link_exact_receipts(statements, receipts):
         if statement.get("deleted_at"):
             continue
         for charge in statement.get("transactions") or []:
-            if charge.get("matched_receipt_id") or charge.get("receipt_link_suppressed") or charge.get("po_number"):
+            if charge.get("expense_scope") == "personal" or charge.get("matched_receipt_id") or charge.get("receipt_link_suppressed") or charge.get("po_number"):
                 continue
             try:
                 candidates = by_amount.get(cents(charge.get("amount")), [])

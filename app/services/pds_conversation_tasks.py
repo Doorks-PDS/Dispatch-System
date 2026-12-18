@@ -852,7 +852,12 @@ def handle(request, payload):
             kind="business_email"
         if t and t["kind"]=="delivery" and upload and kind=="attachment":
             kind="delivery"
+        from app.services import pds_spoken_estimate as field_estimate
         previous_answer=state.get("last", {}) if priced else {}
+        if priced and not t and not upload and re.fullmatch(r"(?:reopen|open|show)(?: me)? (?:the |my )?field estimate", m, re.I):
+            previous_answer=state.get("field_estimate",{})
+            if previous_answer:
+                m="open estimate"
         card_kind="invoice" if previous_answer.get("standalone_invoice") else "estimate"
         last_card=previous_answer.get("standalone_"+card_kind)
         names="invoice" if card_kind=="invoice" else "(?:estimate|quote)"
@@ -860,22 +865,37 @@ def handle(request, payload):
         revision = re.fullmatch(r"(?:please )?(?:change|set|update|correct) (?:the )?(customer(?: name)?|(?:site )?address|terms|scope)(?: (?:to|is)|:)\s+(.+)", m, re.I)
         revision = revision or re.fullmatch(r"(?:the |jobsite |site )?(address|terms)(?: is| are|:)\s+(.+)",m,re.I)
         augmented = spoken.refine_scope(m,last_card["scope"]) if last_card and not kind else None
-        if not t and last_card and (reopen or revision or augmented) and request.state.auth_role in OFFICE:
-            card = dict(last_card)
+        edit = None
+        if not t and last_card and card_kind=="estimate" and not upload and request.state.auth_role in OFFICE:
+            edit = field_estimate.followup(m, previous_answer)
+        if not t and last_card and (reopen or revision or augmented or edit) and request.state.auth_role in OFFICE:
+            card = edit or dict(last_card)
+            if edit:
+                augmented = None
             if augmented:
                 card["scope"]=augmented
             if revision:
                 field = revision[1].lower()
                 key = "customer" if field.startswith("customer") else "address" if "address" in field else "terms" if field == "terms" else "scope"
                 card[key] = revision[2].strip()
+                if key == "customer":
+                    card.pop("email",None)
+                if key == "scope":
+                    card.pop("check_work",None)
+            if card.get("scope") != last_card.get("scope"):
+                card.pop("selected_part",None)
+                card.pop("skip_parts",None)
             answer = {"answer": "\n".join(filter(None, [f"{card_kind.title()} draft for {card['customer']}", card.get("address"), card["scope"]])),
                       "standalone_"+card_kind: card, "reopen_"+card_kind: bool(reopen),
                       "workspace": "pds", "task_version": state["version"]+1, "navigation": [], "matches": []}
             if card_kind=="estimate":
                 from app.services import pds_estimate_intake as intake
-                details = previous_answer.get("estimate_review") if reopen else None
+                details = previous_answer.get("estimate_review") if reopen and not card.get("field_draft") else None
                 answer["estimate_review"] = details or intake.review_details(request, card)
                 answer["answer"] = intake.summary(card, answer["estimate_review"])
+                if card.get("field_draft"):
+                    field_estimate.offer(answer)
+                    state["field_estimate"] = answer
             state.update(last=answer, version=answer["task_version"])
             state["receipts"][ctx.turn] = {"input": fingerprint, "response": answer}
             state["receipts"] = dict(list(state["receipts"].items())[-12:])
@@ -996,6 +1016,13 @@ def handle(request, payload):
             state["receipts"]=dict(list(state["receipts"].items())[-12:])
             atomic_write_text(path,json.dumps(state,ensure_ascii=False))
             return answer
+        # "No email yet" and customer details can look like a ticket update.
+        if (t and t.get("standalone") and t["kind"] == "estimate" and not upload
+                and t.get("wait") in {"standalone_customer","standalone_scope"}
+                and kind in {"update","ticket_detail","ticket_contact","ticket_account"}
+                and (field_estimate.NAME.search(m) or field_estimate.SITE.search(m) or field_estimate.WORK.search(m))
+                and not re.match(r"^(?:please )?(?:update|send|email|change|edit|notify)\b",m,re.I)):
+            kind = "estimate"
         switched = bool(t and kind and kind != t["kind"] and not re.match(r"^(?:scope|work|message|notes)\s*:",m,re.I))
         if switched:
             previous_kind=t["kind"]
@@ -1360,6 +1387,10 @@ def handle(request, payload):
             from app.services import pds_estimate_intake as intake
             response["standalone_estimate"]=standalone_card
             response["estimate_review"]=intake.review_details(request,standalone_card)
+            state.pop("field_estimate", None)
+            if standalone_card.get("field_draft"):
+                field_estimate.offer(response)
+                state["field_estimate"] = response
             response["answer"]=intake.summary(standalone_card,response["estimate_review"]) + (f"\nSay “resume {dialogue.TASK_NAMES.get(previous_kind, previous_kind)}” to return to your previous task." if switched else "")
         if updated_job:
             response["updated_dispatch"]=updated_job

@@ -134,6 +134,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
   const shipping=kind=>['Shipment','Order confirmation','Will-call pickup'].includes(kind);
   const docBin=kind=>({'Signed agreement':'Agreements','Large-scale bid':'Large-scale bids','Estimate request':'Estimates','Estimate approval':'Estimates','Estimate correspondence':'Estimates','Invoice correspondence':'Invoices','Invoice receipt confirmation':'Invoices','Purchase order correspondence':'Purchase orders'})[kind];
   const suggestedBin=kind=>docBin(kind)||(shipping(kind)?'Parts & shipping':['Financial statement','Expense receipt','Supplier bill','Payment inquiry'].includes(kind)?'Accounting':kind==='Spam'?'Spam':'Reception');
+  const awaitingPO=r=>r.waiting_for_po||r.shipment_review?.status==='waiting';
   const statusLabel=r=>r.inbox_folder==='Reviewed'&&r.state==='Review'?'Reviewed':r.routing_pending&&r.state==='Review'?'Needs review':r.state;
   const identifiedKind=r=>r.routing_pending && r.suggested_kind || r.kind;
   const poLabel=value=>value&&(/^PO(?=[ #\d-])/i.test(value)?value:'PO '+value);
@@ -180,8 +181,9 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     const replies=rows.filter(pending);
     const inBin=(r,name)=>{
       const folder=group(r);
+      if(name==='Flagged')return Boolean(r.review_flag);
       if(name==='Handled by Moses')return folder!=='Trash'&&['Approved','Resolved'].includes(r.state)&&
-        (r.auto_open_work||r.auto_notice||r.auto_shipment||(r.auto_filing&&!r.auto_filing.approved_by));
+        (r.auto_open_work||r.auto_visit&&r.visit_delivery?.receipt||r.auto_notice||r.auto_shipment||(r.auto_filing&&!r.auto_filing.approved_by));
       if(name==='Inbox')return !['Reviewed','History','Spam','Trash'].includes(folder);
       if(name==='Ready for review')return !!r.ready_work && inBin(r,'Inbox');
       if(folder===name)return true;
@@ -190,32 +192,32 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       return name==='Office'?officeLanes.includes(lane):lane===name;
     };
     const terms=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const selectedRows=action?rows.filter(r=>action==='New inquiries'?r.routing_pending && r.state==='Review' && reviewGroups[r.id]:reviewGroups[r.id]===action)
+    const selectedRows=action?rows.filter(r=>action==='New inquiries'?!r.review_flag && r.routing_pending && r.state==='Review' && reviewGroups[r.id]:reviewGroups[r.id]===action)
       :tab==='Assigned to me'?rows.filter(r=>myIds.has(r.id)):tab==='My replies'?replies:rows.filter(r=>inBin(r,tab));
     const visible=selectedRows.filter(r=>{
       const text=[r.subject,r.sender,r.original_sender,r.job_reference,identifiedKind(r),r.customer,r.contact,r.site_contact,r.address,r.job_number,r.po_number,
-        r.bill_number,r.vendor_order_number,r.work_order_reference,r.tracking,r.kind,r.owner,r.ready_work?.title,r.ready_work?.address,r.shipment_review?.quickbooks_number,r.billing_review?.summary,r.contextual_reply?.summary].filter(Boolean).join(' ').toLowerCase();
+        r.bill_number,r.review_flag,r.payment_confirmation?.reference,r.payment_confirmation?.invoice_number,r.payment_confirmation?.party,r.vendor_order_number,r.work_order_reference,r.tracking,r.kind,r.owner,r.ready_work?.title,r.ready_work?.address,r.shipment_review?.quickbooks_number,r.billing_review?.summary,r.contextual_reply?.summary].filter(Boolean).join(' ').toLowerCase();
       return (channel==='All sources'||(r.channel||'Email')===channel) && (tab!=='Invoices'||!receiptsOnly||r.kind==='Invoice receipt confirmation') && terms.every(term=>text.includes(term));
     });
     const threads=new Map();
     for(const row of visible){
-      const key=row.thread_key||row.id;
+      const key=tab==='Flagged'?row.id:row.thread_key||row.id;
       if(!threads.has(key))threads.set(key,[]);
       threads.get(key).push(row);
     }
     const readyCount=rows.filter(r=>inBin(r,'Ready for review')).length;
     if(calendar){
-      const queues=['Inbox','My replies','Assigned to me','Ready for review','Reviewed','Handled by Moses','History'];
+      const queues=['Inbox','Flagged','My replies','Assigned to me','Ready for review','Reviewed','Handled by Moses','History'];
       if(!queues.includes(tab))queues.push(tab);
       const counts=queues.map(name=>{
         const matches=name==='My replies'?replies:rows.filter(r=>name==='Assigned to me'?myIds.has(r.id):inBin(r,name));
-        return [name,new Set(matches.map(r=>r.thread_key||r.id)).size];
+        return [name,name==='Flagged'?matches.length:new Set(matches.map(r=>r.thread_key||r.id)).size];
       });
       return calendar({tab,threads,counts,pending});
     }
     const tiles=el('div','','moses-queue-tiles'),utilities=el('div','','moses-inbox-tools');
     nav.setAttribute('aria-label','Moses Center queues');nav.append(tiles,utilities);
-    const icons={Inbox:'✉',Inquiries:'✉','My replies':'↩',Reception:'☎',Office:'💼',Accounting:'🧾',Spam:'⊘',Reviewed:'✓',History:'◷','Handled by Moses':'✓',Trash:'⌫'};
+    const icons={Inbox:'✉',Flagged:'⚑',Inquiries:'✉','My replies':'↩',Reception:'☎',Office:'💼',Accounting:'🧾',Spam:'⊘',Reviewed:'✓',History:'◷','Handled by Moses':'✓',Trash:'⌫'};
     const filters=el('details','','moses-inbox-filters');filters.append(el('summary','Filter by destination'));nav.append(filters);
     for(const [name,glyph] of Object.entries(icons)){
       const count=name==='My replies'?replies.length:name==='Inbox'?new Set(rows.filter(r=>inBin(r,name)).map(r=>r.thread_key||r.id)).size:rows.filter(r=>inBin(r,name)).length;
@@ -224,9 +226,20 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const selected=action?(reviewingReplies?'My replies':'Inbox'):tab;
       tile.setAttribute('aria-label',label);tile.setAttribute('aria-pressed',String(selected===name||name==='Office'&&officeLanes.includes(tab)));
       const icon=el('span',glyph,'moses-queue-icon');icon.setAttribute('aria-hidden','true');
-      tile.append(icon,el('strong',name),el('span',String(count),'moses-queue-count'));(['Inbox','My replies','Reviewed'].includes(name)?tiles:filters).append(tile);
+      tile.append(icon,el('strong',name),el('span',String(count),'moses-queue-count'));(['Inbox','Flagged','My replies','Reviewed'].includes(name)?tiles:filters).append(tile);
       if(tab===name && tile.parentNode===filters)filters.open=true;
     }
+    utilities.append(button('Reply examples',()=>panel('Office reply examples',async box=>{
+      const note=el('p','Checking verified office forwards…');box.append(note);
+      try{
+        const data=await fetchJSON(base+'/reply-style');
+        note.textContent=data.examples+' distinct office replies found · '+data.short+' under 70 words';
+        const choices=[data.greeting,data.thanks,data.request].filter(Boolean);
+        box.append(el('p',choices.length?'Draft preferences · '+choices.join(' · '):'Moses keeps the usual wording until three replies agree and form a majority.'),
+          el('p','To share a past thread, put “Reply example” above the forwarded conversation. Keep the From lines. Only verified office forwards contribute.'),
+          el('p','Moses uses common greetings, thanks and request wording in drafts. Customer details stay in the original conversation. Moving a forward to Trash removes its contribution.','hint'));
+      }catch(e){note.textContent=e.message;}
+    })));
     utilities.append(button('Morning update',()=>window.pdsMorningReview.preview(fetchJSON,async(filter,id)=>{
       if(!root.isConnected)return;
       tab=filter;receiptsOnly=false;search.value='';channel='All sources';
@@ -281,11 +294,12 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     for(const r of visible){
       const b=button(pdsMailView.subject(r),()=>tab==='My replies'||reviewingReplies?compose(r):review(r));b.className='moses-case';
       const tags=el('div','','moses-ticket-tags');
-      const waiting=r.shipment_review?.status==='waiting';
+      const waiting=awaitingPO(r);
       const ready={dispatch:'Dispatch draft',sales_lead:'Sales lead draft',approvals:'Approval to review'}[r.ready_work?.bucket];
       const badge=visitStatus(r)||(waiting?'Awaiting PO sync':r.auto_open_work?'Job prepared':ready||statusLabel(r));
       tags.append(el('span',identifiedKind(r),'moses-kind-tag'),el('span',badge));
       if(ready||r.auto_open_work)tags.lastChild.className='moses-ready-tag';
+      if(r.review_flag)tags.append(el('strong','⚑ Flagged','moses-flag-tag'));
       if(r.channel==='Phone')tags.append(el('span','☎ Phone','moses-kind-tag'));
       if(r.triage?.level && r.triage.level!=='Routine')tags.append(el('strong',r.triage.level,'moses-limit-review'));
       b.append(el('small',from(r)),tags);
@@ -294,7 +308,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.estimate_review==='supplier_reprice')b.append(el('small','Updated supplier pricing and written approval needed','moses-next-step'));
       if(r.estimate_review==='after_service' && r.routing_pending)b.append(el('small','Service visit with a follow-up estimate','moses-next-step'));
       if(r.estimate_review==='site_visit' && r.routing_pending)b.append(el('small','Estimating visit requested','moses-next-step'));
-      const nextStep=r.visit_note||r.visit_watch?.note||(!r.visit_watch&&(r.contextual_reply?.summary||r.next_step));
+      const nextStep=r.review_flag||r.visit_note||r.visit_watch?.note||(!r.visit_watch&&(r.contextual_reply?.summary||r.next_step));
       if(nextStep)b.append(el('small',nextStep,'moses-next-step'));
       if(r.kind==='Invoice receipt confirmation' && r.bill_number)b.append(el('small','Invoice '+r.bill_number));
       if(r.owner)b.append(el('small','Assigned to '+r.owner));
@@ -309,7 +323,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.vendor_onboarding?.items?.length)b.append(el('small','Vendor paperwork · '+r.vendor_onboarding.items.length+' items'+(r.vendor_onboarding.due?' · Due '+r.vendor_onboarding.due:''),'moses-next-step'));
       else if(r.requested_documents?.length)b.append(el('small','Requested · '+r.requested_documents.join(' and '),'moses-next-step'));
       if(r.acceptance)b.append(el('strong','Check work order acceptance','moses-acceptance-flag'));
-      const key=r.thread_key||r.id,thread=threads.get(key);
+      const key=tab==='Flagged'?r.id:r.thread_key||r.id,thread=threads.get(key);
       if(tab==='Inbox' && thread.length>1 && thread[0]!==r)continue;
       if(tab!=='Inbox' && thread.length>1&&!containers.has(key)){
         const folder=el('details','','moses-thread-group');
@@ -317,8 +331,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       }
       const ticket=el('article');ticket.append(b);(containers.get(key)||list).append(ticket);
       if(tab==='Inbox' && thread.length>1){
-        const earlier=el('details');earlier.append(el('summary',thread.length+' open messages'));
-        for(const message of thread.slice(1))earlier.append(button(pdsMailView.subject(message)+' · '+identifiedKind(message),()=>review(message)));
+        const earlier=el('details');earlier.append(el('summary',thread.length+' open messages'+(thread.slice(1).some(x=>x.review_flag)?' · ⚑ Flagged':'')));
+        for(const message of thread.slice(1))earlier.append(button((message.review_flag?'⚑ ':'')+pdsMailView.subject(message)+' · '+identifiedKind(message),()=>review(message)));
         ticket.append(earlier);
       }
       ticket.className='moses-inquiry-ticket';ticket.dataset.queue=destination(r);
@@ -360,6 +374,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           draft.title=r.contextual_reply.label;
         }
         if(waiting)quick('View status','◷',()=>review(r));
+        else if(r.payment_confirmation)quick('Review payment','➜',()=>review(r),true);
         else if(r.billing_review)quick('Review billing details','➜',()=>review(r),true);
         else if(ready){
           quick(r.ready_work.bucket==='approvals'?'Review approval':'Review '+ready.toLowerCase(),'➜',()=>review(r),true);
@@ -895,6 +910,14 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         }else info.append(el('p',r.kind==='Estimate request'?'Save the estimate to attach its PDF to your reply.':'Create the job from this request, or start a reply now.','hint'));
         if(r.owner)info.append(el('small','Office contact · '+r.owner));
       }
+      if(r.review_flag)info.append(el('p','⚑ '+r.review_flag,'moses-flag-note'));
+      if(r.payment_confirmation){
+        const payment=r.payment_confirmation;
+        info.append(el('h4',payment.kind||'Payment notice'));
+        reviewFacts(info,[['Party',payment.party],['Amount',payment.amount&&'$'+payment.amount],
+          ['Invoice',payment.invoice_number],['Reference',payment.reference],['Date',payment.date]]);
+        info.append(el('p',r.payment_id?'Matched to a recorded payment.':'Check the ledger before marking anything paid.','hint'));
+      }
       if(r.moses_cc)info.append(el('span','Moses was CC’d','moses-copy-label'));
       const refs=[r.job_reference && 'Referenced job or estimate '+r.job_reference,r.bill_number&&((r.kind==='Invoice receipt confirmation'||r.kind==='Invoice correspondence')?'Invoice ':'Bill ')+r.bill_number,
         poLabel(r.po_number),r.due_date&&'Due '+r.due_date,shipping(identifiedKind(r))&&r.tracking&&'Tracking '+r.tracking];
@@ -1055,7 +1078,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const acceptanceVisibility=()=>{acceptance.hidden=!['Service request','Estimate request','Customer purchase order'].includes(kind.value);};
       acceptanceVisibility();kind.addEventListener('change',acceptanceVisibility);
       const actions=el('div','','moses-case-actions'),status=el('p');status.setAttribute('role','status');actions.classList.add('moses-review-actions');box.append(actions,status,editor,original);
-      if(r.auto_reason && r.shipment_review?.status!=='waiting')box.insertBefore(el('p',r.auto_reason,'hint'),actions);
+      if(r.auto_reason && !r.review_flag && r.shipment_review?.status!=='waiting')box.insertBefore(el('p',r.auto_reason,'hint'),actions);
       if(r.auto_notice){
         box.insertBefore(el('p','Linked by Moses · '+r.po_number+' · '+r.kind,'hint'),actions);
         actions.append(button('Undo PO link',async()=>{
@@ -1079,6 +1102,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
           if(!confirm(f.created?'Return this filing to review and remove its unmodified accounting entry?':'Return this ticket to review?'))return;
           try{await post(base+'/cases/'+r.id+'/retract-filing',{version:r.version});await reload();r=rows.find(i=>i.id===r.id);paint();}catch(e){status.textContent=e.message}
         }));
+        if(f.collection==='bills')actions.append(button('Open accounts payable',()=>tools.ap()));
         if(f.collection==='statements')actions.append(button('Review filed statement',()=>tools.statements(r.statement_id)));
       }
       if(r.kind==='Financial statement' && r.state==='Review'){
@@ -1238,7 +1262,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
         },true);
         const updateRoute=()=>{route.textContent='Approve routing to '+routeLabel();route.hidden=!r.routing_pending&&kind.value===r.kind&&r.lane===routeLabel()&&r.kind!=='Spam';};
         kind.onchange=updateRoute;updateRoute();editor.append(route);
-        const waiting=r.shipment_review?.status==='waiting';
+        const waiting=awaitingPO(r);
         if(waiting){
           add('Check PO sync',async()=>{
             await reload();
@@ -1246,7 +1270,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             if(latest){r=latest;paint();}
           });
         }
-        if(r.routing_pending && !['Question','Job status inquiry','Schedule inquiry','Spam'].includes(identifiedKind(r))){
+        if(r.routing_pending && !r.payment_confirmation && !['Question','Job status inquiry','Schedule inquiry','Spam'].includes(identifiedKind(r))){
           const nextKind=identifiedKind(r);
           const label={'Estimate request':r.estimate_review==='site_visit'?'Schedule estimating visit':'Draft estimate',
             'Service request':'Prepare dispatch','Supplier bill':'Review bill & PO','Expense receipt':'Review expense receipt',
@@ -1393,8 +1417,8 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
             return save('Approve schedule',{schedule_day:day.value});});
         }
         if(r.kind==='Invoice correspondence')add('Open accounts receivable',()=>tools.ar());
-        if(r.kind==='Payment inquiry'){add('Open accounts receivable',()=>tools.ar());add('Open accounts payable',()=>tools.ap());}
-        if(r.kind==='Expense receipt'&&!r.expense_id)add('Review expense receipt',()=>expense(r));
+        if(r.kind==='Payment inquiry'||r.payment_confirmation && r.kind!=='Invoice correspondence'){add('Open accounts receivable',()=>tools.ar());add('Open accounts payable',()=>tools.ap());}
+        if(r.kind==='Expense receipt'&&!r.expense_id&&!r.payment_confirmation)add('Review expense receipt',()=>expense(r));
         if(r.kind==='Large-scale bid')add('Draft bid estimate',()=>tools.estimate('',{...r,scope:Object.values(r.bid_facts||{}).join('\n')||r.scope},resumeReply));
         if(r.kind==='Supplier bill'&&!r.bill_id)add('Review bill & PO',async()=>{await save('Save review');await bill(r);});
         if(shipping(r.kind)){
@@ -1673,12 +1697,14 @@ window.pdsMorningReview=(()=>{
     render({sample:true,completed:{groups:[
       {label:'Jobs in Open Work',items:jobs},
       {label:'PO shipment updates',items:examples(['PO · Door closers','Tracking linked'],['PO · Panic hardware','Delivery estimate updated'])},
-      {label:'Supplier bill filed',items:examples(['Door hardware supplier','Matched to a purchase order'])}
-    ]},ready_work:{'Potential sales leads':leads,'Scheduling requests':schedule,'Accounting items':billing},
+      {label:'Supplier bill filed',items:examples(['Door hardware supplier','Matched to a purchase order'])},
+      {label:'Receipts',items:examples(['Fuel receipt','Saved in Expenses'],['Job materials','Saved in Expenses'])},
+      {label:'Payment confirmation matched',items:examples(['Bank notice','Linked to an existing payment'])}
+    ]},ready_work:{'Potential sales leads':leads,'Scheduling requests':schedule,'Flagged messages':billing},
       review_brief:{actions:[
         {name:'Potential sales leads',label:'Sales lead drafts',count:3},
         {name:'Scheduling requests',label:'Scheduling requests',count:2},
-        {name:'Accounting items',label:'Billing correction',count:1}],
+        {name:'Flagged messages',label:'Billing correction',count:1}],
         spoken:'Three sales lead drafts, two scheduling requests and a billing correction are ready for review.'}
     },()=>{});
   }
@@ -1707,8 +1733,12 @@ window.pdsMorningReview=(()=>{
       const arrow=make('span','›','morning-arrow');arrow.setAttribute('aria-hidden','true');
       link.append(make('span',label),arrow);link.onclick=()=>{close();open(filter);};list.append(link);
     };
-    function group(label,items,folder){
+    function group(label,items,folder,flagged=false){
       const drop=make('details','','morning-records'),summary=make('summary','','morning-queue');
+      if(flagged){
+        drop.classList.add('morning-flagged');
+        const flag=make('span','⚑','morning-flag');flag.setAttribute('aria-hidden','true');summary.append(flag);
+      }
       summary.append(make('strong',String(items.length),'morning-count'),make('span',label),make('span','⌄','morning-arrow'));
       drop.append(summary);
       for(const item of items){
@@ -1750,7 +1780,7 @@ window.pdsMorningReview=(()=>{
       if(received.count>received.items.length)drop.append(make('small','Showing the latest '+received.items.length));
       const stamp=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles'});
       for(const item of received.items){
-        const record=make('button',item.title);record.type='button';
+        const record=make('button',item.title,'morning-item');record.type='button';
         record.append(make('small',item.status+' · '+item.kind+' · '+stamp.format(new Date(item.at))));
         if(item.reason)record.append(make('small',item.reason));
         record.onclick=()=>{close();open(['Needs review','Awaiting PO sync'].includes(item.status)?'Inbox':'History',item.id);};
@@ -1761,7 +1791,7 @@ window.pdsMorningReview=(()=>{
     if(done.length||update){
       list.append(make('strong','Handled by Moses','morning-done'));
       if(!update)list.append(make('small',result.completed.first?'Last 24 hours':'Since your last morning review'));
-      if(!done.length)list.append(make('small','No automatic filings or PO updates recorded for this period.'));
+      if(!done.length)list.append(make('small','No automatic actions recorded in this period.'));
       for(const section of done)group(section.label,section.items,'History');
     }
     if(result.waiting_for_sync?.length){
@@ -1778,7 +1808,7 @@ window.pdsMorningReview=(()=>{
           if(reading){stop();play.textContent='Read aloud';return;}
           if(synth.speaking || synth.pending){status.textContent='Finish the current voice playback first.';return;}
           status.textContent='';
-          const speech=new window.SpeechSynthesisUtterance((result.sample?'Sample reminder. ':'')+(done.length?'I handled '+done.map(g=>g.items.length+' '+g.label.toLowerCase()).join(', ')+'. ':'')+brief.spoken);
+          const speech=new window.SpeechSynthesisUtterance((result.sample?'Sample reminder. ':'')+(done.length?'Handled by Moses. '+done.map(g=>g.items.length+' '+g.label.toLowerCase()).join(', ')+'. ':'')+(result.waiting_for_sync?.length?result.waiting_for_sync.length+' waiting for QuickBooks. ':'')+brief.spoken);
           speech.lang='en-US';
           try{speech.rate=Number(localStorage.getItem('moses.voice.pace'))||1.15;}catch{}
           speech.onend=speech.onerror=event=>{
@@ -1791,8 +1821,18 @@ window.pdsMorningReview=(()=>{
         };
       }
       if(!brief.actions.length)list.append(make('small','No open items to review.'));
-      if(brief.pending)queue('Inquiries',brief.pending===1?'New inquiry':'New inquiries',brief.pending,'Review · New inquiries');
-      for(const action of brief.actions){
+      const flagged=brief.actions.find(action=>action.name==='Flagged messages');
+      if(flagged){
+        const issues=result.ready_work?.[flagged.name]||[];
+        if(issues.length===flagged.count)group(flagged.label,issues,'Flagged',true);
+        else queue('Flagged',flagged.label,flagged.count);
+      }
+      const ordinary=brief.actions.filter(action=>action!==flagged);
+      if(brief.pending){
+        queue('Inquiries',brief.pending===1?'New inquiry':'New inquiries',brief.pending,'Review · New inquiries');
+        list.append(make('small','New inquiries are included in the categories below.','morning-caption'));
+      }
+      for(const action of ordinary){
         const drafts=result.ready_work?.[action.name]||[];
         if(!drafts.length){
           queue(action.name,action.label,action.count,'Review · '+action.name);

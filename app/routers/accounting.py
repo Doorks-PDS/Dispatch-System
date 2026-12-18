@@ -453,3 +453,14 @@ def original(kind:str,item_id:str,request:Request,x_api_key:Optional[str]=Header
     return FileResponse(file,filename=item.get('original_filename','document'),
                         media_type=types.get(file.suffix.lower(),'application/octet-stream'),
                         content_disposition_type='inline' if inline else 'attachment')
+
+
+@router.get('/reports/period-activity')
+def period_activity(request: Request, response: Response, start: str='', end: str='', payroll: bool=False):
+    from app.services.pds_period_activity import report
+    require_office(request)
+    response.headers['Cache-Control']='private, no-store'
+    try:
+        return report(request,start,end,payroll)
+    except ValueError as exc:
+        raise HTTPException(422,'Check the selected period and saved amounts.') from exc

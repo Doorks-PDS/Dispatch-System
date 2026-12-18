@@ -1,0 +1,183 @@
+diff --git a/static/app.js b/static/app.js
+index 802..803
+--- a/static/app.js
++++ b/static/app.js
+@@ -982,4 +982,7 @@
+           open.onclick=async()=>{
+             if(requestScope!==window.MosesOffice613?.scopeToken() || workspace!==document.body.dataset.platform)return;
++            if(r.standalone_estimate?.field_draft && (currentThread!==thread || version!==r.task_version)){
++              showDoorksToast('Use the latest estimate or ask Moses to reopen my field estimate.');return;
++            }
+             panel.hidden=true;
+             await openEstimateInvoiceDrawer(null,kind,null,{skipHelper:true,standaloneEstimate:r.standalone_estimate,standaloneInvoice:r.standalone_invoice,estimateReview:r.estimate_review});
+@@ -1067,5 +1070,7 @@
+           for(const text of r.editor_preview){const tile=document.createElement('span');tile.textContent=text;preview.append(tile)}reply.append(preview);
+         }
++        if(workspace==='sdc')history.querySelectorAll('button[data-sdc-quote]').forEach(b=>b.remove());
+         for(const n of r.navigation||[]){
++          if(n.target==='sdc_door_draft'){if(workspace==='sdc')attachDoorDraft(reply,n);continue;}
+           if(workspace==='pds' && !pdsDocumentOffice() && ['billing_settings','history_estimate','personal_draft_board','billing_board','new_part','estimates','invoices','orders','purchase_orders'].includes(n.target))continue;
+           if(r.catalog_review && n.target==='new_part'){appendPartDraft(reply,n.part);continue;}
+@@ -1404,4 +1409,25 @@
+       }
+     }
++    function attachDoorDraft(reply,n){
++      const origin=thread,scope=window.MosesOffice613?.scopeToken();
++      const current=()=>document.body.dataset.platform==='sdc'&&currentUser?.role==='office_admin'&&origin===thread&&scope===window.MosesOffice613?.scopeToken();
++      const button=document.createElement('button');button.type='button';button.className='btn btn-orange';
++      button.textContent=n.label;button.dataset.sdcQuote='';
++      button.onclick=async()=>{
++        if(!current()||send.disabled||button.disabled)return;
++        button.disabled=true;
++        try{
++          const chat=await fetchJSON('/doorks-assistant/atlas/chats/'+origin);
++          if(!current()||!button.isConnected||send.disabled)return;
++          const latest=chat.turns.at(-1);
++          const link=latest?.navigation?.find(x=>x.target==='sdc_door_draft'&&x.turn===n.turn);
++          if(!link||latest.id!==n.turn){showDoorksToast('This estimate changed. Ask Atlas to review my door quote.');return;}
++          panel.hidden=true;
++          await renderWorkspaceEstimateInvoice('sdc',true,null,'Estimate',null,link.draft);
++        }catch(err){showDoorksToast(err.message);}
++        finally{button.disabled=false;}
++      };
++      reply.append(button);
++    }
+     function openSaved(chat){
+       stopSpeaking();chatVoice.reset();resetTask();mosesTurns=[];mosesLastAction=null;history.replaceChildren();lastRead=null;input.value='';
+@@ -1411,5 +1437,5 @@
+       const grid=document.createElement('div');grid.className='ops-preview';for(const text of turn.editor_preview){const tile=document.createElement('span');tile.textContent=text;grid.append(tile)}reply.append(grid);
+       for(const n of turn.navigation||[])if(n.target==='platform_editor'){const b=document.createElement('button');b.className='btn';b.textContent=n.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc')window.PDSOperations.editor('sdc',n)};reply.append(b);}
+-    }attachPublicReferences(reply,turn);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
++    }attachPublicReferences(reply,turn);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){for(const n of turn.navigation||[])if(n.target==='sdc_door_draft')attachDoorDraft(reply,n);attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
+       }
+       command.hidden=true;command.style.display='none';actionPanel.hidden=true;panel.classList.remove('moses-action-view');setMosesMode('idle');input.focus();
+@@ -3024,5 +3050,5 @@
+   // Phase 2R-J-B: workspace-specific estimate/invoice builder.
+   // Existing collection and stored records remain the source of truth.
+-  async function renderWorkspaceEstimateInvoice(platform,openNew=false,backAction=null,filterType='',sdcTicket=null){
++  async function renderWorkspaceEstimateInvoice(platform,openNew=false,backAction=null,filterType='',sdcTicket=null,doorDraft=null){
+     if(activePlatform!==platform)return;
+     clearWorkspaceActions();
+@@ -3182,5 +3208,8 @@
+     }
+     f('tax_rate').oninput=calculate;
+-    function open(item=null,type='Estimate'){
++    function open(item=null,type='Estimate',quote=null){
++      const quoting=!!(quote&&!item&&platform==='sdc'&&type==='Estimate');
++      f('tax_rate').required=quoting;
++      form.querySelector('[data-quote-review]')?.remove();
+       editing=item||null;viewing=null;q('wedDetails').hidden=true;q('wedEditor').hidden=false;form.reset();f('custom_terms').hidden=true;f('custom_terms').value='';q('wedLines').replaceChildren();if(platform==='doorks'){q('wedTrip').checked=false;q('wedFuel').checked=false;q('wedLaborType').value='';q('wedLaborHours').value='1';q('wedChargeStatus').textContent='';}
+       const data=item||{};for(const key of ['document_type','document_number','date','terms','customer','address','work_order_number','po_number','ship_to','tax_rate','notes','paid','prepared_by'])if(data[key]!=null&&f(key))f(key).value=data[key];
+@@ -3201,5 +3230,5 @@
+         sdcLinkHint.textContent='Linked to SDC order '+String(f('work_order_number').value||form.dataset.sdcOrderId)+'.';
+       }
+-      if(!item&&window.__doorksAiIntakeDraft?.platform===platform&&window.__doorksAiIntakeDraft?.type===(type==='Invoice'?'invoice':'estimate')){f('notes').value=window.__doorksAiIntakeDraft.text;window.__doorksAiIntakeDraft=null;}
++      if(!quoting&&!item&&window.__doorksAiIntakeDraft?.platform===platform&&window.__doorksAiIntakeDraft?.type===(type==='Invoice'?'invoice':'estimate')){f('notes').value=window.__doorksAiIntakeDraft.text;window.__doorksAiIntakeDraft=null;}
+       if(!item&&platform==='doorks'&&!f('ship_to').value.trim()){
+         const c=customers.find(x=>String(x.name||'').toLowerCase()===f('customer').value.toLowerCase());
+@@ -3215,5 +3244,5 @@
+       let lines=[];try{lines=Array.isArray(data.line_items)?data.line_items:JSON.parse(data.line_items||'[]');}catch{}
+       if(!lines.length&&data.description)lines=[{description:data.description,quantity:1,rate:Number(data.amount)||0,taxable:false}];
+-      const atlasDraft=(!item&&platform==='sdc')?window.__atlasProposalDraft:null;
++      const atlasDraft=(!quoting&&!item&&platform==='sdc')?window.__atlasProposalDraft:null;
+       if(atlasDraft){
+         window.__atlasProposalDraft=null;
+@@ -3226,5 +3255,18 @@
+         f('tax_rate').value='0';
+       }
++      if(quoting){
++        f('customer').value=quote.customer;
++        f('address').value=[quote.address,quote.email].filter(Boolean).join('\n');
++        f('notes').value=quote.notes;
++        f('tax_rate').value='';
++        const review=document.createElement('p');review.className='hint';review.dataset.quoteReview='';
++        review.textContent='Atlas draft · Confirm measurements, unit pricing, tax and terms. Saving creates a separate document and does not send email.';
++        form.prepend(review);
++        lines=quote.lines;
++      }
+       for(const line of lines.length?lines:[{}])addLine(line);
++      if(quoting){
++        for(const input of q('wedLines').querySelectorAll('[data-k="rate"],[data-k="quantity"]'))input.required=true;
++      }
+       q('wedEditorTitle').textContent=(item?'Edit ':'New ')+f('document_type').value;
+       q('wedEditor').scrollIntoView({block:'start',behavior:'smooth'});
+@@ -3406,5 +3448,5 @@
+     try{await refresh();
+       if(platform==='sdc'&&sdcTicket?.recordId){const target=records.find(row=>row.id===sdcTicket.recordId);if(!target)throw Error('The linked document is no longer available.');view(target);}
+-      else if(openNew)open(null,filterType||'Estimate');
++      else if(openNew&&form.isConnected&&activePlatform===platform)open(null,filterType||'Estimate',doorDraft);
+     }catch(err){q('wedList').textContent='Unable to load documents: '+(err.message||err);}
+   }
+@@ -15825,5 +15867,5 @@
+         const periodName = periodState.mode==='month' ? periodState.month : periodState.mode==='year' ? periodState.year
+           : periodState.mode==='custom' ? [periodState.start||'start',periodState.end||'today'].join('_to_') : 'all';
+-        await window.PDSFinancialReport.render(host, items, fetchJSON, inPeriod, periodName);
++        await window.PDSFinancialReport.render(host, items, fetchJSON, inPeriod, periodName, ensurePdsOfficeReportPin);
+       } else if (section === "receipts") {
+         window.__pdsShowPendingOnly=false;
+@@ -18936,4 +18978,10 @@
+       toInput.placeholder='ap@customer.com; manager@customer.com';
+       toLabel.append(toInput);details.append(toLabel);
++      if(kind==='estimate' && options.fieldEmail && toInput.value.trim().toLowerCase()!==options.fieldEmail.toLowerCase()){
++        const use=document.createElement('button');use.type='button';use.className='btn';
++        use.textContent='Set To to '+options.fieldEmail+' from Moses';
++        use.onclick=()=>{toInput.value=options.fieldEmail;toInput.dispatchEvent(new Event('input',{bubbles:true}));use.remove();};
++        details.append(use);
++      }
+       const billing=preview.billing_review;
+       const apConfirmed=document.createElement('input');apConfirmed.type='checkbox';
+@@ -19285,5 +19333,5 @@
+     }
+     if(initialType==='estimate' && ctx.standaloneEstimate && !ctx.helperPrefill && ctx.estimateReview?.labor_hours>0){
+-      ctx.helperPrefill={hours:ctx.estimateReview.labor_hours,laborType:'tech',tripQty:1,fuelQty:1};
++      ctx.helperPrefill={hours:ctx.estimateReview.labor_hours,laborType:ctx.estimateReview.labor_type==='crew'?'crew':'tech',tripQty:1,fuelQty:1};
+     }
+     const mosesDocumentScope=ctx.mosesOfficeDraft?(ctx.mosesOfficeScope??window.MosesOffice613?.scopeToken()):null;
+@@ -19295,5 +19343,12 @@
+       if(ctx?.mosesJobFlow||ctx.standaloneEstimate||ctx.standaloneInvoice)overlay.style.zIndex=String(Math.max(11250,Number(overlay.style.zIndex||0)));
+       const editDoc = job && job.__docEdit ? job.__docEdit : null;
+-      const [customers, employees, pricing, knownAddresses] = await Promise.all([apiListCustomers().catch(() => []), apiListEmployees().catch(() => []), apiGetPricing().catch(() => ({ trip:190, fuel:20, labor:190, crew_labor:250, tax:7.75 })), apiListAddresses({ limit: 1500 }).catch(() => [])]);
++      const fieldEstimate=ctx.standaloneEstimate?.field_draft?ctx.standaloneEstimate:null;
++      const [customers, employees, pricing, knownAddresses] = await Promise.all([apiListCustomers().catch(() => []), apiListEmployees().catch(() => []), apiGetPricing().catch(() => fieldEstimate?{}:({ trip:190, fuel:20, labor:190, crew_labor:250, tax:7.75 })), apiListAddresses({ limit: 1500 }).catch(() => [])]);
++      if(fieldEstimate){
++        const rates=['trip','fuel',...(ctx.helperPrefill?.hours?[ctx.helperPrefill.laborType==='crew'?'crew_labor':'labor']:[])];
++        if(rates.some(key=>!Number.isFinite(Number(pricing?.[key])) || !(Number(pricing[key])>0))){
++          overlay.remove();showDoorksToast('Check PDS pricing before opening this estimate. Your draft is still in Moses.');return;
++        }
++      }
+       try{assertMosesDocumentScope();}catch(e){overlay?.remove();return;}
+       let docType = editDoc ? (editDoc.type || initialType) : initialType;
+@@ -20130,4 +20185,15 @@
+       }
+       const review=ctx.estimateReview||{};
++      if(fieldEstimate && (fieldEstimate.check_hours || fieldEstimate.check_work || fieldEstimate.email)){
++        const notes=document.createElement('details');notes.className='hint';
++        const title=document.createElement('summary');title.textContent='Office notes · excluded from PDF';
++        notes.append(title);
++        for(const line of [fieldEstimate.check_hours?'Confirm labor hours before saving.':'',
++          fieldEstimate.check_work?'Confirm before adding to scope · '+fieldEstimate.check_work:'',
++          fieldEstimate.email?'Email for review · '+fieldEstimate.email:'']){
++          if(line){const row=document.createElement('div');row.textContent=line;notes.append(row);}
++        }
++        dom.work.parentElement.before(notes);
++      }
+       const matchedByName=ctx.standaloneInvoice?customers.filter(c=>c.company_name?.trim().toLowerCase()===ctx.standaloneInvoice.customer.trim().toLowerCase()):[];
+       const matchedCustomer=customers.find(c=>c.id===review.customer_id)||(matchedByName.length===1?matchedByName[0]:null);
+@@ -20185,5 +20251,8 @@
+           const available=await apiListParts({q:option.code,limit:100});
+           const hit=available.find(p=>p.id===option.id && String(p.Item||p.part_number).toLowerCase()===option.code.toLowerCase());
+-          if(!hit)throw Error('Catalog part changed. Search the Parts List to select it.');
++          if(!hit || (fieldEstimate && (hit.catalog_archived || (hit.item_type||'part')!=='part' ||
++             String(hit.Description||hit.description||'').slice(0,250)!==option.description))){
++            throw Error('Catalog part changed. Search the Parts List to select it.');
++          }
+           items.push(createDocLineItem({catalog_part_id:hit.id,code:option.code,description:hit.Description||hit.description,
+             qty:group.qty,rate:hit.Price??hit.price,kind:'part',taxable:true}));
+@@ -20539,5 +20608,6 @@
+       if(card.querySelector('#doc_print_saved').checked)savedDocumentPrint(saved)?.click();
+       const handoff=()=>offerSavedHandoff(docType,saved.number);
+-      if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:handoff,savedHandoff:true,portalTab});
++      if(emailAfter)await openEstimateInvoiceEmail(saved,docType,{afterClose:handoff,savedHandoff:true,portalTab,
++        fieldEmail:fieldEstimate && docType==='estimate' && dom.customer.value.trim()===fieldEstimate.customer ? fieldEstimate.email : ''});
+       else handoff();
+       }

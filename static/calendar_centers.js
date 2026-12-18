@@ -61,8 +61,9 @@
     const labels={dispatch:'Dispatch draft',sales_lead:'Sales lead draft',approvals:'Estimate approval'};
     function metadata(r,isDraft){
       if(isDraft)return r.my_reply.status==='needs_review'?'Check delivery':'Draft reply';
+      if(r.review_flag)return r.payment_confirmation?.kind || kind(r);
       if(r.visit_watch?.state==='watching')return 'Waiting for visit approval';
-      if(r.shipment_review?.status==='waiting')return 'Awaiting PO sync';
+      if(r.waiting_for_po||r.shipment_review?.status==='waiting')return 'Awaiting PO sync';
       if(r.contextual_reply?.topic==='billing')return 'Billing correction';
       if(r.billing_review?.bill_to)return 'Bill To details';
       if(r.billing_review)return r.billing_review.contact_request?'Billing contact':'Payment terms';
@@ -76,11 +77,15 @@
       b.className='day-mail-card';
       const meta=node('span','','day-mail-meta');
       meta.append(node('span',metadata(r,isDraft)),node('small',stamp(r)));
+      if(r.review_flag){
+        const flag=node('span','⚑ ','day-flag');flag.setAttribute('aria-label','Flagged');
+        meta.firstChild.prepend(flag);b.classList.add('day-flagged');
+      }
       const sender=(from(r)||'').replace(/\s*<[^>]*>/,'').replace(/^"|"$/g,'').trim();
       const text=subject(r);
       const caption=r.ready_work?.title||r.customer||sender||from(r);
-      const hint=r.shipment_review?r.next_step:
-        r.billing_review?.summary||r.contextual_reply?.summary||r.ready_work?.address||r.address;
+      const hint=r.review_flag||r.waiting_for_po&&r.auto_reason||(r.shipment_review?r.next_step:
+        r.billing_review?.summary||r.contextual_reply?.summary||r.ready_work?.address||r.address);
       b.append(meta,node('strong',text));
       const detail=[caption,hint].filter((v,i,all)=>v && v!==text && all.indexOf(v)===i).join(' · ');
       if(detail)b.append(node('small',detail));
@@ -126,15 +131,19 @@
       const grouped=tab==='Inbox'||tab==='Assigned to me';
       function bucket(r){
         if(!grouped)return 'Messages';
+        if(r.review_flag)return 'Needs attention';
         if((r.triage?.level && r.triage.level!=='Routine') || r.my_reply?.status==='needs_review')return 'Needs attention';
         if(r.ready_work)return 'Ready to review';
         if(kind(r)==='Estimate approval')return 'Needs attention';
         if(pending(r))return 'My replies';
-        if(r.shipment_review?.status==='waiting')return 'Waiting for sync';
+        if(r.waiting_for_po||r.shipment_review?.status==='waiting')return 'Waiting for sync';
         return 'Messages';
       }
       const content=document.createDocumentFragment();
-      for(const thread of threads.values())groups.get(bucket(thread[0])).push(thread);
+      for(const thread of threads.values()){
+        const flagged=thread.some(r=>r.review_flag);
+        groups.get(grouped && flagged?'Needs attention':bucket(thread[0])).push(thread);
+      }
       for(const [label,entries] of groups){
         if(!entries.length)continue;
         const section=node('details','','day-mail-section');
@@ -161,7 +170,7 @@
           }
           if(older.length){
             const history=node('details','','day-mail-earlier');
-            history.append(node('summary',older.length+' earlier message'+(older.length===1?'':'s')));
+            history.append(node('summary',older.length+' earlier message'+(older.length===1?'':'s')+(older.some(r=>r.review_flag)?' · ⚑ Flagged':'')));
             for(const prior of older)history.append(entry(prior,pending(prior)));
             row.append(history);
           }

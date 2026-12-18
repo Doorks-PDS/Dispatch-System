@@ -141,7 +141,11 @@ def summary(platform:str,request:Request):
 def desktop_supplier_bills(request: Request):
     guard(request,"pds")
     from app.services import pds_desktop_references as refs, pds_native_supplier_bills as bills
-    return bills.snapshot(request,refs.profile(request))
+    profile = refs.profile(request)
+    remote = bills.snapshot(request,profile)
+    with LOCK:
+        local = bill_balances(load(path(request,'pds','bills')), load(path(request,'pds','payments')))
+    return dict(remote, combined=bills.combined(request,profile,local,remote=remote))
 
 
 class DesktopBillLink(BaseModel):

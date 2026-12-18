@@ -1,0 +1,162 @@
+"""Read-only PDS period activity. Cash, purchases and earned pay have separate bases."""
+from collections import Counter, defaultdict
+from datetime import date
+from fastapi import HTTPException
+from app.services import pds_receipt_lines as lines, pds_receipt_register, statement_review as review
+
+
+def period_activity(start, end, purchases, receipts, statements, payments, linked):
+    entries, flags = [], []
+    def inside(day):
+        try:
+            return start <= date.fromisoformat(day) <= end
+        except (TypeError, ValueError):
+            return False
+
+    def flag(day, name, ref, reason):
+        if not day or inside(day):
+            flags.append(dict(date=day, party=name, reference=ref, reason=reason))
+
+    def add(metric, day, name, ref, amount, category='', employee='', job=''):
+        if not inside(day):
+            if review_date(day) is None:
+                flag('', name, ref, 'Check the transaction date')
+            return
+        if amount is None:
+            flag(day,name,ref,'Check the amount')
+            return
+        entries.append(dict(metric=metric,date=day,party=name,reference=ref,amount=amount,
+                            category=category,employee=employee,job=job))
+
+    def review_date(day):
+        try:
+            return date.fromisoformat(day)
+        except (TypeError,ValueError):
+            return None
+
+    # Check overlap across period boundaries, even if only one side is visible.
+    known=defaultdict(list)
+    def identity(party,amount):
+        return review.merchant(party),amount
+
+    def overlap(name,amount,day,po):
+        for original,order in known[identity(name,amount)]:
+            if po and po==order:
+                return True
+            if review_date(day) and review_date(original) and abs((date.fromisoformat(day)-date.fromisoformat(original)).days)<=5:
+                return True
+        return False
+
+    for item in purchases['review']:
+        flag(item.get('bill_date'),item['supplier'],item['bill_number'],item['reason'])
+    for b in purchases['items']:
+        day,name,ref=b.get('bill_date'),b['supplier'],b['bill_number']
+        amount=review.cents(b.get('amount'))
+        known[identity(name,amount)].append((day,b.get('po_number')))
+        add('purchases',day,name,ref,amount,b.get('category') or 'Supplier bills',job=b.get('job_number',''))
+
+    active=[r for r in receipts if not r.get('deleted_at') and r.get('document_type','Receipt')=='Receipt']
+    ids={r['id'] for r in active}
+    linked_receipts={r['matched_receipt_id']:r for _,_,r in lines.links(statements)}
+    seen=set()
+    for r in active:
+        day,name=r.get('date'),r.get('vendor','')
+        ref=r.get('receipt_number') or r['id']
+        amount=review.cents(r.get('amount'))
+        charge=linked_receipts.get(r['id'])
+        if r.get('authorization_status')!='Authorized':
+            flag(day,name,ref,'Authorize receipt' + (' · card matched' if charge else ''))
+            continue
+        if charge and (charge.get('expense_scope')=='personal' or charge.get('exclude_from_expenses') or not lines.matchable(charge,r)):
+            flag(day,name,ref,'Review conflicting card and receipt records')
+            continue
+        key=(identity(name,amount),day,r.get('receipt_number') or (('card',r['card_last4']) if r.get('card_last4') else ref))
+        if key in seen or overlap(name,amount,day,r.get('po_number')):
+            flag(day,name,ref,'Possible duplicate of a purchase already counted')
+            continue
+        seen.add(key)
+        try:
+            allocations=list(pds_receipt_register.allocations(r))
+        except HTTPException:
+            flag(day,name,ref,'Review receipt amounts')
+            continue
+        for _,category,value in allocations:
+            add('purchases',day,name,ref,value,category,r.get('employee') or (charge or {}).get('employee',''),r.get('job_number',''))
+    for r in active:
+        known[identity(r.get('vendor',''),review.cents(r.get('amount')))].append((r.get('date'),r.get('po_number')))
+    charges=set()
+    for s in statements:
+        if s.get('deleted_at'):
+            continue
+        for c in s.get('transactions',[]):
+            day,name=c.get('date'),c.get('vendor','')
+            ref=c.get('transaction_ref') or s.get('issuer') or 'Card'
+            amount=review.cents(c.get('amount'))
+            if c.get('matched_receipt_id'):
+                if c['matched_receipt_id'] not in ids:
+                    flag(day,name,ref,'Linked receipt unavailable')
+                continue
+            if c.get('expense_scope')=='personal' or review.excluded(c)=='Payment or transfer':
+                continue
+            if c.get('expense_scope')!='business' or c.get('po_number') or c.get('category')=='Personal / Nonbusiness':
+                flag(day,name,ref,'Classify charge or check the purchasing record')
+                continue
+            key=(identity(name,amount),day,c.get('card_last4'),c.get('transaction_ref'))
+            if key in charges or overlap(name,amount,day,None):
+                flag(day,name,ref,'Possible duplicate · check receipt or supplier bill')
+                continue
+            charges.add(key)
+            add('purchases',day,name,ref,amount,c.get('category') or 'Card purchases',c.get('employee',''))
+            if amount and amount>0:
+                flag(day,name,ref,'Business charge counted · receipt missing')
+
+    posted=set()
+    for inv in linked:
+        for p in inv.get('payments') or []:
+            amount=review.cents(p.get('amount'))
+            for ref in [inv['number'],inv['qb_number']]:
+                posted.add((ref.strip().casefold(),p.get('date'),amount))
+            add('received',p.get('date'),inv.get('customer'),inv['number'],amount,'QuickBooks')
+    manual=set()
+    for p in payments:
+        day,name,ref=p.get('date'),p.get('party',''),p.get('reference_id','')
+        amount=review.cents(p.get('amount'))
+        key=(ref.strip().casefold(),day,amount)
+        signature=(key,name.casefold(),p.get('direction'),p.get('payment_reference'))
+        if signature in manual or (p.get('direction')=='received' and key in posted):
+            flag(day,name,ref,'Potential duplicate payment excluded · verify registers')
+            continue
+        manual.add(signature)
+        if p.get('direction') in ('received','sent'):
+            add(p['direction'],day,name,ref,amount,'Manual register')
+    return dict(entries=entries, flags=flags)
+
+
+def report(request, start, end, payroll=False):
+    from app.routers import accounting as acct, accounting_ledger as ledger, receipts, pds_office_reports
+    from app.services import pds_desktop_references, pds_native_supplier_bills, pds_payroll
+    ledger.guard(request,'pds')
+    if payroll:
+        pds_office_reports.require_rollup_pin(request)
+    start=date.fromisoformat(start) if start else date.min
+    end=date.fromisoformat(end) if end else date.max
+    if end<start:
+        raise HTTPException(422,'Choose a valid period.')
+    payments=ledger.load(ledger.path(request,'pds','payments'))
+    bills=ledger.bill_balances(ledger.load(ledger.path(request,'pds','bills')),payments)
+    combined=pds_native_supplier_bills.combined(request,pds_desktop_references.profile(request),bills)
+    linked=acct.linked_invoices(request)
+    result=period_activity(start,end,combined,receipts._load(receipts._paths(request)[1]),
+                           acct.read(acct.paths(request),'statements'),payments,linked['items'])
+    result.update(connected=linked['connected'],synced=combined.get('synced'))
+    if payroll:
+        stop=min(end,pds_payroll.office_today())
+        if start>stop or (stop-start).days>732:
+            raise HTTPException(422,'Choose up to two years ending today or earlier for payroll.')
+        pay=pds_payroll.report(request,start,stop)
+        totals=pay['totals']
+        result['payroll']=dict(through=str(stop),amount=lines.cents(totals['gross']),
+            pending=int(totals['pending']),unpriced=int(totals['unpriced']),review=int(totals['review']),
+            breakdown=[dict(category=key.replace('_',' ').title(),amount=lines.cents(totals[key]))
+                       for key in ('regular_pay','ot_pay','dt_pay','pto_pay','holiday_pay','salary_pay')])
+    return result

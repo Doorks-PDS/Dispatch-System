@@ -282,31 +282,39 @@ def standalone(request, task, message):
         d.setdefault("terms", "Net " + terms[1])
     elif re.search(r"100% (?:up ?front|in advance)\b", raw, re.I):
         d.setdefault("terms", "100% upfront")
-    action = WORK
-    scope = re.search(r"\b(?:to|for)\s+(" + action + r"\b.+?)(?=\s+for (?:the )?(?:customer|client)\b|$)", original, re.I)
-    customer = re.search(r"\b(?:estimate|quote|proposal)\s+for\s+(?:(?:the\s+)?(?:customer|custer|client)\s+)?(.+?)(?=[,.]?\s+(?:the\s+)?(?:site\s+)?address\b|\s+at\s+\d|[,;]?\s+to\s+"+action+r"\b|[.!?]?$)", original, re.I)
-    address = re.search(r"(?:\b(?:site\s+)?address\s*(?:is\b|:)\s*|\bat\s+(?=\d))(.+?)(?=\s*[,;.]?\s+to\s+" + action + r"\b|[.!?]?$)", original, re.I)
-    if customer and not re.match(action+r"\b", customer[1], re.I):
-        from app.services.moses_document_request import SCOPE_BREAK, party
-        parts=SCOPE_BREAK.split(customer[1],maxsplit=1)
-        name=party(parts[0])
-        if name and not re.fullmatch(r'(?:(?:a |the |this )?(?:new )?(?:job|customer|project|site)|this|that|this one)',name,re.I):d.setdefault("customer",name)
-        if len(parts)==2:d.setdefault("scope",parts[1].strip(" ."))
-    if address:
-        d.setdefault("address", address[1].strip(" .,;:"))
-    named = named_scope_estimate(original, request)
-    if named:
-        d.setdefault("customer", named["customer"].strip())
-        d.setdefault("scope", named["scope"].strip(" .,"))
-    elif scope:
-        d.setdefault("scope", scope[1].strip(" .,"))
-    if d.get("address") and d.get("scope"):
-        d["scope"] = re.split(r"\s+at\s+(?=\d)|[.;]\s*(?:the )?(?:site )?address\b", d["scope"], maxsplit=1, flags=re.I)[0]
-    if task.get("wait") in ("standalone_customer", "standalone_scope"):
-        from app.services.moses_document_request import billing_reply
-        billing_reply(d,message,task["wait"])
-    from app.services.moses_document_request import customer_site
-    customer_site(d)
+    from app.services import pds_spoken_estimate as field
+    wait = task.get("wait")
+    if d.get("field_draft") or field.is_field(message):
+        if not d.get("field_draft") and wait and not d.get("scope") and field.WORK.search(raw):
+            field.collect(d,raw,None)
+        if wait in (None,"","standalone_customer","standalone_scope"):
+            field.collect(d,message,wait)
+    else:
+        action = WORK
+        scope = re.search(r"\b(?:to|for)\s+(" + action + r"\b.+?)(?=\s+for (?:the )?(?:customer|client)\b|$)", original, re.I)
+        customer = re.search(r"\b(?:estimate|quote|proposal)\s+for\s+(?:(?:the\s+)?(?:customer|custer|client)\s+)?(.+?)(?=[,.]?\s+(?:the\s+)?(?:site\s+)?address\b|\s+at\s+\d|[,;]?\s+to\s+"+action+r"\b|[.!?]?$)", original, re.I)
+        address = re.search(r"(?:\b(?:site\s+)?address\s*(?:is\b|:)\s*|\bat\s+(?=\d))(.+?)(?=\s*[,;.]?\s+to\s+" + action + r"\b|[.!?]?$)", original, re.I)
+        if customer and not re.match(action+r"\b", customer[1], re.I):
+            from app.services.moses_document_request import SCOPE_BREAK, party
+            parts=SCOPE_BREAK.split(customer[1],maxsplit=1)
+            name=party(parts[0])
+            if name and not re.fullmatch(r'(?:(?:a |the |this )?(?:new )?(?:job|customer|project|site)|this|that|this one)',name,re.I):d.setdefault("customer",name)
+            if len(parts)==2:d.setdefault("scope",parts[1].strip(" ."))
+        if address:
+            d.setdefault("address", address[1].strip(" .,;:"))
+        named = named_scope_estimate(original, request)
+        if named:
+            d.setdefault("customer", named["customer"].strip())
+            d.setdefault("scope", named["scope"].strip(" .,"))
+        elif scope:
+            d.setdefault("scope", scope[1].strip(" .,"))
+        if d.get("address") and d.get("scope"):
+            d["scope"] = re.split(r"\s+at\s+(?=\d)|[.;]\s*(?:the )?(?:site )?address\b", d["scope"], maxsplit=1, flags=re.I)[0]
+        if task.get("wait") in ("standalone_customer", "standalone_scope"):
+            from app.services.moses_document_request import billing_reply
+            billing_reply(d,message,task["wait"])
+        from app.services.moses_document_request import customer_site
+        customer_site(d)
     if not d.get("customer"):
         return ask(task, "standalone_customer", "What customer name should I put on the estimate?")
     if not d.get("scope"):
@@ -332,6 +340,7 @@ def standalone(request, task, message):
             return ask(task, "closer_term", "Which part should appear on the estimate: door closer or drawer?")
     if not d.get("term_checked") and re.search(r"\bclothes drawer\b",d["scope"],re.I) and re.search(r"\bdoor\b",d["scope"],re.I):
         return ask(task, "closer_term", "I heard “clothes drawer” on the door. Did you mean a door closer or a drawer?")
-    task["standalone_card"] = {k: d[k] for k in ("customer", "address", "scope", "terms") if d.get(k)}
+    task["standalone_card"] = {k: d[k] for k in ("customer", "address", "scope", "terms", "field_draft", "email",
+                                             "labor_hours", "labor_type", "check_hours", "check_work") if d.get(k)}
     task['finished']=True
     return "\n".join(filter(None, [f"Estimate for {d['customer']}", d.get("address"), d["scope"], "Open the estimate to review parts and pricing."]))

@@ -74,7 +74,7 @@ def process(req, source, *, retry_scope=None):
         from app.services.pds_inquiry_reading import reminder_case
         row = reminder_case(json.loads(raw[0]))
         if retry_scope:
-            if (row.get('state')!='Review' or row.get('kind')!='Shipment'
+            if (row.get('state')!='Review' or row.get('kind') not in notices.ACK|{'Shipment','Supplier bill'}
                     or row.get('waiting_company')!=retry_scope or row.get('auto_intake')!='waiting'
                     or not row.get('mail_trust') or any(row.get(k) for k in ('history','inbox_folder',
                         'intake_reviewed','order_id','reply_id','job_id','owner','moses_cc'))):
@@ -83,13 +83,41 @@ def process(req, source, *, retry_scope=None):
             return
         if row['kind'] in notices.ACK or row['kind']=='Supplier bill':
             text=tracking.notice_text(row)+'\n'+row['body']
+            from app.services import pds_shipment_inbox as inbox
+            # An authenticated office forward may be a utility/service bill without a PO.
+            # Never treat an unrecognized or conflicting printed PO as absent.
+            no_po = (row['kind']=='Supplier bill' and row.get('mail_trust')=='office'
+                     and not row.get('po_number') and not row.get('warnings') and '?' not in text
+                     and not notices.HOLD.search(text)
+                     and not re.search(r'(?i)\b(?:p\.?o\.?|purchase order)\b',text)
+                     and re.search(r'(?im)^\s*(?:vendor|supplier|merchant|sold by)\s*:',text))
             with po_write_lock(req,'pds'), orders._lock:
                 path,_=orders._paths(req,create=False)
-                order=notices.match(orders._read(path,[]),row,text)
-            if not order:
+                items=orders._read(path,[])
+                match=inbox.find(req,items,row)
+                if retry_scope and (not match or match.scope!=retry_scope or match.status=='waiting'):
+                    return
+                if (match and match.status=='waiting' and not row.get('warnings')
+                        and not notices.HOLD.search(text) and '?' not in text):
+                    row.update(auto_intake='waiting',waiting_company=match.scope,version=row['version']+1,
+                               auto_reason='Waiting for QuickBooks PO #'+match.number+' at the next Web Connector refresh.')
+                    db.execute('UPDATE cases SET data=? WHERE source=?',(json.dumps(row),source))
+                    return
+                order=None
+                if not match:
+                    order=notices.match(items,row,text)
+                elif match.status=='linked':
+                    candidate=inbox.notice_candidate(req,row,match)
+                    if notices.match([candidate],row,text):
+                        order=match.order
+            row.pop('waiting_company',None)
+            row.pop('auto_reason',None)
+            if not order and not no_po:
                 row.update(auto_intake='checked',auto_reason='Check the supplier, PO number and any requested changes.')
             elif row['kind']=='Supplier bill':
-                row['verified_order']=order['id']
+                row['auto_intake']='pending'
+                if order:
+                    row['verified_order']=order['id']
                 db.execute('UPDATE cases SET data=? WHERE source=?',(json.dumps(row),source))
                 db.commit()
                 return mail_finance.process(req,'pds',source)

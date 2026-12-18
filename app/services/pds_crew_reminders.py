@@ -209,6 +209,31 @@ def schedule_sms(day, stops, day_message):
     return "\n\n".join(sections)
 
 
+def _schedule_heading(stop):
+    """Keep each visit's slot and published crew together, including in Outlook."""
+    plain = stop.slot
+    crew_line = ""
+    if stop.coworkers:
+        def join_names(names):
+            *others, last = names
+            return (", ".join(others) + " and " if others else "") + last
+
+        plain += " · Working with " + join_names(stop.coworkers)
+        names = [f'<u style="font-weight:bold;text-decoration:underline">{escape(name)}</u>'
+                 for name in stop.coworkers]
+        crew_line = "<br>Working with " + join_names(names)
+    # The table cell's bgcolor preserves the highlight in clients that strip CSS.
+    banner = ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+              'style="table-layout:fixed;border-collapse:separate">'
+              '<tr><td bgcolor="#e5f6ed" style="background-color:#e5f6ed;color:#104c35;'
+              'border:1px solid #86c7a7;border-left:5px solid #17804f;border-radius:7px;'
+              'padding:9px 12px;font-family:Arial,sans-serif;font-size:16px;line-height:23px;'
+              'word-wrap:break-word;overflow-wrap:anywhere">'
+              f'<strong style="font-size:17px">{escape(stop.slot)}</strong>{crew_line}'
+              '</td></tr></table>')
+    return plain, banner
+
+
 def schedule_email(day, name, stops, quick_message=""):
     when = date.fromisoformat(day)
     heading = f"{when:%A, %B} {when.day}, {when.year}"
@@ -221,18 +246,15 @@ def schedule_email(day, name, stops, quick_message=""):
     for stop in stops:
         notes = stop_notes(stop)
         note_text = "Notes: " + "\n".join(notes) if notes else ""
-        team = ""
-        if stop.coworkers:
-            *others, last = stop.coworkers
-            team = " · Working with " + (", ".join(others) + " and " if others else "") + last
-        text.append("\n".join(x for x in (stop.slot + team, stop.customer, stop.address,
+        label, banner = _schedule_heading(stop)
+        text.append("\n".join(x for x in (label, stop.customer, stop.address,
                                           f"Job {stop.number}" if stop.number else "", note_text) if x))
         address = f'<div>{escape(stop.address)}</div>' if stop.address else ''
         number = f'<div style="color:#56616a;font-size:13px">Job {escape(stop.number)}</div>' if stop.number else ''
         instructions = notes_html(notes)
-        sections.append('<tr><td style="padding:12px 2px;border-top:1px solid #d8dfe2">'
-                        f'<strong style="color:#884100">{escape(stop.slot)}</strong>{escape(team)}'
-                        f'<div style="font-size:16px;font-weight:bold">{escape(stop.customer)}</div>'
+        sections.append('<tr><td style="padding:0 2px 18px;word-wrap:break-word;overflow-wrap:anywhere">'
+                        f'{banner}'
+                        f'<div style="padding-top:6px;font-size:16px;font-weight:bold">{escape(stop.customer)}</div>'
                         f'{address}{number}{instructions}</td></tr>')
     if not stops:
         notice = "No assigned stops. Your previous schedule has changed."
@@ -241,7 +263,7 @@ def schedule_email(day, name, stops, quick_message=""):
     html = ('<div style="font-family:Arial,sans-serif;color:#25313a;line-height:1.5;max-width:560px">'
             f'<div style="color:#56616a">Priority Door Systems · {escape(name)}</div>'
             f'<h2 style="font-size:20px;margin:4px 0 12px">{heading}</h2>'
-            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed">'
             + ''.join(sections) + '</table></div>')
     return {"subject": subject, "text": "\n\n".join(text), "html": html}
 

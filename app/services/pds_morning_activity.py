@@ -16,6 +16,11 @@ def activity(db, actor, now):
 def completed(db,start,end):
     """Only count actions supported by a surviving link and a matching history entry."""
     groups={}
+    filings={}
+    targets={'bills': ('bill_id', 'Supplier bill', 'Saved in Payables'),
+             'expenses': ('expense_id', 'Receipt', 'Saved in Expenses'),
+             'statements': ('statement_id', 'Statement', 'Saved for charge matching'),
+             'payments': ('payment_id', 'Payment record', 'Saved in Payments')}
     for (raw,) in db.execute("""SELECT data FROM cases WHERE
             (data LIKE '%"auto_visit"%' OR data LIKE '%"auto_open_work"%' OR data LIKE '%"auto_notice"%' OR data LIKE '%"auto_shipment"%' OR data LIKE '%"auto_filing"%')
             ORDER BY rowid DESC"""):
@@ -23,17 +28,27 @@ def completed(db,start,end):
         if row.get('state') not in ('Approved','Resolved') or row.get('inbox_folder')=='Trash':
             continue
         filing=row.get('auto_filing') or {}
+        identity=None
         if row.get('auto_visit') and row.get('job_number') and row.get('job_id') and row.get('visit_delivery',{}).get('receipt'):
             label='Estimating visit'
         elif row.get('auto_open_work') and row.get('job_id') and row.get('job_number'):
             label='Job in Open Work'
-        elif row.get('auto_shipment'):
+        elif row.get('auto_shipment') and row.get('order_id') and row.get('po_number'):
             label='PO shipment update'
-        elif row.get('auto_notice'):
+        elif row.get('auto_notice') and row.get('order_id') and row.get('po_number'):
             label='Will-call notice' if row['kind']=='Will-call pickup' else 'Order confirmation'
         elif filing and not filing.get('approved_by'):
-            label=({'bills':'Supplier bill','expenses':'Receipt','statements':'Statement'}.get(filing.get('collection'),'Document')
-                   if filing.get('created') else 'Existing record linked')
+            collection=filing.get('collection')
+            if collection not in targets or not filing.get('record'):
+                continue
+            field,noun,description=targets[collection]
+            if row.get(field)!=filing['record'] or type(filing.get('created')) is not bool:
+                continue
+            identity=(collection,filing['record'])
+            label=noun if filing['created'] else ('Payment confirmation matched' if collection=='payments' else 'Existing record linked')
+            if not filing['created']:
+                description=('Matched to an existing payment. No new payment recorded.' if collection=='payments'
+                             else noun+' already on file. No duplicate created.')
         else:
             continue
         evidence = {
@@ -43,7 +58,7 @@ def completed(db,start,end):
             'Order confirmation': ('Order confirmation linked to ',),
             'Will-call notice': ('Will-call pickup linked to ',),
         }
-        prefixes = evidence.get(label, ('Filed accounting record', 'Linked existing accounting record'))
+        prefixes = evidence.get(label, ('Filed accounting record' if filing.get('created') else 'Linked existing accounting record',))
         event = next((h for h in reversed(row.get('history', [])) if h.get('actor') == 'Moses'
                       and h.get('action', '').startswith(prefixes)), {})
         try:
@@ -54,8 +69,17 @@ def completed(db,start,end):
         item = dict(id=row['id'],title=title[:125])
         if label in ('Job in Open Work','Estimating visit'):
             item.update(job_id=row['job_id'], title=f"Job {row['job_number']} · {row.get('customer') or row['subject']}"[:125])
+        if identity:
+            # Consolidate forwards by ledger identity. If created in this window,
+            # show the original filing rather than each later copy of that mail.
+            if identity not in filings or filing['created']:
+                filings[identity]=(label,dict(item,description=description))
+        else:
+            groups.setdefault(label,[]).append(item)
+    for label,item in filings.values():
         groups.setdefault(label,[]).append(item)
-    plurals = {'Job in Open Work': 'Jobs in Open Work', 'Existing record linked': 'Existing records linked'}
+    plurals = {'Job in Open Work': 'Jobs in Open Work', 'Existing record linked': 'Existing records linked',
+               'Payment confirmation matched': 'Payment confirmations matched'}
     return dict(since=start.isoformat(), groups=[
         dict(label=label if len(items)==1 else plurals.get(label, label+'s'), items=items)
         for label, items in groups.items()])

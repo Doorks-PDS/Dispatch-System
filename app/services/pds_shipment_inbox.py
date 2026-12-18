@@ -143,13 +143,16 @@ def find(req, items, row):
             return uncertain
         return Match(number,scope,'waiting')
     remote = direct[0]
-    if remote.get('status')!='On order' or not remote.get('id') or not remote.get('txn'):
+    billing = row.get('kind') == 'Supplier bill'
+    eligible = notices.billable_order(remote) if billing else remote.get('status')=='On order'
+    if not eligible or not remote.get('id') or not remote.get('txn'):
         return uncertain
     if mapped:
         key = mapped[0]
         ref = refs[key]
         matches = [o for o in items if o.get('po_number')==key]
-        if (len(matches)!=1 or not notices.open_order(matches[0])
+        eligible = notices.billable_order if billing else notices.open_order
+        if (len(matches)!=1 or not eligible(matches[0])
                 or ref.get('quickbooks_record_id')!=remote['txn']
                 or notices.reference(ref.get('quickbooks_number'))!=number
                 or ref.get('source_hash')!=numbers.source_hash('supplier_po',matches[0])
@@ -180,6 +183,21 @@ def describe(req, view):
             view['auto_reason']='Moses will check this PO again after Web Connector refreshes purchasing.'
 
 
+def notice_candidate(req, row, match):
+    """Use an alias only to verify evidence, never to replace the stored order identity."""
+    order = match.order
+    candidate = dict(order, po_number=match.number)
+    if match.external:
+        if order.get('status')=='On order':
+            candidate['status']='Ordered'
+        if row.get('mail_trust','').startswith('vendor:') and order.get('vendor_id') and directory.database(req).exists():
+            local = row['mail_trust'].split(':',1)[1]
+            with directory.connection(req) as links:
+                if directory.link_row(links, match.scope, 'suppliers', local)==order['vendor_id']:
+                    candidate['supplier_id']=local
+    return candidate
+
+
 def verified_order(req, db, items, row, match):
     """Run the existing authentication, carrier, ETA, hold and duplicate checks on the alias."""
     from app.services.moses_mail_actions import choose
@@ -188,15 +206,8 @@ def verified_order(req, db, items, row, match):
     if match.status!='linked':
         return None
     order = match.order
-    candidate = dict(order, po_number=match.number)
+    candidate = notice_candidate(req, row, match)
     if match.external:
-        candidate['status']='Ordered'
-        # Verified office forwards or a verified supplier ID for this Desktop vendor.
-        if row.get('mail_trust','').startswith('vendor:') and order.get('vendor_id') and directory.database(req).exists():
-            local = row['mail_trust'].split(':',1)[1]
-            with directory.connection(req) as links:
-                if directory.link_row(links, match.scope, 'suppliers', local)==order['vendor_id']:
-                    candidate['supplier_id']=local
         if db.execute("""SELECT 1 FROM cases WHERE json_extract(data,'$.state')='Approved'
                 AND json_extract(data,'$.order_id')=? AND COALESCE(json_extract(data,'$.tracking'),'')!=''
                 LIMIT 1""",(order['id'],)).fetchone():
@@ -217,8 +228,11 @@ def retry_after_sync(req, scope):
         with center.database(req) as db:
             pending=db.execute("""SELECT source FROM cases WHERE json_extract(data,'$.waiting_company')=?
                 AND json_extract(data,'$.state')='Review' AND json_extract(data,'$.auto_intake')='waiting'
-                AND json_extract(data,'$.kind')='Shipment'""",(scope,)).fetchall()
+                AND json_extract(data,'$.kind') IN ('Shipment','Order confirmation','Will-call pickup','Supplier bill')""",(scope,)).fetchall()
         for (source,) in pending:
-            actions.process(req, source, retry_scope=scope)
+            try:
+                actions.process(req, source, retry_scope=scope)
+            except (HTTPException, OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                log.exception('Could not recheck a deferred PO, continuing the batch')
     except (HTTPException, OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         log.exception('Could not recheck pending shipment links after Desktop refresh')

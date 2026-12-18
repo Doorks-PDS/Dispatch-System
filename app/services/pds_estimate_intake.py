@@ -19,6 +19,7 @@ def trading_name(name):
 
 
 def part_words(text):
+    text = re.sub(r"\block[ -]+sets?\b","lockset",text,flags=re.I)
     skip={"the","and","for","new","furnish","install","replace","damaged","repair","existing",
           "with","door","one","two","three","that","our","this","please","provide","installing"}
     return {w.rstrip("s") for w in re.findall(r"[a-z]{3,}",text.casefold()) if w not in skip}
@@ -73,7 +74,7 @@ def catalog_selections(scope, rows):
         if len(requested)>=2:
             matches = [r for r in parts if requested <= part_words(str(r.get("description") or ""))]
             if matches:
-                qty = re.search(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:new\s+)?(?:overhead|concealed|surface|door|closer|hinge|pivot|operator|lock)",scope)
+                qty = re.search(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:new\s+)?(?:overhead|concealed|surface|door|closer|hinge|pivot|operator|lock|passage|privacy|entry|storeroom)",scope)
                 names = "zero one two three four five six seven eight nine ten".split()
                 count = (int(qty[1]) if qty[1].isdigit() else names.index(qty[1])) if qty else 1
                 result.append({"term":"catalog description","qty":count,"exact":False,
@@ -87,7 +88,8 @@ def review_details(request, card):
     scope = re.sub(r"\b(?:door|concealed|overhead) closure\b", lambda m: m[0][:-7] + "closer", scope, flags=re.I)
     from app.services import pds_proposal_scope
     from app.routers.documents import proposal_from_intake
-    scope = normalize_hardware(proposal_from_intake(scope) or scope).rstrip('.')
+    field = card.get("field_draft")
+    scope = normalize_hardware(scope if field else proposal_from_intake(scope) or scope).rstrip('.')
     plan = pds_proposal_scope.service_plan(scope)
     scope = re.sub(r"^(?:we['’]re|we are)\s+(?:gonna|going to)\s+","",scope,flags=re.I)
     if re.search(r"\bLCN 4040XP\b",scope,re.I):
@@ -107,24 +109,44 @@ def review_details(request, card):
                   for r in possible[:8] if r.get("id")]
     catalog_unavailable = False
     try:
-        parts = catalog_selections(scope, _read_parts_catalog(_parts_path(request))["items"])
+        rows = _read_parts_catalog(_parts_path(request))["items"]
+        parts = catalog_selections(scope, rows)
+        if field and not parts:
+            # A location often follows the hardware description in spoken scope.
+            item = re.split(r"\s+(?:on|at|for) (?:the |our |their )?(?:front|back|side|rear|main|entry|exterior|interior)\b",
+                            scope,1,flags=re.I)[0]
+            if item != scope:
+                parts = catalog_selections(item, rows)
     except HTTPException as exc:
         if exc.status_code != 503:
             raise
         parts = []
         catalog_unavailable = True
+    if field:
+        from app.services.pds_spoken_estimate import rank
+        if card.get("skip_parts") or re.search(r"\b(?:by others|owner[- ]supplied|customer[- ](?:supplied|provided)|labor only)\b",scope,re.I):
+            parts = []
+        rank(request,parts)
+        for group in parts:
+            group["exact"] = group["auto"] = False
+            if len(parts) == 1 and card.get("selected_part") in group["options"]:
+                group.update(options=[card["selected_part"]],auto=True,chosen=True)
     scope = re.sub(r"^(furnish and install) (?:a|one) (?:new )?", r"\1 (1x) ", scope, flags=re.I)
     wording = scope[:1].upper() + scope[1:].rstrip(" .") + "."
     title = re.search(r"\b(?:exit device|overhead concealed (?:door )?closer|surface[- ]mount(?:ed|ing)? (?:door )?closer|door closer|closer)\b",scope,re.I)
     source = {"door_location":pds_proposal_scope.heading(scope),"project":title[0].title() if title else "Proposed door work", "doc_type":"estimate","customer":card["customer"],"address":card.get("address",""),
               "completion_forms":[{"recommendations":wording}],"custom_parts_text":wording}
     try:
-        proposal = pds_proposal_scope.proposal(plan) if plan else _ai_document_description(source) if os.getenv("OPENAI_API_KEY") else ""
+        if field:
+            proposal = pds_proposal_scope.proposal((source["door_location"] or source["project"], wording, None))
+        else:
+            proposal = pds_proposal_scope.proposal(plan) if plan else _ai_document_description(source) if os.getenv("OPENAI_API_KEY") else ""
     except Exception:
         proposal = ""
     if proposal and re.search(r"<[^>]+>|\b(?:mosesson|nosy|moses) send message\b",proposal,re.I):
         proposal = ""
-    return {"proposal":proposal or generate_description_from_data(source), "labor_hours":plan[2] if plan else None,
+    return {"proposal":proposal or generate_description_from_data(source), "labor_hours":card.get("labor_hours") if field else plan[2] if plan else None,
+            "labor_type":card.get("labor_type","tech"),
             "customer_id":exact[0]["id"] if len(exact)==1 else "", "customers":candidates,
             "parts":parts,"catalog_unavailable":catalog_unavailable,"terms":card.get("terms") or (exact[0].get("payment_terms","") if len(exact)==1 else "")}
 
@@ -134,6 +156,17 @@ def summary(card, details):
     if card.get("address"):
         message.append(card["address"])
     message.append(details["proposal"])
+    if card.get("field_draft"):
+        message.append("Office review · Unsaved draft")
+        if card.get("labor_hours"):
+            message.append(f"Labor · {card['labor_hours']:g} hr ({details['labor_type']})")
+        if card.get("check_hours"):
+            message.append("Please confirm the labor hours. I left them blank.")
+        if card.get("check_work"):
+            message.append("Verify before adding to the scope · " + card["check_work"])
+        message.append("Email for review · " + card["email"] if card.get("email") else "Email can wait. Add it here or before sending.")
+        if card.get("selected_part") and not any(g.get("chosen") for g in details["parts"]):
+            message.append("The saved part changed. Choose it again in the editor.")
     if details["customers"] and not details["customer_id"]:
         message.append("Choose the saved customer in the estimate.")
     if details.get("catalog_unavailable"):
@@ -141,6 +174,11 @@ def summary(card, details):
     for group in details["parts"]:
         if not group["options"]:
             message.append(f"Confirm the complete {group['term'].upper()} closer and price in the catalog (qty {group['qty']}).")
+            continue
+        if card.get("field_draft") and not group.get("chosen"):
+            message.append(f"Which catalog part should I use (qty {group['qty']})?" if len(group["options"])>1
+                           else f"Use this catalog part (qty {group['qty']})?")
+            message.extend(f"{i}. {p['code']} · {p['description']}" for i,p in enumerate(group["options"],1))
             continue
         options = ", ".join(p["code"] for p in group["options"])
         message.append(("Catalog match: " if group["exact"] or group.get("auto") else "Review catalog options: ") + options)

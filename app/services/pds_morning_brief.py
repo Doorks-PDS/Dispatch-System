@@ -2,6 +2,7 @@
 
 # A single primary action per open thread. Plural labels double as filter names.
 ACTIONS = {
+    "Flagged messages": "Flagged message",
     "Draft replies": "Draft reply",
     "Deliveries to verify": "Delivery to verify",
     "Estimate approvals": "Estimate approval",
@@ -22,6 +23,26 @@ ACTIONS = {
 }
 
 
+def waiting_for_po(row):
+    """An expected Web Connector refresh is not an office action."""
+    return row.get('state') == 'Review' and row.get('inbox_folder') not in ('Reviewed', 'Trash') and (
+        (row.get('shipment_review') or {}).get('status') == 'waiting' or
+        (not row.get('shipment_review') and row.get('auto_intake') == 'waiting'))
+
+
+def flag_reason(row):
+    if (row.get('state') != 'Review' or row.get('inbox_folder') in ('Reviewed', 'Trash')
+            or row.get('reply_status') in ('draft','needs_review') or waiting_for_po(row)):
+        return ''
+    if row.get('auto_reason'):
+        return str(row['auto_reason'])[:220]
+    if row.get('payment_confirmation'):
+        return 'Verify the payment against the ledger before recording it.'
+    if row.get('kind') in ('Financial statement','Supplier bill','Expense receipt') and row.get('warnings'):
+        return 'Check the source document before filing.'
+    return ''
+
+
 def group(row):
     if row.get("inbox_folder") in ("Reviewed", "Trash") or row.get("state") in ("Denied", "Trash"):
         return ""
@@ -32,8 +53,10 @@ def group(row):
         return "Draft replies"
     if status == "needs_review":
         return "Deliveries to verify"
-    if (row.get('shipment_review') or {}).get('status')=='waiting':
+    if waiting_for_po(row):
         return ''
+    if flag_reason(row):
+        return 'Flagged messages'
     kind = (row.get("routing_pending") and row.get("suggested_kind")) or row["kind"]
     work = kind in ("Service request", "Estimate request")
     if row["state"] != "Review":
@@ -83,13 +106,17 @@ def summarize(rows):
     for row in rows:
         key = row.get("thread_key") or row["id"]
         action = group(row)
-        if not action:
+        if not action or row["id"] in assignments:
             continue
         personal = action in ("Draft replies", "Deliveries to verify")
-        if key in seen and not personal:
+        # Several invoices from the same thread can each need a decision.
+        # A newer conversation reply must never hide an older held document.
+        flagged = action == 'Flagged messages'
+        if key in seen and not personal and not flagged:
             continue
-        seen.add(key)
-        if row.get("routing_pending") and row["state"] == "Review":
+        if not flagged:
+            seen.add(key)
+        if not flagged and row.get("routing_pending") and row["state"] == "Review":
             pending += 1
         assignments[row["id"]] = action
         counts[action] = counts.get(action, 0) + 1

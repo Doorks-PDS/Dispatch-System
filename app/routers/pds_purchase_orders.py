@@ -396,12 +396,14 @@ def list_orders(request: Request, payables: bool=False):
             if intake_db.is_file():
                 from app.routers.pds_moses_center import database
                 by_id={o['id']:o for o in items}
+                # Keep notices filed before a native order was reconciled to a Doorks PO.
+                by_id.update({o['desktop_order']['id']:o for o in items if o.get('desktop_order')})
                 with database(request) as db:
                     for case, in db.execute("SELECT data FROM cases WHERE json_extract(data,'$.order_id') IS NOT NULL AND json_extract(data,'$.state')='Approved' ORDER BY rowid DESC"):
                         entry=json.loads(case)
                         order=by_id.get(entry['order_id'])
-                        if order is not None:
-                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','tracking','carrier','created','packing_slip_id','job_number')})
+                        if order is not None and entry.get('inbox_folder')!='Trash':
+                            order.setdefault('shipping_updates',[]).append({k:entry.get(k,'') for k in ('subject','kind','tracking','carrier','created','packing_slip_id','job_number','auto_notice')})
         elif can_view_prices(request):
             from app.services.pds_native_purchase_orders import payable_orders
             items=payable_orders(request,items,include_external=False)

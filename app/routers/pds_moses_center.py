@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.services import pds_center_intake as intake_reading, pds_ready_work, pds_billing_replies, pds_shipment_inbox
-from app.services import pds_reply_drafts, pds_visit_watch
+from app.services import pds_payment_evidence, pds_reply_drafts, pds_visit_watch
 from app.services import pds_vendor_onboarding, pds_bill_reading, pds_inquiry_jobs, pds_work_order_review
 from app.services import pds_center_access as access
 from app.routers.pds_office_reports import PinInput
@@ -418,7 +418,8 @@ def classify(data,extracted,files=()):
     from app.services.statement_review import portal
     statement_title=re.sub(r'[_-]+',' ',data.subject+' '+' '.join(files))
     activity_export = any(str(f).lower().endswith(('.xlsx','.csv','.tsv','.ods')) for f in files) and bool(
-        re.search(r'appears on your statement as|card member.{0,100}account #',extracted,re.I))
+        re.search(r'appears on your statement as|card member.{0,100}account #|'
+                  r'^(?=[^\r\n]*\bdate\b)(?=[^\r\n]*\b(?:description|merchant)\b)(?=[^\r\n]*\bdebit\b)(?=[^\r\n]*\bcredit\b)',extracted,re.I|re.M))
     statement_notice = bool(re.search(r'\bmonthly statement notification\b',data.subject,re.I)
                             and re.search(r'\byour monthly statement\b.{0,200}\b(?:is|is now) available\b',' '.join(newest.split()),re.I))
     if statement_notice or activity_export or portal(source.get('original_sender') or data.sender,data.subject,clean) or (files and re.search(r'\b(?:(?:credit )?card|bank|auto loan|monthly|billing|account|honda|amex|american express) statement\b',statement_title,re.I)):
@@ -896,6 +897,21 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         forwarded,_,_=reading.forward(data.subject,data.body,data.sender)
         if forwarded and not forwarded['original_sender'] and len(embedded)==1:
             content=data.model_copy(update={'body':data.body+'\n-----Forwarded message-----\n'+embedded[0]})
+        if auto_route and pds_payment_evidence.example(data.subject,data.body,data.sender):
+            # Keep the original for learning without publishing a matching PO or job to other workflows.
+            fields=classify(data.model_copy(update={'subject':'Reply example','body':'','sender':''}),'')
+            fields.update(forwarded)
+            row=dict(id=case_id,intake_read_version=2,**data.model_dump(),**fields,files=attachments,warnings=list(warnings),
+                     state='Review',version=1,created=now(),history=[],job_id='',reply_id='')
+            row.update(mail or {})
+            row.setdefault('channel','Email')
+            row.update(thread_key=case_id,reply_example=True,kind='Question',lane='Reception',sender_rule=False,
+                       acceptance=False,pickup_pending=False,suggested_work='',routing_pending=False,
+                       auto_reason='Reply example only. No reply, job or accounting entry was created.')
+            row.pop('auto_intake',None)
+            row['history'].append(dict(at=now(),actor='Moses',action='Received reply example'))
+            db.execute('INSERT INTO cases VALUES(?,?,?)',(case_id,source,json.dumps(row)))
+            return case_id
         fields=classify(content,'\n'.join(text),[name for name,_ in files])
         # An attachment cover note or a bare email subject is not the requested repair.
         if fields['kind'] in ('Service request','Estimate request','Customer purchase order') and not any(t.strip() for t in text):
@@ -949,6 +965,8 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         if row.get('mail_trust') and not row.get('pickup_pending') and (row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill') or
                 row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
             row.update(auto_intake='pending',evidence_only=True)
+        if auto_route:
+            pds_payment_evidence.route(row,'\n'.join(text))
         if row['kind'] in ('Service request','Customer purchase order'):
             from app.services.pds_dispatch_scope import concise_scope
             row['scope']=concise_scope(row.get('scope',''))
@@ -1122,6 +1140,8 @@ def receive(req,event):
     if not mail['moses_cc']:
         mail['mail_trust']=moses_mail_actions.trust(req,email)
     case_id=store(req,item,ident,files,warnings,auto_route=True,mail=mail)
+    if pds_payment_evidence.example(item.subject,item.body,item.sender):
+        return {'tracked':True,'id':case_id}
     try:
         pds_visit_watch.consume(req,ident,email,''.join(parser.parts).strip() if email.get('html') else None)
     except Exception:
@@ -1479,11 +1499,15 @@ def prepare_existing_inquiries(db,req=None):
 
 def review_brief(req,rows):
     """Attach private reply state to response copies, never to stored cases."""
-    from app.services.pds_morning_brief import summarize
+    from app.services.pds_morning_brief import summarize, flag_reason, waiting_for_po
     for row in rows:
         summary = case_reply_summary(req,row)
         row['reply_status'] = summary['status'] if summary else ''
         row['my_reply'] = summary if str(row.get('reply_owner'))==str(req.state.auth_user['id']) else None
+        if reason := flag_reason(row):
+            row['review_flag'] = reason
+        if waiting_for_po(row):
+            row['waiting_for_po'] = True
     return summarize(rows)
 
 
@@ -1707,10 +1731,15 @@ def suggested_reply(row, req=None):
         department = "estimate"
     elif kind in {"Invoice correspondence", "Supplier bill"}:
         department = "invoice"
+    if req and kind in ('Schedule inquiry','Job status inquiry','Service request','Question','Estimate request') and getattr(req.app.state,'data_dir',None):
+        from app.services import pds_reply_style
+        with database(req) as db:
+            message=pds_reply_style.apply(message,pds_reply_style.summary(db))
     return signed_text(message + '\n\nMoses\nPriority Door Systems', department)
 
 
 def _morning_queues(req,db):
+    from app.services.pds_morning_brief import waiting_for_po
     queues={name:0 for name in ('Inquiries','Reception','Accounting','Parts & shipping','Spam')}
     details={}
     tickets=[]
@@ -1724,7 +1753,7 @@ def _morning_queues(req,db):
         if row['state']=='Review' and (row['kind']=='Shipment' or row.get('pickup_pending')) and not row.get('order_id'):
             pds_shipment_inbox.describe(req,row)
         rows.append(row)
-        if row['state']=='Review' and (row.get('shipment_review') or {}).get('status')!='waiting':
+        if row['state']=='Review' and not waiting_for_po(row):
             lane='Inquiries' if row.get('routing_pending') else destination(row['kind'])
             queues[lane]=queues.get(lane,0)+1
             if len(tickets)<3 and lane!='Spam':
@@ -1741,8 +1770,12 @@ def _morning_queues(req,db):
             if action and action not in ('Draft replies','Deliveries to verify'):
                 ready.setdefault(action, []).append(draft)
     waiting = [dict(id=row['id'], title=row['subject'][:125],
-                    description=row['shipment_review'].get('summary','Waiting for Web Connector'))
-               for row in rows if (row.get('shipment_review') or {}).get('status')=='waiting']
+                    description=(row.get('shipment_review') or {}).get('summary') or row.get('auto_reason') or 'Waiting for Web Connector')
+               for row in rows if row.get('waiting_for_po')]
+    flags = [dict(id=row['id'], title=row['subject'][:125] or row['kind'], description=row['review_flag'])
+             for row in rows if assignments.get(row['id']) == 'Flagged messages']
+    if flags:
+        ready['Flagged messages'] = flags
     return {'show':True,'inquiries':queues['Inquiries'],'awaiting_review':sum(queues.values())-queues['Inquiries'],
             **({'review_brief':brief} if rows else {}), **({'ready_work':ready} if ready else {}),
             **({'waiting_for_sync':waiting} if waiting else {}),
@@ -2912,3 +2945,11 @@ def approve_statement(req:Request,ident:str,file_id:str,payload:StatementApprova
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
         db.execute('DELETE FROM statement_previews WHERE case_id=?',(ident,))
         return dict(record=record,created=created)
+
+
+@router.get('/reply-style')
+def office_reply_style(req:Request):
+    admin(req)
+    from app.services import pds_reply_style
+    with database(req) as db:
+        return pds_reply_style.summary(db)

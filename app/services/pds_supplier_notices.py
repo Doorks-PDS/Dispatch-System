@@ -33,13 +33,24 @@ def open_order(order):
             and not order.get('deleted_at') and str(order.get('received_status','')).lower() not in ('received','complete'))
 
 
+def billable_order(order):
+    # Bills often arrive after receipt. A draft, cancelled or manually closed PO cannot authorize filing.
+    return bool(order.get('id') and not order.get('deleted_at') and
+                str(order.get('status') or '').casefold() in ('ordered','submitted','sent','shipped',
+                    'on order','partially received','received','fully received'))
+
+
 def match(items,row,text):
     refs=set(PO.findall(text))
     if len(refs)!=1 or row.get('warnings') or HOLD.search(text) or '?' in row['subject']:return
     if row.get('po_number') and reference(row['po_number']) not in refs:return
     found=[o for o in items if reference(o.get('po_number')) in refs]
-    if len(found)!=1 or not permitted(row,found[0]) or not open_order(found[0]):return
+    eligible=billable_order if row['kind']=='Supplier bill' else open_order
+    if len(found)!=1 or not permitted(row,found[0]) or not eligible(found[0]):return
     if row['kind'] in ACK:
+        labels={name.strip().casefold() for name in re.findall(r'(?im)^[ \t]*(?:supplier|vendor|sold by)[ \t]*:[ \t]*([^\r\n]+)',text)}
+        if labels and labels!={str(found[0].get('vendor') or found[0].get('supplier') or '').strip().casefold()}:
+            return
         latest=re.split(r'(?im)^\s*(?:From:|On .+ wrote:|-----Original Message-----)',row['body'])[0]
         if row['mail_trust']=='office' and re.search(r'(?i)^fw(?:d)?:',row['subject']):
             latest=text

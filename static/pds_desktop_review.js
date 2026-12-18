@@ -59,6 +59,7 @@ window.PdsDesktopReview = (() => {
     const summary=node('small');summary.setAttribute('role','status');
     const source=node('select','','input'),billList=node('div'),sync=node('small');
     source.setAttribute('aria-label','Bill source');
+    source.add(new Option('Combined supplier bills','combined'));
     source.add(new Option('Doorks supplier bills','local'));source.add(new Option('QuickBooks supplier bills','qb'));
     const orderSource=node('select','','input');orderSource.setAttribute('aria-label','Order source');
     for(const [value,label] of [['','All purchase orders'],['qb','QuickBooks purchase orders'],['local','Doorks purchase orders']])orderSource.add(new Option(label,value));
@@ -70,11 +71,12 @@ window.PdsDesktopReview = (() => {
     for(const text of ['All statuses','Unpaid','Partially paid','Paid','Balance unavailable','Voided'])status.add(new Option(text,text));
     field('Bill status',status);
     summary.classList.add('pds-po-count');search.parentElement.after(filters,billList,summary);
-    let qbBills=[],company='',synced='',error='',userSelectedSource=false;
-    fetchJSON('/accounting-ledger/pds/desktop-supplier-bills').then(data=>{
+    let qbBills=[],company='',synced='',error='',combined=null;
+    const reloadBills=()=>fetchJSON('/accounting-ledger/pds/desktop-supplier-bills').then(data=>{
       qbBills=data.items;synced=data.synced;company=data.scope;
-      if(synced&&!userSelectedSource)source.value='qb';
-    }).catch(e=>{error=e.message;}).finally(()=>{if(source.isConnected)refresh();});
+      combined=data.combined||null;error='';
+    }).catch(e=>{combined=null;error=e.message;}).finally(()=>{if(source.isConnected)refresh();});
+    reloadBills();
     const inspect=b=>window.PDSOfficePanels('QuickBooks supplier bill '+(b.bill_number||''),box=>{
       box.append(node('p',[b.supplier,b.bill_date,b.due_date&&'Due '+b.due_date].filter(Boolean).join(' · ')),
         node('p',[b.payment_status,'Bill '+money(b.amount),b.balance!=null&&'Balance '+money(b.balance)].filter(Boolean).join(' · ')));
@@ -92,7 +94,7 @@ window.PdsDesktopReview = (() => {
             button.disabled=true;
             try{
               const result=await fetchJSON('/accounting-ledger/pds/desktop-supplier-bills/link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope:company,local_id:candidate.id,txn:b.txn})});
-              b.local_id=result.local_id;message.textContent='Linked Doorks bill '+candidate.bill_number;button.hidden=true;refresh();
+              b.local_id=result.local_id;message.textContent='Linked Doorks bill '+candidate.bill_number;button.hidden=true;await reloadBills();
             }catch(error){message.textContent=error.message;button.disabled=false;}
           });
           box.append(button,message);
@@ -117,21 +119,55 @@ window.PdsDesktopReview = (() => {
       const filtered=list.filter(o=>includes(orderDate(o))&&sourceMatches(o));
       const sum=(list,key)=>list.reduce((n,r)=>n+Math.round(100*Number(key(r)||0)),0)/100;
       const total=o=>o.desktop_order?.total??o.total??o.amount;
-      const qb=source.value==='qb',available=qb?Boolean(synced):!billError;
+      const qb=source.value==='qb',both=source.value==='combined';
+      const available=both?!!combined:qb?Boolean(synced):!billError;
       const remoteByLocal=new Map(qbBills.filter(b=>b.local_id).map(b=>[b.local_id,b]));
-      const periodBills=(qb?qbBills:bills.map(b=>{
+      const periodBills=(both?(combined?.items||[]).map(b=>({...b,desktopBill:b.desktop_bill})):qb?qbBills:bills.map(b=>{
         const remote=remoteByLocal.get(b.id);
         return remote&&b.status!=='Voided'?{...b,balance:remote.balance,payment_status:remote.payment_status,desktopBill:remote}:b;
       })).filter(b=>includes(b.bill_date)&&(status.value==='All statuses'||b.payment_status===status.value));
-      sync.textContent=qb?(error|| (synced?'QuickBooks balances as of '+new Date(synced).toLocaleString():'Awaiting first complete QuickBooks bill sync.')):'';
+      sync.textContent=qb||both?(error||(synced?'QuickBooks balances as of '+new Date(synced).toLocaleString():
+        (both&&available?'Doorks bills only · ':'')+'Awaiting first complete QuickBooks bill sync.')):'';
       billList.replaceChildren();
       {
         const disclosure=node('details'),needle=search.value.trim().toLowerCase();
         const visible=periodBills.filter(b=>[b.supplier,b.bill_number,b.payment_status].join(' ').toLowerCase().includes(needle));
-        disclosure.append(node('summary',(qb?'QuickBooks bills (':'Doorks bills (')+visible.length+')'));disclosure.open=Boolean(needle);
-        if(qb){sync.className='pds-bill-asof';disclosure.firstChild.append(' ',sync);}
-        for(const b of visible)disclosure.append(action([b.supplier,b.bill_number,b.payment_status,b.balance!=null&&money(b.balance),b.desktopBill&&'QuickBooks balance'].filter(Boolean).join(' · '),()=>qb||b.desktopBill?inspect(b.desktopBill||b):openBill(b)));
+        disclosure.append(node('summary',(both?'Combined bills (':qb?'QuickBooks bills (':'Doorks bills (')+visible.length+')'));disclosure.open=Boolean(needle);
+        if(qb||both){sync.className='pds-bill-asof';disclosure.firstChild.append(' ',sync);}
+        for(const b of visible)disclosure.append(action([b.supplier,b.bill_number,b.payment_status,b.balance!=null&&money(b.balance),both?({doorks:'Doorks',quickbooks:'QuickBooks',both:'Doorks + QuickBooks'})[b.source]:b.desktopBill&&'QuickBooks balance'].filter(Boolean).join(' · '),()=>qb||b.desktopBill?inspect(b.desktopBill||b):openBill(b)));
         billList.append(disclosure);
+        if(both&&available){
+          const issues=combined.review.filter(r=>!r.bill_date||includes(r.bill_date));
+          if(issues.length){
+            const review=node('details');
+            review.append(node('summary','⚑ Review '+issues.length+' bill matches excluded from totals'));
+            for(const issue of issues){
+              const row=node('div','', 'card');
+              row.append(node('strong',[issue.supplier,issue.bill_number].filter(Boolean).join(' · ')),node('p',issue.reason));
+              for(const b of bills.filter(r=>issue.local_ids.includes(r.id)))
+                row.append(action('Doorks · '+b.bill_date+' · '+money(b.amount),()=>openBill(b)));
+              for(const b of qbBills.filter(r=>issue.txns.includes(r.txn)))
+                row.append(action('QuickBooks · '+b.bill_date+' · '+money(b.amount),()=>inspect(b)));
+              review.append(row);
+            }
+            billList.append(review);
+          }
+        }
+      }
+      const notices=filtered.filter(o=>o.shipping_updates?.some(u=>u.auto_notice));
+      if(notices.length){
+        const list=node('details');
+        list.append(node('summary','Supplier confirmations ('+notices.length+')'));
+        for(const o of notices){
+          const notice=o.shipping_updates.find(u=>u.auto_notice);
+          const title=[o.po_number,o.vendor||o.supplier,notice.kind].filter(Boolean).join(' · ');
+          list.append(action(title,()=>window.PDSOfficePanels(title,box=>{
+            showOrder(box,o);
+            if(!o.desktop_order)for(const item of o.shipping_updates.filter(u=>u.auto_notice))
+              box.append(node('p',[item.created?.slice(0,10),item.kind,item.subject].filter(Boolean).join(' · ')));
+          })));
+        }
+        billList.append(list);
       }
       const billRows=periodBills.filter(b=>includes(b.bill_date)&&['Unpaid','Partially paid'].includes(b.payment_status));
       const all=orders.filter(o=>includes(orderDate(o))&&sourceMatches(o));
@@ -153,7 +189,7 @@ window.PdsDesktopReview = (() => {
       summary.textContent=filtered.length+' '+(filtered.length===1?'order':'orders')+' · '+money(sum(filtered,total));
       return filtered;
     }
-    source.onchange=()=>{userSelectedSource=true;refresh();};
+    source.onchange=refresh;
     status.onchange=orderSource.onchange=month.onchange=year.onchange=from.onchange=to.onchange=refresh;
     return filter;
   }

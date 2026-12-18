@@ -21,7 +21,7 @@ def check(base,chrome,_):
             assert api.post(base+path,data=data).ok
         page=context.new_page();page.set_default_timeout(8000);page.goto(base+'/ui')
         page.locator('#sdcOfficeNav').get_by_role('button',name='Atlas Center',exact=True).click()
-        page.get_by_role('button',name='Your monthly statement is ready',exact=False).click()
+        page.locator('button.atlas-mail-ticket').filter(has_text='Your monthly statement is ready').click()
         ticket=page.get_by_role('dialog',name='Atlas ticket')
         link=ticket.get_by_role('link',name='Open American Express')
         expect(link).to_have_attribute('target','_blank')

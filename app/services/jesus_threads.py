@@ -105,6 +105,7 @@ def respond(request,payload,run):
                 context[-1]["content"]+="\nUser-entered form data: "+json.dumps(dict(zip(form["fields"],form["values"])),ensure_ascii=False)[:3000]
         request.state.jesus_thread = key
         last = data["turns"][-1] if data["turns"] else {}
+        request.state.sdc_quote = data.get("sdc_quote",{})
         request.state.atlas_finance_active = bool(last.get("atlas_finance_active"))
         request.state.atlas_mail_context = data.get("atlas_mail_context",{})
         request.state.atlas_mail_links = last.get("atlas_mail_links", [])
@@ -132,6 +133,10 @@ def respond(request,payload,run):
                 data["turns"][-1][key]=result[key]
         if result.get("atlas_finance_active"):
             data["turns"][-1]["atlas_finance_active"]=True
+        if "sdc_quote" in result:
+            data["sdc_quote"] = result.pop("sdc_quote")
+        elif data.get("sdc_quote"):
+            data["sdc_quote"]["paused"] = True
         if "atlas_mail_context" in result:
             data["atlas_mail_context"] = result["atlas_mail_context"]
         elif data.get("atlas_mail_context"):

@@ -118,7 +118,94 @@
     const a=document.createElement('a'); const url=URL.createObjectURL(blob);
     a.href=url; a.download='PDS_accounting_'+period+'.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  async function render(host, receipts, fetchJSON, inPeriod, period) {
+  function periodRange(p) {
+    if(p.mode==='year')return [p.year+'-01-01',p.year+'-12-31'];
+    if(p.mode==='month'){
+      const [year,month]=p.month.split('-').map(Number);
+      return [p.month+'-01',p.month+'-'+new Date(year,month,0).getDate()];
+    }
+    return p.mode==='custom'?[p.start||'',p.end||'']:['',''];
+  }
+  async function activity(parent,fetchJSON,period,unlock,report) {
+    const [start,end]=periodRange(window.__doorksAcctPeriod||{mode:'all'});
+    const box=element('section','');parent.prepend(box);
+    const get=payroll=>fetchJSON('/accounting/reports/period-activity?'+new URLSearchParams({start,end,payroll}));
+    const names={received:'Payments received',sent:'Payments sent',purchases:'Recorded purchases'};
+    function show(data){
+      if(!parent.isConnected)return;
+      box.replaceChildren();
+      const bar=element('div','',box);bar.className='pds-report-heading';
+      element('h3','Money in and out',bar);
+      const button=(host,label,fn)=>{
+        const b=element('button',label,host);b.type='button';b.className='btn';b.onclick=fn;return b;
+      };
+      const amounts=rows=>rows.reduce((sum,e)=>sum+e.amount,0);
+      const choose=k=>data.entries.filter(e=>e.metric===k);
+      const grid=element('div','',box);grid.className='pds-report-grid';
+      function detail(label,rows) {
+        window.PDSOfficePanels(label,panel=>{
+          if(!rows.length)element('p','No entries for this period.',panel);
+          for(const e of rows){
+            const item=element('article','',panel);item.className='pds-breakdown-ticket';
+            element('strong',[e.party,e.reference].filter(Boolean).join(' · ')||e.category,item);
+            element('p',[e.date,e.category,e.employee,e.job,e.reason].filter(Boolean).join(' · '),item);
+            if(e.amount!=null)element('strong',money(e.amount),item);
+          }
+        });
+      }
+      function tile(host,title,amount,rows) {
+        const b=button(host,'',()=>detail(title,rows));b.classList.add('pds-report-tile');
+        element('small',title,b);element('strong',money(amount),b);
+      }
+      const income=choose('received'),out=choose('sent'),cost=choose('purchases');
+      tile(grid,names.received,amounts(income),income);
+      tile(grid,names.sent,amounts(out),out);
+      tile(grid,'Net recorded payments',amounts(income)-amounts(out),[...income,...out.map(r=>({...r,amount:-r.amount}))]);
+      element('p','By payment date. Includes manual entries and payments on linked QuickBooks invoices. Only recorded payouts reduce this figure.',box).className='hint';
+      if(!data.connected || !data.synced)element('p','⚑ '+(!data.connected?'Desktop is disconnected.':'Desktop bills have not synced.')+' Totals may be incomplete.',box);
+      const costs=element('div','',box);costs.className='pds-report-grid';
+      tile(costs,names.purchases,amounts(cost),cost);
+      const pay=data.payroll;
+      if(pay){
+        tile(costs,'Estimated gross payroll',pay.amount,pay.breakdown);
+        tile(costs,'Purchases + gross payroll',amounts(cost)+pay.amount,[...cost,...pay.breakdown]);
+        element('p','Work dates through '+pay.through+' · '+pay.pending+' pending cards · '+pay.unpriced+' days missing wages · '+pay.review+' cards to review. Includes entered salary and pending hours. Employer taxes and benefits require separate records.',box).className='hint';
+      }else if(start){
+        button(costs,'Include payroll',async e=>{
+          const b=e.currentTarget;b.disabled=true;
+          try{if(await unlock('Payroll',true)&&box.isConnected)show(await get(true));}
+          catch(err){element('p',err.message,box);}
+          finally{b.disabled=false;}
+        });
+      }else element('small','Choose a start date to include payroll.',costs);
+      element('p','By purchase date. Includes supplier bills, authorized receipts and business card charges once matched. Orders, transfers and personal charges are excluded. Review flagged items before relying on totals.',box).className='hint';
+      for(const [key,title] of [['category','Purchases by category'],['employee','Purchases by employee'],['date','Monthly activity']]){
+        const group=element('details','',box);element('summary',title,group);
+        const wrap=element('div','',group);wrap.className='pds-report-grid';
+        const sets=new Map();
+        for(const e of key==='date'?data.entries:cost){
+          const name=key==='date'?e.date.slice(0,7)+' · '+names[e.metric]:e[key]||'Unassigned';
+          if(!sets.has(name))sets.set(name,[]);
+          sets.get(name).push(e);
+        }
+        for(const name of [...sets.keys()].sort())tile(wrap,name,amounts(sets.get(name)),sets.get(name));
+        if(!sets.size)element('p','No activity for this period.',wrap);
+      }
+      if(data.flags.length)button(box,'⚑ Review activity ('+data.flags.length+')',()=>detail('Review activity',data.flags));
+      button(bar,'Export activity CSV',()=>{
+        const rows=[['Activity','Date','Name','Reference','Category','Employee','Job','Amount USD','Review']];
+        for(const e of [...data.entries,...(pay?.breakdown||[]),...data.flags,...report.entries.filter(r=>r.metric==='tax')]){
+          rows.push([e.reason?'Review':names[e.metric]||(e.metric==='tax'?'Sales tax billed':'Estimated gross payroll'),e.date,e.party,e.reference,e.category,e.employee,e.job,e.amount==null?'':(e.amount/100).toFixed(2),e.reason]);
+        }
+        const quote=v=>{let s=String(v??'');if(/^\s*[=+@-]/.test(s)&&!/^-[0-9]+\.\d\d$/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};
+        const url=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(row=>row.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+        const a=document.createElement('a');a.href=url;a.download='PDS_activity_'+period+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1200);
+      });
+    }
+    try{show(await get(false));}
+    catch(e){element('p','Combined activity unavailable. '+e.message,box);}
+  }
+  async function render(host, receipts, fetchJSON, inPeriod, period, unlock) {
     const endpoints = {invoices:'/accounting/reports/invoices', bills:'/accounting-ledger/pds/bills',
       payments:'/accounting-ledger/pds/payments', receivables:'/accounting/receivables', desktop:'/accounting/reports/linked-invoices'};
     const sources = {receipts,desktop:null}, missing = [];
@@ -179,10 +266,11 @@
       const grid=element('div','',details);grid.className='pds-report-grid';
       showMetrics(keys,grid);
     }
+    if(unlock)await activity(area,fetchJSON,period,unlock,report);
     const issued=section('Invoices issued this period',['sales','tax'],'Based on verified invoices emailed through Doorks, by invoice date.');
     breakdown(issued,'Taxable and nontaxable sales',['taxable','nontaxable']);
-    section('Payments this period',['qb_incoming','incoming','outgoing'],'QuickBooks and manual registers can include the same payment.');
-    section('Purchases this period',['expenses','bills'],'Receipts show authorized spending. Bills are grouped by bill date.');
+    section('Payment registers',['qb_incoming','incoming','outgoing'],'QuickBooks and manual registers can include the same payment.');
+    section('Source registers',['expenses','bills'],'These individual registers can overlap. Use Recorded purchases for the combined amount.');
     section('Latest outstanding balances',['qb_ar','ar','ap'],'Balances use the latest saved records across all dates.');
     breakdown(area,'Tax comparison for QuickBooks-linked invoices',['qb_tax']);
     if (report.review.length) {

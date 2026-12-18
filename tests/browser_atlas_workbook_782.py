@@ -25,7 +25,7 @@ def check(base,chrome,_):
         page.goto(base+'/ui')
         page.get_by_role('button',name='Atlas Center',exact=True).click()
         page.get_by_role('button',name='Filed by Atlas').click()
-        page.get_by_role('button',name='Your monthly statement is ready',exact=False).click()
+        page.locator('button.atlas-mail-ticket').filter(has_text='Your monthly statement is ready').click()
         page.get_by_role('button',name='Review statement charges').click()
         report=page.get_by_role('dialog',name='Statement charges')
         expect(report).to_contain_text('3 rows read')

@@ -290,3 +290,13 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
 .moses-intake .moses-visit-watch p {line-height:1.45;margin:.55rem 0}
 .moses-intake .moses-visit-watch input[type=checkbox] {width:auto;margin-right:.45rem}
 .moses-intake .moses-visit-watch .moses-field-group {display:grid;gap:.5rem;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));min-width:0}
+/* Give accounting exceptions one distinct, accessible path to the source email. */
+.moses-intake[data-moses-inbox] .moses-queue-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.moses-intake[data-moses-inbox] .moses-queue-tile[data-queue="Flagged"]{--queue-ink:#853713;--queue-wash:#fff3dc}
+.moses-intake .moses-ticket-tags .moses-flag-tag,.moses-intake .moses-flag-note{color:#7d3514;background:#fff2dc;border-radius:7px;padding:.26rem .55rem;font-weight:650;line-height:1.4;overflow-wrap:anywhere}
+.moses-intake .moses-flag-note{padding:.65rem .8rem;border-left:3px solid #be541d}
+#pdsMorningReview .morning-flagged summary{background:#fff4e4;border-color:#e9bd8d;color:#783610}
+#pdsMorningReview .morning-flagged .morning-count{background:#ffe0b2;color:#733010}
+#pdsMorningReview .morning-flag{font-size:1.15rem}
+#pdsMorningReview .morning-caption{line-height:1.38;padding:0 .25rem .2rem}
+@media(max-width:420px){.moses-intake[data-moses-inbox] .moses-queue-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}

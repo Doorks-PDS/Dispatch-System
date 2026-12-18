@@ -7,9 +7,9 @@ MONEY = r'([\d,]+\.\d{2})(?!\d)'
 CATEGORIES = (
     ('Vehicle Maintenance', r'\b(?:auto(?:motive)? (?:repair|parts|service|care)|fleet (?:maintenance|service)|oil change|tires?|wheel alignment|pep boys)\b'),
     ('Business & Licensing Fees', r'\b(?:certification|recertification|training course|exam fee|license renewal|continuing education|course registration)\b'),
-    ('Fuel', r'\b(?:gasoline|diesel fuel|fuel purchase|fuel station)\b'),
+    ('Fuel', r'\b(?:gasoline|diesel fuel|unleaded|fuel (?:purchase|station|receipt)|gas (?:station|receipt)|diesel #?2)\b'),
     ('Office Supplies', r'\boffice supplies|stationery|printer toner\b'),
-    ('Travel', r'\b(?:hotel folio|airfare|lodging|parking fee)\b'),
+    ('Travel', r'\b(?:hotel folio|airfare|lodging|parking (?:fee|receipt)|toll (?:road|charge|receipt))\b'),
     ('Tools & Equipment', r'\b(?:hand tools|power tools|tool purchase)\b'),
 )
 PAID = r'\b(?:amount paid|paid in full|payment received|payment successful|charged to|total paid|cash tendered|paid (?:by|with))\b'

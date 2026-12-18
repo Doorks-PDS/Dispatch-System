@@ -135,7 +135,10 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
                 kind='Statement'
             if kind!='Payment notice' and any(n.lower().endswith('.csv') and re.search(rb'(?i)appears on your statement as|card member[^\r\n]{0,100}account #',b[:2000]) for n,b in attachments):
                 kind='Statement'
-            if automatic and kind!='Payment notice':
+            from app.services.pds_payment_evidence import example
+            if example(item.subject,item.body,item.sender):
+                fields.update(reply_example=True,auto_reason='Reply example only. No accounting entry was created.')
+            elif automatic and kind!='Payment notice':
                 fields["auto_intake"]="pending"
                 if automatic == "direct":fields["direct_delivery"]=True
             ident = uuid4().hex
