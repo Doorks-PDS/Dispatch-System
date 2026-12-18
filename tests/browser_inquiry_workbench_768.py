@@ -27,20 +27,20 @@ def check(base,chrome,_):
             page.goto(base+'/ui')
             page.locator('#navReceptionist').click()
         inbox()
-        page.get_by_role('button',name='Route & review estimate',exact=True).click()
+        page.get_by_role('button',name='Draft estimate',exact=True).click()
         expect(page.locator('#doc_work')).to_have_value(re.compile('Proposal Includes -.*rear exit sweep',re.S|re.I))
         assert page.locator('#doc_work').is_editable()
         inbox()
-        page.get_by_role('button',name='Route & review supplier bill',exact=True).click()
+        page.get_by_role('button',name='Review bill & PO',exact=True).click()
         bill=page.locator('.drawer').filter(has=page.get_by_role('button',name='Approve and record bill'))
         expect(bill.get_by_label('Supplier invoice #',exact=True)).to_have_value('A-123')
         expect(bill.get_by_label('Bill total',exact=True)).to_have_value('124.50')
         inbox()
-        page.get_by_role('button',name='Route & review pickup & PO').click()
+        page.get_by_role('button',name='Review pickup & PO').click()
         expect(page.locator('.drawer-title').filter(has_text='Review will-call pickup')).to_be_visible()
         expect(page.get_by_role('button',name='Approve PO link',exact=True)).to_be_visible()
         inbox()
-        page.get_by_role('button',name='Route & review customer PO').click()
+        page.get_by_role('button',name='Review customer PO').click()
         expect(page.get_by_text(re.compile('No matching jobs'))).to_be_visible()
         expect(page.get_by_role('button',name='Approve PO link',exact=True)).to_be_disabled()
         rows=api.get(base+'/pds-moses-center/cases').json()['items']
@@ -106,7 +106,7 @@ def check(base,chrome,_):
         assert api.post(base+'/pds-moses-center/cases',data=dict(sender='vendor@example.test',subject='Supplier invoice copy',
             body='Supplier invoice # A-123\nPO # PO-00321\nInvoice total: $124.50')).ok
         inbox()
-        page.get_by_role('button',name='Route & review supplier bill',exact=True).click()
+        page.get_by_role('button',name='Review bill & PO',exact=True).click()
         expect(page.get_by_text('An existing bill matches',exact=False)).to_be_visible()
         expect(page.get_by_role('button',name='Link selected bill')).to_be_enabled()
         assert len(api.get(base+'/accounting-ledger/pds/bills').json()['items'])==1

@@ -316,7 +316,11 @@ def handle(request,payload):
                 lines=[] if jobs else ['I could not match this inquiry to a PDS ticket. Check the job number or jobsite address.']
                 if len(jobs)>1:lines.append('Several tickets match. Choose the one you want to review.')
                 for job in jobs:
-                    lines.append(' · '.join(str(part) for part in [job['job_number'],job['customer'],job['address'],job['contact'],job['scheduled_date'] or 'No scheduled date',job['reason'],'Possibly already handled' if job.get('completed_reference') else ''] if part))
+                    title=('Sales lead ' if job['kind']=='sales_lead' else 'Job ')+job['job_number']
+                    lines.append(' · '.join(str(part) for part in [
+                        job['address'] or 'Jobsite missing',title,job['customer'],job['description'],job['contact'],
+                        job['status'],job['scheduled_date'] or 'No scheduled date',job['reason'],
+                        'Possibly already handled' if job.get('completed_reference') else ''] if part))
                     if not any(n.get('job_id')==job['id'] for n in result['navigation']):
                         result['navigation'].append({'target':'job','job_id':job['id'],'label':'Open '+job['job_number']})
                 result['answer']='\n'.join(lines)

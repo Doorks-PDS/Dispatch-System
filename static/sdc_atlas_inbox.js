@@ -2,7 +2,7 @@
 window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpenses, openAccounting, openKnowledge, openOrder, openPo, openStatement}) {
   const api = '/sdc/accounting/inbox';
   const kinds = ['Supplier bill','Expense receipt','Statement','Inquiry'];
-  const queueKinds = [...kinds,'Payment notice'];
+  const queueKinds = [...kinds,'Payment notice','PO updates'];
   function mailPreview(value) {
     // Keep the unabridged source separate from this reading view.
     const parts=[];
@@ -66,6 +66,13 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       }
       if(finance)body.append(el('p',(finance.created?'Automatically filed in ':'Matched an existing record in ')+finance.collection+'.','atlas-filed'));
       if(row.fields.related_ticket)body.append(button('Review earlier receipt',()=>detail(row.fields.related_ticket,refresh)));
+      if(row.fields.purchase_notice){
+        body.append(el('strong',[row.fields.purchase_notice,row.fields.vendor,row.fields.po_number].filter(Boolean).join(' · ')));
+        if(row.purchase_order){
+          body.append(el('p','Linked as PO evidence. Confirm any delivery in Receiving.'));
+          body.append(button('Open '+row.purchase_order.number,()=>{closeAll();openPo(row.purchase_order.id);}));
+        }
+      }
       if(row.fields.auto_reason)body.append(el('p',row.fields.auto_reason,'atlas-mail-warning'));
       for(const line of row.warnings)body.append(el('p',line,'atlas-mail-warning'));
       const preview=mailPreview(row.body);
@@ -267,6 +274,7 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       if(row.inbox_folder==='Trash')return false;
       if(label==='History')return row.state!=='Review';
       if(label==='Needs review')return row.inbox_folder?row.inbox_folder==='Inbox':row.state==='Review'||['Draft','Check delivery'].includes(row.reply_status);
+      if(row.kind==='Inquiry'&&row.purchase_notice)return label==='PO updates';
       return row.kind===label&&row.state!=='Supporting copy';
     }
     function draw(){
@@ -280,14 +288,15 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
       }
       nav.append(filters);
       const rows=items.filter(r=>inQueue(r,selected)&&
-        [r.vendor,r.reference,r.subject,r.original_sender,r.payment_method].join(' ').toLowerCase().includes(term));
+        [r.vendor,r.reference,r.po_number,r.purchase_notice,r.subject,r.original_sender,r.payment_method].join(' ').toLowerCase().includes(term));
       for(const row of rows){
         const b=button('',()=>detail(row.id,load));b.className='atlas-mail-ticket';b.dataset.kind=row.kind;
-        const action={'Inquiry':'Review reply','Payment notice':'Review notice'}[row.kind]||'Review filing';
-        b.append(el('strong',row.subject),el('small',[row.filed_in?'Filed · '+row.filed_in:row.kind,row.reference,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.payment_method,row.reply_status==='Draft'?'Review saved reply':row.state==='Review'?action:row.state].filter(Boolean).join(' · ')));
+        const action=row.purchase_notice?'Review PO update':{'Inquiry':'Review reply','Payment notice':'Review notice'}[row.kind]||'Review filing';
+        b.append(el('strong',row.subject),el('small',[row.filed_in?'Filed · '+row.filed_in:row.purchase_notice||row.kind,row.po_number,row.reference,row.vendor||row.original_sender,row.amount?'$'+row.amount:'',row.payment_method,row.reply_status==='Draft'?'Review saved reply':row.state==='Review'?action:row.state].filter(Boolean).join(' · ')));
         const card=el('article','','atlas-inbox-card');card.append(b);list.append(card);
         if(selected==='Needs review'){
-          if(row.kind==='Inquiry')card.append(button(row.reply_status==='Accepted'?'View reply':'Draft reply',()=>detail(row.id,load,{review_reply:true}),true));
+          if(row.purchase_notice)card.append(button('Review PO update',()=>detail(row.id,load),true));
+          else if(row.kind==='Inquiry')card.append(button(row.reply_status==='Accepted'?'View reply':'Draft reply',()=>detail(row.id,load,{review_reply:true}),true));
           else {
             const compare=row.expense_match_count>0;
             const reason=compare?(row.expense_reference_match?'An expense has the same merchant, amount and receipt number.':
@@ -429,7 +438,12 @@ window.SdcAtlasInbox = function ({fetchJSON, reviewDocument, openBills, openExpe
     body.append(visit,label,submit);
   }
   async function purchaseEvidence(id,host){
-    try{const result=await fetchJSON('/document-vault/sdc/purchase-evidence/'+encodeURIComponent(id));if(!host.isConnected||!active()||!result.items.length)return;
+    try{const result=await fetchJSON('/document-vault/sdc/purchase-evidence/'+encodeURIComponent(id));if(!host.isConnected||!active())return;
+      if(result.mail?.length){
+        host.append(el('h4','Atlas Center · PO updates ('+result.mail.length+')'));
+        for(const mail of result.mail)host.append(button(mail.label,()=>detail(mail.id)));
+      }
+      if(!result.items.length)return;
       host.append(el('h4','Receipts and packing slips'));for(const item of result.items)host.append(button(item.label,()=>evidence(item.id)));
     }catch(e){if(host.isConnected)host.textContent='Could not load purchasing documents: '+e.message;}
   }

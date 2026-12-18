@@ -442,4 +442,5 @@ def purchase_evidence(purchase_id:str,request:Request):
             if po and po['id']==purchase_id:
                 label=row['document_type'].replace('_',' ').title()+' · '+(row.get('document_number') or row.get('vendor') or row['id'])
                 matches.append(dict(id=row['id'],label=label))
-    return dict(items=matches)
+    from app.services import sdc_purchase_mail
+    return dict(items=matches, mail=sdc_purchase_mail.related(request,purchase_id,purchase_orders))

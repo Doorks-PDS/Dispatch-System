@@ -10,6 +10,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from app.services import pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_paid_receipts, sdc_spending, statement_review
 from app.services.pds_supplier_archive import write_guard
+from app.services.mail_filing_review import stop_requested
 
 
 def timestamp():
@@ -74,6 +75,8 @@ def auto_bill(req,platform,ident,fields,verified_order=None):
                     str(r.get('po_number') or '').strip().casefold() != data['po_number'].strip().casefold()
                     for r in existing):
                 raise HTTPException(409,'Compare the PO on the existing bill.')
+            if platform=='pds' and data['due_date'] and any(r.get('due_date') and r['due_date']!=data['due_date'] for r in existing):
+                raise HTTPException(409,'Check the changed due date on the existing supplier bill.')
             if verified_order and any(r.get('po_id')!=verified_order for r in existing):
                 raise HTTPException(409,'Compare the PO on the existing bill.')
             if len(existing)==1 and existing[0].get('status')!='Voided' and all((
@@ -168,9 +171,9 @@ def auto_expense(req,platform,ident,f,original):
     with write_guard(req):
         peers=[r for r in receipts._load(receipts._paths(req)[1]) if not r.get('deleted_at') and r.get('document_type','Receipt')=='Receipt' and
                sdc_paid_receipts.merchant_key(r.get('vendor'))==sdc_paid_receipts.merchant_key(data['vendor'])]
-        same=[r for r in peers if str(r.get('receipt_number') or '').casefold()==f['reference'].casefold()]
+        same=[r for r in peers if str(r.get('receipt_number') or '').strip().casefold()==f['reference'].strip().casefold()]
         if same:
-            if len(same)==1 and same[0].get('date')==f['date'] and statement_review.cents(same[0].get('amount'))==statement_review.cents(f['amount']) and not (same[0].get('card_last4') and data['card_last4'] and same[0]['card_last4']!=data['card_last4']):
+            if len(same)==1 and _receipt_compatible(same[0],data):
                 return same[0]['id'],same[0].get('moses_case')==ident
             raise HTTPException(409,'Compare the existing receipt with this payment.')
         # A tech may already have uploaded the receipt using a different transaction number.
@@ -244,8 +247,87 @@ def atlas_automatic(req, email):
     return 'direct' if isinstance(auth, dict) and auth.get('dmarc') == 'pass' else False
 
 
-def financial_fields(kind,subject,body,sender,attachment):
-    forward,original,_=pds_inquiry_reading.forward(subject,body,sender)
+def _pds_purchase_evidence(kind, text, fields):
+    """Reject conflicting evidence before either creating or linking a PDS record."""
+    if re.search(r"\b(?:void(?:ed)?|cancel(?:led|ed)|reversal|chargeback|disput\w*|personal (?:expense|purchase|charge|receipt|only)|"
+                 r"(?:this|that|it)(?:'s| is) personal|payment (?:scheduled|pending|failed|declined|reversed)|"
+                 r"(?:scheduled|pending) payment|already (?:paid|filed|entered|posted)|please (?:review|verify|check)|"
+                 r"(?:do not|don['’]t|never) (?:enter|use|file|pay|process|post|record)|duplicate (?:receipt|bill|invoice))\b",text,re.I):
+        raise HTTPException(422,'Review this purchase before filing. The message flags a correction, payment or exception.')
+
+    def check_labels(labels, name, value):
+        values=re.findall(r'^[ \t]*(?:'+labels+r')[ \t]*:[ \t]*([^\r\n|]+)',text,re.I|re.M)
+        keys={' '.join(v.casefold().split()) for v in [*values,value] if v}
+        if len(keys)>1:
+            raise HTTPException(422,f'The {name} differs across the source documents. Choose the correct one.')
+
+    from app.services import pds_supplier_notices as notices
+    order_numbers=set(notices.PO.findall(text))
+    if not order_numbers and re.search(r'\b(?:p\.?o\.?|purchase order)\b(?!\.?\s+box\b)',text,re.I):
+        raise HTTPException(422,'Confirm the printed PO number before filing this purchase.')
+    if (len(order_numbers)>1 or
+            any(re.match(r'\s*(?:,|\+|&|or\b|and\b|through\b)\s*(?:PO-?)?#?\s*\d',text[m.end():],re.I)
+                for m in notices.PO.finditer(text))):
+        raise HTTPException(422,'More than one purchase order appears in this message. Check the order before filing.')
+    if order_numbers and fields.get('po_number') and notices.reference(fields['po_number']) not in order_numbers:
+        raise HTTPException(422,'Check the conflicting purchase order numbers.')
+    if kind=='Supplier bill' and not fields.get('po_number') and len(order_numbers)==1:
+        # Standalone Doorks references (PO-12345) have no preceding field label.
+        number=next(iter(order_numbers))
+        if re.search(r'\bPO-'+re.escape(number)+r'\b(?![-/])', text, re.I):
+            fields['po_number']='PO-'+number
+    if kind=='Supplier bill' and re.search(r'\breceipt\s*(?:id|number|no\.?|#)\s*[:#]?\s*'+pds_bill_reading.TOKEN,text,re.I):
+        raise HTTPException(422,'Check whether the supplier receipt settles this bill.')
+    check_labels(r'merchant|retailer|vendor|sold by|supplier','supplier',fields.get('vendor'))
+    # Paid and due amounts have different meanings. Never compare a receipt's
+    # zero balance to the purchase price, or item subtotals to the final total.
+    totals=re.findall(r'^[ \t]*(?:amount paid|total paid|total charged|grand total|invoice total|bill total|total)'
+                      r'[ \t]*[:|=]?[ \t]*(?:USD[ \t]*)?\$?[ \t]*([\d,]+(?:\.\d+)?)(?![\w.])',text,re.M|re.I)
+    for amount in totals:
+        if (not re.fullmatch(r'(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?',amount) or
+                statement_review.cents(amount)!=statement_review.cents(fields.get('amount'))):
+            raise HTTPException(422,'Check the purchase total and the amount shown on the original.')
+
+    if kind=='Expense receipt':
+        check_labels(r'employee|purchaser|purchased by|cardholder','employee',fields.get('employee'))
+        for label in ('receipt','transaction','payment'):
+            refs=re.findall(r'\b'+label+r'[ \t]*(?:id|number|no\.?|#)[ \t]*[:#]?[ \t]*('+pds_bill_reading.TOKEN+r')',text,re.I)
+            if len({r.casefold() for r in refs})>1:
+                raise HTTPException(422,f'This message shows multiple {label} numbers. Review the original receipt.')
+        dates=[(r'(?:transaction|receipt|purchase) date','date')]
+    else:
+        dates=[(r'(?:bill|invoice) date','date'), (r'(?:payment )?due date','due_date')]
+        if fields.get('date') and fields.get('due_date') and fields['due_date']<fields['date']:
+            raise HTTPException(422,'The invoice due date is earlier than the invoice date.')
+    for label,key in dates:
+        for value in re.findall(r'\b'+label+r'[ \t]*[:=]?[ \t]*'+pds_bill_reading.DATE+r'\b',text,re.I):
+            day=pds_bill_reading.date_value(value)
+            if not day or day!=fields.get(key):
+                raise HTTPException(422,'Review the purchase dates. A date is invalid or conflicts with the original.')
+
+
+def _receipt_compatible(saved, incoming):
+    if (saved.get('date')!=incoming['date'] or
+            statement_review.cents(saved.get('amount'))!=statement_review.cents(incoming['amount'])):
+        return False
+    # A repeated forward must not imply it added a PO or job link to an
+    # unassigned receipt. Leave that change visible for office review.
+    if any(incoming.get(key) and not saved.get(key) for key in ('po_id','job_id')):
+        return False
+    # A reused reference is not proof when the assignment or card changed.
+    for key in ('card_last4','employee','po_id','po_number','job_id','job_number'):
+        if saved.get(key) and incoming.get(key) and str(saved[key]).strip().casefold()!=str(incoming[key]).strip().casefold():
+            return False
+    old, new = (instrument(row.get('payment_method') or '') for row in (saved,incoming))
+    if old[2] or new[2] or (old[0] not in ('','Card') and new[0] not in ('','Card') and old[0]!=new[0]):
+        return False
+    if old[1] and new[1] and not (old[1].endswith(new[1]) or new[1].endswith(old[1])):
+        return False
+    return True
+
+
+def financial_fields(kind,subject,body,sender,attachment,*,platform=None):
+    forward,original,cover=pds_inquiry_reading.forward(subject,body,sender)
     clean=pds_inquiry_reading.email_request_text(original or body)
     text='\n'.join((subject,clean,attachment))
     if kind=='Expense receipt':
@@ -276,6 +358,14 @@ def financial_fields(kind,subject,body,sender,attachment):
     if merchant:f['vendor']=merchant
     elif not f['vendor']:f['vendor']=parseaddr(forward.get('original_sender',''))[0]
     f['po_number']=bills.get('po_number','')
+    if platform=='pds':
+        # A forwarding note can contradict a document but must never replace
+        # its supplier, invoice number, card, date or payable amount.
+        if original and cover:
+            text=cover+'\n'+text
+            if pds_bill_reading.fields(text)[1] or instrument(text)[2]:
+                raise HTTPException(422,'Check the forwarding note against the original invoice or card.')
+        _pds_purchase_evidence(kind,text,f)
     return f
 
 
@@ -342,6 +432,8 @@ def atlas_receivable(req, subject, body, sender, *, direct):
 
 def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,direct=False,verified_order=None):
     from app.routers.pds_moses_center import read_attachment
+    if stop_requested(subject+'\n'+body):
+        raise HTTPException(422,'Review the filing instructions in the email before posting.')
     header=body.split('---------- Forwarded',1)[0].split('From:',1)[0]
     if re.search(r"\b(?:do not|don't|never) (?:file|record|post)|\b(?:hold (?:this|off)|disput(?:e|ing)|wrong (?:amount|charge|card)|charged (?:me |us )?twice|please (?:reply|respond|check)|can you (?:check|explain|refund|reply))\b",subject+' '+header,re.I):
         raise HTTPException(422,'The sender asked for a review. Check the message before filing.')
@@ -366,7 +458,9 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
         text,_=read_attachment(name,raw,[])
         if text:readings.append(text)
     if len(readings)>1:raise HTTPException(422,'Compare the attached documents before filing.')
-    f=financial_fields(kind,subject,body,sender,'\n'.join(readings))
+    if any(stop_requested(text) for text in readings):
+        raise HTTPException(422,'Check the filing instructions on the original document before posting.')
+    f=financial_fields(kind,subject,body,sender,'\n'.join(readings),platform=platform)
     if platform == 'sdc':
         from app.services.sdc_mail_intake import expense_category
         f['category'] = expense_category('\n'.join((subject, body, *readings)), f.get('category'))

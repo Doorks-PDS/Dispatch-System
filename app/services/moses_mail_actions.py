@@ -87,6 +87,12 @@ def process(req, source, *, retry_scope=None):
                 return
         elif row.get('auto_intake')!='pending' or row['state']!='Review':
             return
+        from app.services.mail_filing_review import stop_requested
+        if stop_requested(tracking.notice_text(row)+'\n'+row['body']):
+            row.update(auto_intake='checked',version=row['version']+1,
+                       auto_reason='Review the instructions on this message before applying it.')
+            db.execute('UPDATE cases SET data=? WHERE source=?',(json.dumps(row),source))
+            return
         if row['kind'] in notices.ACK or row['kind']=='Supplier bill':
             text=tracking.notice_text(row)+'\n'+row['body']
             from app.services import pds_shipment_inbox as inbox
@@ -182,6 +188,11 @@ def process(req, source, *, retry_scope=None):
                 row['history'].append(dict(at=center.now(),actor='Moses',action='Updated tracking on '+order['po_number']))
                 order.update(after)
                 orders._write(path,items)
+            elif not match and (slip:=notices.packing_reference(items,row,tracking.notice_text(row)+'\n'+row['body'])):
+                row.update(packing_source=slip['id'],ticket_override=slip['job_id'],po_number=slip['po_number'],
+                           lane='Parts & shipping',routing_pending=False,
+                           auto_reason='Packing slip matched to the PO. Verify the delivery before recording quantities.')
+                row['history'].append(dict(at=center.now(),actor='Moses',action='Referenced packing slip for '+slip['po_number']))
             else:
                 row['auto_reason']='Check the order, carrier and tracking. No unique new shipment update was applied.'
             db.execute('UPDATE cases SET data=? WHERE source=?',(json.dumps(row),source))

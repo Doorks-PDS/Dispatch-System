@@ -1,0 +1,20 @@
+diff --git a/static/app.js b/static/app.js
+index 806..807
+--- a/static/app.js
++++ b/static/app.js
+@@ -1084,0 +1085,2 @@
++            directory_change:()=>currentUser?.role==='office_admin'&&workspace===activePlatform&&window.DirectoryChat.review(workspace,n,fetchJSON),
++            employee_status:()=>currentUser?.role==='office_admin'&&workspace==='pds'&&activePlatform==='pds'&&window.PdsEmployeeStatus.review(n.proposal,fetchJSON),
+@@ -1441 +1443 @@
+-      for(const n of turn.navigation||[])if(['platform_editor','office_preferences','settings_search','document_change'].includes(n.target)){const b=document.createElement('button');b.className='btn';b.textContent=n.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc'&&currentUser?.role==='office_admin')n.target==='settings_search'?openSettingsSearch('sdc',n.query):n.target==='document_change'?reviewDocumentChange('sdc',n):n.target==='office_preferences'?window.PDSOperations.preferences('sdc',n.proposal):window.PDSOperations.editor('sdc',n)};reply.append(b);}
++      for(const n of turn.navigation||[])if(['platform_editor','office_preferences','settings_search','document_change','directory_change'].includes(n.target)){const b=document.createElement('button');b.className='btn';b.textContent=n.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc'&&currentUser?.role==='office_admin')n.target==='settings_search'?openSettingsSearch('sdc',n.query):n.target==='directory_change'?window.DirectoryChat.review('sdc',n,fetchJSON):n.target==='document_change'?reviewDocumentChange('sdc',n):n.target==='office_preferences'?window.PDSOperations.preferences('sdc',n.proposal):window.PDSOperations.editor('sdc',n)};reply.append(b);}
+@@ -8904,0 +8907,3 @@
++    if(currentTicket && currentUser?.role==='office_admin'){
++      window.PdsTicketMail?.mount(header,job,fetchJSON,id=>mountMosesInbox(document.createElement('div'),id,null,'',job.id));
++    }
+@@ -21454 +21459 @@
+-  async function mountMosesInbox(host,caseId,onChange,initialTab){
++  async function mountMosesInbox(host,caseId,onChange,initialTab,linkedJob=''){
+@@ -21461 +21466 @@
+-    await window.pdsMosesCenter(host,fetchJSON,{reviewDocument:args=>reviewDocumentChange("pds",args),caseId,onChange,initialTab,openCenter:renderPdsReceptionist,revision:async row=>{
++    await window.pdsMosesCenter(host,fetchJSON,{linkedJob,reviewDocument:args=>reviewDocumentChange("pds",args),caseId,onChange,initialTab,openCenter:renderPdsReceptionist,revision:async row=>{

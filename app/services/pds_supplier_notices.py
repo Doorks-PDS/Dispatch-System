@@ -3,8 +3,8 @@ from email.utils import getaddresses, parseaddr
 import re
 
 ACK = {'Order confirmation','Will-call pickup'}
-PO = re.compile(r'\b(?:P\.?O\.?|PURCHASE ORDER)\s*(?:NUMBER|NO\.?|#|:)?\s*(?:PO-|-)?(\d+)\b(?![-/])',re.I)
-HOLD = re.compile(r"\b(?:do not|don't|not ready|not available|not confirmed|not yet|hold|wrong|cancel\w*|disput\w*|declin\w*|revis\w*|chang\w*|correction|back[ -]?order\w*|out of stock|substitut\w*|delay\w*|partial pickup|picked up|collected|please (?:confirm|reply|respond|advise|adjust|update|send|approve|verify|make)|needs? (?:approval|confirmation|a response|to be|you to)|awaiting|pending approval|not (?:yet )?available|not (?:yet )?ready|unable|missing|incorrect|instead|shortage|on order|unavailable|approval required|action required|need you|can you|could you|estimate request|price increase)\b",re.I)
+PO = re.compile(r'\b(?:P\.?O\.?|PURCHASE ORDER)\s*(?:(?:NUMBER|NO\.?)\s*)?[:#]?\s*(?:PO-|-)?(\d+)\b(?![-/])',re.I)
+HOLD = re.compile(r"\b(?:do not|don't|not ready|not available|not confirmed|not yet|hold(?![ -]open[ -](?:arm|closer|bracket|device|magnet|feature|unit|kit)s?\b)|wrong|cancel\w*|disput\w*|declin\w*|revis\w*|chang\w*|correction|back[ -]?order\w*|out of stock|substitut\w*|delay\w*|partial pickup|picked up|collected|please (?:confirm|reply|respond|advise|adjust|update|send|approve|verify|make)|needs? (?:approval|confirmation|a response|to be|you to)|awaiting|pending approval|not (?:yet )?available|not (?:yet )?ready|unable|missing|incorrect|instead|shortage|on order|unavailable|approval required|action required|need you|can you|could you|estimate request|price increase)\b",re.I)
 
 
 def verified_supplier(req, email):
@@ -72,3 +72,33 @@ def active_links(rows,orders):
             if key not in result or row['kind']=='Will-call pickup':
                 result[key]=row
     return result
+
+
+def packing_reference(items, row, text):
+    """A single printed local slip can point back to a ticket while receiving stays in review."""
+    if row.get('mail_trust') != 'office' or row.get('tracking') or row.get('reply_id') or row.get('ticket_override'):
+        return
+    originals = [f for f in row.get('files', []) if not f.get('signature_image')]
+    if len(originals) != 1 or not originals[0]['name'].lower().endswith('.pdf'):
+        return
+    slip = originals[0].get('excerpt') or ''
+    if not re.search(r'(?im)^\s*packing (?:slip|list)\b',slip):
+        return
+    if re.search(r"\?|\b(?:tracking|invoice|amount due|payment|refund|credit memo|return|wrong|partial|review)\b", text, re.I):
+        return
+    vendor = re.compile(r'(?im)^[ \t]*(?:supplier|vendor|sold by|merchant)[ \t]*:[ \t]*([^\r\n|]+)')
+    refs = set(re.findall(r'\bPO-\d+\b(?![-/])', slip, re.I))
+    if len(refs)!=1 or not vendor.search(slip):
+        return
+    if any(re.match(r'\s*(?:,|/|\+|&|or\b|and\b|through\b)\s*(?:PO-?)?#?\s*\d',text[m.end():],re.I)
+           for m in PO.finditer(text)):
+        return
+    order = match(items,row,text)
+    if not order or not order.get('id') or not order.get('job_id') or order['po_number'] not in refs:
+        return
+    if sum(o.get('id')==order['id'] for o in items)!=1 or (order.get('platform') or 'pds')!='pds':
+        return
+    suppliers = {str(order[k]).strip().casefold() for k in ('vendor','supplier') if order.get(k)}
+    if len(suppliers)!=1 or {v.strip().casefold() for v in vendor.findall(text)} != suppliers:
+        return
+    return order

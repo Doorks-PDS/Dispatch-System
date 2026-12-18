@@ -1862,6 +1862,18 @@ def _reviewed_chat(payload,request):
     started=monotonic()
     request.state.conversation_turn=payload.saved_turn or getattr(payload.task_context,"turn","")
     workspace=request.session.get("active_platform")
+    from app.services import assistant_dialogue
+    if result := assistant_dialogue.research_turn(request,payload,workspace):
+        return result
+    from app.services import pds_employee_status
+    if result := pds_employee_status.chat(request,payload):
+        return result
+    from app.services import directory_chat
+    if result := directory_chat.chat(request,payload):
+        return result
+    from app.services import sdc_product_chat
+    if result := sdc_product_chat.chat(request,payload):
+        return result
     from app.services import workspace_editor_chat
     if result := workspace_editor_chat.handle(request,payload):
         return result

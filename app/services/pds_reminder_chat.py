@@ -11,18 +11,59 @@ from app.routers import pds_staff_reminders as reminders
 from app.routers.pds_scheduling import _identity, _people
 from app.services.file_transaction import atomic_write_text, file_transaction
 
-START = re.compile(r"^(?:(?:hey[ ,]+)?moses[, ]+)?(?:(?:please|can you|could you|please can you)\s+)*(?:remind\s+(.+?)\s+to\s+|set (?:me )?a reminder\s+to\s+)(.+)$", re.I)
+START = re.compile(r"^(?:(?:hey[ ,]+)?moses[, ]+)?(?:actually[, ]+)?(?:(?:please|can you|could you|would you|please can you)\s+)*(?:remind\s+(.+?)\s+to\s+|set (?:me )?a reminder\s+to\s+)(.+)$", re.I)
 DAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
-DAY = re.compile(r"\b(?:tomorrow|today|\d{4}-\d{2}-\d{2}|(?:(?:next|on|every)\s+)?(?:"+"|".join(DAYS)+r"))\b", re.I)
+DAY = re.compile(r"\b(?:day after tomorrow|tomorrow|today|\d{4}-\d{2}-\d{2}|(?:(?:next|on|this|every)\s+)?(?:"+"|".join(DAYS)+r"))\b", re.I)
 CLOCK = re.compile(r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?\s*m\.?)(?!\w)|\bat\s+(\d{1,2}):(\d{2})(?!\w)", re.I)
 REPEAT = re.compile(r"\b(every weekday|weekdays|every day|daily|every week|weekly|monthly|every month)\b",re.I)
 LOGIN = re.compile(r"\b(?:next (?:sign[ -]?in|log[ -]?in)|(?:when|next time) (?:I|they|he|she) (?:log[s]?|sign[s]?) (?:on|in)|right now|now)\b", re.I)
 VAGUE = re.compile(r"\b(?:those|these|the|my) invoices\b", re.I)
 
 
+RELATIVE = re.compile(r"\bin (an?|one|\d{1,3}) (minutes?|hours?|days?|weeks?)\b",re.I)
+SPECIAL = re.compile(r"\b(?:at )?(noon|midnight)\b",re.I)
+BARE = re.compile(r"\bat\s+\d{1,2}\b",re.I)
+EITHER_CLOCK = re.compile(
+    r"\bat +\d{1,2}(?::\d{2})?(?: *[ap]\.?m\.?)? +or +(?:at +)?"
+    r"\d{1,2}(?::\d{2})? *[ap]\.?m\.?[?!.]*$",re.I)
+UNRESOLVED = re.compile(
+    r"\b(?:yesterday|after lunch|tonight|this evening|next (?:week|month|year|weekend)|this weekend|later|before noon|by lunch|tonite|"
+    r"(?:eastern|mountain|central)(?= +time|[.,!?]*$)|[emc][sd]?t|utc|gmt|"
+    r"in +(?:\d+|an?|one|two|three|four|five|ten|twenty|thirty) +(?:mins?|hrs?|seconds?|months?|years?)|"
+    r"in (?:two|three|four|five|six|seven|eight|nine|ten|half|a few) (?:hour|minute|day|week)s?)\b"
+    r"|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b"
+    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? +\d{1,2}\b",re.I)
+
+
 def timing(text, fields, current):
+    # Parse into a temporary copy. Two times, dates or delivery modes must never
+    # silently overwrite one another or trigger an immediate reminder.
+    if UNRESOLVED.search(text):
+        raise ValueError
+    text = SPECIAL.sub(lambda m: "12 PM" if m[1].lower()=="noon" else "12 AM",text)
+    days, clocks = DAY.findall(text), CLOCK.findall(text)
+    relatives, repeats = RELATIVE.findall(text), REPEAT.findall(text)
+    login = LOGIN.search(text)
+    if (len(days)>1 or len(clocks)>1 or len(relatives)>1 or len(repeats)>1 or
+            login and (days or clocks or relatives or repeats) or
+            relatives and (days or clocks and not relatives[0][1].lower().startswith(("day","week"))) or
+            repeats and days and days[0].lower().startswith("every ") or
+            BARE.search(CLOCK.sub("",text)) and clocks):
+        raise ValueError
+    parsed = dict(fields)
+    if days or clocks or relatives:
+        parsed.pop("login",None)
+    title=_parse_timing(text,parsed,current)
+    fields.update(parsed)
+    for key in ("day","clock","login"):
+        if key not in parsed:
+            fields.pop(key,None)
+    return title
+
+
+def _parse_timing(text, fields, current):
     local = current.astimezone(reminders.PACIFIC)
-    relative = re.search(r"\bin (an?|one|\d{1,3}) (minutes?|hours?|days?|weeks?)\b",text,re.I)
+    relative = RELATIVE.search(text)
     if relative:
         count = int(relative[1]) if relative[1].isdigit() else 1
         unit = relative[2].lower().rstrip("s")+"s"
@@ -44,8 +85,8 @@ def timing(text, fields, current):
         if value[-3:] == "day" and value.split()[-1] in DAYS:
             n = (DAYS.index(value.split()[-1]) - local.weekday()) % 7
             result = local.date() + timedelta(days=n or (7 if value.startswith("next ") else 0))
-        elif value in ("today", "tomorrow"):
-            result = local.date() + timedelta(days=value == "tomorrow")
+        elif value in ("today", "tomorrow", "day after tomorrow"):
+            result = local.date() + timedelta(days={"today":0,"tomorrow":1,"day after tomorrow":2}[value])
         else:
             result = date.fromisoformat(value)
         fields["day"] = str(result)
@@ -128,6 +169,8 @@ def handle(request, payload):
         if not start and re.match(r"^(?:show|find|create|draft|open|what(?:'s| is)|how do)\b",text,re.I):
             return None
         if start:
+            if len(start[2])>700:
+                return finish("Please give me a shorter reminder, up to 700 characters.")
             recipient = (start[1] or "me").strip()
             recipient_fields = {}
             try:
@@ -138,6 +181,18 @@ def handle(request, payload):
                 return finish("You can set reminders for yourself. Office staff can assign them to other employees.")
             source = start[2]
             fields = {"name":recipient,"id":str(uuid5(NAMESPACE_URL,key+"/"+turn)) if turn else str(uuid4()),"frequency":"once",**recipient_fields}
+            # Preserve the assignee, task and date when only the clock is undecided.
+            if EITHER_CLOCK.search(source):
+                source = EITHER_CLOCK.sub("",source).strip()
+                if not (recipient_fields.get("clock") or LOGIN.search(source) or CLOCK.search(source)
+                        or RELATIVE.search(source) or SPECIAL.search(source)):
+                    fields["clarify_clock"] = True
+                else:
+                    return finish("Please repeat the reminder with a single Pacific time.")
+            try:
+                timing((start[1] or "me")+' '+source,{},moment)
+            except ValueError:
+                return finish("I need one clear date and time. Please repeat the reminder with one Pacific time, such as tomorrow at 8 AM.")
         else:
             fields, source = old, text
         wait = fields.pop("wait", "")
@@ -154,6 +209,8 @@ def handle(request, payload):
             fields["title"] = content
         if wait == "recipient":
             fields["name"] = content
+        if fields["name"].casefold()!="me" and role not in reminders.OFFICE:
+            return finish("You can set reminders only for yourself. The assignment was canceled.")
         if fields["name"].casefold() != "me":
             name = fields["name"].casefold()
             people = _people(request)
@@ -188,8 +245,10 @@ def handle(request, payload):
         if not fields.get("title"):
             if wait == "title" and content: fields["title"] = content
             else: return ask("title","What should the reminder say?")
-        if re.search(r"\bat\s+\d{1,2}\b",fields["title"]) and not fields.get("clock"):
-            fields["title"] = re.sub(r"\bat\s+\d{1,2}\b","",fields["title"]).strip()
+        if fields.pop("clarify_clock",False):
+            return ask("time","Which time should I use? Give me one Pacific time with AM or PM.")
+        if BARE.search(fields["title"]) and not fields.get("clock"):
+            fields["title"] = BARE.sub("",fields["title"]).strip()
             return ask("time","What time, including AM or PM?")
         if (fields.get("day") or fields["frequency"] != "once" or wait == "time" or
                 re.search(r"\b(?:tonight|this evening|next week|later|afternoon|morning)\b",fields["title"],re.I)) and not (fields.get("clock") or fields.get("login")):
@@ -197,6 +256,18 @@ def handle(request, payload):
         if fields.get("clock") and not fields.get("day"):
             local = moment.astimezone(reminders.PACIFIC)
             fields["day"] = str(local.date() + timedelta(days=fields["clock"] <= local.strftime("%H:%M")))
+        if fields.get("day") and fields.get("clock"):
+            local=moment.astimezone(reminders.PACIFIC)
+            day=date.fromisoformat(fields["day"])
+            if (day,fields["clock"])<(local.date(),local.strftime("%H:%M")):
+                if fields["frequency"]=="weekly" and day==local.date():
+                    fields["day"]=str(day+timedelta(days=7))
+                else:
+                    fields.pop("day",None)
+                    fields.pop("clock",None)
+                    return ask("time","That time has passed. When should the reminder appear? Give me a future Pacific date and time.")
+        if len(fields["title"])>700:
+            return finish("Please give me a shorter reminder, up to 700 characters.")
         try:
             row = reminders.make(request, reminders.NewReminder(id=fields["id"], title=fields["title"], recipient=fields.get("employee",""),
                       day=fields.get("day"),clock=fields.get("clock"),frequency=fields["frequency"]),fields.get("references",[]))

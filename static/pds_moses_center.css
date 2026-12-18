@@ -300,3 +300,27 @@ body[data-platform=pds] .overlay[data-workspace-drawer]>.drawer>.drawer-bd{paddi
 #pdsMorningReview .morning-flag{font-size:1.15rem}
 #pdsMorningReview .morning-caption{line-height:1.38;padding:0 .25rem .2rem}
 @media(max-width:420px){.moses-intake[data-moses-inbox] .moses-queue-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* One site per card so each action remains beside its address at phone widths. */
+.moses-match-picker{overflow-wrap:anywhere}
+.moses-match-picker>h3,.moses-match-picker>p{margin:0 0 .6rem;line-height:1.4}
+.moses-match-picker>[role=status]:empty{display:none}
+.moses-match-picker>[role=status]{color:#8e3318;margin:.45rem 0}
+.moses-match-picker>.btn{white-space:normal;height:auto;min-height:42px}
+.moses-match{display:grid;grid-template-columns:minmax(0,1fr);gap:.28rem;padding:.78rem;margin:.7rem 0;min-width:0;border-radius:12px;border:1px solid #c7d7d0;background:#fff;color:#20342d;line-height:1.36;font-size:.9rem;overflow-wrap:anywhere}
+.moses-match-heading,.moses-match-actions{display:flex;align-items:center;gap:.36rem .55rem;flex-wrap:wrap}
+.moses-match-heading{font-weight:700;font-size:.79rem;justify-content:space-between;color:#384e47}
+.moses-match-heading span:first-child{border-radius:6px;padding:.15rem .42rem}
+.moses-match-heading .is-lead{background:#f1edff;color:#5539a3}
+.moses-match-heading .is-job{background:#e4f1fd;color:#1c5086}
+.moses-match-address{font-size:1.03rem;line-height:1.28;color:#152c23}
+.moses-match-customer{font-size:.86rem;color:#345547;font-weight:600}
+.moses-match-scope{white-space:normal}
+.moses-match-meta,.moses-match-reason{font-size:.79rem;color:#4c625a}
+.moses-match-actions{margin-top:.22rem}
+.moses-match .moses-match-actions .btn{flex:1 1 auto;white-space:normal;justify-content:center;text-align:center;color:#20483b;background:#f5faf8;border:1px solid #b8ccc3;min-height:42px;height:auto;line-height:1.25;padding:.45rem .62rem;font-size:.88rem;margin:0;min-width:0}
+.moses-match .moses-match-actions .btn-orange{background:#ad4707;color:#fff;border-color:#a43d07}
+.moses-match-actions .btn:hover{filter:brightness(.95)}
+.moses-match-actions .btn:focus-visible{outline:3px solid #196992;outline-offset:2px}
+.moses-po-matches:has(.moses-match){max-height:min(55vh,30rem)}
+.moses-po-matches .moses-match{margin:.3rem 0}

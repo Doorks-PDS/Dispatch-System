@@ -11,7 +11,7 @@ import sqlite3
 from uuid import uuid4
 
 from fastapi import HTTPException
-from app.services import office_conversation, sdc_paid_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
+from app.services import sdc_purchase_mail, office_conversation, sdc_paid_receipts, pds_bill_reading, pds_center_intake, pds_inquiry_reading, sdc_spending
 from app.services.sdc_inquiry_review import billing_question
 
 KINDS = ('Supplier bill', 'Expense receipt', 'Statement', 'Inquiry', 'Payment notice')
@@ -87,6 +87,7 @@ def draft(subject, body, sender, extracted):
     due = re.search(r'\b(?:balance due|amount due|payment due|please (?:pay|remit))\b', text, re.I)
     balance = re.search(r'(?:amount|balance) due\s*:?\s*\$?\s*([\d,]+(?:\.\d{2})?)',text,re.I)
     positive_balance = balance and (sdc_spending.money(balance[1].replace(',','')) or 0)>0
+    purchase=sdc_purchase_mail.notice(text,bill,conflicts)
     if re.search(r'\b(?:bank|card|monthly|account|auto loan|honda|billing) statement\b', subject + ' ' + extracted[:180], re.I):
         kind = 'Statement'
     elif billing_question(subject + '\n' + clean):
@@ -95,6 +96,8 @@ def draft(subject, body, sender, extracted):
         kind = 'Inquiry'
     elif expense and expense.get('payment_evidence') == 'Payment shown' and not positive_balance:
         kind = 'Expense receipt'
+    elif purchase and not (positive_balance or due or re.search(r'\binvoice (?:total|amount|attached)\b', text, re.I)):
+        return effective, 'Inquiry', {**dict.fromkeys(FIELDS,''), **purchase}, ['Conflicting document fields.'] if conflicts else []
     elif bill.get('bill_number') or due or re.search(r'\b(?:supplier bill|vendor invoice|invoice (?:attached|from))\b', text, re.I):
         kind = 'Supplier bill'
     else:
@@ -126,7 +129,13 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
     packets = [(item.subject, item.body, files, '\n'.join(extracted))]
     classified = [(name,raw,text,draft('', '', item.sender, text)) for (name,raw),text in zip(files,extracted)]
     financial = [part for part in classified if part[3][1] in KINDS[:2]]
-    if len(financial) >= 2 and not sdc_paid_receipts.card_payment_notice(item.subject, item.body, item.sender):
+    forwarded, original, cover = pds_inquiry_reading.forward(item.subject,item.body,item.sender)
+    clean = pds_inquiry_reading.email_request_text(original or item.body)
+    hold = sdc_purchase_mail.needs_review('\n'.join((item.subject,cover,clean)))
+    if financial:
+        _,cover_kind,cover_fields,_ = draft(item.subject,item.body,item.sender,'')
+        hold = hold or bool(cover_fields.get('mail_signal') or cover_fields.get('customer_request'))
+    if len(financial) >= 2 and cover_kind not in ('Payment notice','Statement'):
         supplemental = [(name,raw) for name,raw,text,reading in classified if reading[1] not in KINDS[:2]]
         packets = [(item.subject+' · '+name, '', [(name,raw),*supplemental],text) for name,raw,text,_ in financial]
     with database(req) as db:
@@ -137,7 +146,6 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
         first = ''
         for position,(subject,body,attachments,text) in enumerate(packets):
             source_id = source if position == 0 else source+':'+str(position)
-            forwarded = pds_inquiry_reading.forward(item.subject,item.body,item.sender)[0]
             sender = forwarded.get('original_sender') or ('' if forwarded else item.sender)
             effective, kind, fields, issues = draft(subject if len(packets)==1 else '',body,sender if len(packets)>1 else item.sender,text)
             if attachments and kind=='Inquiry' and re.search(r'\b(?:card|bank|loan|billing|account|honda|amex|american express) statement\b',re.sub('[_-]+',' ',subject+' '+' '.join(n for n,_ in attachments)),re.I):
@@ -148,10 +156,21 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
             if kind!='Payment notice' and any(n.lower().endswith('.csv') and re.search(rb'(?i)appears on your statement as|card member[^\r\n]{0,100}account #',b[:2000]) for n,b in attachments):
                 kind='Statement'
             from app.services.pds_payment_evidence import example
+            if kind!='Inquiry' and fields.get('purchase_notice'):
+                fields.pop('purchase_notice')
             if fields.get("customer_request") and forwarded and automatic is True:
                 fields["office_forward"]=True
             if example(item.subject,item.body,item.sender):
                 fields.update(reply_example=True,auto_reason='Reply example only. No accounting entry was created.')
+            elif kind=='Inquiry' and fields.get('purchase_notice'):
+                if automatic is True and not (hold or warnings or issues or sdc_purchase_mail.needs_review(text)):
+                    link=sdc_purchase_mail.current(req,fields)
+                    if link:
+                        fields['purchase_link']=link
+                if not fields.get('purchase_link'):
+                    fields['auto_reason']='Check this update and verify the supplier and PO. Nothing was received or posted.'
+            elif automatic and kind in KINDS[:2] and (hold or sdc_purchase_mail.needs_review(text)):
+                fields['auto_reason']='Check the email for questions, corrections or filing instructions before posting.'
             elif automatic and kind!='Payment notice' and not fields.get('mail_signal') and not fields.get('customer_request'):
                 fields["auto_intake"]="pending"
                 if automatic == "direct":fields["direct_delivery"]=True
@@ -223,7 +242,7 @@ def listing(req):
             COALESCE((SELECT folder FROM inbox_folders WHERE ticket=tickets.id),'') AS inbox_folder,
             json_extract(fields,'$.auto_filing.collection') AS filed_in,json_extract(fields,'$.po_number') AS po_number,json_extract(fields,'$.reference') AS reference,json_extract(fields,'$.vendor') AS vendor,json_extract(fields,'$.amount') AS amount,
             json_extract(fields,'$.payment_method') AS payment_method,json_extract(fields,'$.auto_reason') AS auto_reason,
-            json_extract(fields,'$.date') AS date,
+            json_extract(fields,'$.date') AS date,json_extract(fields,'$.purchase_notice') AS purchase_notice,
             (SELECT json_extract(r.data,'$.status') FROM replies r WHERE r.ticket=tickets.id) AS reply_status
             FROM tickets ORDER BY received DESC""")]
     pending = [r for r in rows if r['kind']=='Expense receipt' and r['state']=='Review'
@@ -324,6 +343,12 @@ def review(req, ident, payload):
             if kind in KINDS[:2]:
                 raise HTTPException(422,'File the reviewed accounting document or save the draft.')
             state = 'Reviewed'
+        if kind=='Inquiry' and row['fields'].get('purchase_notice'):
+            for key in ('purchase_notice','purchase_link','auto_reason'):
+                if key in row['fields']:
+                    fields[key]=row['fields'][key]
+            for key in ('vendor','po_number'):
+                fields[key]=fields[key] or row['fields'].get(key,'')
         if state != 'Review':
             db.execute("DELETE FROM inbox_folders WHERE ticket=? AND folder='Inbox'",(ident,))
         db.execute('UPDATE tickets SET kind=?,fields=?,state=?,record_id=?,reviewed_by=?,version=version+1 WHERE id=?',

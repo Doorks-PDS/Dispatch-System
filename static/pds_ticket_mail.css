@@ -1,0 +1,23 @@
+.pds-office-ticket .pds-ticket-mail{margin:12px 0;width:100%;min-width:0;box-sizing:border-box;border:1px solid #d3e1ec;background:#f6faff;border-radius:12px;color:#163951;overflow:hidden}
+.pds-ticket-mail>summary{display:flex;gap:10px;align-items:center;cursor:pointer;list-style:none;min-height:44px;padding:0 14px;font-size:14px}
+.pds-ticket-mail>summary::-webkit-details-marker{display:none}
+.pds-ticket-mail>summary:before{content:'';width:14px;height:10px;border:1.6px solid #226294;border-radius:3px;background:linear-gradient(35deg,transparent 47%,#226294 49% 54%,transparent 56%) top left/51% 70% no-repeat,linear-gradient(-35deg,transparent 47%,#226294 49% 54%,transparent 56%) top right/51% 70% no-repeat}
+.pds-ticket-mail>summary:after{content:'';width:7px;height:7px;border:solid #32668c;border-width:0 2px 2px 0;transform:rotate(45deg);margin:-4px 0 0 auto}
+.pds-ticket-mail[open]>summary:after{transform:rotate(225deg);margin-top:4px}
+.pds-ticket-mail .mail-total{background:#dbeafb;font-weight:750;line-height:22px;padding:0 8px;border-radius:20px}
+.pds-ticket-mail>section{background:#fff;padding:0 12px 8px;border-top:1px solid #dbe8f0}
+.pds-ticket-mail button.ticket-mail-entry{display:grid;position:relative;gap:4px;box-sizing:border-box;width:100%;font:inherit;font-size:14px;text-align:left;padding:12px 22px 12px 2px;cursor:pointer;border:0;background:#fff;color:#173e5c;border-bottom:1px solid #e1eaf0;white-space:normal;overflow-wrap:anywhere}
+.pds-ticket-mail .ticket-mail-entry:after{content:'↗';position:absolute;right:2px;top:calc(50% - 10px);font-size:16px;color:#2c639b}
+.pds-ticket-mail .ticket-mail-entry span,.pds-ticket-mail .ticket-mail-entry small{font-size:12px;color:#4d6475}
+.pds-ticket-mail .ticket-mail-entry small{font-weight:650;color:#285f95}
+.pds-ticket-mail .ticket-mail-entry:hover{background:#f6faff}
+.pds-ticket-mail .mail-refresh{margin-top:8px;font-size:13px}
+.moses-intake .ticket-association{min-width:0;margin-block:6px;overflow-wrap:anywhere}
+.ticket-association>div{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.ticket-association p:empty,.ticket-association section:empty{display:none}
+.ticket-association>section:not(:empty){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:8px 0;padding:10px;border:1px solid #d6e2ea;background:#f6faff;border-radius:12px}
+.ticket-association>section>:is(div,small,p){grid-column:1/-1}
+.ticket-association>section>div{display:grid;gap:8px;min-width:0}
+.moses-intake .ticket-association button.btn{max-width:100%;white-space:normal;line-height:1.35;height:auto;padding:9px 12px}
+.moses-intake .ticket-association button.ticket-jump{display:grid;gap:3px;text-align:left;justify-items:start;overflow-wrap:anywhere;background:#f4f9fd;color:#194869}
+.ticket-association .ticket-jump small{font-size:12px;font-weight:600;color:#426482}

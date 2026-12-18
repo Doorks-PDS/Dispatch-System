@@ -208,3 +208,11 @@ def review_document_change(platform: str, payload: DocumentReview, request: Requ
         workspaces.guard(request,platform,"estimates_invoices")
     response.headers["Cache-Control"]="private, no-store"
     return document_requests.open_review(request,platform,payload)
+
+
+from app.services import directory_chat
+router.include_router(directory_chat.router)
+
+
+from app.services import sdc_product_chat
+router.include_router(sdc_product_chat.router)

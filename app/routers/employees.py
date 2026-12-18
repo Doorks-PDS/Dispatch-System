@@ -124,8 +124,8 @@ def list_employees(request: Request, x_api_key: Optional[str] = Header(default=N
             row["login_user_id"] = user.get("id", "")
             row["login_username"] = user.get("username", "")
             row["login_active"] = bool(user.get("active", True))
-            row["active"] = bool(user.get("active", True)) and str(row.get("status", "Active")).lower() == "active"
-        row.setdefault("active", str(row.get("status", "Active")).lower() == "active")
+            row["active"] = row.get("active") is not False and bool(user.get("active", True))
+        row["active"] = row.get("active") is not False and str(row.get("status") or "Active").strip().lower() == "active"
         merged.append(row)
         if key:
             seen.add(key)
@@ -201,3 +201,21 @@ def delete_employee(request: Request, emp_id: str, x_api_key: Optional[str] = He
     _require_directory_editor(request, x_api_key)
     _store(request).delete(emp_id)
     return {"ok": True}
+
+
+class StatusReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command: StrictStr = Field(min_length=1,max_length=200)
+    stamp: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/status/review")
+def review_status(request: Request, payload: StatusReview):
+    from app.services.pds_employee_status import confirm
+    return confirm(request, payload.command, payload.stamp)
+
+
+@router.post("/status/apply")
+def apply_status(request: Request, payload: StatusReview):
+    from app.services.pds_employee_status import confirm
+    return confirm(request, payload.command, payload.stamp, apply=True)

@@ -1,4 +1,7 @@
 """Find candidate PDS tickets for an inquiry without changing either record."""
+from collections import Counter
+from hashlib import sha256
+import json
 import re
 from email.utils import parseaddr
 from datetime import date, datetime
@@ -10,11 +13,57 @@ def norm(value):
     return ' '.join(str(value or '').casefold().split())
 
 
+def eligible(job):
+    return (isinstance(job,dict) and (job.get('platform') or 'pds')=='pds' and job.get('id') and job.get('job_number') and
+            not any(job.get(k) for k in ('deleted_at','archived_at','deleted','archived')) and
+            norm(job.get('status')) not in {'archived','deleted','trash'})
+
+
+def unique_jobs(calendar):
+    jobs=[j for j in calendar.list_jobs() if eligible(j)]
+    ids=Counter(j['id'] for j in jobs)
+    return [j for j in jobs if ids[j['id']]==1]
+
+
+def next_visit(job,today):
+    try:
+        return min((date.fromisoformat(v['date']).isoformat() for v in scheduled_visits([job],calendar_only=True)
+                    if (v.get('date') or '')>=today and not v.get('assignment_tentative') and
+                    (v.get('visit_id')!='primary' or norm(v.get('status')) in {'scheduled','in progress'}
+                     or v.get('published_visit_time') or v.get('published_stop_order'))),default='')
+    except (TypeError,KeyError,ValueError,AttributeError):
+        # Incomplete legacy crew or date fields must never become a promised visit.
+        return ''
+
+
+def ticket_details(job, today=None):
+    """The same office-only preview for inquiry matching and manual ticket search."""
+    today=today or datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat()
+    item={k:job.get(k) or '' for k in ('id','job_number','customer','address','status','estimate_number',
+                                        'sent_quote_number','po_number','invoice_number','created_at')}
+    item['kind']='sales_lead' if norm(job.get('kind') or job.get('status')) in {'sales_lead','sales lead'} else 'dispatch'
+    item['contact']=job.get('site_contact_name') or job.get('contact') or ''
+    # Older dispatch and sales-lead forms used job_notes for the requested work.
+    scope=str(job.get('description') or '').strip() or str(job.get('job_notes') or '')
+    scope=' '.join(scope.split())
+    item['description']=scope[:219].rstrip()+'…' if len(scope)>220 else scope
+    item['scheduled_date']=next_visit(job,today)
+    # A case can be unchanged while somebody edits the ticket in another window.
+    version=[item,job.get('updated_at'),job.get('customer_id'),scope]
+    item['stamp']=sha256(json.dumps(version,sort_keys=True,default=str).encode()).hexdigest()
+    return item
+
+
+def current_choice(choices, ident, stamp):
+    hits=[item for item in choices if item['id']==ident]
+    return len(hits)==1 and (stamp is None or hits[0]['stamp']==stamp)
+
+
 def matches(request, row):
     calendar = getattr(request.app.state, 'calendar_store', None)
     if not calendar:
         return []
-    jobs = [j for j in calendar.list_jobs() if (j.get('platform') or 'pds') == 'pds' and j.get('id') and j.get('job_number')]
+    jobs = unique_jobs(calendar)
     reference = norm(row.get('job_reference'))
     numbers = set(re.findall(r'\b(?:re|js)\d{4,}\b', norm(row.get('subject'))))
     if re.fullmatch(r'(?:re|js)\d{4,}',reference):
@@ -45,6 +94,7 @@ def matches(request, row):
     scored = []
     for job in jobs:
         score = 0
+        overlap=[]
         if row.get('job_id') == job['id']:
             score, reason = 6, 'Linked ticket'
         elif reference and reference == norm(job['job_number']):
@@ -72,17 +122,15 @@ def matches(request, row):
                 score,reason=(1.5 if overlap else 1),('Contact email' if same_email else 'Callback number' if same_phone else 'Customer record')
                 if overlap:reason+=' and scope ('+', '.join(overlap[:3])+')'
         if score:
-            item = {k:job.get(k) or '' for k in ('id','job_number','customer','address','status','scheduled_date')}
-            item['scheduled_date']=min((v['date'] for v in scheduled_visits([job],calendar_only=True) if (v.get('date') or '')>=today
-                and not v.get('assignment_tentative') and (v.get('visit_id')!='primary' or norm(v.get('status')) in {'scheduled','in progress'}
-                or v.get('published_visit_time') or v.get('published_stop_order'))),default='')
-            item['description']=' '.join(str(job.get('description') or '').split())[:180]
+            item=ticket_details(job,today)
             item['specific_match']=score>1
+            item['reference_match']=score>=3
             item['completed_reference']=score>=3 and norm(job.get('status')) in {'complete','completed','done','invoiced','to be invoiced'}
-            item.update(contact=job.get('site_contact_name') or job.get('contact') or '',reason=reason)
-            scored.append((score,item))
-    best=max((score for score,_ in scored),default=0)
-    return [item for score,item in scored if score==best][:5]
+            item['reason']=reason
+            scored.append((score,len(overlap),str(job.get('updated_at') or item['created_at']),item))
+    scored.sort(key=lambda entry:entry[:3],reverse=True)
+    return [item for score,_,_,item in scored[:5] if score==scored[0][0]]
+
 
 def reply(request,row):
     """Include ticket facts only for a reviewed choice or a specific unambiguous match."""

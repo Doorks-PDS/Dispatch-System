@@ -1,15 +1,18 @@
-"""Append office-specified wording to one verified existing catalog part."""
+"""Apply reviewed office wording to one verified existing catalog part."""
 import re
 from difflib import SequenceMatcher
 
 from app.routers.data import _parts_path, _read_parts_catalog
 from app.services.moses_pds_parts import _guard
+from app.services import catalog_requests as commands
 from app.services.pds_catalog_guard import atomic_json, catalog_lock
 from app.services.pds_conversation_tasks import ask, language_fields, review
 
 
 def parse(message):
     """Common spoken requests also work when the language model is unavailable."""
+    if replacement:=commands.replacement(message):
+        return replacement
     msg = re.sub(r"^(?:hey[, ]+)?moses[, ]+", "", message, flags=re.I).strip(" .!?")
     spoken = re.search(r"(?:description of (?:the )?part[, ]+)?(?:i think (?:it.s|it is) (?:a |an )?)?([\w.-]+\s+[\w.-]*\d[\w.-]*)[, ]+(?:only )?(?:add|append|include) (?:the (?:word|phrase) )?(.+?)(?: to (?:it|that|the description))?$", msg, re.I)
     if spoken:
@@ -78,26 +81,39 @@ def conversation(request, task, message, commit, pointer):
     path = _parts_path(request)
     with catalog_lock(path):
         catalog = _read_parts_catalog(path)
-        rows = [r for r in catalog['items'] if r.get('id') and r.get('catalog_archived') is not True
-                and r.get('item_type','part') == 'part']
+        rows = [r for r in catalog['items'] if r.get('id') and not r.get('catalog_archived')
+                and r.get('active') is not False and not r.get('archived') and not r.get('deleted_at')
+                and not r.get('inactive') and r.get('item_type','part') == 'part']
         by_id = {r['id']:r for r in rows}
         if commit:
             row = by_id.get(fields.get('id'))
-            if not row or label(row) != fields.get('label'):
+            if not row or label(row) != fields.get('label') or sum(r['id']==row['id'] for r in rows)!=1:
                 raise ValueError('That catalog record changed. Identify the part again.')
             words = fields['words']
             before = str(row.get('description') or '')
+            if fields.get('replace'):
+                if (before!=fields.get('before') or row.get('supplier')!=fields.get('supplier')
+                        or not commands.safe_words(words)):
+                    raise ValueError("The reviewed catalog details changed. Review the latest wording before saving.")
+                row['description']=words
+                atomic_json(path,catalog)
+                task['catalog_changed']=row['id']
+                return f"Updated {label(row)} in the Parts List. Saved description: {words}"
             if not has_phrase(before,words):
                 row['description'] = before.rstrip() + (' — ' if before.strip() else '') + words
                 atomic_json(path,catalog)
             task['catalog_changed'] = row['id']
             return f"{label(row)} is searchable by “{words}”. Saved description: {row['description']}"
     # Language interpretation and follow-up questions run outside the catalog lock.
+    if commands.UNSAFE.search(message) or commands.OTHER.search(message):
+        fields.clear()
+        return ask(task,'restart','Give me one catalog model and its exact wording, or say cancel.')
     waiting = task.get('wait')
     if task.get('review'):
-        correction = re.fullmatch(r'(?:actually[, ]+)?(?:use|make (?:it|that)|say) (.+?)(?: instead)?[.!]?',message,re.I)
+        correction = re.fullmatch(r'(?:actually[, ]+)?(?:use|make (?:it|that)|say|change it to) (.+?)(?: instead)?[.!]?',message,re.I)
         exact_words = re.search(r"\b(?:only |just )?(?:add|append|include) (?:only |just )?the (?:word|phrase) (.+?)(?: to it)?[.!]?$",message,re.I)
         if exact_words:
+            fields.pop('replace',None)
             fields['words']=exact_words[1].strip(' “”.')
             waiting='corrected'
         elif correction:
@@ -132,7 +148,10 @@ def conversation(request, task, message, commit, pointer):
     elif waiting != 'corrected':
         parsed = parse(message)
         if parsed.get('target'):
-            fields.pop('id',None)
+            fields.clear()
+        elif fields.get('replace') and not parsed.get('words'):
+            fields.clear()
+            return ask(task,'restart','Please give the model and complete new description again.')
         fields.update(parsed)
     target = fields.get('target','')
     pointing = re.fullmatch(r'(?:(?:this|the selected|that|selected)\s+(?:catalog\s+)?(?:part|item)|it|its)',target,re.I)
@@ -141,6 +160,14 @@ def conversation(request, task, message, commit, pointer):
     row = by_id.get(fields.get('id'))
     if not row:
         choices = matches(rows,target) if target and not pointing else []
+        if fields.get('replace'):
+            exact=commands.exact_sku(target).casefold()
+            selected=[r for r in rows if exact in (str(r.get('part_number','')).casefold(),label(r).casefold())]
+            if selected:
+                choices=selected
+            elif len(choices)==1:
+                fields['choices']=[choices[0]['id']]
+                return ask(task,'part','Is this the part? Reply with 1 or its exact model.\n1. '+label(choices[0]))
         if len(choices) == 1:
             row = choices[0]
         else:
@@ -155,6 +182,16 @@ def conversation(request, task, message, commit, pointer):
     words = fields.get('words','').strip()
     if not words or len(words)>250:
         return ask(task,'words',f"What wording should I add to {label(row)}?")
+    if fields.get("replace"):
+        before=str(row.get("description") or "")
+        if not commands.safe_words(words):
+            return ask(task,'words','What should the complete new description say?')
+        if before.strip()==words:
+            task['finished']=True
+            return f"{label(row)} already has that description."
+        fields.update(before=before,supplier=row.get('supplier'))
+        supplier=" · "+str(row["supplier"]) if row.get("supplier") else ""
+        return review(task,f"Replace the full description of {label(row)}{supplier}?\nCurrent: {before or '(empty)'}\nProposed: {words}")
     if has_phrase(str(row.get('description') or ''), words):
         task['finished'] = True
         return f"{label(row)} already includes “{words}” in its catalog description."

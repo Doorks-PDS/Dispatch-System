@@ -780,7 +780,7 @@ def read_case(req,row):
             and email_domain_is_office(view.get('contact','')) and not row.get('intake_reviewed')):
         view['contact']=''
     if view.get('channel')=='Phone':
-        view['request_excerpt']=view['scope'][:170]
+        view['request_excerpt']=(view.get('scope') or '')[:170]
     view['next_step']=('Review the linked job and follow up with the caller' if view.get('phone_job_created') and view['state']=='Review' else prepared_step(view))
     if view.get('state') == 'Review':
         action = inbox_reply_action(row)
@@ -2052,6 +2052,7 @@ def update_paperwork(req:Request,ident:str,payload:PaperworkItem):
 
 
 class Decision(BaseModel):
+    ticket_stamp:str|None=Field(default=None,pattern=r'^[a-f0-9]{64}$')
     link_work_job_id:str=Field(default='',max_length=150)
     accepted_by_office:bool=False
     office_priority:Literal['Routine','Clarify urgency','Priority callback','Immediate review']|None=None
@@ -2097,9 +2098,11 @@ def review(req:Request,ident:str,payload:Decision):
         schedule_reply = inbox_reply_action(row) == 'Review requested installation dates'
         contextual=action=='Draft reply' and pds_reply_drafts.contextual(row)[0]
         direct_reply=action=='Draft reply' and (schedule_reply or contextual or row.get("estimate_review")=="site_visit" or row['kind'] in ('Job status inquiry','Schedule inquiry','Question','Document request'))
-        if payload.reply_job_id:
+        if payload.ticket_stamp and not (payload.reply_job_id or payload.link_work_job_id):
+            raise HTTPException(409,'Choose the ticket again before linking.')
+        if payload.reply_job_id and (action=='Draft reply' or payload.reply_job_id!=row.get('reply_job_id')):
             candidates=pds_inquiry_jobs.matches(req,row)
-            if not direct_reply or payload.reply_job_id not in {j['id'] for j in candidates}:
+            if not direct_reply or not pds_inquiry_jobs.current_choice(candidates,payload.reply_job_id,payload.ticket_stamp):
                 raise HTTPException(409,'Reopen the matching tickets before choosing one.')
         if row.get('routing_pending') and not direct_reply and action not in ('Approve routing','Save review','Resolve','Deny','Reopen'):
             raise HTTPException(409,'Approve the inbox destination first.')
@@ -2118,7 +2121,7 @@ def review(req:Request,ident:str,payload:Decision):
         if payload.kind!=row['kind']:
             row.pop('inbox_followup',None)
             row['suggested_work']={'Estimate request':'Sales lead','Service request':'Dispatch'}.get(payload.kind,'')
-        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day','assign_to_me','job_description','estimate_digest','reply_job_id','link_work_job_id','accepted_by_office'}))
+        row.update(payload.model_dump(exclude_none=True,exclude={'version','action','sender_rule','schedule_day','assign_to_me','job_description','estimate_digest','reply_job_id','link_work_job_id','ticket_stamp','accepted_by_office'}))
         if action in ('Save review','Approve routing'):
             row['directory_links']=intake_reading.directory_links(intake_reading.directory_index(req),row)
         if payload.accepted_by_office:
@@ -2167,7 +2170,8 @@ def review(req:Request,ident:str,payload:Decision):
                 fields["_intake_directory"]=getattr(req.app.state,"crm_store",None)
                 try:
                     if payload.link_work_job_id:
-                        if payload.link_work_job_id not in {j['id'] for j in pds_inquiry_jobs.matches(req,row) if not linking_update or j['reason'] in ('Customer work order','Job number','Purchase order','Document number','Jobsite address')}:
+                        candidates=[j for j in pds_inquiry_jobs.matches(req,row) if not linking_update or j['reason'] in ('Customer work order','Job number','Purchase order','Document number','Jobsite address')]
+                        if not pds_inquiry_jobs.current_choice(candidates,payload.link_work_job_id,payload.ticket_stamp):
                             raise HTTPException(409,'Reopen the possible matches and choose a current job.')
                         job=req.app.state.calendar_store.link_work_order(payload.link_work_job_id,row,actor)
                     else:
@@ -2193,6 +2197,9 @@ def review(req:Request,ident:str,payload:Decision):
                 defaults=pds_mail_threads.reply_defaults(row,pds_business_mail.approver_address(req))
                 draft=pds_business_mail.Draft(**{**defaults,'cc':';'.join(defaults['cc'])},body=suggested_reply({**row,'reply_job_id':payload.reply_job_id},req))
                 if direct_reply:
+                    if payload.reply_job_id:
+                        row.pop('ticket_override',None)
+                        row.pop('ticket_detached',None)
                     row.update(routing_pending=False,lane=destination(row['kind']) if schedule_reply or contextual else 'Reception',reply_job_id=payload.reply_job_id or '')
                 row['reply_owner']=actor['id']
                 row['reply_id']=pds_business_mail.save(req,hashlib.sha256(('reply'+ident).encode()).hexdigest()[:32],draft,case_id=ident)['id']
@@ -2309,7 +2316,7 @@ def search_po_jobs(req:Request,q:str='',case_id:str=''):
     admin(req)
     query=q.strip().casefold()
     if len(query)<2:return {'items':[]}
-    keys=('id','job_number','customer','address','estimate_number','sent_quote_number','po_number','status')
+    keys=('job_number','customer','address','estimate_number','sent_quote_number','po_number','invoice_number','contact','site_contact_name')
     matches=[]
     documents=getattr(req.app.state,'documents_store',None)
     estimate_jobs=set()
@@ -2321,16 +2328,15 @@ def search_po_jobs(req:Request,q:str='',case_id:str=''):
                     estimate_jobs.add(doc['job_id'])
                 elif doc.get('job_number'):
                     estimate_numbers.add(doc['job_number'])
-    for job in req.app.state.calendar_store.list_jobs():
-        if (job.get('platform') or 'pds')!='pds' or not job.get('job_number'):continue
-        fields=[str(job.get(k) or '').casefold() for k in keys[1:-1]]
+    for job in pds_inquiry_jobs.unique_jobs(req.app.state.calendar_store):
+        fields=[str(job.get(k) or '').casefold() for k in keys]
         if job['id'] in estimate_jobs or job['job_number'] in estimate_numbers:
             job={**job,'matched_estimate_number':query.upper()}
             fields.append(query)
         if all(term in ' '.join(fields) for term in query.split()):
             matches.append((query not in fields,job))
     matches.sort(key=lambda pair:pair[0])
-    result = {'items':[{k:job.get(k,'') for k in (*keys,'matched_estimate_number')} for _,job in matches[:30]]}
+    result = {'items':[dict(pds_inquiry_jobs.ticket_details(job),matched_estimate_number=job.get('matched_estimate_number','')) for _,job in matches[:30]]}
     if case_id:
         with database(req) as db:
             found = db.execute('SELECT data FROM cases WHERE id=?', (case_id,)).fetchone()
@@ -2437,6 +2443,7 @@ def send_approved_orders(req:Request,ident:str):
 
 
 class CustomerPO(BaseModel):
+    ticket_stamp:str|None=Field(default=None,pattern=r'^[a-f0-9]{64}$')
     customer:str|None=Field(default=None,max_length=300)
     address:str|None=Field(default=None,max_length=600)
     scope:str|None=Field(default=None,max_length=8000)
@@ -2467,6 +2474,11 @@ def approve_customer_po(req:Request,ident:str,payload:CustomerPO):
         if linked and (len(linked)!=1 or payload.job_id and payload.job_id not in linked):
             raise HTTPException(409,'This thread is already linked to another job. Open the linked ticket.')
         target=payload.job_id or next(iter(linked),'')
+        if payload.ticket_stamp:
+            current=[pds_inquiry_jobs.ticket_details(j) for j in req.app.state.calendar_store.list_jobs()
+                     if j.get('id')==target and pds_inquiry_jobs.eligible(j)]
+            if not payload.job_id or not pds_inquiry_jobs.current_choice(current,target,payload.ticket_stamp):
+                raise HTTPException(409,'The ticket changed. Search again and check the current job before linking this PO.')
         if not target:
             if not all(row.get(k,'').strip() for k in ('customer','address','scope')):
                 raise HTTPException(422,'Enter the customer, jobsite and requested work to create a job.')
@@ -2717,6 +2729,10 @@ def record_tracking(req:Request,ident:str,payload:TrackingReview):
                         advance_dispatch(req, order, eligible={"dispatch","new","approved","quote sent"})
                         order.pop("shipment_dispatch_pending")
                         orders._write(path,items)
+        if row.pop('packing_source',None):
+            # The reviewed order now supplies the link. Drop the provisional suggestion.
+            row.pop('ticket_override',None)
+            row.pop('auto_reason',None)
         row.update(state='Approved',order_id=order['id'],po_number=order['po_number'],tracking=tracking,version=row['version']+1)
         row['history'].append(dict(at=now(),actor=actor.get('name') or actor['id'],action=('Updated tracking on ' if tracking else 'Linked purchase order ')+order['po_number']))
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
@@ -3016,3 +3032,7 @@ def office_reply_style(req:Request):
     from app.services import pds_reply_style
     with database(req) as db:
         return pds_reply_style.summary(db)
+
+
+from app.services import pds_ticket_mail
+router.include_router(pds_ticket_mail.router)

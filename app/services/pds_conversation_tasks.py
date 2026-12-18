@@ -105,7 +105,9 @@ def intent(message):
         return "reception_intake"
     if COMMAND.match(message) and not re.match(r"^(?:please )?open (?:the |this |that )?(?:job|ticket|dispatch)\b", message, re.I):
         return "reception_intake"
-    from app.services import moses_calendar_queue, moses_ticket_selection
+    from app.services import moses_calendar_queue, moses_ticket_selection, moses_crew_change
+    if moses_crew_change.instruction(message):
+        return 'schedule'
     if moses_ticket_selection.query(message) is not None:
         return "dispatch_board"
     calendar_intent = moses_calendar_queue.intent(message)
@@ -113,6 +115,11 @@ def intent(message):
         return calendar_intent
     if moves.is_move(message):
         return "move"
+    from app.services import catalog_requests
+    if catalog_requests.create(message):
+        return 'new_part'
+    if catalog_requests.replacement(message):
+        return 'catalog'
     if re.match(r"^(?:(?:please|could you|can you|I (?:want|need) to|need to)\s+)*(?:add|edit|update|change|append)\b",message,re.I) and re.search(
             r"\b(?:parts? list|catalog (?:part|item)|[\w.-]*\d[\w.-]* (?:[a-z]+ ){0,3}part)\b",message,re.I
     ) and not re.search(r"\b(?:job|invoice|estimate|purchase order|new part|stock|price|quantity)\b",message,re.I):
@@ -127,7 +134,7 @@ def intent(message):
             return "invoice" if doc[1].lower()=="invoice" else "estimate"
         if re.search(r"\b(?:upload|attach|scan)\s+(?:a |the |this |my )?(receipt|packing slip)\b",message,re.I):
             return "delivery" if "packing slip" in message.lower() else "receipt_intake"
-        if re.search(r"\b(?:add|create|make|register)\s+(?:a |the )?new (?:catalog )?part\b",message,re.I):
+        if not catalog_requests.OTHER.search(message) and re.search(r"\b(?:add|create|make|register)\s+(?:a |the )?new (?:catalog )?part\b",message,re.I):
             return "new_part"
     history_kind = pds_service_history.kind(message)
     if history_kind:
@@ -923,7 +930,8 @@ def handle(request, payload):
             r"(?:please )?(?:schedule|move|reschedule) (?:it|that visit) (?:for|to) (.+)", m, re.I))
         if move_correction:
             kind = ""
-        if t and t["kind"] == kind == "schedule" and (dispatch_request.is_assignment(m) or dispatch_request.NOTE_COMMAND.match(m)):
+        from app.services import moses_crew_change
+        if t and t["kind"] == kind == "schedule" and (moses_crew_change.instruction(m) or dispatch_request.is_assignment(m) or dispatch_request.NOTE_COMMAND.match(m)):
             # A complete new command supersedes the prior crew, order and shortlist.
             t = None
         if not t and not kind and not interpreted and possible_change:
@@ -1129,15 +1137,13 @@ def handle(request, payload):
                 elif t["kind"] == "new_part":
                     if request.state.auth_role not in OFFICE:
                         raise HTTPException(403,"Office access is required to add a catalog part.")
-                    code=re.search(r"\b(?:part (?:number|is going to be|is)|model|sku)\s*(?:(?:is|:|=)\s*)?(?:the )?([\w./-]*\d[\w./-]*)",m,re.I)
-                    supplier=re.search(r"\b(?:supplier|manufacturer)\s+(?:is )?([^,.]+)",m,re.I)
-                    desc=re.search(r"\b(?:it is|it's|description is)\s+(?:a |an )?(.+)$",m,re.I)
-                    seed={"Item":code[1].rstrip(".") if code else "", "Description":desc[1].strip(" .") if desc else ""}
-                    if supplier:
-                        field="supplier" if "supplier" in m.lower() else "Manufacturer"
-                        seed[field]=supplier[1].strip()
-                    answer="Review the part number, supplier and description in Add Part."
-                    navigation=[{"target":"new_part","label":"Open Add Part","part":seed}]
+                    from app.services import catalog_requests, pds_part_chat
+                    if pds_part_chat.URL.search(m):
+                        result=pds_part_chat.handle(request,payload) or pds_part_chat.reply(pds_part_chat.PROMPT)
+                    else:
+                        seed=catalog_requests.create(m) or pds_part_chat.spoken_fields(m)
+                        result=pds_part_chat.review(request,seed)
+                    answer,navigation=result['answer'],result['navigation']
                     t["finished"]=True
                 elif t["kind"] in {"office_help","explain_move","qb_reference","job_documents"}:
                     if t["kind"]=="job_documents" and t.get("wait")=="document_job":
@@ -1231,7 +1237,13 @@ def handle(request, payload):
                     schedule_changed = t.pop("schedule_changed",False)
                 elif t["kind"] == "schedule":
                     from app.services.moses_visit_tasks import schedule_crew
-                    answer=schedule_crew(request,t,m,confirm)
+                    if command:=moses_crew_change.instruction(m):
+                        t["fields"]["crew_edit"]=command
+                    if t["fields"].get("crew_edit"):
+                        answer=moses_crew_change.revise(request,t,m,confirm)
+                        schedule_changed=t.pop("schedule_changed",False)
+                    else:
+                        answer=schedule_crew(request,t,m,confirm)
                 elif t["kind"] in {"estimate","invoice","purchase_order"} and document_request.use_editor(t,m,ctx.job_id):
                     from app.services.moses_visit_tasks import standalone
                     t["standalone"]=True
@@ -1394,6 +1406,8 @@ def handle(request, payload):
             response["answer"]=intake.summary(standalone_card,response["estimate_review"]) + (f"\nSay “resume {dialogue.TASK_NAMES.get(previous_kind, previous_kind)}” to return to your previous task." if switched else "")
         if updated_job:
             response["updated_dispatch"]=updated_job
+        if navigation and navigation[0].get("target")=="new_part":
+            response["catalog_review"]=True
         if changed_part:
             response["catalog_part_updated"] = changed_part
         if t and t.get("draft_card"):

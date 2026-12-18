@@ -77,6 +77,13 @@ def mail_ticket(request: Request, ident: str):
     with inbox.database(request) as db:
         inbox.sdc_paid_receipts.refresh_pending(request,db)
         row=inbox.ticket(db,ident)
+    if row['kind']=='Inquiry' and row['fields'].get('purchase_link') and row['inbox_folder']!='Trash':
+        from app.services import sdc_purchase_mail
+        link=sdc_purchase_mail.current(request,row['fields'])
+        if link==row['fields']['purchase_link']:
+            row['purchase_order']=link
+        else:
+            row['fields']['auto_reason']='The matching purchase order has changed. Check the reference.'
     if row['kind']=='Expense receipt' and row['state']=='Review':
         entries=sdc_spending.overview(request,period='all')['items']
         row['expense_matches']=inbox.sdc_paid_receipts.matches(request,row['fields'],entries)

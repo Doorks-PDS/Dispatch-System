@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 
-from app.services import assistant_dialogue as dialogue
+from app.services import assistant_dialogue as dialogue, public_research
 from app.services.assistant_activity import report
 from app.services.file_transaction import atomic_write_text, file_transaction
 from app.services.moses_agent import web_enabled
@@ -67,11 +67,16 @@ BUSINESS_QUERY = re.compile(
 
 
 def internal_subject(request, text, platform):
-    normalized = " ".join(text.casefold().split())
+    if platform not in ("pds","sdc") or request.session.get("active_platform")!=platform:
+        return True
+    import unicodedata
+    normalized = " ".join(unicodedata.normalize("NFKC",text).casefold().split())
+    if public_research.CONTROL.search(text) or public_research.ACTION.search(normalized):
+        return True
     # Generic research about customer service software is a public topic.
     generic = normalized.replace("customer service software", "support software")
     from app.services.reception_chat import SITE, CONTACT_PHONE
-    if PRIVATE.search(generic) or BUSINESS_QUERY.search(generic) or SITE.search(generic) or CONTACT_PHONE.search(generic):
+    if PRIVATE.search(generic) or public_research.INTERNAL.search(generic) or BUSINESS_QUERY.search(generic) or SITE.search(generic) or CONTACT_PHONE.search(generic):
         return True
     state = getattr(getattr(request, "app", None), "state", None)
     records = []
@@ -87,13 +92,19 @@ def internal_subject(request, text, platform):
         records.extend(pds_parts_store._load(pds_parts_store._orders_path(request)))
     if platform=="pds" and hasattr(getattr(state,"calendar_store",None),"list_jobs"):
         records = [*records,*state.calendar_store.list_jobs()]
+    if platform=="pds" and hasattr(getattr(state,"employees_store",None),"list"):
+        records = [*records,*state.employees_store.list()]
+    actor=getattr(getattr(request,"state",None),"auth_user",None)
+    if isinstance(actor,dict):
+        records=[*records,actor]
     def canonical(value):
         return " "+" ".join(re.findall(r"[\w]+", str(value or "").casefold()))+" "
     query = canonical(normalized)
     for row in records:
         fields = row.get("data") if isinstance(row.get("data"),dict) else row
         for field in ("company", "company_name", "customer", "customer_name", "name", "contact", "address",
-                      "full_name", "contact_name", "order_number", "work_order_number", "ref"):
+                      "full_name", "contact_name", "order_number", "work_order_number", "ref", "job_number",
+                      "billing_address", "jobsite", "service_address", "estimate_number", "po_number", "invoice_number"):
             value = " ".join(str(fields.get(field) or "").casefold().split())
             if len(value) >= 3 and canonical(value) in query:
                 return True
@@ -138,7 +149,7 @@ def lookup(request, platform, topic, source, *, primary=True):
     folder=getattr(request.app.state,"data_dir",None)
     if not folder:
         return fetch(request,platform,topic,source,primary=primary)
-    ident=platform+"|"+str(request.state.auth_user["id"])+"|"+topic.casefold()
+    ident="cited-v2|"+platform+"|"+str(request.state.auth_user["id"])+"|"+topic.casefold()
     key=hashlib.sha256(ident.encode()).hexdigest()
     # Fixed cache slots bound storage even when a workspace sees many different topics.
     path=Path(folder)/"assistant_teaching"/"public_lookup_cache"/(key[:3]+".json")
@@ -168,7 +179,7 @@ def fetch(request,platform,topic,source,*,primary=True):
                 item=response.json()
                 tag=item["tag_name"]
                 if (re.fullmatch(r"[a-zA-Z0-9._+-]{1,100}",tag) and not item.get("prerelease") and not item.get("draft")
-                    and item["html_url"].startswith("https://github.com/"+repo+"/releases/tag/")):
+                    and item["html_url"]=="https://github.com/"+repo+"/releases/tag/"+tag):
                     return {"answer":f"The publisher lists {tag} as its latest stable release.",
                             "research_sources":[{"title":repo+" release","url":item["html_url"]}],"lookup_status":"cited"}
             except (httpx.HTTPError,KeyError,TypeError,ValueError):
@@ -183,8 +194,11 @@ def fetch(request,platform,topic,source,*,primary=True):
             list="search",srsearch=topic,srlimit=2,srprop=""),headers={"User-Agent":"Doorks-Assistant/7.11 (public reference lookup)"},timeout=4)
         response.raise_for_status()
         hits=response.json()["query"]["search"]
-        sources=[{"title":str(row["title"])[:180],"url":"https://en.wikipedia.org/?curid="+str(row["pageid"])}
-                 for row in hits[:2] if row.get("title") and isinstance(row.get("pageid"),int) and row["pageid"]>0]
+        sources=[{"title":row["title"].strip()[:180],"url":"https://en.wikipedia.org/?curid="+str(row["pageid"])}
+                 for row in (hits[:2] if isinstance(hits,list) else [])
+                 if isinstance(row,dict) and isinstance(row.get("title"),str) and row["title"].strip()
+                 and not public_research.UNTRUSTED_CLAIM.search(row["title"])
+                 and type(row.get("pageid")) is int and row["pageid"]>0]
     except (httpx.HTTPError,KeyError,TypeError,ValueError):
         sources=[]
     if sources:
@@ -206,7 +220,7 @@ def recover(request,payload,result):
         return result
     if payload.action_context or getattr(payload.task_context,"attachment_id","") or getattr(payload.job_context,"job_id","") or getattr(payload.task_context,"job_id",""):
         return result
-    if dialogue.SEARCH.fullmatch(message) or result.get("task_version") and not result.get("read_only"):
+    if public_research.topic(message) is not None or result.get("task_version") and not result.get("read_only"):
         return result
     topic,source=catalog_query(message,request)
     if topic:
@@ -231,18 +245,19 @@ def recover(request,payload,result):
 
 
 def after_explicit_search(request,message,platform,result):
-    match=dialogue.SEARCH.fullmatch(message)
-    if not match or result.get("internal_lookup") or result.get("research_sources") or not web_enabled(platform) or internal_subject(request,match[1],platform):
+    subject=public_research.topic(message)
+    if (not subject or result.get("internal_lookup") or result.get("research_sources") or not web_enabled(platform)
+            or len(subject)>450 or public_research.AMBIGUOUS.search(subject) or internal_subject(request,subject,platform)):
         return result
-    topic,source=catalog_query(match[1],request)
-    return lookup(request,platform,topic or match[1],source,primary=False)
+    topic,source=catalog_query(subject,request)
+    return lookup(request,platform,topic or subject,source,primary=False)
 
 
 def explicit(request,message,platform):
     match=re.fullmatch(r"Look up this public topic: ([^\n]{3,90})",message,re.I)
     if not match:
         return None
-    if internal_subject(request,match[1],platform):
+    if public_research.AMBIGUOUS.search(match[1]) or internal_subject(request,match[1],platform):
         return {"answer":"Which public product or topic should I look up?"}
     if not web_enabled(platform):
         return {"answer":"Live web search is off here."}

@@ -43,6 +43,25 @@ def review(request, fields):
                  catalog_review=True, navigation=[{"target": "new_part", "label": "Review part", "part": fields}])
 
 
+def spoken_fields(text):
+    """Retain explicitly labeled fields when the spoken draft lacks a model or uses prose."""
+    from app.services import catalog_requests as commands
+    if commands.OTHER.search(text) or commands.UNSAFE.search(text):
+        return {}
+    seed={}
+    code=re.search(r"\b(?:part (?:number|is going to be|is)|model|sku)\s*(?:(?:is|:|=)\s*)?(?:the )?([\w./-]*\d[\w./-]*)",text,re.I)
+    if code:
+        seed["part_number"]=code[1].rstrip(".")
+    for label in ("supplier","manufacturer"):
+        match=re.search(r"\b"+label+r"\s*(?:is |: | )([^,;.]+)",text,re.I)
+        if match:
+            seed[label]=match[1].strip()
+    desc=re.search(r"\b(?:it is|it's|description is)\s+(?:a |an )?(.+)$",text,re.I)
+    if desc and commands.safe_words(desc[1]):
+        seed["description"]=desc[1].strip(" .")
+    return seed
+
+
 def handle(request, payload):
     if getattr(request.state, "auth_role", None) not in ("office", "office_admin"):
         return
@@ -55,6 +74,9 @@ def handle(request, payload):
     if OTHER.search(words):
         return
     if not links:
+        from app.services import catalog_requests
+        if seed:=catalog_requests.create(text):
+            return review(request,seed)
         if pending:
             confirmed = MODEL.search(text) or re.fullmatch(r"\s*([A-Za-z0-9][A-Za-z0-9./_-]{1,79})[.!]?\s*", text)
             if confirmed and any(c.isdigit() for c in confirmed[1]):

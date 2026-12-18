@@ -13,17 +13,14 @@ def check(base,chrome,_):
         assert api.post(base+'/auth/login-pin',data=dict(pin=TEST_PIN)).ok
         assert api.post(base+'/pds-moses-center/unlock',data={'pin':CENTER_PIN}).ok
         jobs=api.get(base+'/calendar/jobs').json()['jobs']
-        job=next(j for j in jobs if j['customer']=='Futuristics Machine')
+        job=next(j for j in jobs if j.get('customer') and j.get('job_number') and j.get('kind')=='dispatch')
         po=job.get('po_number') or 'EX-7100'
         assert api.post(base+'/pds-moses-center/manual',multipart=dict(lane='Reception',subject='Customer purchase order',
             sender='buyer@example.test',body='Please proceed. Our purchase order # '+po+' for job '+job['job_number'])).ok
         page=ctx.new_page()
         page.goto(base+'/ui')
         page.locator('#navReceptionist').evaluate('b=>b.click()')
-        page.get_by_role('button',name='Approve to Purchase orders').click()
-        page.locator('.moses-queue-tile[data-queue="Office"]').click()
-        page.get_by_role('button',name='Purchase orders (1)',exact=True).click()
-        page.locator('.moses-case').filter(has_text='Customer purchase order').click()
+        page.get_by_role('button',name='Review customer PO',exact=True).click()
         expect(page.get_by_role('button',name='Existing job',exact=True)).to_have_attribute('aria-pressed','true')
         expect(page.get_by_label('Find existing job')).to_have_value(job['job_number'])
         page.locator('.moses-po-matches').get_by_role('button',name=job['job_number']+' · '+job['customer'],exact=False).click()
