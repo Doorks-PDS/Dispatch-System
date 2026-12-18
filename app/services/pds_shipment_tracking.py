@@ -86,12 +86,21 @@ def record_notice(order, row, tracking):
     previous = parcels.get(tracking, {})
     stamp = message_time(row)
     stamp = stamp.astimezone(timezone.utc).isoformat() if stamp else ""
-    if stamp < previous.get("at", ""):
+    if stamp < previous.get("at", "") or (previous and not stamp):
         return
     eta = notice_date(row)
-    updated_eta = bool(eta or delivery_pending(row))
+    text=notice_text(row)
+    delivered=bool(re.search(r'(?im)^(?:fw(?:d)?:\s*)?(?:your |the )?(?:(?:package|shipment|order|parcel) (?:has been |was |is )?)?delivered\b|^delivery confirmed\b',text)
+                   and not re.search(r'(?i)\b(?:not delivered|attempted|expected|failed|undelivered|will be delivered|exception|dispute)\b',text))
+    if previous.get('delivered') and not delivered:
+        return
+    if delivered:
+        eta=''
+    updated_eta = bool(eta or delivery_pending(row) or delivered)
     parcels[tracking] = dict(at=stamp, carrier=row.get("carrier") or previous.get("carrier", ""),
                              eta=eta if updated_eta else previous.get("eta", ""))
+    if delivered:
+        parcels[tracking]['delivered']=True
     order["tracking_number"] = primary
     if primary == tracking and updated_eta:
         order.update(arrival_date=eta, expected_arrival_date=eta)
@@ -113,6 +122,9 @@ def attach(rows, orders):
             if tracking == primary:
                 eta = order.get("arrival_date") or order.get("expected_arrival_date") or ""
             label = " · ".join(filter(None, (order.get("po_number"), notice.get("carrier"), "Tracking " + tracking)))
+            if notice.get('delivered'):
+                label += ' · Carrier reported delivery'
+                eta=''
             if eta:
                 try:
                     arrival = date.fromisoformat(eta)

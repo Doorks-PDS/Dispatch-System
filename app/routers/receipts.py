@@ -152,6 +152,8 @@ async def create_receipt(
                 raise HTTPException(409,"This upload request has different details. Reopen the document.")
             return {"ok":True,"item":_receipt_view(request, prior)}
         register.link_order(request,record)
+        if not record.get('po_number') and not record.get('po_id') and role in ('office','office_admin') and (record.get('job_number') or record.get('notes')):
+            register.infer_order(request,record,record['notes'])
         validate_references(request,record)
         target = base / filename
         target.write_bytes(data)
@@ -638,7 +640,8 @@ def save_moses_receipt(request, details, original):
             return r.get('date')==details['date'] and (not r.get('card_last4') or not details['card_last4'] or r['card_last4']==details['card_last4'])
         if details.get('document_type','Receipt')=='Receipt' and any(same_purchase(r) for r in items):
             raise HTTPException(409,'A matching expense is already in Accounting. Review the existing receipt before filing.')
-        register.link_order(request,details)
+        if not details.get('po_id'):
+            register.link_order(request,details)
         validate_references(request,details)
         rid=uuid.uuid4().hex
         name=Path(original[0]).name

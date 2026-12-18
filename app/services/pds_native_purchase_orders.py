@@ -44,9 +44,13 @@ def parse(node, scope):
     total = Decimal(node.findtext("TotalAmount") or "")
     if not total.is_finite():
         raise ValueError("Invalid order total")
+    grouped = set(node.findall("PurchaseOrderLineGroupRet/PurchaseOrderLineRet"))
     lines = []
     for line in node.iter("PurchaseOrderLineRet"):
-        lines.append(dict(item=line.findtext("ItemRef/FullName") or "", description=line.findtext("Desc") or "",
+        lines.append(dict(**({"grouped":True} if line in grouped else {}),
+                          **({"closed":True} if line.findtext("IsManuallyClosed")=="true" else {}),
+                          **({"unit":line.findtext("UnitOfMeasure")} if line.findtext("UnitOfMeasure") else {}),
+                          item=line.findtext("ItemRef/FullName") or "", description=line.findtext("Desc") or "",
                           item_id=line.findtext("ItemRef/ListID") or "", rate=line.findtext("Rate") or "",
                           quantity=line.findtext("Quantity") or "", received=line.findtext("ReceivedQuantity") or "",
                           amount=line.findtext("Amount") or ""))
@@ -72,10 +76,20 @@ def consume(request, record, session, root):
     cursor = rs.get("iteratorID","")
     if remaining < 0 or remaining and (not cursor or not rows):
         raise ValueError("Invalid order iterator")
+    previous = snapshot(request,record) if not remaining else []
     ar.store_page(location(request),scope,session["ap_run"],session["ap_page"],rows,remaining)
     if remaining:
         session.update(stage="ap_ready",ap_cursor=cursor,ap_page=session["ap_page"]+1)
         return "99"
+    from app.services import pds_desktop_stock
+    try:
+        pds_desktop_stock.sync(request,record,previous,snapshot(request,record))
+        record.pop('stock_sync_error',None)
+    except Exception:
+        # Never block Payables or repeat Desktop writes on a local stock error.
+        import logging
+        logging.getLogger(__name__).exception("Desktop receiving needs inventory review")
+        record['stock_sync_error']='Verify the receiving journal and company before counting stock.'
     session["stage"] = "verified"
     return "100"
 

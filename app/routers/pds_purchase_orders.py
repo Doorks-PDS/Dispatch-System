@@ -906,7 +906,15 @@ def list_receiving(platform:str,request:Request):
             if not event.get("to_inventory"):continue
             sku=event.get("sku","")
             inventory[sku]=round(inventory.get(sku,0)+float(event["quantity"]),4)
-        return {"orders":result,"events":events,"received_stock_by_sku":inventory,
+        extra = {}
+        if platform=="pds" and not field_view:
+            from app.services import pds_desktop_stock as stock, pds_desktop_references as refs
+            state = _read(stock.path(request),{})
+            if state:
+                extra['desktop_stock']={k:state.get(k) for k in ('checked','review','added')}
+            if (refs.profile(request) or {}).get('stock_sync_error'):
+                extra['desktop_stock']={'error':'Stock update incomplete. Check Desktop sync.'}
+        return {**extra,"orders":result,"events":events,"received_stock_by_sku":inventory,
                 "note":"Received stock is a receiving-journal total, not live on-hand inventory."}
 
 def _release_received(request,order):
@@ -1027,6 +1035,8 @@ def stock_previous_receipt(event_id: str, payload: ReceiptStockLink, request: Re
             return {"duplicate":True}
         if row.get("warehouse") or row.get("to_inventory") or event.get("to_inventory"):
             raise HTTPException(409,"This receipt was already assigned to stock")
+        if event.get('desktop_id') and row.get('part_id')!=payload.part_id:
+            raise HTTPException(409,"The Desktop receipt belongs to another part")
         if payload.part_id not in pds_delivery_lines.stock_catalog(request):
             raise HTTPException(409,"Select an active part from the Parts List")
         row.update(part_id=payload.part_id,warehouse=True,to_inventory=True,stocked_by=_actor(request)["name"],stocked_at=datetime.now(timezone.utc).isoformat())

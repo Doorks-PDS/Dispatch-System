@@ -1,1 +1,1 @@
-PDS_RELEASE = "8.03"
+PDS_RELEASE = "8.04"

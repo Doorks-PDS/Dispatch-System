@@ -70,6 +70,8 @@ def matching_order(request, source, address):
 
 
 def preview(request, row, omit_tracking=False):
+    if row['fields'].get('mail_signal')=='promotion':
+        raise HTTPException(409,'Possible promotion. Check the original before replying.')
     if row['kind'] == 'Payment notice':
         raise HTTPException(409, 'This card payment notice is for review only.')
     text = pds_inquiry_reading.reply_request(row['subject'],row['body'],row['sender'])
@@ -145,6 +147,14 @@ def preview(request, row, omit_tracking=False):
         intent = 'Payment confirmation'
         wording = 'Thanks for the payment confirmation. We’ll use this notice to check our card records.'
         evidence = 'Card payment acknowledgment'
+    elif row['fields'].get('mail_signal')=='paperwork':
+        intent='Invoice correspondence'
+        wording='Thanks for letting us know. We’ll check the invoice and signed paperwork and follow up.'
+        evidence='Invoice and signature request'
+    elif re.search(r'\b(?:reschedule|move (?:our|the) (?:delivery|appointment)|change (?:my|our|the) delivery date)\b',text,re.I):
+        intent='Schedule change'
+        wording='Thanks for the update. Could you send the dates and times that work best for you? We’ll check availability before confirming.' if not re.search(r'\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\d+/\d+',text,re.I) else 'Thanks for sending the new timing. We’ll check availability and follow up to confirm.'
+        evidence='Requested timing only. No appointment has changed.'
     elif QUOTE.search(source):
         intent = 'Quote request'
         missing = []
@@ -162,5 +172,27 @@ def preview(request, row, omit_tracking=False):
         intent = 'Customer inquiry'
         wording = 'Thanks for reaching out. We’ve received your message and will follow up with you.'
         evidence = 'Original email'
-    return dict(intent=intent,body='Hi,\n\n'+wording+'\n\nThank you,\nSaddleback Design Co.',evidence=evidence,
+    greeting,closing='Hi','Thank you'
+    if row['kind']=='Inquiry' and getattr(getattr(getattr(request,'app',None),'state',None),'data_dir',None):
+        from app.services import sdc_mail_intake, pds_reply_style
+        from pathlib import Path
+        if (Path(request.app.state.data_dir)/'business_workspaces'/'sdc'/'atlas_inbox.sqlite').is_file():
+            with sdc_mail_intake.database(request) as db:
+                drafts=[v[0] for v in db.execute('''SELECT DISTINCT json_extract(r.data,'$.body') FROM replies r
+                    LEFT JOIN inbox_folders f ON f.ticket=r.ticket
+                    WHERE json_extract(r.data,'$.status')='Accepted' AND coalesce(f.folder,'')!='Trash'
+                    ORDER BY r.rowid DESC LIMIT 400''') if v[0]]
+            examples=[]
+            for draft in drafts:
+                g=re.match(r'(?i)^\s*(Hi|Hey|Hello)\b',draft)
+                c=re.search(r'(?im)^\s*(Thank you|Thanks)[,!]?\s*$',draft)
+                q=re.search(r'(?i)\b(Can you|Could you)\b',draft)
+                examples.append(dict(greeting=g[1].title() if g else '',thanks=c[1].capitalize() if c else '',
+                                     request=q[1].capitalize() if q else '',short=len(draft.split())<70))
+            prefs=pds_reply_style.preferences(examples)
+            greeting=prefs['greeting'] or greeting
+            closing=prefs['thanks'] or closing
+            if prefs['request']:
+                wording=wording.replace('Could you send',prefs['request']+' send')
+    return dict(intent=intent,body=greeting+',\n\n'+wording+'\n\n'+closing+',\nSaddleback Design Co.',evidence=evidence,
                 order_id=matched['id'] if matched else '')

@@ -68,6 +68,11 @@ def draft(subject, body, sender, extracted):
         return effective, 'Payment notice', {**dict.fromkeys(FIELDS, ''), **notice}, []
     clean = pds_inquiry_reading.email_request_text(original or body)
     text = '\n'.join((subject, clean, extracted))
+    from app.services.inbox_signals import signal
+    notice=signal(subject,clean,extracted)
+    if notice:
+        reason='Possible promotion · review only' if notice=='promotion' else 'Check the invoice and signature request'
+        return effective,'Inquiry',dict(dict.fromkeys(FIELDS,''),mail_signal=notice,auto_reason=reason),[]
     bill, conflicts = pds_bill_reading.fields(text)
     expense = pds_center_intake.expense(subject, clean, extracted, effective)
     merchant = pds_center_intake.capture(r'^\s*(?:merchant|vendor|supplier|sold by)\s*:\s*([^\n|]{2,100})', text)
@@ -138,7 +143,7 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
             from app.services.pds_payment_evidence import example
             if example(item.subject,item.body,item.sender):
                 fields.update(reply_example=True,auto_reason='Reply example only. No accounting entry was created.')
-            elif automatic and kind!='Payment notice':
+            elif automatic and kind!='Payment notice' and not fields.get('mail_signal'):
                 fields["auto_intake"]="pending"
                 if automatic == "direct":fields["direct_delivery"]=True
             ident = uuid4().hex
@@ -168,6 +173,8 @@ def ticket(db, ident):
     data['reply_address'] = receiving_address()
     for key in ('fields','warnings'):
         data[key] = json.loads(data[key])
+    if data['fields'].get('mail_signal')=='promotion':
+        data['reply_recipient']=''
     if data['kind']=='Expense receipt' and not data['fields'].get('payment_method'):
         from app.services.mail_finance import instrument
         brand,digits,_=instrument(data['body'])

@@ -233,10 +233,10 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const note=el('p','Checking verified office forwards…');box.append(note);
       try{
         const data=await fetchJSON(base+'/reply-style');
-        note.textContent=data.examples+' distinct office replies found · '+data.short+' under 70 words';
+        note.textContent=data.examples+(data.examples===1?' distinct office reply found · ':' distinct office replies found · ')+data.short+' under 70 words';
         const choices=[data.greeting,data.thanks,data.request].filter(Boolean);
         box.append(el('p',choices.length?'Draft preferences · '+choices.join(' · '):'Moses keeps the usual wording until three replies agree and form a majority.'),
-          el('p','To share a past thread, put “Reply example” above the forwarded conversation. Keep the From lines. Only verified office forwards contribute.'),
+          el('p','To share a past thread, put “Reply example” above the forwarded conversation. Keep the From lines. For a verified forward with no original sender, open the email and choose “Use my reply as an example” if you wrote it.'),
           el('p','Moses uses common greetings, thanks and request wording in drafts. Customer details stay in the original conversation. Moving a forward to Trash removes its contribution.','hint'));
       }catch(e){note.textContent=e.message;}
     })));
@@ -1079,6 +1079,15 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       acceptanceVisibility();kind.addEventListener('change',acceptanceVisibility);
       const actions=el('div','','moses-case-actions'),status=el('p');status.setAttribute('role','status');actions.classList.add('moses-review-actions');box.append(actions,status,editor,original);
       if(r.auto_reason && !r.review_flag && r.shipment_review?.status!=='waiting')box.insertBefore(el('p',r.auto_reason,'hint'),actions);
+      if(r.allow_office_example && r.inbox_folder!=='Trash'){
+        const toggle=button(r.office_example?'Remove reply example':'Use my reply as an example',async()=>{
+          if(!r.office_example && !confirm('Is the first message your office’s own wording? Only use it if you wrote it or verified the author. This will not file or send anything.'))return;
+          toggle.disabled=true;
+          try{await post(base+'/cases/'+r.id+'/office-example',{version:r.version});await reload();r=rows.find(i=>i.id===r.id);paint();}
+          catch(e){status.textContent=e.message;toggle.disabled=false}
+        });
+        box.insertBefore(toggle,actions);
+      }
       if(r.auto_notice){
         box.insertBefore(el('p','Linked by Moses · '+r.po_number+' · '+r.kind,'hint'),actions);
         actions.append(button('Undo PO link',async()=>{

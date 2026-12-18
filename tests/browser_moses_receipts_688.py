@@ -49,6 +49,19 @@ def check(base,chrome,screenshots):
         with p.expect_response(lambda r:r.url.endswith('/receipts/extract')) as scan:
             form.locator('input[name=file]').set_input_files(dict(name='fixture.pdf',mimeType='application/pdf',buffer=b'%PDF-1.4 receipt fixture'))
         assert scan.value.ok
+        assert 'expense_lines' not in scan.value.json()['fields']
+        expect(form.get_by_label('Item category')).to_have_count(0)
+        office=browser.new_context(viewport={'width':1280,'height':900});login(office,base,'officeqa')
+        assert office.request.post(base+'/accounting/unlock',data={'pin':'9660'}).ok
+        p=office.new_page()
+        p.goto(base+'/ui')
+        p.locator('#navFormsReceipts').click()
+        p.set_viewport_size({'width':390,'height':844})
+        p.get_by_title('Read a receipt or packing slip').click()
+        form=p.locator('#receipt_submit_form')
+        with p.expect_response(lambda r:r.url.endswith('/receipts/extract')) as scan:
+            form.locator('input[name=file]').set_input_files(dict(name='fixture.pdf',mimeType='application/pdf',buffer=b'%PDF-1.4 receipt fixture'))
+        assert scan.value.ok
         expect(form.get_by_label('Item category')).to_have_count(2)
         form.get_by_label('Item category').nth(1).select_option('Tools & Equipment')
         expect(form.get_by_text('Charges match the receipt total.')).to_be_visible()
@@ -60,8 +73,6 @@ def check(base,chrome,screenshots):
         assert item['authorization_status']=='Pending Authorization'
         assert [(x['category'],x['amount']) for x in item['expense_lines']]==[('Parts & Materials',40),('Tools & Equipment',10)]
         assert tech.request.post(base+'/receipts/'+item['id']+'/authorize').status==403
-        office=browser.new_context(viewport={'width':1280,'height':900});login(office,base,'officeqa')
-        assert office.request.post(base+'/accounting/unlock',data={'pin':'9660'}).ok
         assert office.request.post(base+'/receipts/'+item['id']+'/authorize').ok
         q=office.new_page();q.set_default_timeout(9000);q.goto(base+'/ui')
         q.get_by_role('button',name='Accounting Hub',exact=False).first.click()

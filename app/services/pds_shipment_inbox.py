@@ -2,6 +2,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 import logging
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -144,7 +145,7 @@ def find(req, items, row):
         return Match(number,scope,'waiting')
     remote = direct[0]
     billing = row.get('kind') == 'Supplier bill'
-    eligible = notices.billable_order(remote) if billing else remote.get('status')=='On order'
+    eligible = notices.billable_order(remote) if billing else remote.get('status') in ('On order','Partially received')
     if not eligible or not remote.get('id') or not remote.get('txn'):
         return uncertain
     if mapped:
@@ -188,7 +189,7 @@ def notice_candidate(req, row, match):
     order = match.order
     candidate = dict(order, po_number=match.number)
     if match.external:
-        if order.get('status')=='On order':
+        if order.get('status') in ('On order','Partially received'):
             candidate['status']='Ordered'
         if row.get('mail_trust','').startswith('vendor:') and order.get('vendor_id') and directory.database(req).exists():
             local = row['mail_trust'].split(':',1)[1]
@@ -208,10 +209,16 @@ def verified_order(req, db, items, row, match):
     order = match.order
     candidate = notice_candidate(req, row, match)
     if match.external:
-        if db.execute("""SELECT 1 FROM cases WHERE json_extract(data,'$.state')='Approved'
-                AND json_extract(data,'$.order_id')=? AND COALESCE(json_extract(data,'$.tracking'),'')!=''
-                LIMIT 1""",(order['id'],)).fetchone():
-            return None
+        prior=[json.loads(r[0]) for r in db.execute("""SELECT data FROM cases WHERE json_extract(data,'$.state')='Approved'
+                AND json_extract(data,'$.order_id')=? AND COALESCE(json_extract(data,'$.tracking'),'')!=''""",(order['id'],))]
+        if prior:
+            code=row.get('tracking','').upper()
+            stamp=tracking.message_time(row)
+            if (not code or not stamp or not tracking.notice_date(row) or any(
+                    old['tracking'].upper()!=code or (old.get('carrier') or '').lower()!=(row.get('carrier') or '').lower()
+                    or not tracking.message_time(old) or tracking.message_time(old)>=stamp for old in prior)):
+                return None
+            candidate['tracking_number']=code
     others = [o for o in items if o['id']!=order['id']]
     if choose([*others,candidate],row) is candidate:
         return order

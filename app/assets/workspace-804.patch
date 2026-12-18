@@ -1,0 +1,25 @@
+diff --git a/static/app.js b/static/app.js
+index 803..804
+--- a/static/app.js
++++ b/static/app.js
+@@ -21983,4 +21983,20 @@
+       const q=el('receiveSearch').value.toLowerCase().trim(),host=el('receiveOrders');host.replaceChildren();
+       const statusChoice=el('receiveFilter').value;
++      const sync=data.desktop_stock;
++      if(sync && platform==='pds' && isOfficeUser()){
++        const panel=document.createElement('details'), title=document.createElement('summary');
++        const problems=sync.review||[];
++        title.textContent=sync.error||(!sync.checked?'QuickBooks stock · awaiting complete sync':
++          'QuickBooks stock · '+sync.added+' units added last sync · '+problems.length+' orders to check');
++        title.style.cssText='cursor:pointer;font-weight:700;padding:10px 0';
++        panel.append(title);
++        const note=document.createElement('p');
++        note.textContent=(sync.checked?new Date(sync.checked).toLocaleString()+' · ':'')+'Prior receipts are excluded from opening stock. Count those parts once. Check item links and quantities before adjusting.';
++        panel.append(note);
++        for(const row of problems.filter(r=>!q||String(r.number).toLowerCase().includes(q))){
++          const line=document.createElement('p');line.textContent='⚑ '+row.number+' — '+row.reason;panel.append(line);
++        }
++        el('desktopStockReview')?.remove();panel.id='desktopStockReview';host.before(panel);
++      }
+       const matchingOrders=data.orders.filter(o=>{
+         const status=String(o.receiving_status||'Pending').toLowerCase();

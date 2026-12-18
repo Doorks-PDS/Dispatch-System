@@ -33,7 +33,7 @@ def discover(request, record):
             if any(row.get(k)!=v for k,v in identity.items()):
                 row['status']='Review changed PO link'
                 continue
-            row.update(local=str(po.get('status') or ''),eligible=True)
+            row.update(local='' if po.get('desktop_received') else str(po.get('status') or ''),eligible=True)
 
 
 def start(request,record,session):

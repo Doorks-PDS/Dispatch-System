@@ -160,7 +160,7 @@ def auto_expense(req,platform,ident,f,original):
               card_last4=f['card_ending'][-4:],payment_method=f['payment_method'],receipt_number=f['reference'],
               document_type='Receipt',authorization_status='Pending Authorization',moses_case=ident,
               uploaded_by_id='moses',employee='',job_number='',po_number='',customer='',expense_lines=[],notes='')
-    data.update({k:f[k] for k in ('employee','job_number','po_number','po_id','job_id','customer') if f.get(k)})
+    data.update({k:f[k] for k in ('employee','job_number','po_number','po_id','job_id','customer','order_match') if f.get(k)})
     with write_guard(req):
         peers=[r for r in receipts._load(receipts._paths(req)[1]) if not r.get('deleted_at') and r.get('document_type','Receipt')=='Receipt' and
                sdc_paid_receipts.merchant_key(r.get('vendor'))==sdc_paid_receipts.merchant_key(data['vendor'])]
@@ -369,13 +369,20 @@ def finance_result(req,platform,ident,kind,subject,body,sender,files,warnings,*,
     if kind=='Supplier bill':
         rid,created=auto_bill(req,platform,ident,f,verified_order);collection='bills'
     else:
-        if platform=='pds':direct=True
-        if direct and (f.get("po_number") or f.get("bill_reference") or re.search(r"\b(?:invoice|bill)\s*(?:#|no\.|number)",subject+" "+body,re.I)):
+        if platform=='pds':
+            direct=True
+            from app.services import pds_receipt_register, pds_supplier_notices
+            printed='\n'.join([subject,body,*readings])
+            if receipt_ready(f) and not f.get('bill_reference') and not re.search(r'\b(?:invoice|bill)\b',printed,re.I):
+                pds_receipt_register.infer_order(req,f,printed)
+                if pds_supplier_notices.PO.search(printed) and not f.get('po_id'):
+                    raise HTTPException(422,'Verify the printed PO, job and supplier before filing.')
+        if direct and not f.get("po_id") and (f.get("po_number") or f.get("bill_reference") or re.search(r"\b(?:invoice|bill)\s*(?:#|no\.|number)",subject+" "+body,re.I)):
             raise HTTPException(422,"Review this receipt against the supplier bill.")
         payment=supplier_payment(req,platform,ident,f,direct=direct)
         if payment:
             return dict(record=payment[0],created=payment[1],collection='payments',fields={k:f[k] for k in ('vendor','date','amount','reference','payment_method')})
-        if f.get('po_number'):
+        if f.get('po_number') and not f.get('po_id'):
             raise HTTPException(422,'Confirm the PO and whether this receipt settles a supplier bill.')
         original=next(((n,b) for n,b in files if Path(n).suffix.lower() in ('.pdf','.png','.jpg','.jpeg')),('Receipt email.txt',body.encode()))
         rid,created=auto_expense(req,platform,ident,f,original);collection='expenses'

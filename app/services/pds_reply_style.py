@@ -17,12 +17,19 @@ def samples(rows):
                 or row.get('state') in {'Trash','Denied'} or row.get('kind') == 'Spam'):
             continue
         text = row.get('body','')[:50000]
-        if not (reading.FORWARD.match(row.get('subject','')) or reading.DIVIDER.search(text)):
+        if row.get('office_example'):
+            # A reviewer attested to this first paragraph only, never the quoted thread.
+            first=re.split(r'(?im)^\s*(?:from:|on .{1,220} wrote:|>+|--+original message|begin forwarded message:)',text,1)[0].strip()
+            if len(first.split())>=5:
+                text='From: Office <example@prioritydoors.com>\n'+first
+        else:
+            text=re.sub(r'(?im)^[ \t>]*on [^\n]{1,190}?<([\w.+-]+@[^\s>]+)> wrote:[ \t]*$',r'From: \1',text)
+        if not (row.get('office_example') or reading.FORWARD.match(row.get('subject','')) or reading.DIVIDER.search(text)):
             continue
         # Parse each header independently. A customer responding to a staff
         # member must never supply the greeting or wording of that staff member.
-        headers=list(reading.FROM.finditer(text))[:24]
-        for i,h in enumerate(headers):
+        headers=list(reading.FROM.finditer(text))[:25]
+        for i,h in enumerate(headers[:24]):
             address=reading.mailbox(h[1])[1].lower()
             if not address.endswith('@prioritydoors.com') or address.startswith(('moses@','noreply@')):
                 continue
@@ -48,7 +55,10 @@ def samples(rows):
 def summary(db):
     rows=(json.loads(raw) for raw, in db.execute(
         "SELECT data FROM cases WHERE json_extract(data,'$.mail_trust')='office' ORDER BY rowid DESC LIMIT 400"))
-    examples=list(samples(rows))
+    return preferences(list(samples(rows)))
+
+
+def preferences(examples):
     result={'examples':len(examples), 'short':sum(x['short'] for x in examples)}
     for key in ('greeting','thanks','request'):
         counts=Counter(x[key] for x in examples if x[key])

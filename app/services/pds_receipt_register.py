@@ -9,12 +9,12 @@ def fingerprint(record, data):
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode() + b"\0" + data).hexdigest()
 
 
-def link_order(request, item):
+def link_order(request, item, *, background=False):
     from app.routers import pds_purchase_orders as orders
     from app.services import pds_operations_settings, pds_quickbooks_purchase_orders
     ref = (item.get("po_number") or "").strip().casefold()
     tracking=str(item.get("tracking_number") or "").strip().upper() if item.get("document_type")=="Packing Slip" else ""
-    if not (ref or tracking) or getattr(request,"session",{}).get("active_platform") != "pds":
+    if not (ref or tracking) or (not background and getattr(request,"session",{}).get("active_platform") != "pds"):
         return
     rules = pds_operations_settings.read(request)["rules"]
     match_po = bool(ref and rules["link_receipt_po"])
@@ -43,7 +43,7 @@ def link_order(request, item):
     item.update(po_id=order["id"],po_number=order["po_number"])
     if job:
         item["job_id"]=job["id"]
-        if request.state.auth_role in ("office","office_admin") or item.get("job_number"):
+        if background or getattr(request.state,"auth_role","") in ("office","office_admin") or item.get("job_number"):
             item.update(job_number=job.get("job_number",""),customer=job.get("customer",""))
 
 
@@ -63,3 +63,60 @@ def allocations(item):
 def csv_text(value):
     text=str(value or "")
     return "'"+text if text.lstrip().startswith(("=","+","-","@")) or text.startswith(("\r","\n","\t")) else text
+
+
+def infer_order(request, item, text):
+    """Use printed PO evidence or an exact job, merchant and amount together."""
+    import re
+    from app.routers import pds_purchase_orders as orders
+    from app.services import pds_supplier_notices as notices, pds_shipment_inbox as inbox
+    from app.services import pds_operations_settings, pds_quickbooks_purchase_orders as qb, statement_review
+    if item.get('po_id') or not pds_operations_settings.read(request)['rules']['link_receipt_po']:
+        return
+    if re.search(r"(?i)\b(?:wrong|cancelled|dispute|ignore|personal|do not|don.t|instead|refund|credit memo|reversed)\b",text):
+        return
+    vendor=str(item.get('vendor') or '').strip().casefold()
+    if not vendor:
+        return
+    available=orders._read(orders._paths(request,create=False)[0],[])
+    candidates=[o for o in available if notices.billable_order(o) and not o.get('deleted_at') and
+                str(o.get('vendor') or o.get('supplier') or '').strip().casefold()==vendor]
+    numbers=set(notices.PO.findall(text))
+    if item.get('po_number'):
+        numbers.add(notices.reference(item['po_number']))
+    jobs=set(re.findall(r'(?i)\b(?:job|work order)\s*(?:number|no\.|#|:)?\s*(\d{4}-\d+)\b',text))
+    if item.get('job_number'):
+        jobs.add(str(item['job_number']).strip())
+    if len(numbers)>1 or len(jobs)>1 or re.search(r'(?i)\b(?:multiple|split|several) (?:orders|jobs|POs)\b',text):
+        return
+    if numbers:
+        number=next(iter(numbers))
+        local=[o for o in available if notices.reference(o.get('po_number'))==number]
+        match=inbox.find(request,available,dict(subject=text,body='',kind='Supplier bill',
+                      po_number=item.get('po_number') or number)) if getattr(request,'state',None) else None
+        if match:
+            if match.status!='linked' or match.external or local:
+                return
+            local=[match.order]
+        if len(local)!=1 or local[0] not in candidates:
+            return
+        candidates=local
+    elif not jobs or not statement_review.cents(item.get('amount')) or re.search(r'(?i)\b(?:PO|purchase order)\b',text):
+        return
+    else:
+        candidates=[o for o in candidates if statement_review.cents(o.get('total'))==statement_review.cents(item['amount'])]
+    calendar=getattr(request.app.state,'calendar_store',None)
+    if jobs:
+        if not calendar:
+            return
+        job_list=calendar.list_jobs()
+        candidates=[o for o in candidates if (qb._job(o,job_list) or {}).get('job_number') in jobs]
+    if len(candidates)!=1:
+        return
+    order=candidates[0]
+    if item.get('job_id') and item['job_id']!=order.get('job_id'):
+        return
+    result=dict(item,po_number=order['po_number'])
+    link_order(request,result,background=True)
+    if result.get('po_id')==order['id']:
+        item.update(result,order_match='Printed PO and supplier' if numbers else 'Job, supplier and total')

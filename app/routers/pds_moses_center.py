@@ -435,6 +435,11 @@ def classify(data,extracted,files=()):
     if kind in pds_billing_replies.REVIEWABLE:
         review = pds_billing_replies.assess(data.subject,data.body,data.sender)
         kind = pds_billing_replies.category(kind,data.subject,review) or kind
+    from app.services.inbox_signals import signal
+    notice=signal(data.subject,current,extracted)
+    if notice and kind in ('Question','Expense receipt','Supplier bill','Invoice correspondence','Document request','Payment inquiry','Spam'):
+        kind='Spam' if notice=='promotion' else 'Invoice correspondence'
+        source['mail_signal']=notice
     suggested_work = ''
     if kind=='Estimate request':
         suggested_work='Sales lead'
@@ -671,6 +676,8 @@ def prepared_step(row):
 
 def read_case(req,row):
     view=reading.case_view(row)
+    if row.get('mail_trust')=='office' and row.get('forwarded_by') and not row.get('original_sender') and row.get('kind')!='Spam':
+        view['allow_office_example']=True
     if row.get("vendor_onboarding"):
         from app.routers import pds_calendar_tasks as tasks
         cache=getattr(req.state,"onboarding_tasks",None)
@@ -965,7 +972,7 @@ def store(req,data,source,files=(),warnings=(),auto_route=False,estimate=None,ma
         if row.get('mail_trust') and not row.get('pickup_pending') and (row['kind'] in ('Shipment','Order confirmation','Will-call pickup','Supplier bill') or
                 row['mail_trust']=='office' and row['kind'] in ('Expense receipt','Financial statement')):
             row.update(auto_intake='pending',evidence_only=True)
-        if auto_route:
+        if auto_route and not row.get('mail_signal'):
             pds_payment_evidence.route(row,'\n'.join(text))
         if row['kind'] in ('Service request','Customer purchase order'):
             from app.services.pds_dispatch_scope import concise_scope
@@ -1471,6 +1478,8 @@ def prepare_existing_inquiries(db,req=None):
             db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
         db.execute("INSERT OR IGNORE INTO intake_updates VALUES('current-replies-796')")
 
+    from app.services import inbox_signals
+    inbox_signals.revisit(db)
     pds_billing_replies.prepare_legacy(db)
     # Older deliveries kept the provider ID but not the destination address.
     # With dedicated addresses configured their original route is ambiguous.
@@ -1727,6 +1736,8 @@ def suggested_reply(row, req=None):
         message += " Could you send us the " + details + "?"
     from app.services.pds_mail_signature import signed_text
     department = "reception"
+    if row.get('mail_signal')=='paperwork':
+        message='Thanks for the heads-up. I’ll check the invoice and the signed paperwork with our office and follow up with you.'
     if kind.startswith("Estimate"):
         department = "estimate"
     elif kind in {"Invoice correspondence", "Supplier bill"}:
@@ -2945,6 +2956,28 @@ def approve_statement(req:Request,ident:str,file_id:str,payload:StatementApprova
         db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
         db.execute('DELETE FROM statement_previews WHERE case_id=?',(ident,))
         return dict(record=record,created=created)
+
+
+@router.post('/cases/{ident}/office-example')
+def office_example(req:Request,ident:str,payload:FilingVersion):
+    actor=admin(req)
+    with database(req) as db:
+        db.execute('BEGIN IMMEDIATE')
+        hit=db.execute('SELECT data FROM cases WHERE id=?',(ident,)).fetchone()
+        if not hit:
+            raise HTTPException(404,'Message unavailable.')
+        row=json.loads(hit[0])
+        if (row.get('version')!=payload.version or row.get('mail_trust')!='office'
+                or not row.get('forwarded_by') or row.get('original_sender') or row.get('kind')=='Spam'
+                or row.get('inbox_folder')=='Trash' or row.get('state') in ('Trash','Denied')):
+            raise HTTPException(409,'Reopen a verified office forward with missing sender details.')
+        if not row.get('office_example'):
+            first=re.split(r'(?im)^\s*(?:from:|on .{1,220} wrote:|>+|--+original message|begin forwarded message:)',row.get('body',''),1)[0].strip()
+            if not 5<=len(first.split()) or len(first)>4000:
+                raise HTTPException(422,'Forward a short office reply with its From line.')
+        row.update(office_example=not row.get('office_example'),example_reviewer=actor['id'],version=payload.version+1)
+        db.execute('UPDATE cases SET data=? WHERE id=?',(json.dumps(row),ident))
+    return {'included':row['office_example']}
 
 
 @router.get('/reply-style')
