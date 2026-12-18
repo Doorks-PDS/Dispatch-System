@@ -4,6 +4,8 @@ import re
 
 def signal(subject, body, attachment=''):
     title=re.sub(r'^(?:(?:re|fw|fwd)\s*:\s*)+', '', subject or '', flags=re.I)
+    body=re.sub(r'[\u200b-\u200f\ufeff\u00ad]', '', body or '')
+    body=re.sub(r'[ \t\xa0]+',' ',body)
     lead=re.split(r'(?im)^\s*(?:on .{2,220} wrote:|from:|>+|--+original message)',body or '',1)[0][:1800]
     if re.search(r'\b(?:need|missing|require|please (?:send|provide|upload))\b.{0,42}\binvoice\b.{0,48}\b(?:signature|sign.off|signed|paperwork)\b',title+' '+lead,re.I):
         return 'paperwork'
@@ -23,7 +25,7 @@ def signal(subject, body, attachment=''):
 
 def revisit(db):
     import json
-    if db.execute("SELECT 1 FROM intake_updates WHERE name='mail-signals-804'").fetchone():
+    if db.execute("SELECT 1 FROM intake_updates WHERE name='mail-signals-804b'").fetchone():
         return
     for ident, raw in db.execute("""SELECT id,data FROM cases WHERE json_extract(data,'$.state')='Review'
             AND json_extract(data,'$.kind') IN ('Question','Expense receipt','Supplier bill')""").fetchall():
@@ -32,7 +34,13 @@ def revisit(db):
                 'reply_id','reply_example','job_id','owner','history','inbox_folder','bill_id','expense_id',
                 'statement_id','auto_filing','intake_reviewed','order_id','tracking','office_accepted_at')):
             continue
-        reason=signal(row.get('subject'),row.get('body'),' '.join(f.get('excerpt','') for f in row.get('files',[])))
+        from app.services import pds_inquiry_reading as reading
+        subject,body=row.get('subject',''),row.get('body','')
+        _,original,cover=reading.forward(subject,body,row.get('sender',''))
+        cover_note=re.sub(r'(?im)^[\s_>\-–—]*$|^begin forwarded message:\s*$','',cover)
+        if original and reading.email_request_text(cover_note):
+            continue
+        reason=signal(subject,reading.email_request_text(original or body),' '.join(f.get('excerpt','') for f in row.get('files',[])))
         if not reason or row.get('auto_intake') in ('waiting','pending'):
             continue
         row.update(kind='Spam' if reason=='promotion' else 'Invoice correspondence',expense_review={},
@@ -40,4 +48,4 @@ def revisit(db):
                    acceptance=False,version=row.get('version',1)+1,mail_signal=reason)
         row.pop('auto_reason',None)
         db.execute('UPDATE cases SET data=? WHERE id=? AND data=?',(json.dumps(row),ident,raw))
-    db.execute("INSERT OR IGNORE INTO intake_updates VALUES('mail-signals-804')")
+    db.execute("INSERT OR IGNORE INTO intake_updates VALUES('mail-signals-804b')")

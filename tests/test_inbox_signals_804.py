@@ -72,7 +72,7 @@ def test_prior_unedited_bulk_mail_only(req):
     import json
     with center.database(req) as db:
         db.execute("CREATE TABLE IF NOT EXISTS intake_updates (name TEXT PRIMARY KEY)")
-        db.execute("DELETE FROM intake_updates WHERE name='mail-signals-804'")
+        db.execute("DELETE FROM intake_updates WHERE name='mail-signals-804b'")
         for n in range(2):
             row=dict(id=str(n),version=2,state='Review',kind='Expense receipt',subject='Newsletter',
                      body='Learn more. Unsubscribe.',history=[] if n==0 else ['edited'],auto_intake='checked')
@@ -111,3 +111,20 @@ def test_receipt_inference_requires_unique_total_vendor_and_job(req):
     po._write(path,[order,dict(order,id='two',po_number='PO-00101')])
     infer_order(req,item,'')
     assert 'po_id' not in item
+
+
+def test_recheck_forward_header_and_padded_product_intro(req):
+    import json
+    from app.services import inbox_signals
+    body='______________________\n-----Forwarded message-----\nFrom: Product <updates@example.test>\nSubject: What’s a widget, anyway?\nMeet your new assistant.'+' \u200c'*1100
+    with center.database(req) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS intake_updates (name TEXT PRIMARY KEY)')
+        db.execute("DELETE FROM intake_updates WHERE name='mail-signals-804b'")
+        db.execute("INSERT OR IGNORE INTO intake_updates VALUES('mail-signals-804')")
+        for n,content in enumerate([body,'Please check my receipt.\n'+body,body+'\nAmount paid: $10']):
+            row=dict(id=str(n),sender='team@example.test',subject='Fw: What’s a widget, anyway?',body=content,
+                     version=2,state='Review',kind='Expense receipt',auto_intake='checked',history=[])
+            db.execute("INSERT INTO cases VALUES(?,?,?)",(str(n),str(n),json.dumps(row)))
+        inbox_signals.revisit(db)
+        assert [json.loads(r[0])['kind'] for r in db.execute('SELECT data FROM cases ORDER BY id')]==[
+            'Spam','Expense receipt','Expense receipt']
