@@ -39,6 +39,7 @@ SOFTWARE_INQUIRIES = {
 }
 
 TRAINING_INQUIRIES = {
+    'Atlas Learning': 'Self-paced AI courses, learning paths and learner access.',
     'On-site AI training': 'An instructor-led AI workshop at your office, built around the tasks your team wants to improve.',
     'Agency licensing': 'Responsible AI training under agency licensing.',
 }
@@ -127,13 +128,21 @@ PUBLIC_PAGES = {'/software': ('home', 'AI training and custom business software'
 def software_storefront(request: Request):
     page, title = PUBLIC_PAGES[request.url.path.rstrip('/')]
     context = {'page': page, 'title': title}
-    if page == 'learning':
+    if page in ('learning', 'contact'):
         selected = request.query_params.get('locale', 'en')
         locale = selected if selected in TRAINING['localeCatalog'] else 'en'
-        courses = {course['id']: course for course in TRAINING['courses']}
         published = [p for p in TRAINING['products'] if p.get('salesChannel') != 'inquiry']
+    if page == 'contact' and request.query_params.get('topic') == 'Atlas Learning':
+        # Only use published catalog values in the editable inquiry. Never echo arbitrary query text.
+        product = next((p for p in published if p['id'] == request.query_params.get('product')), None)
+        if product:
+            language = next(l['native'] for l in TRAINING['locales'] if l['id'] == locale)
+            context['learning_note'] = f"{product['name']} · {language}"
+    if page == 'learning':
+        courses = {course['id']: course for course in TRAINING['courses']}
+        edition = installed_edition(getattr(request.app.state,'data_dir',None))
         context.update(locale=locale, locales=TRAINING['locales'], titles=TRAINING['localeCatalog'][locale],
-                       multipack_installed=installed_edition(getattr(request.app.state,'data_dir',None)) == TRAINING['version'],
+                       course_edition=edition, multipack_installed=edition == TRAINING['version'],
                        courses=courses, bundles=[p for p in published if len(p['courseIds']) > 1],
                        singles=[p for p in published if len(p['courseIds']) == 1], checkout_mode=training_mode())
     return PUBLIC_TEMPLATES.TemplateResponse(request=request, name='atlas_public.html', context=context)

@@ -10,10 +10,46 @@ DATE = (r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?|"
         r"[A-Za-z]{3,9}\.?[ \t]+\d{1,2}(?:,[ \t]*\d{4}|[ \t]+\d{4})?|"
         r"today|tomorrow|in[ \t]+\d{1,2}[ \t]+days?)")
 ETA = re.compile(r"\b(?:estimated delivery|expected delivery|scheduled delivery|delivery date|"
+                 r"delivery (?:is )?(?:now )?(?:scheduled|rescheduled) for|"
                  r"expected arrival|estimated arrival|arriving|arrives|delivery expected|ETA)"
-                 r"(?:\s+date)?[ \t:]*(?:(?:is|on|by)[ \t]+)?\s*"
+                 r"(?:\s+date)?[ \t:]*(?:(?:is|on|by|(?:has )?changed to)[ \t]+)?\s*"
                  r"(?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?"
                  r"(" + DATE + r")\b", re.I)
+PENDING = re.compile(r"\b(?:delivery date|scheduled delivery|estimated delivery|expected delivery|eta)"
+                     r"\s*[:–-]?\s*(?:is )?(?:pending|unavailable|to be determined|unknown|TBD)\b", re.I)
+DELAY = re.compile(r"\b(?:shipment|package|parcel|delivery) (?:(?:is |has been |was )?delayed|delay)\b", re.I)
+REVISION = re.compile(r"\b(?:revised (?=ETA|estimated delivery|delivery date)|"
+                      r"(?:delivery date|ETA) (?:has )?changed to)\b", re.I)
+OTHER_DATE = re.compile(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?|"
+                        r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? +\d{1,2}|"
+                        r"today|tomorrow)\b", re.I)
+
+
+def carrier_update_text(text):
+    """Remove only carrier timing phrases from the supplier hold check."""
+    return REVISION.sub(" ", DELAY.sub(" ", PENDING.sub(" ", text)))
+
+
+def delivery_confirmed(text):
+    return bool(re.search(r'(?im)^(?:fw(?:d)?:\s*)?(?:your |the )?(?:(?:package|shipment|order|parcel) (?:has been |was |is )?)?delivered\b|^delivery confirmed\b',text)
+                and not re.search(r'(?i)\b(?:not delivered|attempted|expected|failed|undelivered|will be delivered|exception|dispute)\b',text))
+
+
+def unclear_timing(text):
+    dates = list(ETA.finditer(text))
+    pending = PENDING.search(text)
+    revision = DELAY.search(text) or REVISION.search(text)
+    if delivery_confirmed(text) and (dates or pending or revision):
+        return True
+    if revision and OTHER_DATE.search(ETA.sub(" ", text)):
+        return True
+    if not dates:
+        return bool(revision and not pending)
+    if len(dates) > 1 or pending:
+        return True
+    # Do not turn a date range, old/new pair or an alternative into one promise.
+    suffix = text[dates[0].end():]
+    return bool(re.match(r"\s*(?:[-–—/]|through\b|to\b|or\b)\s*(?:\d|[A-Za-z]{3,9}\b)", suffix, re.I))
 
 
 def message_time(row):
@@ -77,7 +113,7 @@ def notice_date(row):
 
 
 def delivery_pending(row):
-    return bool(re.search(r"\b(?:delivery date|scheduled delivery|estimated delivery|eta)\s*[:–-]?\s*(?:is )?(?:pending|unavailable|to be determined|unknown)\b", notice_text(row), re.I))
+    return bool(PENDING.search(notice_text(row)))
 
 
 def record_notice(order, row, tracking):
@@ -86,21 +122,23 @@ def record_notice(order, row, tracking):
     previous = parcels.get(tracking, {})
     stamp = message_time(row)
     stamp = stamp.astimezone(timezone.utc).isoformat() if stamp else ""
-    if stamp < previous.get("at", "") or (previous and not stamp):
+    if previous and (not stamp or stamp <= previous.get("at", "")):
         return
     eta = notice_date(row)
     text=notice_text(row)
-    delivered=bool(re.search(r'(?im)^(?:fw(?:d)?:\s*)?(?:your |the )?(?:(?:package|shipment|order|parcel) (?:has been |was |is )?)?delivered\b|^delivery confirmed\b',text)
-                   and not re.search(r'(?i)\b(?:not delivered|attempted|expected|failed|undelivered|will be delivered|exception|dispute)\b',text))
+    delivered=delivery_confirmed(text)
     if previous.get('delivered') and not delivered:
         return
     if delivered:
         eta=''
-    updated_eta = bool(eta or delivery_pending(row) or delivered)
+    pending = bool(PENDING.search(text))
+    updated_eta = bool(eta or pending or delivered)
     parcels[tracking] = dict(at=stamp, carrier=row.get("carrier") or previous.get("carrier", ""),
                              eta=eta if updated_eta else previous.get("eta", ""))
     if delivered:
         parcels[tracking]['delivered']=True
+    elif pending or (not updated_eta and previous.get('pending')):
+        parcels[tracking]['pending']=True
     order["tracking_number"] = primary
     if primary == tracking and updated_eta:
         order.update(arrival_date=eta, expected_arrival_date=eta)
@@ -125,6 +163,8 @@ def attach(rows, orders):
             if notice.get('delivered'):
                 label += ' · Carrier reported delivery'
                 eta=''
+            elif notice.get('pending') and not eta:
+                label += ' · Delivery date pending'
             if eta:
                 try:
                     arrival = date.fromisoformat(eta)

@@ -1,7 +1,21 @@
 """Link exact supplier paperwork and allocate the paid amount once for audit."""
 import hashlib
 import json
+from fastapi import HTTPException
 from app.services import pds_receipt_lines as expenses
+
+
+def read_rows(path):
+    """A damaged register must never look empty to the next writer or report."""
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "Accounting register could not be read. Check the saved data before continuing.") from exc
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise HTTPException(409, "Unexpected accounting register format. Check the saved data before continuing.")
+    return rows
 
 
 def fingerprint(record, data):
@@ -22,8 +36,9 @@ def link_order(request, item, *, background=False):
     if not (match_po or match_tracking):
         return
     path, _ = orders._paths(request, create=False)
-    available = [po for po in orders._read(path, []) if str(po.get("status","")).casefold()
-                 not in {"archived","cancelled","canceled","rejected"}]
+    available = [po for po in orders._read(path, []) if po.get("id") and po.get("po_number")
+                 and not po.get("deleted_at") and str(po.get("status","")).strip().casefold()
+                 not in {"archived","cancelled","canceled","rejected","draft","void","voided","deleted"}]
     parcel_orders = [po for po in available if tracking and tracking in {
         str(n).strip().upper() for n in [po.get("tracking_number") or "",*(po.get("shipment_notices") or {})]}]
     matches = [po for po in available if str(po.get("po_number","")).strip().casefold()==ref] if match_po else parcel_orders

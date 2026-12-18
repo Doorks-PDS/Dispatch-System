@@ -214,8 +214,12 @@ def verified_order(req, db, items, row, match):
         if prior:
             code=row.get('tracking','').upper()
             stamp=tracking.message_time(row)
-            if (not code or not stamp or not tracking.notice_date(row) or any(
+            # Keep Desktop-only tracking in the inbox. A carrier's final delivery
+            # notice ends ETA updates, but never marks goods received in inventory.
+            update = tracking.notice_date(row) or tracking.delivery_pending(row) or tracking.delivery_confirmed(tracking.notice_text(row))
+            if (not code or not stamp or not update or any(
                     old['tracking'].upper()!=code or (old.get('carrier') or '').lower()!=(row.get('carrier') or '').lower()
+                    or tracking.delivery_confirmed(tracking.notice_text(old))
                     or not tracking.message_time(old) or tracking.message_time(old)>=stamp for old in prior)):
                 return None
             candidate['tracking_number']=code

@@ -94,6 +94,7 @@ def csv_rows(text, convention=''):
         credit=col('credit','credits','deposit','deposits')
         if not when or not vendor or not (amount or debit or credit):return []
         is_amex='appears on your statement as' in names or {'card member','account #','category'} <= names.keys()
+        ref_col = col('reference', 'transaction id', 'transaction reference') if is_amex else col('transaction id', 'transaction reference')
         result=[]
         for r in reader:
             if not any(str(x or '').strip() for x in r.values()):
@@ -121,11 +122,12 @@ def csv_rows(text, convention=''):
                     v = -v
                 elif convention != 'positive_purchases' and not is_amex:
                     unknown = True
-            amex = dict(issuer='American Express', cardholder=str(r.get(col('card member','cardholder','card member name')) or '').strip()[:120],
+            metadata = dict(issuer='American Express', cardholder=str(r.get(col('card member','cardholder','card member name')) or '').strip()[:120],
                         category=str(r.get(col('category','expense category')) or '').strip()[:160],
-                        transaction_ref=str(r.get(col('reference','transaction id')) or '').strip().lstrip("'")[:100],
                         refund=trx_type in ('refund','return') or bool(re.search(r'\b(?:refund|returned merchandise)\b',description,re.I))) if is_amex else {}
-            result.append(dict(**amex,date=day(r.get(when)),vendor=description,amount=None if v is None else format(Decimal(v)/100,'.2f'),
+            if ref_col:
+                metadata['transaction_ref'] = str(r.get(ref_col) or '').strip().lstrip("'")[:100]
+            result.append(dict(**metadata,date=day(r.get(when)),vendor=description,amount=None if v is None else format(Decimal(v)/100,'.2f'),
                                direction_unknown=unknown, currency=str(r.get(col('currency','currency code')) or '').strip().upper()[:6],
                                exclude_from_expenses=trx_type in ('payment','transfer'),
                                receipt_number=str(r.get(col('receipt number','receipt #') if is_amex else col('receipt number','receipt #','receipt')) or '')[:100],

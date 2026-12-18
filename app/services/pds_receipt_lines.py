@@ -38,7 +38,8 @@ def lines(value, total=None):
 
 
 def matchable(charge, receipt):
-    if (charge.get("exclude_from_expenses") or receipt.get("deleted_at") or
+    if (charge.get("exclude_from_expenses") or charge.get("direction_unknown") or
+            str(charge.get("currency") or "USD").upper() != "USD" or receipt.get("deleted_at") or
             receipt.get("document_type", "Receipt") != "Receipt" or
             charge.get("category") in {"Card Payment / Transfer", "Refund / Credit", "Personal / Nonbusiness"}):
         return False

@@ -47,6 +47,7 @@
       const settings=element('details','','sdc-accounting-review');
       settings.append(element('summary','Accounting settings'),edit);
       q('sdcAccountTools').after(settings);
+      if(options.findSettings){options.findSettings(edit);edit.remove()}
     }
     const alive = () => shell.isConnected && isActive();
     let data = null, serial = 0, allOrders = false, allPayments = false;

@@ -611,7 +611,7 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
     if(!current)throw Error('Reopen the request to review its saved estimate.');
     refreshCase?.(current);compose(current,filename);
   }
-  function compose(row,selectedFile='',fresh=false){panel('Review Moses reply',async box=>{
+  function compose(row,selectedFile='',fresh=false,confirmation=''){panel('Review Moses reply',async box=>{
     box.classList.add('moses-intake');const feedback=el('p');feedback.setAttribute('role','status');box.append(feedback);
     try{
       const url='/pds-business-mail/'+encodeURIComponent(row.reply_id);
@@ -648,6 +648,15 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       const preview=el('a','View selected PDF','btn');preview.target='_blank';preview.rel='noopener';form.append(preview);
       const controls=el('div','','moses-case-actions');box.append(controls);
       let reviewed=false;
+      if(draft.status==='draft'){
+        const use=text=>{
+          if(!confirmation && body.value!==text && !confirm('Use this confirmation in place of the current reply?'))return;
+          body.value=text;body.dispatchEvent(new Event('input',{bubbles:true}));reviewed=false;
+          feedback.textContent='Confirmation ready. Review recipients and save your draft before sending.';
+        };
+        if(confirmation)use(confirmation);
+        window.OfficePreferences?.correction(form,'pds',row,fetchJSON,use);
+      }
       const uploaded=new Map(),removed=new Set();
       const save=async()=>{
         const ids=draft.attachments.filter(f=>!removed.has(f.id)).map(f=>f.id);
@@ -936,6 +945,13 @@ window.pdsMosesCenter=async function(host,fetchJSON,tools){
       if(r.visit_option||r.visit_watch||r.visit_note)box.append(visitPanel(r,updated=>{if(updated){r=updated;paint();}}));
       if(supply)box.append(supplyReview(r,summaryKind));
       if(r.billing_review)box.append(billingReview(r.billing_review));
+      window.OfficePreferences?.correction(info,'pds',r,fetchJSON,async text=>{
+        try{
+          if(r.reply_id){if(confirm('Use this confirmation in place of the current reply?'))compose(r,'',false,text);return}
+          const result=await post(base+'/cases/'+r.id,{...r,action:'Draft reply'});
+          await reload();compose(rows.find(item=>item.id===r.id)||result,'',false,text);
+        }catch(err){info.append(el('p',err.message))}
+      });
       if(r.vendor_onboarding?.items?.length){
         const packet=r.vendor_onboarding,reminder=r.vendor_reminder;
         const section=el('section','','moses-order-review');

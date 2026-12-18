@@ -73,6 +73,12 @@ def draft(subject, body, sender, extracted):
     if notice:
         reason='Possible promotion · review only' if notice=='promotion' else 'Check the invoice and signature request'
         return effective,'Inquiry',dict(dict.fromkeys(FIELDS,''),mail_signal=notice,auto_reason=reason),[]
+    from app.services.customer_request_parse import parse, forwarded
+    if not extracted and (forwarded(subject,body,sender) if forward else parse(subject,body)):
+        # An old invoice number in the subject is not a new payable or receivable.
+        fields = dict(dict.fromkeys(FIELDS, ''), customer_request=True,
+                      auto_reason='Verify the requested billing change with the customer.')
+        return effective, 'Inquiry', fields, []
     bill, conflicts = pds_bill_reading.fields(text)
     expense = pds_center_intake.expense(subject, clean, extracted, effective)
     merchant = pds_center_intake.capture(r'^\s*(?:merchant|vendor|supplier|sold by)\s*:\s*([^\n|]{2,100})', text)
@@ -141,9 +147,11 @@ def ingest(req, source, item, files, warnings, *, automatic=False):
             if kind!='Payment notice' and any(n.lower().endswith('.csv') and re.search(rb'(?i)appears on your statement as|card member[^\r\n]{0,100}account #',b[:2000]) for n,b in attachments):
                 kind='Statement'
             from app.services.pds_payment_evidence import example
+            if fields.get("customer_request") and forwarded and automatic is True:
+                fields["office_forward"]=True
             if example(item.subject,item.body,item.sender):
                 fields.update(reply_example=True,auto_reason='Reply example only. No accounting entry was created.')
-            elif automatic and kind!='Payment notice' and not fields.get('mail_signal'):
+            elif automatic and kind!='Payment notice' and not fields.get('mail_signal') and not fields.get('customer_request'):
                 fields["auto_intake"]="pending"
                 if automatic == "direct":fields["direct_delivery"]=True
             ident = uuid4().hex

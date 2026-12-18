@@ -432,6 +432,13 @@ def classify(data,extracted,files=()):
     if pickup_pending:
         kind='Will-call pickup'
     review=None
+    # A direct request for future billing changes can arrive on an unrelated job thread.
+    from app.services.customer_request_parse import parse as billing_change, forwarded as forwarded_change
+    if (not files and not extracted and not source.get('mail_signal') and kind in (
+            'Estimate request', 'Estimate correspondence', 'Service request', 'Work order correspondence',
+            'Purchase order correspondence', 'Supplier bill', 'Question', 'Payment inquiry')
+            and (change := (forwarded_change(data.subject,data.body,data.sender) if source else billing_change(data.subject, data.body)))):
+        kind = 'Invoice correspondence' if change['field'] == 'invoice_email' else 'Payment inquiry'
     if kind in pds_billing_replies.REVIEWABLE:
         review = pds_billing_replies.assess(data.subject,data.body,data.sender)
         kind = pds_billing_replies.category(kind,data.subject,review) or kind
@@ -460,7 +467,7 @@ def classify(data,extracted,files=()):
         phone=phone or first(r'\b(?:reach me at|call me at|cell:?)\s*(\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4})',newest)
         work=email_request_text(re.sub(r'(?im)^\s*thank you[.!]?\s*$', '',newest)) or newest.strip()
     signature=signature_contact(original)
-    office_author=email_domain_is_office(source.get('original_sender') if source else data.sender)
+    office_author=email_domain_is_office(source.get('original_sender',data.sender))
     if office_author and kind in ('Service request','Estimate request','Customer purchase order'):
         # A forwarded dispatch can include the office sender's own signature.
         signature={}
@@ -1744,8 +1751,10 @@ def suggested_reply(row, req=None):
         department = "invoice"
     if req and kind in ('Schedule inquiry','Job status inquiry','Service request','Question','Estimate request') and getattr(req.app.state,'data_dir',None):
         from app.services import pds_reply_style
-        with database(req) as db:
-            message=pds_reply_style.apply(message,pds_reply_style.summary(db))
+        from app.services.office_preferences import adapt_style
+        if adapt_style(req, "pds"):
+            with database(req) as db:
+                message=pds_reply_style.apply(message,pds_reply_style.summary(db))
     return signed_text(message + '\n\nMoses\nPriority Door Systems', department)
 
 
@@ -2508,7 +2517,8 @@ def attach_estimate(req:Request,ident:str,payload:AttachEstimate):
     cc=draft['cc']
     if not draft.get('estimate_file'):
         from app.services.moses_email_transport import merged_cc
-        cc=merged_cc(draft['to'],cc,['estimates@prioritydoors.com'])
+        from app.services.pds_mail_signature import DEPARTMENTS
+        cc=merged_cc(draft['to'],cc,[DEPARTMENTS['estimate']])
     return pds_business_mail.save(req,draft['id'],pds_business_mail.Draft(version=payload.version,
         to=';'.join(draft['to']),cc=';'.join(cc),subject=subject,body=signed_text(body, 'estimate'),attachment_ids=[a['id'] for a in draft['attachments'] if a['filename'] not in (draft.get('estimate_file'),payload.filename)]+[item['id']]),
         estimate_file=payload.filename)

@@ -6,3 +6,7 @@ footer{background:#173d35}
 .order-summary small{font-size:.82rem;font-weight:bold;color:#47634b}.order-summary h2{margin:.35em 0}
 .order-summary ul{padding-inline-start:22px;line-height:1.55}.order-summary button{font-weight:650}
 details>summary{color:#214b3c;font-weight:bold}code{user-select:all}
+.selection-actions{display:flex;gap:.25rem 1.2rem;flex-wrap:wrap;align-items:center;margin-top:1rem}
+.selection-actions a{padding:.55rem 0;text-underline-offset:3px}
+.selection-actions a:first-child{font-weight:700}
+#view{overflow-wrap:anywhere}

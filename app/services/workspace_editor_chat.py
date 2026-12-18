@@ -29,6 +29,9 @@ def handle(req,payload):
     if len(msg)>1800 or getattr(getattr(payload,"task_context",None),"attachment_id",""):
         return
     lower=msg.casefold()
+    from app.services import office_preferences
+    if preview := office_preferences.propose(req,platform,msg,getattr(payload,"history",None)):
+        return preview
     if platform=="pds":
         from app.services.pds_profile_chat import propose
         profile=propose(req,msg)

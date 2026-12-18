@@ -41,10 +41,9 @@ def paths(request):
     return base
 
 def read(base,kind):
-    path=base/(kind+'.json')
-    if not path.exists():return []
-    obj=json.loads(path.read_text(encoding='utf8'))
-    return obj if isinstance(obj,list) else []
+    from app.services.pds_receipt_register import read_rows
+    return read_rows(base / (kind + '.json'))
+
 
 def write(base,kind,items):
     path=base/(kind+'.json');tmp=path.with_suffix('.tmp')
@@ -76,12 +75,21 @@ def validate_links(request, statements, candidate, old=None):
 
 
 def check_statement_overlap(item, statements):
-    # Require an issuer transaction reference, amount, date and card match.
+    # Insist on all four factors. Same-day purchases at the same shop are common.
+    from app.services.statement_review import cents
+
     def refs(record):
-        return {(t['transaction_ref'], t['date'], str(t['amount']), t['card_last4'])
-                for t in record.get('transactions', []) if t.get('transaction_ref') and t.get('date') and t.get('card_last4')}
-    incoming = refs(item)
-    if incoming and any(incoming & refs(old) for old in statements if not old.get('deleted_at')):
+        for tx in record.get('transactions', []):
+            ref = str(tx.get('transaction_ref') or '').strip()
+            amount = cents(tx.get('amount'))
+            if ref and tx.get('date') and tx.get('card_last4') and amount is not None:
+                yield (ref, tx['date'], amount, tx['card_last4'])
+
+    incoming = list(refs(item))
+    unique = set(incoming)
+    if len(unique) != len(incoming):
+        raise HTTPException(409, 'A transaction appears twice in this statement. Check the original before filing.')
+    if unique and any(not unique.isdisjoint(refs(old)) for old in statements if not old.get('deleted_at')):
         raise HTTPException(409, 'A transaction in this file is already on a saved statement. Review the overlapping period before filing.')
 
 
@@ -142,10 +150,9 @@ def sanitize(kind, data):
         result['transactions']=[]
         for line in lines:
             if not isinstance(line,dict):continue
-            try:amount=round(float(line.get('amount') or 0),2)
-            except (ValueError,TypeError):raise HTTPException(400,'Invalid transaction amount')
-            expenses.cents(amount)
-            if abs(amount)>100000000:raise HTTPException(400,'Invalid transaction amount')
+            if line.get('direction_unknown') or str(line.get('currency') or 'USD').upper() != 'USD':
+                raise HTTPException(422, 'Review the statement currency and debit or credit direction.')
+            amount = expenses.cents(line.get('amount') or 0) / 100
             result['transactions'].append({'date':clean_text(line.get('date'),20),'vendor':clean_text(line.get('vendor')),'po_number':clean_text(line.get('po_number')),'employee':clean_text(line.get('employee')),'card_last4':clean_text(line.get('card_last4'),4),'receipt_number':clean_text(line.get('receipt_number')),'category':clean_text(line.get('category')),'amount':amount,'notes':clean_text(line.get('notes'),300),'exclude_from_expenses':line.get('exclude_from_expenses') is True,'matched_receipt_id':clean_text(line.get('matched_receipt_id'),64)})
             charge = result['transactions'][-1]
             for key in ('cardholder', 'transaction_ref', 'expense_scope', 'category_reviewed_at', 'scope_reviewed_at'):
@@ -287,6 +294,8 @@ async def update(kind:str,item_id:str,request:Request,x_api_key:Optional[str]=He
         if kind == "statements":
             if "transactions" in changes and "expected_transactions" in changes and changes["expected_transactions"] != item.get("transactions",[]):
                 raise HTTPException(409, "Statement changed. Reopen it before editing.")
+            if clean["transactions"] != item.get("transactions", []):
+                check_statement_overlap(clean, [other for other in items if other is not item])
             validate_links(request, items, {**clean, "id": item_id}, item)
         validate_references(request,clean)
         item.update(clean);item['updated_at']=datetime.now(timezone.utc).isoformat()

@@ -1,5 +1,5 @@
 """Read-only PDS period activity. Cash, purchases and earned pay have separate bases."""
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import date
 from fastapi import HTTPException
 from app.services import pds_receipt_lines as lines, pds_receipt_register, statement_review as review
@@ -14,6 +14,8 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
             return False
 
     def flag(day, name, ref, reason):
+        if day and review_date(day) is None:
+            day, reason = '', 'Check the transaction date · ' + reason
         if not day or inside(day):
             flags.append(dict(date=day, party=name, reference=ref, reason=reason))
 
@@ -59,6 +61,7 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
     ids={r['id'] for r in active}
     linked_receipts={r['matched_receipt_id']:r for _,_,r in lines.links(statements)}
     seen=set()
+    receipt_dates=defaultdict(list)
     for r in active:
         day,name=r.get('date'),r.get('vendor','')
         ref=r.get('receipt_number') or r['id']
@@ -70,16 +73,24 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
         if charge and (charge.get('expense_scope')=='personal' or charge.get('exclude_from_expenses') or not lines.matchable(charge,r)):
             flag(day,name,ref,'Review conflicting card and receipt records')
             continue
-        key=(identity(name,amount),day,r.get('receipt_number') or (('card',r['card_last4']) if r.get('card_last4') else ref))
-        if key in seen or overlap(name,amount,day,r.get('po_number')):
+        # A photo and a forwarded copy can use purchase vs posting dates.
+        # Require the same receipt number, merchant and cents across that short window.
+        number = str(r.get('receipt_number') or '').strip().casefold()
+        purchase = (identity(name, amount), number)
+        key = (purchase, day, number or (('card', r['card_last4']) if r.get('card_last4') else ref))
+        when = review_date(day)
+        repeated = number and when and any(abs((when - d).days) <= 5 for d in receipt_dates[purchase])
+        if repeated or key in seen or overlap(name,amount,day,r.get('po_number')):
             flag(day,name,ref,'Possible duplicate of a purchase already counted')
             continue
-        seen.add(key)
         try:
             allocations=list(pds_receipt_register.allocations(r))
         except HTTPException:
             flag(day,name,ref,'Review receipt amounts')
             continue
+        seen.add(key)
+        if when and number:
+            receipt_dates[purchase].append(when)
         for _,category,value in allocations:
             add('purchases',day,name,ref,value,category,r.get('employee') or (charge or {}).get('employee',''),r.get('job_number',''))
     for r in active:
@@ -96,7 +107,11 @@ def period_activity(start, end, purchases, receipts, statements, payments, linke
                 if c['matched_receipt_id'] not in ids:
                     flag(day,name,ref,'Linked receipt unavailable')
                 continue
-            if c.get('expense_scope')=='personal' or review.excluded(c)=='Payment or transfer':
+            reason = review.excluded(c)
+            if c.get('expense_scope')=='personal' or reason=='Payment or transfer':
+                continue
+            if reason in ('Review currency', 'Review debit or credit'):
+                flag(day, name, ref, reason)
                 continue
             if c.get('expense_scope')!='business' or c.get('po_number') or c.get('category')=='Personal / Nonbusiness':
                 flag(day,name,ref,'Classify charge or check the purchasing record')

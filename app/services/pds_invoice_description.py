@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from app.services.pds_field_visits import narrative_visits, service_day
+from app.services.pds_scope_evidence import invoice_checks, quantity_key
 from typing import Any
 from app.services.pds_invoice_wording import field_language, opening_label, polished_copy
 
@@ -274,6 +275,7 @@ def _fact_key(sentence):
     passive = re.fullmatch(r"([\w /#-]+?) (?:was|were) (replaced|installed|adjusted|repaired|lubricated|tested|secured|tightened)[.]?", text)
     if passive:
         text = passive[2] + " " + passive[1]
+    text = quantity_key(text)
     text = re.sub(r"\b(?:the|a|an)\b", "", text)
     text = re.sub(r"\bphoto[ -]eyes?\b",lambda m: "photo eyes" if m[0].endswith("s") else "photo eye",text)
     return " ".join(text.strip(" .").split())
@@ -506,7 +508,8 @@ def _visit_intro(draft: str, data: dict, source: dict) -> str:
 
 
 
-def invoice_description(data: dict, wording_call=None, reviewed: dict | None = None) -> tuple[str, bool]:
+def invoice_description(data: dict, wording_call=None, reviewed: dict | None = None,
+                        *, office_review: list[str] | None = None) -> tuple[str, bool]:
     """Render an evidence-based draft, optionally polishing substantial field narratives."""
     source=invoice_source(data, reviewed)
     groups = narrative_visits([form for form in _forms(data) if _text(form.get("form_kind")).casefold() != "recommendation"])
@@ -521,7 +524,7 @@ def invoice_description(data: dict, wording_call=None, reviewed: dict | None = N
         for day, visit, forms in groups:
             selected = {**data, "completion_forms":forms}
             evidence = invoice_source(selected, reviewed)
-            wording, used = _visit_description(selected, evidence, wording_call)
+            wording, used = _visit_description(selected, evidence, wording_call, office_review)
             used_ai = used_ai or used
             body = wording.partition("\n\n")[2].removesuffix("\n\n" + COMPLETION_MARKER)
             if body:
@@ -537,12 +540,15 @@ def invoice_description(data: dict, wording_call=None, reviewed: dict | None = N
                 visits.append(trip + "\n" + body)
         footer = "\n\n" + COMPLETION_MARKER if draft.endswith(COMPLETION_MARKER) else ""
         return draft.partition("\n\n")[0] + "\n\n" + "\n\n".join(visits) + footer, used_ai
-    return _visit_description(data, source, wording_call)
+    return _visit_description(data, source, wording_call, office_review)
 
 
-def _visit_description(data, source, wording_call):
+def _visit_description(data, source, wording_call, office_review=None):
     draft = _visit_intro(invoice_fallback(data, source), data, source)
-    if not draft or wording_call is None:
+    checks = list(invoice_checks(source))
+    if office_review is not None:
+        office_review.extend(check for check in checks if check not in office_review)
+    if checks or not draft or wording_call is None:
         return draft,False
     forms=[]
     names=_names(data)

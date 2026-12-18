@@ -273,7 +273,7 @@ def is_auto_link_suppressed(db, scope, kind, local):
                       (scope, kind, local)).fetchone() is not None
 
 
-def auto_link_exact(request, db, record, kind, rows=None):
+def auto_link_exact(request, db, record, kind, rows=None, *, receipt_names=None):
     """Called with the company lock held, only from PDS admin/verified connector flows."""
     from collections import Counter, defaultdict
     from app.services import pds_desktop_items as items, pds_desktop_masters as masters
@@ -340,7 +340,7 @@ def auto_link_exact(request, db, record, kind, rows=None):
         remote, target = next(iter(matches.items()))
         local = row['id']
         if kind == 'parts':
-            if row.get('supplier_quote_id') or row.get('item_type')=='quote':
+            if row.get('supplier_quote_id') or row.get('supplier_quote_number') or row.get('item_type')=='quote':
                 continue
             valid = items.EXACT_TYPES.get(row.get('item_type') or 'part', ())
             if target['entity'] not in valid or history[local] - {remote}:
@@ -349,10 +349,16 @@ def auto_link_exact(request, db, record, kind, rows=None):
                 continue  # A manufacturer number alone can describe multiple variants.
         elif ':' in target['name'] or contacts_conflict(row, target, kind):
             continue
-        candidates[local] = remote
-    usage = Counter(occupied.values()) + Counter(candidates.values())
+        candidates[local] = (remote, target)
+    usage = Counter(occupied.values()) + Counter(remote for remote, _ in candidates.values())
     linked = {}
-    for local, remote in candidates.items():
+    for local, (remote, target) in candidates.items():
+        # Resolve collisions across the entire catalog before narrowing to PO
+        # lines. A stale item-list snapshot cannot identify a renamed receipt.
+        if receipt_names is not None:
+            if (kind != 'parts' or target['entity'] not in items.EXACT_TYPES['part']
+                    or receipt_names.get(remote) != {target['full_key']}):
+                continue
         if usage[remote] == 1:
             changed = db.execute("""INSERT OR IGNORE INTO links (company,kind,local,remote,actor,approved)
                 SELECT ?,?,?,?,?,? WHERE NOT EXISTS

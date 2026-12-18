@@ -1,10 +1,25 @@
+{% macro icon(name) -%}
+  {% set paths = {
+    'play': 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM10 8l6 4-6 4Z',
+    'books': 'M4 4v16m4-16v16m4-13v13m3-15 5 14M3 8h6',
+    'help': 'M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-6 4V5a1 1 0 0 1 1-1ZM8 9h8m-8 4h5',
+    'arrow': 'M4 12h16m-7-7 7 7-7 7',
+    'AI101': 'M8 3H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2v4l5-4h7a2 2 0 0 0 2-2V9M7 9l3 2-3 2m5 0h3M17 2v6m-3-3h6',
+    'RAI101': 'M12 2v19m-5 0h10M4 6h16M6 6l-4 8a5 5 0 0 0 8 0ZM18 6l-4 8a5 5 0 0 0 8 0Z',
+    'AI201': 'M3 7h18v13H3ZM8 7V4h8v3M3 11l9 2 9-2M12 12v3',
+    'AI202': 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6M7 12v-2m3 2V7m3 5V9',
+    'AI203': 'M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8 12l3 3 5-6',
+    'AI301': 'M3 3h7v7H3ZM14 14h7v7h-7ZM6 10v5a3 3 0 0 0 3 3h5m3-4V9a3 3 0 0 0-3-3h-4'
+  } %}
+  <svg class="learn-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="{{ paths.get(name,paths.books) }}"/></svg>
+{%- endmacro %}
 <section class="course-center wrap" id="learning" aria-labelledby="learning-title">
   <div class="course-intro">
     <div class="intro-text">
       <p class="eyebrow">Atlas Learning</p>
       <h1 id="learning-title">Practical AI for <em>everyday work.</em></h1>
       <p>Draft a clearer reply, check a source, or turn a recurring task into a workflow. Practice with real office scenarios at your own pace.</p>
-      <div class="intro-actions"><a class="button" href="/static/atlas_courses/sample.html?locale={{ locale }}">Try a free lesson</a><a class="text-link" href="#paths">Explore learning paths</a></div>
+      <div class="intro-actions"><a class="button" href="/static/atlas_courses/sample.html?locale={{ locale }}&amp;v=805">{{ icon("play") }} Try a free lesson</a><a class="text-link" href="#paths">Explore learning paths</a></div>
     </div>
     <img class="intro-photo" src="/static/atlas_courses/workshop.webp" width="1152" height="768" alt="Two colleagues working through an example together at a laptop" fetchpriority="high">
   </div>
@@ -15,13 +30,28 @@
         {% for l in locales %}<option lang="{{ l.id }}" value="{{ l.id }}"{% if locale == l.id %} selected{% endif %}>{{ l.native }}</option>{% endfor %}
       </select><button type="submit">Apply</button>
     </form>
-    <nav aria-label="Learning Center"><a href="#course-list">Individual courses</a><a href="#on-site-training">On-site training</a><a href="/learning{% if locale != 'en' %}?locale={{ locale }}{% endif %}">My learning</a></nav>
+    <nav aria-label="Learning Center"><a href="#course-list">Individual courses</a><a href="#on-site-training">On-site training</a><a href="/learning{% if locale != 'en' %}?locale={{ locale }}{% endif %}">{{ icon("books") }} My learning</a><a href="/software/contact?topic=Atlas+Learning">{{ icon("help") }} Ask about a course</a></nav>
   </div>
   <section class="paths-section" aria-labelledby="paths">
     <h2 id="paths">Learning paths</h2>
-    <p>One payment per learner gives 12 months of access. All 11 language options are included, and learners can switch languages as they go.</p>
-    {% if not multipack_installed %}<p class="edition-status">The free lesson is available in all 11 language options. Full translated courses are awaiting installation.</p>{% endif %}
-    {% if checkout_mode == 'test' %}<p class="sandbox-note">Checkout is in test mode. <a href="/software/contact?topic=Atlas+Learning">Contact us to arrange training.</a></p>{% endif %}
+    <p>Choose a bundle or <a href="#course-list">a single course</a>. One payment gives one learner 12 months of access.</p>
+    {% if multipack_installed %}
+    <p class="edition-status">Switch between {{ locales|length }} course languages at any time.</p>
+    {% elif course_edition %}
+    <p class="edition-status">Try the free lesson in any of {{ locales|length }} languages. Full courses are currently available in English only.</p>
+    {% endif %}
+    {% if not course_edition %}
+    <p class="sandbox-note">The free lesson is available in {{ locales|length }} languages. Full courses are awaiting installation. <a href="/software/contact?topic=Atlas+Learning">Ask about enrollment</a>.</p>
+    {% elif checkout_mode == 'test' %}
+    <p class="sandbox-note">Online checkout is in test mode. Choose a course to review it, then <a href="/software/contact?topic=Atlas+Learning">contact us to enroll</a>.</p>
+    {% elif locale != 'en' and not multipack_installed %}
+    <p class="sandbox-note"><a href="/software/learning?locale=en#paths">Browse courses in English</a> or <a href="/software/contact?topic=Atlas+Learning">ask about translations</a>.</p>
+    {% else %}
+    <details class="enrollment-help"><summary>How do I enroll?</summary>
+      <p>Choose a course or bundle, then sign in or create a learner account. Save your private access key. Review your selection and pay through Stripe. After payment is confirmed, open <a href="/learning?locale={{ locale }}">My learning</a> to start.</p>
+      <p>Buying for a group or having trouble? <a href="/software/contact?topic=Atlas+Learning">Contact Atlas Learning</a>.</p>
+    </details>
+    {% endif %}
     <div class="learning-options path-cards">
       {% set descriptions = {'foundation':'Start with prompting and responsible AI use. Practice checking the result before you use it.', 'everyday':'Apply AI to correspondence, research and everyday business decisions.', 'teams':'Take the full business series, including data privacy and repeatable team workflows.'} %}
       {% for p in bundles %}
@@ -29,16 +59,22 @@
         <div class="path-body"><div class="path-meta"><span>{{ p.courseIds|length }} courses</span><strong>US${{ p.priceCents // 100 }}</strong></div>
           <h3>{{ p.name }}</h3><p>{{ descriptions[p.id] }}</p>
           <details><summary>Courses in this path</summary><ul lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}">{% for id in p.courseIds %}<li>{{ titles[id].title }}</li>{% endfor %}</ul></details>
-          <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="Choose {{ p.name }}">Choose bundle</a>
+          <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="Choose {{ p.name }}">Choose bundle {{ icon("arrow") }}</a>
         </div>
       </article>
       {% endfor %}
     </div>
   </section>
-  <section class="single-section" id="course-list"><h2>Individual courses</h2><p>Choose one skill to practice. Each course is US$5 per learner.</p>
+  <section class="single-section" id="course-list"><h2>Individual courses</h2><p>Compare skills and time commitments before you choose. Each course includes 12 months of access.</p>
     <div class="learning-options course-rows">
-    {% for p in singles %}{% set id=p.courseIds[0] %}<article><div class="single-copy" lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}"><h3>{{ titles[id].title }}</h3><p>{{ titles[id].subtitle }}</p></div>
-      <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="Choose course · {{ titles[id].title }}">Choose course · $5</a></article>{% endfor %}
+    {% for p in singles %}{% set id=p.courseIds[0] %}{% set c=courses[id] %}
+      <article>
+        <div class="course-facts"><span class="subject-icon">{{ icon(id) }}</span><span>{{ c.level }} · {{ c.moduleIds|length }} modules<br>{{ c.durationLabel }}</span></div>
+        <div class="single-copy" lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}"><h3>{{ titles[id].title }}</h3><p>{{ titles[id].subtitle }}</p></div>
+        <details><summary>What you’ll learn</summary><ul lang="{{ locale }}" dir="{{ 'rtl' if locale=='ar' else 'ltr' }}">{% for goal in titles[id].outcomes %}<li>{{ goal }}</li>{% endfor %}</ul></details>
+        <a class="course-cta" href="/learning?product={{ p.id }}&amp;locale={{ locale }}" aria-label="Choose course · US${{ p.priceCents // 100 }} · {{ titles[id].title }}">Choose course · US${{ p.priceCents // 100 }} {{ icon("arrow") }}</a>
+      </article>
+    {% endfor %}
     </div>
   </section>
   <section class="workshop-offer" id="on-site-training">

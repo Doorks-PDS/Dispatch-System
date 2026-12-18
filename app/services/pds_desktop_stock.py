@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 from app.services import pds_delivery_lines as delivery, pds_desktop_directory as directory
+from app.services import pds_desktop_items as items
 from app.services import pds_desktop_references as refs, pds_quickbooks_numbering as numbering
 from app.services.doorks_po_lock import po_write_lock
 
@@ -115,6 +116,50 @@ def path(req):
     return po._receive_journal(req,'pds').with_name('desktop_counts.json')
 
 
+def receipt_links(req, db, record, current, numbers_seen):
+    """Use the same exact part links as posting, even before a Hub visit."""
+    scope = directory.company_scope(record)
+    parts = defaultdict(list)
+    run = items.status(record).get('run')
+    # Older workspaces could record office-approved part links before item
+    # snapshots existed. Never use that fallback for a missing or foreign run
+    # on a current connection, or for a link learned by an earlier auto-match.
+    if not run and ('item_catalog' in record or record.get('verified_at')):
+        return parts
+    for pid, key, actor in db.execute("SELECT local,remote,actor FROM links WHERE company=? AND kind='parts'", (scope,)):
+        if not run and (not actor or actor == 'automatic-exact'):
+            continue
+        parts[key].append(pid)
+    if not run:
+        return parts
+    names = defaultdict(set)
+    for order in current:
+        number = order.get('po_number')
+        if (order.get('status') not in ('Received', 'Partially received') or not number
+                or numbers_seen[number] != 1 or not order.get('vendor_id') or not order.get('supplier')):
+            continue
+        try:
+            targets(order)
+        except (KeyError, TypeError, ValueError):
+            continue  # reconcile reports the order-level reason below.
+        for line in order['lines']:
+            names[line['item_id']].add(items.key(line.get('item')))
+    if names.keys() - parts.keys():
+        links = directory.auto_link_exact(req, db, record, 'parts', receipt_names=names)
+        for pid, key in links.items():
+            parts[key].append(pid)
+    # A saved sales line can legitimately point to a service. It must never
+    # become a physical stock receipt. Hold renamed or inactive targets too.
+    for key in names.keys() & parts.keys():
+        target = db.execute("""SELECT d.full_key,t.entity FROM desktop_items d
+            JOIN desktop_item_types t ON d.run=t.run AND d.id=t.id
+            WHERE d.run=? AND d.id=? AND d.category='line'""", (run, key)).fetchone()
+        if (not target or target['entity'] not in items.EXACT_TYPES['part']
+                or names[key] - {'', target['full_key']}):
+            del parts[key]
+    return parts
+
+
 def sync(req,record,previous,current):
     from app.routers import pds_purchase_orders as po
     scope = directory.company_scope(record)
@@ -135,14 +180,17 @@ def sync(req,record,previous,current):
                         baseline[order['id']] = None
             state = dict(scope=scope,baseline=baseline)
             po._write(path(req),state)
-        catalog = delivery.stock_catalog(req)
+        catalog = {pid: row for pid, row in delivery.stock_catalog(req).items()
+                   if (row.get('item_type') or 'part') == 'part' and row.get('active') is not False
+                   and not any(row.get(field) for field in ('deleted_at', 'archived_at', 'deactivated_at',
+                                                            'supplier_quote_id', 'supplier_quote_number'))}
+        numbers_seen=Counter(r['po_number'] for r in current)
         parts = defaultdict(list)
         suppliers = {}
         if directory.database(req).is_file():
             with directory.connection(req) as db:
                 suppliers=dict(db.execute("SELECT local,remote FROM links WHERE company=? AND kind='suppliers'",(scope,)))
-                for pid,key in db.execute("SELECT local,remote FROM links WHERE company=? AND kind='parts'",(scope,)):
-                    parts[key].append(pid)
+                parts = receipt_links(req, db, record, current, numbers_seen)
         linked = defaultdict(set)
         for key,v in refs.receipts(req,record).items():
             if key.startswith('supplier_po:'):
@@ -157,7 +205,6 @@ def sync(req,record,previous,current):
         pending = []
         changed = False
         start = len(events)
-        numbers_seen=Counter(r['po_number'] for r in current)
         for remote in current:
             if remote['status']=='On order' and not any(e.get('desktop_id')==remote['id'] for e in events):
                 continue

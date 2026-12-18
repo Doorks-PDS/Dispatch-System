@@ -15,8 +15,8 @@ def terms_key(value):
     value = items.key(value)
     if value in {'due on receipt', 'due upon receipt', 'upon receipt'}:
         return 'due on receipt'
-    match = re.fullmatch(r'net ?-? ?(\d{1,3})(?: days)?', value)
-    return 'net '+match[1] if match else value
+    match = re.fullmatch(r'net ?-? ?(\d{1,3})(?: days)?', value) or re.fullmatch(r'(\d{1,3}) days', value)
+    return 'net '+str(int(match[1])) if match else value
 
 
 def same_rate(a, b):
@@ -132,7 +132,7 @@ def invoice_defaults(db, record, ledger, check, values, standard=None):
         inherit('terms', lambda v: terms_key(v.get('source_terms',v.get('terms')))==terms)
         # Do not repeat a historical override with a different payment deadline.
         days = payment_days(terms)
-        if days is not None and payment_days(settings['terms']) not in (days, None):
+        if days is not None and payment_days(terms_key(settings['terms'])) not in (days, None):
             settings['terms'] = ''
             expected.pop('terms', None)
     for taxable, field in ((True,'taxable_code'),(False,'exempt_code')):

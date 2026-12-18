@@ -8,6 +8,7 @@ import re
 
 from app.services.openai_assist import call_openai_text as _model_text
 from app.services.pds_invoice_description import field_note_text, invoice_description, invoice_source, reviewable_notes
+from app.services.pds_scope_evidence import discouraged, reconcile
 from app.services.documents_store import DOCUMENT_REFERENCE_MAX_LENGTH, normalize_document_reference
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -447,16 +448,20 @@ _SCOPE_CUE = re.compile(
 
 def _scope_from_notes(form: dict) -> list[str]:
     """Read planned work from a field narrative without quoting earlier completed work."""
+    from app.services.pds_proposal_review import specific_action, visit_finding
     scopes = []
+    finding = ''
     for sentence in re.split(r'(?<=[.!?])\s+|[;\n]+', field_note_text(form)):
         sentence = sentence.strip(' •-')
-        if not sentence or re.search(r"\b(?:(?:not|never|(?:would|do|did|does)n['’]t) (?:recommend|quote)|no recommendations?)\b", sentence, re.I):
+        previous = finding
+        finding, _ = visit_finding(sentence)
+        if not sentence or discouraged(sentence) or re.search(r"\b(?:(?:not|never|(?:would|do|did|does)n['’]t) (?:recommend|quote)|no recommendations?)\b", sentence, re.I):
             continue
         cue = _SCOPE_CUE.search(sentence)
         if cue:
             # Keep a condition attached to the recommendation.
             start = 0 if re.match(r'^(?:if|unless|only if)\b', sentence, re.I) else cue.start()
-            planned = sentence[start:]
+            planned = specific_action(sentence[start:], finding or previous)
             subject = re.match(r"^(?:this|the) ([a-z -]{2,45}?) (?:may|might|could) (?:need|require) ", sentence, re.I)
             part = re.fullmatch(r"(?:I |we )?(?:would )?recommend (?:a |an )?new (.+?)[.]?", planned, re.I)
             if subject and part and start:
@@ -523,20 +528,24 @@ def proposal_from_intake(scope):
     return '\n'.join(result)
 
 
-def generate_description_from_data(data: dict[str, Any]) -> str:
+def generate_description_from_data(data: dict[str, Any], *, office_review: list[str] | None = None) -> str:
     doc_type = _clean_text(data.get("doc_type") or data.get("type") or "estimate").lower()
     if doc_type == "invoice":
-        return invoice_description(data)[0]
+        return invoice_description(data, office_review=office_review)[0]
 
     from app.services.pds_quote_followup import has_scope
     from app.services.pds_invoice_wording import opening_label, proposal_language
-    from app.services.pds_proposal_review import field_tool, paired_threshold_scope, proposal_opening, visit_finding
+    from app.services.pds_proposal_review import (field_tool, paired_threshold_scope, proposal_opening,
+                                                 relevant_findings, specific_action, visit_finding)
     groups = {}
+    review = office_review if office_review is not None else []
+    objections = {}
+    origins = {}
     def sentence_key(text):
         # Ignore only articles and punctuation that cannot change hardware dimensions.
         from app.services.pds_invoice_description import _fact_key
         return _fact_key(text)
-    def add(title, value):
+    def add(title, value, source=None):
         if not isinstance(value, str) or not has_scope(_clean_text(value)):
             return
         for piece in re.split(r'(?<=[.!?])\s+|[;\n]+', value):
@@ -554,15 +563,21 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
                                       'repairing':'Repair','inspecting':'Inspect'}[m[1].lower()], piece, flags=re.I)
             piece = re.sub(r'^quote to\s+', '', piece, flags=re.I)
             piece = re.sub(r"^(?:(?:the )?(?:customer|client) (?:asked (?:us )?to|requests?(?: that we)?|wants us to)|(?:can|could) you (?:please )?(?:provide (?:an? )?(?:quote|estimate) to )?|please (?:provide (?:a )?quote to )?|(?:we(?:'ll| will| need to| propose to)|our recommendation is to))\s*", "", piece, flags=re.I)
-            piece = re.sub(r"^(?:we (?:would )?recommend|recommendation:)\s+(?:that we |to )?", "", piece, flags=re.I)
+            piece = re.sub(r"^(?:(?:(?:we|I) (?:would )?)?recommend(?:ed)?|recommendation:)\s+(?:that we |to )?"
+                           r"(?=(?:replace|install|adjust|repair|inspect|service|remove|test|furnish|provide|supply)\b)",
+                           "", piece, flags=re.I)
             piece = piece.strip(" ?.")
             if not piece:
                 continue
             sentence = piece[:1].upper() + piece[1:].rstrip('.') + '.'
             title = next((name for name in groups if name.casefold()==title.casefold()),title)
             group = groups.setdefault(title, [])
-            if sentence_key(sentence) not in {sentence_key(s) for s in group}:
+            key = sentence_key(sentence)
+            existing = next((s for s in group if sentence_key(s) == key), None)
+            if not existing:
                 group.append(sentence)
+            if source is not None:
+                origins.setdefault((title, existing or sentence), set()).add(id(source))
     forms = _collect_forms(data)
     combined = paired_threshold_scope(forms)
     from app.services.pds_invoice_wording import shared_opening_labels
@@ -583,20 +598,27 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
         visits = findings.setdefault(title, [])
         def read_visit(value, recommendation=False):
             if not isinstance(value,str):return
+            previous = ''
             for sentence in re.split(r'(?<=[.!?])\s+|[;\n]+',value):
                 sentence = sentence.strip(' •-')
+                if discouraged(sentence):
+                    objections[title.casefold()] = title
+                    previous = ''
+                    continue
                 finding, planned = visit_finding(sentence)
+                planned = specific_action(planned, previous) if previous and not finding else planned
+                previous = finding
                 if finding and sentence_key(finding) not in {sentence_key(note) for note in visits}:
                     visits.append(finding)
                 if recommendation and planned:
                     if re.fullmatch(r'(?:arrived|checked in|checked out|went|moved|met)\b[^.!?]*[.!?]?',planned,re.I) and not _SCOPE_CUE.search(planned) and not _PROPOSED_ACTION.search(planned):
                         if not re.search(r'[,;]\s*(?:replace|install|furnish|provide|repair|adjust)\b',planned,re.I):continue
-                    add(title,planned)
+                    add(title,planned,f)
         read_visit(field_note_text(f))
         for key in ('recommendations','additional_recommendations','additionalRecommendations','recommendation'):
             read_visit(f.get(key), recommendation=True)
         for scope in _scope_from_notes(f):
-            add(title, scope)
+            add(title, scope, f)
         required = _get_any(f,['parts_required','partsRequired'])
         if isinstance(required,str) and has_scope(_clean_text(required)):
             materials = [row.strip() for row in re.split(r"[;\n]+",required) if row.strip() and not field_tool(row)]
@@ -604,6 +626,10 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
                 add(title, 'Materials requested: ' + '; '.join(materials))
     if combined:
         groups[combined[0]] = [combined[1]]
+    if forms:
+        reconcile(groups, origins, objections, review)
+    if not groups and review:
+        return ''
     if not groups:
         title = opening_label(_clean_text(data.get('door_location')), _clean_text(data.get('door_type'))) or _clean_text(data.get('project'))
         for part in data.get('selected_parts') or []:
@@ -625,7 +651,8 @@ def generate_description_from_data(data: dict[str, Any]) -> str:
     paragraphs = []
     for name,items in groups.items():
         scope = _proposal_paragraph(items)
-        observations = findings.get(name, [])[:2]
+        observations = relevant_findings(findings.get(name, []), scope,
+                                         _clean_text(data.get("job_description") or data.get("jobDescription")))
         if observations:
             scope = ' '.join(observations) + '\n\n' + scope
         paragraphs.append((name + ': ' if len(groups)>1 and name else '') + scope)
@@ -1255,10 +1282,12 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
                         if f.get("form_kind") != "recommendation" and field_note_text(f)
                         and not any(row["completed_work"] for row in invoice_source({"completion_forms":[f]})["openings"])]
         reviewed = _review_unrecognized_notes(unrecognized, "invoice")
-        description, ai_used = invoice_description(data, None if reviewed else call_openai_text, reviewed)
+        review = []
+        description, ai_used = invoice_description(data, None if reviewed else call_openai_text, reviewed, office_review=review)
         ai_used = ai_used or bool(reviewed)
         openings = invoice_source(data, reviewed)['openings']
-        review = [] if description else ["Select another form or enter the completed work."]
+        if not description:
+            review.append("Select another form or enter the completed work.")
         opening = ' / '.join(dict.fromkeys(r['opening'] for r in openings if r['opening']))
         return {"ok": True, "description": description, "template": "Invoice Includes - "+opening+"\n\n",
                 "ai_used": ai_used, "office_review": review}
@@ -1283,7 +1312,14 @@ def auto_description(payload: dict[str, Any], request: Request, x_api_key: Optio
         data["door_location"]=pds_proposal_scope.heading(description_scope) or data.get("door_location")
         plan=pds_proposal_scope.service_plan(description_scope)
         if plan:return {"ok":True, **additions, "description":pds_proposal_scope.proposal(plan),"ai_used":False}
-    draft = generate_description_from_data(data)
+    review = []
+    draft = generate_description_from_data(data, office_review=review)
+    if review:
+        # Never ask a model to choose between conflicting field reports or
+        # auto-price an unresolved recommendation.
+        if 'proposed_lines' in additions:
+            additions['proposed_lines'] = {'parts': [], 'labor': None, 'warnings': review}
+        return {"ok": True, "description": draft, "ai_used": False, "office_review": review, **additions}
     if not draft:
         forms = _collect_forms(data)
         reviewed = _review_unrecognized_notes(forms, "estimate")

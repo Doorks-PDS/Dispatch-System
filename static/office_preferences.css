@@ -1,0 +1,10 @@
+.office-find,.office-correction{padding:14px;border-radius:12px;margin:12px 0;overflow-wrap:anywhere}
+.office-find{background:#f5f7fa;border:1px solid #d6dfeb}
+.office-find .input{width:100%;background:white;min-height:42px;padding:8px 12px;box-sizing:border-box}
+.office-find>div{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.office-find .btn,.office-correction .btn{max-width:100%;white-space:normal;line-height:1.35;min-height:38px;height:auto}
+.office-correction{border:1px solid #e8b66c;border-left:4px solid #d37c19;background:#fffaf0;color:#293444}
+.office-correction .btn{margin:5px 6px 5px 0}
+.office-correction p{margin:6px 0;line-height:1.45}
+.office-correction summary{cursor:pointer}
+.office-correction small{display:block}

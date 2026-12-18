@@ -114,7 +114,9 @@ def localized_player(course_id:str):
 
 @router.get(API+'/catalog')
 def catalog(r:Request,locale:str='en'):
-    return {'mode':mode(),'contentEdition':installed_edition(getattr(r.app.state,'data_dir',None)),'locale':allowed_locale(REG,locale),'locales':REG['locales'],'courses':localized_catalog(REG,locale),
+    edition = installed_edition(getattr(r.app.state,'data_dir',None))
+    return {'mode':mode(),'contentEdition':edition,'translatedCourses':edition == REG['version'],
+            'locale':allowed_locale(REG,locale),'locales':REG['locales'],'courses':localized_catalog(REG,locale),
             'products':[{k:p[k] for k in ('id','name','courseIds','priceCents')} for p in REG['products']
                         if p.get('salesChannel')!='inquiry']}
 

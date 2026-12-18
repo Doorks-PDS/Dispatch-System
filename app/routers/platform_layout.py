@@ -114,3 +114,66 @@ def revert(platform:str,request:Request,payload:Restore):
 def preview_revision(platform:str,request:Request,number:int):
     guard(request,platform,True)
     return {"data":revisions.at(request,"hub-layout",number,{})}
+
+
+from app.services import office_preferences as preferences
+
+
+class PreferenceEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revision: int = Field(ge=0)
+    values: preferences.Preferences
+
+
+@router.get("/{platform}/preferences")
+def preference_read(platform: str, request: Request, response: Response):
+    guard(request, platform, True)
+    response.headers["Cache-Control"] = "private, no-store"
+    return preferences.read(request)
+
+
+@router.put("/{platform}/preferences")
+def preference_edit(platform: str, request: Request, payload: PreferenceEdit):
+    guard(request, platform, True)
+    number, data = revisions.store(request, preferences.SECTION, payload.revision,
+                                   payload.values.model_dump(), preferences.DEFAULTS)
+    return dict(revision=number, values=data)
+
+
+@router.get("/{platform}/preferences/history")
+def preference_versions(platform: str, request: Request):
+    guard(request, platform, True)
+    return dict(items=revisions.history(request, preferences.SECTION))
+
+
+@router.get("/{platform}/preferences/history/{number}")
+def preference_version(platform: str, request: Request, number: int):
+    guard(request, platform, True)
+    return dict(data=revisions.at(request, preferences.SECTION, number, preferences.DEFAULTS))
+
+
+@router.post("/{platform}/preferences/revert")
+def preference_restore(platform: str, request: Request, payload: Restore):
+    guard(request, platform, True)
+    number, data = revisions.store(request, preferences.SECTION, payload.revision,
+                                   {}, preferences.DEFAULTS, restore=payload.restore)
+    return dict(revision=number, values=data)
+
+
+class CustomerApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.get("/{platform}/customer-request/{ident}")
+def customer_review(platform: str, ident: str, request: Request, response: Response):
+    from app.services import customer_updates
+    response.headers["Cache-Control"] = "private, no-store"
+    return customer_updates.preview(request, platform, ident)
+
+
+@router.post("/{platform}/customer-request/{ident}")
+def customer_approve(platform: str, ident: str, payload: CustomerApproval, request: Request, response: Response):
+    from app.services import customer_updates
+    response.headers["Cache-Control"] = "private, no-store"
+    return customer_updates.approve(request, platform, ident, payload.token)

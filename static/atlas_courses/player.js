@@ -39,27 +39,67 @@
     const d=await r.json();if(!r.ok){const err=Error(typeof d.detail==='string'?d.detail:'Check the fields and try again.');
       err.status=r.status;throw err;}return d;
   }
+  const catalogUrl=()=>'/software/learning?locale='+encodeURIComponent(locale);
+  const sampleUrl=()=>'/static/atlas_courses/sample.html?locale='+encodeURIComponent(locale)+'&v=805';
+  function helpUrl(){
+    const p=product(selected);
+    return '/software/contact?topic=Atlas+Learning'+(p?'&product='+encodeURIComponent(p.id):'')+'&locale='+encodeURIComponent(locale);
+  }
   function selection(){
-    const p=product(selected);if(!p)return;
+    if(!selected)return;
+    const p=product(selected);
+    if(!p){
+      node('p','This selection is unavailable. No purchase was started.');
+      link('Browse available courses',catalogUrl()+'#course-list');
+      return;
+    }
     const box=node('article');box.className='order-summary';
     translated(node('small',copy[locale][0],box));
     translated(node('h2',courseName(p),box));
     if(catalog.locales){const language=catalog.locales.find(l=>l.id===locale);node('p','Course language · '+language.native,box);}
-    node('p','$'+p.priceCents/100+' per named learner · 12 months · one payment',box);
+    node('p','US$'+p.priceCents/100+' per named learner · 12 months · one payment',box);
     if(p.courseIds.length>1){
       const list=translated(node('ul',null,box));for(const id of p.courseIds)node('li',byId(id).title,list);
     }
-    if(user&&user.availableProducts.includes(p.id)){
+    const owned=p.courseIds.filter(id=>user?.courses.includes(id));
+    if(owned.length===p.courseIds.length&&(locale==='en'||catalog.translatedCourses)){
+      node('p','You already have access. Open your course below.',box);
+      return;
+    }
+    if(owned.length)node('p','Already in your library: '+owned.map(id=>byId(id).title).join(', ')+'. The full bundle price still applies.',box);
+    if(!catalog.contentEdition){
+      node('p','Full courses are awaiting installation. You can still try the free lesson or ask about enrollment.',box);
+    }else if(locale!=='en'&&!catalog.translatedCourses){
+      node('p','The full course is currently available only in English.',box);
+      link('Review this selection in English','/learning?product='+encodeURIComponent(p.id)+'&locale=en',box);
+    }else if(user&&user.availableProducts.includes(p.id)){
       const id=crypto.randomUUID();
       button(user.mode==='test'?'Open sandbox checkout':copy[locale][1],async()=>{
         const result=await api('checkout',{productId:p.id,requestId:id});location.assign(result.url);},box);
-    }else if(user){node('p','Purchase setup is in progress.',box);link('Ask about this course','/software/contact?topic=Atlas+Learning',box);}
+    }else if(user){node('p','Online checkout is unavailable for this selection. Contact us for enrollment help.',box);}
+    else if(catalog.mode==='test'&&!invitation&&!testPass)node('p','Checkout is in test mode. Contact us to enroll.',box);
+    const actions=node('div',null,box);actions.className='selection-actions';
+    link('Ask about this selection',helpUrl(),actions);
+    link('Try a free lesson',sampleUrl(),actions);
+    link('Change selection',catalogUrl()+(p.courseIds.length>1?'#paths':'#course-list'),actions);
   }
   function login(){
     reset(invitation?'Accept a learner invitation':selected?'Course enrollment':'My learning');selection();
-    const box=node('article');node('h2',invitation?'Claim your seat':'Create a learner account',box);
+    if(!selected&&!invitation){
+      link('Browse courses and try a free lesson',catalogUrl());
+      if(!catalog.contentEdition){
+        node('p','Full courses are awaiting installation.');
+        link('Ask about enrollment',helpUrl());
+        return;
+      }
+    }
+    if(selected&&!invitation&&(!product(selected)||!catalog.contentEdition||(locale!=='en'&&!catalog.translatedCourses)))return;
+    const restricted=catalog.mode==='test'&&!invitation&&!testPass;
+    const box=node(restricted?'details':'article');
+    if(restricted)node('summary','Office admins and testers',box);
+    node('h2',invitation?'Claim your seat':'Create a learner account',box);
     if(selected && !invitation)node('p','Create an account or sign in to connect this purchase to your course library.',box);
-    if(catalog.mode==='test'&&!invitation&&!testPass)node('p','Sandbox enrollment is open to signed-in Saddleback office admins and invited testers. Try the free lesson from the catalog.',box);
+    if(restricted)node('p','Sandbox enrollment is open to signed-in Saddleback office admins and invited testers.',box);
     const name=input('Learner name',box);name.autocomplete='name';name.maxLength=100;
     translated(button(invitation?'Accept seat':copy[locale][2],async()=>{
       if(!name.value.trim()){name.focus();throw Error('Enter your name.');}
@@ -98,7 +138,9 @@
     locale=Object.hasOwn(copy,preferred)?preferred:'en';
     try{localStorage.setItem('atlas-learning-locale',locale);}catch(_){}
     catalog=await api('catalog?locale='+encodeURIComponent(locale));
-    document.getElementById('catalog-back').href='/software/learning?locale='+encodeURIComponent(locale);
+    document.getElementById('catalog-back').href=catalogUrl();
+    document.getElementById('course-list-back').href=catalogUrl()+'#course-list';
+    document.getElementById('learning-help').href=helpUrl();
     document.getElementById('mode').textContent=catalog.mode==='test'?'Sandbox · Test payments only':'';
     await dashboard();
     if(search.has('returned') && user){
@@ -111,5 +153,5 @@
       if(user?.orders.some(o=>o.state==='checkout_ready'))message('Payment confirmation is pending. You can come back to My learning.');
     }
   }
-  start().catch(e=>{reset('My learning');link('Browse courses and try a free lesson','/software/learning');message(e.message);});
+  start().catch(e=>{reset('My learning');link('Browse courses and try a free lesson',catalogUrl());message(e.message);});
 })();

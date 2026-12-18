@@ -14,10 +14,10 @@
   <meta property="og:image" content="https://dispatch-system-pl8q.onrender.com{{ '/static/atlas_courses/workshop.webp' if page == 'learning' else '/static/atlas_hero_mountains.webp' }}">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/static/atlas_storefront_612.css?v=799">
-  {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=789">{% endif %}
+  {% if page == 'learning' %}<link rel="stylesheet" href="/static/atlas_courses/catalog.css?v=805">{% endif %}
   <link rel="stylesheet" href="/static/atlas_moses_public.css">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Atlas","applicationCategory":"BusinessApplication","operatingSystem":"Web","description":"Custom business software built around service workflows, existing records, scheduling, documents, inventory and reporting.","publisher":{"@type":"Organization","name":"Saddleback Design Co."}}</script>
-  <script defer src="/static/atlas_storefront_612.js?v=788"></script>
+  <script defer src="/static/atlas_storefront_612.js?v=805"></script>
   <script defer src="/static/atlas_moses_public.js?v=788"></script>
 <link rel="stylesheet" href="/static/sdc_navigation.css?v=711"><script defer src="/static/sdc_navigation.js?v=784"></script></head>
 <body data-sdc-page>
@@ -173,13 +173,13 @@
         <p class="form-intro">Start with your contact details. We’ll talk through the rest.</p>
         <form id="lead" data-endpoint="/api/software/inquiries">
           <div id="inquiry-fields">
-            <label>I'm interested in<select name="package"><option value="">Custom business software</option><option>Door service software</option><option>Business integrations</option><option>Practical AI</option><option>Responsible AI</option><option>Atlas Learning team bundle</option><option>On-site AI training</option><option>Agency licensing</option></select></label>
+            <label>I'm interested in<select name="package"><option value="">Custom business software</option><option>Door service software</option><option>Business integrations</option><option>Atlas Learning</option><option>Practical AI</option><option>Responsible AI</option><option>Atlas Learning team bundle</option><option>On-site AI training</option><option>Agency licensing</option></select></label>
             <div class="field-pair">
               <label>Your name<input name="contact" required maxlength="120" autocomplete="name" placeholder="First and last name"></label>
-              <label>Business name<input name="company" required maxlength="160" autocomplete="organization" placeholder="Your business"></label>
+              <label>Business name<span id="learner-optional" class="optional" hidden> Optional for individuals</span><input name="company" required maxlength="160" autocomplete="organization" placeholder="Your business"></label>
             </div>
-            <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@company.com"></label>
-            <label>What does your team need? <span class="optional">Optional</span><textarea name="notes" maxlength="2000" rows="3" placeholder="Tell us about a process, a problem, or an idea."></textarea></label>
+            <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.test"></label>
+            <label>How can we help? <span class="optional">Optional</span><textarea name="notes" data-learning-note="{{ learning_note|default('') }}" maxlength="2000" rows="3" placeholder="Tell us about a process, a problem, or an idea."></textarea></label>
             <details class="extra-contact">
               <summary>Add a phone number or website <span class="optional">Optional</span></summary>
               <div class="field-pair">

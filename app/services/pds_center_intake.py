@@ -13,7 +13,8 @@ CATEGORIES = (
     ('Tools & Equipment', r'\b(?:hand tools|power tools|tool purchase)\b'),
 )
 PAID = r'\b(?:amount paid|paid in full|payment received|payment successful|charged to|total paid|cash tendered|paid (?:by|with))\b'
-RECEIPT = r'\b(?:sales receipt|transaction receipt|purchase receipt|your (?:digital |payment )?receipt|receipt (?:no\.?|number|#)|itemized receipt)\b'
+RECEIPT = (r'\b(?:sales receipt|transaction receipt|purchase receipt|your (?:digital |payment )?receipt|'
+           r'receipt (?:no\.?|number)|itemized receipt)\b|\breceipt[ \t]*#[ \t]*[A-Z0-9-]*\d')
 
 
 def capture(pattern, text):

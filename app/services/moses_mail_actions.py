@@ -38,8 +38,14 @@ def choose(items, row):
     carrier = row.get('carrier','').lower()
     codes = set(re.findall(r'\b(?:1Z[A-Z0-9]{16}|\d{10,22})\b', text))
     pos = set(notices.PO.findall(full))
-    if (len(pos)>1 or row.get('po_number') and notices.reference(row['po_number']) not in pos or row['warnings'] or codes != {code} or notices.HOLD.search(full) or carrier not in CARRIERS
-            or len(tracking.ETA.findall(text))>1 or len(set(re.findall(r'\b(?:UPS|FEDEX|USPS|DHL)\b',text)))!=1
+    # A carrier may change the ETA of its own known parcel, never the order.
+    hold_text = full
+    if row['mail_trust'] in CARRIERS and (tracking.ETA.search(text) or tracking.PENDING.search(text)):
+        if '?' in re.sub(r'https?://\S+', '', full, flags=re.I) or not tracking.message_time(row):
+            return
+        hold_text = tracking.carrier_update_text(full)
+    if (len(pos)>1 or row.get('po_number') and notices.reference(row['po_number']) not in pos or row['warnings'] or codes != {code} or notices.HOLD.search(hold_text) or carrier not in CARRIERS
+            or tracking.unclear_timing(text) or len(set(re.findall(r'\b(?:UPS|FEDEX|USPS|DHL)\b',text)))!=1
             or (tracking.ETA.search(text) and not tracking.notice_date(row))
             or re.search(r'\b(?:CANCEL\w*|RETURN\w*|WRONG|DISPUTE|HOLD|REPLY REQUIRED|DO NOT FILE|IGNORE|EXCEPTION)\b',text)):
         return

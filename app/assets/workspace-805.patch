@@ -1,0 +1,102 @@
+diff --git a/static/app.js b/static/app.js
+index 804..805
+--- a/static/app.js
++++ b/static/app.js
+@@ -1082,4 +1082,5 @@
+           }
+           if(!["job","history_estimate"].includes(n.target))panel.hidden=true;const actions={
++            office_preferences:()=>currentUser?.role==='office_admin'&&window.PDSOperations.preferences(workspace,n.proposal),
+             platform_editor:()=>currentUser?.role==='office_admin'&&window.PDSOperations.editor(workspace,n),
+             billing_settings:()=>workspace==='pds'&&currentUser?.role==='office_admin'&&renderPricingSettingsView(n.proposal),
+@@ -1436,5 +1437,5 @@
+         for(const turn of chat.turns){add('You',turn.display_question||turn.question);const reply=add('Atlas',turn.answer);for(const link of turn.atlas_mail_links||[]){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=link.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc')window.atlasInbox.detail(link.case_id);};reply.append(b);}if(currentUser?.role==='office_admin'&&turn.editor_preview?.length){
+       const grid=document.createElement('div');grid.className='ops-preview';for(const text of turn.editor_preview){const tile=document.createElement('span');tile.textContent=text;grid.append(tile)}reply.append(grid);
+-      for(const n of turn.navigation||[])if(n.target==='platform_editor'){const b=document.createElement('button');b.className='btn';b.textContent=n.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc')window.PDSOperations.editor('sdc',n)};reply.append(b);}
++      for(const n of turn.navigation||[])if(['platform_editor','office_preferences'].includes(n.target)){const b=document.createElement('button');b.className='btn';b.textContent=n.label;b.onclick=()=>{if(document.body.dataset.platform==='sdc'&&currentUser?.role==='office_admin')n.target==='office_preferences'?window.PDSOperations.preferences('sdc',n.proposal):window.PDSOperations.editor('sdc',n)};reply.append(b);}
+     }attachPublicReferences(reply,turn);attachConversationBins(reply,turn.conversation_bins);attachStudioImage(reply,turn.studio_image_url);attachStudioForm(reply,turn.studio_form,turn.id);if(turn===chat.turns.at(-1)){for(const n of turn.navigation||[])if(n.target==='sdc_door_draft')attachDoorDraft(reply,n);attachOwnerReview(reply,turn.assistant_review);attachClarification(reply,turn.clarification);}}
+       }
+@@ -2030,5 +2031,5 @@
+   };
+   const workspaceFields = {
+-    customers:["name","contact","email","invoice_email","phone","cell_phone","address","customer_type","preferred_visit_type","notes"], vendors:["name","contact","email","phone","address","service_area","trade","vendor_type","onboarding_status","license_number","license_expiration","insurance_expiration","payment_terms","tax_form_status","notes"],
++    customers:["name","contact","email","invoice_email","payment_terms","phone","cell_phone","address","customer_type","preferred_visit_type","notes"], vendors:["name","contact","email","phone","address","service_area","trade","vendor_type","onboarding_status","license_number","license_expiration","insurance_expiration","payment_terms","tax_form_status","notes"],
+     customer_inquiries:["customer","contact","email","phone","address","service_type","preferred_date","preferred_time","visit_type","description","status","work_order_number","notes"],
+     vendor_assignments:["vendor_id","vendor","vendor_email","work_order_number","customer","address","scheduled_date","scheduled_time","status","scope","nte","completion_notes","notes"],
+@@ -2743,5 +2744,5 @@
+     if(!window.SdcAccounting606?.render){workspaceBody.innerHTML='<div class="card"><h2>Accounting Hub</h2><p>Accounting Hub could not load. Refresh this page to try again.</p></div>';return;}
+     return window.SdcAccounting606.render({
+-      host:workspaceBody,fetchJSON,isActive:()=>activePlatform==='sdc',filters:options.filters,editLayout:currentUser?.role==='office_admin'?()=>window.PDSOperations.editor('sdc'):null,
++      host:workspaceBody,fetchJSON,isActive:()=>activePlatform==='sdc',filters:options.filters,findSettings:host=>findOfficeSetting(host,'sdc'),editLayout:currentUser?.role==='office_admin'?()=>window.PDSOperations.editor('sdc'):null,
+       onBack:()=>showPlatformShell('sdc'),onAtlasInbox:()=>window.atlasInbox.open(),
+       onOrders:()=>renderBusinessCollection('sdc','orders',false,renderSdcAccounting),
+@@ -2938,4 +2939,24 @@
+     button.onclick=async()=>{const settings={};for(const [key,input] of Object.entries(inputs))settings[key]=input.value.trim();try{await fetchJSON(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings})});status.textContent='Settings saved. These defaults do not retroactively change existing documents.';}catch(e){status.textContent='Could not save settings: '+e.message;}};
+   }
++  function findOfficeSetting(host,platform){
++    if(currentUser?.role!=='office_admin')return;
++    window.OfficePreferences.search(host,platform,platform==='pds'?[
++      ['Pricing & document defaults','tax sales rate city trip hourly fuel labor crew charges billing payment terms invoice',()=>renderPricingSettingsView()],
++      ['Employees & crews','team partners accounts technicians lead dispatch priority profiles',()=>renderEmployeesView()],
++      ['Scheduling rules','travel buffer short stops location larger jobs capacity',()=>PDSOperations.rules('scheduling')],
++      ['Purchasing & receipts','accounting orders supplier po delivery link receipt dispatch receiving',()=>PDSOperations.rules('accounting')],
++      ['Receipt controls','receipt upload packing slips shipment tracking job match',()=>PDSOperations.rules('receipts')],
++      ['Customers & contacts','billing address invoice email payment terms',()=>renderCustomersView()],
++      ['Document assignments','invoice owner estimate rotation door specialties',()=>{
++        setWorkspace('Document assignments');clearWorkspaceActions();window.PDSOfficeWorkflow.settings(workspaceBody,renderPdsBusinessSettingsHub,fetchJSON)
++      }],
++      ['Estimate reminders','standard freight oversized parts threshold',()=>{renderPdsBusinessSettingsHub();workspaceBody.querySelector('.pds-estimate-reminders')?.scrollIntoView({block:'center'})}],
++      ['Accounting settings','categories expenses invoice reminders automatic quickbooks receipts authorization',()=>renderPdsAccountingSettingsHub()]
++    ]:[
++      ['Accounting Hub','finance sales spending receipts statements expenses orders reports',()=>renderSdcAccounting()],
++      ['Customers','contacts invoice billing email payment terms',()=>renderBusinessCollection('sdc','customers',false,()=>renderDoorksBusinessSettings('sdc'))],
++      ['Atlas Center','knowledge mail marketing campaign inbox examples',()=>window.atlasInbox.open()]
++    ]);
++  }
+   async function renderDoorksBusinessSettings(platform){
+     if(platform==='sdc'){
+@@ -2947,4 +2968,5 @@
+         {icon:'▤',label:'Accounting Hub',description:'Review income, spending and suppliers.',open:()=>renderSdcAccounting()}
+       ]);
++      findOfficeSetting(settings,'sdc');
+       const output=el('sdcAssistantConfig');
+       try{output.textContent=(await fetchJSON('/doorks-assistant/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:'Assistant setup'})})).answer;}
+@@ -3143,5 +3165,13 @@
+       q('wedCatalogHint').textContent=platform==='sdc'?'Search saved SDC Products by SKU or name, or enter a custom line item.':'Search Doorks Inventory by part number or description, or enter a custom line item. The PDS catalog is not copied or shared automatically.';
+     }catch(e){console.warn('Document lookup unavailable',e);}
++    let manualTerms=false;
++    for(const key of ['terms','custom_terms'])f(key).addEventListener('input',()=>{manualTerms=true});
+     f('customer').addEventListener('change',()=>{
++      if(platform==='sdc'&&!editing&&!manualTerms){
++        const matching=customers.filter(c=>String(c.name||'').trim().toLowerCase()===f('customer').value.trim().toLowerCase()&&c.name);
++        const terms=(matching.length===1&&matching[0].payment_terms)||'Due on Receipt';
++        const custom=![...f('terms').options].some(o=>o.value===terms);
++        f('terms').value=custom?'Other':terms;f('custom_terms').hidden=!custom;f('custom_terms').value=custom?terms:'';
++      }
+       const c=customers.find(x=>String(x.name||'').toLowerCase()===f('customer').value.trim().toLowerCase());
+       if(c){const billing=c.billing_address||c.address||'';const shipping=c.ship_to||c.shipping_address||c.service_address||c.address||'';if(!f('address').value.trim()||!editing){f('address').value=billing;}if(!f('ship_to').value.trim()||!editing){f('ship_to').value=shipping;}}
+@@ -3241,4 +3271,5 @@
+         if(c&&!f('address').value)f('address').value=c.billing_address||c.address||'';
+       }
++      manualTerms=false;
+       if(!item){f('document_type').value=type;f('date').value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);f('document_number').value='';} updateStatusOptions(f('document_type').value,data.status||'Draft');f('document_type').disabled=!!filterType;
+       let lines=[];try{lines=Array.isArray(data.line_items)?data.line_items:JSON.parse(data.line_items||'[]');}catch{}
+@@ -19602,5 +19633,6 @@
+         dom.terms.appendChild(blankTerm);
+       }
+-      BILLING_TERMS_OPTIONS.forEach(term => { const o=document.createElement("option"); o.value=term; o.textContent=term; dom.terms.appendChild(o); });
++      const termsList=Array.isArray(pricing?.billing_terms)&&pricing.billing_terms.length?pricing.billing_terms:BILLING_TERMS_OPTIONS;
++      termsList.forEach(term => { const o=document.createElement("option"); o.value=term; o.textContent=term; dom.terms.appendChild(o); });
+       function setTaxRateValue(rate, city="") { const normalized = String(rate == null ? "" : rate).trim(); const known = normalized && SALES_TAX_OPTIONS.some(opt => String(opt.rate) === normalized);
+         if (known) { dom.taxRateSelect.value = normalized; dom.taxRateCustom.value = normalized; dom.taxRateCustom.style.display = "none"; dom.taxRateHint.textContent = city ? `${city} selected.` : "City tax rate selected."; return; }
+@@ -21481,4 +21513,5 @@
+     setNavActive(primaryEstimateNav);setActiveChip('Office Flow');setWorkspace('Business Settings');clearWorkspaceActions();
+     workspaceBody.innerHTML='<section class="card" style="max-width:1100px;margin:auto"><h2>⚙️ PDS Business Settings</h2><p class="hint">Use the existing document and pricing settings. Saved estimates and invoices are not rewritten.</p><div id="pdsBusinessSettingsCards"></div><button type="button" class="btn" id="pdsBusinessSettingsBack">← Business Hub</button></section>';
++    findOfficeSetting(el('pdsBusinessSettingsCards'),'pds');
+     makeHubCards(el('pdsBusinessSettingsCards'),[
+       ...(currentUser?.role==='office_admin'?[
+@@ -21515,4 +21548,5 @@
+     setNavActive(navAccounting);setActiveChip('Office Flow');setWorkspace('Accounting Settings');clearWorkspaceActions();
+     workspaceBody.innerHTML='<section class="card" style="max-width:1050px;margin:auto"><h2>⚙️ PDS Accounting Settings</h2><p class="hint">Manage receipt authorization and expense categories.</p><div id="pdsAccountingSettingsCards"></div><button type="button" class="btn" id="pdsAccountingSettingsBack">← Accounting Hub</button></section>';
++    findOfficeSetting(el('pdsAccountingSettingsCards'),'pds');
+     makeHubCards(el('pdsAccountingSettingsCards'),[
+       ...(currentUser?.role==='office_admin'?[

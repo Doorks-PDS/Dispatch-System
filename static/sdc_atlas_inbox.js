@@ -229,6 +229,11 @@ window.SdcAtlasInbox = function ({fetchJSON, openBills, openExpenses, openAccoun
             entries.body.focus();
           }catch(error){if(d.open){evidence.textContent='';status.textContent=error.message;}}finally{review.disabled=false;}
         }
+        window.OfficePreferences?.correction(review,'sdc',row,fetchJSON,text=>{
+          if(entries.body.value && entries.body.value!==text && !confirm('Use the confirmation in place of the current draft?'))return;
+          reply.open=true;entries.body.value=text;entries.body.dispatchEvent(new Event('input',{bubbles:true}));
+          evidence.textContent='Saved customer change. Review the reply and recipient before sending.';entries.body.focus();
+        });
         if(options.review_reply){options={...options,review_reply:false};await prepare();}
       }
     }

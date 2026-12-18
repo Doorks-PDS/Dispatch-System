@@ -73,6 +73,30 @@ _HARDWARE = re.compile(r"\b(?:door|sweep|closer|operator|hinge|track|pivot|guide
 _PLAN = re.compile(r"\b(?:and |so )?(?:(?:I|we|the technician) )?(?:recommend(?:ed)?\b|quote to\b|propos(?:e|ed) to\b)",re.I)
 
 
+def specific_action(scope, finding):
+    """Resolve 'replace it' only from one explicit subject in the same field report."""
+    subject = re.match(
+        r"^(?:the |a |an )?((?:(?:door|surface[- ]mounted|top|bottom|left|right|upper|lower|brush|"
+        r"guide|rear|front|exit|overhead|concealed|automatic) )*(?:sweep|closer|operator|hinge|track|"
+        r"pivot|guide|roller|threshold|seal|latch|lock|sensor|strike|gate|door|frame)) "
+        r"(?:is|was|had|has|leaks|binds|rubs|does|would|failed)\b", finding, re.I)
+    if subject and not _HARDWARE.search(finding[subject.end():]):
+        return re.sub(r"\b(replac(?:e|ing)|adjust(?:ing)?|repair(?:ing)?) it\b",
+                      lambda m: m[1]+" the "+subject[1].lower(), scope, flags=re.I)
+    return scope
+
+
+def relevant_findings(observations, scope, description):
+    """Prioritize the customer's reported equipment when several conditions were found."""
+    def equipment(text):
+        return {m[0].lower().removesuffix('s') for m in _HARDWARE.finditer(text)} - {'door', 'gate'}
+    reported, proposed = equipment(description), equipment(scope)
+    def rank(observation):
+        parts = equipment(observation)
+        return bool(parts & proposed), bool(parts & reported)
+    return sorted(observations, key=rank, reverse=True)[:2]
+
+
 def visit_finding(sentence):
     """Separate a documented physical condition from any proposed action in the same sentence."""
     if re.search(r"\b(?:code|password|keypad|contact (?:name|number)|alarm|access instructions)\b|https?://|@",sentence,re.I):
@@ -92,8 +116,4 @@ def visit_finding(sentence):
     finding=observation[:1].upper()+observation[1:]+'.'
     scope=sentence[plan.start():] if plan else ''
     scope=re.sub(r'^(?:and|so)\s+','',scope,flags=re.I)
-    if scope and len(_HARDWARE.findall(observation))==1:
-        subject=re.match(r"^(?:the |a |an )?([a-z -]{0,45}?\b(?:sweep|closer|operator|hinge|track|pivot|guide|roller|threshold|seal|latch|lock|sensor|strike|gate|door|frame)) (?:is|was|had|has)\b",observation,re.I)
-        if subject:
-            scope=re.sub(r"\b(replacing|adjusting|repairing) it\b",lambda m:m[1]+" the "+subject[1].lower(),scope,flags=re.I)
-    return finding,scope
+    return finding, specific_action(scope, finding)

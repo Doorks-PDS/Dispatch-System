@@ -4,11 +4,12 @@ from datetime import datetime, timedelta
 import re
 from zoneinfo import ZoneInfo
 
+from app.services import office_preferences, pds_inquiry_reading, reply_windows
 from app.services.pds_roles import FIELD_ROLES
 from app.services.pds_visit_slot import primary_visit, scheduled_visits
 
 
-def service_window(req, now=None):
+def service_window(req, now=None, *, lead_days=0, prefers_mornings=False):
     from app.routers.pds_scheduling import visit_roster
 
     unknown = "Let me check with dispatch and get back to you with a window."
@@ -21,8 +22,9 @@ def service_window(req, now=None):
     moment = (now or datetime.now(ZoneInfo('America/Los_Angeles'))).astimezone(ZoneInfo('America/Los_Angeles'))
     today = moment.date()
     next_monday = today + timedelta(days=7-today.weekday())
-    end = next_monday + timedelta(days=4)
-    days = [today + timedelta(days=i) for i in range((end-today).days+1)]
+    start = today + timedelta(days=lead_days)
+    end = max(next_monday, start) + timedelta(days=4)
+    days = [start + timedelta(days=i) for i in range((end-start).days+1)]
     roster = {p['id'] for p in people}
     aliases = {key:p['id'] for p in people for key in (p['id'],p.get('login_user_id'),p['name'].casefold()) if key}
     busy = defaultdict(set)
@@ -47,9 +49,16 @@ def service_window(req, now=None):
             continue
         if day == today:
             return "We may be able to get someone out today. I’ll check with dispatch and confirm."
+        if day >= next_monday + timedelta(days=7):
+            window = "in about two weeks" if lead_days >= 10 else "the week after next"
+            if prefers_mornings:
+                window = "a morning " + window
+            return f"I’ll check with dispatch about {window} and get back to you."
         week = 'next week' if day >= next_monday else 'this week'
         window = ('early ' if day.weekday() < 2 else 'the middle of ' if day.weekday() == 2 else 'the end of ') + week
-        return f"Our first opening looks like {window}. I’ll confirm a day with dispatch."
+        if prefers_mornings:
+            window = "a morning " + ("in " if window.startswith("the ") else "") + window
+        return f"I’ll check with dispatch about {window} and get back to you."
     return unknown
 
 
@@ -61,4 +70,12 @@ def service_reply(req,row):
         opening += f" I’ve opened job {row['job_number']} for this."
     if re.search(r'\b(?:emergency|urgent|cannot secure|can’t secure|unable to secure)\b', scope,re.I):
         return opening + " I’ll check with dispatch about the quickest way to get someone there and get back to you."
-    return opening + ' ' + service_window(req)
+    text = (pds_inquiry_reading.reply_request(row.get('subject', ''), row['body'], row.get('sender', ''))
+            if row.get('body') else scope)
+    if reply_windows.TIMING.search(text):
+        slot = reply_windows.preference(text)
+        window = f"availability for {slot}" if slot else "your timing"
+        return f"{opening} I’ll check {window} with dispatch and get back to you."
+    preferences = office_preferences.scheduling(req, 'pds')
+    return opening + ' ' + service_window(req, lead_days=preferences['lead_days'],
+                                           prefers_mornings=preferences['prefers_mornings'])

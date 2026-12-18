@@ -42,10 +42,15 @@ def _paths(request: Request):
 
 
 def _load(path: Path):
-    if not path.exists():
-        return []
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return data if isinstance(data, list) else []
+    return register.read_rows(path)
+
+
+def _receipt_date(value):
+    from app.services.statement_review import day
+    result = day(value)
+    if not result:
+        raise HTTPException(422, "Enter a valid purchase or delivery date.")
+    return result
 
 
 def receipt_scope(request):
@@ -127,7 +132,7 @@ async def create_receipt(
         "id": item_id, "document_type": document_type, "expense_lines": details,
         "job_number": job_number.strip()[:80], "customer": customer.strip()[:200],
          "stock_reference": stock_reference.strip()[:100], "po_number": po_number.strip()[:80],
-        "date": date.strip(), "employee": employee.strip(),
+        "date": _receipt_date(date), "employee": employee.strip(),
         "vendor": vendor.strip(), "amount": round(amount, 2),
         "card_last4": card_last4, "receipt_number": receipt_number.strip()[:120],
         "notes": notes.strip()[:2000], "category": category.strip()[:100] or "Other", "filename": original,
@@ -170,7 +175,7 @@ async def create_receipt(
             # The receipt is durable. Accounting also retries matching when its register is opened.
             try:
                 reconcile_saved_receipts(request, items)
-            except (OSError, ValueError):
+            except (OSError, ValueError, HTTPException):
                 logging.getLogger(__name__).exception("Deferred statement matching for saved receipt %s", item_id)
     return {"ok": True, "item": _receipt_view(request, record)}
 
@@ -362,7 +367,7 @@ async def edit_receipt(request: Request, receipt_id: str, x_api_key: Optional[st
                 raise HTTPException(400, "Card must be last four digits only")
             if key in {"date", "employee", "vendor"} and not value:
                 raise HTTPException(400, f"{key} is required")
-            item[key] = value
+            item[key] = _receipt_date(value) if key == "date" else value
         if item.get("document_type","Receipt") not in {"Receipt","Packing Slip"}:
             raise HTTPException(422,"Choose Receipt or Packing Slip.")
         if item.get("document_type")=="Packing Slip":
@@ -392,7 +397,7 @@ async def edit_receipt(request: Request, receipt_id: str, x_api_key: Optional[st
             from app.routers.accounting import reconcile_saved_receipts
             try:
                 reconcile_saved_receipts(request, items)
-            except (OSError, ValueError):
+            except (OSError, ValueError, HTTPException):
                 logging.getLogger(__name__).exception('Deferred updated receipt matching')
     return {"ok": True, "item": item}
 
@@ -661,6 +666,6 @@ def save_moses_receipt(request, details, original):
     try:
         with write_guard(request):
             reconcile_saved_receipts(request)
-    except (OSError,ValueError):
+    except (OSError, ValueError, HTTPException):
         logging.getLogger(__name__).exception('Deferred statement matching for %s',rid)
     return record

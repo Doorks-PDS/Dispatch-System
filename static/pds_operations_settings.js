@@ -5,9 +5,10 @@ window.PDSOperations = (() => {
     const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
     const result=await response.json();if(!response.ok)throw Error(Array.isArray(result.detail)?result.detail.map(e=>e.msg).join(' · '):result.detail||'Could not save changes.');return result;
   };
-  function panel(title){
+  function panel(title,canClose=()=>true){
     const dlg=el('dialog');dlg.className='ops-editor';dlg.setAttribute('aria-label',title);
-    const head=el('header');head.append(el('h2',title),button('Close',()=>dlg.close()));
+    const head=el('header');head.append(el('h2',title),button('Close',()=>{if(canClose())dlg.close()}));
+    dlg.oncancel=event=>{if(!canClose())event.preventDefault()};
     const body=el('section'),info=el('p');info.setAttribute('role','status');dlg.append(head,body,info);
     document.body.append(dlg);dlg.onclose=()=>dlg.remove();dlg.showModal();return {body,info,dlg};
   }
@@ -120,7 +121,20 @@ window.PDSOperations = (() => {
     for(const item of parts){item.title.dataset.layoutOriginal??=item.title.textContent;item.original=item.title.dataset.layoutOriginal;}
     host.classList.add('ops-layout-host');host._layoutUpdate=()=>update().catch(()=>{});host._layoutUpdate();
   }
+  const preferenceLabels={
+    lead_days:'Scheduling lead time (days)',
+    prefers_mornings:'Prefer morning windows',
+    adapt_style:'Use learned office reply style'
+  };
   function describe(snapshot,base){
+    if(base.endsWith('/preferences')){
+      const list=el('ul');
+      for(const [key,label] of Object.entries(preferenceLabels)){
+        const value=snapshot[key];
+        list.append(el('li',label+' · '+(typeof value==='boolean'?(value?'On':'Off'):value)));
+      }
+      return list;
+    }
     if(base==='/receipts/categories'){const list=el('ul');for(const name of snapshot.categories)list.append(el('li',name));return list}
     if(base==='/pricing/settings'){
       const list=el('ul');
@@ -149,7 +163,7 @@ window.PDSOperations = (() => {
       }
     }return list;
   }
-  async function revisions(body,base,revision,reload,info,requested){
+  async function revisions(body,base,revision,reload,info,requested,canRestore=()=>true){
     const details=el('details');details.append(el('summary','Version history & restore'));body.append(details);
     details.ontoggle=async()=>{
       if(!details.open||details.children.length>1)return;
@@ -159,18 +173,65 @@ window.PDSOperations = (() => {
         if(!pick.length){details.append(el('p','No earlier version.'));return}
         if(requested!==undefined)pick.value=String(requested);
         const preview=el('div'),restore=button('Restore selected version',async()=>{
+          if(!canRestore())return;
           restore.disabled=true;try{await api(base+'/revert','POST',{revision,restore:Number(pick.value)});await reload();info.textContent='Restored as a new version.'}
           catch(e){info.textContent=e.message}finally{restore.disabled=false}
         });
         const previewVersion=async()=>{const id=pick.value;restore.disabled=true;preview.replaceChildren();
           try{const result=await api(base+'/history/'+id);if(id!==pick.value)return;preview.append(describe(result.data,base));restore.disabled=false}catch(e){info.textContent=e.message}};
         pick.onchange=previewVersion;
-        details.append(el('p',base.includes('platform-layout')?'Restore navigation, workspace sections and custom pages to this version.':base.includes('/technicians/')?'Restore this employee’s crew profile.':base==='/receipts/categories'?'Restore category choices for future receipts.':base==='/pricing/settings'?'Restore billing rates, terms, sales tax and reminders to this version.':'Restore scheduling and purchasing rules to this version.'),pick,preview,restore);
+        details.append(el('p',base.endsWith('/preferences')?'Restore these draft preferences for this workspace.':base.includes('platform-layout')?'Restore navigation, workspace sections and custom pages to this version.':base.includes('/technicians/')?'Restore this employee’s crew profile.':base==='/receipts/categories'?'Restore category choices for future receipts.':base==='/pricing/settings'?'Restore billing rates, terms, sales tax and reminders to this version.':'Restore scheduling and purchasing rules to this version.'),pick,preview,restore);
         await previewVersion();
       }catch(e){info.textContent=e.message}
     };
     if(requested!==undefined)details.open=true;
   }
+  async function preferences(platform=scope(),proposal){
+    if(!['pds','sdc'].includes(platform)||platform!==scope())return;
+    const base='/platform-layout/'+platform+'/preferences';
+    let dirty=()=>false, saving=false;
+    const discard=()=>!saving&&(!dirty()||confirm('Discard unsaved draft preferences?'));
+    const {dlg,body,info}=panel('Draft preferences',discard);
+    async function reload(saved){
+      const data=saved||await api(base);
+      if(!dlg.open||scope()!==platform)return;
+      const current=proposal?.revision===data.revision;
+      const values=current?{...data.values,...proposal.values}:data.values;
+      if(proposal)info.textContent=current?'Review the proposed changes before saving.':'Preferences have changed. Showing the current saved version.';
+      proposal=null;
+      const form=el('form');form.className='ops-rule-form';
+      const inputs={};
+      for(const [key,text] of Object.entries(preferenceLabels)){
+        const label=el('label',text),input=el('input');input.name=key;
+        if(key==='lead_days'){
+          Object.assign(input,{type:'number',min:1,max:14,step:1,required:true,value:values[key]});
+        }else{
+          input.type='checkbox';input.checked=values[key];
+        }
+        label.append(input);form.append(label);inputs[key]=input;
+        if(key==='lead_days')form.append(el('small','Choose 1 to 14 days of notice when suggesting a visit. Customer requests still go to the office for review.'));
+      }
+      const read=()=>Object.fromEntries(Object.entries(inputs).map(([key,input])=>[key,input.type==='number'?input.valueAsNumber:input.checked]));
+      dirty=()=>Object.entries(read()).some(([key,value])=>value!==data.values[key]);
+      const save=button('Save preferences',()=>{});save.type='submit';save.classList.add('btn-orange');
+      form.append(save);
+      body.replaceChildren(el('p','These settings guide '+(platform==='pds'?'Moses':'Atlas')+' when drafting replies. Saving them never sends a message or books a visit.'),form);
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        if(saving||scope()!==platform||!form.reportValidity())return;
+        const values=read();
+        saving=true;body.inert=true;info.textContent='Saving preferences…';
+        try{
+          const saved=await api(base,'PUT',{revision:data.revision,values});
+          await reload(saved);info.textContent='Preferences saved for this workspace.';
+        }catch(error){info.textContent=error.message}
+        finally{saving=false;body.inert=false}
+      };
+      revisions(body,base,data.revision,reload,info,undefined,()=>scope()===platform&&discard());
+    }
+    try{await reload()}catch(error){info.textContent=error.message}
+  }
+
   async function editor(platform=scope(),instruction={}){
     const {body,info}=panel('Platform Editor'),base='/platform-layout/'+platform;
     let group=instruction.group||"Office Flow",phone=false,boardIndex=-1,draft,data;
@@ -187,9 +248,49 @@ window.PDSOperations = (() => {
       body.replaceChildren();const tools=el('div');tools.className='ops-toolbar';
       const select=el('select');select.setAttribute('aria-label','Workspace section');
       for(const name of Object.keys(data.pages))select.append(new Option(name,name));select.value=group;
-      select.onchange=()=>{
-        if(JSON.stringify(draft)!==JSON.stringify(normal(data.layout[group]))&&!confirm('Discard unpublished changes to '+group+'?')){select.value=group;return;}
-        group=select.value;draft=normal(data.layout[group]);boardIndex=-1;draw()};
+      function openSection(name,board=-1,key){
+        if(name!==group){
+          if(JSON.stringify(draft)!==JSON.stringify(normal(data.layout[group]))&&!confirm('Discard unpublished changes to '+group+'?')){select.value=group;return;}
+          group=name;draft=normal(data.layout[group]);
+        }
+        boardIndex=board;draw();
+        const target=key&&[...body.querySelectorAll('.ops-card-list input')].find(input=>input.getAttribute('aria-label')==='Label for '+key);
+        (target||body.querySelector('select[aria-label="Page to edit"]')).focus();
+      }
+      select.onchange=()=>openSection(select.value);
+
+      const search=el('input');search.type='search';search.placeholder='Find a section, page or card';
+      search.setAttribute('aria-label',search.placeholder);search.style.flex='1 1 100%';
+      const picker=el('select');picker.setAttribute('aria-label','Matching sections, pages and cards');
+      const find=el('form');find.className='ops-toolbar';
+      const go=button('Go to match',()=>{});go.type='submit';
+      const count=el('small');count.setAttribute('role','status');
+      const results=el('div');results.className='ops-toolbar';results.style.width='100%';picker.style.flex='1 1 12rem';
+      const matches=[];
+      search.oninput=()=>{
+        const words=search.value.toLowerCase().trim().split(/\s+/);
+        matches.length=0;picker.replaceChildren();
+        if(!words[0]){results.remove();return;}
+        function add(name,board,path,card){
+          const label=[...path,card?.label||card?.key].filter(Boolean).join(' · ');
+          const text=(label+' '+(card?.key||'')).toLowerCase();
+          if(!words.every(word=>text.includes(word)))return;
+          picker.append(new Option(label,matches.length));matches.push([name,board,card?.key]);
+        }
+        for(const [name,allowed] of Object.entries(data.pages)){
+          const layout=name===group?draft:data.layout[name]||{};
+          add(name,-1,[name]);
+          for(const key of allowed)add(name,-1,[name],layout.cards?.find(c=>c.key===key)||{key});
+          (layout.boards||[]).forEach((board,i)=>{
+            add(name,i,[name,board.name]);
+            for(const card of board.cards)if(allowed.includes(card.key))add(name,i,[name,board.name],card);
+          });
+        }
+        count.textContent=matches.length?(matches.length===1?'1 match':matches.length+' matches'):'No matches. Try a shorter name.';
+        results.replaceChildren(count);if(matches.length)results.append(picker,go);find.append(results);
+      };
+      find.onsubmit=event=>{event.preventDefault();const match=matches[picker.selectedIndex];if(match)openSection(...match)};
+      find.append(search);body.append(find);
       const page=el('select');page.setAttribute('aria-label','Page to edit');page.append(new Option('Section layout',-1));
       draft.boards.forEach((b,i)=>page.append(new Option(b.name,i)));page.value=boardIndex;page.onchange=()=>{boardIndex=Number(page.value);draw()};
       const sectionLabel=el('label','Workspace section '),pageLabel=el('label','Page ');
@@ -315,5 +416,5 @@ window.PDSOperations = (() => {
       }));
     });
   }
-  return {apply,navigation,sections,editor,rules,approvalOrders,revisions};
+  return {apply,navigation,sections,editor,rules,preferences,approvalOrders,revisions};
 })();

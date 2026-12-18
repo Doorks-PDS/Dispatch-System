@@ -3,7 +3,7 @@ import re
 from fastapi import HTTPException
 
 from app.routers import workspaces
-from app.services import pds_inquiry_reading, sdc_order_documents
+from app.services import pds_inquiry_reading, sdc_order_documents, reply_windows as windows
 
 ORDER_REFERENCE = re.compile(
     r'\b(?:order|confirmation|reference|ref)\b(?:\s+(?:no|number|id)\b\.?)?(?:\s+is)?'
@@ -70,6 +70,7 @@ def matching_order(request, source, address):
 
 
 def preview(request, row, omit_tracking=False):
+    from app.services.customer_request_parse import parse
     if row['fields'].get('mail_signal')=='promotion':
         raise HTTPException(409,'Possible promotion. Check the original before replying.')
     if row['kind'] == 'Payment notice':
@@ -94,6 +95,11 @@ def preview(request, row, omit_tracking=False):
         intent = 'Review conversation'
         wording = 'Thanks for getting back to us.'
         evidence = 'Check the latest message before replying. Earlier requests may already be resolved.'
+    elif row['kind'] == 'Inquiry' and (change := parse(row['subject'], row['body'])):
+        intent = 'Billing correction'
+        topic = 'your payment terms' if change['field'] == 'payment_terms' else 'where to send your invoices'
+        wording = f'Thanks for letting us know. We’ll check {topic} with our office and follow up with you.'
+        evidence = 'Verify the requested change separately. This reply leaves the customer record unchanged.'
     elif CHANGE.search(text):
         intent = 'Order change request'
         matched = matching_order(request,source,email(row['original_sender']))
@@ -124,6 +130,19 @@ def preview(request, row, omit_tracking=False):
         intent = 'Quote follow-up'
         wording = 'Thanks for checking in. We’ll review the quote request with our team and get back to you with an update.'
         evidence = 'Check the existing quote before asking for measurements again.'
+    elif (row['kind'] == 'Inquiry' and windows.requested(text) and not QUOTE.search(text)
+          and row['fields'].get('mail_signal') != 'paperwork'
+          and not re.search(r"\b(?:cancel\w*|unsubscribe|hold off|no longer|do not|don['’]t|payment|invoice|refund)\b", text, re.I)):
+        moving = windows.MOVE.search(text)
+        intent = 'Schedule change' if moving else 'Schedule request'
+        slot = windows.preference(text)
+        if slot:
+            wording = f'Thanks for letting us know. We’ll check availability for {slot} and get back to you.'
+        elif windows.TIMING.search(text):
+            wording = 'Thanks for sharing your timing. We’ll check what works with our team and follow up.'
+        else:
+            wording = 'Thanks for reaching out. ' + windows.question(request, 'sdc') + ' We’ll check availability and follow up.'
+        evidence = 'Requested timing only. No appointment has changed.'
     elif (re.search(r'\b(?:track(?:ing)?|delivery|ship(?:ped|ping|ment)?|status|update|progress|production|ready for pickup|'
                     r'when (?:will|can|should) (?:my|our|the) order)\b',source,re.I)
           and not QUOTE.search(source)
@@ -151,10 +170,6 @@ def preview(request, row, omit_tracking=False):
         intent='Invoice correspondence'
         wording='Thanks for letting us know. We’ll check the invoice and signed paperwork and follow up.'
         evidence='Invoice and signature request'
-    elif re.search(r'\b(?:reschedule|move (?:our|the) (?:delivery|appointment)|change (?:my|our|the) delivery date)\b',text,re.I):
-        intent='Schedule change'
-        wording='Thanks for the update. Could you send the dates and times that work best for you? We’ll check availability before confirming.' if not re.search(r'\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\d+/\d+',text,re.I) else 'Thanks for sending the new timing. We’ll check availability and follow up to confirm.'
-        evidence='Requested timing only. No appointment has changed.'
     elif QUOTE.search(source):
         intent = 'Quote request'
         missing = []
@@ -173,7 +188,9 @@ def preview(request, row, omit_tracking=False):
         wording = 'Thanks for reaching out. We’ve received your message and will follow up with you.'
         evidence = 'Original email'
     greeting,closing='Hi','Thank you'
-    if row['kind']=='Inquiry' and getattr(getattr(getattr(request,'app',None),'state',None),'data_dir',None):
+    from app.services.office_preferences import adapt_style
+    if (row['kind']=='Inquiry' and getattr(getattr(getattr(request,'app',None),'state',None),'data_dir',None)
+            and adapt_style(request, 'sdc')):
         from app.services import sdc_mail_intake, pds_reply_style
         from pathlib import Path
         if (Path(request.app.state.data_dir)/'business_workspaces'/'sdc'/'atlas_inbox.sqlite').is_file():

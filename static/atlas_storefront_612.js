@@ -35,13 +35,19 @@
   const notes = form.elements.notes;
   const defaultNotesPrompt = notes.placeholder;
   function updateNotesPrompt() {
-    notes.placeholder = form.elements.package.value === 'On-site AI training'
+    const learning = form.elements.package.value === 'Atlas Learning';
+    form.elements.company.required = !learning;
+    document.getElementById('learner-optional').hidden = !learning;
+    if (!learning && notes.value.trim() === notes.dataset.learningNote) notes.value = '';
+    notes.placeholder = learning ? 'Ask about a course, enrollment or access. Never share your access key.'
+      : form.elements.package.value === 'On-site AI training'
       ? 'City, team size, and an office task you’d like to practice.'
       : defaultNotesPrompt;
   }
   form.elements.package.addEventListener('change', updateNotesPrompt);
   const topic = query.get("topic");
   if ([...form.elements.package.options].some(o => o.value === topic)) form.elements.package.value = topic;
+  if (topic === 'Atlas Learning' && notes.dataset.learningNote && !notes.value) notes.value = notes.dataset.learningNote + '\n';
   updateNotesPrompt();
   for (const link of document.querySelectorAll('[data-learning]')) {
     link.addEventListener('click', event => {
@@ -77,6 +83,7 @@
     status.textContent = 'Saving your inquiry…';
     try {
       const payload = Object.fromEntries(new FormData(form).entries());
+      if (payload.package === 'Atlas Learning' && !payload.company) payload.company = payload.contact;
       const response = await fetch(form.dataset.endpoint, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
       let body;
       try { body = await response.json(); } catch (_) { throw new Error('We couldn’t confirm your inquiry was saved. Your details are still here; please try again.'); }

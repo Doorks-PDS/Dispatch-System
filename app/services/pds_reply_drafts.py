@@ -3,13 +3,10 @@ from datetime import datetime
 import re
 
 from app.services import pds_inquiry_reading as reading, pds_billing_replies as billing
-from app.services import pds_estimate_replies as estimates
+from app.services import pds_estimate_replies as estimates, reply_windows as windows
 
 KINDS = {"Question", "Job status inquiry", "Schedule inquiry", "Work order correspondence",
          "Estimate correspondence", "Purchase order correspondence", "Service request"}
-WEEKDAY = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
-PREFERENCE = re.compile(
-    rf"\b(?:(early|late) )?({WEEKDAY})(?: (morning|afternoon|evening))?(?: (early|late))?\b", re.I)
 KEYS = re.compile(
     r"\b(?:(?:duplicate|additional|extra|replacement|spare|copy of (?:a |the )?)\s*keys?|"
     r"(?:a|one|two|another|\d+) keys? (?:made|copied|duplicated|cut)|(?:copy|duplicate) (?:a|the|our) key)\b", re.I)
@@ -66,29 +63,6 @@ def closure(text):
         return ""
     when = "at noon on " if match[1] else "on "
     return f"I’ll keep in mind that you close {when}{start:%B} {start.day} and reopen {end:%B} {end.day}."
-
-
-def preference(text):
-    choices = []
-    for sentence in re.split(r"[.!?]+", text):
-        if not SCHEDULE.search(sentence) or re.search(r"\b(?:closed|reopen|except|avoid|unavailable|not)\b", sentence, re.I):
-            continue
-        # Only the destination of a move is a candidate. Never re-offer the old visit.
-        if re.search(r"\b(?:move|moving|reschedule|change)\b", sentence, re.I):
-            destination = re.search(r"\b(?:to|instead on)\b(?=\s+(?:(?:next|this|early|late)\s+)*" + WEEKDAY + r"\b)", sentence, re.I)
-            if destination:
-                sentence = re.split(r"\b(?:from|instead of)\b", sentence[destination.end():], maxsplit=1, flags=re.I)[0]
-            elif re.search(r"\b(?:from|instead of)\b", sentence, re.I):
-                continue
-        for match in PREFERENCE.finditer(sentence):
-            # A parts delivery date isn't a requested appointment.
-            before = sentence[:match.start()]
-            if re.search(r"\b(?:arrive|arrival|delivery|expected|due)\s+(?:(?:by|on|for)\s+)?$", before, re.I):
-                continue
-            timing = " ".join(filter(None, [match[1] or match[4], match[2].title(), (match[3] or "").lower()]))
-            if not any(match[2].title() in v for v in choices):
-                choices.append(timing)
-    return " or ".join(choices) if len(choices) <= 2 else ""
 
 
 def response(topic, label, summary, message):
@@ -182,16 +156,16 @@ def contextual(row, req=None):
                         f"Thanks for following up. Just to confirm, {ask} Who can authorize the copy and provide the original key?")
     ticket = selected_ticket(req, row) if UPDATE.search(text) else {}
     parts = bool(PARTS.search(text)) or ticket.get("status") == "Parts on Order"
-    slot = preference(text)
+    slot = windows.preference(text)
     earlier = re.search(r"\b(?:sooner|earlier (?:time|date|opening|slot|appointment)|move (?:it|this|us) up)\b", text, re.I)
     if (earlier and (SCHEDULE.search(text) or kind == "Schedule inquiry")
             and not parts and not re.search(r"\b(?:later|delay|postpone)\b", text, re.I)):
         return response("schedule", "earlier visit", "Check for an earlier opening before moving the visit.",
                         "I’ll ask dispatch about an earlier opening and get back to you before we make any changes.")
-    moving = re.search(r"\b(?:reschedule|move|moving|change (?:our |the |my )?(?:visit|appointment))\b", text, re.I)
-    if (SCHEDULE.search(text) and (slot or moving or kind == "Schedule inquiry" or
-            re.search(r"\b(?:scheduling|schedule (?:the |our )?(?:install|installation|visit|work))\b", text, re.I))
-            and kind != "Service request"):
+    moving = windows.MOVE.search(text)
+    if (kind != "Service request" and (windows.requested(text) or
+            (SCHEDULE.search(text) and (slot or kind == "Schedule inquiry")))):
+        timing = windows.TIMING.search(text)
         if moving:
             message = "I’ll check with dispatch about moving the visit" + (" to " + slot if slot else "")
         elif " or " in slot:
@@ -210,6 +184,9 @@ def contextual(row, req=None):
         message = "Thanks for letting me know. " + message + " and get back to you."
         if detail:
             message += " " + detail
+        elif (not timing and not parts and not earlier and not re.search(
+                r"\b(?:confirm|still|eta|arriv\w*|status|update|already|scheduled|booked|when will)\b", text, re.I)):
+            message += " " + windows.question(req, "pds")
         summary = "Check " + ("parts and " if parts else "") + ("availability for " + slot if slot else "availability")
         return response("schedule", "scheduling", summary + ". No visit booked by this reply.", message)
     if parts and (UPDATE.search(text) or re.search(r"\b(?:received|in yet|in stock|delivered|shipped)\b.*\?", text, re.I)):
